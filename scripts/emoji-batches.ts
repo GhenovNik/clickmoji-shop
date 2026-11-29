@@ -218,7 +218,8 @@ function table(items: Candidate[], supersededBy?: Map<number, string>) {
 ${rows.join('\n')}`;
 }
 
-function batchMarkdown(batch: PlannedBatch) {
+// Exported so that scripts/emoji-us-batches.ts writes the same markdown layout (AGE-1465 US expansion).
+export function batchMarkdown(batch: PlannedBatch) {
   const { id, kind, items, supersededBy } = batch;
   if (kind === 'text') {
     return `# ${id} — с надписями (две версии)

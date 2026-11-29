@@ -1727,5 +1727,252 @@
         "action": "create"
       }
     ]
+  },
+  {
+    "batch": "batch-015",
+    "kind": "universal",
+    "file": "batch-015.png",
+    "cells": [
+      {
+        "cell": 1,
+        "name": "Чеддер",
+        "nameEn": "Cheddar",
+        "hint": "a wedge of orange cheddar cheese with a cut face",
+        "category": "Молочные продукты",
+        "action": "create"
+      },
+      {
+        "cell": 2,
+        "name": "Пудинг",
+        "nameEn": "Pudding",
+        "hint": "a clear cup of chocolate pudding with a spoon",
+        "category": "Молочные продукты",
+        "action": "create"
+      },
+      {
+        "cell": 3,
+        "name": "Бри",
+        "nameEn": "Brie",
+        "hint": "a round soft brie cheese with a cut wedge",
+        "category": "Молочные продукты",
+        "action": "create"
+      },
+      {
+        "cell": 4,
+        "name": "Рёбрышки",
+        "nameEn": "Pork ribs",
+        "hint": "a rack of barbecue pork spare ribs",
+        "category": "Мясо и мясные продукты",
+        "action": "create"
+      },
+      {
+        "cell": 5,
+        "name": "Хот-дог",
+        "nameEn": "Hot dog",
+        "hint": "a hot dog in a soft bun with a line of mustard",
+        "category": "Консервы и готовая еда",
+        "action": "create"
+      },
+      {
+        "cell": 6,
+        "name": "Мак и сыр",
+        "nameEn": "Mac and cheese",
+        "hint": "a bowl of orange macaroni and cheese",
+        "category": "Консервы и готовая еда",
+        "action": "create"
+      },
+      {
+        "cell": 7,
+        "name": "Гуакамоле",
+        "nameEn": "Guacamole",
+        "hint": "a small bowl of green guacamole with a lime wedge",
+        "category": "Консервы и готовая еда",
+        "action": "create"
+      },
+      {
+        "cell": 8,
+        "name": "Начос",
+        "nameEn": "Nachos",
+        "hint": "a plate of triangle corn tortilla chips with melted cheese",
+        "category": "Консервы и готовая еда",
+        "action": "create"
+      },
+      {
+        "cell": 9,
+        "name": "Булочки для хот-догов",
+        "nameEn": "Hot dog buns",
+        "hint": "two soft split buns side by side, longer than burger buns",
+        "category": "Хлеб и выпечка",
+        "action": "create"
+      }
+    ]
+  },
+  {
+    "batch": "batch-016",
+    "kind": "universal",
+    "file": "batch-016.png",
+    "cells": [
+      {
+        "cell": 1,
+        "name": "Соевое молоко",
+        "nameEn": "Soy milk",
+        "hint": "a carton of soy milk",
+        "category": "Напитки",
+        "action": "create"
+      },
+      {
+        "cell": 2,
+        "name": "Кокосовое молоко",
+        "nameEn": "Coconut milk",
+        "hint": "a can of coconut milk with a coconut beside it",
+        "category": "Напитки",
+        "action": "create"
+      },
+      {
+        "cell": 3,
+        "name": "Соус Цезарь",
+        "nameEn": "Caesar dressing",
+        "hint": "a small bottle of creamy caesar dressing",
+        "category": "Масла и соусы",
+        "action": "create"
+      },
+      {
+        "cell": 4,
+        "name": "Брауни",
+        "nameEn": "Brownies",
+        "hint": "two square chocolate brownies on a small plate",
+        "category": "Сладости",
+        "action": "create"
+      },
+      {
+        "cell": 5,
+        "name": "Чизкейк",
+        "nameEn": "Cheesecake",
+        "hint": "a slice of cheesecake on a biscuit base",
+        "category": "Сладости",
+        "action": "create"
+      },
+      {
+        "cell": 6,
+        "name": "Батончик",
+        "nameEn": "Granola bar",
+        "hint": "a single wrapped granola bar, half unwrapped",
+        "category": "Сладости",
+        "action": "create"
+      },
+      {
+        "cell": 7,
+        "name": "Контейнеры для хранения",
+        "nameEn": "Food storage containers",
+        "hint": "a stack of two clear plastic food containers with lids",
+        "category": "Товары для дома",
+        "action": "create"
+      },
+      {
+        "cell": 8,
+        "name": "Ибупрофен",
+        "nameEn": "Ibuprofen",
+        "hint": "a small blister pack of pain relief tablets",
+        "category": "Аптека",
+        "action": "create"
+      },
+      {
+        "cell": 9,
+        "name": "Сырные палочки",
+        "nameEn": "Mozzarella sticks",
+        "hint": "a few golden breaded mozzarella sticks on a plate",
+        "category": "Замороженные продукты",
+        "action": "create"
+      }
+    ]
+  },
+  {
+    "batch": "text-010",
+    "kind": "text",
+    "file": "text-010.png",
+    "fileEn": "text-010-en.png",
+    "cells": [
+      {
+        "cell": 1,
+        "name": "Кленовый сироп",
+        "nameEn": "Maple syrup",
+        "hint": "a glass bottle of maple syrup with a maple leaf",
+        "text": true,
+        "category": "Масла и соусы",
+        "action": "create"
+      },
+      {
+        "cell": 2,
+        "name": "Соус тартар",
+        "nameEn": "Tartar sauce",
+        "hint": "a small cup of creamy tartar sauce with a pickle",
+        "text": true,
+        "category": "Масла и соусы",
+        "action": "create"
+      },
+      {
+        "cell": 3,
+        "name": "Сэндвич-печенье",
+        "nameEn": "Sandwich cookies",
+        "hint": "two round chocolate cookies with cream filling",
+        "text": true,
+        "category": "Сладости",
+        "action": "create"
+      },
+      {
+        "cell": 4,
+        "name": "Желе",
+        "nameEn": "Jelly dessert",
+        "hint": "a clear cup of wobbly fruit jelly dessert",
+        "text": true,
+        "category": "Сладости",
+        "action": "create"
+      },
+      {
+        "cell": 5,
+        "name": "Скотч",
+        "nameEn": "Tape",
+        "hint": "a roll of clear adhesive tape on a dispenser",
+        "text": true,
+        "category": "Товары для дома",
+        "action": "create"
+      },
+      {
+        "cell": 6,
+        "name": "Лосьон",
+        "nameEn": "Body lotion",
+        "hint": "a pump bottle of body lotion",
+        "text": true,
+        "category": "Косметика",
+        "action": "create"
+      },
+      {
+        "cell": 7,
+        "name": "Прокладки",
+        "nameEn": "Sanitary pads",
+        "hint": "a flat pack of sanitary pads",
+        "text": true,
+        "category": "Аптека",
+        "action": "create"
+      },
+      {
+        "cell": 8,
+        "name": "Репеллент",
+        "nameEn": "Insect repellent",
+        "hint": "a spray can of insect repellent",
+        "text": true,
+        "category": "Аптека",
+        "action": "create"
+      },
+      {
+        "cell": 9,
+        "name": "Очиститель труб",
+        "nameEn": "Drain cleaner",
+        "hint": "a plastic bottle of drain cleaner",
+        "text": true,
+        "category": "Бытовая химия",
+        "action": "create"
+      }
+    ]
   }
 ]
