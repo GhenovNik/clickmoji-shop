@@ -205,7 +205,10 @@ function describeAction(cell: ManifestCell, product: ProductPlan | null) {
     case 'ambiguous-category':
       return `только в библиотеку: похожие названия категорий (${product.categoryNames.join(', ')}) — уточните каталог`;
     case 'not-found':
-      return `только в библиотеку: не найдено — ${product.reason}`;
+      // A cell bound to a catalogue id stops: nothing is uploaded or written for it (AGE-1465).
+      return cell.productId !== undefined
+        ? `стоп, не записывается: ${product.reason}`
+        : `только в библиотеку: не найдено — ${product.reason}`;
     case 'no-category':
       return `только в библиотеку: нет категории «${cell.category}»`;
   }
@@ -437,6 +440,17 @@ export async function main() {
   console.log(`Preview: ${join(out, 'preview.html')} (${rows.length} cells)`);
   for (const line of summary) console.log(line);
   if (missing.length) console.log(`Missing: ${missing.join(', ')}`);
+
+  // A cell bound to a catalogue id that does not match stops the whole apply before the first upload:
+  // the deviations were shown above by the catalogue check (AGE-1465).
+  const staleIds = targets.filter(
+    ({ cell, product }) => cell.productId !== undefined && product?.kind !== 'link'
+  );
+  if (apply && staleIds.length > 0) {
+    throw new Error(
+      `--apply остановлен до загрузок: ${staleIds.length} цел(ь/и) с productId не совпадают с каталогом (см. «Не найдено» выше): ${staleIds.map(({ cell }) => cell.name).join(', ')}`
+    );
+  }
 
   if (apply && prisma) {
     const { uploadNormalizedEmojiImage } = await import('../src/lib/services/emoji-assets');

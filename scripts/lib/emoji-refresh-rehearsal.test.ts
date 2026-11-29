@@ -132,9 +132,9 @@ function fakeBackend(seed: { categories: Row[]; products: Row[] }) {
         where,
         select,
       }: {
-        where: Record<string, unknown>;
+        where?: Record<string, unknown>;
         select?: Record<string, boolean>;
-      }) => products.filter((p) => matches(p, where)).map((p) => pick(p, select)),
+      }) => products.filter((p) => matches(p, where ?? {})).map((p) => pick(p, select)),
       findUnique: async ({
         where,
         select,

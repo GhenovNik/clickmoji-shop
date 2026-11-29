@@ -44,6 +44,9 @@ export type ManifestCell = {
   target?: ManifestTarget;
   // Variant only: the name of its catalogue product. The variant is looked up under that product.
   parent?: string;
+  // Catalogue id of the product (a refresh cell from a fresh inventory export, AGE-1465). When it is
+  // set, the id decides: a stale, personal or renamed product stops the cell, and no name is used.
+  productId?: string;
 };
 
 // The state a replace cell expects to find on its category, given by the operator at apply time:
@@ -273,10 +276,14 @@ export function parseReplacementAuthorization(
 
 export type CatalogProduct = { id: string; name: string; categoryId: string; categoryName: string };
 export type CatalogCategory = { id: string; name: string; emoji: string };
+// Every product by id, personal ones included: an id that points to a personal product must be seen.
+export type CatalogProductById = CatalogProduct & { isGlobal: boolean };
 
 export type CatalogIndex = {
   // Global products by normalized name.
   products: Map<string, CatalogProduct[]>;
+  // Every product by id (global or personal). Used only by cells that carry a productId.
+  productsById: Map<string, CatalogProductById>;
   // Variants of global products, by product id.
   variants: Map<string, { id: string; name: string }[]>;
   // Historical lookup by normalized name; on a collision the last category wins, as before.
@@ -288,8 +295,13 @@ export type CatalogIndex = {
 export async function loadCatalogIndex(prisma: PrismaClient): Promise<CatalogIndex> {
   const [products, variants, categories] = await Promise.all([
     prisma.product.findMany({
-      where: { isGlobal: true },
-      select: { id: true, name: true, categoryId: true, category: { select: { name: true } } },
+      select: {
+        id: true,
+        name: true,
+        categoryId: true,
+        isGlobal: true,
+        category: { select: { name: true } },
+      },
     }),
     prisma.productVariant.findMany({
       where: { product: { isGlobal: true } },
@@ -298,14 +310,18 @@ export async function loadCatalogIndex(prisma: PrismaClient): Promise<CatalogInd
     prisma.category.findMany({ select: { id: true, name: true, emoji: true } }),
   ]);
   const byName = new Map<string, CatalogProduct[]>();
+  const byId = new Map<string, CatalogProductById>();
   for (const product of products) {
-    const key = normalizeCatalogName(product.name);
     const entry = {
       id: product.id,
       name: product.name,
       categoryId: product.categoryId,
       categoryName: product.category.name,
+      isGlobal: product.isGlobal,
     };
+    byId.set(product.id, entry);
+    if (!product.isGlobal) continue;
+    const key = normalizeCatalogName(product.name);
     byName.set(key, [...(byName.get(key) ?? []), entry]);
   }
   const byProduct = new Map<string, { id: string; name: string }[]>();
@@ -322,6 +338,7 @@ export async function loadCatalogIndex(prisma: PrismaClient): Promise<CatalogInd
   }
   return {
     products: byName,
+    productsById: byId,
     variants: byProduct,
     categories: new Map(categories.map((c) => [normalizeCatalogName(c.name), c])),
     categoriesByKey: byCategory,
@@ -395,8 +412,40 @@ function planVariant(cell: ManifestCell, index: CatalogIndex): ProductPlan {
   };
 }
 
+// A cell with a catalogue id is bound to that product and to no other (AGE-1465). It is linked only
+// when the product exists, is global and still has the name and category the cell was planned for.
+// Anything else is a stop: a name lookup would pick another product the manifest never named.
+function planByProductId(cell: ManifestCell, productId: string, index: CatalogIndex): ProductPlan {
+  const product = index.productsById.get(productId);
+  if (!product) {
+    return {
+      kind: 'not-found',
+      reason: `товар с id ${productId} не найден (устаревший манифест); по имени не ищем`,
+    };
+  }
+  if (!product.isGlobal) {
+    return {
+      kind: 'not-found',
+      reason: `товар с id ${productId} личный, не общий каталог; цель отклонена`,
+    };
+  }
+  if (
+    normalizeCatalogName(product.name) !== normalizeCatalogName(cell.name) ||
+    normalizeCatalogName(product.categoryName) !== normalizeCatalogName(cell.category)
+  ) {
+    return {
+      kind: 'not-found',
+      reason: `id ${productId} — «${product.name}» в «${product.categoryName}», ожидалось «${cell.name}» в «${cell.category}» (устаревший манифест)`,
+    };
+  }
+  return { kind: 'link', productId: product.id, productName: product.name };
+}
+
 export function planProduct(cell: ManifestCell, index: CatalogIndex): ProductPlan {
   if (cell.supersededBy) return { kind: 'superseded', by: cell.supersededBy };
+  if (cell.productId !== undefined && cell.target === undefined) {
+    return planByProductId(cell, cell.productId, index);
+  }
   if (cell.target === 'variant') return planVariant(cell, index);
   if (cell.target === 'category') {
     const categories = index.categoriesByKey.get(normalizeCatalogName(cell.name)) ?? [];
@@ -733,6 +782,19 @@ export async function applyCell(
     throw new Error(
       `${ref}: replacing the picture of «${cell.name}» needs its authorised old URL (--replace-auth)`
     );
+  }
+
+  // A cell bound to a catalogue id that does not match the catalogue stops here: no read, no upload,
+  // no library record, no catalogue write (AGE-1465).
+  if (cell.productId !== undefined && plan.product.kind === 'not-found') {
+    return {
+      ref,
+      name: cell.name,
+      uploaded: 0,
+      changed: false,
+      product: 'not-found',
+      conflict: plan.product.reason,
+    };
   }
 
   // Every library read comes before the first upload, so a failed read has nothing to clean up.

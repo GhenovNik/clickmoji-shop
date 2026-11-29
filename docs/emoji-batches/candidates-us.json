@@ -37,7 +37,7 @@
           "hint": "a hot dog in a soft bun with a line of mustard"
         },
         {
-          "name": "Мак и сыр",
+          "name": "Макароны с сыром",
           "nameEn": "Mac and cheese",
           "hint": "a bowl of orange macaroni and cheese"
         },
@@ -148,7 +148,7 @@
       "category": "Косметика",
       "products": [
         {
-          "name": "Лосьон",
+          "name": "Лосьон для тела",
           "nameEn": "Body lotion",
           "hint": "a pump bottle of body lotion",
           "text": true

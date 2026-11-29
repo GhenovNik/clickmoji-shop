@@ -19,6 +19,7 @@ import {
   applyCell,
   findBatchFiles,
   libraryTags,
+  loadCatalogIndex,
   normalizeCatalogName,
   parseReplacementAuthorization,
   planProduct,
@@ -172,6 +173,7 @@ describe('planProduct', () => {
     ]),
     variants: new Map(),
     categories: new Map([[normalizeCatalogName('Молочные продукты'), dairy]]),
+    productsById: new Map(),
     categoriesByKey: new Map([[normalizeCatalogName('Молочные продукты'), [dairy]]]),
   };
 
@@ -209,6 +211,128 @@ describe('planProduct', () => {
       kind: 'superseded',
       by: 'text-001#2',
     });
+  });
+});
+
+describe('planProduct for catalogue ids (AGE-1465)', () => {
+  const dairy = { id: 'c1', name: 'Молочные продукты', emoji: '🥛' };
+  const fruit = { id: 'c2', name: 'Фрукты', emoji: '🍎' };
+  const milk = {
+    id: 'p-milk',
+    name: 'Сгущенное молоко',
+    categoryId: 'c1',
+    categoryName: 'Молочные продукты',
+    isGlobal: true,
+  };
+  const kefir = {
+    id: 'p-kefir',
+    name: 'Кефир',
+    categoryId: 'c1',
+    categoryName: 'Молочные продукты',
+    isGlobal: true,
+  };
+  const ownKefir = {
+    id: 'p-own',
+    name: 'Кефир',
+    categoryId: 'c1',
+    categoryName: 'Молочные продукты',
+    isGlobal: false,
+  };
+  const index = {
+    products: new Map([
+      [normalizeCatalogName('Сгущенное молоко'), [milk]],
+      [normalizeCatalogName('Кефир'), [kefir]],
+    ]),
+    productsById: new Map([
+      [milk.id, milk],
+      [kefir.id, kefir],
+      [ownKefir.id, ownKefir],
+    ]),
+    variants: new Map(),
+    categories: new Map([
+      [normalizeCatalogName('Молочные продукты'), dairy],
+      [normalizeCatalogName('Фрукты'), fruit],
+    ]),
+    categoriesByKey: new Map([
+      [normalizeCatalogName('Молочные продукты'), [dairy]],
+      [normalizeCatalogName('Фрукты'), [fruit]],
+    ]),
+  };
+
+  it('links the cell to the product of its id when the id, name and category all match', () => {
+    const cell = {
+      ...KEFIR,
+      name: 'Сгущенное молоко',
+      category: 'Молочные продукты',
+      productId: 'p-milk',
+    };
+    expect(planProduct(cell, index)).toEqual({
+      kind: 'link',
+      productId: 'p-milk',
+      productName: 'Сгущенное молоко',
+    });
+  });
+
+  it('stops on an unknown id and never falls back to a product of the same name', () => {
+    const plan = planProduct({ ...KEFIR, productId: 'p-gone' }, index);
+    expect(plan.kind).toBe('not-found');
+    expect(plan).toMatchObject({ reason: expect.stringContaining('не найден') });
+  });
+
+  it('stops on a personal product id, even when its name is the cell name', () => {
+    const plan = planProduct({ ...KEFIR, productId: 'p-own' }, index);
+    expect(plan.kind).toBe('not-found');
+    expect(plan).toMatchObject({ reason: expect.stringContaining('личный') });
+  });
+
+  it('stops when the id now names a product with another name (a stale manifest)', () => {
+    const plan = planProduct({ ...KEFIR, productId: 'p-milk' }, index);
+    expect(plan.kind).toBe('not-found');
+    expect(plan).toMatchObject({ reason: expect.stringContaining('устаревший') });
+  });
+
+  it('stops when the id names the same product name in another category', () => {
+    const plan = planProduct({ ...KEFIR, category: 'Фрукты', productId: 'p-kefir' }, index);
+    expect(plan.kind).toBe('not-found');
+  });
+
+  it('keeps the name path for a cell without an id (old manifests)', () => {
+    expect(planProduct({ ...KEFIR, action: 'update-image' }, index)).toEqual({
+      kind: 'link',
+      productId: 'p-kefir',
+      productName: 'Кефир',
+    });
+  });
+
+  it('loads every product by id but only global products by name', async () => {
+    const prisma = {
+      product: {
+        findMany: vi.fn(async () => [
+          {
+            id: 'p-kefir',
+            name: 'Кефир',
+            categoryId: 'c1',
+            isGlobal: true,
+            category: { name: dairy.name },
+          },
+          {
+            id: 'p-own',
+            name: 'Кефир',
+            categoryId: 'c1',
+            isGlobal: false,
+            category: { name: dairy.name },
+          },
+        ]),
+      },
+      productVariant: { findMany: vi.fn(async () => []) },
+      category: { findMany: vi.fn(async () => [dairy]) },
+    };
+    const loaded = await loadCatalogIndex(prisma as unknown as PrismaClient);
+    expect(loaded.products.get(normalizeCatalogName('Кефир'))?.map((p) => p.id)).toEqual([
+      'p-kefir',
+    ]);
+    expect(loaded.productsById.get('p-own')).toMatchObject({ isGlobal: false });
+    expect(loaded.productsById.has('p-gone')).toBe(false);
   });
 });
 
@@ -254,6 +378,7 @@ describe('planProduct for queue targets', () => {
       [normalizeCatalogName('Овощи'), { id: 'c3', name: 'Овощи', emoji: '🥕' }],
       [normalizeCatalogName('Выпечка'), { id: 'c4', name: 'Выпечка', emoji: '🍞' }],
     ]),
+    productsById: new Map(),
     categoriesByKey: new Map([
       [normalizeCatalogName('Фрукты'), [{ id: 'c2', name: 'Фрукты', emoji: '🍎' }]],
       [normalizeCatalogName('Овощи'), [{ id: 'c3', name: 'Овощи', emoji: '🥕' }]],
@@ -722,6 +847,7 @@ describe('queue targets are matched by category and parent (AGE-1667 B1)', () =>
       [KEY('Фрукты'), FRUIT],
       [KEY('Овощи'), VEG],
     ]),
+    productsById: new Map(),
     categoriesByKey: new Map([
       [KEY('Фрукты'), [FRUIT]],
       [KEY('Овощи'), [VEG]],
@@ -772,6 +898,7 @@ describe('queue targets are matched by category and parent (AGE-1667 B1)', () =>
   it('is ambiguous, naming both categories, when normalized category names collide', () => {
     const colliding = {
       ...index,
+      productsById: new Map(),
       categoriesByKey: new Map([
         [KEY('Фрукты'), [FRUIT, { id: 'c9', name: 'фрукты ', emoji: '🍐' }]],
       ]),
@@ -785,6 +912,7 @@ describe('queue targets are matched by category and parent (AGE-1667 B1)', () =>
   it('is ambiguous for a category target when normalized category names collide', () => {
     const colliding = {
       ...index,
+      productsById: new Map(),
       categoriesByKey: new Map([
         [KEY('Фрукты'), [FRUIT, { id: 'c9', name: 'фрукты ', emoji: '🍐' }]],
       ]),
@@ -1176,6 +1304,63 @@ describe('queue writes are conditional on the state at write time (AGE-1667 B2)'
     );
     expect(second).toMatchObject({ product: 'linked', changed: false, uploaded: 0 });
     expect(upload).not.toHaveBeenCalled();
+  });
+
+  it('stops an id-bound cell that does not match, with no upload and no write (AGE-1465)', async () => {
+    const upload = vi.fn(async () => 'https://utfs.io/f/never.webp');
+    const library = libraryNone();
+    const product = { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn(), create: vi.fn() };
+    const prisma = { emojiLibraryItem: library, product };
+    const plan = queuePlan(
+      {
+        kind: 'not-found',
+        reason: 'товар с id p-gone не найден (устаревший манифест)',
+      },
+      {
+        cell: queueCell({ target: undefined, action: 'update-image', productId: 'p-gone' }),
+        batchKind: 'universal',
+      }
+    );
+    const result = await applyCell(prisma as unknown as PrismaClient, plan, upload);
+    expect(result).toMatchObject({ product: 'not-found', changed: false, uploaded: 0 });
+    expect(upload).not.toHaveBeenCalled();
+    expect(library.findUnique).not.toHaveBeenCalled();
+    expect(library.upsert).not.toHaveBeenCalled();
+    expect(library.create).not.toHaveBeenCalled();
+    expect(product.update).not.toHaveBeenCalled();
+    expect(product.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('a text refresh replaces both stale localized entries, so both languages see the new pictures (AGE-1465)', async () => {
+    const OLD_RU = 'https://utfs.io/f/old-ru.webp';
+    const OLD_EN = 'https://utfs.io/f/old-en.webp';
+    const RU_NEW = 'https://utfs.io/f/ru-new.webp';
+    const EN_NEW = 'https://utfs.io/f/en-new.webp';
+    const product = {
+      id: 'p1',
+      imageUrl: OLD_RU,
+      imageUrlEn: OLD_EN,
+      localizedImages: { ru: OLD_RU, en: OLD_EN },
+      isCustom: true,
+    };
+    const prisma = { emojiLibraryItem: libraryNone(), product: liveRow(product) };
+    const upload = vi.fn().mockResolvedValueOnce(RU_NEW).mockResolvedValueOnce(EN_NEW);
+    const plan = queuePlan(
+      { kind: 'link', productId: 'p1', productName: 'Кефир' },
+      {
+        ref: 'text-101#3',
+        batch: 'text-101',
+        batchKind: 'text',
+        cell: queueCell({ target: undefined, action: 'update-image' }),
+        images: { ru: Buffer.from('ru'), en: Buffer.from('en') },
+      }
+    );
+    const result = await applyCell(prisma as unknown as PrismaClient, plan, upload);
+    expect(result).toMatchObject({ product: 'linked', uploaded: 2, changed: true });
+    expect(productImageUrl(product, 'ru')).toBe(RU_NEW);
+    expect(productImageUrl(product, 'en')).toBe(EN_NEW);
+    // The stale Russian entry is gone; the Russian picture is the main one (no dictionary entry left).
+    expect(localizedImagesOf(product.localizedImages)).toEqual({ en: EN_NEW });
   });
 
   it('writes nothing to the catalogue for an ambiguous category', async () => {

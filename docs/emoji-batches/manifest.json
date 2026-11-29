@@ -1775,7 +1775,7 @@
       },
       {
         "cell": 6,
-        "name": "Мак и сыр",
+        "name": "Макароны с сыром",
         "nameEn": "Mac and cheese",
         "hint": "a bowl of orange macaroni and cheese",
         "category": "Консервы и готовая еда",
@@ -1939,7 +1939,7 @@
       },
       {
         "cell": 6,
-        "name": "Лосьон",
+        "name": "Лосьон для тела",
         "nameEn": "Body lotion",
         "hint": "a pump bottle of body lotion",
         "text": true,

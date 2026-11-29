@@ -11,7 +11,7 @@
 | 3      | Сэндвич-печенье | Sandwich cookies | Сладости        | новый    |
 | 4      | Желе            | Jelly dessert    | Сладости        | новый    |
 | 5      | Скотч           | Tape             | Товары для дома | новый    |
-| 6      | Лосьон          | Body lotion      | Косметика       | новый    |
+| 6      | Лосьон для тела | Body lotion      | Косметика       | новый    |
 | 7      | Прокладки       | Sanitary pads    | Аптека          | новый    |
 | 8      | Репеллент       | Insect repellent | Аптека          | новый    |
 | 9      | Очиститель труб | Drain cleaner    | Бытовая химия   | новый    |
@@ -29,7 +29,7 @@ Each product is shown in its typical packaging with ONE short label in Russian, 
 
 Cells, left to right, top to bottom (label in quotes):
 Row 1: 1) label «Кленовый сироп» — a glass bottle of maple syrup with a maple leaf; 2) label «Соус тартар» — a small cup of creamy tartar sauce with a pickle; 3) label «Сэндвич-печенье» — two round chocolate cookies with cream filling
-Row 2: 4) label «Желе» — a clear cup of wobbly fruit jelly dessert; 5) label «Скотч» — a roll of clear adhesive tape on a dispenser; 6) label «Лосьон» — a pump bottle of body lotion
+Row 2: 4) label «Желе» — a clear cup of wobbly fruit jelly dessert; 5) label «Скотч» — a roll of clear adhesive tape on a dispenser; 6) label «Лосьон для тела» — a pump bottle of body lotion
 Row 3: 7) label «Прокладки» — a flat pack of sanitary pads; 8) label «Репеллент» — a spray can of insect repellent; 9) label «Очиститель труб» — a plastic bottle of drain cleaner
 ```
 
@@ -37,5 +37,5 @@ Row 3: 7) label «Прокладки» — a flat pack of sanitary pads; 8) labe
 
 ```text
 Make exactly the same image: the same drawings, layout, colours and white background. Replace ONLY the label text with English, exactly as listed. Do not add any other text.
-1) «Кленовый сироп» → "Maple syrup"; 2) «Соус тартар» → "Tartar sauce"; 3) «Сэндвич-печенье» → "Sandwich cookies"; 4) «Желе» → "Jelly dessert"; 5) «Скотч» → "Tape"; 6) «Лосьон» → "Body lotion"; 7) «Прокладки» → "Sanitary pads"; 8) «Репеллент» → "Insect repellent"; 9) «Очиститель труб» → "Drain cleaner"
+1) «Кленовый сироп» → "Maple syrup"; 2) «Соус тартар» → "Tartar sauce"; 3) «Сэндвич-печенье» → "Sandwich cookies"; 4) «Желе» → "Jelly dessert"; 5) «Скотч» → "Tape"; 6) «Лосьон для тела» → "Body lotion"; 7) «Прокладки» → "Sanitary pads"; 8) «Репеллент» → "Insect repellent"; 9) «Очиститель труб» → "Drain cleaner"
 ```

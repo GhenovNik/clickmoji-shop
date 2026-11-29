@@ -9,7 +9,7 @@
 | 3      | Бри                   | Brie           | Молочные продукты      | новый    |
 | 4      | Рёбрышки              | Pork ribs      | Мясо и мясные продукты | новый    |
 | 5      | Хот-дог               | Hot dog        | Консервы и готовая еда | новый    |
-| 6      | Мак и сыр             | Mac and cheese | Консервы и готовая еда | новый    |
+| 6      | Макароны с сыром      | Mac and cheese | Консервы и готовая еда | новый    |
 | 7      | Гуакамоле             | Guacamole      | Консервы и готовая еда | новый    |
 | 8      | Начос                 | Nachos         | Консервы и готовая еда | новый    |
 | 9      | Булочки для хот-догов | Hot dog buns   | Хлеб и выпечка         | новый    |
@@ -27,6 +27,6 @@ NO text at all: no letters, words, numbers or logos anywhere, not even on packag
 
 Cells, left to right, top to bottom:
 Row 1: 1) «Чеддер» — a wedge of orange cheddar cheese with a cut face; 2) «Пудинг» — a clear cup of chocolate pudding with a spoon; 3) «Бри» — a round soft brie cheese with a cut wedge
-Row 2: 4) «Рёбрышки» — a rack of barbecue pork spare ribs; 5) «Хот-дог» — a hot dog in a soft bun with a line of mustard; 6) «Мак и сыр» — a bowl of orange macaroni and cheese
+Row 2: 4) «Рёбрышки» — a rack of barbecue pork spare ribs; 5) «Хот-дог» — a hot dog in a soft bun with a line of mustard; 6) «Макароны с сыром» — a bowl of orange macaroni and cheese
 Row 3: 7) «Гуакамоле» — a small bowl of green guacamole with a lime wedge; 8) «Начос» — a plate of triangle corn tortilla chips with melted cheese; 9) «Булочки для хот-догов» — two soft split buns side by side, longer than burger buns
 ```
