@@ -399,3 +399,30 @@ describe('buildCatalogInventory', () => {
     });
   });
 });
+
+describe('buildCatalogInventory on a failed read (AGE-1465)', () => {
+  it('fails with DATABASE_READ_FAILED, without the driver message and without any HEAD request', async () => {
+    const db = {
+      category: { findMany: vi.fn(async () => []) },
+      product: {
+        findMany: vi.fn(async () => {
+          throw new Error('connect ECONNREFUSED postgres://reader:secret@db.example/clickmoji');
+        }),
+      },
+      productVariant: { findMany: vi.fn(async () => []) },
+    };
+    const fetchImpl = vi.fn();
+
+    const error = await buildCatalogInventory(db as unknown as CatalogInventoryDbReader, {
+      fetchImpl,
+    }).then(
+      () => null,
+      (caught: unknown) => caught
+    );
+
+    expect(error).toMatchObject({ name: 'SafeOperationalError', code: 'DATABASE_READ_FAILED' });
+    expect((error as Error).message).toBe('Failed to read catalogue inventory');
+    expect((error as Error).message).not.toContain('secret');
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});

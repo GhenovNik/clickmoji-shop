@@ -536,7 +536,16 @@ const englishOf = (record: PictureRecord | null) =>
 // What an import means to write: the main picture and the English entry of the dictionary
 // (undefined = leave it as stored, null = remove it, a URL = set it). Other languages are never
 // touched.
-type PictureIntent = { imageUrl: string | null; english: string | null | undefined };
+// `russian: null` removes a stored Russian dictionary entry too. The Russian reader takes that entry
+// before the main picture, so a replacement that does not drop it would never reach Russian users.
+type PictureIntent = {
+  imageUrl: string | null;
+  english: string | null | undefined;
+  russian?: null;
+};
+
+const russianOf = (record: PictureRecord | null) =>
+  localizedImagesOf(record?.localizedImages).ru ?? null;
 
 // True when the record already holds the intent and every flat field written with it.
 function holdsIntent(
@@ -548,21 +557,24 @@ function holdsIntent(
     current !== null &&
     current.imageUrl === intent.imageUrl &&
     (intent.english === undefined || englishOf(current) === intent.english) &&
+    (intent.russian === undefined || russianOf(current) === null) &&
     holds(current, flat)
   );
 }
 
-// The picture fields of a write. The dictionary is rewritten only when its English entry changes,
-// from the dictionary as read, so the entries of other languages stay. The legacy English column
-// (`imageUrlEn`) is written as a rollback mirror only; nothing here reads it.
+// The picture fields of a write. The dictionary is rewritten only when one of its entries this
+// intent changes, from the dictionary as read, so the entries of other languages stay. The legacy
+// English column (`imageUrlEn`) is written as a rollback mirror only; nothing here reads it.
 function pictureData(current: PictureRecord | null, intent: PictureIntent) {
   const data: Record<string, unknown> = { imageUrl: intent.imageUrl };
-  if (intent.english === undefined) return data;
-  data.imageUrlEn = intent.english;
-  if (englishOf(current) !== intent.english) {
+  const dropsRussian = intent.russian === null && russianOf(current) !== null;
+  if (intent.english === undefined && !dropsRussian) return data;
+  if (intent.english !== undefined) data.imageUrlEn = intent.english;
+  if ((intent.english !== undefined && englishOf(current) !== intent.english) || dropsRussian) {
     const dictionary = { ...localizedImagesOf(current?.localizedImages) };
     if (intent.english === null) delete dictionary.en;
-    else dictionary.en = intent.english;
+    else if (intent.english !== undefined) dictionary.en = intent.english;
+    if (dropsRussian) delete dictionary.ru;
     data.localizedImages = localizedImagesForStorage(dictionary);
   }
   return data;
@@ -911,9 +923,15 @@ export async function applyCell(
         }),
     });
     const current = await readProduct();
+    // An update of an existing product replaces its Russian entry as well (AGE-1465 refresh).
+    const replacing = !queue && cell.action === 'update-image';
     const write = queue
       ? await writeQueuePicture(record(current), intent, flat, imageUrl)
-      : await writePicture(record(current), intent, flat);
+      : await writePicture(
+          record(current),
+          replacing ? { ...intent, russian: null } : intent,
+          flat
+        );
     if (write.changed) changed = true;
     return {
       ref,

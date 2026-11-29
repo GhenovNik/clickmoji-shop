@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { localizedImagesOf, productImageUrl } from '@/lib/product-image';
 import {
   readBatchImages,
   applyCell,
@@ -1109,6 +1110,72 @@ describe('queue writes are conditional on the state at write time (AGE-1667 B2)'
     });
     expect(row.updateMany).not.toHaveBeenCalled();
     expect(product.imageUrl).toBe(QUEUED);
+  });
+
+  it('an update-image of an existing product also drops its stale Russian entry, so Russian users see the new picture (AGE-1465)', async () => {
+    const OLD_RU = 'https://utfs.io/f/old-ru.webp';
+    const product = {
+      id: 'p1',
+      imageUrl: MANUAL,
+      imageUrlEn: null,
+      localizedImages: { ru: OLD_RU },
+      isCustom: true,
+    };
+    const row = liveRow(product);
+    // A stateful library: the second run finds the record the first run wrote, as a real re-run does.
+    const libraryRows = new Map<string, Record<string, unknown>>();
+    const library = {
+      findUnique: vi.fn(async ({ where }: { where: { sourceRef: string } }) => {
+        const found = libraryRows.get(where.sourceRef);
+        return found ? { ...found } : null;
+      }),
+      upsert: vi.fn(
+        async ({
+          where,
+          create,
+          update,
+        }: {
+          where: { sourceRef: string };
+          create: Record<string, unknown>;
+          update: Record<string, unknown>;
+        }) => {
+          const prior = libraryRows.get(where.sourceRef);
+          libraryRows.set(where.sourceRef, prior ? { ...prior, ...update } : { ...create });
+          return {};
+        }
+      ),
+    };
+    const prisma = { emojiLibraryItem: library, product: row };
+    const cell: ManifestCell = { ...KEFIR, action: 'update-image' };
+    const base = queuePlan({ kind: 'link', productId: 'p1', productName: 'Кефир' });
+    const plan: CellPlan = {
+      ...base,
+      ref: 'batch-101#3',
+      batch: 'batch-101',
+      batchKind: 'universal',
+      cell,
+      images: { ru: PNG },
+    };
+
+    const first = await applyCell(
+      prisma as unknown as PrismaClient,
+      plan,
+      vi.fn(async () => QUEUED)
+    );
+    expect(first).toMatchObject({ product: 'linked', changed: true, uploaded: 1 });
+    expect(localizedImagesOf(product.localizedImages).ru).toBeUndefined();
+    expect(productImageUrl(product, 'ru')).toBe(QUEUED);
+    expect(productImageUrl(product, 'en')).toBe(QUEUED);
+
+    // A re-run, with the URL the preview prefetched, writes nothing and uploads nothing.
+    const upload = vi.fn(async () => 'https://utfs.io/f/unused.webp');
+    const second = await applyCell(
+      prisma as unknown as PrismaClient,
+      { ...plan, stored: { ru: QUEUED } },
+      upload
+    );
+    expect(second).toMatchObject({ product: 'linked', changed: false, uploaded: 0 });
+    expect(upload).not.toHaveBeenCalled();
   });
 
   it('writes nothing to the catalogue for an ambiguous category', async () => {

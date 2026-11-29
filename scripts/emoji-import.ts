@@ -292,6 +292,14 @@ export async function main() {
     (path) => JSON.parse(readFileSync(path, 'utf8')) as ManifestBatch[]
   );
   const batches = manifest.filter((batch) => !only || only.includes(batch.batch));
+  // A requested batch that the manifest lacks (an old manifest after the historical generator ran)
+  // would otherwise give an empty preview and an empty apply, with no warning (AGE-1465).
+  const unknownBatches = (only ?? []).filter((id) => !manifest.some((batch) => batch.batch === id));
+  if (unknownBatches.length > 0) {
+    throw new Error(
+      `Нет в манифесте: ${unknownBatches.join(', ')}. Полная пересборка: bash scripts/emoji-rebuild-all.sh`
+    );
+  }
 
   // Before any read of a picture and before any write: the sources and every planned output stay apart.
   assertOutputsSeparate({
