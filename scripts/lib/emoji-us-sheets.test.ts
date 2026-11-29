@@ -99,6 +99,63 @@ describe('changed US sheets are refused (AGE-1465 #30)', () => {
   });
 });
 
+// The import state of a product (create, or update-image bound to its id) is not part of a sheet: the
+// drawn picture depends on the prompt, the names, the hint and the label. A fresh inventory taken after
+// the first US import turns creates into id-bound updates (#19); that must not count as a changed sheet.
+function inventoryWithImportedUsProduct() {
+  const first = us.categories[0]!;
+  const product = first.products[0]!;
+  const source = snapshot as {
+    categories: { name: string; products: { name: string; nameEn: string }[] }[];
+  };
+  return {
+    format: 'clickmoji-catalog-inventory',
+    version: 1,
+    categories: source.categories.map((category) => ({
+      name: category.name,
+      products: [
+        ...category.products.map((p, i) => ({
+          id: `id-${category.name}-${i}`,
+          name: p.name,
+          nameEn: p.nameEn,
+          variants: [],
+        })),
+        ...(category.name === first.category
+          ? [{ id: 'us-1', name: product.name, nameEn: product.nameEn, variants: [] }]
+          : []),
+      ],
+    })),
+  };
+}
+
+describe('an imported US product is not a changed sheet (AGE-1465 #19 with #30)', () => {
+  it('a create turned into an id-bound update-image keeps its sheet and its ID', () => {
+    const batches = planUsBatches(us, snapshotFromInput(inventoryWithImportedUsProduct()), OTHERS);
+    const cell = batches[0]!.items[0]!;
+    expect(cell).toMatchObject({ action: 'update-image', productId: 'us-1', refresh: true });
+    expect(changedUsBatches(manifest, batches)).toEqual([]);
+  });
+
+  it('the rebuild refuses nothing when the inventory holds an imported US product', async () => {
+    vi.stubEnv(STAGED_WRITE_ENV, '1');
+    const dir = workdir();
+    const inventory = join(dir, 'inventory.json');
+    writeFileSync(inventory, JSON.stringify(inventoryWithImportedUsProduct()));
+    expect(await main(['--dir', dir, '--snapshot', inventory, '--dry-run'])).toBe(0);
+  });
+
+  it('a changed hint of an imported product is still a changed sheet', () => {
+    const changed = structuredClone(us);
+    changed.categories[0]!.products[0]!.hint = 'другая подсказка для промпта';
+    const batches = planUsBatches(
+      changed,
+      snapshotFromInput(inventoryWithImportedUsProduct()),
+      OTHERS
+    );
+    expect(changedUsBatches(manifest, batches)).toEqual(['batch-015']);
+  });
+});
+
 describe('a generator writes only under the staged wrapper (AGE-1465 #11)', () => {
   it('refuses a direct write without the wrapper, and writes nothing', async () => {
     vi.stubEnv(STAGED_WRITE_ENV, '');

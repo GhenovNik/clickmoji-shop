@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs';
 import {
   batchMarkdown,
   chunk,
+  englishFollowUpPrompt,
   normalizeName,
+  textPrompt,
+  universalPrompt,
   type Candidate,
   type PlannedBatch,
 } from '../emoji-batches';
@@ -553,10 +556,38 @@ export function batchFingerprint(
 }
 
 /**
+ * What a drawn sheet depends on: its kind, the category, names, hint and label of every cell in order,
+ * and the prompts the operator pastes. The import state of a cell (create, or update-image bound to
+ * a catalogue id, with the refresh marker) is left out: a product imported from this very sheet is
+ * the same picture under the same reference, and `ownsLibraryItem` (name and category) still guards
+ * the stored URL. A fresh inventory taken after the first US import therefore keeps every ID (#19).
+ */
+export function sheetFingerprint(
+  kind: 'universal' | 'text',
+  items: readonly FingerprintCell[]
+): string {
+  const cells = items.map((item) => ({
+    category: item.category,
+    name: item.name,
+    nameEn: item.nameEn,
+    hint: item.hint ?? null,
+    text: item.text === true,
+  }));
+  const asCandidates = items as Candidate[];
+  const prompts =
+    kind === 'text'
+      ? [textPrompt(asCandidates), englishFollowUpPrompt(asCandidates)]
+      : [universalPrompt(asCandidates)];
+  return createHash('sha256').update(JSON.stringify({ kind, cells, prompts })).digest('hex');
+}
+
+/**
  * The sheets whose content changed under an ID the committed manifest already holds (AGE-1465 #30).
  * The US IDs are fixed by the ledger, and the importer reads a stored picture under the same
  * `batch#cell` reference, so a sheet drawn for the old cells must not be used under the same ID:
  * such a batch needs a new ID, and the old entry is retired by hand. The planner refuses the change.
+ * Only the sheet counts (sheetFingerprint): a product that the first import has created turns into
+ * an id-bound update-image on a fresh inventory (#19), and that is the same sheet.
  */
 export function changedUsBatches(previous: ManifestEntry[], planned: PlannedBatch[]): string[] {
   const before = new Map(previous.map((entry) => [entry.batch, entry]));
@@ -565,7 +596,7 @@ export function changedUsBatches(previous: ManifestEntry[], planned: PlannedBatc
       const old = before.get(batch.id);
       return (
         old !== undefined &&
-        batchFingerprint(old.kind, old.cells) !== batchFingerprint(batch.kind, batch.items)
+        sheetFingerprint(old.kind, old.cells) !== sheetFingerprint(batch.kind, batch.items)
       );
     })
     .map((batch) => batch.id);
