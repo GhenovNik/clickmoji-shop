@@ -211,7 +211,7 @@ describe('planUsBatches', () => {
   });
 
   it('refuses a fresh inventory where a planned product sits under another category', () => {
-    // The fixture plans Товар 101 under Молочные продукты; the catalogue copy is under Напитки.
+    // The fixture plans item 101 under Dairy; the catalogue copy is under Beverages.
     const fresh = snapshotFromInput({
       format: 'clickmoji-catalog-inventory',
       version: 1,

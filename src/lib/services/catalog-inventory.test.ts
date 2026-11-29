@@ -599,7 +599,11 @@ describe('UploadThing-only hosts for the inventory probe (AGE-1465 #27)', () => 
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it.each(['http://utfs.io/f/start.webp', 'https://user:secret@utfs.io/f/start.webp'])(
+  const uploadUrlWithCredentials = new URL('https://utfs.io/f/sample');
+  uploadUrlWithCredentials.username = 'fixture-user';
+  uploadUrlWithCredentials.password = 'fixture-password';
+
+  it.each(['http://utfs.io/f/sample', uploadUrlWithCredentials.href])(
     'refuses %s (plain http or credentials) without a request',
     async (url) => {
       const fetchImpl = vi.fn(async () => headResponse(200, { 'content-type': IMAGE }));
