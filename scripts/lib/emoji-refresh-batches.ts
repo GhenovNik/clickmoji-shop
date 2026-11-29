@@ -1,5 +1,11 @@
 import { chunk, normalizeName, type Candidate, type PlannedBatch } from '../emoji-batches';
-import { entryOf, mergeManifest, UsPlanError, type ManifestEntry } from './emoji-us-batches';
+import {
+  entryOf,
+  mergeManifest,
+  REFRESH_FIRST_NUMBER,
+  UsPlanError,
+  type ManifestEntry,
+} from './emoji-us-batches';
 
 // Pure planning for the picture refresh of the common catalogue (AGE-1465). No file system, no
 // network, no database: scripts/emoji-refresh-batches.ts does the I/O.
@@ -10,14 +16,18 @@ import { entryOf, mergeManifest, UsPlanError, type ManifestEntry } from './emoji
 // at REFRESH_FIRST_NUMBER, so they never overlap the original plan (batch-001…014, text-001…009)
 // or the US expansion (batch-015, batch-016, text-010).
 
+export { REFRESH_FIRST_NUMBER };
 export const REFRESH_BATCH_SIZE = 9;
-export const REFRESH_FIRST_NUMBER = 101;
+// The last ID the three-digit form can hold. A fourth digit would not match the ID pattern of the
+// importer and of the stale-file check, so the plan stops before it.
+const LAST_REFRESH_NUMBER = 999;
 
 // One existing product from a dated snapshot (no id) or a fresh inventory export (with id).
 // Variants are not targets: a variant has its own picture slot and is not part of this plan.
 export type RefreshProduct = { id?: string; category: string; name: string; nameEn: string };
 
-export type RefreshCandidate = Candidate & { productId?: string };
+// `refresh: true` marks the cell for the importer (see ManifestCell in src/lib/services/emoji-batch-import.ts).
+export type RefreshCandidate = Candidate & { productId?: string; refresh?: true };
 
 export type RefreshOptions = {
   // Normalized names of products whose picture carries a label (Russian and English text batch).
@@ -79,25 +89,36 @@ export function isRefreshId(id: string): boolean {
 }
 
 /**
- * Plans one `update-image` cell per product. Fails closed on: a product name or English name that
- * repeats another product's (the import links by name, so a repeat would be ambiguous), and a name
- * that is a new product of the US expansion.
+ * The products a refresh leaves to the US expansion: a name the US ledger owns (a new product, or a
+ * product it already created) has its picture planned there, so the refresh skips it. A fresh
+ * inventory taken after the US import therefore still refreshes the rest of the catalogue.
+ */
+export function ownedByUs(product: RefreshProduct, reserved: ReadonlySet<string>): boolean {
+  return reserved.has(normalizeName(product.name)) || reserved.has(normalizeName(product.nameEn));
+}
+
+/**
+ * Plans one `update-image` cell per product that the US ledger does not own. Fails closed on: a
+ * product name or English name that repeats another product's (the import links by name, so a repeat
+ * would be ambiguous), an empty plan (it would delete every refresh batch), and an ID past 999.
  */
 export function planRefreshBatches(
   products: RefreshProduct[],
   options: RefreshOptions
 ): PlannedBatch[] {
+  const reserved = new Set(options.reserved.map(normalizeName));
+  const targets = products.filter((product) => !ownedByUs(product, reserved));
+  if (targets.length === 0) {
+    throw new UsPlanError(
+      'the source holds no refreshable product: an empty plan would delete the refresh batches'
+    );
+  }
+
   // Each product claims its normalized names; a name claimed by another product fails the plan.
   // A product's own Russian and English names may coincide, and that is not a repeat.
   const owners = new Map<string, string>();
-  const reserved = new Set(options.reserved.map(normalizeName));
-  for (const product of products) {
+  for (const product of targets) {
     const keys = new Set([normalizeName(product.name), normalizeName(product.nameEn)]);
-    for (const name of [product.name, product.nameEn]) {
-      if (reserved.has(normalizeName(name))) {
-        throw new UsPlanError(`"${name}" is a new US product, not a refresh target`);
-      }
-    }
     for (const key of keys) {
       const owner = owners.get(key);
       if (owner !== undefined) {
@@ -107,7 +128,7 @@ export function planRefreshBatches(
     }
   }
 
-  const candidates: RefreshCandidate[] = products.map((product) => {
+  const candidates: RefreshCandidate[] = targets.map((product) => {
     const key = normalizeName(product.name);
     const hint = options.hints.get(key);
     const text = options.textNames.has(key);
@@ -116,6 +137,7 @@ export function planRefreshBatches(
       name: product.name,
       nameEn: product.nameEn,
       action: 'update-image',
+      refresh: true,
       ...(hint !== undefined && { hint }),
       ...(text && { text: true }),
       ...(product.id !== undefined && { productId: product.id }),
@@ -130,8 +152,16 @@ export function planRefreshBatches(
     candidates.filter((item) => item.text),
     REFRESH_BATCH_SIZE
   );
-  const idAt = (prefix: 'batch' | 'text', index: number) =>
-    `${prefix}-${String(REFRESH_FIRST_NUMBER + index).padStart(3, '0')}`;
+  const idAt = (prefix: 'batch' | 'text', index: number) => {
+    const number = REFRESH_FIRST_NUMBER + index;
+    // padStart only sets a minimum width: batch-1000 would escape every ID pattern and the stale check.
+    if (number > LAST_REFRESH_NUMBER) {
+      throw new UsPlanError(
+        `the refresh plan needs more than ${LAST_REFRESH_NUMBER - REFRESH_FIRST_NUMBER + 1} ${prefix} batches`
+      );
+    }
+    return `${prefix}-${String(number).padStart(3, '0')}`;
+  };
   return [
     ...universal.map((items, i): PlannedBatch => ({
       id: idAt('batch', i),
@@ -170,6 +200,26 @@ export function mergeRefreshManifest(
     ...entries.map((entry) => entry.batch),
   ];
   return mergeManifest(existing, entries, ledger);
+}
+
+/**
+ * The refresh batches whose cells now name other products than the manifest holds: their sheets
+ * drawn for the old cells must be drawn again before import. A batch that is new counts too.
+ */
+export function changedRefreshBatches(
+  existing: ManifestEntry[],
+  planned: PlannedBatch[]
+): string[] {
+  const before = new Map(existing.map((entry) => [entry.batch, entry]));
+  return planned
+    .filter((batch) => {
+      const previous = before.get(batch.id);
+      if (!previous) return true;
+      const names = (cells: { name: string; productId?: string }[]) =>
+        cells.map((cell) => `${cell.productId ?? ''}|${cell.name}`).join('\n');
+      return names(previous.cells) !== names(batch.items);
+    })
+    .map((batch) => batch.id);
 }
 
 /** The refresh batch files of `names` that the plan no longer produces (a shorter snapshot). */

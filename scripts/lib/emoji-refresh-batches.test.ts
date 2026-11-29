@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { normalizeName } from '../emoji-batches';
 import {
+  changedRefreshBatches,
   isRefreshId,
   legacyLabelsOf,
   mergeRefreshManifest,
@@ -145,10 +146,64 @@ describe('planRefreshBatches fails closed', () => {
     expect(() => planRefreshBatches([pair('Кола', 'Кола')], NONE)).not.toThrow();
   });
 
-  it('refuses a refresh target that is a new US product', () => {
+  it('leaves a product the US ledger owns out of the refresh, so a fresh inventory still refreshes the rest', () => {
+    const batches = planRefreshBatches([pair('Брауни', 'Brownie'), pair('Кола', 'Кола')], {
+      ...NONE,
+      reserved: ['Брауни'],
+    });
+    const names = batches.flatMap((batch) => batch.items.map((item) => item.name));
+    expect(names).toEqual(['Кола']);
+  });
+
+  it('keeps the US-owned name when it is only the English name of a product', () => {
+    const batches = planRefreshBatches([pair('Брауни', 'Brownie'), pair('Кола', 'Кола')], {
+      ...NONE,
+      reserved: ['Brownie'],
+    });
+    expect(batches.flatMap((b) => b.items.map((i) => i.name))).toEqual(['Кола']);
+  });
+
+  it('refuses a plan with no refreshable product, since it would delete every refresh batch', () => {
+    expect(() => planRefreshBatches([], NONE)).toThrow(/no refreshable product/);
     expect(() =>
       planRefreshBatches([pair('Брауни', 'Brownie')], { ...NONE, reserved: ['Брауни'] })
-    ).toThrow(/US product/);
+    ).toThrow(/no refreshable product/);
+  });
+
+  it('marks every refresh cell, so the importer treats it as a refresh (AGE-1465)', () => {
+    const [batch] = planRefreshBatches([pair('Кола', 'Кола')], NONE);
+    expect(batch!.items).toEqual([expect.objectContaining({ refresh: true })]);
+  });
+
+  it('stops before an ID with a fourth digit: the 899th batch is batch-999, the 900th would be batch-1000', () => {
+    const products = Array.from({ length: 9 * 899 }, (_, i) =>
+      pair(`Товар ${i}`, `Item ${i}`, 'Овощи')
+    );
+    const batches = planRefreshBatches(products, NONE);
+    expect(batches.at(-1)!.id).toBe('batch-999');
+    expect(() => planRefreshBatches([...products, pair('Лишний', 'Extra')], NONE)).toThrow(
+      /more than 899/
+    );
+  });
+});
+
+describe('changedRefreshBatches', () => {
+  const pair = (name: string, nameEn: string): RefreshProduct => ({
+    category: 'Овощи',
+    name,
+    nameEn,
+  });
+  it('lists the batches whose cells name other products, and the new ones', () => {
+    const before = planRefreshBatches([pair('Кола', 'Кола'), pair('Лимон', 'Lemon')], NONE);
+    const after = planRefreshBatches([pair('Сок', 'Juice'), pair('Кола', 'Кола')], NONE);
+    const existing = before.map((batch) => ({
+      batch: batch.id,
+      kind: batch.kind,
+      file: `${batch.id}.png`,
+      cells: batch.items.map((item, i) => ({ cell: i + 1, ...item })),
+    })) as ManifestEntry[];
+    expect(changedRefreshBatches(existing, after)).toEqual(['batch-101']);
+    expect(changedRefreshBatches(existing, before)).toEqual([]);
   });
 });
 

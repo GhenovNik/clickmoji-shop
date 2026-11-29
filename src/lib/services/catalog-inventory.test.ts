@@ -57,19 +57,19 @@ describe('effectivePictures', () => {
   it('keeps the dictionary entries and only falls back to the legacy English column without one', () => {
     expect(
       effectivePictures({
-        imageUrl: 'https://cdn.example/main.webp',
-        imageUrlEn: 'https://cdn.example/legacy.webp',
-        localizedImages: { en: 'https://cdn.example/en.webp', es: 'https://cdn.example/es.webp' },
+        imageUrl: 'https://utfs.io/f/main.webp',
+        imageUrlEn: 'https://utfs.io/f/legacy.webp',
+        localizedImages: { en: 'https://utfs.io/f/en.webp', es: 'https://utfs.io/f/es.webp' },
       })
     ).toEqual([
-      { slot: 'primary', locale: null, url: 'https://cdn.example/main.webp' },
-      { slot: 'localized', locale: 'en', url: 'https://cdn.example/en.webp' },
-      { slot: 'localized', locale: 'es', url: 'https://cdn.example/es.webp' },
+      { slot: 'primary', locale: null, url: 'https://utfs.io/f/main.webp' },
+      { slot: 'localized', locale: 'en', url: 'https://utfs.io/f/en.webp' },
+      { slot: 'localized', locale: 'es', url: 'https://utfs.io/f/es.webp' },
     ]);
 
     expect(
-      effectivePictures({ imageUrl: null, imageUrlEn: 'https://cdn.example/legacy.webp' })
-    ).toEqual([{ slot: 'legacyEn', locale: 'en', url: 'https://cdn.example/legacy.webp' }]);
+      effectivePictures({ imageUrl: null, imageUrlEn: 'https://utfs.io/f/legacy.webp' })
+    ).toEqual([{ slot: 'legacyEn', locale: 'en', url: 'https://utfs.io/f/legacy.webp' }]);
   });
 });
 
@@ -78,7 +78,7 @@ describe('probeHeadPicture', () => {
     const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith('redirect.webp')) {
-        return headResponse(301, { location: 'https://cdn.example/final.webp' });
+        return headResponse(301, { location: 'https://utfs.io/f/final.webp' });
       }
       if (url.endsWith('final.webp')) {
         return headResponse(200, { 'content-type': IMAGE, 'content-length': '50000' });
@@ -97,38 +97,38 @@ describe('probeHeadPicture', () => {
     }) as unknown as typeof fetch;
 
     const options = { fetchImpl, timeoutMs: 1_000, sizeThresholdBytes: 100_000 };
-    expect(await probeHeadPicture('https://cdn.example/redirect.webp', options)).toMatchObject({
+    expect(await probeHeadPicture('https://utfs.io/f/redirect.webp', options)).toMatchObject({
       kind: 'present',
       redirected: true,
       sizeBytes: 50_000,
     });
-    expect(await probeHeadPicture('https://cdn.example/gone.webp', options)).toEqual({
+    expect(await probeHeadPicture('https://utfs.io/f/gone.webp', options)).toEqual({
       kind: 'deleted',
       httpStatus: 410,
       redirected: false,
     });
-    expect(await probeHeadPicture('https://cdn.example/missing.webp', options)).toMatchObject({
+    expect(await probeHeadPicture('https://utfs.io/f/missing.webp', options)).toMatchObject({
       kind: 'deleted',
       httpStatus: 404,
     });
-    expect(await probeHeadPicture('https://cdn.example/big.webp', options)).toMatchObject({
+    expect(await probeHeadPicture('https://utfs.io/f/big.webp', options)).toMatchObject({
       kind: 'present',
       overLimit: true,
     });
-    expect(await probeHeadPicture('https://cdn.example/unknown.webp', options)).toMatchObject({
+    expect(await probeHeadPicture('https://utfs.io/f/unknown.webp', options)).toMatchObject({
       kind: 'present',
       sizeUnknown: true,
       sizeBytes: null,
     });
-    expect(await probeHeadPicture('https://cdn.example/head405.webp', options)).toMatchObject({
+    expect(await probeHeadPicture('https://utfs.io/f/head405.webp', options)).toMatchObject({
       kind: 'error',
       code: 'HEAD_UNSUPPORTED',
     });
-    expect(await probeHeadPicture('https://cdn.example/html.webp', options)).toMatchObject({
+    expect(await probeHeadPicture('https://utfs.io/f/html.webp', options)).toMatchObject({
       kind: 'error',
       code: 'NOT_IMAGE',
     });
-    expect(await probeHeadPicture('https://cdn.example/error.webp', options)).toMatchObject({
+    expect(await probeHeadPicture('https://utfs.io/f/error.webp', options)).toMatchObject({
       kind: 'error',
       code: 'NON_2XX',
       httpStatus: 500,
@@ -145,11 +145,11 @@ describe('probeHeadPicture', () => {
       return headResponse(200, { 'content-type': IMAGE });
     }) as unknown as typeof fetch;
 
-    expect(await probeHeadPicture('https://cdn.example/slow.webp', { fetchImpl })).toMatchObject({
+    expect(await probeHeadPicture('https://utfs.io/f/slow.webp', { fetchImpl })).toMatchObject({
       kind: 'error',
       code: 'TIMEOUT',
     });
-    expect(await probeHeadPicture('https://cdn.example/down.webp', { fetchImpl })).toMatchObject({
+    expect(await probeHeadPicture('https://utfs.io/f/down.webp', { fetchImpl })).toMatchObject({
       kind: 'error',
       code: 'NETWORK_ERROR',
     });
@@ -163,9 +163,9 @@ describe('probeHeadPicture', () => {
     let hop = 0;
     const fetchImpl = vi.fn(async () => {
       hop++;
-      return headResponse(302, { location: `https://cdn.example/hop-${hop}.webp` });
+      return headResponse(302, { location: `https://utfs.io/f/hop-${hop}.webp` });
     }) as unknown as typeof fetch;
-    expect(await probeHeadPicture('https://cdn.example/start.webp', { fetchImpl })).toMatchObject({
+    expect(await probeHeadPicture('https://utfs.io/f/start.webp', { fetchImpl })).toMatchObject({
       kind: 'error',
       code: 'TOO_MANY_REDIRECTS',
       redirected: true,
@@ -183,7 +183,7 @@ describe('buildCatalogInventory', () => {
         emoji: '🥬',
         order: 1,
         isCustom: false,
-        imageUrl: 'https://cdn.example/cat.webp',
+        imageUrl: 'https://utfs.io/f/cat.webp',
       },
     ],
     products: [
@@ -193,11 +193,11 @@ describe('buildCatalogInventory', () => {
         nameEn: 'Carrot',
         emoji: '🥕',
         isCustom: true,
-        imageUrl: 'https://cdn.example/carrot.webp',
+        imageUrl: 'https://utfs.io/f/carrot.webp',
         imageUrlEn: null,
         localizedImages: {
-          en: 'https://cdn.example/carrot-en.webp',
-          es: 'https://cdn.example/carrot-es.webp',
+          en: 'https://utfs.io/f/carrot-en.webp',
+          es: 'https://utfs.io/f/carrot-es.webp',
         },
         categoryId: 'cat-1',
         category: { name: 'Овощи' },
@@ -209,7 +209,7 @@ describe('buildCatalogInventory', () => {
         emoji: '🧅',
         isCustom: false,
         imageUrl: null,
-        imageUrlEn: 'https://cdn.example/onion-legacy.webp',
+        imageUrlEn: 'https://utfs.io/f/onion-legacy.webp',
         localizedImages: null,
         categoryId: 'cat-1',
         category: { name: 'Овощи' },
@@ -223,7 +223,7 @@ describe('buildCatalogInventory', () => {
         emoji: '🥕',
         imageUrl: null,
         imageUrlEn: null,
-        localizedImages: { en: 'https://cdn.example/variant-en.webp' },
+        localizedImages: { en: 'https://utfs.io/f/variant-en.webp' },
         productId: 'p-1',
         product: { name: 'Морковь', category: { name: 'Овощи' } },
       },
@@ -234,16 +234,16 @@ describe('buildCatalogInventory', () => {
     const sqlCalls: string[] = [];
     const db = makeDb({ ...baseData, sqlCalls });
     const fetchImpl = fetchByUrl({
-      'https://cdn.example/cat.webp': () =>
+      'https://utfs.io/f/cat.webp': () =>
         headResponse(200, { 'content-type': IMAGE, 'content-length': '120000' }),
-      'https://cdn.example/carrot.webp': () =>
+      'https://utfs.io/f/carrot.webp': () =>
         headResponse(200, { 'content-type': IMAGE, 'content-length': '50000' }),
-      'https://cdn.example/carrot-en.webp': () =>
+      'https://utfs.io/f/carrot-en.webp': () =>
         headResponse(200, { 'content-type': IMAGE, 'content-length': '20000' }),
-      'https://cdn.example/carrot-es.webp': () => headResponse(404),
-      'https://cdn.example/onion-legacy.webp': () =>
+      'https://utfs.io/f/carrot-es.webp': () => headResponse(404),
+      'https://utfs.io/f/onion-legacy.webp': () =>
         headResponse(200, { 'content-type': IMAGE, 'content-length': '30000' }),
-      'https://cdn.example/variant-en.webp': () => headResponse(200, { 'content-type': IMAGE }),
+      'https://utfs.io/f/variant-en.webp': () => headResponse(200, { 'content-type': IMAGE }),
     });
 
     const inventory = await buildCatalogInventory(db, {
@@ -251,18 +251,21 @@ describe('buildCatalogInventory', () => {
       generatedAt: '2026-11-29T00:00:00.000Z',
     });
 
-    expect(sqlCalls).toEqual(['SET TRANSACTION READ ONLY']);
+    expect(sqlCalls).toEqual(['SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY']);
     expect(inventory.counts).toMatchObject({
       categories: 1,
       products: 2,
       variants: 1,
       records: 4,
-      pictureSlots: 6,
+      // The legacy English column of Onion is probed and counted apart: the storefront does not read it,
+      // so Onion has no effective picture (AGE-1465).
+      pictureSlots: 5,
+      legacyEnSlots: 1,
       primarySlots: 2,
       localizedSlots: 3,
       localizedByLocale: { en: 2, es: 1 },
       checkedUrls: 6,
-      okSlots: 5,
+      okSlots: 4,
       deletedSlots: 1,
       deletedRecords: 1,
       overLimitSlots: 1,
@@ -272,8 +275,10 @@ describe('buildCatalogInventory', () => {
       redirectedSlots: 0,
       errorSlots: 0,
       unknownSlots: 0,
-      recordsWithoutPicture: 0,
-      productsWithoutPicture: 0,
+      recordsWithoutPicture: 1,
+      recordsPictureUnknown: 0,
+      productsWithoutPicture: 1,
+      productsPictureUnknown: 0,
     });
     expect(inventoryExitCode(inventory.counts)).toBe(0);
     expect(inventory.categories[0]!.products[0]!.id).toBe('p-1');
@@ -286,7 +291,7 @@ describe('buildCatalogInventory', () => {
   });
 
   it('probes one shared URL once and counts it on every record', async () => {
-    const shared = 'https://cdn.example/shared.webp';
+    const shared = 'https://utfs.io/f/shared.webp';
     const db = makeDb({
       categories: [
         {
@@ -358,7 +363,7 @@ describe('buildCatalogInventory', () => {
           nameEn: 'Item',
           emoji: '📦',
           isCustom: false,
-          imageUrl: 'https://cdn.example/broken.webp',
+          imageUrl: 'https://utfs.io/f/broken.webp',
           imageUrlEn: null,
           localizedImages: null,
           categoryId: 'c',
@@ -368,7 +373,7 @@ describe('buildCatalogInventory', () => {
       variants: [],
     });
     const fetchImpl = fetchByUrl({
-      'https://cdn.example/broken.webp': () => headResponse(503),
+      'https://utfs.io/f/broken.webp': () => headResponse(503),
     });
 
     const inventory = await buildCatalogInventory(db, { fetchImpl });
@@ -380,19 +385,19 @@ describe('buildCatalogInventory', () => {
 
   it('treats a picture of exactly the threshold as allowed and one byte more as oversize', async () => {
     const fetchImpl = fetchByUrl({
-      'https://cdn.example/at-limit.webp': () =>
+      'https://utfs.io/f/at-limit.webp': () =>
         headResponse(200, { 'content-type': IMAGE, 'content-length': '100000' }),
-      'https://cdn.example/over-limit.webp': () =>
+      'https://utfs.io/f/over-limit.webp': () =>
         headResponse(200, { 'content-type': IMAGE, 'content-length': '100001' }),
     });
     const options = { fetchImpl, timeoutMs: 1_000, sizeThresholdBytes: 100_000 };
 
-    expect(await probeHeadPicture('https://cdn.example/at-limit.webp', options)).toMatchObject({
+    expect(await probeHeadPicture('https://utfs.io/f/at-limit.webp', options)).toMatchObject({
       kind: 'present',
       sizeBytes: 100_000,
       overLimit: false,
     });
-    expect(await probeHeadPicture('https://cdn.example/over-limit.webp', options)).toMatchObject({
+    expect(await probeHeadPicture('https://utfs.io/f/over-limit.webp', options)).toMatchObject({
       kind: 'present',
       sizeBytes: 100_001,
       overLimit: true,
@@ -424,5 +429,139 @@ describe('buildCatalogInventory on a failed read (AGE-1465)', () => {
     expect((error as Error).message).toBe('Failed to read catalogue inventory');
     expect((error as Error).message).not.toContain('secret');
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+// Review fixes (AGE-1465): approved hosts only, unknown is not missing, no emoji field in the export.
+describe('inventory review fixes (AGE-1465)', () => {
+  it('sends no request to a host outside the approved storefront hosts', async () => {
+    const fetchImpl = vi.fn(async () => headResponse(200, { 'content-type': IMAGE }));
+    const result = await probeHeadPicture('https://evil.example/picture.webp', {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    expect(result).toMatchObject({ kind: 'error', code: 'HOST_NOT_APPROVED' });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('refuses a redirect that leaves the approved hosts before requesting the target', async () => {
+    const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) =>
+      headResponse(302, { location: 'https://169.254.169.254/latest/meta-data' })
+    );
+    const result = await probeHeadPicture('https://utfs.io/f/start.webp', {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    expect(result).toMatchObject({ kind: 'error', code: 'HOST_NOT_APPROVED' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://utfs.io/f/start.webp');
+  });
+
+  it('counts a record whose only probe is inconclusive as unknown, not as missing', async () => {
+    const db = makeDb({
+      categories: [
+        {
+          id: 'cat-1',
+          name: 'Овощи',
+          nameEn: 'Vegetables',
+          order: 1,
+          isCustom: false,
+          imageUrl: null,
+        },
+      ],
+      products: [
+        {
+          id: 'p-1',
+          name: 'Лук',
+          nameEn: 'Onion',
+          emoji: '🧅',
+          isCustom: false,
+          imageUrl: 'https://utfs.io/f/onion.webp',
+          imageUrlEn: null,
+          localizedImages: null,
+          categoryId: 'cat-1',
+          category: { name: 'Овощи' },
+        },
+        {
+          id: 'p-2',
+          name: 'Сельдерей',
+          nameEn: 'Celery',
+          emoji: '🥬',
+          isCustom: false,
+          imageUrl: null,
+          imageUrlEn: null,
+          localizedImages: null,
+          categoryId: 'cat-1',
+          category: { name: 'Овощи' },
+        },
+      ],
+    });
+    const fetchImpl = fetchByUrl({
+      'https://utfs.io/f/onion.webp': () => headResponse(503),
+    });
+
+    const inventory = await buildCatalogInventory(db, { fetchImpl });
+
+    // Onion's probe failed (503): unknown. Celery and the category (no image) have no picture: missing.
+    expect(inventory.counts).toMatchObject({
+      recordsWithoutPicture: 2,
+      recordsPictureUnknown: 1,
+      productsWithoutPicture: 1,
+      productsPictureUnknown: 1,
+    });
+  });
+
+  it('exports no emoji field, since an emoji value may hold a URL', async () => {
+    const db = makeDb({
+      categories: [
+        {
+          id: 'cat-1',
+          name: 'Овощи',
+          nameEn: 'Vegetables',
+          order: 1,
+          isCustom: false,
+          imageUrl: null,
+          emoji: 'https://utfs.io/f/leak.webp?token=abc',
+        },
+      ],
+      products: [],
+    });
+    const inventory = await buildCatalogInventory(db, {
+      fetchImpl: vi.fn() as unknown as typeof fetch,
+    });
+    expect(JSON.stringify(inventory)).not.toContain('leak.webp');
+    expect(JSON.stringify(inventory)).not.toContain('"emoji"');
+  });
+
+  it('counts a locale named like an Object prototype key without an inherited value', async () => {
+    const db = makeDb({
+      categories: [
+        {
+          id: 'cat-1',
+          name: 'Молочные продукты',
+          nameEn: 'Dairy',
+          order: 1,
+          isCustom: false,
+          imageUrl: null,
+        },
+      ],
+      products: [
+        {
+          id: 'p-1',
+          name: 'Кефир',
+          nameEn: 'Kefir',
+          emoji: '🥛',
+          isCustom: false,
+          imageUrl: null,
+          imageUrlEn: null,
+          localizedImages: { constructor: 'https://utfs.io/f/c.webp' },
+          categoryId: 'cat-1',
+          category: { name: 'Молочные продукты' },
+        },
+      ],
+    });
+    const fetchImpl = fetchByUrl({
+      'https://utfs.io/f/c.webp': () => headResponse(200, { 'content-type': IMAGE }),
+    });
+    const inventory = await buildCatalogInventory(db, { fetchImpl });
+    expect(inventory.counts.localizedByLocale['constructor']).toBe(1);
   });
 });

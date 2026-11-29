@@ -66,6 +66,10 @@ function fakeBackend(seed: { categories: Row[]; products: Row[] }) {
     value === null || value === undefined || value === Prisma.DbNull ? null : value;
   const matches = (row: Row, where: Record<string, unknown>) =>
     Object.entries(where).every(([key, condition]) => {
+      // A `where.OR` list holds when one of its clauses holds, as the database evaluates it.
+      if (key === 'OR') {
+        return (condition as Record<string, unknown>[]).some((clause) => matches(row, clause));
+      }
       if (condition && typeof condition === 'object' && 'equals' in condition) {
         return JSON.stringify(norm(row[key])) === JSON.stringify(norm(condition.equals));
       }

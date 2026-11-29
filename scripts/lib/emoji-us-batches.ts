@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import {
   batchMarkdown,
   chunk,
@@ -16,8 +17,55 @@ export const US_BATCH_SIZE = 9;
 // The IDs written by scripts/emoji-batches.ts end at batch-014 and text-009. The ledger starts
 // above them, so a rebuild can never overwrite a batch of the original plan.
 const LEGACY_MAX = { batch: 14, text: 9 } as const;
+// The picture refresh (scripts/lib/emoji-refresh-batches.ts) starts here. The US ledger must stay
+// below it, so the two plans can never claim the same ID.
+export const REFRESH_FIRST_NUMBER = 101;
 
 export class UsPlanError extends Error {}
+
+/**
+ * Reads a JSON input. A failure names the path and a short reason only: a JSON parser error can echo
+ * the text around the fault, and that text is never printed.
+ */
+export function readJsonFile(path: string): unknown {
+  let text: string;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (error) {
+    const code = (error as { code?: unknown }).code;
+    throw new UsPlanError(
+      `${path}: cannot be read (${typeof code === 'string' ? code : 'I/O error'})`
+    );
+  }
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new UsPlanError(`${path}: not valid JSON`);
+  }
+}
+
+function numberOfId(id: string): number | null {
+  const match = /^(?:batch|text)-(\d{3})$/.exec(id);
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * Fails when an entry the ledger does not own sits in the US number range (the historical
+ * generator grew into it). Such an entry would be replaced or duplicated by the US plan.
+ */
+export function assertUsRangeFree(existing: ManifestEntry[], ledger: string[]): void {
+  for (const entry of existing) {
+    if (ledger.includes(entry.batch)) continue;
+    const number = numberOfId(entry.batch);
+    const isText = entry.batch.startsWith('text-');
+    const first = (isText ? LEGACY_MAX.text : LEGACY_MAX.batch) + 1;
+    if (number !== null && number >= first && number < REFRESH_FIRST_NUMBER) {
+      throw new UsPlanError(
+        `${entry.batch} in manifest.json is not in the US ledger but sits in its number range; the historical plan has grown into it`
+      );
+    }
+  }
+}
 
 export type Snapshot = {
   categories: { name: string; products: { name: string; nameEn: string }[] }[];
@@ -36,7 +84,9 @@ export type ManifestEntry = {
   kind: 'universal' | 'text';
   file: string;
   fileEn?: string;
-  cells: (Candidate & { cell: number })[];
+  // Cells of the picture refresh carry `refresh: true`: the importer treats only those as updates
+  // of an existing product's Russian picture, and never reuses a stored URL of another product.
+  cells: (Candidate & { cell: number; refresh?: true })[];
 };
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -66,7 +116,14 @@ export function parseUsCandidates(raw: unknown): UsCandidatesFile {
   if (!isObject(raw.batches)) throw new UsPlanError('batches ledger is missing');
   const universal = requireIds(raw.batches.universal, /^batch-\d{3}$/, 'batches.universal');
   const text = requireIds(raw.batches.text, /^text-\d{3}$/, 'batches.text');
+  // The US expansion only creates products. A picture update of an existing product is planned by
+  // scripts/emoji-refresh-batches.ts, so a redo list here would plan the same product twice.
   if (!Array.isArray(raw.redo)) throw new UsPlanError('redo must be an array');
+  if (raw.redo.length > 0) {
+    throw new UsPlanError(
+      'redo must be empty: the US expansion only creates products; picture updates belong to scripts/emoji-refresh-batches.ts'
+    );
+  }
   if (!Array.isArray(raw.categories)) throw new UsPlanError('categories must be an array');
 
   const categories = raw.categories.map((group, index) => {
@@ -132,17 +189,31 @@ export function snapshotFromInput(raw: unknown): Snapshot {
     if (raw.version !== 1) throw new UsPlanError('unsupported inventory version');
     const inventory = raw as unknown as InventoryLike;
     if (!Array.isArray(inventory.categories)) throw new UsPlanError('inventory has no categories');
+    // Version 1 always writes `products` and every product's `variants`, an empty array included.
+    // A missing or malformed array would silently drop names from the dedupe base, so it fails.
     return {
       categories: inventory.categories.map((category) => {
-        const products = (Array.isArray(category.products) ? category.products : []).flatMap(
-          (product) => [product, ...(Array.isArray(product.variants) ? product.variants : [])]
-        );
+        if (!isObject(category) || !Array.isArray(category.products)) {
+          throw new UsPlanError('inventory category is malformed (products must be an array)');
+        }
+        const products = category.products.flatMap((product) => {
+          if (!isObject(product)) throw new UsPlanError('inventory product is malformed');
+          if (!Array.isArray(product.variants)) {
+            throw new UsPlanError(
+              `inventory product "${String(product.name)}" is malformed (variants must be an array)`
+            );
+          }
+          return [product, ...product.variants];
+        });
         return {
           name: requireString(category.name, 'inventory category name'),
-          products: products.map((product) => ({
-            name: requireString(product.name, 'inventory product name'),
-            nameEn: requireString(product.nameEn, 'inventory product nameEn'),
-          })),
+          products: products.map((product) => {
+            if (!isObject(product)) throw new UsPlanError('inventory variant is malformed');
+            return {
+              name: requireString(product.name, 'inventory product name'),
+              nameEn: requireString(product.nameEn, 'inventory product nameEn'),
+            };
+          }),
         };
       }),
     };
@@ -181,16 +252,28 @@ function catalogKeys(snapshot: Snapshot): Set<string> {
 
 function assertLedgerIds(file: UsCandidatesFile) {
   for (const id of file.batches.universal) {
-    if (Number(id.slice('batch-'.length)) <= LEGACY_MAX.batch) {
+    const number = numberOfId(id) ?? 0;
+    if (number <= LEGACY_MAX.batch) {
       throw new UsPlanError(
         `${id} is inside the original plan (batch-001…batch-014); use batch-015 or later`
       );
     }
+    if (number >= REFRESH_FIRST_NUMBER) {
+      throw new UsPlanError(
+        `${id} is inside the picture refresh range (batch-${REFRESH_FIRST_NUMBER} and up); use batch-015…batch-100`
+      );
+    }
   }
   for (const id of file.batches.text) {
-    if (Number(id.slice('text-'.length)) <= LEGACY_MAX.text) {
+    const number = numberOfId(id) ?? 0;
+    if (number <= LEGACY_MAX.text) {
       throw new UsPlanError(
         `${id} is inside the original plan (text-001…text-009); use text-010 or later`
+      );
+    }
+    if (number >= REFRESH_FIRST_NUMBER) {
+      throw new UsPlanError(
+        `${id} is inside the picture refresh range (text-${REFRESH_FIRST_NUMBER} and up); use text-010…text-100`
       );
     }
   }
@@ -210,27 +293,35 @@ export function planUsBatches(
   others: OtherSource[] = []
 ): PlannedBatch[] {
   assertLedgerIds(file);
-  const catalog = catalogKeys(snapshot);
-  const candidateNames = new Set(
-    file.categories.flatMap((group) => group.products.map((p) => normalizeName(p.name)))
-  );
 
+  // collectCandidates enforces: known categories, unique names, create => absent, update => present.
+  // Its plain Error is rethrown as UsPlanError, so the CLI prints the planner's reason.
+  let candidates: Candidate[];
+  try {
+    candidates = collectCandidates(
+      { redo: file.redo, categories: file.categories } as Parameters<typeof collectCandidates>[0],
+      snapshot
+    );
+  } catch (error) {
+    throw new UsPlanError(error instanceof Error ? error.message : 'candidates are invalid');
+  }
+
+  // A known synonym pair must not reach the catalogue or another plan under either spelling: both
+  // normalized names of every planned create are checked, against the snapshot and the other plans.
+  const catalog = catalogKeys(snapshot);
+  const taken = new Set([...catalog, ...others.flatMap((other) => other.names.map(normalizeName))]);
+  const planned = new Set(
+    candidates.flatMap((item) => [normalizeName(item.name), normalizeName(item.nameEn)])
+  );
   for (const [a, b] of file.knownSynonyms ?? []) {
     const na = normalizeName(a);
     const nb = normalizeName(b);
-    if (
-      (candidateNames.has(na) && catalog.has(nb)) ||
-      (candidateNames.has(nb) && catalog.has(na))
-    ) {
-      throw new UsPlanError(`"${a}" is a known synonym of "${b}" that the catalog already has`);
+    if ((planned.has(na) && taken.has(nb)) || (planned.has(nb) && taken.has(na))) {
+      throw new UsPlanError(
+        `"${a}" is a known synonym of "${b}" that the catalog or another plan already has`
+      );
     }
   }
-
-  // collectCandidates enforces: known categories, unique names, create => absent, update => present.
-  const candidates = collectCandidates(
-    { redo: file.redo, categories: file.categories } as Parameters<typeof collectCandidates>[0],
-    snapshot
-  );
 
   const keyOwner = new Map<string, string>();
   for (const item of candidates) {
@@ -296,21 +387,28 @@ export function mergeManifest(
   ledger: string[]
 ): ManifestEntry[] {
   const planned = new Map(entries.map((entry) => [entry.batch, entry]));
+  for (const entry of existing) {
+    if (!ledger.includes(entry.batch) && planned.has(entry.batch)) {
+      throw new UsPlanError(`${entry.batch} is already held by another plan in manifest.json`);
+    }
+  }
   const result: ManifestEntry[] = [];
-  const placed = new Set<string>();
+  const replaced = new Set<string>();
   for (const entry of existing) {
     if (!ledger.includes(entry.batch)) {
       result.push(entry);
       continue;
     }
-    const next = planned.get(entry.batch);
-    if (next) {
-      result.push(next);
-      placed.add(entry.batch);
+    // A ledger ID listed twice would otherwise receive its replacement twice.
+    if (replaced.has(entry.batch)) {
+      throw new UsPlanError(`manifest.json lists ${entry.batch} more than once`);
     }
+    replaced.add(entry.batch);
+    const next = planned.get(entry.batch);
+    if (next) result.push(next);
   }
   for (const entry of entries) {
-    if (!placed.has(entry.batch)) result.push(entry);
+    if (!replaced.has(entry.batch)) result.push(entry);
   }
   return result;
 }

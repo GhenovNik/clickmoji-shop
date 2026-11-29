@@ -1,5 +1,6 @@
 import {
   DEFAULT_HTTP_TIMEOUT_MS,
+  isStorefrontImageUrl,
   mapWithConcurrency,
   parseSafeHttpUrl,
   SafeOperationalError,
@@ -7,8 +8,12 @@ import {
 
 // Read-only catalogue inventory (AGE-1465): a SELECT of every catalogue record and a HEAD probe of
 // every effective picture URL. It is the input of the regeneration planner, so it keeps stable
-// record ids and never writes to the database. The export deliberately carries no URLs: the
-// planner only needs ids, names and picture states, and a URL-free file can be handed around.
+// record ids and never writes to the database. The export deliberately carries no URLs and no
+// emoji field (an emoji value may be a URL): the planner only needs ids, names and picture states,
+// and a URL-free file can be handed around.
+//
+// Only the approved storefront image hosts are probed (next.config.ts remotePatterns), on the first
+// URL and on every redirect. Any other host is reported without a request.
 
 export const DEFAULT_SIZE_THRESHOLD_BYTES = 100_000;
 export const DEFAULT_HEAD_CONCURRENCY = 8;
@@ -45,7 +50,6 @@ export type InventoryVariant = {
   id: string;
   name: string;
   nameEn: string;
-  emoji: string;
   productId: string;
   pictures: InventoryPicture[];
 };
@@ -54,7 +58,6 @@ export type InventoryProduct = {
   id: string;
   name: string;
   nameEn: string;
-  emoji: string;
   isCustom: boolean;
   categoryId: string;
   pictures: InventoryPicture[];
@@ -65,7 +68,6 @@ export type InventoryCategory = {
   id: string;
   name: string;
   nameEn: string;
-  emoji: string;
   order: number;
   isCustom: boolean;
   pictures: InventoryPicture[];
@@ -77,8 +79,15 @@ export type CatalogInventoryCounts = {
   products: number;
   variants: number;
   records: number;
+  // A record with no effective picture and every slot confirmed deleted (404/410), or no slot at all.
   recordsWithoutPicture: number;
+  // A record with no effective picture whose slots are not all confirmed deleted: the probe could
+  // not tell (503, a refused HEAD, a network error). It is not counted as missing.
+  recordsPictureUnknown: number;
   productsWithoutPicture: number;
+  productsPictureUnknown: number;
+  // The legacy English column (imageUrlEn). The storefront does not read it: it is counted here only.
+  legacyEnSlots: number;
   pictureSlots: number;
   primarySlots: number;
   localizedSlots: number;
@@ -114,7 +123,6 @@ export type CatalogInventoryDbReader = {
         id: string;
         name: string;
         nameEn: string;
-        emoji: string;
         order: number;
         isCustom: boolean;
         imageUrl: string | null;
@@ -127,7 +135,6 @@ export type CatalogInventoryDbReader = {
         id: string;
         name: string;
         nameEn: string;
-        emoji: string;
         isCustom: boolean;
         imageUrl: string | null;
         imageUrlEn: string | null;
@@ -143,7 +150,6 @@ export type CatalogInventoryDbReader = {
         id: string;
         name: string;
         nameEn: string;
-        emoji: string;
         imageUrl: string | null;
         imageUrlEn: string | null;
         localizedImages: unknown;
@@ -207,6 +213,7 @@ export type HeadPictureProbe =
       kind: 'error';
       code:
         | 'INVALID_URL'
+        | 'HOST_NOT_APPROVED'
         | 'TIMEOUT'
         | 'NETWORK_ERROR'
         | 'HEAD_UNSUPPORTED'
@@ -259,6 +266,10 @@ export async function probeHeadPicture(
   const requireHttps = options?.requireHttps ?? true;
   const parsed = parseSafeHttpUrl(rawUrl, requireHttps);
   if (!parsed) return { kind: 'error', code: 'INVALID_URL', httpStatus: null, redirected: false };
+  // The approved storefront hosts only. A URL elsewhere (a private or unknown host) is never requested.
+  if (!isStorefrontImageUrl(parsed.toString())) {
+    return { kind: 'error', code: 'HOST_NOT_APPROVED', httpStatus: null, redirected: false };
+  }
 
   const fetchImpl = options?.fetchImpl ?? fetch;
   const timeoutMs = options?.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
@@ -307,6 +318,15 @@ export async function probeHeadPicture(
       }
       if (!parseSafeHttpUrl(next.toString(), requireHttps)) {
         return { kind: 'error', code: 'INVALID_URL', httpStatus: response.status, redirected };
+      }
+      // A redirect may leave the approved hosts; the next hop is then never requested.
+      if (!isStorefrontImageUrl(next.toString())) {
+        return {
+          kind: 'error',
+          code: 'HOST_NOT_APPROVED',
+          httpStatus: response.status,
+          redirected: true,
+        };
       }
       current = next.toString();
       redirected = true;
@@ -399,12 +419,31 @@ export function pictureProbeFromHead(result: HeadPictureProbe): PictureProbe {
   };
 }
 
+// The storefront reads every slot except the legacy English column (picture candidates in
+// productPictureCandidates): only the effective slots decide whether a record has a picture.
+function isEffectiveSlot(picture: InventoryPicture) {
+  return picture.slot !== 'legacyEn';
+}
+
 function recordHasPicture(pictures: InventoryPicture[]) {
-  return pictures.some((picture) => picture.probe.present);
+  return pictures.some((picture) => isEffectiveSlot(picture) && picture.probe.present);
+}
+
+// True when no effective slot is left, or every effective slot is confirmed deleted (404/410).
+// Anything else (an error, a refused HEAD, a 503) is unknown, not missing.
+function recordIsConfirmedAbsent(pictures: InventoryPicture[]) {
+  return pictures.filter(isEffectiveSlot).every((picture) => picture.probe.deleted);
+}
+
+// Appends to a group in place: copying the whole group per insert made grouping quadratic.
+function pushTo<T>(groups: Map<string, T[]>, key: string, item: T) {
+  const group = groups.get(key);
+  if (group) group.push(item);
+  else groups.set(key, [item]);
 }
 
 function recordHasFlag(pictures: InventoryPicture[], flag: 'deleted' | 'overLimit' | 'error') {
-  return pictures.some((picture) => picture.probe[flag]);
+  return pictures.some((picture) => isEffectiveSlot(picture) && picture.probe[flag]);
 }
 
 function countPictures(
@@ -412,18 +451,31 @@ function countPictures(
   counts: CatalogInventoryCounts
 ) {
   for (const record of records) {
-    if (!recordHasPicture(record.pictures)) counts.recordsWithoutPicture++;
+    if (!recordHasPicture(record.pictures)) {
+      if (recordIsConfirmedAbsent(record.pictures)) counts.recordsWithoutPicture++;
+      else counts.recordsPictureUnknown++;
+    }
     if (recordHasFlag(record.pictures, 'deleted')) counts.deletedRecords++;
     if (recordHasFlag(record.pictures, 'overLimit')) counts.overLimitRecords++;
-    if (record.pictures.some((p) => p.probe.sizeUnknown)) counts.unknownSizeRecords++;
+    if (record.pictures.some((p) => isEffectiveSlot(p) && p.probe.sizeUnknown)) {
+      counts.unknownSizeRecords++;
+    }
     if (recordHasFlag(record.pictures, 'error')) counts.errorRecords++;
     for (const picture of record.pictures) {
+      if (!isEffectiveSlot(picture)) {
+        counts.legacyEnSlots++;
+        continue;
+      }
       counts.pictureSlots++;
       if (picture.slot === 'primary') counts.primarySlots++;
       if (picture.slot === 'localized') {
         counts.localizedSlots++;
         const locale = picture.locale ?? 'unknown';
-        counts.localizedByLocale[locale] = (counts.localizedByLocale[locale] ?? 0) + 1;
+        // A null-prototype map: a locale key such as "constructor" must not read an inherited value.
+        const current = Object.prototype.hasOwnProperty.call(counts.localizedByLocale, locale)
+          ? counts.localizedByLocale[locale]!
+          : 0;
+        counts.localizedByLocale[locale] = current + 1;
       }
       const probe = picture.probe;
       if (probe.present) counts.okSlots++;
@@ -447,7 +499,6 @@ async function readCatalogRows(db: CatalogInventoryDbReader) {
           id: true,
           name: true,
           nameEn: true,
-          emoji: true,
           order: true,
           isCustom: true,
           imageUrl: true,
@@ -460,7 +511,6 @@ async function readCatalogRows(db: CatalogInventoryDbReader) {
           id: true,
           name: true,
           nameEn: true,
-          emoji: true,
           isCustom: true,
           imageUrl: true,
           imageUrlEn: true,
@@ -476,7 +526,6 @@ async function readCatalogRows(db: CatalogInventoryDbReader) {
           id: true,
           name: true,
           nameEn: true,
-          emoji: true,
           imageUrl: true,
           imageUrlEn: true,
           localizedImages: true,
@@ -493,7 +542,11 @@ async function readCatalogRows(db: CatalogInventoryDbReader) {
     return db.$transaction(async (tx) => {
       const maybeRaw = tx as unknown as { $executeRawUnsafe?: (sql: string) => Promise<unknown> };
       if (typeof maybeRaw.$executeRawUnsafe === 'function') {
-        await maybeRaw.$executeRawUnsafe('SET TRANSACTION READ ONLY');
+        // One snapshot for the three reads: under READ COMMITTED a change between them could leave a
+        // product whose category is absent from the export, and the raw totals would not match.
+        await maybeRaw.$executeRawUnsafe(
+          'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY'
+        );
       }
       return run(tx as unknown as CatalogInventoryDbReader);
     }) as Promise<Awaited<ReturnType<typeof run>>>;
@@ -561,37 +614,28 @@ export async function buildCatalogInventory(
       id: variant.id,
       name: variant.name,
       nameEn: variant.nameEn,
-      emoji: variant.emoji,
       productId: variant.productId,
       pictures: toInventoryPictures(rawByRecord[variantOffset + index]!),
     };
-    variantsByProduct.set(variant.productId, [
-      ...(variantsByProduct.get(variant.productId) ?? []),
-      entry,
-    ]);
+    pushTo(variantsByProduct, variant.productId, entry);
   });
   rows.products.forEach((product, index) => {
     const entry: InventoryProduct = {
       id: product.id,
       name: product.name,
       nameEn: product.nameEn,
-      emoji: product.emoji,
       isCustom: product.isCustom,
       categoryId: product.categoryId,
       pictures: toInventoryPictures(rawByRecord[rows.categories.length + index]!),
       variants: variantsByProduct.get(product.id) ?? [],
     };
-    categoryProducts.set(product.categoryId, [
-      ...(categoryProducts.get(product.categoryId) ?? []),
-      entry,
-    ]);
+    pushTo(categoryProducts, product.categoryId, entry);
   });
 
   const categories: InventoryCategory[] = rows.categories.map((category, index) => ({
     id: category.id,
     name: category.name,
     nameEn: category.nameEn,
-    emoji: category.emoji,
     order: category.order,
     isCustom: category.isCustom,
     pictures: toInventoryPictures(rawByRecord[index]!),
@@ -604,11 +648,15 @@ export async function buildCatalogInventory(
     variants: rows.variants.length,
     records: categories.length + rows.products.length + rows.variants.length,
     recordsWithoutPicture: 0,
+    recordsPictureUnknown: 0,
     productsWithoutPicture: 0,
+    productsPictureUnknown: 0,
+    legacyEnSlots: 0,
     pictureSlots: 0,
     primarySlots: 0,
     localizedSlots: 0,
-    localizedByLocale: {},
+    // Null prototype: a locale key taken from the database is a plain key, never an inherited one.
+    localizedByLocale: Object.create(null) as Record<string, number>,
     checkedUrls: uniqueUrls.length,
     okSlots: 0,
     deletedSlots: 0,
@@ -628,9 +676,12 @@ export async function buildCatalogInventory(
     countPictures([product], counts);
     countPictures(product.variants, counts);
   }
-  counts.productsWithoutPicture = categories
-    .flatMap((category) => category.products)
-    .filter((product) => !recordHasPicture(product.pictures)).length;
+  const products = categories.flatMap((category) => category.products);
+  const withoutPicture = products.filter((product) => !recordHasPicture(product.pictures));
+  counts.productsWithoutPicture = withoutPicture.filter((product) =>
+    recordIsConfirmedAbsent(product.pictures)
+  ).length;
+  counts.productsPictureUnknown = withoutPicture.length - counts.productsWithoutPicture;
 
   return {
     format: 'clickmoji-catalog-inventory',
@@ -654,6 +705,6 @@ export function formatInventorySummary(counts: CatalogInventoryCounts): string[]
     `catalogue: ${counts.categories} categories, ${counts.products} products, ${counts.variants} variants`,
     `pictures: ${counts.pictureSlots} slots (${counts.primarySlots} primary, ${counts.localizedSlots} localized), ${counts.checkedUrls} unique URLs`,
     `ok=${counts.okSlots}, deleted=${counts.deletedSlots} (${counts.deletedRecords} records), over_limit=${counts.overLimitSlots} (${counts.overLimitRecords} records), unknown_size=${counts.unknownSizeSlots} (${counts.unknownSizeRecords} records), redirected=${counts.redirectedSlots}, errors=${counts.errorSlots} (${counts.errorRecords} records)`,
-    `without picture: ${counts.recordsWithoutPicture} records, ${counts.productsWithoutPicture} products`,
+    `without picture: ${counts.recordsWithoutPicture} records, ${counts.productsWithoutPicture} products; unknown (not counted as missing): ${counts.recordsPictureUnknown} records, ${counts.productsPictureUnknown} products; legacy English column (not a picture the storefront reads): ${counts.legacyEnSlots} slots`,
   ];
 }

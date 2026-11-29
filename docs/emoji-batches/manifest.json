@@ -1985,63 +1985,72 @@
         "category": "Овощи",
         "name": "Авокадо",
         "nameEn": "Avocado",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Овощи",
         "name": "Артишок",
         "nameEn": "Artichoke",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Овощи",
         "name": "Базилик",
         "nameEn": "Basil",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Овощи",
         "name": "Баклажан",
         "nameEn": "Eggplant",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Овощи",
         "name": "Бобы",
         "nameEn": "Beans",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Овощи",
         "name": "Болгарский перец",
         "nameEn": "Bell Pepper",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Овощи",
         "name": "Брокколи",
         "nameEn": "Broccoli",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Овощи",
         "name": "Брюква",
         "nameEn": "Rutabaga",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Овощи",
         "name": "Брюссельская капуста",
         "nameEn": "Brussels sprouts",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -2055,14 +2064,16 @@
         "category": "Овощи",
         "name": "Горох",
         "nameEn": "Peas",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Овощи",
         "name": "Грибы",
         "nameEn": "Mushrooms",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
@@ -2070,6 +2081,7 @@
         "name": "Дайкон",
         "nameEn": "Daikon radish",
         "action": "update-image",
+        "refresh": true,
         "hint": "a long white daikon radish"
       },
       {
@@ -2077,14 +2089,16 @@
         "category": "Овощи",
         "name": "Зеленый лук",
         "nameEn": "Green onion",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Овощи",
         "name": "Имбирь",
         "nameEn": "Ginger",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
@@ -2092,6 +2106,7 @@
         "name": "Кабачок",
         "nameEn": "Squash",
         "action": "update-image",
+        "refresh": true,
         "hint": "a light-green zucchini, not a cucumber"
       },
       {
@@ -2099,21 +2114,24 @@
         "category": "Овощи",
         "name": "Капуста",
         "nameEn": "Cabbage",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Овощи",
         "name": "Капуста Кале",
         "nameEn": "Kale",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Овощи",
         "name": "Картофель",
         "nameEn": "Potato",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -2128,6 +2146,7 @@
         "name": "Кинза",
         "nameEn": "Cilantro",
         "action": "update-image",
+        "refresh": true,
         "hint": "a bunch of cilantro"
       },
       {
@@ -2135,42 +2154,48 @@
         "category": "Овощи",
         "name": "Краснокочанная капуста",
         "nameEn": "Red cabbage",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Овощи",
         "name": "Кукуруза",
         "nameEn": "Corn",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Овощи",
         "name": "Лук",
         "nameEn": "Onion",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Овощи",
         "name": "Лук-порей",
         "nameEn": "Leeks",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Овощи",
         "name": "Лук-шалот",
         "nameEn": "Shallots",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Овощи",
         "name": "Морковь",
         "nameEn": "Carrot",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
@@ -2178,6 +2203,7 @@
         "name": "Мята",
         "nameEn": "Mint",
         "action": "update-image",
+        "refresh": true,
         "hint": "a sprig of fresh mint"
       },
       {
@@ -2185,7 +2211,8 @@
         "category": "Овощи",
         "name": "Нут (турецкий горох)",
         "nameEn": "Chickpeas (garbanzo beans)",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -2199,49 +2226,56 @@
         "category": "Овощи",
         "name": "Огурец",
         "nameEn": "Cucumber",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Овощи",
         "name": "Окра",
         "nameEn": "Okra",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Овощи",
         "name": "Оливки",
         "nameEn": "Olives",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Овощи",
         "name": "Пастернак",
         "nameEn": "Parsnip",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Овощи",
         "name": "Пекинская капуста",
         "nameEn": "Napa cabbage",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Овощи",
         "name": "Перец",
         "nameEn": "Peppers",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Овощи",
         "name": "Перец чили",
         "nameEn": "Chili Pepper",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
@@ -2249,6 +2283,7 @@
         "name": "Петрушка",
         "nameEn": "Parsley",
         "action": "update-image",
+        "refresh": true,
         "hint": "a bunch of flat-leaf parsley"
       },
       {
@@ -2256,7 +2291,8 @@
         "category": "Овощи",
         "name": "Помидор",
         "nameEn": "Tomato",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -2271,6 +2307,7 @@
         "name": "Помидоры черри",
         "nameEn": "Cherry tomatoes",
         "action": "update-image",
+        "refresh": true,
         "hint": "a sprig of cherry tomatoes"
       },
       {
@@ -2278,14 +2315,16 @@
         "category": "Овощи",
         "name": "Редис",
         "nameEn": "Radishes",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Овощи",
         "name": "Репа",
         "nameEn": "Turnips",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
@@ -2293,6 +2332,7 @@
         "name": "Розмарин",
         "nameEn": "Rosemary",
         "action": "update-image",
+        "refresh": true,
         "hint": "two sprigs of rosemary"
       },
       {
@@ -2300,35 +2340,40 @@
         "category": "Овощи",
         "name": "Ростки маша",
         "nameEn": "Bean sprouts",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Овощи",
         "name": "Руккола",
         "nameEn": "Arugula",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Овощи",
         "name": "Салат",
         "nameEn": "Lettuce",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Овощи",
         "name": "Свекла",
         "nameEn": "Beets",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Овощи",
         "name": "Сельдерей",
         "nameEn": "Celery",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -2342,28 +2387,32 @@
         "category": "Овощи",
         "name": "Сладкий картофель",
         "nameEn": "Sweet potatoes",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Овощи",
         "name": "Спаржа",
         "nameEn": "Asparagus",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Овощи",
         "name": "Стручковая фасоль",
         "nameEn": "Green beans",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Овощи",
         "name": "Тыква",
         "nameEn": "Pumpkin",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
@@ -2371,6 +2420,7 @@
         "name": "Укроп",
         "nameEn": "Dill",
         "action": "update-image",
+        "refresh": true,
         "hint": "a bunch of feathery dill"
       },
       {
@@ -2378,14 +2428,16 @@
         "category": "Овощи",
         "name": "Фенхель",
         "nameEn": "Fennel",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Овощи",
         "name": "Халапеньо",
         "nameEn": "Jalapeño",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
@@ -2393,6 +2445,7 @@
         "name": "Хрен",
         "nameEn": "Horseradish",
         "action": "update-image",
+        "refresh": true,
         "hint": "a horseradish root"
       },
       {
@@ -2400,7 +2453,8 @@
         "category": "Овощи",
         "name": "Цветная капуста",
         "nameEn": "Cauliflower",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -2414,7 +2468,8 @@
         "category": "Овощи",
         "name": "Чеснок",
         "nameEn": "Garlic",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
@@ -2422,6 +2477,7 @@
         "name": "Чечевица",
         "nameEn": "Lentils",
         "action": "update-image",
+        "refresh": true,
         "hint": "a small pile of orange lentils"
       },
       {
@@ -2429,49 +2485,56 @@
         "category": "Овощи",
         "name": "Шпинат",
         "nameEn": "Spinach",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Фрукты",
         "name": "Абрикос",
         "nameEn": "Apricot",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Фрукты",
         "name": "Айва",
         "nameEn": "Quince",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Фрукты",
         "name": "Ананас",
         "nameEn": "Pineapple",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Фрукты",
         "name": "Апельсин",
         "nameEn": "Orange",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Фрукты",
         "name": "Арбуз",
         "nameEn": "Watermelon",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Фрукты",
         "name": "Банан",
         "nameEn": "Banana",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -2485,63 +2548,72 @@
         "category": "Фрукты",
         "name": "Брусника",
         "nameEn": "Lingonberries",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Фрукты",
         "name": "Виноград",
         "nameEn": "Grapes",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Фрукты",
         "name": "Вишня",
         "nameEn": "Cherry",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Фрукты",
         "name": "Гранат",
         "nameEn": "Pomegranate",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Фрукты",
         "name": "Грейпфрут",
         "nameEn": "Grapefruit",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Фрукты",
         "name": "Груша",
         "nameEn": "Pear",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Фрукты",
         "name": "Дыни",
         "nameEn": "Melons",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Фрукты",
         "name": "Ежевика",
         "nameEn": "Blackberries",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Фрукты",
         "name": "Инжир",
         "nameEn": "Figs",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -2555,63 +2627,72 @@
         "category": "Фрукты",
         "name": "Киви",
         "nameEn": "Kiwi",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Фрукты",
         "name": "Клубника",
         "nameEn": "Strawberry",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Фрукты",
         "name": "Клюква",
         "nameEn": "Cranberries",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Фрукты",
         "name": "Кокос",
         "nameEn": "Coconut",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Фрукты",
         "name": "Крыжовник",
         "nameEn": "Gooseberries",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Фрукты",
         "name": "Лайм",
         "nameEn": "Lime",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Фрукты",
         "name": "Лимон",
         "nameEn": "Lemon",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Фрукты",
         "name": "Личи",
         "nameEn": "Lychee",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Фрукты",
         "name": "Малина",
         "nameEn": "Raspberries",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -2625,28 +2706,32 @@
         "category": "Фрукты",
         "name": "Манго",
         "nameEn": "Mango",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Фрукты",
         "name": "Мандарин",
         "nameEn": "Mandarin",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Фрукты",
         "name": "Маракуйя",
         "nameEn": "Passion fruit",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Фрукты",
         "name": "Нектарины",
         "nameEn": "Nectarines",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
@@ -2654,6 +2739,7 @@
         "name": "Облепиха",
         "nameEn": "Sea buckthorn",
         "action": "update-image",
+        "refresh": true,
         "hint": "a branch of orange sea buckthorn berries"
       },
       {
@@ -2661,28 +2747,32 @@
         "category": "Фрукты",
         "name": "Папайя",
         "nameEn": "Papaya",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Фрукты",
         "name": "Персик",
         "nameEn": "Peach",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Фрукты",
         "name": "Питахайя",
         "nameEn": "Dragon fruit",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Фрукты",
         "name": "Помело",
         "nameEn": "Pomelo",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -2696,7 +2786,8 @@
         "category": "Фрукты",
         "name": "Слива",
         "nameEn": "Plum",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
@@ -2704,6 +2795,7 @@
         "name": "Смородина",
         "nameEn": "Currants",
         "action": "update-image",
+        "refresh": true,
         "hint": "a cluster of blackcurrants"
       },
       {
@@ -2711,28 +2803,32 @@
         "category": "Фрукты",
         "name": "Фейхоа",
         "nameEn": "Feijoa",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Фрукты",
         "name": "Хурма",
         "nameEn": "Persimmon",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Фрукты",
         "name": "Черника",
         "nameEn": "Blueberry",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Фрукты",
         "name": "Яблоко",
         "nameEn": "Apple",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
@@ -2740,6 +2836,7 @@
         "name": "Брынза",
         "nameEn": "Feta cheese",
         "action": "update-image",
+        "refresh": true,
         "hint": "a white block of feta"
       },
       {
@@ -2748,6 +2845,7 @@
         "name": "Глазированный сырок",
         "nameEn": "Glazed curd snack",
         "action": "update-image",
+        "refresh": true,
         "hint": "a small chocolate-glazed curd bar"
       },
       {
@@ -2755,7 +2853,8 @@
         "category": "Молочные продукты",
         "name": "Йогурт",
         "nameEn": "Yogurt",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -2769,21 +2868,24 @@
         "category": "Молочные продукты",
         "name": "Масло сливочное",
         "nameEn": "Butter",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Молочные продукты",
         "name": "Молоко",
         "nameEn": "Milk",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Молочные продукты",
         "name": "Мороженое",
         "nameEn": "Ice Cream",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
@@ -2791,6 +2893,7 @@
         "name": "Моцарелла",
         "nameEn": "Mozzarella",
         "action": "update-image",
+        "refresh": true,
         "hint": "white mozzarella balls"
       },
       {
@@ -2799,6 +2902,7 @@
         "name": "Пармезан",
         "nameEn": "Parmesan",
         "action": "update-image",
+        "refresh": true,
         "hint": "a wedge of hard parmesan"
       },
       {
@@ -2807,6 +2911,7 @@
         "name": "Плавленый сыр",
         "nameEn": "Processed cheese",
         "action": "update-image",
+        "refresh": true,
         "hint": "a round box of cheese wedges"
       },
       {
@@ -2814,21 +2919,24 @@
         "category": "Молочные продукты",
         "name": "Сметана",
         "nameEn": "Sour Cream",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Молочные продукты",
         "name": "Сыр",
         "nameEn": "Cheese",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Молочные продукты",
         "name": "Творог",
         "nameEn": "Cottage Cheese",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -2843,6 +2951,7 @@
         "name": "Топлёное масло",
         "nameEn": "Ghee",
         "action": "update-image",
+        "refresh": true,
         "hint": "a glass jar of golden ghee"
       },
       {
@@ -2850,14 +2959,16 @@
         "category": "Молочные продукты",
         "name": "Яйца",
         "nameEn": "Eggs",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Хлеб и выпечка",
         "name": "Багет",
         "nameEn": "Baguette",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
@@ -2865,6 +2976,7 @@
         "name": "Батон",
         "nameEn": "White loaf",
         "action": "update-image",
+        "refresh": true,
         "hint": "an oval Russian white loaf with diagonal cuts"
       },
       {
@@ -2872,35 +2984,40 @@
         "category": "Хлеб и выпечка",
         "name": "Блины",
         "nameEn": "Pancakes",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Хлеб и выпечка",
         "name": "Бублик",
         "nameEn": "Bagel",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Хлеб и выпечка",
         "name": "Вафли",
         "nameEn": "Waffles",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Хлеб и выпечка",
         "name": "Кекс",
         "nameEn": "Cupcake",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Хлеб и выпечка",
         "name": "Крендель",
         "nameEn": "Pretzel",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -2914,7 +3031,8 @@
         "category": "Хлеб и выпечка",
         "name": "Круассан",
         "nameEn": "Croissant",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
@@ -2922,6 +3040,7 @@
         "name": "Лаваш",
         "nameEn": "Lavash",
         "action": "update-image",
+        "refresh": true,
         "hint": "a folded thin flatbread"
       },
       {
@@ -2929,42 +3048,48 @@
         "category": "Хлеб и выпечка",
         "name": "Маффин",
         "nameEn": "Muffin",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Хлеб и выпечка",
         "name": "Печенье",
         "nameEn": "Cookies",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Хлеб и выпечка",
         "name": "Пирог",
         "nameEn": "Pie",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Хлеб и выпечка",
         "name": "Пита",
         "nameEn": "Pita bread",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Хлеб и выпечка",
         "name": "Пончик",
         "nameEn": "Donut",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Хлеб и выпечка",
         "name": "Сухарики",
         "nameEn": "Croutons",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
@@ -2972,6 +3097,7 @@
         "name": "Сушки",
         "nameEn": "Sushki",
         "action": "update-image",
+        "refresh": true,
         "hint": "a few small crunchy bread rings"
       }
     ]
@@ -2986,28 +3112,32 @@
         "category": "Хлеб и выпечка",
         "name": "Торт",
         "nameEn": "Cake",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Хлеб и выпечка",
         "name": "Хлеб",
         "nameEn": "Bread",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Мясо и мясные продукты",
         "name": "Баранина",
         "nameEn": "Lamb",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Мясо и мясные продукты",
         "name": "Бекон",
         "nameEn": "Bacon",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
@@ -3015,6 +3145,7 @@
         "name": "Варёная колбаса",
         "nameEn": "Bologna",
         "action": "update-image",
+        "refresh": true,
         "hint": "a pink boiled sausage with a slice cut"
       },
       {
@@ -3022,28 +3153,32 @@
         "category": "Мясо и мясные продукты",
         "name": "Ветчина",
         "nameEn": "Ham",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Мясо и мясные продукты",
         "name": "Говядина",
         "nameEn": "Beef",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Мясо и мясные продукты",
         "name": "Индейка",
         "nameEn": "Turkey",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Мясо и мясные продукты",
         "name": "Куриное филе",
         "nameEn": "Chicken breast",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -3057,63 +3192,72 @@
         "category": "Мясо и мясные продукты",
         "name": "Куриные крылья",
         "nameEn": "Chicken wings",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Мясо и мясные продукты",
         "name": "Курица",
         "nameEn": "Chicken",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Мясо и мясные продукты",
         "name": "Мясо на кости",
         "nameEn": "Meat on Bone",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Мясо и мясные продукты",
         "name": "Мясо осла",
         "nameEn": "Donkey meat",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Мясо и мясные продукты",
         "name": "Печень",
         "nameEn": "Liver",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Мясо и мясные продукты",
         "name": "Салями",
         "nameEn": "Salami",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Мясо и мясные продукты",
         "name": "Свинина",
         "nameEn": "Pork",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Мясо и мясные продукты",
         "name": "Сосиски",
         "nameEn": "Sausages",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Мясо и мясные продукты",
         "name": "Стейк",
         "nameEn": "Steak",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -3127,63 +3271,72 @@
         "category": "Мясо и мясные продукты",
         "name": "Утка",
         "nameEn": "Duck",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Мясо и мясные продукты",
         "name": "Фарш",
         "nameEn": "Ground meat",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Консервы и готовая еда",
         "name": "Бургер",
         "nameEn": "Burger",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Консервы и готовая еда",
         "name": "Буррито",
         "nameEn": "Burrito",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Консервы и готовая еда",
         "name": "Консервы",
         "nameEn": "Canned Food",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Консервы и готовая еда",
         "name": "Лапша",
         "nameEn": "Noodles",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Консервы и готовая еда",
         "name": "Паста",
         "nameEn": "Pasta",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Консервы и готовая еда",
         "name": "Пицца",
         "nameEn": "Pizza",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Консервы и готовая еда",
         "name": "Салат готовый",
         "nameEn": "Ready Salad",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -3197,63 +3350,72 @@
         "category": "Консервы и готовая еда",
         "name": "Соевый соус",
         "nameEn": "Soy Sauce",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Консервы и готовая еда",
         "name": "Соленые огурцы",
         "nameEn": "Pickles",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Консервы и готовая еда",
         "name": "Суп",
         "nameEn": "Soup",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Консервы и готовая еда",
         "name": "Суши",
         "nameEn": "Sushi",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Консервы и готовая еда",
         "name": "Сэндвич",
         "nameEn": "Sandwich",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Консервы и готовая еда",
         "name": "Тако",
         "nameEn": "Taco",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Консервы и готовая еда",
         "name": "Тофу",
         "nameEn": "Tofu",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Консервы и готовая еда",
         "name": "Хумус",
         "nameEn": "Hummus",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Консервы и готовая еда",
         "name": "Шаурма",
         "nameEn": "Shawarma",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -3267,63 +3429,72 @@
         "category": "Консервы и готовая еда",
         "name": "Яблочное пюре",
         "nameEn": "Applesauce",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Напитки",
         "name": "Вино",
         "nameEn": "Wine",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Напитки",
         "name": "Виски",
         "nameEn": "Whiskey",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Напитки",
         "name": "Вода",
         "nameEn": "Water",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Напитки",
         "name": "Газировка",
         "nameEn": "Soda",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Напитки",
         "name": "Клюквенный сок",
         "nameEn": "Cranberry juice",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Напитки",
         "name": "Коктейль",
         "nameEn": "Cocktail",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Напитки",
         "name": "Кофе",
         "nameEn": "Coffee",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Напитки",
         "name": "Миндальное молоко",
         "nameEn": "Almond milk",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -3337,63 +3508,72 @@
         "category": "Напитки",
         "name": "Пиво",
         "nameEn": "Beer",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Напитки",
         "name": "Сок",
         "nameEn": "Juice",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Напитки",
         "name": "Томатный сок",
         "nameEn": "Tomato juice",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Напитки",
         "name": "Чай",
         "nameEn": "Tea",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Напитки",
         "name": "Шампанское",
         "nameEn": "Champagne",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Напитки",
         "name": "Яблочный сок",
         "nameEn": "Apple juice",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Бытовая химия",
         "name": "Ведро",
         "nameEn": "Bucket",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Бытовая химия",
         "name": "Веник",
         "nameEn": "Broom",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Бытовая химия",
         "name": "Губка",
         "nameEn": "Sponge",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -3407,63 +3587,72 @@
         "category": "Бытовая химия",
         "name": "Корзина для белья",
         "nameEn": "Laundry Basket",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Бытовая химия",
         "name": "Мешки для мусора",
         "nameEn": "Trash bags",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Бытовая химия",
         "name": "Моющее средство",
         "nameEn": "Detergent",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Бытовая химия",
         "name": "Мыло",
         "nameEn": "Soap",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Бытовая химия",
         "name": "Пена для ванны",
         "nameEn": "Bubble Bath",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Бытовая химия",
         "name": "Резиновые перчатки",
         "nameEn": "Rubber gloves",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Бытовая химия",
         "name": "Туалетная бумага",
         "nameEn": "Toilet Paper",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Бытовая химия",
         "name": "Чистящее средство",
         "nameEn": "Cleaning Agent",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Товары для дома",
         "name": "Батарейки",
         "nameEn": "Batteries",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -3477,63 +3666,72 @@
         "category": "Товары для дома",
         "name": "Бритва",
         "nameEn": "Razor",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Товары для дома",
         "name": "Бумажные полотенца",
         "nameEn": "Paper towels",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Товары для дома",
         "name": "Игрушка",
         "nameEn": "Toy",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Товары для дома",
         "name": "Коробка",
         "nameEn": "Box",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Товары для дома",
         "name": "Лампочка",
         "nameEn": "Light Bulb",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Товары для дома",
         "name": "Одноразовая посуда",
         "nameEn": "Disposable plates",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Товары для дома",
         "name": "Пакеты для запекания",
         "nameEn": "Oven bags",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Товары для дома",
         "name": "Пакеты с застёжкой",
         "nameEn": "Zip bags",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Товары для дома",
         "name": "Пергамент",
         "nameEn": "Baking paper",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -3547,63 +3745,72 @@
         "category": "Товары для дома",
         "name": "Пищевая плёнка",
         "nameEn": "Plastic wrap",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Товары для дома",
         "name": "Подарочная упаковка",
         "nameEn": "Gift Wrap",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Товары для дома",
         "name": "Растение",
         "nameEn": "Plant",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Товары для дома",
         "name": "Салфетки",
         "nameEn": "Napkins",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Товары для дома",
         "name": "Свечи",
         "nameEn": "Candles",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Товары для дома",
         "name": "Спички",
         "nameEn": "Matches",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Товары для дома",
         "name": "Фольга",
         "nameEn": "Aluminum foil",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Аптека",
         "name": "Бинт",
         "nameEn": "Gauze roll",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Аптека",
         "name": "Витамины",
         "nameEn": "Vitamins",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -3617,63 +3824,72 @@
         "category": "Аптека",
         "name": "Зубная нить",
         "nameEn": "Dental floss",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Аптека",
         "name": "Зубная паста",
         "nameEn": "Toothpaste",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Аптека",
         "name": "Зубная щетка",
         "nameEn": "Toothbrush",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Аптека",
         "name": "Крем",
         "nameEn": "Cream",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Аптека",
         "name": "Крем для лица",
         "nameEn": "Face cream",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Аптека",
         "name": "Медицинские маски",
         "nameEn": "Face masks",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Аптека",
         "name": "Пластырь",
         "nameEn": "Bandage",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Аптека",
         "name": "Таблетки",
         "nameEn": "Pills",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Аптека",
         "name": "Термометр",
         "nameEn": "Thermometer",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -3687,42 +3903,48 @@
         "category": "Аптека",
         "name": "Шприц",
         "nameEn": "Syringe",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Косметика",
         "name": "Ватные диски",
         "nameEn": "Cotton pads",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Косметика",
         "name": "Ватные палочки",
         "nameEn": "Cotton swabs",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Косметика",
         "name": "Лак для ногтей",
         "nameEn": "Nail polish",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Косметика",
         "name": "Помада",
         "nameEn": "Lipstick",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Косметика",
         "name": "Тушь для ресниц",
         "nameEn": "Mascara",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
@@ -3730,6 +3952,7 @@
         "name": "Зефир",
         "nameEn": "Zefir",
         "action": "update-image",
+        "refresh": true,
         "hint": "two pastel zefir marshmallows"
       },
       {
@@ -3738,6 +3961,7 @@
         "name": "Конфеты",
         "nameEn": "Candies",
         "action": "update-image",
+        "refresh": true,
         "hint": "wrapped bonbons"
       },
       {
@@ -3745,7 +3969,8 @@
         "category": "Сладости",
         "name": "Леденец",
         "nameEn": "Lollipop",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -3759,21 +3984,24 @@
         "category": "Сладости",
         "name": "Мармелад",
         "nameEn": "Gummy candy",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Сладости",
         "name": "Мёд",
         "nameEn": "Honey",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Сладости",
         "name": "Попкорн",
         "nameEn": "Popcorn",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
@@ -3781,6 +4009,7 @@
         "name": "Пряники",
         "nameEn": "Pryaniki",
         "action": "update-image",
+        "refresh": true,
         "hint": "glazed round gingerbread cookies"
       },
       {
@@ -3788,35 +4017,40 @@
         "category": "Крупы и макароны",
         "name": "Гречка",
         "nameEn": "Buckwheat",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Крупы и макароны",
         "name": "Гритс",
         "nameEn": "Grits",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Крупы и макароны",
         "name": "Мамалыга",
         "nameEn": "Corn grits",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Крупы и макароны",
         "name": "Мука",
         "nameEn": "Flour",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Крупы и макароны",
         "name": "Овсянка",
         "nameEn": "Oatmeal",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -3830,63 +4064,72 @@
         "category": "Крупы и макароны",
         "name": "Паста ангельские волосы",
         "nameEn": "Angel hair pasta",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Крупы и макароны",
         "name": "Перловка",
         "nameEn": "Pearl Barley",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Крупы и макароны",
         "name": "Пшено",
         "nameEn": "Millet",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Крупы и макароны",
         "name": "Рис",
         "nameEn": "Rice",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Крупы и макароны",
         "name": "Спагетти",
         "nameEn": "Spaghetti",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Орехи и Сухофрукты",
         "name": "Арахис",
         "nameEn": "Peanuts",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Орехи и Сухофрукты",
         "name": "Арахисовое масло",
         "nameEn": "Peanut butter",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Орехи и Сухофрукты",
         "name": "Грецкий орех",
         "nameEn": "Walnuts",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Орехи и Сухофрукты",
         "name": "Изюм",
         "nameEn": "Raisins",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -3900,35 +4143,40 @@
         "category": "Орехи и Сухофрукты",
         "name": "Кедровые орехи",
         "nameEn": "Pine nuts",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Орехи и Сухофрукты",
         "name": "Кешью",
         "nameEn": "Cashews",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Орехи и Сухофрукты",
         "name": "Кокосовая стружка",
         "nameEn": "Coconut flakes",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Орехи и Сухофрукты",
         "name": "Кунжут",
         "nameEn": "Sesame seeds",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Орехи и Сухофрукты",
         "name": "Курага",
         "nameEn": "Dried Apricots",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
@@ -3936,6 +4184,7 @@
         "name": "Льняное семя",
         "nameEn": "Flaxseed",
         "action": "update-image",
+        "refresh": true,
         "hint": "a small pile of shiny brown flax seeds"
       },
       {
@@ -3943,21 +4192,24 @@
         "category": "Орехи и Сухофрукты",
         "name": "Миндаль",
         "nameEn": "Almonds",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Орехи и Сухофрукты",
         "name": "Орехи",
         "nameEn": "Nuts",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Орехи и Сухофрукты",
         "name": "Пекан",
         "nameEn": "Pecans",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -3971,63 +4223,72 @@
         "category": "Орехи и Сухофрукты",
         "name": "Семена чиа",
         "nameEn": "Chia seeds",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Орехи и Сухофрукты",
         "name": "Семечки",
         "nameEn": "Sunflower seeds",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Орехи и Сухофрукты",
         "name": "Сушёная клюква",
         "nameEn": "Dried cranberries",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Орехи и Сухофрукты",
         "name": "Тыквенные семечки",
         "nameEn": "Pumpkin seeds",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Орехи и Сухофрукты",
         "name": "Финики",
         "nameEn": "Dates",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Орехи и Сухофрукты",
         "name": "Фисташки",
         "nameEn": "Pistachios",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Орехи и Сухофрукты",
         "name": "Фундук",
         "nameEn": "Hazelnuts",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Орехи и Сухофрукты",
         "name": "Чернослив",
         "nameEn": "Prunes",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Масла и соусы",
         "name": "Горчица",
         "nameEn": "Mustard",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -4041,56 +4302,64 @@
         "category": "Масла и соусы",
         "name": "Кетчуп",
         "nameEn": "Ketchup",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Масла и соусы",
         "name": "Корица",
         "nameEn": "Cinnamon",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Масла и соусы",
         "name": "Куркума",
         "nameEn": "Turmeric",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Масла и соусы",
         "name": "Майонез",
         "nameEn": "Mayonnaise",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Масла и соусы",
         "name": "Оливковое масло",
         "nameEn": "Olive Oil",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Масла и соусы",
         "name": "Подсолнечное масло",
         "nameEn": "Sunflower Oil",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Масла и соусы",
         "name": "Томатная паста",
         "nameEn": "Tomato Paste",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Масла и соусы",
         "name": "Уксус",
         "nameEn": "Vinegar",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
@@ -4098,6 +4367,7 @@
         "name": "Чёрный перец",
         "nameEn": "Black pepper",
         "action": "update-image",
+        "refresh": true,
         "hint": "a pepper mill"
       }
     ]
@@ -4112,35 +4382,40 @@
         "category": "Замороженные продукты",
         "name": "Вареники",
         "nameEn": "Vareniki",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Замороженные продукты",
         "name": "Замороженные овощи",
         "nameEn": "Frozen Vegetables",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Замороженные продукты",
         "name": "Замороженные ягоды",
         "nameEn": "Packed Frozen Berries",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Замороженные продукты",
         "name": "Картофель фри",
         "nameEn": "French fries",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Замороженные продукты",
         "name": "Котлеты",
         "nameEn": "Cutlets",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
@@ -4148,6 +4423,7 @@
         "name": "Лёд",
         "nameEn": "Ice",
         "action": "update-image",
+        "refresh": true,
         "hint": "a bag of ice cubes"
       },
       {
@@ -4155,21 +4431,24 @@
         "category": "Замороженные продукты",
         "name": "Наггетсы",
         "nameEn": "Chicken nuggets",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Замороженные продукты",
         "name": "Пельмени",
         "nameEn": "Dumplings",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Замороженные продукты",
         "name": "Пицца замороженная",
         "nameEn": "Frozen Pizza",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -4183,63 +4462,72 @@
         "category": "Замороженные продукты",
         "name": "Рыбные палочки",
         "nameEn": "Fish sticks",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Рыба и морепродукты",
         "name": "Анчоусы",
         "nameEn": "Anchovies",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Рыба и морепродукты",
         "name": "Икра",
         "nameEn": "Caviar",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Рыба и морепродукты",
         "name": "Кальмар",
         "nameEn": "Squid",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Рыба и морепродукты",
         "name": "Карп",
         "nameEn": "Carp",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Рыба и морепродукты",
         "name": "Краб",
         "nameEn": "Crab",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Рыба и морепродукты",
         "name": "Креветки",
         "nameEn": "Shrimp",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Рыба и морепродукты",
         "name": "Лобстер",
         "nameEn": "Lobster",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Рыба и морепродукты",
         "name": "Лосось",
         "nameEn": "Salmon",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -4253,63 +4541,72 @@
         "category": "Рыба и морепродукты",
         "name": "Мидии",
         "nameEn": "Mussels",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Рыба и морепродукты",
         "name": "Минтай",
         "nameEn": "Pollock",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Рыба и морепродукты",
         "name": "Морские гребешки",
         "nameEn": "Scallops",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Рыба и морепродукты",
         "name": "Морской окунь",
         "nameEn": "Sea bass",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Рыба и морепродукты",
         "name": "Осьминог",
         "nameEn": "Octopus",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Рыба и морепродукты",
         "name": "Палтус",
         "nameEn": "Halibut",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Рыба и морепродукты",
         "name": "Рыба",
         "nameEn": "Fish",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Рыба и морепродукты",
         "name": "Сардины",
         "nameEn": "Sardines",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Рыба и морепродукты",
         "name": "Сельдь",
         "nameEn": "Herring",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -4323,63 +4620,72 @@
         "category": "Рыба и морепродукты",
         "name": "Скумбрия",
         "nameEn": "Mackerel",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Рыба и морепродукты",
         "name": "Тилапия",
         "nameEn": "Tilapia",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Рыба и морепродукты",
         "name": "Треска",
         "nameEn": "Cod",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Рыба и морепродукты",
         "name": "Тунец",
         "nameEn": "Tuna",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Рыба и морепродукты",
         "name": "Устрицы",
         "nameEn": "Oysters",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Рыба и морепродукты",
         "name": "Форель",
         "nameEn": "Trout",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Детское питание",
         "name": "Детская каша",
         "nameEn": "Baby Cereal",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Детское питание",
         "name": "Детская смесь",
         "nameEn": "Baby Formula",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 9,
         "category": "Детское питание",
         "name": "Детский йогурт",
         "nameEn": "Yogurt for kids",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -4393,56 +4699,64 @@
         "category": "Детское питание",
         "name": "Детский сок",
         "nameEn": "Juice for kids",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 2,
         "category": "Детское питание",
         "name": "Детское печенье",
         "nameEn": "Baby Cookies",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 3,
         "category": "Детское питание",
         "name": "Детское пюре",
         "nameEn": "Baby Puree",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 4,
         "category": "Корм для животных",
         "name": "Корм для кошек",
         "nameEn": "Cat Food",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 5,
         "category": "Корм для животных",
         "name": "Корм для собак",
         "nameEn": "Dog Food",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 6,
         "category": "Корм для животных",
         "name": "Лакомства для кошек",
         "nameEn": "Cat Treats",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 7,
         "category": "Корм для животных",
         "name": "Лакомства для собак",
         "nameEn": "Dog Treats",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       },
       {
         "cell": 8,
         "category": "Корм для животных",
         "name": "Наполнитель для туалета",
         "nameEn": "Cat Litter",
-        "action": "update-image"
+        "action": "update-image",
+        "refresh": true
       }
     ]
   },
@@ -4458,6 +4772,7 @@
         "name": "Греческий йогурт",
         "nameEn": "Greek yogurt",
         "action": "update-image",
+        "refresh": true,
         "text": true
       },
       {
@@ -4466,6 +4781,7 @@
         "name": "Кефир",
         "nameEn": "Kefir",
         "action": "update-image",
+        "refresh": true,
         "hint": "a white carton of kefir",
         "text": true
       },
@@ -4475,6 +4791,7 @@
         "name": "Овсяное молоко",
         "nameEn": "Oat milk",
         "action": "update-image",
+        "refresh": true,
         "hint": "a carton of oat milk",
         "text": true
       },
@@ -4484,6 +4801,7 @@
         "name": "Ряженка",
         "nameEn": "Ryazhenka",
         "action": "update-image",
+        "refresh": true,
         "hint": "a glass bottle of creamy beige baked milk",
         "text": true
       },
@@ -4493,6 +4811,7 @@
         "name": "Сгущённое молоко",
         "nameEn": "Condensed milk",
         "action": "update-image",
+        "refresh": true,
         "hint": "a tin of condensed milk",
         "text": true
       },
@@ -4502,6 +4821,7 @@
         "name": "Сливки",
         "nameEn": "Heavy cream",
         "action": "update-image",
+        "refresh": true,
         "hint": "a small carton of cream",
         "text": true
       },
@@ -4511,6 +4831,7 @@
         "name": "Творожный сыр",
         "nameEn": "Cream cheese",
         "action": "update-image",
+        "refresh": true,
         "hint": "a tub of cream cheese",
         "text": true
       },
@@ -4520,6 +4841,7 @@
         "name": "Булочки для бургеров",
         "nameEn": "Burger buns",
         "action": "update-image",
+        "refresh": true,
         "text": true
       },
       {
@@ -4528,6 +4850,7 @@
         "name": "Тортилья",
         "nameEn": "Tortillas",
         "action": "update-image",
+        "refresh": true,
         "text": true
       }
     ]
@@ -4544,6 +4867,7 @@
         "name": "Хлебцы",
         "nameEn": "Crispbread",
         "action": "update-image",
+        "refresh": true,
         "text": true
       },
       {
@@ -4552,6 +4876,7 @@
         "name": "Варенье",
         "nameEn": "Jam",
         "action": "update-image",
+        "refresh": true,
         "text": true
       },
       {
@@ -4560,6 +4885,7 @@
         "name": "Халва",
         "nameEn": "Halva",
         "action": "update-image",
+        "refresh": true,
         "text": true
       },
       {
@@ -4568,6 +4894,7 @@
         "name": "Шоколад",
         "nameEn": "Chocolate bar",
         "action": "update-image",
+        "refresh": true,
         "text": true
       },
       {
@@ -4576,6 +4903,7 @@
         "name": "Булгур",
         "nameEn": "Bulgur",
         "action": "update-image",
+        "refresh": true,
         "text": true
       },
       {
@@ -4584,6 +4912,7 @@
         "name": "Дрожжи",
         "nameEn": "Yeast",
         "action": "update-image",
+        "refresh": true,
         "text": true
       },
       {
@@ -4592,6 +4921,7 @@
         "name": "Киноа",
         "nameEn": "Quinoa",
         "action": "update-image",
+        "refresh": true,
         "text": true
       },
       {
@@ -4600,6 +4930,7 @@
         "name": "Крахмал",
         "nameEn": "Starch",
         "action": "update-image",
+        "refresh": true,
         "text": true
       },
       {
@@ -4608,6 +4939,7 @@
         "name": "Кукурузные хлопья",
         "nameEn": "Corn flakes",
         "action": "update-image",
+        "refresh": true,
         "text": true
       }
     ]
@@ -4624,6 +4956,7 @@
         "name": "Кускус",
         "nameEn": "Couscous",
         "action": "update-image",
+        "refresh": true,
         "text": true
       },
       {
@@ -4632,6 +4965,7 @@
         "name": "Манка",
         "nameEn": "Semolina",
         "action": "update-image",
+        "refresh": true,
         "hint": "a pack of fine semolina",
         "text": true
       },
@@ -4641,6 +4975,7 @@
         "name": "Мюсли",
         "nameEn": "Granola",
         "action": "update-image",
+        "refresh": true,
         "text": true
       },
       {
@@ -4649,6 +4984,7 @@
         "name": "Разрыхлитель",
         "nameEn": "Baking powder",
         "action": "update-image",
+        "refresh": true,
         "text": true
       },
       {
@@ -4657,6 +4993,7 @@
         "name": "Сахар",
         "nameEn": "Sugar",
         "action": "update-image",
+        "refresh": true,
         "text": true
       },
       {
@@ -4665,6 +5002,7 @@
         "name": "Миндальное масло",
         "nameEn": "Almond butter",
         "action": "update-image",
+        "refresh": true,
         "hint": "an open jar of almond butter with an almond beside it",
         "text": true
       },
@@ -4674,6 +5012,7 @@
         "name": "Кунжутное масло",
         "nameEn": "Sesame oil",
         "action": "update-image",
+        "refresh": true,
         "text": true
       },
       {
@@ -4682,6 +5021,7 @@
         "name": "Острый соус",
         "nameEn": "Hot sauce",
         "action": "update-image",
+        "refresh": true,
         "text": true
       },
       {
@@ -4690,6 +5030,7 @@
         "name": "Паприка",
         "nameEn": "Paprika",
         "action": "update-image",
+        "refresh": true,
         "text": true
       }
     ]
@@ -4706,6 +5047,7 @@
         "name": "Песто",
         "nameEn": "Pesto",
         "action": "update-image",
+        "refresh": true,
         "text": true
       },
       {
@@ -4714,6 +5056,7 @@
         "name": "Сальса",
         "nameEn": "Salsa",
         "action": "update-image",
+        "refresh": true,
         "text": true
       },
       {
@@ -4722,6 +5065,7 @@
         "name": "Соль",
         "nameEn": "Salt",
         "action": "update-image",
+        "refresh": true,
         "text": true
       },
       {
@@ -4730,6 +5074,7 @@
         "name": "Соус барбекю",
         "nameEn": "BBQ sauce",
         "action": "update-image",
+        "refresh": true,
         "text": true
       },
       {
@@ -4738,6 +5083,7 @@
         "name": "Соус для пасты",
         "nameEn": "Pasta sauce",
         "action": "update-image",
+        "refresh": true,
         "hint": "a jar of red marinara sauce",
         "text": true
       },
@@ -4747,6 +5093,7 @@
         "name": "Соус ранч",
         "nameEn": "Ranch dressing",
         "action": "update-image",
+        "refresh": true,
         "text": true
       },
       {
@@ -4755,6 +5102,7 @@
         "name": "Тахини",
         "nameEn": "Tahini",
         "action": "update-image",
+        "refresh": true,
         "text": true
       },
       {
@@ -4763,6 +5111,7 @@
         "name": "Крабовые палочки",
         "nameEn": "Crab sticks",
         "action": "update-image",
+        "refresh": true,
         "text": true
       },
       {
@@ -4771,6 +5120,7 @@
         "name": "Морская капуста",
         "nameEn": "Seaweed salad",
         "action": "update-image",
+        "refresh": true,
         "text": true
       }
     ]

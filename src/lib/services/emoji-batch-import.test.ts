@@ -24,6 +24,7 @@ import {
   parseReplacementAuthorization,
   planProduct,
   sliceSheet,
+  type CatalogIndex,
   type CellPlan,
   type ManifestBatch,
   type ManifestCell,
@@ -41,6 +42,10 @@ const KEFIR: ManifestCell = {
   nameEn: 'Kefir',
   action: 'create',
 };
+
+// The identity a catalogue row has when a plan links it (name and category, as the importer reads them).
+const KEFIR_ROW = { isGlobal: true, name: 'Кефир', categoryId: 'c1' };
+const PEAR_ROW = { isGlobal: true, name: 'Груша', categoryId: 'c1' };
 
 describe('findBatchFiles', () => {
   it('finds the sheet, its English version and single re-generated cells', () => {
@@ -161,7 +166,15 @@ describe('planProduct', () => {
     products: new Map([
       [
         normalizeCatalogName('Сгущённое молоко'),
-        [{ id: 'p1', name: 'Сгущенное молоко', categoryId: 'c1', categoryName: dairy.name }],
+        [
+          {
+            id: 'p1',
+            ...KEFIR_ROW,
+            name: 'Сгущенное молоко',
+            categoryId: 'c1',
+            categoryName: dairy.name,
+          },
+        ],
       ],
       [
         normalizeCatalogName('Чай'),
@@ -182,6 +195,7 @@ describe('planProduct', () => {
       kind: 'link',
       productId: 'p1',
       productName: 'Сгущенное молоко',
+      categoryId: 'c1',
     });
   });
 
@@ -270,6 +284,7 @@ describe('planProduct for catalogue ids (AGE-1465)', () => {
       kind: 'link',
       productId: 'p-milk',
       productName: 'Сгущенное молоко',
+      categoryId: 'c1',
     });
   });
 
@@ -301,6 +316,7 @@ describe('planProduct for catalogue ids (AGE-1465)', () => {
       kind: 'link',
       productId: 'p-kefir',
       productName: 'Кефир',
+      categoryId: 'c1',
     });
   });
 
@@ -486,6 +502,7 @@ describe('applyCell', () => {
       },
       product: {
         update: vi.fn().mockResolvedValue({}),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         create: vi.fn().mockResolvedValue({}),
         findUnique: vi.fn().mockResolvedValue(null),
         findFirst: vi.fn().mockResolvedValue(null),
@@ -563,19 +580,25 @@ describe('applyCell', () => {
 
   it('keeps a stored English picture when only the Russian label sheet is imported', async () => {
     const prisma = fakePrisma();
+    prisma.product.findUnique.mockResolvedValue({
+      ...KEFIR_ROW,
+      imageUrl: null,
+      localizedImages: null,
+      isCustom: false,
+    });
     const upload = vi.fn(async () => 'https://utfs.io/f/ru.webp');
 
     await applyCell(
       prisma as unknown as PrismaClient,
       plan({
         images: { ru: Buffer.from('ru') },
-        product: { kind: 'link', productId: 'p1', productName: 'Кефир' },
+        product: { kind: 'link', productId: 'p1', productName: 'Кефир', categoryId: 'c1' },
       }),
       upload
     );
 
     expect(prisma.emojiLibraryItem.upsert.mock.calls[0][0].create.locale).toBe('ru');
-    expect(prisma.product.update.mock.calls[0][0].data).toEqual({
+    expect(prisma.product.updateMany.mock.calls[0][0].data).toEqual({
       isCustom: true,
       imageUrl: 'https://utfs.io/f/ru.webp',
     });
@@ -643,21 +666,27 @@ describe('applyCell', () => {
 
   it('reuses stored pictures on a re-run and only re-links the product', async () => {
     const prisma = fakePrisma();
+    prisma.product.findUnique.mockResolvedValue({
+      ...KEFIR_ROW,
+      imageUrl: null,
+      localizedImages: null,
+      isCustom: false,
+    });
     const upload = vi.fn();
 
     const result = await applyCell(
       prisma as unknown as PrismaClient,
       plan({
         stored: { ru: 'https://utfs.io/f/ru.webp', en: 'https://utfs.io/f/en.webp' },
-        product: { kind: 'link', productId: 'p1', productName: 'Кефир' },
+        product: { kind: 'link', productId: 'p1', productName: 'Кефир', categoryId: 'c1' },
       }),
       upload
     );
 
     expect(upload).not.toHaveBeenCalled();
     expect(result).toMatchObject({ uploaded: 0, product: 'linked' });
-    expect(prisma.product.update).toHaveBeenCalledWith({
-      where: { id: 'p1' },
+    expect(prisma.product.updateMany).toHaveBeenCalledWith({
+      where: { id: 'p1', ...KEFIR_ROW, imageUrl: null, localizedImages: { equals: Prisma.DbNull } },
       data: {
         isCustom: true,
         imageUrl: 'https://utfs.io/f/ru.webp',
@@ -887,11 +916,13 @@ describe('queue targets are matched by category and parent (AGE-1667 B1)', () =>
       kind: 'link',
       productId: 'sok-veg',
       productName: 'Сок',
+      categoryId: 'c3',
     });
     expect(planProduct(cell({ name: 'Сок', category: 'Фрукты' }), index)).toEqual({
       kind: 'link',
       productId: 'sok-fruit',
       productName: 'Сок',
+      categoryId: 'c2',
     });
   });
 
@@ -1098,9 +1129,11 @@ describe('queue writes are conditional on the state at write time (AGE-1667 B2)'
       imageUrl: string | null;
       localizedImages: Record<string, string> | null;
       isCustom: boolean;
-    } = { id: 'p1', imageUrl: null, localizedImages: null, isCustom: false };
+    } = { id: 'p1', ...KEFIR_ROW, imageUrl: null, localizedImages: null, isCustom: false };
     const row = liveRow(product);
-    // The picture is attached by hand after this run has read the product.
+    // The first read is the identity check before any upload; the picture is attached by hand after
+    // the second read, the one the write is conditioned on.
+    row.findUnique.mockImplementationOnce(async () => ({ ...product }));
     row.findUnique.mockImplementationOnce(async () => {
       const seen = { ...product };
       product.imageUrl = MANUAL;
@@ -1110,7 +1143,7 @@ describe('queue writes are conditional on the state at write time (AGE-1667 B2)'
 
     const result = await applyCell(
       prisma as unknown as PrismaClient,
-      queuePlan({ kind: 'link', productId: 'p1', productName: 'Кефир' }),
+      queuePlan({ kind: 'link', productId: 'p1', productName: 'Кефир', categoryId: 'c1' }),
       vi.fn(async () => QUEUED)
     );
 
@@ -1118,6 +1151,9 @@ describe('queue writes are conditional on the state at write time (AGE-1667 B2)'
     expect(row.updateMany).toHaveBeenCalledWith({
       where: {
         id: 'p1',
+        isGlobal: true,
+        name: 'Кефир',
+        categoryId: 'c1',
         imageUrl: null,
         localizedImages: { equals: Prisma.DbNull },
         imageUrlEn: null,
@@ -1160,7 +1196,13 @@ describe('queue writes are conditional on the state at write time (AGE-1667 B2)'
   });
 
   it('reports a conflict and writes nothing on a re-run after a manual replacement', async () => {
-    const product = { id: 'p1', imageUrl: MANUAL, localizedImages: null, isCustom: true };
+    const product = {
+      id: 'p1',
+      ...KEFIR_ROW,
+      imageUrl: MANUAL,
+      localizedImages: null,
+      isCustom: true,
+    };
     const row = liveRow(product);
     const library = libraryNone();
     library.findUnique.mockResolvedValue({
@@ -1178,7 +1220,7 @@ describe('queue writes are conditional on the state at write time (AGE-1667 B2)'
     const result = await applyCell(
       { emojiLibraryItem: library, product: row } as unknown as PrismaClient,
       queuePlan(
-        { kind: 'link', productId: 'p1', productName: 'Кефир' },
+        { kind: 'link', productId: 'p1', productName: 'Кефир', categoryId: 'c1' },
         { stored: { ru: QUEUED } }
       ),
       upload
@@ -1192,7 +1234,13 @@ describe('queue writes are conditional on the state at write time (AGE-1667 B2)'
   });
 
   it('leaves a product that already holds the queued picture unchanged on a re-run', async () => {
-    const product = { id: 'p1', imageUrl: QUEUED, localizedImages: null, isCustom: true };
+    const product = {
+      id: 'p1',
+      ...KEFIR_ROW,
+      imageUrl: QUEUED,
+      localizedImages: null,
+      isCustom: true,
+    };
     const row = liveRow(product);
     const library = libraryNone();
     library.findUnique.mockResolvedValue({
@@ -1209,7 +1257,7 @@ describe('queue writes are conditional on the state at write time (AGE-1667 B2)'
     const result = await applyCell(
       { emojiLibraryItem: library, product: row } as unknown as PrismaClient,
       queuePlan(
-        { kind: 'link', productId: 'p1', productName: 'Кефир' },
+        { kind: 'link', productId: 'p1', productName: 'Кефир', categoryId: 'c1' },
         { stored: { ru: QUEUED } }
       ),
       vi.fn()
@@ -1221,22 +1269,31 @@ describe('queue writes are conditional on the state at write time (AGE-1667 B2)'
   });
 
   it('keeps the historical overwrite of an existing picture for cells without a target', async () => {
-    const product = { id: 'p1', imageUrl: MANUAL, localizedImages: null, isCustom: true };
+    const product = {
+      id: 'p1',
+      ...KEFIR_ROW,
+      imageUrl: MANUAL,
+      localizedImages: null,
+      isCustom: true,
+    };
     const row = liveRow(product);
     const prisma = { emojiLibraryItem: libraryNone(), product: row };
 
     const result = await applyCell(
       prisma as unknown as PrismaClient,
-      { ...queuePlan({ kind: 'link', productId: 'p1', productName: 'Кефир' }), cell: KEFIR },
+      {
+        ...queuePlan({ kind: 'link', productId: 'p1', productName: 'Кефир', categoryId: 'c1' }),
+        cell: KEFIR,
+      },
       vi.fn(async () => QUEUED)
     );
 
     expect(result).toMatchObject({ product: 'linked', changed: true });
-    expect(row.update).toHaveBeenCalledWith({
-      where: { id: 'p1' },
+    expect(row.updateMany).toHaveBeenCalledWith({
+      where: { id: 'p1', isGlobal: true, name: 'Кефир', categoryId: 'c1', imageUrl: MANUAL },
       data: { isCustom: true, imageUrl: QUEUED, imageUrlEn: null },
     });
-    expect(row.updateMany).not.toHaveBeenCalled();
+    expect(row.update).not.toHaveBeenCalled();
     expect(product.imageUrl).toBe(QUEUED);
   });
 
@@ -1244,6 +1301,7 @@ describe('queue writes are conditional on the state at write time (AGE-1667 B2)'
     const OLD_RU = 'https://utfs.io/f/old-ru.webp';
     const product = {
       id: 'p1',
+      ...KEFIR_ROW,
       imageUrl: MANUAL,
       imageUrlEn: null,
       localizedImages: { ru: OLD_RU },
@@ -1274,8 +1332,13 @@ describe('queue writes are conditional on the state at write time (AGE-1667 B2)'
       ),
     };
     const prisma = { emojiLibraryItem: library, product: row };
-    const cell: ManifestCell = { ...KEFIR, action: 'update-image' };
-    const base = queuePlan({ kind: 'link', productId: 'p1', productName: 'Кефир' });
+    const cell: ManifestCell = { ...KEFIR, action: 'update-image', refresh: true };
+    const base = queuePlan({
+      kind: 'link',
+      productId: 'p1',
+      productName: 'Кефир',
+      categoryId: 'c1',
+    });
     const plan: CellPlan = {
       ...base,
       ref: 'batch-101#3',
@@ -1338,6 +1401,7 @@ describe('queue writes are conditional on the state at write time (AGE-1667 B2)'
     const EN_NEW = 'https://utfs.io/f/en-new.webp';
     const product = {
       id: 'p1',
+      ...KEFIR_ROW,
       imageUrl: OLD_RU,
       imageUrlEn: OLD_EN,
       localizedImages: { ru: OLD_RU, en: OLD_EN },
@@ -1346,12 +1410,12 @@ describe('queue writes are conditional on the state at write time (AGE-1667 B2)'
     const prisma = { emojiLibraryItem: libraryNone(), product: liveRow(product) };
     const upload = vi.fn().mockResolvedValueOnce(RU_NEW).mockResolvedValueOnce(EN_NEW);
     const plan = queuePlan(
-      { kind: 'link', productId: 'p1', productName: 'Кефир' },
+      { kind: 'link', productId: 'p1', productName: 'Кефир', categoryId: 'c1' },
       {
         ref: 'text-101#3',
         batch: 'text-101',
         batchKind: 'text',
-        cell: queueCell({ target: undefined, action: 'update-image' }),
+        cell: queueCell({ target: undefined, action: 'update-image', refresh: true }),
         images: { ru: Buffer.from('ru'), en: Buffer.from('en') },
       }
     );
@@ -1364,7 +1428,7 @@ describe('queue writes are conditional on the state at write time (AGE-1667 B2)'
   });
 
   it('writes nothing to the catalogue for an ambiguous category', async () => {
-    const product = liveRow({ id: 'p1', imageUrl: null, localizedImages: null });
+    const product = liveRow({ id: 'p1', ...KEFIR_ROW, imageUrl: null, localizedImages: null });
     const prisma = { emojiLibraryItem: libraryNone(), product };
 
     const result = await applyCell(
@@ -1384,9 +1448,20 @@ describe('queue writes are conditional on the state at write time (AGE-1667 B2)'
     {
       label: 'product',
       key: 'product',
-      start: { id: 'p1', imageUrl: null, localizedImages: null, isCustom: false } as Row,
+      start: {
+        id: 'p1',
+        ...KEFIR_ROW,
+        imageUrl: null,
+        localizedImages: null,
+        isCustom: false,
+      } as Row,
       cell: queueCell(),
-      plan: { kind: 'link', productId: 'p1', productName: 'Кефир' } as CellPlan['product'],
+      plan: {
+        kind: 'link',
+        productId: 'p1',
+        productName: 'Кефир',
+        categoryId: 'c1',
+      } as CellPlan['product'],
       kind: 'linked',
     },
     {
@@ -1445,6 +1520,7 @@ describe('queue writes are conditional on the state at write time (AGE-1667 B2)'
       expect(row.updateMany).toHaveBeenLastCalledWith({
         where: {
           id: path.start.id,
+          ...(path.kind === 'linked' && { isGlobal: true, name: 'Кефир', categoryId: 'c1' }),
           imageUrl: RU,
           localizedImages: { equals: Prisma.DbNull },
           imageUrlEn: null,
@@ -1549,7 +1625,7 @@ describe('library reuse is bound to the target that wrote it (AGE-1667 B3)', () 
         cell: cellAt({}),
         images: { ru: Buffer.from('ru') },
         stored: { ru: APPLE },
-        product: { kind: 'link', productId: 'pear', productName: 'Груша' },
+        product: { kind: 'link', productId: 'pear', productName: 'Груша', categoryId: 'c1' },
       },
       upload
     );
@@ -1589,7 +1665,7 @@ describe('library reuse is bound to the target that wrote it (AGE-1667 B3)', () 
   });
 
   it('reuses the stored picture of the same target without an upload', async () => {
-    const product = { id: 'pear', imageUrl: null, localizedImages: null };
+    const product = { id: 'pear', ...PEAR_ROW, imageUrl: null, localizedImages: null };
     const library = {
       upsert: vi.fn().mockResolvedValue({}),
       findUnique: vi.fn().mockResolvedValue(libraryRow('Груша', ['фрукты', 'queue:product'])),
@@ -1611,7 +1687,7 @@ describe('library reuse is bound to the target that wrote it (AGE-1667 B3)', () 
         cell: cellAt({}),
         images: { ru: Buffer.from('ru') },
         stored: { ru: APPLE },
-        product: { kind: 'link', productId: 'pear', productName: 'Груша' },
+        product: { kind: 'link', productId: 'pear', productName: 'Груша', categoryId: 'c1' },
       },
       upload
     );
@@ -1621,6 +1697,9 @@ describe('library reuse is bound to the target that wrote it (AGE-1667 B3)', () 
     expect(row.updateMany).toHaveBeenCalledWith({
       where: {
         id: 'pear',
+        isGlobal: true,
+        name: 'Груша',
+        categoryId: 'c1',
         imageUrl: null,
         localizedImages: { equals: Prisma.DbNull },
         imageUrlEn: null,
@@ -1641,7 +1720,7 @@ describe('a reference is bound to one owner at write (AGE-1667 B3, round 3)', ()
   const catalogStub = () => ({
     findUnique: vi
       .fn()
-      .mockResolvedValue({ imageUrl: null, localizedImages: null, isCustom: false }),
+      .mockResolvedValue({ ...PEAR_ROW, imageUrl: null, localizedImages: null, isCustom: false }),
     findFirst: vi.fn().mockResolvedValue(null),
     update: vi.fn().mockResolvedValue({}),
     updateMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -1688,7 +1767,15 @@ describe('a reference is bound to one owner at write (AGE-1667 B3, round 3)', ()
 
   it('keeps the first owner and its picture when another target races for the same reference', async () => {
     const { library, written } = racing();
-    const apple = { id: 'apple', imageUrl: null, localizedImages: null, isCustom: false } as Row;
+    const apple = {
+      id: 'apple',
+      isGlobal: true,
+      name: 'Яблоко',
+      categoryId: 'c1',
+      imageUrl: null,
+      localizedImages: null,
+      isCustom: false,
+    } as Row;
     const appleRow = liveRow(apple);
     const pear = catalogStub();
 
@@ -1703,6 +1790,7 @@ describe('a reference is bound to one owner at write (AGE-1667 B3, round 3)', ()
           kind: 'link',
           productId: 'apple',
           productName: 'Яблоко',
+          categoryId: 'c1',
         }),
         vi.fn(async () => APPLE_NEW)
       ),
@@ -1736,9 +1824,20 @@ describe('a reference is bound to one owner at write (AGE-1667 B3, round 3)', ()
 
   it('reuses the winning picture when the same cell is written by two runs at once', async () => {
     const { library, written } = racing();
-    const pear = { id: 'pear', imageUrl: null, localizedImages: null, isCustom: false } as Row;
+    const pear = {
+      id: 'pear',
+      ...PEAR_ROW,
+      imageUrl: null,
+      localizedImages: null,
+      isCustom: false,
+    } as Row;
     const pearRow = liveRow(pear);
-    const plan = planOf(cellOf({}), { kind: 'link', productId: 'pear', productName: 'Груша' });
+    const plan = planOf(cellOf({}), {
+      kind: 'link',
+      productId: 'pear',
+      productName: 'Груша',
+      categoryId: 'c1',
+    });
     const prisma = {
       ...noCatalogue(),
       emojiLibraryItem: library,
@@ -1794,7 +1893,12 @@ describe('a reference is bound to one owner at write (AGE-1667 B3, round 3)', ()
     await expect(
       applyCell(
         { ...noCatalogue(), emojiLibraryItem: library, product: pear } as unknown as PrismaClient,
-        planOf(cellOf({}), { kind: 'link', productId: 'pear', productName: 'Груша' }),
+        planOf(cellOf({}), {
+          kind: 'link',
+          productId: 'pear',
+          productName: 'Груша',
+          categoryId: 'c1',
+        }),
         vi.fn(async () => PEAR_FIRST)
       )
     ).rejects.toThrow('db read');
@@ -1812,7 +1916,12 @@ describe('a reference is bound to one owner at write (AGE-1667 B3, round 3)', ()
     await expect(
       applyCell(
         { ...noCatalogue(), emojiLibraryItem: library, product: pear } as unknown as PrismaClient,
-        planOf(cellOf({}), { kind: 'link', productId: 'pear', productName: 'Груша' }),
+        planOf(cellOf({}), {
+          kind: 'link',
+          productId: 'pear',
+          productName: 'Груша',
+          categoryId: 'c1',
+        }),
         vi.fn(async () => PEAR_FIRST)
       )
     ).rejects.toThrow('db write');
@@ -1838,7 +1947,7 @@ describe('a failed read after or before an upload never orphans a file (AGE-1667
     cell,
     images: { ru: PNG },
     stored,
-    product: { kind: 'link', productId: 'p1', productName: 'Кефир' },
+    product: { kind: 'link', productId: 'p1', productName: 'Кефир', categoryId: 'c1' },
   });
 
   function fake() {
@@ -1849,9 +1958,12 @@ describe('a failed read after or before an upload never orphans a file (AGE-1667
         findUnique: vi.fn().mockResolvedValue(null),
       },
       product: {
-        findUnique: vi
-          .fn()
-          .mockResolvedValue({ imageUrl: null, localizedImages: null, isCustom: false }),
+        findUnique: vi.fn().mockResolvedValue({
+          ...KEFIR_ROW,
+          imageUrl: null,
+          localizedImages: null,
+          isCustom: false,
+        }),
         update: vi.fn(),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
@@ -1885,7 +1997,14 @@ describe('a failed read after or before an upload never orphans a file (AGE-1667
 
   it('keeps a fresh upload that its library record already references when a later read fails', async () => {
     const prisma = fake();
-    prisma.product.findUnique.mockRejectedValueOnce(new Error('db read'));
+    prisma.product.findUnique
+      .mockResolvedValueOnce({
+        ...KEFIR_ROW,
+        imageUrl: null,
+        localizedImages: null,
+        isCustom: false,
+      })
+      .mockRejectedValueOnce(new Error('db read'));
     const upload = vi.fn(async () => 'https://utfs.io/f/fresh.webp');
 
     await expect(applyCell(prisma as unknown as PrismaClient, plan(), upload)).rejects.toThrow(
@@ -1929,13 +2048,14 @@ describe('an RU-only and an RU+EN cell of one target race (AGE-1667 B2, round 4)
     stored: {},
     product:
       kind === 'product'
-        ? { kind: 'link', productId: 'pear', productName: 'Груша' }
+        ? { kind: 'link', productId: 'pear', productName: 'Груша', categoryId: 'c1' }
         : { kind: 'variant', variantId: 'v-pear', productName: 'Яблоко', variantName: 'Груша' },
   });
   // The catalogue row as it is stored; `prismaOf` gives the write path a live view of it.
   const rowOf = (kind: Kind, slots: Record<string, unknown> = {}) =>
     ({
       id: kind === 'product' ? 'pear' : 'v-pear',
+      ...(kind === 'product' && PEAR_ROW),
       imageUrl: null,
       localizedImages: null,
       isCustom: false,
@@ -2079,7 +2199,7 @@ describe('a collision on either unique key never removes a file (AGE-1667 B3, ro
     cell: pearCell,
     images: { ru: Buffer.from('ru') },
     stored: {},
-    product: { kind: 'link', productId: 'pear', productName: 'Груша' },
+    product: { kind: 'link', productId: 'pear', productName: 'Груша', categoryId: 'c1' },
   });
 
   // Each read that follows the first waits for the other run to read too, so both see an empty
@@ -2099,7 +2219,13 @@ describe('a collision on either unique key never removes a file (AGE-1667 B3, ro
   it('keeps the winner when both runs upload the same URL and the loser hits both keys', async () => {
     // The memory table names sourceRef first; both keys are taken by the winner's row either way.
     const library = memoryLibrary([], { afterRead: readBarrier(2) });
-    const pearRow = { id: 'pear', imageUrl: null, localizedImages: null, isCustom: false };
+    const pearRow = {
+      id: 'pear',
+      ...PEAR_ROW,
+      imageUrl: null,
+      localizedImages: null,
+      isCustom: false,
+    };
     const prisma = {
       ...noCatalogue(),
       emojiLibraryItem: library,
@@ -2138,7 +2264,13 @@ describe('a collision on either unique key never removes a file (AGE-1667 B3, ro
         groupKey: 'batch-009#2',
       },
     ]);
-    const pear = liveRow({ id: 'pear', imageUrl: null, localizedImages: null, isCustom: false });
+    const pear = liveRow({
+      id: 'pear',
+      ...PEAR_ROW,
+      imageUrl: null,
+      localizedImages: null,
+      isCustom: false,
+    });
     const prisma = {
       ...noCatalogue(),
       emojiLibraryItem: library,
@@ -2159,7 +2291,13 @@ describe('a collision on either unique key never removes a file (AGE-1667 B3, ro
   it('keeps a fresh URL held by a catalogue record', async () => {
     const library = memoryLibrary();
     library.create.mockRejectedValueOnce(new Error('db write'));
-    const pear = liveRow({ id: 'pear', imageUrl: null, localizedImages: null, isCustom: false });
+    const pear = liveRow({
+      id: 'pear',
+      ...PEAR_ROW,
+      imageUrl: null,
+      localizedImages: null,
+      isCustom: false,
+    });
     // Another catalogue record (a category, here) already holds the URL.
     const category = { findFirst: vi.fn(async () => ({ id: 'c-fruit' })) };
     const prisma = {
@@ -2184,7 +2322,13 @@ describe('a collision on either unique key never removes a file (AGE-1667 B3, ro
     const library = memoryLibrary();
     library.findUnique.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('db read'));
     library.create.mockRejectedValueOnce(new Error('db write'));
-    const pear = liveRow({ id: 'pear', imageUrl: null, localizedImages: null, isCustom: false });
+    const pear = liveRow({
+      id: 'pear',
+      ...PEAR_ROW,
+      imageUrl: null,
+      localizedImages: null,
+      isCustom: false,
+    });
     const prisma = {
       ...noCatalogue(),
       emojiLibraryItem: library,
@@ -2202,7 +2346,13 @@ describe('a collision on either unique key never removes a file (AGE-1667 B3, ro
 
   it('keeps both distinct fresh URLs when they race: the loser stays unreferenced, nothing is deleted', async () => {
     const library = memoryLibrary([], { afterRead: readBarrier(2) });
-    const pear = liveRow({ id: 'pear', imageUrl: null, localizedImages: null, isCustom: false });
+    const pear = liveRow({
+      id: 'pear',
+      ...PEAR_ROW,
+      imageUrl: null,
+      localizedImages: null,
+      isCustom: false,
+    });
     const prisma = {
       ...noCatalogue(),
       emojiLibraryItem: library,
@@ -2285,7 +2435,7 @@ describe('a failed write removes nothing, RU and EN alike (AGE-1667 B3, round 5)
     cell: pearCell,
     images: { ru: Buffer.from('ru'), en: Buffer.from('en') },
     stored: {},
-    product: { kind: 'link', productId: 'pear', productName: 'Груша' },
+    product: { kind: 'link', productId: 'pear', productName: 'Груша', categoryId: 'c1' },
   });
 
   it('keeps the RU upload when its insert fails: a URL that only a history row may name is never removed', async () => {
@@ -2293,7 +2443,13 @@ describe('a failed write removes nothing, RU and EN alike (AGE-1667 B3, round 5)
     // The import reads no history row and deletes no file, so the failed RU upload stays in place.
     const library = memoryLibrary();
     library.create.mockRejectedValueOnce(new Error('db write'));
-    const pear = liveRow({ id: 'pear', imageUrl: null, localizedImages: null, isCustom: false });
+    const pear = liveRow({
+      id: 'pear',
+      ...PEAR_ROW,
+      imageUrl: null,
+      localizedImages: null,
+      isCustom: false,
+    });
     const upload = vi.fn(async (_image: Buffer, name: string) => (name === 'Pear' ? EN : RU));
     const prisma = {
       ...noCatalogue(),
@@ -2316,7 +2472,13 @@ describe('a failed write removes nothing, RU and EN alike (AGE-1667 B3, round 5)
       if (++inserts === 2) throw new Error('db write en');
       return insert(args);
     });
-    const pear = liveRow({ id: 'pear', imageUrl: null, localizedImages: null, isCustom: false });
+    const pear = liveRow({
+      id: 'pear',
+      ...PEAR_ROW,
+      imageUrl: null,
+      localizedImages: null,
+      isCustom: false,
+    });
     const upload = vi.fn(async (_image: Buffer, name: string) => (name === 'Pear' ? EN : RU));
     const prisma = {
       ...noCatalogue(),
@@ -2892,12 +3054,13 @@ describe('an import keeps the other languages of the dictionary (AGE-1667 Ya3)',
     stored: {},
     product:
       kind === 'product'
-        ? { kind: 'link', productId: 'pear', productName: 'Груша' }
+        ? { kind: 'link', productId: 'pear', productName: 'Груша', categoryId: 'c1' }
         : { kind: 'variant', variantId: 'v-pear', productName: 'Яблоко', variantName: 'Груша' },
   });
   const rowOf = (kind: Kind, slots: Record<string, unknown> = {}) =>
     ({
       id: kind === 'product' ? 'pear' : 'v-pear',
+      ...(kind === 'product' && PEAR_ROW),
       imageUrl: null,
       localizedImages: null,
       isCustom: false,
@@ -2930,6 +3093,7 @@ describe('an import keeps the other languages of the dictionary (AGE-1667 Ya3)',
       expect(record.updateMany).toHaveBeenCalledWith({
         where: {
           id: row.id,
+          ...(kind === 'product' && { isGlobal: true, name: 'Груша', categoryId: 'c1' }),
           imageUrl: null,
           localizedImages: { equals: { es: ES } },
           imageUrlEn: null,
@@ -2957,7 +3121,9 @@ describe('an import keeps the other languages of the dictionary (AGE-1667 Ya3)',
     async (kind) => {
       const row = rowOf(kind, { localizedImages: { es: ES } });
       const { prisma, record } = prismaOf(kind, row);
-      // The dictionary changes after this run has read it.
+      // A product's first read is the identity check before any upload; the dictionary changes after
+      // the read the write is conditioned on.
+      if (kind === 'product') record.findUnique.mockImplementationOnce(async () => ({ ...row }));
       record.findUnique.mockImplementationOnce(async () => {
         const seen = { ...row };
         row.localizedImages = { es: ES, fr: ES_LATE };
@@ -2979,6 +3145,7 @@ describe('an import keeps the other languages of the dictionary (AGE-1667 Ya3)',
         localizedImages: { es: ES },
       });
       const { prisma, record } = prismaOf(kind, row);
+      if (kind === 'product') record.findUnique.mockImplementationOnce(async () => ({ ...row }));
       record.findUnique.mockImplementationOnce(async () => {
         const seen = { ...row };
         row.localizedImages = { es: ES, fr: ES_LATE };
@@ -2988,7 +3155,7 @@ describe('an import keeps the other languages of the dictionary (AGE-1667 Ya3)',
       historical.cell = { ...historical.cell, target: undefined, parent: undefined };
       historical.product =
         kind === 'product'
-          ? { kind: 'link', productId: 'pear', productName: 'Груша' }
+          ? { kind: 'link', productId: 'pear', productName: 'Груша', categoryId: 'c1' }
           : { kind: 'variant', variantId: 'v-pear', productName: 'Яблоко', variantName: 'Груша' };
 
       const result = await applyCell(prisma, historical, upload());
@@ -3080,12 +3247,13 @@ describe('a queue write keeps an English address only the previous release holds
     stored: {},
     product:
       kind === 'product'
-        ? { kind: 'link', productId: 'pear', productName: 'Груша' }
+        ? { kind: 'link', productId: 'pear', productName: 'Груша', categoryId: 'c1' }
         : { kind: 'variant', variantId: 'v-pear', productName: 'Яблоко', variantName: 'Груша' },
   });
   const rowOf = (kind: Kind, slots: Record<string, unknown> = {}) =>
     ({
       id: kind === 'product' ? 'pear' : 'v-pear',
+      ...(kind === 'product' && PEAR_ROW),
       imageUrl: null,
       localizedImages: null,
       imageUrlEn: null,
@@ -3232,4 +3400,191 @@ describe('a queue write keeps an English address only the previous release holds
       });
     }
   );
+});
+
+// Review fixes (AGE-1465): a refresh cell reuses only its own picture, a linked product is revalidated
+// before anything is staged, incompatible fields stop an id-bound cell, and the catalogue read is scoped.
+describe('refresh cells, catalogue ids and the scoped catalogue read (AGE-1465 review)', () => {
+  const CARROT_ROW = {
+    id: 'p-carrot',
+    isGlobal: true,
+    name: 'Морковь',
+    categoryId: 'c1',
+    imageUrl: null,
+    localizedImages: null,
+    isCustom: false,
+  };
+  const cell = (overrides: Partial<ManifestCell> = {}): ManifestCell => ({
+    cell: 2,
+    category: 'Овощи',
+    name: 'Морковь',
+    nameEn: 'Carrot',
+    action: 'update-image',
+    refresh: true,
+    productId: 'p-carrot',
+    ...overrides,
+  });
+  const plan = (c: ManifestCell, stored: CellPlan['stored'] = {}): CellPlan => ({
+    ref: 'batch-101#2',
+    batch: 'batch-101',
+    batchKind: 'universal',
+    cell: c,
+    images: { ru: Buffer.from('ru') },
+    stored,
+    product: { kind: 'link', productId: 'p-carrot', productName: 'Морковь', categoryId: 'c1' },
+  });
+  // A library record for the cell reference; `owner` decides whether it belongs to this product.
+  const libraryRow = (name: string, imageUrl: string) => ({
+    id: 'lib-1',
+    sourceRef: 'batch-101#2',
+    imageUrl,
+    name,
+    nameEn: 'Carrot',
+    tags: ['овощи'],
+    source: 'batch',
+    locale: null,
+    groupKey: 'batch-101#2',
+  });
+  function prismaWith(
+    library: ReturnType<typeof libraryRow> | null,
+    product: Record<string, unknown> = { ...CARROT_ROW }
+  ) {
+    return {
+      emojiLibraryItem: {
+        findUnique: vi.fn(async () => library),
+        upsert: vi.fn(async () => ({})),
+        create: vi.fn(async () => ({})),
+      },
+      product: {
+        findUnique: vi.fn(async () => ({ ...product })),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+        update: vi.fn(async () => ({})),
+      },
+    } as unknown as PrismaClient;
+  }
+
+  it('does not reuse the stored URL of a library record that another product wrote for this reference', async () => {
+    const prisma = prismaWith(libraryRow('Лимон', 'https://utfs.io/f/lemon.webp'));
+    const upload = vi.fn(async () => 'https://utfs.io/f/carrot-new.webp');
+
+    // The stored URL is the previous occupant's: the refresh uploads a fresh picture for Carrot.
+    const result = await applyCell(
+      prisma,
+      plan(cell(), { ru: 'https://utfs.io/f/lemon.webp' }),
+      upload
+    );
+
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ product: 'linked', uploaded: 1 });
+    expect(prisma.product.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ imageUrl: 'https://utfs.io/f/carrot-new.webp' }),
+      })
+    );
+  });
+
+  it('reuses the URL its own record holds, so a re-run uploads nothing', async () => {
+    const prisma = prismaWith(libraryRow('Морковь', 'https://utfs.io/f/carrot.webp'));
+    const upload = vi.fn(async () => 'https://utfs.io/f/unused.webp');
+
+    const result = await applyCell(prisma, plan(cell()), upload);
+
+    expect(upload).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ product: 'linked', uploaded: 0 });
+    expect(prisma.product.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ imageUrl: 'https://utfs.io/f/carrot.webp' }),
+      })
+    );
+  });
+
+  it('keeps the stored Russian entry of a historical update-image cell: only a refresh cell replaces it', async () => {
+    const OLD_RU = 'https://utfs.io/f/old-ru.webp';
+    const prisma = prismaWith(null, { ...CARROT_ROW, localizedImages: { ru: OLD_RU } });
+    const historical = cell({ refresh: undefined, productId: undefined });
+
+    await applyCell(
+      prisma,
+      plan(historical),
+      vi.fn(async () => 'https://utfs.io/f/new.webp')
+    );
+
+    const data = (prisma.product.updateMany as unknown as ReturnType<typeof vi.fn>).mock
+      .calls[0]![0].data as Record<string, unknown>;
+    expect(data).not.toHaveProperty('localizedImages');
+  });
+
+  it('keeps a historical cell reusing the prefetched URL, as before the refresh rules', async () => {
+    const prisma = prismaWith(libraryRow('Лимон', 'https://utfs.io/f/lemon.webp'));
+    const upload = vi.fn();
+
+    await applyCell(
+      prisma,
+      plan(cell({ refresh: undefined, productId: undefined }), {
+        ru: 'https://utfs.io/f/historic.webp',
+      }),
+      upload
+    );
+
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it('stops before any upload when the product was made personal or renamed after the catalogue read', async () => {
+    const prisma = prismaWith(null, { ...CARROT_ROW, name: 'Морковь (личная)', isGlobal: false });
+    const upload = vi.fn(async () => 'https://utfs.io/f/never.webp');
+
+    const result = await applyCell(prisma, plan(cell()), upload);
+
+    expect(result).toMatchObject({ product: 'conflict', changed: false, uploaded: 0 });
+    expect(result.conflict).toMatch(/после проверки/);
+    expect(upload).not.toHaveBeenCalled();
+    expect(prisma.emojiLibraryItem.upsert).not.toHaveBeenCalled();
+    expect(prisma.product.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('refuses an id-bound cell whose plan also names a target or a superseded text cell', () => {
+    const index = {
+      products: new Map(),
+      productsById: new Map([['p-carrot', { ...CARROT_ROW, categoryName: 'Овощи' }]]),
+      variants: new Map(),
+      categories: new Map(),
+      categoriesByKey: new Map(),
+    } as unknown as CatalogIndex;
+
+    expect(planProduct(cell({ target: 'product' }), index)).toMatchObject({ kind: 'not-found' });
+    expect(planProduct(cell({ supersededBy: 'text-101#1' }), index)).toMatchObject({
+      kind: 'not-found',
+    });
+    expect(planProduct(cell(), index)).toMatchObject({ kind: 'link', productId: 'p-carrot' });
+  });
+
+  it('writes nothing for an id-bound cell whose plan names another product', async () => {
+    const prisma = prismaWith(null);
+    const upload = vi.fn(async () => 'https://utfs.io/f/never.webp');
+    const mismatched: CellPlan = {
+      ...plan(cell()),
+      product: { kind: 'link', productId: 'p-other', productName: 'Морковь', categoryId: 'c1' },
+    };
+
+    const result = await applyCell(prisma, mismatched, upload);
+
+    expect(result).toMatchObject({ product: 'not-found', changed: false, uploaded: 0 });
+    expect(upload).not.toHaveBeenCalled();
+    expect(prisma.product.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('reads only the global products and the ids the cells name, never the whole personal catalogue', async () => {
+    const findMany = vi.fn(async (_args: { where: unknown }) => []);
+    const prisma = {
+      product: { findMany },
+      productVariant: { findMany: vi.fn(async () => []) },
+      category: { findMany: vi.fn(async () => []) },
+    } as unknown as PrismaClient;
+
+    await loadCatalogIndex(prisma, ['p-own', 'p-own', 'p-gone']);
+
+    expect(findMany.mock.calls[0]![0]).toMatchObject({
+      where: { OR: [{ isGlobal: true }, { id: { in: ['p-own', 'p-gone'] } }] },
+    });
+  });
 });

@@ -47,6 +47,9 @@ export type ManifestCell = {
   // Catalogue id of the product (a refresh cell from a fresh inventory export, AGE-1465). When it is
   // set, the id decides: a stale, personal or renamed product stops the cell, and no name is used.
   productId?: string;
+  // A cell of the picture refresh (scripts/lib/emoji-refresh-batches.ts). Only such a cell replaces
+  // the Russian entry of an existing product and reuses only the URL its own library record holds.
+  refresh?: true;
 };
 
 // The state a replace cell expects to find on its category, given by the operator at apply time:
@@ -74,7 +77,8 @@ export type BatchFiles = {
 export type CellImages = { ru: Buffer; en?: Buffer };
 
 export type ProductPlan =
-  | { kind: 'link'; productId: string; productName: string }
+  // categoryId is part of the identity the write must still find (see bindingHolds).
+  | { kind: 'link'; productId: string; productName: string; categoryId: string }
   | { kind: 'create'; categoryId: string; categoryEmoji: string }
   | { kind: 'no-category' }
   | { kind: 'superseded'; by: string }
@@ -292,9 +296,15 @@ export type CatalogIndex = {
   categoriesByKey: Map<string, CatalogCategory[]>;
 };
 
-export async function loadCatalogIndex(prisma: PrismaClient): Promise<CatalogIndex> {
+// `productIds` are the ids the selected manifest cells name. Only those personal products are read,
+// so the id check can tell a personal product apart; the rest of the personal catalogue is never read.
+export async function loadCatalogIndex(
+  prisma: PrismaClient,
+  productIds: readonly string[] = []
+): Promise<CatalogIndex> {
   const [products, variants, categories] = await Promise.all([
     prisma.product.findMany({
+      where: { OR: [{ isGlobal: true }, { id: { in: [...new Set(productIds)] } }] },
       select: {
         id: true,
         name: true,
@@ -438,14 +448,37 @@ function planByProductId(cell: ManifestCell, productId: string, index: CatalogIn
       reason: `id ${productId} — «${product.name}» в «${product.categoryName}», ожидалось «${cell.name}» в «${cell.category}» (устаревший манифест)`,
     };
   }
-  return { kind: 'link', productId: product.id, productName: product.name };
+  return {
+    kind: 'link',
+    productId: product.id,
+    productName: product.name,
+    categoryId: product.categoryId,
+  };
+}
+
+/**
+ * True when a cell bound to a catalogue id is planned to link exactly that product. Anything else
+ * (not found, ambiguous, another product) must stop the cell before any write.
+ */
+export function boundToId(cell: ManifestCell, plan: ProductPlan | null): boolean {
+  if (cell.productId === undefined) return true;
+  return plan?.kind === 'link' && plan.productId === cell.productId;
 }
 
 export function planProduct(cell: ManifestCell, index: CatalogIndex): ProductPlan {
-  if (cell.supersededBy) return { kind: 'superseded', by: cell.supersededBy };
-  if (cell.productId !== undefined && cell.target === undefined) {
-    return planByProductId(cell, cell.productId, index);
+  // An id names one product by itself. A target or a superseded marker beside it would give the same
+  // cell a second meaning, so the cell stops (AGE-1465).
+  if (
+    cell.productId !== undefined &&
+    (cell.target !== undefined || cell.supersededBy !== undefined)
+  ) {
+    return {
+      kind: 'not-found',
+      reason: `ячейка с id ${cell.productId} несовместима с полями target или supersededBy; стоп`,
+    };
   }
+  if (cell.supersededBy) return { kind: 'superseded', by: cell.supersededBy };
+  if (cell.productId !== undefined) return planByProductId(cell, cell.productId, index);
   if (cell.target === 'variant') return planVariant(cell, index);
   if (cell.target === 'category') {
     const categories = index.categoriesByKey.get(normalizeCatalogName(cell.name)) ?? [];
@@ -464,7 +497,12 @@ export function planProduct(cell: ManifestCell, index: CatalogIndex): ProductPla
       return { kind: 'ambiguous', productNames: scope.products.map((product) => product.name) };
     }
     const [product] = scope.products;
-    return { kind: 'link', productId: product.id, productName: product.name };
+    return {
+      kind: 'link',
+      productId: product.id,
+      productName: product.name,
+      categoryId: product.categoryId,
+    };
   }
 
   const matches = index.products.get(normalizeCatalogName(cell.name)) ?? [];
@@ -472,7 +510,14 @@ export function planProduct(cell: ManifestCell, index: CatalogIndex): ProductPla
     return { kind: 'ambiguous', productNames: matches.map((product) => product.name) };
   }
   const [product] = matches;
-  if (product) return { kind: 'link', productId: product.id, productName: product.name };
+  if (product) {
+    return {
+      kind: 'link',
+      productId: product.id,
+      productName: product.name,
+      categoryId: product.categoryId,
+    };
+  }
 
   const category = index.categories.get(normalizeCatalogName(cell.category));
   return category
@@ -652,12 +697,17 @@ type CatalogRecord = {
   update: (data: Record<string, unknown>) => Promise<unknown>;
   // Products and variants have an English picture slot; categories have none.
   english: boolean;
+  // A product written by id. Its write also requires the identity the plan was made for (global,
+  // same name, same category): a product made personal, renamed or moved since is a conflict.
+  identity?: { holds: (fresh: unknown) => boolean };
 };
 
 const WRITE_RACE = 'запись изменилась после чтения или её нет';
+const IDENTITY_RACE = 'товар изменился после проверки (личный, переименован или перенесён)';
 
 // Applies one conditional write. Another run may have written this very picture since the read:
-// that is the state this run wants.
+// that is the state this run wants, but only while the record still has the identity it was planned
+// for.
 async function writeWhere(
   record: CatalogRecord,
   where: Record<string, unknown>,
@@ -668,6 +718,9 @@ async function writeWhere(
   const { count } = await record.write(where, data);
   if (count === 1) return { changed: true };
   const after = await record.read();
+  if (record.identity && !record.identity.holds(after)) {
+    return { changed: false, conflict: IDENTITY_RACE };
+  }
   if (holdsIntent(after, intent, flat)) return { changed: false };
   return { changed: false, conflict: WRITE_RACE };
 }
@@ -726,12 +779,33 @@ async function writePicture(
   const { current } = record;
   if (holdsIntent(current, intent, flat)) return { changed: false };
   const data = { ...flat, ...pictureData(current, intent) };
-  if (current === null || !('localizedImages' in data)) {
+  // A product written by id is never updated by id alone: its write must still find the identity.
+  if (record.identity === undefined && (current === null || !('localizedImages' in data))) {
     await record.update(data);
     return { changed: true };
   }
-  const where = { imageUrl: current?.imageUrl ?? null, ...dictionaryAs(current) };
+  // The dictionary is part of the condition only when this write changes it.
+  const where = {
+    imageUrl: current?.imageUrl ?? null,
+    ...('localizedImages' in data && dictionaryAs(current)),
+  };
   return writeWhere(record, where, data, intent, flat);
+}
+
+// The identity a product plan was made for. A product is written only while it is still global, has
+// the name and the category the plan read, so a write never lands on another product (AGE-1465).
+type IdentityRow = { isGlobal: boolean; name: string; categoryId: string };
+
+function bindingHolds(
+  fresh: IdentityRow | null,
+  plan: { productName: string; categoryId: string }
+) {
+  return (
+    fresh !== null &&
+    fresh.isGlobal === true &&
+    fresh.name === plan.productName &&
+    fresh.categoryId === plan.categoryId
+  );
 }
 
 // Prisma's unique-constraint error. A library insert can collide on `sourceRef` or on the URL.
@@ -784,16 +858,19 @@ export async function applyCell(
     );
   }
 
-  // A cell bound to a catalogue id that does not match the catalogue stops here: no read, no upload,
-  // no library record, no catalogue write (AGE-1465).
-  if (cell.productId !== undefined && plan.product.kind === 'not-found') {
+  // A cell bound to a catalogue id stops here unless its plan links exactly that id: no read, no
+  // upload, no library record, no catalogue write (AGE-1465).
+  if (!boundToId(cell, plan.product)) {
     return {
       ref,
       name: cell.name,
       uploaded: 0,
       changed: false,
       product: 'not-found',
-      conflict: plan.product.reason,
+      conflict:
+        plan.product.kind === 'not-found'
+          ? plan.product.reason
+          : `${ref}: цель не совпадает с id ${cell.productId}`,
     };
   }
 
@@ -853,6 +930,35 @@ export async function applyCell(
       };
     }
   }
+
+  // A product the plan links must still be the product it was planned for before anything is staged:
+  // a product made personal, renamed or moved since the catalogue was read is a conflict (AGE-1465).
+  if (plan.product.kind === 'link') {
+    const fresh = await prisma.product.findUnique({
+      where: { id: plan.product.productId },
+      select: { isGlobal: true, name: true, categoryId: true },
+    });
+    if (!bindingHolds(fresh, plan.product)) {
+      return {
+        ref,
+        name: cell.name,
+        uploaded: 0,
+        changed: false,
+        product: 'conflict',
+        productName: plan.product.productName,
+        conflict: `${ref}: ${IDENTITY_RACE} — запись не сделана`,
+      };
+    }
+  }
+
+  // A queue cell reuses the URL its record holds. A refresh cell reuses only a URL that its own
+  // record holds: the same cell reference can name another product after a fresh snapshot, and the
+  // stored picture belongs to that product (AGE-1465). A historical cell reuses the prefetched URL.
+  const reusable = (row: EmojiLibraryItem | null, prefetched: string | undefined) => {
+    if (queue) return row?.imageUrl;
+    if (cell.refresh) return row !== null && ownsLibraryItem(row, cell) ? row.imageUrl : undefined;
+    return prefetched;
+  };
 
   let uploaded = 0;
   let changed = false;
@@ -936,7 +1042,7 @@ export async function applyCell(
     images.ru,
     ref,
     ruCurrent,
-    queue ? ruCurrent?.imageUrl : plan.stored.ru
+    reusable(ruCurrent, plan.stored.ru)
   );
   if ('conflict' in ruStored) return conflictOf(ruStored.conflict);
   const imageUrl = ruStored.imageUrl;
@@ -947,7 +1053,7 @@ export async function applyCell(
       images.en,
       enRef,
       enCurrent,
-      queue ? enCurrent?.imageUrl : plan.stored.en
+      reusable(enCurrent, plan.stored.en)
     );
     if ('conflict' in enStored) return conflictOf(enStored.conflict);
     englishUrl = enStored.imageUrl;
@@ -962,20 +1068,32 @@ export async function applyCell(
   const kind = plan.product.kind;
 
   if (kind === 'link') {
-    const { productId, productName } = plan.product;
+    const { productId, productName, categoryId } = plan.product;
     const flat = { isCustom: true };
     const readProduct = () =>
       prisma.product.findUnique({
         where: { id: productId },
-        select: { imageUrl: true, localizedImages: true, isCustom: true },
+        select: {
+          imageUrl: true,
+          localizedImages: true,
+          isCustom: true,
+          isGlobal: true,
+          name: true,
+          categoryId: true,
+        },
       });
+    // Every write is conditioned on the identity the plan read: global, same name, same category.
+    const identityWhere = { isGlobal: true, name: productName, categoryId };
     const record = (current: Awaited<ReturnType<typeof readProduct>>): CatalogRecord => ({
       current,
       english: true,
       read: readProduct,
+      identity: {
+        holds: (fresh) => bindingHolds(fresh as IdentityRow | null, { productName, categoryId }),
+      },
       write: (where, data) =>
         prisma.product.updateMany({
-          where: { id: productId, ...where },
+          where: { id: productId, ...identityWhere, ...where },
           data: data as Prisma.ProductUpdateManyMutationInput,
         }),
       update: (data) =>
@@ -985,8 +1103,9 @@ export async function applyCell(
         }),
     });
     const current = await readProduct();
-    // An update of an existing product replaces its Russian entry as well (AGE-1465 refresh).
-    const replacing = !queue && cell.action === 'update-image';
+    // Only a refresh cell replaces the Russian entry of an existing product too (AGE-1465 refresh).
+    // A historical update-image cell keeps it: its Russian picture belongs to the historical batch.
+    const replacing = !queue && cell.action === 'update-image' && cell.refresh === true;
     const write = queue
       ? await writeQueuePicture(record(current), intent, flat, imageUrl)
       : await writePicture(

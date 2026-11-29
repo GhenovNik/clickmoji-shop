@@ -2,11 +2,16 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
+  assertUsRangeFree,
   entryOf,
   mergeManifest,
   parseUsCandidates,
   planUsBatches,
+  readJsonFile,
   renderBatchMarkdown,
   snapshotFromInput,
   UsPlanError,
@@ -208,7 +213,10 @@ describe('planUsBatches', () => {
       format: 'clickmoji-catalog-inventory',
       version: 1,
       categories: [
-        { name: 'Молочные продукты', products: [{ name: 'Товар 101', nameEn: 'Item 101' }] },
+        {
+          name: 'Молочные продукты',
+          products: [{ name: 'Товар 101', nameEn: 'Item 101', variants: [] }],
+        },
         { name: 'Напитки', products: [] },
       ],
     });
@@ -352,5 +360,148 @@ describe('parseArgs', () => {
 
   it.each([[['--unknown']], [['--dir']], [['--snapshot', '--dry-run']]])('refuses %j', (args) => {
     expect(() => parseArgs(args)).toThrow(UsPlanError);
+  });
+});
+
+// Defects found in review (AGE-1465): each test pins one closing condition.
+describe('US planner review fixes (AGE-1465)', () => {
+  const raw = () => JSON.parse(JSON.stringify(fixtureFile())) as Record<string, unknown>;
+
+  it('refuses a non-empty redo: the US expansion only creates products', () => {
+    const input = { ...raw(), redo: [{ name: 'Кефир', nameEn: 'Kefir' }] };
+    expect(() => parseUsCandidates(input)).toThrow(/redo must be empty/);
+  });
+
+  it('refuses a ledger ID inside the picture refresh range (batch-101 and text-101)', () => {
+    expect(() =>
+      planUsBatches(
+        fixtureFile({ batches: { universal: ['batch-015', 'batch-101'], text: ['text-010'] } }),
+        SNAPSHOT
+      )
+    ).toThrow(/refresh range/);
+    expect(() =>
+      planUsBatches(
+        fixtureFile({ batches: { universal: ['batch-015', 'batch-016'], text: ['text-101'] } }),
+        SNAPSHOT
+      )
+    ).toThrow(/refresh range/);
+  });
+
+  it('turns the planner Error of an unknown category into a message the CLI prints', () => {
+    const file = fixtureFile();
+    file.categories[0]!.category = 'Неизвестная категория';
+    expect(() => planUsBatches(file, SNAPSHOT)).toThrow(UsPlanError);
+    expect(() => planUsBatches(file, SNAPSHOT)).toThrow(/Unknown category/);
+  });
+
+  it('refuses a known synonym whose other side is already planned in another plan', () => {
+    const file = fixtureFile({
+      knownSynonyms: [['Бейгл', 'Бублик']],
+      categories: [
+        { category: 'Напитки', products: [{ name: 'Бейгл', nameEn: 'Bagel' }] },
+        { category: 'Молочные продукты', products: [] },
+      ],
+      batches: { universal: ['batch-015'], text: [] },
+    });
+    // The other plan's queue holds the other spelling: not in the catalogue, but already planned.
+    expect(() =>
+      planUsBatches(file, SNAPSHOT, [{ source: 'queue-candidates.json', names: ['Бублик'] }])
+    ).toThrow(/synonym/);
+  });
+
+  it('refuses a synonym pair matched through the English name of a planned create', () => {
+    const file = fixtureFile({
+      knownSynonyms: [['Bagel', 'Кефир']],
+      categories: [
+        { category: 'Напитки', products: [{ name: 'Бейгл', nameEn: 'Bagel' }] },
+        { category: 'Молочные продукты', products: [] },
+      ],
+      batches: { universal: ['batch-015'], text: [] },
+    });
+    expect(() => planUsBatches(file, SNAPSHOT)).toThrow(/synonym/);
+  });
+
+  it('refuses an inventory whose product omits the variants array', () => {
+    expect(() =>
+      snapshotFromInput({
+        format: 'clickmoji-catalog-inventory',
+        version: 1,
+        categories: [{ name: 'Напитки', products: [{ name: 'Кола', nameEn: 'Cola' }] }],
+      })
+    ).toThrow(/variants must be an array/);
+  });
+
+  it('accepts an explicit empty variants array and counts variants as existing names', () => {
+    const snapshot = snapshotFromInput({
+      format: 'clickmoji-catalog-inventory',
+      version: 1,
+      categories: [
+        {
+          name: 'Напитки',
+          products: [
+            {
+              name: 'Кола',
+              nameEn: 'Cola',
+              variants: [],
+            },
+            {
+              name: 'Сок',
+              nameEn: 'Juice',
+              variants: [{ name: 'Сок яблочный', nameEn: 'Apple juice' }],
+            },
+          ],
+        },
+      ],
+    });
+    expect(snapshot.categories[0]!.products.map((p) => p.name)).toEqual([
+      'Кола',
+      'Сок',
+      'Сок яблочный',
+    ]);
+  });
+
+  it('refuses a manifest that lists one ledger ID twice, so no replacement is emitted twice', () => {
+    const existing = [
+      { batch: 'batch-015', kind: 'universal', file: 'batch-015.png', cells: [] },
+      { batch: 'batch-015', kind: 'universal', file: 'batch-015.png', cells: [] },
+    ] as ManifestEntry[];
+    const planned = [entryOf({ id: 'batch-015', kind: 'universal', items: [] })];
+    expect(() => mergeManifest(existing, planned, ['batch-015'])).toThrow(/more than once/);
+  });
+
+  it('refuses a planned ID that another plan already holds in the manifest', () => {
+    const existing = [
+      { batch: 'batch-015', kind: 'universal', file: 'batch-015.png', cells: [] },
+    ] as ManifestEntry[];
+    const planned = [entryOf({ id: 'batch-015', kind: 'universal', items: [] })];
+    expect(() => mergeManifest(existing, planned, ['batch-016'])).toThrow(/another plan/);
+  });
+
+  it('refuses an entry of the historical plan that grew into the US number range', () => {
+    const existing = [
+      { batch: 'batch-015', kind: 'universal', file: 'batch-015.png', cells: [] },
+    ] as ManifestEntry[];
+    expect(() => assertUsRangeFree(existing, ['batch-016'])).toThrow(/number range/);
+    expect(() => assertUsRangeFree(existing, ['batch-015'])).not.toThrow();
+  });
+
+  it('reads a malformed JSON input with its path and a short reason, never its text', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'us-json-'));
+    try {
+      const path = join(dir, 'candidates-us.json');
+      writeFileSync(path, '{"secret":"Ключ-ТЕКСТ", broken');
+      let message = '';
+      try {
+        readJsonFile(path);
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      expect(message).toContain(path);
+      expect(message).toMatch(/not valid JSON/);
+      expect(message).not.toContain('Ключ-ТЕКСТ');
+      expect(() => readJsonFile(join(dir, 'missing.json'))).toThrow(/ENOENT/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

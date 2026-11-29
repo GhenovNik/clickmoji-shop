@@ -1,12 +1,14 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { format, resolveConfig } from 'prettier';
 import {
+  assertUsRangeFree,
   describePlan,
   entryOf,
   mergeManifest,
   parseUsCandidates,
   planUsBatches,
+  readJsonFile,
   renderBatchMarkdown,
   snapshotFromInput,
   UsPlanError,
@@ -33,8 +35,11 @@ type ReadCandidates = {
 };
 type ReadQueue = { items: { name: string; nameEn: string }[] };
 
-function readJson(path: string): unknown {
-  return JSON.parse(readFileSync(path, 'utf8')) as unknown;
+// Writes through a temporary file in the same folder, so a reader never sees a half-written file.
+function writeAtomic(path: string, content: string) {
+  const temp = `${path}.${process.pid}.tmp`;
+  writeFileSync(temp, content, { flag: 'wx' });
+  renameSync(temp, path);
 }
 
 export function parseArgs(argv: string[]) {
@@ -58,10 +63,10 @@ export function parseArgs(argv: string[]) {
 export async function main(argv = process.argv.slice(2)): Promise<number> {
   const options = parseArgs(argv);
   const dir = options.dir;
-  const file = parseUsCandidates(readJson(join(dir, 'candidates-us.json')));
-  const snapshot = snapshotFromInput(readJson(options.snapshot ?? join(dir, DEFAULT_SNAPSHOT)));
-  const previous = readJson(join(dir, 'candidates.json')) as ReadCandidates;
-  const queue = readJson(join(dir, 'queue-candidates.json')) as ReadQueue;
+  const file = parseUsCandidates(readJsonFile(join(dir, 'candidates-us.json')));
+  const snapshot = snapshotFromInput(readJsonFile(options.snapshot ?? join(dir, DEFAULT_SNAPSHOT)));
+  const previous = readJsonFile(join(dir, 'candidates.json')) as ReadCandidates;
+  const queue = readJsonFile(join(dir, 'queue-candidates.json')) as ReadQueue;
 
   const others: OtherSource[] = [
     {
@@ -78,8 +83,18 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
 
   const batches = planUsBatches(file, snapshot, others);
   for (const line of describePlan(batches)) console.log(line);
+
+  // The manifest is read and merged before the dry run returns, so the preview catches a missing or
+  // malformed manifest and a ledger collision (AGE-1465), not only the first real write.
+  const manifestPath = join(dir, 'manifest.json');
+  const existing = readJsonFile(manifestPath) as ManifestEntry[];
+  if (!Array.isArray(existing))
+    throw new UsPlanError(`${manifestPath}: must hold a list of entries`);
+  const ledger = [...file.batches.universal, ...file.batches.text];
+  assertUsRangeFree(existing, ledger);
+  const merged = mergeManifest(existing, batches.map(entryOf), ledger);
   if (options.dryRun) {
-    console.log('dry run: nothing written');
+    console.log(`dry run: nothing written (manifest would hold ${merged.length} entries)`);
     return 0;
   }
 
@@ -93,16 +108,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     }))
   );
 
-  const manifestPath = join(dir, 'manifest.json');
-  const existing = readJson(manifestPath) as ManifestEntry[];
-  const ledger = [...file.batches.universal, ...file.batches.text];
-  const merged = mergeManifest(existing, batches.map(entryOf), ledger);
-
   mkdirSync(join(dir, 'batches'), { recursive: true });
   for (const { batch, markdown } of rendered) {
-    writeFileSync(join(dir, 'batches', `${batch.id}.md`), markdown);
+    writeAtomic(join(dir, 'batches', `${batch.id}.md`), markdown);
   }
-  writeFileSync(manifestPath, `${JSON.stringify(merged, null, 2)}\n`);
+  writeAtomic(manifestPath, `${JSON.stringify(merged, null, 2)}\n`);
   console.log(`wrote ${rendered.length} batch files and manifest.json (${merged.length} entries)`);
   return 0;
 }
