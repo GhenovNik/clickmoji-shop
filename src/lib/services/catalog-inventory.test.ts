@@ -406,7 +406,7 @@ describe('buildCatalogInventory on a failed read (AGE-1465)', () => {
       category: { findMany: vi.fn(async () => []) },
       product: {
         findMany: vi.fn(async () => {
-          throw new Error('connect ECONNREFUSED postgres://reader:secret@db.example/clickmoji');
+          throw new Error('connect ECONNREFUSED: simulated database driver diagnostic');
         }),
       },
       productVariant: { findMany: vi.fn(async () => []) },
