@@ -48,8 +48,12 @@ trap cleanup EXIT
 mkdir -p "$STAGE/docs"
 cp -R "$TARGET" "$STAGE/docs/emoji-batches"
 cd "$STAGE"
+# The generators refuse to write unless they run under this wrapper (scripts/lib/staged-write.ts, AGE-1465 #11).
+export EMOJI_REBUILD_STAGE=1
 "$TSX" "$ROOT/scripts/emoji-batches.ts"
-"$TSX" "$ROOT/scripts/emoji-us-batches.ts" --snapshot "$SNAPSHOT_ABS"
+# The committed manifest is the reference for changed US sheets (AGE-1465 #30): the staged copy has
+# already lost the US entries. A changed sheet under an ID the manifest holds is refused (a new ID is needed).
+"$TSX" "$ROOT/scripts/emoji-us-batches.ts" --snapshot "$SNAPSHOT_ABS" --previous "$TARGET/manifest.json"
 # The committed manifest is the reference for the sheets to draw again: the historical step has
 # already dropped the refresh entries from the staged copy.
 "$TSX" "$ROOT/scripts/emoji-refresh-batches.ts" --snapshot "$SNAPSHOT_ABS" --previous "$TARGET/manifest.json"

@@ -676,3 +676,50 @@ describe('UploadThing-only hosts for the inventory probe (AGE-1465 #27)', () => 
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 });
+
+// AGE-1465 #17: `Category.emoji` and `Product.emoji` may hold an image URL (the category API stores
+// the value verbatim), so a URL there must never reach the shareable export.
+describe('the export carries no URL, also when an emoji field holds one (AGE-1465 #17)', () => {
+  it('a URL-valued category or product emoji is not in the JSON export, query string included', async () => {
+    const leaked = 'https://evil.example/leak.png?token=SECRET123';
+    const db = makeDb({
+      categories: [
+        {
+          id: 'cat-1',
+          name: 'Овощи',
+          nameEn: 'Vegetables',
+          emoji: leaked,
+          order: 1,
+          isCustom: false,
+          imageUrl: 'https://utfs.io/f/cat.webp',
+        },
+      ],
+      products: [
+        {
+          id: 'p-1',
+          name: 'Морковь',
+          nameEn: 'Carrot',
+          emoji: leaked,
+          isCustom: true,
+          imageUrl: 'https://utfs.io/f/carrot.webp',
+          imageUrlEn: null,
+          localizedImages: null,
+          categoryId: 'cat-1',
+          category: { name: 'Овощи' },
+        },
+      ],
+      variants: [],
+    });
+    const fetchImpl = vi.fn(async () => headResponse(200, { 'content-type': IMAGE }));
+    const inventory = await buildCatalogInventory(db, {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    const json = JSON.stringify(inventory);
+    expect(json).not.toContain('evil.example');
+    expect(json).not.toContain('SECRET123');
+    expect(json).not.toContain('https://');
+    expect(json).not.toMatch(/"emoji"/);
+    // The planner only needs the id, the names and the picture state: the product itself is still there.
+    expect(json).toContain('"p-1"');
+  });
+});

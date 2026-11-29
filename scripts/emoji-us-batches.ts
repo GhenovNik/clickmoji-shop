@@ -1,8 +1,10 @@
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { format, resolveConfig } from 'prettier';
+import { assertStagedWrite } from './lib/staged-write';
 import {
   assertUsRangeFree,
+  changedUsBatches,
   describePlan,
   entryOf,
   mergeManifest,
@@ -43,16 +45,22 @@ function writeAtomic(path: string, content: string) {
 }
 
 export function parseArgs(argv: string[]) {
-  const options = { dryRun: false, dir: DEFAULT_DIR, snapshot: undefined as string | undefined };
+  const options = {
+    dryRun: false,
+    dir: DEFAULT_DIR,
+    snapshot: undefined as string | undefined,
+    previous: undefined as string | undefined,
+  };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
     if (flag === '--dry-run') {
       options.dryRun = true;
-    } else if (flag === '--dir' || flag === '--snapshot') {
+    } else if (flag === '--dir' || flag === '--snapshot' || flag === '--previous') {
       const value = argv[++i];
       if (!value || value.startsWith('--')) throw new UsPlanError(`${flag} requires a value`);
       if (flag === '--dir') options.dir = value;
-      else options.snapshot = value;
+      else if (flag === '--snapshot') options.snapshot = value;
+      else options.previous = value;
     } else {
       throw new UsPlanError(`Unknown option: ${flag}`);
     }
@@ -99,11 +107,26 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     throw new UsPlanError(`${manifestPath}: must hold a list of entries`);
   const ledger = [...file.batches.universal, ...file.batches.text];
   assertUsRangeFree(existing, ledger);
+  // The committed manifest is the reference for changed sheets (the rebuild passes it as --previous,
+  // because the historical step has already dropped the US entries from the staged copy).
+  const committed =
+    options.previous === undefined ? existing : (readJsonFile(options.previous) as ManifestEntry[]);
+  if (!Array.isArray(committed))
+    throw new UsPlanError(`${options.previous}: must hold a list of entries`);
+  const changed = changedUsBatches(committed, batches);
+  if (changed.length > 0) {
+    throw new UsPlanError(
+      `${changed.join(', ')}: the cells changed under an ID the manifest already holds, and its sheet may already be drawn; ` +
+        'the importer would reuse the stored picture of that reference. Move the changed batch to an ID the manifest does not hold ' +
+        '(ledger in candidates-us.json), and retire the old entry and its .md by hand'
+    );
+  }
   const merged = mergeManifest(existing, batches.map(entryOf), ledger);
   if (options.dryRun) {
     console.log(`dry run: nothing written (manifest would hold ${merged.length} entries)`);
     return 0;
   }
+  assertStagedWrite();
 
   const prettierOptions = await resolveConfig(join(dir, 'batches', 'batch.md'));
   const rendered = await Promise.all(

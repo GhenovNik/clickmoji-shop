@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   batchMarkdown,
   chunk,
@@ -7,6 +6,7 @@ import {
   type PlannedBatch,
 } from '../emoji-batches';
 import {
+  batchFingerprint,
   entryOf,
   mergeManifest,
   REFRESH_FIRST_NUMBER,
@@ -29,7 +29,7 @@ import {
 // that was ever issued is given out again. A sheet drawn for an old ID therefore can never be read
 // for a new cell, and a stored picture URL is never reused across a changed batch.
 
-export { REFRESH_FIRST_NUMBER };
+export { REFRESH_FIRST_NUMBER, batchFingerprint };
 export const REFRESH_BATCH_SIZE = 9;
 // The last ID the three-digit form can hold. A fourth digit would not match the ID pattern of the
 // importer and of the stale-file check, so the plan stops before it.
@@ -119,41 +119,6 @@ export function isRefreshId(id: string): boolean {
  */
 export function ownedByUs(product: RefreshProduct, reserved: ReadonlySet<string>): boolean {
   return reserved.has(normalizeName(product.name)) || reserved.has(normalizeName(product.nameEn));
-}
-
-type FingerprintCell = {
-  category: string;
-  name: string;
-  nameEn: string;
-  hint?: string;
-  text?: boolean;
-  action: string;
-  productId?: string;
-  refresh?: true;
-};
-
-/**
- * What a batch's sheet depends on (AGE-1465 #30): its kind, and for every cell in order its product
- * identity (id, category, both names), its prompt hint, its locale (labelled or not), its action and
- * the refresh marker. The rendered prompt is hashed as well, so a change of the wording counts. The
- * ID is left out: the prompt renders a placeholder, so the same content always has one fingerprint.
- */
-export function batchFingerprint(
-  kind: 'universal' | 'text',
-  items: readonly FingerprintCell[]
-): string {
-  const cells = items.map((item) => ({
-    productId: item.productId ?? null,
-    category: item.category,
-    name: item.name,
-    nameEn: item.nameEn,
-    hint: item.hint ?? null,
-    text: item.text === true,
-    action: item.action,
-    refresh: item.refresh === true,
-  }));
-  const prompt = batchMarkdown({ id: 'FINGERPRINT', kind, items: items as Candidate[] });
-  return createHash('sha256').update(JSON.stringify({ kind, cells, prompt })).digest('hex');
 }
 
 /**

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import {
   batchMarkdown,
@@ -514,4 +515,58 @@ export function describePlan(batches: PlannedBatch[]): string[] {
     const names = batch.items.map((item) => item.name).join(', ');
     return `${batch.id} (${batch.kind}, ${batch.items.length} cells): ${names}`;
   });
+}
+
+type FingerprintCell = {
+  category: string;
+  name: string;
+  nameEn: string;
+  hint?: string;
+  text?: boolean;
+  action: string;
+  productId?: string;
+  refresh?: true;
+};
+
+/**
+ * What a batch's sheet depends on (AGE-1465 #30): its kind, and for every cell in order its product
+ * identity (id, category, both names), its prompt hint, its locale (labelled or not), its action and
+ * the refresh marker. The rendered prompt is hashed as well, so a change of the wording counts. The
+ * ID is left out: the prompt renders a placeholder, so the same content always has one fingerprint.
+ */
+export function batchFingerprint(
+  kind: 'universal' | 'text',
+  items: readonly FingerprintCell[]
+): string {
+  const cells = items.map((item) => ({
+    productId: item.productId ?? null,
+    category: item.category,
+    name: item.name,
+    nameEn: item.nameEn,
+    hint: item.hint ?? null,
+    text: item.text === true,
+    action: item.action,
+    refresh: item.refresh === true,
+  }));
+  const prompt = batchMarkdown({ id: 'FINGERPRINT', kind, items: items as Candidate[] });
+  return createHash('sha256').update(JSON.stringify({ kind, cells, prompt })).digest('hex');
+}
+
+/**
+ * The sheets whose content changed under an ID the committed manifest already holds (AGE-1465 #30).
+ * The US IDs are fixed by the ledger, and the importer reads a stored picture under the same
+ * `batch#cell` reference, so a sheet drawn for the old cells must not be used under the same ID:
+ * such a batch needs a new ID, and the old entry is retired by hand. The planner refuses the change.
+ */
+export function changedUsBatches(previous: ManifestEntry[], planned: PlannedBatch[]): string[] {
+  const before = new Map(previous.map((entry) => [entry.batch, entry]));
+  return planned
+    .filter((batch) => {
+      const old = before.get(batch.id);
+      return (
+        old !== undefined &&
+        batchFingerprint(old.kind, old.cells) !== batchFingerprint(batch.kind, batch.items)
+      );
+    })
+    .map((batch) => batch.id);
 }

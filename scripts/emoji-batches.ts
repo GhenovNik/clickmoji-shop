@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { format, resolveConfig } from 'prettier';
+import { assertStagedWrite } from './lib/staged-write';
 
 // Builds the emoji batches for the operator (AGE-1465 item 1): docs/emoji-batches/candidates.json
 // minus the catalog snapshot → batches of 9 with a ready Gemini prompt and a cell manifest.
@@ -291,6 +292,7 @@ export async function main(dir = DIR, formatMarkdown = format) {
   const manifest = prepared.map(({ entry }) => entry);
   const manifestJson = `${JSON.stringify(manifest, null, 2)}\n`;
 
+  assertStagedWrite();
   rmSync(batchDir, { recursive: true, force: true });
   mkdirSync(batchDir, { recursive: true });
   for (const { markdown, entry } of prepared) {

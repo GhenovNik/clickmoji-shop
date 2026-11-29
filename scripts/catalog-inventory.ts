@@ -1,6 +1,4 @@
-import { randomBytes } from 'node:crypto';
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { PrismaClient } from '@prisma/client';
 import { createPrismaPgAdapter } from '../src/lib/prisma-adapter';
 import { safeErrorTag } from '../src/lib/services/catalog-image-http';
@@ -12,7 +10,7 @@ import {
   inventoryExitCode,
   type CatalogInventoryDbReader,
 } from '../src/lib/services/catalog-inventory';
-import { assertAuditOutputPath, assertPathOutsideRepo } from '../src/lib/services/safe-paths';
+import { ExportRefused, prepareExportTarget, writeExportNoOverwrite } from './lib/inventory-export';
 
 // Read-only inventory of the common catalogue (AGE-1465). The database is opened in a read-only
 // transaction; every effective picture URL is checked with HEAD only. The JSON export carries ids,
@@ -42,7 +40,7 @@ const USAGE = [
   'effective picture URL. No writes, no GET bodies, no URLs in the export.',
   '',
   'Options:',
-  '  --out <file.json>          Safe inventory export outside the repository (required)',
+  '  --out <file.json>          New export file in an existing private folder you own, outside the repository (required; never overwritten)',
   `  --timeout-ms <ms>          Per-URL HEAD timeout (default 15000, at most ${MAX_TIMER_MS})`,
   `  --concurrency <n>          Parallel HEAD workers (default ${DEFAULT_HEAD_CONCURRENCY})`,
   `  --size-threshold <bytes>   Oversize threshold (default ${DEFAULT_SIZE_THRESHOLD_BYTES})`,
@@ -75,27 +73,6 @@ function positiveInt(
   return value;
 }
 
-// Writes the export through a file created exclusively next to the target, then renames it into
-// place. The path is checked again here: the checks before the database reads cannot see a parent
-// directory replaced since. A rename replaces a link at the target without following it.
-function writeInventoryExport(outPath: string, content: string) {
-  assertPathOutsideRepo(outPath);
-  assertAuditOutputPath(outPath);
-  mkdirSync(dirname(outPath), { recursive: true });
-  const temp = join(
-    dirname(outPath),
-    `.${basename(outPath)}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
-  );
-  writeFileSync(temp, content, { flag: 'wx' });
-  try {
-    assertPathOutsideRepo(temp);
-  } catch (error) {
-    rmSync(temp, { force: true });
-    throw error;
-  }
-  renameSync(temp, outPath);
-}
-
 export async function main(argv = process.argv.slice(2)): Promise<number> {
   if (argv.includes('--help') || argv.includes('-h')) {
     console.log(USAGE);
@@ -105,13 +82,13 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   if (!out)
     throw new UsageError('--out is required (write the safe inventory export outside the repo)');
   const outPath = resolve(out);
-  // Checked before the database is opened: the export never lands inside the repository.
+  // Checked before the database is opened: an existing folder the operator owns, a new name, outside
+  // the repository (scripts/lib/inventory-export.ts holds the trust model).
   try {
-    assertAuditOutputPath(outPath);
-  } catch {
-    throw new UsageError(
-      '--out must be a plain file outside the repository (not a link or a directory)'
-    );
+    prepareExportTarget(outPath);
+  } catch (error) {
+    if (error instanceof ExportRefused) throw new UsageError(error.message);
+    throw error;
   }
 
   const databaseUrl = process.env.DATABASE_URL?.trim();
@@ -136,7 +113,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         '--size-threshold'
       ),
     });
-    writeInventoryExport(outPath, `${JSON.stringify(inventory, null, 2)}\n`);
+    // Checked again right before the write; never replaces an existing file.
+    writeExportNoOverwrite(outPath, `${JSON.stringify(inventory, null, 2)}\n`);
     for (const line of formatInventorySummary(inventory.counts)) console.log(line);
     console.log(`Inventory written to ${outPath}`);
     return inventoryExitCode(inventory.counts);
@@ -151,7 +129,7 @@ if (process.argv[1]?.endsWith('catalog-inventory.ts')) {
       process.exitCode = code;
     },
     (error: unknown) => {
-      if (error instanceof UsageError) {
+      if (error instanceof UsageError || error instanceof ExportRefused) {
         console.error(`catalog-inventory: ${error.message}`);
       } else {
         console.error(`catalog-inventory failed: ${safeErrorTag(error)}`);

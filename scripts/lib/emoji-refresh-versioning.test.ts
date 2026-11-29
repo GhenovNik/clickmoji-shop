@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { normalizeName, type PlannedBatch } from '../emoji-batches';
 import { main } from '../emoji-refresh-batches';
 import { entryOf, type ManifestEntry } from './emoji-us-batches';
@@ -249,7 +249,12 @@ describe('the registry (refresh-ids.json)', () => {
 
 describe('scripts/emoji-refresh-batches.ts end to end', () => {
   const dirs: string[] = [];
+  // The writing path runs only under the staged wrapper (AGE-1465 #11): the test plays the wrapper.
+  beforeEach(() => {
+    vi.stubEnv('EMOJI_REBUILD_STAGE', '1');
+  });
   afterEach(() => {
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });

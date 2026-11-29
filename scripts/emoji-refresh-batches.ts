@@ -23,6 +23,7 @@ import {
   type RefreshRegistry,
 } from './lib/emoji-refresh-batches';
 import { normalizeName } from './emoji-batches';
+import { assertStagedWrite } from './lib/staged-write';
 
 // Builds the picture refresh of every existing global product (AGE-1465): one update-image cell
 // per product, in batches of 9. A batch keeps its ID while its content is unchanged; a changed batch
@@ -125,6 +126,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     console.log(`dry run: nothing written (manifest would hold ${merged.length} entries)`);
     return 0;
   }
+  assertStagedWrite();
 
   const batchDir = join(dir, 'batches');
   const prettierOptions = await resolveConfig(join(batchDir, 'batch.md'));
