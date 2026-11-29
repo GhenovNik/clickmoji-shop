@@ -64,7 +64,7 @@ function fakeBackend(seed: { categories: Row[]; products: Row[] }) {
   // Prisma.DbNull and an absent value are both the database's NULL.
   const norm = (value: unknown) =>
     value === null || value === undefined || value === Prisma.DbNull ? null : value;
-  const matches = (row: Row, where: Record<string, unknown>) =>
+  const matches = (row: Row, where: Record<string, unknown>): boolean =>
     Object.entries(where).every(([key, condition]) => {
       // A `where.OR` list holds when one of its clauses holds, as the database evaluates it.
       if (key === 'OR') {
