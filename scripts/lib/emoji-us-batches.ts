@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs';
 import {
   batchMarkdown,
   chunk,
-  collectCandidates,
   normalizeName,
   type Candidate,
   type PlannedBatch,
@@ -68,7 +67,10 @@ export function assertUsRangeFree(existing: ManifestEntry[], ledger: string[]): 
 }
 
 export type Snapshot = {
-  categories: { name: string; products: { name: string; nameEn: string }[] }[];
+  categories: { name: string; products: { name: string; nameEn: string; id?: string }[] }[];
+  // Names of the variants of an inventory export (Russian and English). They block a create, but
+  // they are never an identity: a US product is matched to a top-level product only (AGE-1465 #19).
+  variantNames?: string[];
 };
 
 export type UsCandidatesFile = {
@@ -86,8 +88,12 @@ export type ManifestEntry = {
   fileEn?: string;
   // Cells of the picture refresh carry `refresh: true`: the importer treats only those as updates
   // of an existing product's Russian picture, and never reuses a stored URL of another product.
-  cells: (Candidate & { cell: number; refresh?: true })[];
+  // A US cell that is already imported is an update-image cell bound by `productId` (AGE-1465 #19).
+  cells: (Candidate & { cell: number; productId?: string; refresh?: true })[];
 };
+
+/** A US candidate after the snapshot is read: a create, or an update of an already imported product. */
+export type UsCandidate = Candidate & { productId?: string; refresh?: true };
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -175,7 +181,12 @@ type InventoryLike = {
   version: 1;
   categories: {
     name: string;
-    products: { name: string; nameEn: string; variants?: { name: string; nameEn: string }[] }[];
+    products: {
+      id: string;
+      name: string;
+      nameEn: string;
+      variants?: { name: string; nameEn: string }[];
+    }[];
   }[];
 };
 
@@ -191,32 +202,36 @@ export function snapshotFromInput(raw: unknown): Snapshot {
     if (!Array.isArray(inventory.categories)) throw new UsPlanError('inventory has no categories');
     // Version 1 always writes `products` and every product's `variants`, an empty array included.
     // A missing or malformed array would silently drop names from the dedupe base, so it fails.
-    return {
-      categories: inventory.categories.map((category) => {
-        if (!isObject(category) || !Array.isArray(category.products)) {
-          throw new UsPlanError('inventory category is malformed (products must be an array)');
-        }
-        const products = category.products.flatMap((product) => {
+    const variantNames: string[] = [];
+    const categories = inventory.categories.map((category) => {
+      if (!isObject(category) || !Array.isArray(category.products)) {
+        throw new UsPlanError('inventory category is malformed (products must be an array)');
+      }
+      return {
+        name: requireString(category.name, 'inventory category name'),
+        products: category.products.map((product) => {
           if (!isObject(product)) throw new UsPlanError('inventory product is malformed');
           if (!Array.isArray(product.variants)) {
             throw new UsPlanError(
               `inventory product "${String(product.name)}" is malformed (variants must be an array)`
             );
           }
-          return [product, ...product.variants];
-        });
-        return {
-          name: requireString(category.name, 'inventory category name'),
-          products: products.map((product) => {
-            if (!isObject(product)) throw new UsPlanError('inventory variant is malformed');
-            return {
-              name: requireString(product.name, 'inventory product name'),
-              nameEn: requireString(product.nameEn, 'inventory product nameEn'),
-            };
-          }),
-        };
-      }),
-    };
+          for (const variant of product.variants) {
+            if (!isObject(variant)) throw new UsPlanError('inventory variant is malformed');
+            variantNames.push(
+              requireString(variant.name, 'inventory variant name'),
+              requireString(variant.nameEn, 'inventory variant nameEn')
+            );
+          }
+          return {
+            id: requireString(product.id, 'inventory product id'),
+            name: requireString(product.name, 'inventory product name'),
+            nameEn: requireString(product.nameEn, 'inventory product nameEn'),
+          };
+        }),
+      };
+    });
+    return { categories, variantNames };
   }
   if (!Array.isArray(raw.categories)) throw new UsPlanError('snapshot has no categories array');
   return {
@@ -238,16 +253,88 @@ export function snapshotFromInput(raw: unknown): Snapshot {
   };
 }
 
-/** Every normalized name and English name that the snapshot already holds. */
+/** Every normalized name and English name that the snapshot already holds, variants included. */
 function catalogKeys(snapshot: Snapshot): Set<string> {
-  return new Set(
-    snapshot.categories.flatMap((category) =>
+  return new Set([
+    ...snapshot.categories.flatMap((category) =>
       category.products.flatMap((product) => [
         normalizeName(product.name),
         normalizeName(product.nameEn),
       ])
-    )
+    ),
+    ...(snapshot.variantNames ?? []).map(normalizeName),
+  ]);
+}
+
+/**
+ * Gives every US candidate its state against the snapshot, in ledger order (AGE-1465 #19):
+ *  - absent from the catalogue: a `create`;
+ *  - already imported, and the snapshot is an inventory export that holds it with the exact identity
+ *    (the same id, name, English name and category, and no other product or variant with that
+ *    name): an `update-image` bound to that id with `refresh: true`. A fresh inventory taken after
+ *    the first import therefore still plans every US product exactly once;
+ *  - anything else that shares a name (no id, another English name or category, two products, or a
+ *    variant): the plan stops. A name is never matched to a product on its own.
+ * Variants are never targets here: the picture plan of variants is a separate step.
+ */
+export function planUsCandidates(file: UsCandidatesFile, snapshot: Snapshot): UsCandidate[] {
+  const categoryNames = new Set(snapshot.categories.map((category) => category.name));
+  const products = snapshot.categories.flatMap((category) =>
+    category.products.map((product) => ({ ...product, category: category.name }))
   );
+  const variantKeys = new Set((snapshot.variantNames ?? []).map(normalizeName));
+  const seen = new Set<string>();
+  const result: UsCandidate[] = [];
+
+  for (const group of file.categories) {
+    for (const item of group.products) {
+      if (!categoryNames.has(group.category)) {
+        throw new UsPlanError(`Unknown category "${group.category}" for "${item.name}"`);
+      }
+      const name = normalizeName(item.name);
+      const nameEn = normalizeName(item.nameEn);
+      if (seen.has(name)) throw new UsPlanError(`Duplicate candidate "${item.name}"`);
+      seen.add(name);
+
+      const base: UsCandidate = { ...item, category: group.category, action: 'create' };
+      const hits = products.filter((product) => {
+        const keys = [normalizeName(product.name), normalizeName(product.nameEn)];
+        return keys.includes(name) || keys.includes(nameEn);
+      });
+      const variantHit = variantKeys.has(name) || variantKeys.has(nameEn);
+      if (hits.length === 0 && !variantHit) {
+        result.push(base);
+        continue;
+      }
+      if (hits.length > 1 || (hits.length === 1 && variantHit)) {
+        throw new UsPlanError(
+          `"${item.name}" is already in the catalog under more than one name: no exact identity, stop`
+        );
+      }
+      if (hits.length === 0) {
+        throw new UsPlanError(
+          `"${item.name}" is already in the catalog as a variant name; a variant is not a target`
+        );
+      }
+      const [hit] = hits;
+      if (hit!.id === undefined) {
+        throw new UsPlanError(
+          `"${item.name}" is already in the catalog; a picture update needs an inventory export with ids`
+        );
+      }
+      const exact =
+        normalizeName(hit!.name) === name &&
+        normalizeName(hit!.nameEn) === nameEn &&
+        normalizeName(hit!.category) === normalizeName(group.category);
+      if (!exact) {
+        throw new UsPlanError(
+          `"${item.name}" is already in the catalog as "${hit!.name}" (${hit!.nameEn}, ${hit!.category}): not the same product, stop`
+        );
+      }
+      result.push({ ...base, action: 'update-image', productId: hit!.id, refresh: true });
+    }
+  }
+  return result;
 }
 
 function assertLedgerIds(file: UsCandidatesFile) {
@@ -293,25 +380,27 @@ export function planUsBatches(
   others: OtherSource[] = []
 ): PlannedBatch[] {
   assertLedgerIds(file);
-
-  // collectCandidates enforces: known categories, unique names, create => absent, update => present.
-  // Its plain Error is rethrown as UsPlanError, so the CLI prints the planner's reason.
-  let candidates: Candidate[];
-  try {
-    candidates = collectCandidates(
-      { redo: file.redo, categories: file.categories } as Parameters<typeof collectCandidates>[0],
-      snapshot
+  // parseUsCandidates refuses a redo list too; the planner refuses it again for a caller that skips
+  // the parser, so a picture update can never enter the US plan by another route.
+  if (file.redo.length > 0) {
+    throw new UsPlanError(
+      'redo must be empty: the US expansion only creates products; picture updates belong to scripts/emoji-refresh-batches.ts'
     );
-  } catch (error) {
-    throw new UsPlanError(error instanceof Error ? error.message : 'candidates are invalid');
   }
+
+  // Known categories, unique names, and the state of each candidate against the snapshot: a create
+  // for an absent product, an update bound to the id of an already imported one (planUsCandidates).
+  const candidates = planUsCandidates(file, snapshot);
 
   // A known synonym pair must not reach the catalogue or another plan under either spelling: both
   // normalized names of every planned create are checked, against the snapshot and the other plans.
+  // An update names a product that exists already, so it is not a create and is not checked here.
   const catalog = catalogKeys(snapshot);
   const taken = new Set([...catalog, ...others.flatMap((other) => other.names.map(normalizeName))]);
   const planned = new Set(
-    candidates.flatMap((item) => [normalizeName(item.name), normalizeName(item.nameEn)])
+    candidates
+      .filter((item) => item.action === 'create')
+      .flatMap((item) => [normalizeName(item.name), normalizeName(item.nameEn)])
   );
   for (const [a, b] of file.knownSynonyms ?? []) {
     const na = normalizeName(a);

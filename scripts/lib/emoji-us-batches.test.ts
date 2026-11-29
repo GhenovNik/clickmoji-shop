@@ -110,6 +110,7 @@ describe('snapshotFromInput', () => {
           name: 'Напитки',
           products: [
             {
+              id: 'p-juice',
               name: 'Сок',
               nameEn: 'Juice',
               variants: [{ name: 'Яблочный сок', nameEn: 'Apple juice' }],
@@ -119,7 +120,8 @@ describe('snapshotFromInput', () => {
       ],
     };
     const snapshot = snapshotFromInput(inventory);
-    expect(snapshot.categories[0]?.products.map((p) => p.nameEn)).toEqual(['Juice', 'Apple juice']);
+    expect(snapshot.categories[0]?.products.map((p) => p.nameEn)).toEqual(['Juice']);
+    expect(snapshot.variantNames).toEqual(['Яблочный сок', 'Apple juice']);
   });
 
   it.each([
@@ -178,11 +180,11 @@ describe('planUsBatches', () => {
     expect(() => planUsBatches(file, SNAPSHOT)).toThrow(/already in the catalog/);
   });
 
-  it('refuses an update of a product the catalogue lacks', () => {
+  it('refuses a redo list even when the caller skips the parser (picture updates belong elsewhere)', () => {
     const file = fixtureFile({
       redo: [{ category: 'Напитки', name: 'Несуществующий', nameEn: 'Missing' } as never],
     });
-    expect(() => planUsBatches(file, SNAPSHOT)).toThrow(/not in the catalog, nothing to update/);
+    expect(() => planUsBatches(file, SNAPSHOT)).toThrow(/redo must be empty/);
   });
 
   it('refuses a name already planned in candidates.json or the queue', () => {
@@ -208,19 +210,20 @@ describe('planUsBatches', () => {
     ).not.toThrow();
   });
 
-  it('refuses a fresh inventory where a planned product has appeared', () => {
+  it('refuses a fresh inventory where a planned product sits under another category', () => {
+    // The fixture plans Товар 101 under Молочные продукты; the catalogue copy is under Напитки.
     const fresh = snapshotFromInput({
       format: 'clickmoji-catalog-inventory',
       version: 1,
       categories: [
+        { name: 'Молочные продукты', products: [] },
         {
-          name: 'Молочные продукты',
-          products: [{ name: 'Товар 101', nameEn: 'Item 101', variants: [] }],
+          name: 'Напитки',
+          products: [{ id: 'p-101', name: 'Товар 101', nameEn: 'Item 101', variants: [] }],
         },
-        { name: 'Напитки', products: [] },
       ],
     });
-    expect(() => planUsBatches(fixtureFile(), fresh)).toThrow(/already in the catalog/);
+    expect(() => planUsBatches(fixtureFile(), fresh)).toThrow(/not the same product/);
   });
 });
 
@@ -440,11 +443,13 @@ describe('US planner review fixes (AGE-1465)', () => {
           name: 'Напитки',
           products: [
             {
+              id: 'p-cola',
               name: 'Кола',
               nameEn: 'Cola',
               variants: [],
             },
             {
+              id: 'p-juice',
               name: 'Сок',
               nameEn: 'Juice',
               variants: [{ name: 'Сок яблочный', nameEn: 'Apple juice' }],
@@ -453,11 +458,10 @@ describe('US planner review fixes (AGE-1465)', () => {
         },
       ],
     });
-    expect(snapshot.categories[0]!.products.map((p) => p.name)).toEqual([
-      'Кола',
-      'Сок',
-      'Сок яблочный',
-    ]);
+    // Top-level products keep their ids; variants are names only, never identities (AGE-1465 #19).
+    expect(snapshot.categories[0]!.products.map((p) => p.name)).toEqual(['Кола', 'Сок']);
+    expect(snapshot.categories[0]!.products.map((p) => p.id)).toEqual(['p-cola', 'p-juice']);
+    expect(snapshot.variantNames).toEqual(['Сок яблочный', 'Apple juice']);
   });
 
   it('refuses a manifest that lists one ledger ID twice, so no replacement is emitted twice', () => {

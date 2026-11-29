@@ -1,4 +1,11 @@
-import { chunk, normalizeName, type Candidate, type PlannedBatch } from '../emoji-batches';
+import { createHash } from 'node:crypto';
+import {
+  batchMarkdown,
+  chunk,
+  normalizeName,
+  type Candidate,
+  type PlannedBatch,
+} from '../emoji-batches';
 import {
   entryOf,
   mergeManifest,
@@ -15,6 +22,12 @@ import {
 // text batches (Russian and English); every other product goes to a text-free batch. The IDs start
 // at REFRESH_FIRST_NUMBER, so they never overlap the original plan (batch-001…014, text-001…009)
 // or the US expansion (batch-015, batch-016, text-010).
+//
+// An ID belongs to the content of its batch, not to its position (AGE-1465 #30). A batch whose
+// fingerprint matches the previous plan keeps its ID. A batch that changed (a product added, removed
+// or moved, a label, a prompt or a product's identity) takes the lowest free number, and no number
+// that was ever issued is given out again. A sheet drawn for an old ID therefore can never be read
+// for a new cell, and a stored picture URL is never reused across a changed batch.
 
 export { REFRESH_FIRST_NUMBER };
 export const REFRESH_BATCH_SIZE = 9;
@@ -36,6 +49,17 @@ export type RefreshOptions = {
   hints: ReadonlyMap<string, string>;
   // Names of new products (the US expansion). A refresh target must never be one of them.
   reserved: readonly string[];
+  // The refresh entries of the previous plan. A batch whose content is unchanged keeps its ID.
+  previous?: readonly ManifestEntry[];
+  // Every refresh ID ever issued (the registry, see RefreshRegistry). None of them is given out again.
+  issued?: readonly string[];
+};
+
+// The durable record of issued IDs, written next to manifest.json as refresh-ids.json. It only grows:
+// a retired ID stays in it, so a later plan can never reuse its number (AGE-1465 #30).
+export type RefreshRegistry = {
+  schema_version: 1;
+  issued: { batch: string; fingerprint: string }[];
 };
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -97,6 +121,41 @@ export function ownedByUs(product: RefreshProduct, reserved: ReadonlySet<string>
   return reserved.has(normalizeName(product.name)) || reserved.has(normalizeName(product.nameEn));
 }
 
+type FingerprintCell = {
+  category: string;
+  name: string;
+  nameEn: string;
+  hint?: string;
+  text?: boolean;
+  action: string;
+  productId?: string;
+  refresh?: true;
+};
+
+/**
+ * What a batch's sheet depends on (AGE-1465 #30): its kind, and for every cell in order its product
+ * identity (id, category, both names), its prompt hint, its locale (labelled or not), its action and
+ * the refresh marker. The rendered prompt is hashed as well, so a change of the wording counts. The
+ * ID is left out: the prompt renders a placeholder, so the same content always has one fingerprint.
+ */
+export function batchFingerprint(
+  kind: 'universal' | 'text',
+  items: readonly FingerprintCell[]
+): string {
+  const cells = items.map((item) => ({
+    productId: item.productId ?? null,
+    category: item.category,
+    name: item.name,
+    nameEn: item.nameEn,
+    hint: item.hint ?? null,
+    text: item.text === true,
+    action: item.action,
+    refresh: item.refresh === true,
+  }));
+  const prompt = batchMarkdown({ id: 'FINGERPRINT', kind, items: items as Candidate[] });
+  return createHash('sha256').update(JSON.stringify({ kind, cells, prompt })).digest('hex');
+}
+
 /**
  * Plans one `update-image` cell per product that the US ledger does not own. Fails closed on: a
  * product name or English name that repeats another product's (the import links by name, so a repeat
@@ -144,32 +203,62 @@ export function planRefreshBatches(
     };
   });
 
-  const universal = chunk(
-    candidates.filter((item) => !item.text),
-    REFRESH_BATCH_SIZE
-  );
-  const text = chunk(
-    candidates.filter((item) => item.text),
-    REFRESH_BATCH_SIZE
-  );
-  const idAt = (prefix: 'batch' | 'text', index: number) => {
-    const number = REFRESH_FIRST_NUMBER + index;
-    // padStart only sets a minimum width: batch-1000 would escape every ID pattern and the stale check.
+  // Universal batches first, then text batches; inside each, the order of the source.
+  const drafts: { kind: 'universal' | 'text'; items: RefreshCandidate[]; id?: string }[] = [
+    ...chunk(
+      candidates.filter((item) => !item.text),
+      REFRESH_BATCH_SIZE
+    ).map((items) => ({ kind: 'universal' as const, items })),
+    ...chunk(
+      candidates.filter((item) => item.text),
+      REFRESH_BATCH_SIZE
+    ).map((items) => ({ kind: 'text' as const, items })),
+  ];
+
+  // Numbers that may not be given out, per namespace (batch-NNN and text-NNN): every ID the registry
+  // issued and every refresh ID of the previous plan. A retired ID therefore keeps its number for good.
+  const used: Record<'batch' | 'text', Set<number>> = { batch: new Set(), text: new Set() };
+  for (const id of [...(options.issued ?? []), ...(options.previous ?? []).map((e) => e.batch)]) {
+    const number = refreshIdNumber(id);
+    if (number !== null) used[id.startsWith('text-') ? 'text' : 'batch'].add(number);
+  }
+
+  // Pass 1: a batch whose fingerprint matches an entry of the previous plan keeps that entry's ID.
+  const previousByFingerprint = new Map<string, string>();
+  for (const entry of options.previous ?? []) {
+    if (!isRefreshId(entry.batch)) continue;
+    const fingerprint = batchFingerprint(entry.kind, entry.cells);
+    if (!previousByFingerprint.has(fingerprint))
+      previousByFingerprint.set(fingerprint, entry.batch);
+  }
+  const claimed = new Set<string>();
+  for (const draft of drafts) {
+    const id = previousByFingerprint.get(batchFingerprint(draft.kind, draft.items));
+    if (id !== undefined && !claimed.has(id)) {
+      draft.id = id;
+      claimed.add(id);
+    }
+  }
+
+  // Pass 2: a changed or new batch takes the lowest free number of its own namespace. No wraparound:
+  // when the range is used up the plan stops, rather than reusing a number.
+  for (const draft of drafts) {
+    if (draft.id !== undefined) continue;
+    const prefix = draft.kind === 'text' ? 'text' : 'batch';
+    const taken = used[prefix];
+    let number = REFRESH_FIRST_NUMBER;
+    while (number <= LAST_REFRESH_NUMBER && taken.has(number)) number++;
     if (number > LAST_REFRESH_NUMBER) {
       throw new UsPlanError(
-        `the refresh plan needs more than ${LAST_REFRESH_NUMBER - REFRESH_FIRST_NUMBER + 1} ${prefix} batches`
+        `the refresh plan needs more than ${LAST_REFRESH_NUMBER - REFRESH_FIRST_NUMBER + 1} ${prefix} IDs ` +
+          `(${prefix}-${REFRESH_FIRST_NUMBER}…${prefix}-${LAST_REFRESH_NUMBER}); no issued ID is reused`
       );
     }
-    return `${prefix}-${String(number).padStart(3, '0')}`;
-  };
-  return [
-    ...universal.map((items, i): PlannedBatch => ({
-      id: idAt('batch', i),
-      kind: 'universal',
-      items,
-    })),
-    ...text.map((items, i): PlannedBatch => ({ id: idAt('text', i), kind: 'text', items })),
-  ];
+    taken.add(number);
+    draft.id = `${prefix}-${String(number).padStart(3, '0')}`;
+  }
+
+  return drafts.map(({ kind, items, id }): PlannedBatch => ({ id: id!, kind, items }));
 }
 
 /** The labelled products and the prompt descriptions of the historical manifest (IDs below the refresh range). */
@@ -229,4 +318,45 @@ export function staleRefreshFiles(names: string[], planned: PlannedBatch[]): str
     const match = /^((?:batch|text)-\d{3})\.md$/.exec(name);
     return match !== null && isRefreshId(match[1]!) && !keep.has(name);
   });
+}
+
+/** The IDs a registry holds, in the order it lists them. An unreadable registry fails closed. */
+export function parseRefreshRegistry(raw: unknown): RefreshRegistry {
+  if (!isObject(raw) || raw.schema_version !== 1 || !Array.isArray(raw.issued)) {
+    throw new UsPlanError('refresh-ids.json: unsupported registry (schema_version 1, issued list)');
+  }
+  const seen = new Set<string>();
+  const issued = raw.issued.map((entry, index) => {
+    if (!isObject(entry)) throw new UsPlanError(`refresh-ids.json: issued[${index}] is malformed`);
+    const batch = requireString(entry.batch, `refresh-ids.json: issued[${index}].batch`);
+    const fingerprint = requireString(
+      entry.fingerprint,
+      `refresh-ids.json: issued[${index}].fingerprint`
+    );
+    if (!isRefreshId(batch) || refreshIdNumber(batch)! > LAST_REFRESH_NUMBER) {
+      throw new UsPlanError(`refresh-ids.json: "${batch}" is not a refresh ID`);
+    }
+    if (seen.has(batch)) throw new UsPlanError(`refresh-ids.json: ${batch} is listed twice`);
+    seen.add(batch);
+    return { batch, fingerprint };
+  });
+  return { schema_version: 1, issued };
+}
+
+/**
+ * The registry after a plan: every ID it held stays, and each planned ID is added with the
+ * fingerprint of its content. A retired ID is never removed.
+ */
+export function nextRefreshRegistry(
+  registry: RefreshRegistry,
+  planned: PlannedBatch[]
+): RefreshRegistry {
+  const known = new Map(registry.issued.map((entry) => [entry.batch, entry.fingerprint]));
+  for (const batch of planned) {
+    if (!known.has(batch.id)) known.set(batch.id, batchFingerprint(batch.kind, batch.items));
+  }
+  return {
+    schema_version: 1,
+    issued: [...known].map(([batch, fingerprint]) => ({ batch, fingerprint })),
+  };
 }

@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { format, resolveConfig } from 'prettier';
 import {
@@ -11,18 +11,24 @@ import {
 } from './lib/emoji-us-batches';
 import {
   changedRefreshBatches,
+  isRefreshId,
   legacyLabelsOf,
   mergeRefreshManifest,
+  nextRefreshRegistry,
   ownedByUs,
+  parseRefreshRegistry,
   planRefreshBatches,
   refreshProductsOf,
   staleRefreshFiles,
+  type RefreshRegistry,
 } from './lib/emoji-refresh-batches';
 import { normalizeName } from './emoji-batches';
 
 // Builds the picture refresh of every existing global product (AGE-1465): one update-image cell
-// per product, in batches of 9, with IDs from batch-101 and text-101 up. Writes only those IDs:
-// batches/<id>.md and their entries in manifest.json. The source is a dated snapshot or a fresh
+// per product, in batches of 9. A batch keeps its ID while its content is unchanged; a changed batch
+// takes a new free number from batch-101 / text-101 up, and an issued number is never reused
+// (AGE-1465 #30). Writes only those IDs: batches/<id>.md, their entries in manifest.json and the
+// registry refresh-ids.json of every ID ever issued. The source is a dated snapshot or a fresh
 // inventory export from scripts/catalog-inventory.ts (--snapshot); the default is the snapshot.
 // Products the US ledger owns are left out: their pictures come from the US batches.
 //
@@ -39,6 +45,8 @@ import { normalizeName } from './emoji-batches';
 
 const DEFAULT_DIR = 'docs/emoji-batches';
 const DEFAULT_SNAPSHOT = 'catalog-snapshot-2026-11-25.json';
+// Every refresh ID ever issued, with its fingerprint. Only grows; see scripts/lib/emoji-refresh-batches.ts.
+const REGISTRY_FILE = 'refresh-ids.json';
 
 // Writes through a temporary file in the same folder, so a reader never sees a half-written file.
 function writeAtomic(path: string, content: string) {
@@ -89,13 +97,30 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   const reserved = [...us.redo, ...us.categories.flatMap((group) => group.products)].flatMap(
     (p) => [p.name, p.nameEn]
   );
-  const batches = planRefreshBatches(products, { ...legacyLabelsOf(existing), reserved });
+  // The registry lists every refresh ID ever issued; a missing file is an empty registry.
+  const registryPath = join(dir, REGISTRY_FILE);
+  const registry: RefreshRegistry = existsSync(registryPath)
+    ? parseRefreshRegistry(readJsonFile(registryPath))
+    : { schema_version: 1, issued: [] };
+  const batches = planRefreshBatches(products, {
+    ...legacyLabelsOf(existing),
+    reserved,
+    previous: previous.filter((entry) => isRefreshId(entry.batch)),
+    issued: registry.issued.map((entry) => entry.batch),
+  });
   // Read and merged before the dry run returns, so the preview catches a malformed manifest too.
   const merged = mergeRefreshManifest(existing, batches);
+  const nextRegistry = nextRefreshRegistry(registry, batches);
   const reservedSet = new Set(reserved.map(normalizeName));
   const skipped = products.filter((product) => ownedByUs(product, reservedSet)).length;
   for (const line of describePlan(batches)) console.log(line);
   console.log(`left to the US expansion (not refreshed here): ${skipped} products`);
+  const planned = new Set(batches.map((batch) => batch.id));
+  const retired = previous
+    .map((entry) => entry.batch)
+    .filter((id) => isRefreshId(id) && !planned.has(id));
+  if (retired.length > 0)
+    console.log(`retired (no longer planned, never reissued): ${retired.join(', ')}`);
   if (options.dryRun) {
     console.log(`dry run: nothing written (manifest would hold ${merged.length} entries)`);
     return 0;
@@ -119,11 +144,13 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   for (const { batch, markdown } of rendered) {
     writeAtomic(join(batchDir, `${batch.id}.md`), markdown);
   }
+  // The registry is written before the manifest, so a manifest never names an ID the registry lacks.
+  writeAtomic(registryPath, `${JSON.stringify(nextRegistry, null, 2)}\n`);
   writeAtomic(manifestPath, `${JSON.stringify(merged, null, 2)}\n`);
   // A batch whose cells moved needs its sheet drawn again: the old sheet shows the old products.
   const redraw = changedRefreshBatches(previous, batches);
   console.log(
-    `wrote ${rendered.length} refresh batch files and manifest.json (${merged.length} entries)`
+    `wrote ${rendered.length} refresh batch files, ${REGISTRY_FILE} and manifest.json (${merged.length} entries)`
   );
   if (redraw.length > 0) {
     console.log(`redraw these sheets before import (their cells changed): ${redraw.join(', ')}`);

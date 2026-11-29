@@ -83,6 +83,13 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
 
   const batches = planUsBatches(file, snapshot, others);
   for (const line of describePlan(batches)) console.log(line);
+  // A fresh inventory after the first import holds some of these products already: they are planned
+  // as updates bound to their ids, the rest as creates (AGE-1465 #19).
+  const cells = batches.flatMap((batch) => batch.items);
+  const updates = cells.filter((item) => item.action === 'update-image').length;
+  console.log(
+    `already imported (update-image, bound by id): ${updates}; to create: ${cells.length - updates}`
+  );
 
   // The manifest is read and merged before the dry run returns, so the preview catches a missing or
   // malformed manifest and a ledger collision (AGE-1465), not only the first real write.

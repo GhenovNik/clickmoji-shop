@@ -56,25 +56,44 @@ cd "$STAGE"
 cd "$ROOT"
 
 STAGED="$STAGE/docs/emoji-batches"
-if [ ! -f "$STAGED/manifest.json" ] || [ ! -d "$STAGED/batches" ]; then
+if [ ! -f "$STAGED/manifest.json" ] || [ ! -d "$STAGED/batches" ] || [ ! -f "$STAGED/refresh-ids.json" ]; then
   echo "emoji-rebuild-all: a step did not produce its output, nothing was published" >&2
   exit 1
 fi
 
-# Publish: the previous batches/ is moved aside first, so it can be put back if the swap fails.
-# manifest.json is replaced last, by one rename.
+# Publish: the previous batches/ and refresh-ids.json are kept aside first, so they can be put back if
+# a later swap fails. manifest.json is replaced last, by one rename. The registry only grows (AGE-1465
+# #30): a retired refresh ID stays in it, so its number is never issued again.
 PREVIOUS="$STAGE/previous"
 mkdir -p "$PREVIOUS"
 mv "$TARGET/batches" "$PREVIOUS/batches"
+HAD_REGISTRY=0
+if [ -f "$TARGET/refresh-ids.json" ]; then
+  cp -p "$TARGET/refresh-ids.json" "$PREVIOUS/refresh-ids.json"
+  HAD_REGISTRY=1
+fi
+restore_previous() {
+  rm -rf "$TARGET/batches"
+  mv "$PREVIOUS/batches" "$TARGET/batches"
+  if [ "$HAD_REGISTRY" = 1 ]; then
+    cp -p "$PREVIOUS/refresh-ids.json" "$TARGET/refresh-ids.json"
+  else
+    rm -f "$TARGET/refresh-ids.json"
+  fi
+}
 if ! mv "$STAGED/batches" "$TARGET/batches"; then
   mv "$PREVIOUS/batches" "$TARGET/batches"
   echo "emoji-rebuild-all: publishing batches/ failed, the previous output is back" >&2
   exit 1
 fi
+if ! mv "$STAGED/refresh-ids.json" "$TARGET/refresh-ids.json"; then
+  restore_previous
+  echo "emoji-rebuild-all: publishing refresh-ids.json failed, the previous output is back" >&2
+  exit 1
+fi
 if ! mv "$STAGED/manifest.json" "$TARGET/manifest.json"; then
-  rm -rf "$TARGET/batches"
-  mv "$PREVIOUS/batches" "$TARGET/batches"
+  restore_previous
   echo "emoji-rebuild-all: publishing manifest.json failed, the previous output is back" >&2
   exit 1
 fi
-echo "emoji-rebuild-all: published docs/emoji-batches (batches/ and manifest.json)"
+echo "emoji-rebuild-all: published docs/emoji-batches (batches/, refresh-ids.json and manifest.json)"

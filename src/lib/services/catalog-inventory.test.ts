@@ -5,9 +5,12 @@ import {
   effectivePictures,
   formatInventorySummary,
   inventoryExitCode,
+  isUploadthingPictureUrl,
   probeHeadPicture,
+  UPLOADTHING_PICTURE_HOSTS,
   type CatalogInventoryDbReader,
 } from './catalog-inventory';
+import nextConfig from '../../../next.config';
 
 type Row = Record<string, unknown>;
 
@@ -563,5 +566,113 @@ describe('inventory review fixes (AGE-1465)', () => {
     });
     const inventory = await buildCatalogInventory(db, { fetchImpl });
     expect(inventory.counts.localizedByLocale['constructor']).toBe(1);
+  });
+});
+
+// AGE-1465 #27: the inventory probes the UploadThing hosts only, fixed here, on the first URL and on
+// every redirect. Everything else is refused before a request. Residual risk (DNS, the resolved IP of
+// a trusted CDN) is an accepted limitation, see catalog-inventory.ts.
+describe('UploadThing-only hosts for the inventory probe (AGE-1465 #27)', () => {
+  const REFUSED = [
+    'https://evil.example/f/start.webp',
+    'https://utfs.io.evil.example/f/start.webp',
+    'https://evil-utfs.io/f/start.webp',
+    'https://x.utfs.io/f/start.webp',
+    'https://ufs.sh/f/start.webp',
+    'https://x.3kv5vvupx6.ufs.sh/f/start.webp',
+    'https://3kv5vvupx6.ufs.sh.evil.example/f/start.webp',
+    'https://utfs.io./f/start.webp',
+    'https://utfs.io:8443/f/start.webp',
+    'https://utfs.io/start.webp',
+    'https://utfs.io/f/a/b.webp',
+    'https://utfs.io/f/start.webp?next=https://evil.example',
+    'https://169.254.169.254/f/start.webp',
+    'https://[::1]/f/start.webp',
+  ];
+
+  it.each(REFUSED)('refuses %s without a request', async (url) => {
+    expect(isUploadthingPictureUrl(url)).toBe(false);
+    const fetchImpl = vi.fn(async () => headResponse(200, { 'content-type': IMAGE }));
+    const result = await probeHeadPicture(url, { fetchImpl: fetchImpl as unknown as typeof fetch });
+    expect(result).toMatchObject({ kind: 'error' });
+    expect(['HOST_NOT_APPROVED', 'INVALID_URL']).toContain((result as { code?: string }).code);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it.each(['http://utfs.io/f/start.webp', 'https://user:secret@utfs.io/f/start.webp'])(
+    'refuses %s (plain http or credentials) without a request',
+    async (url) => {
+      const fetchImpl = vi.fn(async () => headResponse(200, { 'content-type': IMAGE }));
+      const result = await probeHeadPicture(url, {
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+      });
+      expect(result).toMatchObject({ kind: 'error', code: 'INVALID_URL' });
+      expect(fetchImpl).not.toHaveBeenCalled();
+    }
+  );
+
+  it('accepts the two UploadThing hosts on their /f/ paths, the explicit default port included', async () => {
+    expect(UPLOADTHING_PICTURE_HOSTS).toEqual(['utfs.io', '3kv5vvupx6.ufs.sh']);
+    for (const url of [
+      'https://utfs.io/f/start.webp',
+      'https://3kv5vvupx6.ufs.sh/f/abc-123_DEF.webp',
+      'https://utfs.io:443/f/start.webp',
+    ]) {
+      expect(isUploadthingPictureUrl(url)).toBe(true);
+      const fetchImpl = vi.fn(async () => headResponse(200, { 'content-type': IMAGE }));
+      const result = await probeHeadPicture(url, {
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+      });
+      expect(result).toMatchObject({ kind: 'present' });
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('keeps the fixed list in step with the storefront remotePatterns (no wider, no narrower)', () => {
+    const hosts = (nextConfig.images?.remotePatterns ?? [])
+      .map((pattern) => pattern.hostname)
+      .sort();
+    expect(hosts).toEqual([...UPLOADTHING_PICTURE_HOSTS].sort());
+  });
+
+  it('refuses a redirect to a host outside the list, and to a look-alike, before requesting the target', async () => {
+    for (const location of [
+      'https://evil.example/f/next.webp',
+      'https://x.utfs.io/f/next.webp',
+      'https://utfs.io:8443/f/next.webp',
+    ]) {
+      const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) =>
+        headResponse(302, { location })
+      );
+      const result = await probeHeadPicture('https://utfs.io/f/start.webp', {
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+      });
+      expect(result).toMatchObject({ kind: 'error', code: 'HOST_NOT_APPROVED' });
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    }
+    // A plain-http redirect target is malformed for this probe: refused as INVALID_URL, not requested.
+    const plain = vi.fn(async (_url: string, _init?: RequestInit) =>
+      headResponse(302, { location: 'http://utfs.io/f/next.webp' })
+    );
+    const refused = await probeHeadPicture('https://utfs.io/f/start.webp', {
+      fetchImpl: plain as unknown as typeof fetch,
+    });
+    expect(refused).toMatchObject({ kind: 'error', code: 'INVALID_URL' });
+    expect(plain).toHaveBeenCalledTimes(1);
+  });
+
+  it('follows a redirect that stays on the list, and a relative one on the same host', async () => {
+    const fetchImpl = vi
+      .fn(async (url: string, _init?: RequestInit) => {
+        if (url === 'https://utfs.io/f/start.webp')
+          return headResponse(302, { location: 'https://3kv5vvupx6.ufs.sh/f/next.webp' });
+        return headResponse(200, { 'content-type': IMAGE });
+      })
+      .mockName('fetch');
+    const first = await probeHeadPicture('https://utfs.io/f/start.webp', {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    expect(first).toMatchObject({ kind: 'present', redirected: true });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 });
