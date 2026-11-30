@@ -1,5 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
-import type { GenerateContentResponse } from '@google/genai';
+import type { GenerateContentParameters, GenerateContentResponse } from '@google/genai';
 import OpenAI from 'openai';
 import { AI_INPUT_LIMITS, AiInputTooLargeError } from '@/lib/ai-input-validation';
 import {
@@ -333,6 +333,17 @@ function readGenerateContentImage(response: GenerateContentResponse): Buffer {
   return imageBuffer;
 }
 
+/** One Google image SDK attempt; reusable by offline batch tooling. No retries or pricing policy. */
+export function createGoogleImageGenerator(apiKey: string) {
+  requireProviderApiKey({ apiKey, provider: 'gemini', model: 'batch' });
+  const client = DEFAULT_CLIENT_FACTORY.createGoogleClient({ apiKey });
+  return (request: GenerateContentParameters) => callGoogleImageSdk(client, request);
+}
+
+function callGoogleImageSdk(client: GoogleImageClient, request: GenerateContentParameters) {
+  return client.models.generateContent(request);
+}
+
 async function generateWithGoogleGenerateContent({
   productName,
   description,
@@ -366,7 +377,7 @@ async function generateWithGoogleGenerateContent({
       outputCount: pricing.outputCount,
     },
     () =>
-      ai.models.generateContent({
+      callGoogleImageSdk(ai, {
         model,
         contents: prompt,
         config: {
