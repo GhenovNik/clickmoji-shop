@@ -52,7 +52,6 @@ async function readCurrentUser() {
     return NextResponse.json({ error: await apiText(undefined, 'unauthorized') }, { status: 401 });
   }
 
-
   return {
     dbUser,
     session: {

@@ -121,5 +121,4 @@ describe('requireAdmin', () => {
     prismaUser.findUnique.mockRejectedValue(new Error('database unavailable'));
     expect(((await requireAdmin()) as Response).status).toBe(503);
   });
-
 });
