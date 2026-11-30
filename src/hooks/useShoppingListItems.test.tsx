@@ -2401,6 +2401,24 @@ describe('rollback isolation checkpoints (AGE-1646)', () => {
 });
 
 describe('fresh handoff and late failure checkpoints (AGE-1646)', () => {
+  it('starts the next PUT while the failed cycle holds its required GET', async () => {
+    const dialogs = spyDialogs();
+    const { result } = await renderList();
+    enqueue('PUT', PUT_URL, [putRespond(401, 'denied')]);
+    const reload = holdNext('GET', LIST_URL);
+    const first = startToggle(result);
+    await step(0);
+    const nextPut = holdNext('PUT', PUT_URL);
+    const second = startToggle(result);
+    await step(0);
+    expect(putJournal()).toHaveLength(2);
+    reload();
+    await step(0);
+    expect(dialogs.alert).not.toHaveBeenCalled();
+    nextPut(putRespond(204, null));
+    await step(0);
+    await Promise.all([first, second]);
+  });
   it('uses the fresh post-ACK read as baseline for a later permanent failure', async () => {
     spyDialogs();
     const { result } = await renderList();

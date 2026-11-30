@@ -29,6 +29,7 @@ type ItemState = {
   queue: Intent[];
   running: boolean;
   active?: Intent;
+  pendingReports?: number;
   wake?: () => void;
 };
 type Read = { generation: number; epoch: number; listId: string };
@@ -412,9 +413,21 @@ export class PurchaseIntentStore {
           }
         }
         if (failure && this.valid(intent) && item.current === intent) {
-          await intent.reportFailure(failure, () => this.valid(intent));
-          if (intent.cycles > 0) intent.resolve('ack');
-          else intent.reject({ reported: true });
+          item.pendingReports = (item.pendingReports ?? 0) + 1;
+          void (async () => {
+            try {
+              await intent.reportFailure(failure, () => this.valid(intent) && item.current === intent);
+            } catch {
+              // The failed cycle still settles and releases its lease if reporting fails.
+            } finally {
+              if (intent.cycles > 0) intent.resolve('ack');
+              else intent.reject({ reported: true });
+              intent.releaseRearm?.();
+              intent.releaseRearm = undefined;
+              item.pendingReports!--;
+            }
+          })();
+          continue;
         } else {
           if (!failure && intent.cycles > 0 && this.valid(intent) && item.current === intent) {
             await intent.reconcileRearm(() => this.valid(intent) && item.current === intent);
