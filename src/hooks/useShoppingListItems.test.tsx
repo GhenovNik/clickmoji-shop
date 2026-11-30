@@ -290,7 +290,7 @@ describe('togglePurchased retry/ACK contract (N1)', () => {
       expect(entry.body).toEqual({ isPurchased: true });
     }
     // Distinct final GET marker: the note exists only on the server, not in the snapshot.
-    expect(currentItem().isPurchased).toBe(false);
+    expect(currentItem().isPurchased).toBe(true);
     expect(currentItem().note).toBe(SERVER_NOTE);
     expect.soft(rollbackCount()).toBe(0);
 
@@ -338,6 +338,11 @@ describe('togglePurchased retry/ACK contract (N1)', () => {
     {
       name: 'AC-3c: 201 Created with JSON after one reject is still an ACK',
       queue: [putReject(), putRespond(201, '{"isPurchased":true}')],
+      expectedPuts: 2,
+    },
+    {
+      name: 'AC-3d: 205 Reset Content after one reject is still an ACK',
+      queue: [putReject(), putRespond(205, null)],
       expectedPuts: 2,
     },
   ])('$name', async ({ queue, expectedPuts }) => {
@@ -394,6 +399,7 @@ describe('togglePurchased retry/ACK contract (N1)', () => {
       await done;
 
       expect(currentItem().note).toBe(SERVER_NOTE);
+      expect(currentItem().isPurchased).toBe(true);
       expect.soft(rollbackCount()).toBe(0);
 
       await step(10_000);
@@ -420,7 +426,7 @@ describe('togglePurchased retry/ACK contract (N1)', () => {
       await step(10_000);
 
       expect(putJournal()).toHaveLength(1);
-      expect.soft(currentItem().isPurchased).toBe(true);
+      expect.soft(currentItem().isPurchased).toBe(false);
       expect.soft(rollbackCount()).toBe(0);
 
       setServerItem('item-1', { note: SERVER_NOTE });
