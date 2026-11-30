@@ -3,6 +3,7 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 import { useEffect, useState } from 'react';
+import type { MutableRefObject } from 'react';
 import { useSession } from 'next-auth/react';
 import { purchaseIntentStore } from '@/hooks/purchaseIntent';
 
@@ -15,20 +16,53 @@ export function SessionObserver() {
   return null;
 }
 
-export function QueryProvider({ children }: { children: React.ReactNode }) {
-  const [queryClient] = useState(
-    () =>
-      new QueryClient({
-        defaultOptions: {
-          queries: {
-            staleTime: 5 * 60 * 1000, // Keep fetched data fresh for five minutes.
-            gcTime: 10 * 60 * 1000, // Retain inactive queries for ten minutes.
-            refetchOnWindowFocus: false,
-            retry: 1,
-          },
-        },
-      })
+function createClient() {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        staleTime: 5 * 60 * 1000, // Keep fetched data fresh for five minutes.
+        gcTime: 10 * 60 * 1000, // Retain inactive queries for ten minutes.
+        refetchOnWindowFocus: false,
+        retry: 1,
+      },
+    },
+  });
+}
+
+const clientKeys = new WeakMap<QueryClient, number>();
+let nextClientKey = 0;
+function clientKey(client: QueryClient) {
+  if (!clientKeys.has(client)) clientKeys.set(client, ++nextClientKey);
+  return clientKeys.get(client);
+}
+
+export type IdentityHolder = { identity: string | null | undefined; client: QueryClient };
+
+export function QueryProvider({
+  children,
+  holder,
+}: {
+  children: React.ReactNode;
+  holder: MutableRefObject<IdentityHolder | null>;
+}) {
+  const { data, status } = useSession();
+  const identity =
+    status === 'loading' ? undefined : status === 'authenticated' ? (data?.user?.id ?? null) : null;
+  const [current, setCurrent] = useState(
+    () => holder.current ?? { identity, client: createClient() }
   );
+  let selected = current;
+  if (identity !== undefined && current.identity !== undefined && identity !== current.identity) {
+    selected = { identity, client: createClient() };
+    setCurrent(selected);
+  } else if (identity !== undefined && current.identity === undefined) {
+    selected = { ...current, identity };
+    setCurrent(selected);
+  }
+  useEffect(() => {
+    holder.current = selected;
+  }, [holder, selected]);
+  const queryClient = selected.client;
 
   useEffect(() => {
     const store = purchaseIntentStore(queryClient);
@@ -37,7 +71,7 @@ export function QueryProvider({ children }: { children: React.ReactNode }) {
   }, [queryClient]);
 
   return (
-    <QueryClientProvider client={queryClient}>
+    <QueryClientProvider key={clientKey(queryClient)} client={queryClient}>
       {children}
       <ReactQueryDevtools initialIsOpen={false} />
     </QueryClientProvider>

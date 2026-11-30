@@ -1,8 +1,8 @@
 'use client';
 
-import { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { SessionProvider } from 'next-auth/react';
-import { QueryProvider, SessionObserver } from '@/providers/QueryProvider';
+import { QueryProvider, SessionObserver, type IdentityHolder } from '@/providers/QueryProvider';
 
 type RequestSessionRefresh = () => void;
 
@@ -22,18 +22,19 @@ export function useRequestSessionRefresh(): RequestSessionRefresh {
 }
 
 export default function Providers({ children }: { children: React.ReactNode }) {
+  const holder = useRef<IdentityHolder | null>(null);
   const [sessionEpoch, setSessionEpoch] = useState(0);
   const requestSessionRefresh = useCallback(() => setSessionEpoch((epoch) => epoch + 1), []);
   const contextValue = useMemo(() => requestSessionRefresh, [requestSessionRefresh]);
 
   return (
     <SessionRefreshContext.Provider value={contextValue}>
-      <QueryProvider>
-        <SessionProvider key={sessionEpoch}>
+      <SessionProvider key={sessionEpoch}>
+        <QueryProvider holder={holder}>
           <SessionObserver />
           {children}
-        </SessionProvider>
-      </QueryProvider>
+        </QueryProvider>
+      </SessionProvider>
     </SessionRefreshContext.Provider>
   );
 }

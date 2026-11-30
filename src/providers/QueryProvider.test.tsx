@@ -65,7 +65,7 @@ describe('session ownership observer', () => {
 });
 
 import { act, waitFor } from '@testing-library/react';
-import { onlineManager, useQueryClient } from '@tanstack/react-query';
+import { onlineManager, useQuery, useQueryClient } from '@tanstack/react-query';
 import Providers from '@/components/Providers';
 import { purchaseIntentStore } from '@/hooks/purchaseIntent';
 import type { ListData } from '@/hooks/useShoppingListItems';
@@ -138,5 +138,49 @@ describe('QueryProvider ownership without list consumers', () => {
     fetchSpy.mockRestore();
     view.unmount();
     client.clear();
+  });
+});
+
+describe('account-bound mounted consumers', () => {
+  it('never renders A data under B, and keeps the client during a same-account refresh', () => {
+    session.status = 'authenticated';
+    session.id = 'A';
+    const snapshots: Array<{ id: string | null; values: unknown[] }> = [];
+    let client!: QueryClient;
+    function Consumer() {
+      client = useQueryClient();
+      const values = [queryKeys.list('x'), ['lists'], ['history'], ['favorites']].map(
+        (key) => useQuery({ queryKey: key, queryFn: async () => 'network', enabled: false }).data
+      );
+      snapshots.push({ id: session.id, values });
+      return <div>{values.map((value) => String(value ?? '-')).join(',')}</div>;
+    }
+    const tree = () => (
+      <Providers>
+        <Consumer />
+      </Providers>
+    );
+    const view = render(tree());
+    const a = client;
+    for (const key of [queryKeys.list('x'), ['lists'], ['history'], ['favorites']]) {
+      a.setQueryData(key, 'A');
+    }
+    view.rerender(tree());
+    session.status = 'loading';
+    session.id = null;
+    view.rerender(tree());
+    session.status = 'authenticated';
+    session.id = 'A';
+    view.rerender(tree());
+    expect(client).toBe(a);
+    session.id = 'B';
+    view.rerender(tree());
+    expect(client).not.toBe(a);
+    expect(
+      snapshots
+        .filter((snapshot) => snapshot.id === 'B')
+        .every((snapshot) => snapshot.values.every((value) => value !== 'A'))
+    ).toBe(true);
+    view.unmount();
   });
 });
