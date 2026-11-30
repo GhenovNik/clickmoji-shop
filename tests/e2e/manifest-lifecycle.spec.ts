@@ -49,7 +49,7 @@ for (const generation of ['v2', 'v3']) {
       res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
       res.end('<!doctype html><title>fixture</title>');
     });
-    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const origin = `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
     const failedUpdate = async (cacheName: string, expected: string) => {
       phase = 'fail';
@@ -59,11 +59,15 @@ for (const generation of ['v2', 'v3']) {
       });
       await page.evaluate(async () => {
         const reg = await navigator.serviceWorker.ready;
-        const failed = new Promise((resolve) =>
+        const failed = new Promise<void>((resolve, reject) =>
           reg.addEventListener(
             'updatefound',
             () => {
               const worker = reg.installing;
+              if (!worker) {
+                reject(new Error('updatefound without an installing worker'));
+                return;
+              }
               worker.addEventListener('statechange', () => {
                 if (worker.state === 'redundant') resolve();
               });
