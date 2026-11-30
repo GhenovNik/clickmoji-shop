@@ -25,7 +25,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 // lock or backup may be left behind. The one exception is a failed copy-back: then the backup is kept
 // and its path is named in the output.
 
-const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'emoji-rebuild-all.sh');
+const SCRIPTS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
+const SCRIPT = join(SCRIPTS_DIR, 'emoji-rebuild-all.sh');
+const RECOVER_SCRIPT = join(SCRIPTS_DIR, 'emoji-rebuild-recover.sh');
 
 // Stand-in for scripts/emoji-batches.ts, emoji-us-batches.ts and emoji-refresh-batches.ts: it runs in the
 // staged copy and writes the new output there.
@@ -40,12 +42,18 @@ printf '{"new":[2]}\\n' > "$d/refresh-ids.json"
 `;
 
 // Wraps cp and mv. Fails when a line of $FAULTS_FILE names this command and an ERE that matches the
-// arguments; otherwise runs the real command.
+// arguments; otherwise runs the real command. A third field "kill" does not fail the command but
+// SIGKILLs the rebuild script itself (the parent of this wrapper) before the command runs, so the
+// EXIT trap never fires: the same state a killed process leaves behind (AGE-1465 #19).
 const FAKE_COMMAND = `#!/bin/bash
 name="$(basename "$0")"
 args="$*"
-while IFS=$'\\t' read -r cmd pattern; do
+while IFS=$'\\t' read -r cmd pattern action; do
   if [ "$cmd" = "$name" ] && [[ "$args" =~ $pattern ]]; then
+    if [ "$action" = "kill" ]; then
+      kill -9 "$PPID"
+      exit 137
+    fi
     echo "simulated I/O error: $name $args" >&2
     exit 1
   fi
@@ -79,6 +87,7 @@ function makeFixture(withRegistry: boolean, withBatches = true): Fixture {
   const target = join(root, 'docs', 'emoji-batches');
   mkdirSync(join(root, 'scripts'), { recursive: true });
   copyFileSync(SCRIPT, join(root, 'scripts', 'emoji-rebuild-all.sh'));
+  copyFileSync(RECOVER_SCRIPT, join(root, 'scripts', 'emoji-rebuild-recover.sh'));
   mkdirSync(join(target, 'batches'), { recursive: true });
   if (!withBatches) {
     rmSync(join(target, 'batches'), { recursive: true });
@@ -102,10 +111,15 @@ function makeFixture(withRegistry: boolean, withBatches = true): Fixture {
   return { root, target, faults, fakeBin };
 }
 
-type Fault = [command: 'cp' | 'mv', pattern: string];
+type Fault = [command: 'cp' | 'mv', pattern: string, action?: 'kill'];
 
 function runRebuild(fx: Fixture, faults: Fault[]) {
-  writeFileSync(fx.faults, faults.map(([cmd, pattern]) => `${cmd}\t${pattern}\n`).join(''));
+  writeFileSync(
+    fx.faults,
+    faults
+      .map(([cmd, pattern, action]) => `${cmd}\t${pattern}${action ? `\t${action}` : ''}\n`)
+      .join('')
+  );
   return spawnSync('bash', [join(fx.root, 'scripts', 'emoji-rebuild-all.sh')], {
     cwd: fx.root,
     encoding: 'utf8',
@@ -233,5 +247,160 @@ describe('emoji-rebuild-all publish', () => {
     const backup = named![1];
     expect(leftovers(fx.root)).toEqual([basename(backup)]);
     expect(digest(join(backup, 'previous'))).toBe(before);
+  });
+});
+
+// AGE-1465 #19: a SIGKILL skips the EXIT trap. The lock then stays, and the supported way out is
+// scripts/emoji-rebuild-recover.sh. These cases kill the real script mid-run (the fake mv sends
+// SIGKILL to it) and check, in order: what is left behind, that the next rebuild refuses without
+// touching anything, and that the recovery restores the previous output byte for byte.
+describe('emoji-rebuild-all after SIGKILL (AGE-1465 #19)', () => {
+  const STAGE_BATCHES = 'emoji-rebuild-stage\\.[^ ]*/batches [^ ]*/docs/emoji-batches/batches$';
+  const killDuringPublish: Fault = ['mv', STAGE_BATCHES, 'kill'];
+  const killDuringBackup: Fault = ['cp', 'previous/manifest\\.json$', 'kill'];
+
+  function runRecover(fx: Fixture) {
+    return spawnSync('bash', [join(fx.root, 'scripts', 'emoji-rebuild-recover.sh')], {
+      cwd: fx.root,
+      encoding: 'utf8',
+    });
+  }
+
+  const lockOf = (fx: Fixture) => join(fx.root, '.emoji-rebuild.lock');
+
+  it('leaves the lock with the owner and a whole backup, and the live output half published', () => {
+    const fx = makeFixture(true);
+    const before = digest(fx.target);
+    const killed = runRebuild(fx, [killDuringPublish]);
+    expect(killed.signal).toBe('SIGKILL');
+
+    expect(Number(readFileSync(join(lockOf(fx), 'owner'), 'utf8').trim())).toBeGreaterThan(0);
+    const backup = readFileSync(join(lockOf(fx), 'backup'), 'utf8').trim();
+    expect(digest(join(backup, 'previous'))).toBe(before);
+    // The previous batches/ was moved aside and the new one never arrived.
+    expect(existsSync(join(fx.target, 'batches'))).toBe(false);
+    expect(digest(fx.target)).not.toBe(before);
+  });
+
+  it('refuses the next rebuild while the lock is left, names the owner, the backup and the recovery, and changes nothing', () => {
+    const fx = makeFixture(true);
+    runRebuild(fx, [killDuringPublish]);
+    const owner = readFileSync(join(lockOf(fx), 'owner'), 'utf8').trim();
+    const backup = readFileSync(join(lockOf(fx), 'backup'), 'utf8').trim();
+    const stateAfterKill = digest(fx.target);
+    const leftBefore = leftovers(fx.root);
+
+    const retry = runRebuild(fx, []);
+
+    expect(retry.status).toBe(1);
+    expect(retry.stderr).toContain(`pid ${owner}`);
+    expect(retry.stderr).toContain('not running');
+    expect(retry.stderr).toContain(backup);
+    expect(retry.stderr).toContain('scripts/emoji-rebuild-recover.sh');
+    expect(digest(fx.target)).toBe(stateAfterKill);
+    expect(leftovers(fx.root)).toEqual(leftBefore);
+    expect(existsSync(lockOf(fx))).toBe(true);
+  });
+
+  it('recovers the previous output byte for byte, clears the lock, and a new rebuild then succeeds', () => {
+    const fx = makeFixture(true);
+    const before = digest(fx.target);
+    runRebuild(fx, [killDuringPublish]);
+
+    const recovered = runRecover(fx);
+
+    expect(recovered.status, recovered.stderr).toBe(0);
+    expect(recovered.stdout).toContain('restored the previous');
+    expect(digest(fx.target)).toBe(before);
+    expect(leftovers(fx.root)).toEqual([]);
+
+    const again = runRebuild(fx, []);
+    expect(again.status, again.stderr).toBe(0);
+    expect(readFileSync(join(fx.target, 'manifest.json'), 'utf8')).toBe('{"new":true}\n');
+  });
+
+  it('recovers when no registry existed before: the registry the run may have published is removed', () => {
+    const fx = makeFixture(false);
+    const before = digest(fx.target);
+    // Killed after batches/ moved in, before the registry: put a registry in place as a later move would.
+    runRebuild(fx, [killDuringPublish]);
+    writeFileSync(join(fx.target, 'refresh-ids.json'), '{"new":[2]}\n');
+
+    const recovered = runRecover(fx);
+
+    expect(recovered.status, recovered.stderr).toBe(0);
+    expect(existsSync(join(fx.target, 'refresh-ids.json'))).toBe(false);
+    expect(digest(fx.target)).toBe(before);
+    expect(leftovers(fx.root)).toEqual([]);
+  });
+
+  it('leaves the live output alone when the run was killed before publishing, and clears the lock', () => {
+    const fx = makeFixture(true);
+    const before = digest(fx.target);
+    const killed = runRebuild(fx, [killDuringBackup]);
+    expect(killed.signal).toBe('SIGKILL');
+    // The path is recorded only after the backup is whole, so an incomplete backup is never named.
+    expect(existsSync(join(lockOf(fx), 'backup'))).toBe(false);
+    expect(digest(fx.target)).toBe(before);
+
+    const recovered = runRecover(fx);
+
+    expect(recovered.status, recovered.stderr).toBe(0);
+    expect(recovered.stdout).toContain('had not started to publish');
+    expect(digest(fx.target)).toBe(before);
+    expect(existsSync(lockOf(fx))).toBe(false);
+    const rest = leftovers(fx.root);
+    expect(rest.every((name) => name.startsWith('.emoji-rebuild-backup.'))).toBe(true);
+    // The unfinished backup folder is reported, not deleted: it could be an earlier rollback's copy.
+    expect(recovered.stdout).toContain('left in place');
+  });
+
+  it('refuses to recover while the lock owner is still running, and changes nothing', () => {
+    const fx = makeFixture(true);
+    mkdirSync(lockOf(fx));
+    writeFileSync(join(lockOf(fx), 'owner'), `${process.pid}\n`);
+    const before = digest(fx.target);
+
+    const recovered = runRecover(fx);
+
+    expect(recovered.status).toBe(1);
+    expect(recovered.stderr).toContain(`process ${process.pid} is running`);
+    expect(digest(fx.target)).toBe(before);
+    expect(existsSync(lockOf(fx))).toBe(true);
+  });
+
+  it('refuses a lock without a readable owner, and an incomplete or foreign backup, and changes nothing', () => {
+    const fx = makeFixture(true);
+    const before = digest(fx.target);
+    mkdirSync(lockOf(fx));
+    expect(runRecover(fx).stderr).toContain('no readable owner pid');
+
+    // A dead owner (pid 2147483646 is not a process) with a backup path outside the repository.
+    writeFileSync(join(lockOf(fx), 'owner'), '2147483646\n');
+    writeFileSync(join(lockOf(fx), 'backup'), '/tmp/elsewhere\n');
+    const foreign = runRecover(fx);
+    expect(foreign.status).toBe(1);
+    expect(foreign.stderr).toContain('not a .emoji-rebuild-backup.* folder');
+
+    // The right place, but a backup without its manifest.
+    const hollow = join(fx.root, '.emoji-rebuild-backup.hollow');
+    mkdirSync(join(hollow, 'previous', 'batches'), { recursive: true });
+    writeFileSync(join(lockOf(fx), 'backup'), `${hollow}\n`);
+    const incomplete = runRecover(fx);
+    expect(incomplete.status).toBe(1);
+    expect(incomplete.stderr).toContain('incomplete');
+
+    expect(digest(fx.target)).toBe(before);
+    expect(existsSync(lockOf(fx))).toBe(true);
+    expect(existsSync(hollow)).toBe(true);
+  });
+
+  it('has nothing to recover without a lock', () => {
+    const fx = makeFixture(true);
+    const before = digest(fx.target);
+    const recovered = runRecover(fx);
+    expect(recovered.status).toBe(1);
+    expect(recovered.stderr).toContain('nothing to recover');
+    expect(digest(fx.target)).toBe(before);
   });
 });

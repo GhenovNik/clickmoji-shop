@@ -48,6 +48,68 @@ export function readJsonFile(path: string): unknown {
   }
 }
 
+const MANIFEST_ACTIONS = ['create', 'update-image', 'replace'];
+
+/**
+ * Checks a manifest read from disk at run time (AGE-1465 #11): a list of entries, each with a batch
+ * ID, a kind and a list of cells, each cell with its number, names, category and action. Fields the
+ * plans do not read (`gaps`, `supersededBy`, `hint`, …) are left alone. An error names the file and
+ * the entry or cell index, never the value found there. Both generators read `manifest.json` and
+ * `--previous` through this check, so a null entry or an entry without cells stops before any plan.
+ */
+export function parseManifest(raw: unknown, path: string): ManifestEntry[] {
+  if (!Array.isArray(raw)) throw new UsPlanError(`${path}: must hold a list of entries`);
+  raw.forEach((entry: unknown, index) => {
+    const at = `${path}: entry [${index}]`;
+    if (!isObject(entry)) throw new UsPlanError(`${at} must be an object`);
+    if (typeof entry.batch !== 'string' || !/^(?:batch|text)-\d{3}$/.test(entry.batch)) {
+      throw new UsPlanError(`${at}: "batch" must be an ID such as batch-001 or text-001`);
+    }
+    if (entry.kind !== 'universal' && entry.kind !== 'text') {
+      throw new UsPlanError(`${at}: "kind" must be "universal" or "text"`);
+    }
+    for (const field of ['file', 'fileEn'] as const) {
+      if (entry[field] !== undefined && typeof entry[field] !== 'string') {
+        throw new UsPlanError(`${at}: "${field}" must be a string`);
+      }
+    }
+    if (!Array.isArray(entry.cells)) throw new UsPlanError(`${at}: "cells" must be a list`);
+    entry.cells.forEach((cell: unknown, cellIndex) => {
+      const where = `${at} cell [${cellIndex}]`;
+      if (!isObject(cell)) throw new UsPlanError(`${where} must be an object`);
+      if (typeof cell.cell !== 'number' || !Number.isInteger(cell.cell) || cell.cell < 1) {
+        throw new UsPlanError(`${where}: "cell" must be a positive integer`);
+      }
+      for (const field of ['category', 'name', 'nameEn'] as const) {
+        const value = cell[field];
+        if (typeof value !== 'string' || value.trim() === '') {
+          throw new UsPlanError(`${where}: "${field}" must be a non-empty string`);
+        }
+      }
+      if (typeof cell.action !== 'string' || !MANIFEST_ACTIONS.includes(cell.action)) {
+        throw new UsPlanError(`${where}: "action" must be one of ${MANIFEST_ACTIONS.join(', ')}`);
+      }
+      for (const field of ['hint', 'productId'] as const) {
+        if (cell[field] !== undefined && typeof cell[field] !== 'string') {
+          throw new UsPlanError(`${where}: "${field}" must be a string`);
+        }
+      }
+      if (cell.text !== undefined && typeof cell.text !== 'boolean') {
+        throw new UsPlanError(`${where}: "text" must be a boolean`);
+      }
+      if (cell.refresh !== undefined && cell.refresh !== true) {
+        throw new UsPlanError(`${where}: "refresh" must be true when present`);
+      }
+    });
+  });
+  return raw as ManifestEntry[];
+}
+
+/** Reads a manifest file and checks it (see parseManifest). */
+export function readManifestFile(path: string): ManifestEntry[] {
+  return parseManifest(readJsonFile(path), path);
+}
+
 function numberOfId(id: string): number | null {
   const match = /^(?:batch|text)-(\d{3})$/.exec(id);
   return match ? Number(match[1]) : null;
@@ -402,17 +464,30 @@ export function planUsBatches(
   // An update names a product that exists already, so it is not a create and is not checked here.
   const catalog = catalogKeys(snapshot);
   const taken = new Set([...catalog, ...others.flatMap((other) => other.names.map(normalizeName))]);
-  const planned = new Set(
-    candidates
-      .filter((item) => item.action === 'create')
-      .flatMap((item) => [normalizeName(item.name), normalizeName(item.nameEn)])
-  );
+  // Each planned create owns its two normalized names; the owner is kept to tell a pair claimed by one
+  // candidate from a pair split between two (AGE-1465 #12).
+  const plannedOwner = new Map<string, string>();
+  for (const item of candidates) {
+    if (item.action !== 'create') continue;
+    for (const key of [normalizeName(item.name), normalizeName(item.nameEn)]) {
+      if (!plannedOwner.has(key)) plannedOwner.set(key, item.name);
+    }
+  }
   for (const [a, b] of file.knownSynonyms ?? []) {
     const na = normalizeName(a);
     const nb = normalizeName(b);
-    if ((planned.has(na) && taken.has(nb)) || (planned.has(nb) && taken.has(na))) {
+    if ((plannedOwner.has(na) && taken.has(nb)) || (plannedOwner.has(nb) && taken.has(na))) {
       throw new UsPlanError(
         `"${a}" is a known synonym of "${b}" that the catalog or another plan already has`
+      );
+    }
+    // Neither spelling is in the catalogue or another plan, but two different candidates would add
+    // both: the same product under two names. One candidate may hold both as its own names.
+    const ownerA = plannedOwner.get(na);
+    const ownerB = plannedOwner.get(nb);
+    if (ownerA !== undefined && ownerB !== undefined && ownerA !== ownerB) {
+      throw new UsPlanError(
+        `"${a}" and "${b}" are known synonyms but are planned as two products ("${ownerA}", "${ownerB}")`
       );
     }
   }

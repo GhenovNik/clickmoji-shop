@@ -5,9 +5,9 @@ import {
   describePlan,
   parseUsCandidates,
   readJsonFile,
+  readManifestFile,
   renderBatchMarkdown,
   UsPlanError,
-  type ManifestEntry,
 } from './lib/emoji-us-batches';
 import {
   changedRefreshBatches,
@@ -23,6 +23,7 @@ import {
   type RefreshRegistry,
 } from './lib/emoji-refresh-batches';
 import { normalizeName } from './emoji-batches';
+import { failureLines } from './lib/cli-failure';
 import { assertStagedWrite } from './lib/staged-write';
 
 // Builds the picture refresh of every existing global product (AGE-1465): one update-image cell
@@ -86,14 +87,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   const us = parseUsCandidates(readJsonFile(join(dir, 'candidates-us.json')));
   const products = refreshProductsOf(readJsonFile(options.snapshot ?? join(dir, DEFAULT_SNAPSHOT)));
   const manifestPath = join(dir, 'manifest.json');
-  const existing = readJsonFile(manifestPath) as ManifestEntry[];
-  if (!Array.isArray(existing))
-    throw new UsPlanError(`${manifestPath}: must hold a list of entries`);
-  const previous =
-    options.previous === undefined ? existing : (readJsonFile(options.previous) as ManifestEntry[]);
-  if (!Array.isArray(previous)) {
-    throw new UsPlanError(`${options.previous}: must hold a list of entries`);
-  }
+  // Checked at run time, entry by entry, for the manifest and for --previous alike (AGE-1465 #11).
+  const existing = readManifestFile(manifestPath);
+  const previous = options.previous === undefined ? existing : readManifestFile(options.previous);
 
   const reserved = [...us.redo, ...us.categories.flatMap((group) => group.products)].flatMap(
     (p) => [p.name, p.nameEn]
@@ -167,14 +163,7 @@ if (process.argv[1]?.endsWith('emoji-refresh-batches.ts')) {
       process.exitCode = code;
     },
     (error: unknown) => {
-      if (error instanceof UsPlanError) {
-        console.error(`emoji-refresh-batches: ${error.message}`);
-      } else {
-        console.error(
-          'emoji-refresh-batches failed: unexpected error (see the stack trace only locally)'
-        );
-        console.error(error instanceof Error ? error.name : 'non-error');
-      }
+      for (const line of failureLines('emoji-refresh-batches', error)) console.error(line);
       process.exitCode = 1;
     }
   );

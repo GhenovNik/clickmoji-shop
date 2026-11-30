@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { format, resolveConfig } from 'prettier';
+import { failureLines } from './lib/cli-failure';
 import { assertStagedWrite } from './lib/staged-write';
 import {
   assertUsRangeFree,
@@ -13,10 +14,10 @@ import {
   parseUsRegistry,
   planUsBatches,
   readJsonFile,
+  readManifestFile,
   renderBatchMarkdown,
   snapshotFromInput,
   UsPlanError,
-  type ManifestEntry,
   type OtherSource,
 } from './lib/emoji-us-batches';
 
@@ -109,17 +110,13 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   // The manifest is read and merged before the dry run returns, so the preview catches a missing or
   // malformed manifest and a ledger collision (AGE-1465), not only the first real write.
   const manifestPath = join(dir, 'manifest.json');
-  const existing = readJsonFile(manifestPath) as ManifestEntry[];
-  if (!Array.isArray(existing))
-    throw new UsPlanError(`${manifestPath}: must hold a list of entries`);
+  // Checked at run time, entry by entry: a null entry or an entry without cells stops here (#11).
+  const existing = readManifestFile(manifestPath);
   const ledger = [...file.batches.universal, ...file.batches.text];
   assertUsRangeFree(existing, ledger);
   // The committed manifest is the reference for changed sheets (the rebuild passes it as --previous,
   // because the historical step has already dropped the US entries from the staged copy).
-  const committed =
-    options.previous === undefined ? existing : (readJsonFile(options.previous) as ManifestEntry[]);
-  if (!Array.isArray(committed))
-    throw new UsPlanError(`${options.previous}: must hold a list of entries`);
+  const committed = options.previous === undefined ? existing : readManifestFile(options.previous);
   // Every US ID ever issued, with its sheet fingerprint at issuance (the `us` field of
   // refresh-ids.json). It outlives the manifest entry: a retired ID cannot be reissued to other cells
   // or to a reworded prompt (AGE-1465 #22, #24). A missing file or field is an empty record.
@@ -182,14 +179,7 @@ if (process.argv[1]?.endsWith('emoji-us-batches.ts')) {
       process.exitCode = code;
     },
     (error: unknown) => {
-      if (error instanceof UsPlanError) {
-        console.error(`emoji-us-batches: ${error.message}`);
-      } else {
-        console.error(
-          'emoji-us-batches failed: unexpected error (see the stack trace only locally)'
-        );
-        console.error(error instanceof Error ? error.name : 'non-error');
-      }
+      for (const line of failureLines('emoji-us-batches', error)) console.error(line);
       process.exitCode = 1;
     }
   );

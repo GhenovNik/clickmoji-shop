@@ -3,8 +3,10 @@ import { PrismaClient } from '@prisma/client';
 import { createPrismaPgAdapter } from '../src/lib/prisma-adapter';
 import { safeErrorTag } from '../src/lib/services/catalog-image-http';
 import {
+  DEFAULT_DB_TIMEOUT_MS,
   DEFAULT_HEAD_CONCURRENCY,
   DEFAULT_SIZE_THRESHOLD_BYTES,
+  MAX_DB_TIMEOUT_MS,
   buildCatalogInventory,
   formatInventorySummary,
   inventoryExitCode,
@@ -22,6 +24,7 @@ import { ExportRefused, prepareExportTarget, writeExportNoOverwrite } from './li
 // Options:
 //   --out <file.json>          Where to write the safe inventory export (outside the repo, required)
 //   --timeout-ms <ms>          Per-URL HEAD timeout (default 15000)
+//   --db-timeout-ms <ms>       Bound of the read-only database transaction (default 60000)
 //   --concurrency <n>          Parallel HEAD workers (default 8)
 //   --size-threshold <bytes>   Oversize threshold (default 100000)
 //   -h, --help                 Show this help message
@@ -42,17 +45,44 @@ const USAGE = [
   'Options:',
   '  --out <file.json>          New export file in an existing private folder you own, outside the repository (required; never overwritten)',
   `  --timeout-ms <ms>          Per-URL HEAD timeout (default 15000, at most ${MAX_TIMER_MS})`,
+  `  --db-timeout-ms <ms>       Bound of the one read-only database transaction (default ${DEFAULT_DB_TIMEOUT_MS}, at most ${MAX_DB_TIMEOUT_MS})`,
   `  --concurrency <n>          Parallel HEAD workers (default ${DEFAULT_HEAD_CONCURRENCY})`,
   `  --size-threshold <bytes>   Oversize threshold (default ${DEFAULT_SIZE_THRESHOLD_BYTES})`,
   '  -h, --help                 Show this help message',
 ].join('\n');
 
-function flagValue(argv: string[], name: string): string | undefined {
-  const index = argv.indexOf(name);
-  if (index < 0) return undefined;
-  const value = argv[index + 1];
-  if (!value || value.startsWith('--')) throw new UsageError(`Flag ${name} requires a value`);
-  return value;
+const VALUE_FLAGS = [
+  '--out',
+  '--timeout-ms',
+  '--db-timeout-ms',
+  '--concurrency',
+  '--size-threshold',
+] as const;
+type ValueFlag = (typeof VALUE_FLAGS)[number];
+
+/**
+ * Reads the whole argument list once (AGE-1465 #4). An unknown option (a misspelled `--concurency`),
+ * a repeated option and a stray positional argument are refused before anything starts, instead of
+ * being ignored or resolved to the first occurrence. `--flag=value` is accepted as `--flag value`.
+ */
+export function parseFlags(argv: string[]): Partial<Record<ValueFlag, string>> {
+  const found: Partial<Record<ValueFlag, string>> = {};
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    const eq = arg.startsWith('--') ? arg.indexOf('=') : -1;
+    const name = eq < 0 ? arg : arg.slice(0, eq);
+    if (!(VALUE_FLAGS as readonly string[]).includes(name)) {
+      throw new UsageError(
+        name.startsWith('-') ? `Unknown option: ${name}` : `Unexpected argument: ${name}`
+      );
+    }
+    const flag = name as ValueFlag;
+    if (found[flag] !== undefined) throw new UsageError(`Option ${flag} was given more than once`);
+    const value = eq >= 0 ? arg.slice(eq + 1) : argv[++i];
+    if (!value || value.startsWith('--')) throw new UsageError(`Flag ${flag} requires a value`);
+    found[flag] = value;
+  }
+  return found;
 }
 
 function positiveInt(
@@ -78,7 +108,26 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     console.log(USAGE);
     return 0;
   }
-  const out = flagValue(argv, '--out');
+  // All flags are read and checked here, before the output path is prepared or the database is opened.
+  const flags = parseFlags(argv);
+  const timeoutMs = positiveInt(flags['--timeout-ms'], 15_000, '--timeout-ms', MAX_TIMER_MS);
+  const dbTimeoutMs = positiveInt(
+    flags['--db-timeout-ms'],
+    DEFAULT_DB_TIMEOUT_MS,
+    '--db-timeout-ms',
+    MAX_DB_TIMEOUT_MS
+  );
+  const concurrency = positiveInt(
+    flags['--concurrency'],
+    DEFAULT_HEAD_CONCURRENCY,
+    '--concurrency'
+  );
+  const sizeThresholdBytes = positiveInt(
+    flags['--size-threshold'],
+    DEFAULT_SIZE_THRESHOLD_BYTES,
+    '--size-threshold'
+  );
+  const out = flags['--out'];
   if (!out)
     throw new UsageError('--out is required (write the safe inventory export outside the repo)');
   const outPath = resolve(out);
@@ -101,17 +150,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   const prisma = new PrismaClient({ adapter: createPrismaPgAdapter() });
   try {
     const inventory = await buildCatalogInventory(prisma as unknown as CatalogInventoryDbReader, {
-      timeoutMs: positiveInt(flagValue(argv, '--timeout-ms'), 15_000, '--timeout-ms', MAX_TIMER_MS),
-      concurrency: positiveInt(
-        flagValue(argv, '--concurrency'),
-        DEFAULT_HEAD_CONCURRENCY,
-        '--concurrency'
-      ),
-      sizeThresholdBytes: positiveInt(
-        flagValue(argv, '--size-threshold'),
-        DEFAULT_SIZE_THRESHOLD_BYTES,
-        '--size-threshold'
-      ),
+      timeoutMs,
+      dbTimeoutMs,
+      concurrency,
+      sizeThresholdBytes,
     });
     // Checked again right before the write; never replaces an existing file.
     writeExportNoOverwrite(outPath, `${JSON.stringify(inventory, null, 2)}\n`);

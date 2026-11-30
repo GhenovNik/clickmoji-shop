@@ -11,7 +11,10 @@
 # Publish keeps a full copy of the previous output (batches/, refresh-ids.json, manifest.json) before
 # the first move. Every failure after that point puts the copy back. If the copy-back fails too, the
 # backup directory is kept and its path is printed, so the previous output can be restored by hand.
-# A writer lock stops two rebuilds from interleaving.
+# A writer lock stops two rebuilds from interleaving. The lock records the owner PID and, once publishing
+# starts, the backup path. SIGKILL skips the trap, so a killed run leaves the lock behind and the next
+# rebuild refuses (fail-closed). The documented way out is scripts/emoji-rebuild-recover.sh, which checks
+# that the owner is gone and the backup is whole, restores it and removes the lock (AGE-1465 #19).
 #
 # Offline: no database, no network, no UploadThing, no Gemini. Needs node_modules (npm ci).
 set -euo pipefail
@@ -49,7 +52,7 @@ if ! mkdir "$LOCK" 2>/dev/null; then
   if [ "$OWNER_PID" != unknown ] && kill -0 "$OWNER_PID" 2>/dev/null; then
     fail "another rebuild (pid $OWNER_PID) holds $LOCK, nothing was changed"
   fi
-  fail "$LOCK is left from an earlier run (pid $OWNER_PID, not running; backup $OWNER_BACKUP). Check docs/emoji-batches, restore from the backup if needed, then remove $LOCK by hand. Nothing was changed"
+  fail "$LOCK is left from an earlier run that was killed (pid $OWNER_PID, not running; backup $OWNER_BACKUP). Run: bash scripts/emoji-rebuild-recover.sh (it restores the backup and removes the lock). Nothing was changed"
 fi
 echo "$$" > "$LOCK/owner"
 

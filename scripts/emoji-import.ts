@@ -140,7 +140,7 @@ export function previewHtml(
         (row.enDetail !== undefined && isDetailAboveThreshold(row.enDetail, threshold));
       return `<tr${outlier ? ' class="outlier"' : ''}><td>${escapeHtml(row.ref)}</td><td>${tiles(row)}</td>
 <td><b>${escapeHtml(row.name)}</b><br><small>${escapeHtml(row.nameEn)} · ${escapeHtml(row.category)}</small><br>${detailCell(row)}</td>
-<td>${escapeHtml(row.action)}${row.stored ? '<br><small>уже в библиотеке — повторной загрузки не будет</small>' : ''}</td></tr>`;
+<td>${escapeHtml(row.action)}${row.stored ? '<br><small>в библиотеке есть запись этой ячейки</small>' : ''}</td></tr>`;
     })
     .join('\n');
 

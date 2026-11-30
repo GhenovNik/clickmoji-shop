@@ -1,3 +1,5 @@
+import { IMAGE_LANGUAGES } from '../image-languages';
+import { productPictureCandidates } from '../product-image';
 import {
   DEFAULT_HTTP_TIMEOUT_MS,
   mapWithConcurrency,
@@ -42,11 +44,18 @@ export function isUploadthingPictureUrl(rawUrl: string): boolean {
 
 export type InventoryRecordKind = 'category' | 'product' | 'variant';
 
+// The label under which the export reports a dictionary key outside IMAGE_LANGUAGES. The key text
+// itself is never kept: the column is unconstrained JSON, so a key may hold a URL or a token
+// (AGE-1465 #14).
+export const UNRECOGNIZED_LOCALE_LABEL = 'unrecognized';
+
 export type PictureSlot =
   // The main picture (`imageUrl`) shown for Russian or text-free records.
   | 'primary'
-  // An entry of the `localizedImages` dictionary (for example `en` or `es`).
+  // An entry of the `localizedImages` dictionary under a supported language (`ru` or `en`).
   | 'localized'
+  // An entry under any other key. It stays in the audit; it is never exported by name.
+  | 'unrecognizedLocale'
   // The legacy English column, used only when the dictionary has no `en` entry.
   | 'legacyEn';
 
@@ -63,7 +72,11 @@ export type PictureProbe = {
 
 export type InventoryPicture = {
   slot: PictureSlot;
+  // `ru` or `en` for a supported dictionary entry; null for every other slot.
   locale: string | null;
+  // True when the storefront selector can pick this slot for a supported language (AGE-1465 #15).
+  // A slot kept in the audit only (an unsupported language, the legacy column) is false.
+  storefront: boolean;
   probe: PictureProbe;
 };
 
@@ -111,8 +124,11 @@ export type CatalogInventoryCounts = {
   legacyEnSlots: number;
   pictureSlots: number;
   primarySlots: number;
+  // Dictionary entries under a supported language, counted per language (`ru`, `en`).
   localizedSlots: number;
   localizedByLocale: Record<string, number>;
+  // Dictionary entries under any other key, reported as one number, never by key.
+  unrecognizedLocaleSlots: number;
   checkedUrls: number;
   okSlots: number;
   deletedSlots: number;
@@ -179,10 +195,26 @@ export type CatalogInventoryDbReader = {
       }>
     >;
   };
-  $transaction?: (fn: (tx: unknown) => Promise<unknown>) => Promise<unknown>;
+  $transaction?: (
+    fn: (tx: unknown) => Promise<unknown>,
+    options?: { maxWait?: number; timeout?: number }
+  ) => Promise<unknown>;
 };
 
-type RawPicture = { slot: PictureSlot; locale: string | null; url: string };
+// The snapshot of the three catalogue reads runs in one interactive transaction. Prisma's default of
+// five seconds can abort a slow connection or a large catalogue with DATABASE_READ_FAILED, so the
+// bound is explicit (AGE-1465 #3): the operator may widen it with --db-timeout-ms, up to the maximum.
+export const DEFAULT_DB_TIMEOUT_MS = 60_000;
+export const MAX_DB_TIMEOUT_MS = 600_000;
+// How long the transaction may wait for a pooled connection before it starts.
+const DB_MAX_WAIT_MS = 10_000;
+
+type RawPicture = {
+  slot: PictureSlot;
+  locale: string | null;
+  url: string;
+  storefront: boolean;
+};
 
 function filledUrl(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value : null;
@@ -190,6 +222,12 @@ function filledUrl(value: unknown): string | null {
 
 // The effective picture slots of a record: the main URL, every dictionary entry, and the legacy
 // English column only while the dictionary has no `en` (the app reads the dictionary first).
+//
+// Two things are decided here (AGE-1465 #14, #15):
+// - a dictionary key outside IMAGE_LANGUAGES is an `unrecognizedLocale` slot with no locale: the key
+//   text never leaves this function, because the column is unconstrained JSON;
+// - a slot is a storefront picture only when the shared selector (productPictureCandidates, run for
+//   every language of IMAGE_LANGUAGES) can return it. An `es`-only product therefore has none.
 export function effectivePictures(record: {
   imageUrl?: string | null;
   imageUrlEn?: string | null;
@@ -197,7 +235,6 @@ export function effectivePictures(record: {
 }): RawPicture[] {
   const pictures: RawPicture[] = [];
   const primary = filledUrl(record.imageUrl);
-  if (primary) pictures.push({ slot: 'primary', locale: null, url: primary });
 
   const dictionary =
     record.localizedImages &&
@@ -205,16 +242,35 @@ export function effectivePictures(record: {
     !Array.isArray(record.localizedImages)
       ? (record.localizedImages as Record<string, unknown>)
       : {};
+  // The set of URLs the storefront can show for a supported language. The text language of the main
+  // picture only reorders the candidates, never adds or drops one, so it is not needed here.
+  const selectable = { imageUrl: record.imageUrl ?? null, localizedImages: dictionary };
+  const reachable = new Set(
+    IMAGE_LANGUAGES.flatMap((language) => productPictureCandidates(selectable, language))
+  );
+
+  if (primary) {
+    pictures.push({
+      slot: 'primary',
+      locale: null,
+      url: primary,
+      storefront: reachable.has(primary),
+    });
+  }
   let hasEnglish = false;
   for (const [locale, value] of Object.entries(dictionary)) {
     const url = filledUrl(value);
     if (!url) continue;
     if (locale === 'en') hasEnglish = true;
-    pictures.push({ slot: 'localized', locale, url });
+    if (IMAGE_LANGUAGES.includes(locale)) {
+      pictures.push({ slot: 'localized', locale, url, storefront: reachable.has(url) });
+    } else {
+      pictures.push({ slot: 'unrecognizedLocale', locale: null, url, storefront: false });
+    }
   }
   if (!hasEnglish) {
     const legacy = filledUrl(record.imageUrlEn);
-    if (legacy) pictures.push({ slot: 'legacyEn', locale: 'en', url: legacy });
+    if (legacy) pictures.push({ slot: 'legacyEn', locale: 'en', url: legacy, storefront: false });
   }
   return pictures;
 }
@@ -440,20 +496,23 @@ export function pictureProbeFromHead(result: HeadPictureProbe): PictureProbe {
   };
 }
 
-// The storefront reads every slot except the legacy English column (picture candidates in
-// productPictureCandidates): only the effective slots decide whether a record has a picture.
+// The audit covers every slot except the legacy English column, which the app never reads and which
+// is counted apart. An unsupported-language entry stays in the audit (its probe is still reported).
 function isEffectiveSlot(picture: InventoryPicture) {
   return picture.slot !== 'legacyEn';
 }
 
+// Whether the record has a picture is decided by the storefront selector alone (AGE-1465 #15): only
+// a slot that productPictureCandidates can return for a supported language counts. A product with
+// only an `es` entry that answers 200 has none.
 function recordHasPicture(pictures: InventoryPicture[]) {
-  return pictures.some((picture) => isEffectiveSlot(picture) && picture.probe.present);
+  return pictures.some((picture) => picture.storefront && picture.probe.present);
 }
 
-// True when no effective slot is left, or every effective slot is confirmed deleted (404/410).
+// True when no storefront slot is left, or every storefront slot is confirmed deleted (404/410).
 // Anything else (an error, a refused HEAD, a 503) is unknown, not missing.
 function recordIsConfirmedAbsent(pictures: InventoryPicture[]) {
-  return pictures.filter(isEffectiveSlot).every((picture) => picture.probe.deleted);
+  return pictures.every((picture) => !picture.storefront || picture.probe.deleted);
 }
 
 // Appends to a group in place: copying the whole group per insert made grouping quadratic.
@@ -489,15 +548,14 @@ function countPictures(
       }
       counts.pictureSlots++;
       if (picture.slot === 'primary') counts.primarySlots++;
-      if (picture.slot === 'localized') {
+      if (picture.slot === 'localized' && picture.locale !== null) {
         counts.localizedSlots++;
-        const locale = picture.locale ?? 'unknown';
-        // A null-prototype map: a locale key such as "constructor" must not read an inherited value.
-        const current = Object.prototype.hasOwnProperty.call(counts.localizedByLocale, locale)
-          ? counts.localizedByLocale[locale]!
-          : 0;
-        counts.localizedByLocale[locale] = current + 1;
+        // Only a language of IMAGE_LANGUAGES reaches this map (see effectivePictures). The map has a
+        // null prototype, so a plain read never returns an inherited value.
+        counts.localizedByLocale[picture.locale] =
+          (counts.localizedByLocale[picture.locale] ?? 0) + 1;
       }
+      if (picture.slot === 'unrecognizedLocale') counts.unrecognizedLocaleSlots++;
       const probe = picture.probe;
       if (probe.present) counts.okSlots++;
       if (probe.deleted) counts.deletedSlots++;
@@ -512,7 +570,7 @@ function countPictures(
   }
 }
 
-async function readCatalogRows(db: CatalogInventoryDbReader) {
+async function readCatalogRows(db: CatalogInventoryDbReader, dbTimeoutMs: number) {
   const run = async (reader: CatalogInventoryDbReader) => {
     const [categories, products, variants] = await Promise.all([
       reader.category.findMany({
@@ -560,17 +618,22 @@ async function readCatalogRows(db: CatalogInventoryDbReader) {
   };
 
   if (typeof db.$transaction === 'function') {
-    return db.$transaction(async (tx) => {
-      const maybeRaw = tx as unknown as { $executeRawUnsafe?: (sql: string) => Promise<unknown> };
-      if (typeof maybeRaw.$executeRawUnsafe === 'function') {
-        // One snapshot for the three reads: under READ COMMITTED a change between them could leave a
-        // product whose category is absent from the export, and the raw totals would not match.
-        await maybeRaw.$executeRawUnsafe(
-          'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY'
-        );
-      }
-      return run(tx as unknown as CatalogInventoryDbReader);
-    }) as Promise<Awaited<ReturnType<typeof run>>>;
+    return db.$transaction(
+      async (tx) => {
+        const maybeRaw = tx as unknown as {
+          $executeRawUnsafe?: (sql: string) => Promise<unknown>;
+        };
+        if (typeof maybeRaw.$executeRawUnsafe === 'function') {
+          // One snapshot for the three reads: under READ COMMITTED a change between them could leave a
+          // product whose category is absent from the export, and the raw totals would not match.
+          await maybeRaw.$executeRawUnsafe(
+            'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY'
+          );
+        }
+        return run(tx as unknown as CatalogInventoryDbReader);
+      },
+      { maxWait: DB_MAX_WAIT_MS, timeout: dbTimeoutMs }
+    ) as Promise<Awaited<ReturnType<typeof run>>>;
   }
   return run(db);
 }
@@ -584,15 +647,22 @@ export async function buildCatalogInventory(
   options?: {
     fetchImpl?: typeof fetch;
     timeoutMs?: number;
+    // The bound of the catalogue snapshot transaction, in milliseconds (not the HEAD timeout).
+    dbTimeoutMs?: number;
     concurrency?: number;
     sizeThresholdBytes?: number;
     generatedAt?: string;
     source?: string;
   }
 ): Promise<CatalogInventory> {
+  // A bad bound is the caller's mistake, not a database failure: it is refused before any read.
+  const dbTimeoutMs = options?.dbTimeoutMs ?? DEFAULT_DB_TIMEOUT_MS;
+  if (!Number.isInteger(dbTimeoutMs) || dbTimeoutMs < 1 || dbTimeoutMs > MAX_DB_TIMEOUT_MS) {
+    throw new RangeError(`dbTimeoutMs must be an integer from 1 to ${MAX_DB_TIMEOUT_MS}`);
+  }
   let rows: Awaited<ReturnType<typeof readCatalogRows>>;
   try {
-    rows = await readCatalogRows(db);
+    rows = await readCatalogRows(db, dbTimeoutMs);
   } catch (error) {
     if (error instanceof SafeOperationalError) throw error;
     throw new SafeOperationalError('DATABASE_READ_FAILED', 'Failed to read catalogue inventory');
@@ -624,6 +694,7 @@ export async function buildCatalogInventory(
     raw.map((picture) => ({
       slot: picture.slot,
       locale: picture.locale,
+      storefront: picture.storefront,
       probe: probes.get(picture.url)!,
     }));
 
@@ -678,6 +749,7 @@ export async function buildCatalogInventory(
     localizedSlots: 0,
     // Null prototype: a locale key taken from the database is a plain key, never an inherited one.
     localizedByLocale: Object.create(null) as Record<string, number>,
+    unrecognizedLocaleSlots: 0,
     checkedUrls: uniqueUrls.length,
     okSlots: 0,
     deletedSlots: 0,
@@ -724,7 +796,7 @@ export function inventoryExitCode(counts: CatalogInventoryCounts): 0 | 1 {
 export function formatInventorySummary(counts: CatalogInventoryCounts): string[] {
   return [
     `catalogue: ${counts.categories} categories, ${counts.products} products, ${counts.variants} variants`,
-    `pictures: ${counts.pictureSlots} slots (${counts.primarySlots} primary, ${counts.localizedSlots} localized), ${counts.checkedUrls} unique URLs`,
+    `pictures: ${counts.pictureSlots} slots (${counts.primarySlots} primary, ${counts.localizedSlots} localized, ${counts.unrecognizedLocaleSlots} in an unrecognized language), ${counts.checkedUrls} unique URLs`,
     `ok=${counts.okSlots}, deleted=${counts.deletedSlots} (${counts.deletedRecords} records), over_limit=${counts.overLimitSlots} (${counts.overLimitRecords} records), unknown_size=${counts.unknownSizeSlots} (${counts.unknownSizeRecords} records), redirected=${counts.redirectedSlots}, errors=${counts.errorSlots} (${counts.errorRecords} records)`,
     `without picture: ${counts.recordsWithoutPicture} records, ${counts.productsWithoutPicture} products; unknown (not counted as missing): ${counts.recordsPictureUnknown} records, ${counts.productsPictureUnknown} products; legacy English column (not a picture the storefront reads): ${counts.legacyEnSlots} slots`,
   ];

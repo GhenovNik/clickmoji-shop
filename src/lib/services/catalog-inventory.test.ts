@@ -2,7 +2,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   buildCatalogInventory,
+  DEFAULT_DB_TIMEOUT_MS,
   effectivePictures,
+  MAX_DB_TIMEOUT_MS,
   formatInventorySummary,
   inventoryExitCode,
   isUploadthingPictureUrl,
@@ -19,13 +21,15 @@ function makeDb(data: {
   products?: Row[];
   variants?: Row[];
   sqlCalls?: string[];
+  txOptions?: unknown[];
 }): CatalogInventoryDbReader {
   const reader: CatalogInventoryDbReader = {
     category: { findMany: async () => (data.categories ?? []) as never },
     product: { findMany: async () => (data.products ?? []) as never },
     productVariant: { findMany: async () => (data.variants ?? []) as never },
   };
-  reader.$transaction = (async (fn: (tx: unknown) => Promise<unknown>) => {
+  reader.$transaction = (async (fn: (tx: unknown) => Promise<unknown>, options?: unknown) => {
+    data.txOptions?.push(options);
     const tx = {
       ...reader,
       $executeRawUnsafe: async (sql: string) => {
@@ -65,14 +69,41 @@ describe('effectivePictures', () => {
         localizedImages: { en: 'https://utfs.io/f/en.webp', es: 'https://utfs.io/f/es.webp' },
       })
     ).toEqual([
-      { slot: 'primary', locale: null, url: 'https://utfs.io/f/main.webp' },
-      { slot: 'localized', locale: 'en', url: 'https://utfs.io/f/en.webp' },
-      { slot: 'localized', locale: 'es', url: 'https://utfs.io/f/es.webp' },
+      { slot: 'primary', locale: null, url: 'https://utfs.io/f/main.webp', storefront: true },
+      { slot: 'localized', locale: 'en', url: 'https://utfs.io/f/en.webp', storefront: true },
+      // `es` is not a supported language: the entry stays in the audit, with no locale and no storefront.
+      {
+        slot: 'unrecognizedLocale',
+        locale: null,
+        url: 'https://utfs.io/f/es.webp',
+        storefront: false,
+      },
     ]);
 
     expect(
       effectivePictures({ imageUrl: null, imageUrlEn: 'https://utfs.io/f/legacy.webp' })
-    ).toEqual([{ slot: 'legacyEn', locale: 'en', url: 'https://utfs.io/f/legacy.webp' }]);
+    ).toEqual([
+      { slot: 'legacyEn', locale: 'en', url: 'https://utfs.io/f/legacy.webp', storefront: false },
+    ]);
+  });
+
+  it('marks as storefront only the slots the shared selector can return for ru or en (AGE-1465 #15)', () => {
+    const slots = effectivePictures({
+      imageUrl: null,
+      localizedImages: {
+        ru: 'https://utfs.io/f/ru.webp',
+        es: 'https://utfs.io/f/es.webp',
+        'https://evil.example/?token=SECRET': 'https://utfs.io/f/odd.webp',
+      },
+    });
+    expect(slots.map((slot) => [slot.slot, slot.locale, slot.storefront])).toEqual([
+      ['localized', 'ru', true],
+      ['unrecognizedLocale', null, false],
+      ['unrecognizedLocale', null, false],
+    ]);
+    // The key text of an unrecognized entry is nowhere in the result.
+    expect(JSON.stringify(slots)).not.toContain('SECRET');
+    expect(JSON.stringify(slots)).not.toContain('evil.example');
   });
 });
 
@@ -235,7 +266,8 @@ describe('buildCatalogInventory', () => {
 
   it('counts every slot, dedupes URLs, keeps ids and writes no URLs', async () => {
     const sqlCalls: string[] = [];
-    const db = makeDb({ ...baseData, sqlCalls });
+    const txOptions: unknown[] = [];
+    const db = makeDb({ ...baseData, sqlCalls, txOptions });
     const fetchImpl = fetchByUrl({
       'https://utfs.io/f/cat.webp': () =>
         headResponse(200, { 'content-type': IMAGE, 'content-length': '120000' }),
@@ -255,6 +287,8 @@ describe('buildCatalogInventory', () => {
     });
 
     expect(sqlCalls).toEqual(['SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY']);
+    // The snapshot transaction has an explicit bound, not Prisma's five-second default (AGE-1465 #3).
+    expect(txOptions).toEqual([{ maxWait: 10_000, timeout: DEFAULT_DB_TIMEOUT_MS }]);
     expect(inventory.counts).toMatchObject({
       categories: 1,
       products: 2,
@@ -265,8 +299,11 @@ describe('buildCatalogInventory', () => {
       pictureSlots: 5,
       legacyEnSlots: 1,
       primarySlots: 2,
-      localizedSlots: 3,
-      localizedByLocale: { en: 2, es: 1 },
+      // `en` twice (Carrot, the variant). Carrot's `es` entry is not a supported language: it is audited
+      // (and its 404 counted below) but kept out of the per-language counts and reported as a number only.
+      localizedSlots: 2,
+      localizedByLocale: { en: 2 },
+      unrecognizedLocaleSlots: 1,
       checkedUrls: 6,
       okSlots: 4,
       deletedSlots: 1,
@@ -534,7 +571,7 @@ describe('inventory review fixes (AGE-1465)', () => {
     expect(JSON.stringify(inventory)).not.toContain('"emoji"');
   });
 
-  it('counts a locale named like an Object prototype key without an inherited value', async () => {
+  it('reports a key named like an Object prototype key as unrecognized, never by name', async () => {
     const db = makeDb({
       categories: [
         {
@@ -565,8 +602,163 @@ describe('inventory review fixes (AGE-1465)', () => {
       'https://utfs.io/f/c.webp': () => headResponse(200, { 'content-type': IMAGE }),
     });
     const inventory = await buildCatalogInventory(db, { fetchImpl });
-    expect(inventory.counts.localizedByLocale['constructor']).toBe(1);
+    expect(inventory.counts.localizedByLocale['constructor']).toBeUndefined();
+    expect(inventory.counts.localizedSlots).toBe(0);
+    expect(inventory.counts.unrecognizedLocaleSlots).toBe(1);
+    expect(JSON.stringify(inventory)).not.toContain('constructor');
   });
+});
+
+// AGE-1465 #14, #15: supported languages only by name, unknown keys as a number, and a picture is
+// "on the storefront" only when the shared selector can return it for ru or en.
+describe('locale keys and storefront availability (AGE-1465 #14, #15)', () => {
+  const category = {
+    id: 'cat-1',
+    name: 'Овощи',
+    nameEn: 'Vegetables',
+    order: 1,
+    isCustom: false,
+    imageUrl: null,
+  };
+  const product = (id: string, picture: Row) => ({
+    id,
+    name: id,
+    nameEn: id,
+    isCustom: false,
+    imageUrl: null,
+    imageUrlEn: null,
+    localizedImages: null,
+    categoryId: 'cat-1',
+    category: { name: 'Овощи' },
+    ...picture,
+  });
+  const ok = () => headResponse(200, { 'content-type': IMAGE, 'content-length': '1000' });
+
+  it('keeps a key that holds a URL or a token out of the export, the counts and the summary', async () => {
+    const key = 'https://evil.example/?token=SECRET123';
+    const db = makeDb({
+      categories: [category],
+      products: [product('p-1', { localizedImages: { [key]: 'https://utfs.io/f/odd.webp' } })],
+    });
+    const fetchImpl = fetchByUrl({ 'https://utfs.io/f/odd.webp': ok });
+
+    const inventory = await buildCatalogInventory(db, { fetchImpl });
+
+    const summary = formatInventorySummary(inventory.counts).join('\n');
+    const everything = JSON.stringify(inventory) + summary;
+    expect(everything).not.toContain('SECRET123');
+    expect(everything).not.toContain('evil.example');
+    expect(inventory.counts.unrecognizedLocaleSlots).toBe(1);
+    expect(Object.keys(inventory.counts.localizedByLocale)).toEqual([]);
+    // The slot is still probed and audited.
+    expect(inventory.counts.pictureSlots).toBe(1);
+    expect(inventory.counts.okSlots).toBe(1);
+    expect(inventory.categories[0]!.products[0]!.pictures).toEqual([
+      expect.objectContaining({ slot: 'unrecognizedLocale', locale: null, storefront: false }),
+    ]);
+  });
+
+  it('counts ru and en by name', async () => {
+    const db = makeDb({
+      categories: [category],
+      products: [
+        product('p-1', {
+          localizedImages: { ru: 'https://utfs.io/f/ru.webp', en: 'https://utfs.io/f/en.webp' },
+        }),
+      ],
+    });
+    const fetchImpl = fetchByUrl({
+      'https://utfs.io/f/ru.webp': ok,
+      'https://utfs.io/f/en.webp': ok,
+    });
+    const inventory = await buildCatalogInventory(db, { fetchImpl });
+    expect({ ...inventory.counts.localizedByLocale }).toEqual({ ru: 1, en: 1 });
+    expect(inventory.counts.localizedSlots).toBe(2);
+    expect(inventory.counts.unrecognizedLocaleSlots).toBe(0);
+  });
+
+  it('a product with only an es picture that answers 200 has no storefront picture', async () => {
+    const db = makeDb({
+      categories: [category],
+      products: [
+        product('only-es', { localizedImages: { es: 'https://utfs.io/f/es.webp' } }),
+        product('with-ru', { localizedImages: { ru: 'https://utfs.io/f/ru.webp' } }),
+        product('with-main', { imageUrl: 'https://utfs.io/f/main.webp' }),
+      ],
+    });
+    const fetchImpl = fetchByUrl({
+      'https://utfs.io/f/es.webp': ok,
+      'https://utfs.io/f/ru.webp': ok,
+      'https://utfs.io/f/main.webp': ok,
+    });
+
+    const inventory = await buildCatalogInventory(db, { fetchImpl });
+
+    // The es entry is audited (probed, counted as a slot) but it does not make a picture.
+    expect(inventory.counts.pictureSlots).toBe(3);
+    expect(inventory.counts.okSlots).toBe(3);
+    expect(inventory.counts.productsWithoutPicture).toBe(1);
+    expect(inventory.counts.productsPictureUnknown).toBe(0);
+    const [onlyEs] = inventory.categories[0]!.products;
+    expect(onlyEs!.id).toBe('only-es');
+    expect(onlyEs!.pictures[0]).toMatchObject({ slot: 'unrecognizedLocale', storefront: false });
+  });
+
+  it('an unsupported-language entry with an error is not what makes a product unknown', async () => {
+    const db = makeDb({
+      categories: [category],
+      products: [
+        product('p-1', {
+          imageUrl: 'https://utfs.io/f/main.webp',
+          localizedImages: { es: 'https://utfs.io/f/es.webp' },
+        }),
+        product('p-2', { localizedImages: { es: 'https://utfs.io/f/es2.webp' } }),
+      ],
+    });
+    const fetchImpl = fetchByUrl({
+      'https://utfs.io/f/main.webp': ok,
+      'https://utfs.io/f/es.webp': () => headResponse(503),
+      'https://utfs.io/f/es2.webp': () => headResponse(503),
+    });
+
+    const inventory = await buildCatalogInventory(db, { fetchImpl });
+
+    // The 503 probes stay visible as errors, but the storefront verdict ignores them.
+    expect(inventory.counts.errorSlots).toBe(2);
+    expect(inventory.counts.productsWithoutPicture).toBe(1);
+    expect(inventory.counts.productsPictureUnknown).toBe(0);
+  });
+
+  it('an unconfirmed ru or en entry is still unknown, not missing', async () => {
+    const db = makeDb({
+      categories: [category],
+      products: [product('p-1', { localizedImages: { en: 'https://utfs.io/f/en.webp' } })],
+    });
+    const fetchImpl = fetchByUrl({ 'https://utfs.io/f/en.webp': () => headResponse(503) });
+    const inventory = await buildCatalogInventory(db, { fetchImpl });
+    expect(inventory.counts.productsWithoutPicture).toBe(0);
+    expect(inventory.counts.productsPictureUnknown).toBe(1);
+  });
+});
+
+// AGE-1465 #3: the snapshot transaction is bounded explicitly, and the bound is the operator's to widen.
+describe('snapshot transaction bound (AGE-1465 #3)', () => {
+  it('passes a custom bound to the transaction', async () => {
+    const txOptions: unknown[] = [];
+    const db = makeDb({ categories: [], products: [], variants: [], txOptions });
+    await buildCatalogInventory(db, { dbTimeoutMs: 120_000 });
+    expect(txOptions).toEqual([{ maxWait: 10_000, timeout: 120_000 }]);
+  });
+
+  it.each([0, -1, 1.5, Number.NaN, MAX_DB_TIMEOUT_MS + 1])(
+    'refuses the bound %s before any read, as a caller error and not as a database failure',
+    async (dbTimeoutMs) => {
+      const txOptions: unknown[] = [];
+      const db = makeDb({ categories: [], products: [], variants: [], txOptions });
+      await expect(buildCatalogInventory(db, { dbTimeoutMs })).rejects.toBeInstanceOf(RangeError);
+      expect(txOptions).toEqual([]);
+    }
+  );
 });
 
 // AGE-1465 #27: the inventory probes the UploadThing hosts only, fixed here, on the first URL and on
