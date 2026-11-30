@@ -9,17 +9,22 @@ import { GUEST_ACTIVITY_TOUCH_INTERVAL_MS, isSessionTokenValidForRow } from '@/l
 type GuardResult = { session: Session } | NextResponse;
 
 export async function requireAdmin(): Promise<GuardResult> {
-  const result = await requireUser();
+  let result: Awaited<ReturnType<typeof readCurrentUser>>;
+  try {
+    result = await readCurrentUser();
+  } catch {
+    return NextResponse.json({ error: await apiText(undefined, 'unauthorized') }, { status: 503 });
+  }
   if (result instanceof NextResponse) return result;
 
   if (result.session.user.role !== 'ADMIN' || result.session.user.isGuest) {
     return NextResponse.json({ error: await apiText(undefined, 'unauthorized') }, { status: 401 });
   }
 
-  return result;
+  return { session: result.session };
 }
 
-export async function requireUser(): Promise<GuardResult> {
+async function readCurrentUser() {
   const session = await auth();
 
   if (!session?.user?.id) {
@@ -47,6 +52,25 @@ export async function requireUser(): Promise<GuardResult> {
     return NextResponse.json({ error: await apiText(undefined, 'unauthorized') }, { status: 401 });
   }
 
+
+  return {
+    dbUser,
+    session: {
+      ...session,
+      user: {
+        ...session.user,
+        id: dbUser.id,
+        role: dbUser.role,
+        isGuest: dbUser.isGuest,
+      },
+    },
+  };
+}
+
+export async function requireUser(): Promise<GuardResult> {
+  const result = await readCurrentUser();
+  if (result instanceof NextResponse) return result;
+  const { dbUser } = result;
   if (dbUser.isGuest) {
     const now = new Date();
     const shouldTouch =
@@ -76,15 +100,5 @@ export async function requireUser(): Promise<GuardResult> {
     }
   }
 
-  return {
-    session: {
-      ...session,
-      user: {
-        ...session.user,
-        id: dbUser.id,
-        role: dbUser.role,
-        isGuest: dbUser.isGuest,
-      },
-    },
-  };
+  return { session: result.session };
 }

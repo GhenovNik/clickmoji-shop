@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const prismaUser = vi.hoisted(() => ({ findUnique: vi.fn() }));
 const authMock = vi.hoisted(() => vi.fn());
+const recordGuestActivity = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/guest-activity', () => ({ recordGuestActivity }));
 
 vi.mock('@/lib/prisma', () => ({ prisma: { user: prismaUser } }));
 vi.mock('@/lib/auth', () => ({ auth: authMock }));
@@ -107,4 +109,17 @@ describe('requireAdmin', () => {
     prismaUser.findUnique.mockResolvedValue(row('ADMIN', true));
     expect(((await requireAdmin()) as Response).status).toBe(401);
   });
+  it('does not record activity for a denied guest', async () => {
+    authMock.mockResolvedValue(session('ADMIN', true));
+    prismaUser.findUnique.mockResolvedValue({ ...row('ADMIN', true), guestLastActiveAt: null });
+    expect(((await requireAdmin()) as Response).status).toBe(401);
+    expect(recordGuestActivity).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the database lookup fails', async () => {
+    authMock.mockResolvedValue(session());
+    prismaUser.findUnique.mockRejectedValue(new Error('database unavailable'));
+    expect(((await requireAdmin()) as Response).status).toBe(503);
+  });
+
 });
