@@ -773,15 +773,9 @@ describe('row lock and terminal reload (AGE-1649)', () => {
     expect(dialogs.error).toHaveBeenCalledTimes(1);
   });
 
-  it('AC-3: the row stays locked until the reload settles; server values show; one message, one log; then unlock', async () => {
+  it('AC-3: the row stays locked until the reload settles; server values show; superseded failure is silent; then unlock', async () => {
     const dialogs = spyDialogs();
-    enqueue('PUT', PUT_URL, [
-      putReject(),
-      putReject(),
-      putReject(),
-      putReject(),
-      putRespond(200, '{"isPurchased":true}'),
-    ]);
+    enqueue('PUT', PUT_URL, [putReject(), putReject(), putReject(), putReject()]);
     const { result } = await renderList();
     const releaseReload = holdNext('GET', LIST_URL);
     const done = startToggle(result);
@@ -804,7 +798,7 @@ describe('row lock and terminal reload (AGE-1649)', () => {
     expect(result.current.isItemBusy('item-1')).toBe(true);
     expect.soft(methodJournal('DELETE')).toHaveLength(0);
     releaseFollowup(putRespond(200, '{"isPurchased":false}'));
-    await queued;
+    await step(0);
     expect(result.current.isItemBusy('item-1')).toBe(true);
 
     setServerItem('item-1', { isPurchased: true, note: SERVER_NOTE });
@@ -813,9 +807,9 @@ describe('row lock and terminal reload (AGE-1649)', () => {
 
     expect(currentItem().isPurchased).toBe(true);
     expect(currentItem().note).toBe(SERVER_NOTE);
-    expect(dialogs.alert).toHaveBeenCalledTimes(1);
-    expect(dialogs.alert).toHaveBeenCalledWith('Не удалось выполнить действие');
-    expect(dialogs.error).toHaveBeenCalledTimes(1);
+    expect(dialogs.alert).not.toHaveBeenCalled();
+    expect(dialogs.error).not.toHaveBeenCalled();
+    expect(getCount()).toBe(2);
 
     // Unlock: after the cycle ends the row accepts a new request.
     await settle(result.current.togglePurchased('item-1'));
@@ -1157,7 +1151,7 @@ describe('F3/F4/F5 regressions (AGE-1649)', () => {
     expect(methodJournal('DELETE')).toHaveLength(0);
     expect(methodJournal('POST')).toHaveLength(0);
     releaseFollowup(putRespond(200, '{}'));
-    await queued;
+    await step(0);
     expect(remounted.result.current.isItemBusy('item-1')).toBe(true);
 
     await act(async () => {
@@ -1166,7 +1160,9 @@ describe('F3/F4/F5 regressions (AGE-1649)', () => {
     });
     await step(0);
 
-    expect(dialogs.alert).toHaveBeenCalledWith('Не удалось обновить список');
+    expect(dialogs.alert).not.toHaveBeenCalled();
+    expect(dialogs.error).not.toHaveBeenCalled();
+    expect(getCount()).toBe(2);
     expect(remounted.result.current.isItemBusy('item-1')).toBe(false);
     expect(remounted.result.current.isListBusy).toBe(false);
 
