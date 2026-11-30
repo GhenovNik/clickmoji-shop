@@ -43,6 +43,7 @@ export default function ShoppingListPage({ params }: { params: Promise<{ listId:
     isItemBusy,
     isPurchaseDisabled,
     isListBusy,
+    isCompleteDisabled,
   } = useShoppingListItems(listId);
 
   const handleToggle = async (itemId: string) => {
@@ -276,7 +277,7 @@ export default function ShoppingListPage({ params }: { params: Promise<{ listId:
               <div className="mb-6">
                 <button
                   onClick={completeList}
-                  disabled={isListBusy}
+                  disabled={isCompleteDisabled}
                   className="w-full bg-green-600 hover:bg-green-700 text-white px-8 py-4 rounded-xl font-bold text-lg transition-colors shadow-lg disabled:opacity-60 disabled:cursor-wait"
                 >
                   {t('listPage.completePurchase')}

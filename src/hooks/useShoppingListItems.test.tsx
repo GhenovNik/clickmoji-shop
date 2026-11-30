@@ -405,6 +405,9 @@ describe('togglePurchased retry/ACK contract (N1)', () => {
 
       expect(currentItem().note).toBe(SERVER_NOTE);
       expect(currentItem().isPurchased).toBe(true);
+      expect(result.current.isCompleteDisabled).toBe(true);
+      await settle(result.current.completeList());
+      expect(journal.filter((entry) => entry.url === HISTORY_URL && entry.method === 'POST')).toHaveLength(0);
       expect.soft(rollbackCount()).toBe(0);
 
       await step(10_000);

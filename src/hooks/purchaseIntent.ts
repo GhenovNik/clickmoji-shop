@@ -290,6 +290,15 @@ export class PurchaseIntentStore {
     return promise;
   }
 
+  hasUnacknowledgedPurchases(listId: string, rows: ListData['items']) {
+    const items = this.lists.get(listId);
+    return rows.some((row) => {
+      const intent = items?.get(row.id)?.current;
+      return !!intent && intent.desired &&
+        (intent.state === 'queued' || intent.state === 'delivering' || intent.state === 'exhausted');
+    });
+  }
+
   overlay(listId: string, row: ListData['items'][number]) {
     const intent = this.lists.get(listId)?.get(row.id)?.current;
     return intent && intent.state !== 'permanent' ? { ...row, isPurchased: intent.desired } : row;

@@ -408,7 +408,9 @@ export function useShoppingListItems(listId: string) {
     // Whole-cycle guard: keeps the empty-list guard, blocks row/batch/repeat Complete (including
     // rows arriving mid-flight) and refuses to start while any row or batch lock is held.
     const lock = lockState;
-    if (items.length === 0 || lock.completing || lock.lockedIds.size > 0) return;
+    const currentItems = queryClient.getQueryData<ListData>(queryKey)?.items ?? [];
+    if (currentItems.length === 0 || lock.completing || lock.lockedIds.size > 0 ||
+        intentStore.hasUnacknowledgedPurchases(listId, currentItems)) return;
     lock.completing = true;
     publishListLock(lock);
 
@@ -437,5 +439,6 @@ export function useShoppingListItems(listId: string) {
     isPurchaseDisabled: (itemId: string) =>
       isCompleting || (busyIds.has(itemId) && !purchaseIds.has(itemId)),
     isListBusy: isCompleting || busyIds.size > 0,
+    isCompleteDisabled: isCompleting || busyIds.size > 0 || intentStore.hasUnacknowledgedPurchases(listId, items),
   };
 }
