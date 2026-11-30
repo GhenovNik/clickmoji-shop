@@ -46,6 +46,12 @@ if kill -0 "$OWNER_PID" 2>/dev/null; then
 fi
 
 BACKUP="$(cat "$LOCK/backup" 2>/dev/null || true)"
+if [ -f "$LOCK/rollback-incomplete" ]; then
+  recorded="$(cat "$LOCK/rollback-incomplete" 2>/dev/null || true)"
+  if [ -z "$BACKUP" ] || [ "$recorded" != "$BACKUP" ]; then
+    fail "the incomplete rollback has no consistent backup path. The lock is kept; check both records before retrying"
+  fi
+fi
 if [ -z "$BACKUP" ]; then
   # The path is recorded only after the backup is whole and just before the first move, so the
   # interrupted run never touched the live output.
@@ -69,7 +75,16 @@ else
   else
     rm -f "$TARGET/refresh-ids.json"
   fi
-  rm -rf "$BACKUP"
+  # The lock and the backup go only after the restored output equals the backup byte for byte. With no
+  # registry before the run, no refresh-ids.json may be left (AGE-1465 Poco r2 B2).
+  if ! diff -r "$PREVIOUS/batches" "$TARGET/batches" >/dev/null 2>&1 || ! cmp -s "$PREVIOUS/manifest.json" "$TARGET/manifest.json"; then
+    fail "the restored batches/ or manifest.json differ from the backup $BACKUP. Lock and backup are kept. Nothing else was changed"
+  fi
+  if [ -f "$PREVIOUS/refresh-ids.json" ]; then
+    cmp -s "$PREVIOUS/refresh-ids.json" "$TARGET/refresh-ids.json" || fail "the restored refresh-ids.json differs from the backup $BACKUP. Lock and backup are kept. Nothing else was changed"
+  elif [ -e "$TARGET/refresh-ids.json" ]; then
+    fail "refresh-ids.json is still present, but the backup $BACKUP had none. Lock and backup are kept. Nothing else was changed"
+  fi
   echo "emoji-rebuild-recover: restored the previous batches/, manifest.json and refresh-ids.json from $BACKUP"
 fi
 
@@ -77,6 +92,9 @@ fi
 # touched: one may hold the output of an earlier failed rollback, and only the operator knows.
 rm -rf "$ROOT"/.emoji-rebuild-stage.*
 rm -rf "$LOCK"
+if [ -n "$BACKUP" ]; then
+  rm -rf "$BACKUP"
+fi
 for left in "$ROOT"/.emoji-rebuild-backup.*; do
   if [ -e "$left" ]; then
     echo "emoji-rebuild-recover: left in place, remove by hand when you know it is not needed: $left"

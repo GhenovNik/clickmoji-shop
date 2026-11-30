@@ -47,6 +47,11 @@ LOCK="$ROOT/.emoji-rebuild.lock"
 if ! mkdir "$LOCK" 2>/dev/null; then
   # The lock holds the owner's PID and, once publishing starts, the backup path. After a SIGKILL the
   # trap never runs, so these lines are the only record of what to recover by hand.
+  # An unfinished rollback is checked first: the live output may mix two generations, so nothing runs.
+  if [ -f "$LOCK/rollback-incomplete" ]; then
+    ROLLBACK_BACKUP="$(cat "$LOCK/rollback-incomplete" 2>/dev/null || echo unknown)"
+    fail "an earlier publish was not rolled back: docs/emoji-batches may mix two generations. The whole previous output is in $ROLLBACK_BACKUP. Run: bash scripts/emoji-rebuild-recover.sh (it restores that backup, checks it and removes the lock). Nothing was changed"
+  fi
   OWNER_PID="$(cat "$LOCK/owner" 2>/dev/null || echo unknown)"
   OWNER_BACKUP="$(cat "$LOCK/backup" 2>/dev/null || echo none)"
   if [ "$OWNER_PID" != unknown ] && kill -0 "$OWNER_PID" 2>/dev/null; then
@@ -63,6 +68,7 @@ PUBLISHING=0
 PUBLISHED=0
 HAD_REGISTRY=0
 MOVED_ASIDE=0
+KEEP_LOCK=0
 
 # Puts the previous output back from the backup copy. Files are copied, never moved, so the backup
 # stays whole until the copy-back has finished. Returns non-zero when a copy fails.
@@ -88,7 +94,12 @@ cleanup() {
       rm -rf "$BACKUP" 2>/dev/null || echo "emoji-rebuild-all: could not remove $BACKUP" >&2
       echo "emoji-rebuild-all: publish did not finish, the previous batches/, refresh-ids.json and manifest.json are back" >&2
     else
-      echo "emoji-rebuild-all: automatic rollback failed; the previous output is kept in $BACKUP (batches/, refresh-ids.json, manifest.json), copy it back into docs/emoji-batches by hand" >&2
+      # The rollback did not finish, so docs/emoji-batches may mix two generations. The lock stays and
+      # rollback-incomplete names the backup: the next rebuild refuses until the recovery has restored
+      # the whole backup, checked it and removed the lock (AGE-1465 Poco r2 B2).
+      KEEP_LOCK=1
+      printf '%s\n' "$BACKUP" > "$LOCK/rollback-incomplete" 2>/dev/null || echo "emoji-rebuild-all: could not write $LOCK/rollback-incomplete" >&2
+      echo "emoji-rebuild-all: automatic rollback failed; the previous output is kept in $BACKUP (batches/, refresh-ids.json, manifest.json); the lock stays. Restore with: bash scripts/emoji-rebuild-recover.sh" >&2
     fi
   elif [ -n "$BACKUP" ]; then
     rm -rf "$BACKUP" 2>/dev/null || echo "emoji-rebuild-all: could not remove $BACKUP" >&2
@@ -97,7 +108,10 @@ cleanup() {
     rm -rf "$STAGE" 2>/dev/null || echo "emoji-rebuild-all: could not remove staging $STAGE" >&2
   fi
   # The lock holds owner and backup files, so it is removed as a whole; it is ours until this point.
-  rm -rf "$LOCK" 2>/dev/null || true
+  # A failed rollback keeps it, so the rebuild stays blocked until the recovery has run.
+  if [ "$KEEP_LOCK" = 0 ]; then
+    rm -rf "$LOCK" 2>/dev/null || true
+  fi
 }
 trap cleanup EXIT
 

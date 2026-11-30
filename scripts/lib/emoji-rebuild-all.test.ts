@@ -18,12 +18,12 @@ import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
-// Failure injection for scripts/emoji-rebuild-all.sh (AGE-1465, Poco r1 B1). Each case runs the real
+// Failure injection for scripts/emoji-rebuild-all.sh (AGE-1465, Poco r1 B1, r2 B2). Each case runs the real
 // script in a temporary copy of the repository layout. The three generators are a stand-in that writes
 // new output into the staged copy, and cp/mv are wrapped so one chosen call fails. After a failure the
 // previous batches/, refresh-ids.json and manifest.json must be byte-identical to before, and no stage,
-// lock or backup may be left behind. The one exception is a failed copy-back: then the backup is kept
-// and its path is named in the output.
+// lock or backup may be left behind. The one exception is a failed copy-back: then the backup and the lock
+// are kept, and the lock names the backup, so the rebuild refuses until the recovery has restored it.
 
 const SCRIPTS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = join(SCRIPTS_DIR, 'emoji-rebuild-all.sh');
@@ -245,7 +245,8 @@ describe('emoji-rebuild-all publish', () => {
     );
     expect(named, result.stderr).not.toBeNull();
     const backup = named![1];
-    expect(leftovers(fx.root)).toEqual([basename(backup)]);
+    // AGE-1465 Poco r2 B2: the lock is kept too, with rollback-incomplete naming this backup.
+    expect(leftovers(fx.root)).toEqual([basename(backup), '.emoji-rebuild.lock'].sort());
     expect(digest(join(backup, 'previous'))).toBe(before);
   });
 });
@@ -403,4 +404,98 @@ describe('emoji-rebuild-all after SIGKILL (AGE-1465 #19)', () => {
     expect(recovered.stderr).toContain('nothing to recover');
     expect(digest(fx.target)).toBe(before);
   });
+});
+
+// AGE-1465 Poco r2 B2: a rollback that did not finish keeps the lock, with rollback-incomplete naming the
+// backup. The next rebuild refuses without changing anything. The recovery restores the whole backup,
+// checks it, and only then removes the lock. A failed recovery keeps the lock and the backup.
+describe('emoji-rebuild-all after a failed rollback (AGE-1465 Poco r2 B2)', () => {
+  const lockOf = (fx: Fixture) => join(fx.root, '.emoji-rebuild.lock');
+  const manifestFault: Fault = [
+    'mv',
+    'emoji-rebuild-stage\\.[^ ]*/manifest\\.json [^ ]*/manifest\\.json$',
+  ];
+
+  function runRecoverWith(fx: Fixture, faults: Fault[]) {
+    writeFileSync(fx.faults, faults.map(([cmd, pattern]) => `${cmd}\t${pattern}\n`).join(''));
+    return spawnSync('bash', [join(fx.root, 'scripts', 'emoji-rebuild-recover.sh')], {
+      cwd: fx.root,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${fx.fakeBin}:${process.env.PATH ?? ''}`,
+        FAULTS_FILE: fx.faults,
+      },
+    });
+  }
+
+  // Publish fails at manifest.json; the rollback then fails while copying the previous output back.
+  const cases: Array<{ registry: boolean; rollbackFault: Fault }> = [
+    {
+      registry: true,
+      rollbackFault: [
+        'cp',
+        'previous/refresh-ids\\.json [^ ]*/docs/emoji-batches/refresh-ids\\.json$',
+      ],
+    },
+    {
+      registry: false,
+      rollbackFault: ['cp', 'previous/batches [^ ]*/docs/emoji-batches/batches$'],
+    },
+  ];
+
+  for (const c of cases) {
+    const label = `registry ${c.registry ? 'present' : 'absent'}`;
+
+    it(`${label}: the rebuild refuses without changing anything while the rollback is incomplete`, () => {
+      const fx = makeFixture(c.registry);
+      const before = digest(fx.target);
+      const publish = runRebuild(fx, [manifestFault, c.rollbackFault]);
+      expect(publish.status).not.toBe(0);
+      expect(publish.stderr).toContain('automatic rollback failed');
+      expect(existsSync(join(lockOf(fx), 'rollback-incomplete'))).toBe(true);
+      const backup = readFileSync(join(lockOf(fx), 'backup'), 'utf8').trim();
+      const mixed = digest(fx.target);
+      expect(mixed).not.toBe(before);
+      const leftBefore = leftovers(fx.root);
+
+      const retry = runRebuild(fx, []);
+
+      expect(retry.status).toBe(1);
+      expect(retry.stderr).toContain('scripts/emoji-rebuild-recover.sh');
+      expect(retry.stderr).toContain(backup);
+      expect(digest(fx.target)).toBe(mixed);
+      expect(leftovers(fx.root)).toEqual(leftBefore);
+      expect(existsSync(lockOf(fx))).toBe(true);
+      expect(digest(join(backup, 'previous'))).toBe(before);
+    });
+
+    it(`${label}: a failed recovery keeps the lock and the backup; the next recovery restores byte for byte and the rebuild is allowed again`, () => {
+      const fx = makeFixture(c.registry);
+      const before = digest(fx.target);
+      runRebuild(fx, [manifestFault, c.rollbackFault]);
+      const backup = readFileSync(join(lockOf(fx), 'backup'), 'utf8').trim();
+
+      // The recovery's own copy of batches/ fails.
+      const failedRecovery = runRecoverWith(fx, [
+        ['cp', 'previous/batches [^ ]*/docs/emoji-batches/batches$'],
+      ]);
+      expect(failedRecovery.status).toBe(1);
+      expect(failedRecovery.stderr).toContain('copying batches/ back failed');
+      expect(existsSync(lockOf(fx))).toBe(true);
+      expect(existsSync(join(lockOf(fx), 'rollback-incomplete'))).toBe(true);
+      expect(digest(join(backup, 'previous'))).toBe(before);
+
+      const recovered = runRecoverWith(fx, []);
+      expect(recovered.status, recovered.stderr).toBe(0);
+      expect(recovered.stdout).toContain('restored the previous');
+      expect(digest(fx.target)).toBe(before);
+      expect(existsSync(lockOf(fx))).toBe(false);
+      expect(leftovers(fx.root)).toEqual([]);
+
+      const again = runRebuild(fx, []);
+      expect(again.status, again.stderr).toBe(0);
+      expect(readFileSync(join(fx.target, 'manifest.json'), 'utf8')).toBe('{"new":true}\n');
+    });
+  }
 });
