@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import { SessionProvider } from 'next-auth/react';
-import { QueryProvider } from '@/providers/QueryProvider';
+import { QueryProvider, SessionObserver } from '@/providers/QueryProvider';
 
 type RequestSessionRefresh = () => void;
 
@@ -28,9 +28,12 @@ export default function Providers({ children }: { children: React.ReactNode }) {
 
   return (
     <SessionRefreshContext.Provider value={contextValue}>
-      <SessionProvider key={sessionEpoch}>
-        <QueryProvider>{children}</QueryProvider>
-      </SessionProvider>
+      <QueryProvider>
+        <SessionProvider key={sessionEpoch}>
+          <SessionObserver />
+          {children}
+        </SessionProvider>
+      </QueryProvider>
     </SessionRefreshContext.Provider>
   );
 }

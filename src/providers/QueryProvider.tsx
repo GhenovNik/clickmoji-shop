@@ -1,8 +1,19 @@
 'use client';
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useSession } from 'next-auth/react';
+import { purchaseIntentStore } from '@/hooks/purchaseIntent';
+
+export function SessionObserver() {
+  const client = useQueryClient();
+  const { data, status } = useSession();
+  useEffect(() => {
+    purchaseIntentStore(client).observeSession(status, data?.user?.id ?? null);
+  }, [client, data?.user?.id, status]);
+  return null;
+}
 
 export function QueryProvider({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(
@@ -18,6 +29,12 @@ export function QueryProvider({ children }: { children: React.ReactNode }) {
         },
       })
   );
+
+  useEffect(() => {
+    const store = purchaseIntentStore(queryClient);
+    store.retainProvider();
+    return () => store.dispose();
+  }, [queryClient]);
 
   return (
     <QueryClientProvider client={queryClient}>
