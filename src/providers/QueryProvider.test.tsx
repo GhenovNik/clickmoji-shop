@@ -62,3 +62,80 @@ describe('session ownership observer', () => {
     other.clear();
   });
 });
+
+import { act, waitFor } from '@testing-library/react';
+import { onlineManager, useQueryClient } from '@tanstack/react-query';
+import { QueryProvider } from './QueryProvider';
+import { purchaseIntentStore } from '@/hooks/purchaseIntent';
+import type { ListData } from '@/hooks/useShoppingListItems';
+
+describe('QueryProvider ownership without list consumers', () => {
+  it.each(['logout', 'A-B-A'])('invalidates a deferred dispatch on %s', async (transition) => {
+    session.status = 'authenticated';
+    session.id = 'A';
+    let client!: QueryClient;
+    function CaptureClient() {
+      client = useQueryClient();
+      return null;
+    }
+    const view = render(
+      <QueryProvider>
+        <CaptureClient />
+      </QueryProvider>
+    );
+    const rerender = () =>
+      view.rerender(
+        <QueryProvider>
+          <CaptureClient />
+        </QueryProvider>
+      );
+    client.setQueryData(queryKeys.list('x'), {
+      items: [{ id: 'item', isPurchased: false }],
+    } as ListData);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const execute = vi.fn(async (dispatch: () => Promise<Response>) => {
+      await gate;
+      return dispatch();
+    });
+    let done!: Promise<void>;
+    act(() => {
+      done = purchaseIntentStore(client).toggle(
+        'x',
+        'item',
+        execute,
+        async () => {},
+        () => () => {},
+        () => () => {}
+      );
+    });
+    expect(execute).toHaveBeenCalledTimes(1);
+    if (transition === 'logout') {
+      session.status = 'unauthenticated';
+      session.id = null;
+      rerender();
+    } else {
+      session.id = 'B';
+      rerender();
+      session.id = 'A';
+      rerender();
+    }
+    expect(client.getQueryData(queryKeys.list('x'))).toBeUndefined();
+    await act(async () => {
+      release();
+      await done;
+    });
+    act(() => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+    await waitFor(() => expect(fetchSpy).not.toHaveBeenCalled());
+    expect(execute).toHaveBeenCalledTimes(1);
+    fetchSpy.mockRestore();
+    view.unmount();
+    client.clear();
+  });
+});
