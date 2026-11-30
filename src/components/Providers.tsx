@@ -1,7 +1,16 @@
 'use client';
 
-import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { SessionProvider } from 'next-auth/react';
+import { purchaseIntentStore } from '@/hooks/purchaseIntent';
 import { QueryProvider, SessionObserver, type IdentityHolder } from '@/providers/QueryProvider';
 
 type RequestSessionRefresh = () => void;
@@ -26,6 +35,14 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   const [sessionEpoch, setSessionEpoch] = useState(0);
   const requestSessionRefresh = useCallback(() => setSessionEpoch((epoch) => epoch + 1), []);
   const contextValue = useMemo(() => requestSessionRefresh, [requestSessionRefresh]);
+
+  // The holder lives above the keyed session refresh and owns the current client's store.
+  useEffect(
+    () => () => {
+      if (holder.current) purchaseIntentStore(holder.current.client).dispose();
+    },
+    []
+  );
 
   return (
     <SessionRefreshContext.Provider value={contextValue}>

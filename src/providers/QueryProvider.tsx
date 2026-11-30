@@ -60,15 +60,12 @@ export function QueryProvider({
     setCurrent(selected);
   }
   useEffect(() => {
+    const previous = holder.current?.client;
+    if (previous && previous !== selected.client) purchaseIntentStore(previous).dispose();
     holder.current = selected;
+    purchaseIntentStore(selected.client).retainProvider();
   }, [holder, selected]);
   const queryClient = selected.client;
-
-  useEffect(() => {
-    const store = purchaseIntentStore(queryClient);
-    store.retainProvider();
-    return () => store.dispose();
-  }, [queryClient]);
 
   return (
     <QueryClientProvider key={clientKey(queryClient)} client={queryClient}>
