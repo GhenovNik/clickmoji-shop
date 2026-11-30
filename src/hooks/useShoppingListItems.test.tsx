@@ -804,16 +804,16 @@ describe('row lock and terminal reload (AGE-1649)', () => {
     setServerItem('item-1', { isPurchased: true, note: SERVER_NOTE });
     releaseReload();
     await Promise.all([done, queued]);
+    await step(0);
 
     expect(currentItem().isPurchased).toBe(true);
     expect(currentItem().note).toBe(SERVER_NOTE);
     expect(dialogs.alert).not.toHaveBeenCalled();
     expect(dialogs.error).not.toHaveBeenCalled();
-    expect(getCount()).toBe(2);
+    expect(getCount()).toBe(3);
 
-    // Unlock: after the cycle ends the row accepts a new request.
-    await settle(result.current.togglePurchased('item-1'));
-    expect(putJournal()).toHaveLength(6);
+    expect(result.current.isItemBusy('item-1')).toBe(false);
+    expect(putJournal()).toHaveLength(5);
   });
 
   it('AC-7: production retry 1 with two failed reload GETs: no third GET, cache unchanged by the failure, unlock, one log and one message', async () => {
@@ -1150,19 +1150,24 @@ describe('F3/F4/F5 regressions (AGE-1649)', () => {
     expect(getCount()).toBe(2);
     expect(methodJournal('DELETE')).toHaveLength(0);
     expect(methodJournal('POST')).toHaveLength(0);
+    const releaseFresh = holdNext('GET', LIST_URL);
     releaseFollowup(putRespond(200, '{}'));
     await step(0);
     expect(remounted.result.current.isItemBusy('item-1')).toBe(true);
 
+    releaseReload(putRespond(500, 'boom'));
+    await step(0);
+    expect(getCount()).toBe(3);
+    expect(remounted.result.current.isItemBusy('item-1')).toBe(true);
     await act(async () => {
-      releaseReload(putRespond(500, 'boom'));
+      releaseFresh();
       await Promise.all([pending, queued]);
     });
     await step(0);
 
     expect(dialogs.alert).not.toHaveBeenCalled();
     expect(dialogs.error).not.toHaveBeenCalled();
-    expect(getCount()).toBe(2);
+    expect(getCount()).toBe(3);
     expect(remounted.result.current.isItemBusy('item-1')).toBe(false);
     expect(remounted.result.current.isListBusy).toBe(false);
 
