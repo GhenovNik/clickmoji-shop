@@ -316,7 +316,12 @@ export function useShoppingListItems(listId: string) {
         listId,
         itemId,
         (dispatch) => toggleMutation.mutateAsync({ dispatch }),
-        reportFailedCycle,
+        async (error, owns) => {
+          const reload = await readListRequired();
+          if (!owns()) return;
+          console.error('List item action failed:', { cause: error, reloadError: reload.ok ? null : reload.error });
+          alert(t(reload.ok ? 'listItems.rowFailed' : 'listItems.reloadFailed'));
+        },
         () => {
           if (!lockRows(lockState, [itemId])) return undefined;
           lockState.purchaseCounts.set(itemId, 1);

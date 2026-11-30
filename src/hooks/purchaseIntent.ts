@@ -11,7 +11,7 @@ type Intent = {
   ackGeneration: number;
   cycles: number;
   execute: (dispatch: () => Promise<Response>) => Promise<Response>;
-  reportFailure: (error: unknown) => Promise<void>;
+  reportFailure: (error: unknown, owns: () => boolean) => Promise<void>;
   acquireRearm: () => (() => void) | undefined;
   releaseRearm?: () => void;
   watchRearm: (callback: () => void) => () => void;
@@ -395,7 +395,7 @@ export class PurchaseIntentStore {
           }
         }
         if (failure && this.valid(intent) && item.current === intent) {
-          await intent.reportFailure(failure);
+          await intent.reportFailure(failure, () => this.valid(intent));
           if (intent.cycles > 0) intent.resolve('ack');
           else intent.reject({ reported: true });
         } else intent.resolve(this.valid(intent) ? 'ack' : 'cancelled');
