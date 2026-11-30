@@ -2223,6 +2223,44 @@ describe('FIFO behavioral checkpoints', () => {
 });
 
 describe('started retry ownership', () => {
+  it('uses a superseded retry ACK as baseline when the next intent fails permanently', async () => {
+    spyDialogs();
+    enqueue('PUT', PUT_URL, [putRespond(500, 'retry')]);
+    const release = holdNext('PUT', PUT_URL);
+    enqueue('PUT', PUT_URL, [putRespond(401, 'denied')]);
+    const originalFetch = globalThis.fetch;
+    let active = 0;
+    let maxActive = 0;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const tracked = String(input) === PUT_URL && init?.method === 'PUT';
+      if (tracked) maxActive = Math.max(maxActive, ++active);
+      try {
+        return await originalFetch(input, init);
+      } finally {
+        if (tracked) active--;
+      }
+    });
+    const { result } = await renderList();
+    const first = startToggle(result);
+    await step(1000);
+    expect(putJournal()).toHaveLength(2);
+    const second = startToggle(result);
+    await step(0);
+    expect(putJournal()).toHaveLength(2);
+    expect(currentItem().isPurchased).toBe(false);
+    expect(maxActive).toBe(1);
+    release(putRespond(200, '{}'));
+    await step(0);
+    await Promise.all([first, second]);
+    expect(putJournal().map((entry) => entry.body)).toEqual([
+      { isPurchased: true }, { isPurchased: true }, { isPurchased: false },
+    ]);
+    expect(currentItem().isPurchased).toBe(true);
+    await step(10000);
+    expect(putJournal()).toHaveLength(3);
+    expect(maxActive).toBe(1);
+  });
+
   it.each([2, 3, 4])(
     'lets started attempt #%i settle before the next FIFO intent',
     async (attempt) => {
