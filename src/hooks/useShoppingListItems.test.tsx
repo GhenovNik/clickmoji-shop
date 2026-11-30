@@ -1,17 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ReactNode } from 'react';
-import { act, render, renderHook } from '@testing-library/react';
+import { useEffect, type ReactNode } from 'react';
+import { act, fireEvent, render, renderHook } from '@testing-library/react';
 import { renderToString } from 'react-dom/server';
-import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
+import {
+  QueryClient,
+  QueryClientProvider,
+  onlineManager,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { NextIntlClientProvider } from 'next-intl';
 import { messages } from '@/i18n/messages';
 import { queryKeys } from '@/lib/query-keys';
 import { useShoppingListItems, type Item, type ListData } from './useShoppingListItems';
 import { useImportListText } from './useListMutations';
 import { purchaseIntentStore } from './purchaseIntent';
+import Providers, { useRequestSessionRefresh } from '@/components/Providers';
 
 const router = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => router }));
+vi.mock('next-auth/react', () => ({
+  SessionProvider: ({ children }: { children: ReactNode }) => children,
+  useSession: () => ({ status: 'authenticated', data: { user: { id: 'A' } } }),
+}));
 
 const makeListData = (): ListData => ({
   id: 'list-1',
@@ -2770,5 +2780,171 @@ describe('purchase cancellation on ownership loss', () => {
     expect(putJournal()).toHaveLength(0);
     expect(invalidateSpy).toHaveBeenCalledTimes(invalidations);
     expect(dialogs.alert).not.toHaveBeenCalled();
+  });
+});
+
+describe('Poco reconnect and refresh regressions', () => {
+  async function exhaustPurchase() {
+    spyDialogs();
+    enqueue('PUT', PUT_URL, [putReject(), putReject(), putReject(), putReject()]);
+    const mounted = await renderList();
+    const done = startToggle(mounted.result);
+    await step(7000);
+    await done;
+    expect(putJournal()).toHaveLength(4);
+    expect(currentItem().isPurchased).toBe(true);
+    return mounted;
+  }
+
+  function reconnect() {
+    act(() => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+  }
+
+  it('B1 starts the next purchase while the required rearm GET holds the row', async () => {
+    const { result } = await exhaustPurchase();
+    const requiredRead = holdNext('GET', LIST_URL);
+    enqueue('PUT', PUT_URL, [putRespond(204, null), putRespond(204, null)]);
+    const before = getCount();
+    reconnect();
+    await step(0);
+    expect(putJournal()).toHaveLength(5);
+    expect(getCount()).toBe(before + 1);
+    const removal = result.current.removeItem('item-1');
+    const note = result.current.updateNote('item-1', 'blocked');
+    await step(0);
+    expect(deleteUrls()).toEqual([]);
+    expect(noteWrites()).toEqual([]);
+    await Promise.all([removal, note]);
+
+    const next = startToggle(result);
+    await step(0);
+    expect(putJournal()).toHaveLength(6);
+    expect(putJournal()[5].body).toEqual({ isPurchased: false });
+
+    const nextRead = holdNext('GET', LIST_URL);
+    const snapshot = makeListData();
+    snapshot.items[0] = { ...snapshot.items[0], isPurchased: true, note: 'older GET' };
+    requiredRead(putRespond(200, JSON.stringify(snapshot)));
+    await step(0);
+    expect(getCount()).toBe(before + 2);
+    expect(currentItem()).toMatchObject({ isPurchased: false, note: 'older GET' });
+    expect(result.current.isItemBusy('item-1')).toBe(true);
+    setServerItem('item-1', { isPurchased: true, note: SERVER_NOTE });
+    nextRead();
+    await step(0);
+    await next;
+    expect(currentItem()).toMatchObject({ isPurchased: true, note: SERVER_NOTE });
+    await step(1);
+    expect(result.current.isItemBusy('item-1')).toBe(false);
+  });
+
+  it.each(['existing', 'deleted', 'old owner'])(
+    'B2 preserves at most one reconnect through GC for an %s row',
+    async (scenario) => {
+      queryClient.setQueryDefaults(queryKeys.list('list-1'), { gcTime: 10 });
+      const store = purchaseIntentStore(queryClient);
+      store.retainProvider();
+      store.observeSession('authenticated', 'A');
+      try {
+        const first = await exhaustPurchase();
+        first.unmount();
+        await step(10);
+        expect(queryClient.getQueryData(queryKeys.list('list-1'))).toBeUndefined();
+        reconnect();
+        reconnect();
+        await step(0);
+        expect(putJournal()).toHaveLength(4);
+
+        if (scenario === 'deleted') {
+          serverState.items = serverState.items.filter(({ id }) => id !== 'item-1');
+        } else if (scenario === 'old owner') {
+          store.observeSession('authenticated', 'B');
+        }
+
+        enqueue('GET', LIST_URL, [putRespond(500, 'offline read failed')]);
+        await renderList();
+        expect(putJournal()).toHaveLength(4);
+        const confirm = holdNext('GET', LIST_URL);
+        void queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
+        await step(0);
+        expect(putJournal()).toHaveLength(4);
+        enqueue('PUT', PUT_URL, [putRespond(204, null)]);
+        confirm();
+        await step(0);
+        expect(hasItem()).toBe(scenario !== 'deleted');
+        expect(putJournal()).toHaveLength(scenario === 'existing' ? 5 : 4);
+        if (scenario === 'existing') {
+          expect(putJournal()[4].body).toEqual({ isPurchased: true });
+        }
+        await step(10000);
+        expect(putJournal()).toHaveLength(scenario === 'existing' ? 5 : 4);
+        if (scenario === 'deleted') {
+          serverState = makeListData();
+          void queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
+          await step(0);
+          expect(hasItem()).toBe(true);
+          expect(putJournal()).toHaveLength(4);
+        }
+      } finally {
+        store.dispose();
+      }
+    }
+  );
+
+  it('B3 keeps a pending purchase and its owner through the real session refresh hook', async () => {
+    let list!: ReturnType<typeof useShoppingListItems>;
+    let mounts = 0;
+    function Consumer() {
+      queryClient = useQueryClient();
+      list = useShoppingListItems('list-1');
+      const refresh = useRequestSessionRefresh();
+      useEffect(() => {
+        mounts++;
+      }, []);
+      return <button onClick={refresh}>Refresh session</button>;
+    }
+
+    const view = render(
+      <NextIntlClientProvider locale="ru" messages={messages.ru} timeZone="UTC">
+        <Providers>
+          <Consumer />
+        </Providers>
+      </NextIntlClientProvider>
+    );
+    await step(0);
+    const client = queryClient;
+    const store = purchaseIntentStore(client);
+    const ownerRead = store.beginRead('list-1');
+    const release = holdNext('PUT', PUT_URL);
+    const purchase = list.togglePurchased('item-1');
+    await step(0);
+    expect(putJournal()).toHaveLength(1);
+    const queued = list.togglePurchased('item-1');
+    await step(0);
+    expect(putJournal()).toHaveLength(1);
+
+    fireEvent.click(view.getByRole('button', { name: 'Refresh session' }));
+    await step(0);
+    expect(mounts).toBe(2);
+    expect(queryClient).toBe(client);
+    expect(currentItem().isPurchased).toBe(false);
+    expect.soft(store.beginRead('list-1').epoch).toBe(ownerRead.epoch);
+    expect(putJournal()).toHaveLength(1);
+    setServerItem('item-1', { isPurchased: true, note: SERVER_NOTE });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
+    await step(0);
+    expect.soft(currentItem()).toMatchObject({ isPurchased: false, note: SERVER_NOTE });
+
+    enqueue('PUT', PUT_URL, [putRespond(204, null)]);
+    release(putRespond(204, null));
+    await step(0);
+    await Promise.all([purchase, queued]);
+    expect
+      .soft(putJournal().map(({ body }) => body))
+      .toEqual([{ isPurchased: true }, { isPurchased: false }]);
+    expect(currentItem().isPurchased).toBe(false);
   });
 });
