@@ -10,7 +10,8 @@
 // addAll commits the precache only on success, and activation removes older caches.
 const CACHE_NAME = 'clickmoji-cache-v4';
 const OFFLINE_URL = '/offline.html';
-const STATIC_ASSETS = ['/manifest.json', '/icon.svg', OFFLINE_URL];
+const MANIFEST_URL = '/manifest.json';
+const STATIC_ASSETS = [MANIFEST_URL, '/icon.svg', OFFLINE_URL];
 
 // Only immutable, content-hashed build output and the precached files are served from the cache;
 // every page and every server-rendered payload depends on the cookies and goes to the network.
@@ -28,7 +29,7 @@ self.addEventListener('install', (event) => {
       .then((cache) =>
         cache.addAll(
           STATIC_ASSETS.map((url) =>
-            url === '/manifest.json' ? new Request(url, { cache: 'reload' }) : url
+            url === MANIFEST_URL ? new Request(url, { cache: 'reload' }) : url
           )
         )
       )
