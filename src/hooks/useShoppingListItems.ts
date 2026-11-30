@@ -191,7 +191,8 @@ export function useShoppingListItems(listId: string) {
   } = useQuery({
     queryKey,
     queryFn: fetchWithIntent,
-    structuralSharing: (old, data) => intentStore.applyRead(old as ListData | undefined, data as ListData),
+    structuralSharing: (old, data) =>
+      intentStore.applyRead(old as ListData | undefined, data as ListData),
     enabled: !!listId,
   });
 
@@ -242,7 +243,8 @@ export function useShoppingListItems(listId: string) {
     const observer = new QueryObserver(queryClient, {
       queryKey,
       queryFn: fetchWithIntent,
-      structuralSharing: (old, data) => intentStore.applyRead(old as ListData | undefined, data as ListData),
+      structuralSharing: (old, data) =>
+        intentStore.applyRead(old as ListData | undefined, data as ListData),
       enabled: false,
     });
     const unsubscribe = observer.subscribe(() => undefined);
@@ -251,7 +253,8 @@ export function useShoppingListItems(listId: string) {
       await queryClient.fetchQuery({
         queryKey,
         queryFn: fetchWithIntent,
-        structuralSharing: (old, data) => intentStore.applyRead(old as ListData | undefined, data as ListData),
+        structuralSharing: (old, data) =>
+          intentStore.applyRead(old as ListData | undefined, data as ListData),
         staleTime: 0,
       });
       return { ok: true };
@@ -305,18 +308,28 @@ export function useShoppingListItems(listId: string) {
     if (lockState.completing || (!count && !lockRows(lockState, [itemId]))) return;
     lockState.purchaseCounts.set(itemId, count + 1);
     try {
-      await intentStore.toggle(listId, itemId, (dispatch) => toggleMutation.mutateAsync({ dispatch }), reportFailedCycle, () => {
-        if (!lockRows(lockState, [itemId])) return undefined;
-        lockState.purchaseCounts.set(itemId, 1);
-        return () => {
-          const remaining = (lockState.purchaseCounts.get(itemId) ?? 1) - 1;
-          if (remaining) lockState.purchaseCounts.set(itemId, remaining);
-          else {
-            lockState.purchaseCounts.delete(itemId);
-            unlockRows(lockState, [itemId]);
-          }
-        };
-      });
+      await intentStore.toggle(
+        listId,
+        itemId,
+        (dispatch) => toggleMutation.mutateAsync({ dispatch }),
+        reportFailedCycle,
+        () => {
+          if (!lockRows(lockState, [itemId])) return undefined;
+          lockState.purchaseCounts.set(itemId, 1);
+          return () => {
+            const remaining = (lockState.purchaseCounts.get(itemId) ?? 1) - 1;
+            if (remaining) lockState.purchaseCounts.set(itemId, remaining);
+            else {
+              lockState.purchaseCounts.delete(itemId);
+              unlockRows(lockState, [itemId]);
+            }
+          };
+        },
+        (callback) => {
+          lockState.listeners.add(callback);
+          return () => lockState.listeners.delete(callback);
+        }
+      );
       await refreshAfterWrite();
     } catch (error) {
       if (!(error as { reported?: boolean })?.reported) await reportFailedCycle(error);

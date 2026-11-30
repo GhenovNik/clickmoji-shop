@@ -14,6 +14,9 @@ type Intent = {
   reportFailure: (error: unknown) => Promise<void>;
   acquireRearm: () => (() => void) | undefined;
   releaseRearm?: () => void;
+  watchRearm: (callback: () => void) => () => void;
+  cancelPending?: () => void;
+  pendingRearm?: () => void;
   resolve: () => void;
   reject: (error: unknown) => void;
 };
@@ -66,13 +69,39 @@ export class PurchaseIntentStore {
         for (const [itemId, item] of items) {
           const intent = item.current;
           if (edge && intent.state === 'exhausted' && intent.epoch === this.epoch) {
-            const release = intent.acquireRearm();
-            if (!release) continue;
-            intent.releaseRearm = release;
-            intent.state = 'queued';
-            intent.cycles++;
-            item.queue.push(intent);
-            this.run(listId, itemId, item);
+            if (!intent.cancelPending) {
+              const tryRearm = () => {
+                if (
+                  !this.valid(intent) ||
+                  item.current !== intent ||
+                  intent.state !== 'exhausted' ||
+                  this.lists.get(listId)?.get(itemId) !== item ||
+                  !this.client
+                    .getQueryData<ListData>(queryKeys.list(listId))
+                    ?.items.some((row) => row.id === itemId)
+                ) {
+                  intent.cancelPending?.();
+                  intent.cancelPending = undefined;
+                  return;
+                }
+                if (!this.online) return;
+                const release = intent.acquireRearm();
+                if (!release) return;
+                intent.cancelPending?.();
+                intent.cancelPending = undefined;
+                intent.releaseRearm = release;
+                intent.state = 'queued';
+                intent.cycles++;
+                item.queue.push(intent);
+                this.run(listId, itemId, item);
+              };
+              intent.pendingRearm = tryRearm;
+              intent.cancelPending = intent.watchRearm(tryRearm);
+              tryRearm();
+            } else {
+              // A pending edge also gets another opportunity when connectivity returns.
+              intent.pendingRearm?.();
+            }
           }
         }
       }
@@ -86,6 +115,7 @@ export class PurchaseIntentStore {
       ) {
         const items = this.lists.get(String(event.query.queryKey[1]));
         for (const item of items?.values() ?? []) {
+          item.current.cancelPending?.();
           if (item.active) item.active.cancelled = true;
           for (const intent of item.queue) intent.cancelled = true;
           item.wake?.();
@@ -115,7 +145,11 @@ export class PurchaseIntentStore {
     this.unsubscribeCache?.();
     this.unsubscribeCache = undefined;
     this.epoch++;
-    for (const items of this.lists.values()) for (const item of items.values()) item.wake?.();
+    for (const items of this.lists.values())
+      for (const item of items.values()) {
+        item.current.cancelPending?.();
+        item.wake?.();
+      }
     this.lists.clear();
   }
 
@@ -130,7 +164,10 @@ export class PurchaseIntentStore {
       this.identity = identity;
       this.epoch++;
       for (const items of this.lists.values()) {
-        for (const item of items.values()) item.wake?.();
+        for (const item of items.values()) {
+          item.current.cancelPending?.();
+          item.wake?.();
+        }
       }
       this.lists.clear();
       this.resettingSession = true;
@@ -177,7 +214,14 @@ export class PurchaseIntentStore {
     };
   }
 
-  toggle(listId: string, itemId: string, execute: Intent['execute'], reportFailure: Intent['reportFailure'], acquireRearm: Intent['acquireRearm']): Promise<void> {
+  toggle(
+    listId: string,
+    itemId: string,
+    execute: Intent['execute'],
+    reportFailure: Intent['reportFailure'],
+    acquireRearm: Intent['acquireRearm'],
+    watchRearm: Intent['watchRearm']
+  ): Promise<void> {
     if (this.identity === null) return Promise.resolve();
     const data = this.client.getQueryData<ListData>(queryKeys.list(listId));
     const row = data?.items.find((item) => item.id === itemId);
@@ -204,6 +248,7 @@ export class PurchaseIntentStore {
       execute,
       reportFailure,
       acquireRearm,
+      watchRearm,
       resolve,
       reject,
     };
@@ -218,6 +263,7 @@ export class PurchaseIntentStore {
       };
       items.set(itemId, item);
     }
+    item.current.cancelPending?.();
     item.current = intent;
     item.queue.push(intent);
     this.write(listId, itemId, intent.desired);
