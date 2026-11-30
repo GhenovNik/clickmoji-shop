@@ -29,7 +29,7 @@ type ItemState = {
   queue: Intent[];
   running: boolean;
   active?: Intent;
-  pendingReports?: number;
+  finishing: Set<Intent>;
   wake?: () => void;
 };
 type Read = { generation: number; epoch: number; listId: string };
@@ -119,7 +119,7 @@ export class PurchaseIntentStore {
           if (
             item.current.state === 'permanent' &&
             !item.running &&
-            !item.pendingReports &&
+            !item.finishing.size &&
             !item.current.cancelPending &&
             !item.current.releaseRearm
           )
@@ -150,7 +150,7 @@ export class PurchaseIntentStore {
 
   private cancelItem(item: ItemState) {
     item.current.cancelPending?.();
-    for (const intent of [item.active, ...item.queue]) {
+    for (const intent of [item.active, ...item.queue, ...item.finishing]) {
       if (!intent) continue;
       intent.cancelled = true;
       intent.resolve('cancelled');
@@ -299,6 +299,7 @@ export class PurchaseIntentStore {
         current: intent,
         queue: [],
         running: false,
+        finishing: new Set(),
       };
       items.set(itemId, item);
     }
@@ -355,6 +356,21 @@ export class PurchaseIntentStore {
         resolve();
       };
     });
+  }
+
+  private finishInBackground(item: ItemState, intent: Intent, finish: () => Promise<void>) {
+    item.finishing.add(intent);
+    void (async () => {
+      try {
+        await finish();
+      } catch {
+        // A failed read or report must still release the lease.
+      } finally {
+        intent.releaseRearm?.();
+        intent.releaseRearm = undefined;
+        item.finishing.delete(intent);
+      }
+    })();
   }
 
   private run(listId: string, itemId: string, item: ItemState) {
@@ -428,29 +444,26 @@ export class PurchaseIntentStore {
           }
         }
         if (failure && this.valid(intent) && item.current === intent) {
-          item.pendingReports = (item.pendingReports ?? 0) + 1;
-          void (async () => {
+          this.finishInBackground(item, intent, async () => {
             try {
               await intent.reportFailure(
                 failure,
                 () => this.valid(intent) && item.current === intent
               );
-            } catch {
-              // The failed cycle still settles and releases its lease if reporting fails.
             } finally {
               if (intent.cycles > 0) intent.resolve('ack');
               else intent.reject({ reported: true });
-              intent.releaseRearm?.();
-              intent.releaseRearm = undefined;
-              item.pendingReports!--;
             }
-          })();
+          });
           continue;
-        } else {
-          if (!failure && intent.cycles > 0 && this.valid(intent) && item.current === intent) {
-            await intent.reconcileRearm(() => this.valid(intent) && item.current === intent);
-          }
-          intent.resolve(this.valid(intent) ? 'ack' : 'cancelled');
+        }
+        intent.resolve(this.valid(intent) ? 'ack' : 'cancelled');
+        if (!failure && intent.cycles > 0 && this.valid(intent) && item.current === intent) {
+          // The required read keeps the row lease, while the next purchase can take the PUT slot.
+          this.finishInBackground(item, intent, () =>
+            intent.reconcileRearm(() => this.valid(intent))
+          );
+          continue;
         }
         intent.releaseRearm?.();
         intent.releaseRearm = undefined;
