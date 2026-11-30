@@ -21,14 +21,12 @@ describe('listAllStoredFiles', () => {
       { files: [file('c')], hasMore: true },
       { files: [file('d')], hasMore: false },
     ];
-    const listFiles = vi.fn(async () => pages.shift()!);
+    const listFiles = vi.fn(async (_options: { offset: number }) => pages.shift()!);
 
     const files = await listAllStoredFiles({ listFiles } as never);
 
     expect(files.map(({ key }) => key)).toEqual(['a', 'b', 'c', 'd']);
-    expect(listFiles.mock.calls.map(([options]) => (options as { offset: number }).offset)).toEqual(
-      [0, 2, 3]
-    );
+    expect(listFiles.mock.calls.map(([options]) => options.offset)).toEqual([0, 2, 3]);
   });
 
   it('stops on an empty page even when hasMore stays set', async () => {
