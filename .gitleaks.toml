@@ -1,0 +1,28 @@
+title = "AGE-1749 reviewed examples"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+# Exact curator-reviewed synthetic fixture or historical image object key.
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''^src/lib/services/emoji\-assets\-safe\-logs\.test\.ts$''']
+regexTarget = "secret"
+regexes = ['''^synthetic\-key\-marker\-347$''']
+
+# Exact curator-reviewed synthetic fixture or historical image object key.
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''^scripts/README\-cleanup\-images\.md$''']
+regexTarget = "secret"
+regexes = ['''^abc123def456$''']
+
+# Exact curator-reviewed synthetic fixture or historical image object key.
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''^scripts/README\-cleanup\-images\.md$''']
+regexTarget = "secret"
+regexes = ['''^xyz789uvw012$''']
