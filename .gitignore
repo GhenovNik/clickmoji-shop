@@ -69,3 +69,9 @@ nul
 
 # Internal planning notes are kept outside the public repository surface.
 /docs/kb/
+
+# Emoji rebuild leftovers: staging copies, the writer lock and the backup of the previous output
+# (kept on purpose when an automatic rollback fails; see scripts/emoji-rebuild-all.sh).
+/.emoji-rebuild-stage.*
+/.emoji-rebuild-backup.*
+/.emoji-rebuild.lock

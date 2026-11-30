@@ -5,7 +5,12 @@
 #
 # All three steps run on a staged copy of docs/emoji-batches, inside the repository so the prettier
 # config is found. The real docs change only after every step has succeeded, and then the staged
-# batches/ and manifest.json replace the real ones. A failed step leaves the previous output as it was.
+# batches/, refresh-ids.json and manifest.json replace the real ones. A failed step leaves the previous
+# output as it was.
+#
+# Publish keeps a full copy of the previous output (batches/, refresh-ids.json, manifest.json) before
+# the first move. Every failure after that point puts the copy back. If the copy-back fails too, the
+# backup directory is kept and its path is printed, so the previous output can be restored by hand.
 # A writer lock stops two rebuilds from interleaving.
 #
 # Offline: no database, no network, no UploadThing, no Gemini. Needs node_modules (npm ci).
@@ -14,11 +19,15 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+fail() {
+  echo "emoji-rebuild-all: $1" >&2
+  exit 1
+}
+
 # The local binary only: npx could fetch tsx from the registry when the dependency is missing.
 TSX="$ROOT/node_modules/.bin/tsx"
 if [ ! -x "$TSX" ]; then
-  echo "emoji-rebuild-all: tsx is not installed in node_modules (run npm ci), nothing was changed" >&2
-  exit 1
+  fail "tsx is not installed in node_modules (run npm ci), nothing was changed"
 fi
 
 SNAPSHOT_IN="${SNAPSHOT:-docs/emoji-batches/catalog-snapshot-2026-11-25.json}"
@@ -27,24 +36,55 @@ case "$SNAPSHOT_IN" in
   *) SNAPSHOT_ABS="$ROOT/$SNAPSHOT_IN" ;;
 esac
 if [ ! -f "$SNAPSHOT_ABS" ]; then
-  echo "emoji-rebuild-all: snapshot not found: $SNAPSHOT_IN, nothing was changed" >&2
-  exit 1
+  fail "snapshot not found: $SNAPSHOT_IN, nothing was changed"
 fi
 
 TARGET="$ROOT/docs/emoji-batches"
 LOCK="$ROOT/.emoji-rebuild.lock"
 if ! mkdir "$LOCK" 2>/dev/null; then
-  echo "emoji-rebuild-all: another rebuild holds $LOCK, nothing was changed" >&2
-  exit 1
+  fail "another rebuild holds $LOCK, nothing was changed"
 fi
-STAGE="$(mktemp -d "$ROOT/.emoji-rebuild-stage.XXXXXX")"
+
+STAGE=""
+BACKUP=""
+PREVIOUS=""
+PUBLISHING=0
+PUBLISHED=0
+HAD_REGISTRY=0
+
+# Puts the previous output back from the backup copy. Files are copied, never moved, so the backup
+# stays whole until the copy-back has finished. Returns non-zero when a copy fails.
+restore_previous() {
+  rm -rf "$TARGET/batches" &&
+    cp -Rp "$PREVIOUS/batches" "$TARGET/batches" &&
+    cp -p "$PREVIOUS/manifest.json" "$TARGET/manifest.json" || return 1
+  if [ "$HAD_REGISTRY" = 1 ]; then
+    cp -p "$PREVIOUS/refresh-ids.json" "$TARGET/refresh-ids.json" || return 1
+  else
+    rm -f "$TARGET/refresh-ids.json" || return 1
+  fi
+}
+
 cleanup() {
-  rm -rf "$STAGE"
+  if [ "$PUBLISHING" = 1 ] && [ "$PUBLISHED" = 0 ]; then
+    if restore_previous; then
+      rm -rf "$BACKUP"
+      echo "emoji-rebuild-all: publish did not finish, the previous batches/, refresh-ids.json and manifest.json are back" >&2
+    else
+      echo "emoji-rebuild-all: automatic rollback failed; the previous output is kept in $BACKUP (batches/, refresh-ids.json, manifest.json), copy it back into docs/emoji-batches by hand" >&2
+    fi
+  elif [ -n "$BACKUP" ]; then
+    rm -rf "$BACKUP"
+  fi
+  if [ -n "$STAGE" ]; then
+    rm -rf "$STAGE"
+  fi
   rmdir "$LOCK" 2>/dev/null || true
 }
 trap cleanup EXIT
 
 # Stage: every step writes into the copy. Its relative paths resolve from the staging root.
+STAGE="$(mktemp -d "$ROOT/.emoji-rebuild-stage.XXXXXX")"
 mkdir -p "$STAGE/docs"
 cp -R "$TARGET" "$STAGE/docs/emoji-batches"
 cd "$STAGE"
@@ -61,43 +101,30 @@ cd "$ROOT"
 
 STAGED="$STAGE/docs/emoji-batches"
 if [ ! -f "$STAGED/manifest.json" ] || [ ! -d "$STAGED/batches" ] || [ ! -f "$STAGED/refresh-ids.json" ]; then
-  echo "emoji-rebuild-all: a step did not produce its output, nothing was published" >&2
-  exit 1
+  fail "a step did not produce its output, nothing was published"
 fi
 
-# Publish: the previous batches/ and refresh-ids.json are kept aside first, so they can be put back if
-# a later swap fails. manifest.json is replaced last, by one rename. The registry only grows (AGE-1465
-# #30): a retired refresh ID stays in it, so its number is never issued again.
-PREVIOUS="$STAGE/previous"
+# Save the previous output in full. Any failure here stops before the first move, so the real docs
+# are still exactly as they were. The registry only grows (AGE-1465 #30): a retired refresh ID stays
+# in it, so its number is never issued again.
+BACKUP="$(mktemp -d "$ROOT/.emoji-rebuild-backup.XXXXXX")"
+PREVIOUS="$BACKUP/previous"
 mkdir -p "$PREVIOUS"
-mv "$TARGET/batches" "$PREVIOUS/batches"
-HAD_REGISTRY=0
+if [ ! -d "$TARGET/batches" ]; then
+  fail "docs/emoji-batches/batches/ is missing, nothing was changed"
+fi
+cp -Rp "$TARGET/batches" "$PREVIOUS/batches" || fail "saving the previous batches/ failed, nothing was changed"
+cp -p "$TARGET/manifest.json" "$PREVIOUS/manifest.json" || fail "saving the previous manifest.json failed, nothing was changed"
 if [ -f "$TARGET/refresh-ids.json" ]; then
-  cp -p "$TARGET/refresh-ids.json" "$PREVIOUS/refresh-ids.json"
+  cp -p "$TARGET/refresh-ids.json" "$PREVIOUS/refresh-ids.json" || fail "saving the previous refresh-ids.json failed, nothing was changed"
   HAD_REGISTRY=1
 fi
-restore_previous() {
-  rm -rf "$TARGET/batches"
-  mv "$PREVIOUS/batches" "$TARGET/batches"
-  if [ "$HAD_REGISTRY" = 1 ]; then
-    cp -p "$PREVIOUS/refresh-ids.json" "$TARGET/refresh-ids.json"
-  else
-    rm -f "$TARGET/refresh-ids.json"
-  fi
-}
-if ! mv "$STAGED/batches" "$TARGET/batches"; then
-  mv "$PREVIOUS/batches" "$TARGET/batches"
-  echo "emoji-rebuild-all: publishing batches/ failed, the previous output is back" >&2
-  exit 1
-fi
-if ! mv "$STAGED/refresh-ids.json" "$TARGET/refresh-ids.json"; then
-  restore_previous
-  echo "emoji-rebuild-all: publishing refresh-ids.json failed, the previous output is back" >&2
-  exit 1
-fi
-if ! mv "$STAGED/manifest.json" "$TARGET/manifest.json"; then
-  restore_previous
-  echo "emoji-rebuild-all: publishing manifest.json failed, the previous output is back" >&2
-  exit 1
-fi
+
+# Publish. The rollback is armed before the first move. manifest.json is replaced last, by one rename.
+PUBLISHING=1
+mv "$TARGET/batches" "$STAGE/replaced-batches" || fail "moving the previous batches/ aside failed"
+mv "$STAGED/batches" "$TARGET/batches" || fail "publishing batches/ failed"
+mv "$STAGED/refresh-ids.json" "$TARGET/refresh-ids.json" || fail "publishing refresh-ids.json failed"
+mv "$STAGED/manifest.json" "$TARGET/manifest.json" || fail "publishing manifest.json failed"
+PUBLISHED=1
 echo "emoji-rebuild-all: published docs/emoji-batches (batches/, refresh-ids.json and manifest.json)"
