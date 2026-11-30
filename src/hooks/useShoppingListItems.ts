@@ -242,13 +242,16 @@ export function useShoppingListItems(listId: string) {
     const observer = new QueryObserver(queryClient, {
       queryKey,
       queryFn: fetchWithIntent,
+      structuralSharing: (old, data) => intentStore.applyRead(old as ListData | undefined, data as ListData),
       enabled: false,
     });
     const unsubscribe = observer.subscribe(() => undefined);
     try {
+      await queryClient.invalidateQueries({ queryKey, refetchType: 'none' });
       await queryClient.fetchQuery({
         queryKey,
         queryFn: fetchWithIntent,
+        structuralSharing: (old, data) => intentStore.applyRead(old as ListData | undefined, data as ListData),
         staleTime: 0,
       });
       return { ok: true };
@@ -302,7 +305,7 @@ export function useShoppingListItems(listId: string) {
     if (lockState.completing || (!count && !lockRows(lockState, [itemId]))) return;
     lockState.purchaseCounts.set(itemId, count + 1);
     try {
-      await intentStore.toggle(listId, itemId, (dispatch) => toggleMutation.mutateAsync({ dispatch }));
+      await intentStore.toggle(listId, itemId, (dispatch) => toggleMutation.mutateAsync({ dispatch }), reportFailedCycle);
       await refreshAfterWrite();
     } catch (error) {
       await reportFailedCycle(error);

@@ -2060,7 +2060,7 @@ describe('F8 required GET retry lifecycle across unmount and remount (AGE-1649)'
     await done;
 
     expect(getCount()).toBe(3);
-    expect(currentItem('item-1').isPurchased).toBe(true);
+    expect(currentItem('item-1').isPurchased).toBe(false);
     expect(dialogs.error).toHaveBeenCalledTimes(1);
     expect(dialogs.alert).toHaveBeenCalledWith('Не удалось обновить список');
     expect(

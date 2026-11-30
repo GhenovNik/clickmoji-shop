@@ -11,6 +11,7 @@ type Intent = {
   ackGeneration: number;
   cycles: number;
   execute: (dispatch: () => Promise<Response>) => Promise<Response>;
+  reportFailure: (error: unknown) => Promise<void>;
   resolve: () => void;
   reject: (error: unknown) => void;
 };
@@ -171,7 +172,7 @@ export class PurchaseIntentStore {
     };
   }
 
-  toggle(listId: string, itemId: string, execute: Intent['execute']): Promise<void> {
+  toggle(listId: string, itemId: string, execute: Intent['execute'], reportFailure: Intent['reportFailure']): Promise<void> {
     if (this.identity === null) return Promise.resolve();
     const data = this.client.getQueryData<ListData>(queryKeys.list(listId));
     const row = data?.items.find((item) => item.id === itemId);
@@ -196,6 +197,7 @@ export class PurchaseIntentStore {
       ackGeneration: 0,
       cycles: 0,
       execute,
+      reportFailure,
       resolve,
       reject,
     };
@@ -323,7 +325,7 @@ export class PurchaseIntentStore {
           }
         }
         if (failure && this.valid(intent) && item.current === intent) {
-          if (intent.cycles > 0) console.error('Error toggling purchased item:', failure);
+          if (intent.cycles > 0) void intent.reportFailure(failure);
           else intent.reject(failure);
         } else intent.resolve();
       }
