@@ -54,13 +54,16 @@ export type ListData = {
 const fetchListAPI = async (listId: string): Promise<ListData> => {
   const response = await fetch(`/api/lists/${listId}`);
   if (!response.ok) throw new Error('Failed to fetch list');
-  const data: unknown = await response.json();
-  // Reject malformed 2xx payloads before TanStack Query writes them into the list cache.
+  const data = (await response.json()) as Partial<ListData> | null;
+  // A full list snapshot can prove row absence only for the requested list, with valid row IDs.
   if (
-    typeof data !== 'object' ||
-    data === null ||
-    Array.isArray(data) ||
-    !Array.isArray((data as { items?: unknown }).items)
+    data?.id !== listId ||
+    typeof data.name !== 'string' ||
+    !Array.isArray(data.items) ||
+    data.items.some(
+      (row) => typeof row?.id !== 'string' || !row.id || typeof row.isPurchased !== 'boolean'
+    ) ||
+    new Set(data.items.map((row) => row.id)).size !== data.items.length
   ) {
     throw new Error('Invalid list response');
   }
@@ -318,7 +321,9 @@ export function useShoppingListItems(listId: string, enabled = true) {
   // Permanent failures roll back; exhausted retryable intents remain optimistic.
   const toggleMutation = useMutation({
     mutationFn: ({ dispatch }: { dispatch: () => Promise<Response> }) => dispatch(),
-    networkMode: 'online',
+    // The intent store gates dispatch on connectivity inside the mutation, so cancellation can
+    // settle the mutation even while offline. TanStack's own paused mutations cannot be cancelled.
+    networkMode: 'always',
     retry: false,
   });
 
@@ -437,7 +442,7 @@ export function useShoppingListItems(listId: string, enabled = true) {
       currentItems.length === 0 ||
       lock.completing ||
       lock.lockedIds.size > 0 ||
-      intentStore.hasUnacknowledgedPurchases(listId, currentItems)
+      intentStore.hasUnacknowledgedIntents(listId)
     )
       return;
     lock.completing = true;
@@ -469,6 +474,6 @@ export function useShoppingListItems(listId: string, enabled = true) {
       isCompleting || (busyIds.has(itemId) && !purchaseIds.has(itemId)),
     isListBusy: isCompleting || busyIds.size > 0,
     isCompleteDisabled:
-      isCompleting || busyIds.size > 0 || intentStore.hasUnacknowledgedPurchases(listId, items),
+      isCompleting || busyIds.size > 0 || intentStore.hasUnacknowledgedIntents(listId),
   };
 }

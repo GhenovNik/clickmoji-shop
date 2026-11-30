@@ -8,7 +8,7 @@ type Intent = {
   epoch: number;
   cancelled: boolean;
   state: 'queued' | 'delivering' | 'confirmed' | 'exhausted' | 'permanent';
-  ackGeneration: number;
+  settledGeneration: number;
   cycles: number;
   execute: (dispatch: () => Promise<Response>) => Promise<Response>;
   reportFailure: (error: unknown, owns: () => boolean) => Promise<void>;
@@ -16,6 +16,7 @@ type Intent = {
   acquireRearm: () => (() => void) | undefined;
   releaseRearm?: () => void;
   watchRearm: (callback: () => void) => () => void;
+  wakeOnline?: () => void;
   cancelPending?: () => void;
   pendingRearm?: (confirmedByRead?: boolean) => void;
   resolve: (result: 'ack' | 'cancelled') => void;
@@ -36,6 +37,7 @@ type Read = { generation: number; epoch: number; listId: string };
 
 const stores = new WeakMap<QueryClient, PurchaseIntentStore>();
 const reads = new WeakMap<object, Read>();
+const RETRY_DELAYS = [1000, 2000, 4000];
 
 export function purchaseIntentStore(client: QueryClient) {
   let store = stores.get(client);
@@ -86,16 +88,12 @@ export class PurchaseIntentStore {
                   return;
                 }
                 const data = this.client.getQueryData<ListData>(queryKeys.list(listId));
-                if (!data) {
+                if (!data?.items.some((row) => row.id === itemId)) {
                   needsRead = true;
                   return;
                 }
                 if (needsRead && !confirmedByRead) return;
                 needsRead = false;
-                if (!data.items.some((row) => row.id === itemId)) {
-                  this.clearPendingRearm(intent);
-                  return;
-                }
                 if (!this.online) return;
                 const release = intent.acquireRearm();
                 if (!release) return;
@@ -124,8 +122,28 @@ export class PurchaseIntentStore {
       if (event.type === 'updated' && event.action.type === 'success' && !event.action.manual) {
         const data = event.action.data as ListData | undefined;
         const read = data && this.appliedReadData.get(data);
-        if (read?.epoch === this.epoch && read.listId === listId) {
-          for (const item of items?.values() ?? []) item.current.pendingRearm?.(true);
+        if (items && data && read?.epoch === this.epoch && read.listId === listId) {
+          const present = new Set(data.items.map((row) => row.id));
+          for (const [id, item] of items) {
+            const intent = item.current;
+            if (present.has(id)) {
+              if (
+                read.generation > intent.settledGeneration &&
+                read.generation >= item.baselineGeneration
+              )
+                intent.pendingRearm?.(true);
+            } else if (
+              read.generation > intent.settledGeneration &&
+              read.generation > item.baselineGeneration &&
+              (intent.state === 'confirmed' || intent.state === 'exhausted')
+            ) {
+              this.clearPendingRearm(intent);
+              items.delete(id);
+            } else {
+              intent.pendingRearm?.();
+            }
+          }
+          if (!items.size) this.lists.delete(listId);
         }
       }
       if (event.type === 'removed') {
@@ -174,10 +192,12 @@ export class PurchaseIntentStore {
     for (const intent of [item.active, ...item.queue, ...item.finishing]) {
       if (!intent) continue;
       intent.cancelled = true;
+      intent.wakeOnline?.();
       intent.resolve('cancelled');
       intent.releaseRearm?.();
       intent.releaseRearm = undefined;
     }
+    item.queue.length = 0;
     item.wake?.();
   }
 
@@ -257,7 +277,7 @@ export class PurchaseIntentStore {
     }
     if (this.sessionCheck) {
       this.endSessionCheck();
-      // Connectivity may have returned while the QueryClientProvider was detached.
+      // Other mutations may depend on TanStack's native resume after a provider detach.
       void this.client.resumePausedMutations();
     }
   }
@@ -276,7 +296,10 @@ export class PurchaseIntentStore {
     const read = reads.get(data);
     if (!read) return data;
     if (read.epoch !== this.epoch) return old ?? data;
-    this.appliedReads.set(read.listId, read.generation);
+    this.appliedReads.set(
+      read.listId,
+      Math.max(read.generation, this.appliedReads.get(read.listId) ?? 0)
+    );
     const items = this.lists.get(read.listId);
     if (!items) return data;
     const applied = {
@@ -286,11 +309,18 @@ export class PurchaseIntentStore {
         if (!item) return row;
         const intent = item.current;
         const canUpdate = read.generation > item.baselineGeneration;
-        if (canUpdate && (intent.state !== 'confirmed' || read.generation > intent.ackGeneration)) {
+        if (
+          canUpdate &&
+          (intent.state !== 'confirmed' || read.generation > intent.settledGeneration)
+        ) {
           item.baseline = row.isPurchased;
           item.baselineGeneration = read.generation;
         }
-        if (intent.state === 'confirmed' && read.generation > intent.ackGeneration && canUpdate) {
+        if (
+          intent.state === 'confirmed' &&
+          read.generation > intent.settledGeneration &&
+          canUpdate
+        ) {
           item.current.state = 'permanent';
         }
         return {
@@ -344,7 +374,7 @@ export class PurchaseIntentStore {
       epoch: this.epoch,
       cancelled: false,
       state: 'queued',
-      ackGeneration: 0,
+      settledGeneration: 0,
       cycles: 0,
       execute,
       reportFailure,
@@ -375,16 +405,16 @@ export class PurchaseIntentStore {
     return promise;
   }
 
-  hasUnacknowledgedPurchases(listId: string, rows: ListData['items']) {
-    const items = this.lists.get(listId);
-    return rows.some((row) => {
-      const intent = items?.get(row.id)?.current;
-      return (
-        !!intent &&
-        intent.desired &&
-        (intent.state === 'queued' || intent.state === 'delivering' || intent.state === 'exhausted')
-      );
-    });
+  hasUnacknowledgedIntents(listId: string) {
+    for (const { current } of this.lists.get(listId)?.values() ?? []) {
+      if (
+        current.state === 'queued' ||
+        current.state === 'delivering' ||
+        current.state === 'exhausted'
+      )
+        return true;
+    }
+    return false;
   }
 
   overlay(listId: string, row: ListData['items'][number]) {
@@ -405,6 +435,20 @@ export class PurchaseIntentStore {
 
   private valid(intent: Intent) {
     return !intent.cancelled && intent.epoch === this.epoch;
+  }
+
+  private waitForOnline(intent: Intent) {
+    return new Promise<void>((resolve) => {
+      const unsubscribe = onlineManager.subscribe((online) => {
+        if (online) wake();
+      });
+      const wake = () => {
+        unsubscribe();
+        intent.wakeOnline = undefined;
+        resolve();
+      };
+      intent.wakeOnline = wake;
+    });
   }
 
   private async wait(item: ItemState, ms: number) {
@@ -444,7 +488,7 @@ export class PurchaseIntentStore {
         const intent = item.queue.shift()!;
         item.active = intent;
         let failure: unknown;
-        for (let attempt = 0; attempt < 4; attempt++) {
+        for (let attempt = 0; attempt <= RETRY_DELAYS.length; attempt++) {
           const ownsDispatch = () =>
             this.valid(intent) &&
             ((intent.cycles === 0 && attempt === 0) || item.current === intent);
@@ -455,7 +499,11 @@ export class PurchaseIntentStore {
             let response: Response;
             try {
               response = await intent.execute(async () => {
-                while (ownsDispatch() && this.sessionCheck) await this.sessionCheck.done;
+                while (ownsDispatch()) {
+                  if (this.sessionCheck) await this.sessionCheck.done;
+                  else if (!onlineManager.isOnline()) await this.waitForOnline(intent);
+                  else break;
+                }
                 if (!ownsDispatch()) throw new Error('Intent no longer owns dispatch');
                 return fetch(`/api/lists/${listId}/items/${itemId}`, {
                   method: 'PUT',
@@ -482,7 +530,7 @@ export class PurchaseIntentStore {
               }
               if (item.current === intent) {
                 intent.state = 'confirmed';
-                intent.ackGeneration = this.generation;
+                intent.settledGeneration = this.generation;
               }
             }
             failure = undefined;
@@ -495,11 +543,12 @@ export class PurchaseIntentStore {
               this.write(listId, itemId, item.baseline);
               break;
             }
-            if (attempt === 3) {
+            if (attempt === RETRY_DELAYS.length) {
               intent.state = 'exhausted';
+              intent.settledGeneration = ++this.generation;
               break;
             }
-            await this.wait(item, [1000, 2000, 4000][attempt]);
+            await this.wait(item, RETRY_DELAYS[attempt]);
           }
         }
         if (failure && this.valid(intent) && item.current === intent) {

@@ -2922,6 +2922,56 @@ describe('Poco reconnect and refresh regressions', () => {
     expect(result.current.isItemBusy('item-1')).toBe(false);
   });
 
+  it('releases the rearm lease and settles its TanStack mutation on offline disposal', async () => {
+    const { result } = await exhaustPurchase();
+    const store = purchaseIntentStore(queryClient);
+    enqueue('PUT', PUT_URL, [putReject()]);
+    reconnect();
+    await step(0);
+    expect(putJournal()).toHaveLength(5);
+    onlineManager.setOnline(false);
+    await step(1000);
+    await step(1);
+    const pending = queryClient.getMutationCache().getAll().at(-1);
+    expect(pending?.state.status).toBe('pending');
+    expect(result.current.isItemBusy('item-1')).toBe(true);
+    store.dispose();
+    await step(1);
+    expect(onlineManager.isOnline()).toBe(false);
+    expect(pending?.state.status).toBe('error');
+    expect(result.current.isItemBusy('item-1')).toBe(false);
+    onlineManager.setOnline(true);
+    await step(10000);
+    expect(putJournal()).toHaveLength(5);
+  });
+
+  it('B2 keeps an exhausted uncheck blocked through a stale omission until a fresh GET', async () => {
+    setServerItem('item-1', { isPurchased: true });
+    spyDialogs();
+    const { result } = await renderList();
+    enqueue('PUT', PUT_URL, [putReject(), putReject(), putReject(), putReject()]);
+    const done = startToggle(result);
+    await step(3000);
+    const stale = holdNext('GET', LIST_URL);
+    void queryClient.refetchQueries({ queryKey: queryKeys.list('list-1') });
+    await step(4000);
+    expect(putJournal()).toHaveLength(4);
+    const fresh = holdNext('GET', LIST_URL);
+    serverState.items.shift();
+    stale();
+    await step(1);
+    expect(hasItem()).toBe(false);
+    expect(result.current.isCompleteDisabled).toBe(true);
+    reconnect();
+    await step(0);
+    expect(putJournal()).toHaveLength(4);
+    fresh();
+    await step(1);
+    await done;
+    expect(result.current.isCompleteDisabled).toBe(false);
+    expect(putJournal()).toHaveLength(4);
+  });
+
   it.each(['existing', 'deleted', 'old owner'])(
     'B2 preserves at most one reconnect through GC for an %s row',
     async (scenario) => {
