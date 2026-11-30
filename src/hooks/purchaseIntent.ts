@@ -242,6 +242,17 @@ export class PurchaseIntentStore {
       resolve = res;
       reject = rej;
     });
+    let settled = false;
+    const settleOnce = (result: 'ack' | 'cancelled') => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    const rejectOnce = (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    };
     const intent: Intent = {
       revision: ++this.revision,
       desired: !(item && item.current.state !== 'permanent'
@@ -256,8 +267,8 @@ export class PurchaseIntentStore {
       reportFailure,
       acquireRearm,
       watchRearm,
-      resolve,
-      reject,
+      resolve: settleOnce,
+      reject: rejectOnce,
     };
     if (!item) {
       item = {

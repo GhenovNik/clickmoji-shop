@@ -7,6 +7,7 @@ import { messages } from '@/i18n/messages';
 import { queryKeys } from '@/lib/query-keys';
 import { useShoppingListItems, type Item, type ListData } from './useShoppingListItems';
 import { useImportListText } from './useListMutations';
+import { purchaseIntentStore } from './purchaseIntent';
 
 const router = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => router }));
@@ -2548,5 +2549,40 @@ describe('independent ACK and GET generations (AGE-1646)', () => {
     await third;
     await step(10000);
     expect(putJournal()).toHaveLength(3);
+  });
+});
+
+
+describe('purchase cancellation on ownership loss', () => {
+  it.each(['reset', 'dispose'])('settles paused active and queued toggles on %s', async (mode) => {
+    const { result } = await renderList();
+    const store = purchaseIntentStore(queryClient);
+    store.observeSession('authenticated', 'A');
+    const dialogs = spyDialogs();
+    onlineManager.setOnline(false);
+    let firstDone = false;
+    let secondDone = false;
+    const first = startToggle(result).then(() => { firstDone = true; });
+    const second = startToggle(result).then(() => { secondDone = true; });
+    await step(0);
+    expect(firstDone).toBe(false);
+    expect(secondDone).toBe(false);
+    expect(queryClient.getMutationCache().getAll().some((mutation) => mutation.state.isPaused)).toBe(true);
+    store.observeSession('authenticated', 'A');
+    await step(0);
+    expect(firstDone || secondDone).toBe(false);
+    expect(putJournal()).toHaveLength(0);
+    if (mode === 'reset') store.observeSession('authenticated', 'B');
+    else store.dispose();
+    await act(async () => { await Promise.all([first, second]); });
+    expect(firstDone && secondDone).toBe(true);
+    await step(0);
+    expect(result.current.isItemBusy('item-1')).toBe(false);
+    const invalidations = invalidateSpy.mock.calls.length;
+    onlineManager.setOnline(true);
+    await step(0);
+    expect(putJournal()).toHaveLength(0);
+    expect(invalidateSpy).toHaveBeenCalledTimes(invalidations);
+    expect(dialogs.alert).not.toHaveBeenCalled();
   });
 });
