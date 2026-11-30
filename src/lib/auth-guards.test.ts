@@ -8,7 +8,7 @@ vi.mock('@/lib/prisma', () => ({ prisma: { user: prismaUser } }));
 vi.mock('@/lib/auth', () => ({ auth: authMock }));
 vi.mock('@/lib/api-messages', () => ({ apiText: async (_locale: unknown, key: string) => key }));
 
-import { requireUser } from './auth-guards';
+import { requireAdmin, requireUser } from './auth-guards';
 
 const ACCOUNT_CREATED_AT = new Date(Date.UTC(2026, 10, 1));
 const SESSION_ISSUED_AT_SEC = Math.floor(Date.UTC(2026, 10, 24, 12) / 1000);
@@ -61,5 +61,41 @@ describe('requireUser', () => {
 
     expect((result as Response).status).toBe(401);
     expect(prismaUser.findUnique).not.toHaveBeenCalled();
+  });
+});
+
+describe('requireAdmin', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const session = (role = 'ADMIN', isGuest = false) => ({
+    sessionIssuedAt: SESSION_ISSUED_AT_SEC,
+    user: { id: 'account', role, isGuest },
+  });
+  const row = (role = 'ADMIN', isGuest = false) => ({
+    id: 'account', role, isGuest, createdAt: ACCOUNT_CREATED_AT, guestLastActiveAt: new Date(),
+  });
+
+  it('accepts a current admin and returns the database role', async () => {
+    authMock.mockResolvedValue(session('USER'));
+    prismaUser.findUnique.mockResolvedValue(row());
+    expect(await requireAdmin()).toMatchObject({ session: { user: { id: 'account', role: 'ADMIN', isGuest: false } } });
+  });
+
+  it.each([null, row('USER'), row('ADMIN', true)])('rejects a deleted, demoted, or guest admin: %s', async (dbUser) => {
+    authMock.mockResolvedValue(session());
+    prismaUser.findUnique.mockResolvedValue(dbUser);
+    expect((await requireAdmin() as Response).status).toBe(401);
+  });
+
+  it('rejects an unauthenticated request', async () => {
+    authMock.mockResolvedValue(null);
+    expect((await requireAdmin() as Response).status).toBe(401);
+    expect(prismaUser.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('does not grant admin access to a guest session', async () => {
+    authMock.mockResolvedValue(session('ADMIN', true));
+    prismaUser.findUnique.mockResolvedValue(row('ADMIN', true));
+    expect((await requireAdmin() as Response).status).toBe(401);
   });
 });
