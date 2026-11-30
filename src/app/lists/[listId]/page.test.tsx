@@ -1684,14 +1684,24 @@ describe('F8 required GET retry survives unmount and remount (AGE-1649)', () => 
   });
 });
 
-
 it('disables Complete while a displayed purchase is unacknowledged', async () => {
   serverItems = [{ ...milk, isPurchased: true }];
-  const probe = vi.spyOn(PurchaseIntentStore.prototype, 'hasUnacknowledgedPurchases').mockReturnValue(true);
+  const probe = vi
+    .spyOn(PurchaseIntentStore.prototype, 'hasUnacknowledgedPurchases')
+    .mockReturnValue(true);
   const view = renderPage();
   expect(await screen.findByRole('button', { name: /Завершить покупку/ })).toBeDisabled();
-  expect(probe).toHaveBeenCalledWith('list-1', expect.arrayContaining([expect.objectContaining({ id: 'item-1' })]));
+  expect(probe).toHaveBeenCalledWith(
+    'list-1',
+    expect.arrayContaining([expect.objectContaining({ id: 'item-1' })])
+  );
   probe.mockReturnValue(false);
-  view.rerender(<QueryClientProvider client={view.queryClient}><Suspense fallback={<p>loading</p>}><ShoppingListPage params={params} /></Suspense></QueryClientProvider>);
+  view.rerender(
+    <QueryClientProvider client={view.queryClient}>
+      <Suspense fallback={<p>loading</p>}>
+        <ShoppingListPage params={params} />
+      </Suspense>
+    </QueryClientProvider>
+  );
   expect(screen.getByRole('button', { name: /Завершить покупку/ })).toBeEnabled();
 });
