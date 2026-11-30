@@ -364,20 +364,17 @@ exit 0
     const fx = makeFixture(true);
     const before = digest(fx.target);
     runRebuild(fx, [killDuringPublish]);
-    const ready = join(fx.root, 'allow-move');
     const staging = readdirSync(fx.root).find((name) => name.startsWith('.emoji-rebuild-stage.'));
     expect(staging).toBeDefined();
     const child = spawn(
-      'sh',
+      process.execPath,
       [
-        '-c',
-        'while [ ! -f "$1" ]; do sleep 0.02; done; exec /bin/mv "$2" "$3"',
-        'pending-move',
-        ready,
+        '-e',
+        "const { renameSync } = require('node:fs'); process.stdin.once('end', () => renameSync(process.argv[1], process.argv[2])); process.stdin.resume();",
         join(fx.root, staging!, 'docs', 'emoji-batches', 'batches'),
         join(fx.target, 'batches'),
       ],
-      { stdio: 'ignore' }
+      { stdio: ['pipe', 'ignore', 'ignore'] }
     );
     try {
       writeFileSync(join(lockOf(fx), 'writer'), String(child.pid));
@@ -387,7 +384,7 @@ exit 0
       expect(rejected.stderr).toContain('a child writer may still be active');
       expect(digest(fx.target)).toBe(interrupted);
       const completed = once(child, 'exit');
-      writeFileSync(ready, '');
+      child.stdin.end();
       expect(await completed).toEqual([0, null]);
       const recovered = runRecover(fx);
       expect(recovered.status, recovered.stderr).toBe(0);
