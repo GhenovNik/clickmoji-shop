@@ -72,8 +72,8 @@ function fixtureFile(overrides: Partial<UsCandidatesFile> = {}): UsCandidatesFil
 describe('parseUsCandidates', () => {
   it('accepts the committed candidates file shape', () => {
     const parsed = parseUsCandidates(JSON.parse(readRepo('candidates-us.json')));
-    expect(parsed.batches.universal).toEqual(['batch-015', 'batch-016']);
-    expect(parsed.batches.text).toEqual(['text-010']);
+    expect(parsed.batches.universal).toEqual(['batch-015', 'batch-016', 'batch-017']);
+    expect(parsed.batches.text).toEqual(['text-010', 'text-011']);
   });
 
   it.each([
@@ -347,8 +347,14 @@ describe('committed US plan', () => {
       },
       { source: 'queue-candidates.json', names: queue.items.flatMap((i) => [i.name, i.nameEn]) },
     ]);
-    expect(batches.map((b) => b.id)).toEqual(['batch-015', 'batch-016', 'text-010']);
-    expect(batches.flatMap((b) => b.items).length).toBe(27);
+    expect(batches.map((b) => b.id)).toEqual([
+      'batch-015',
+      'batch-016',
+      'batch-017',
+      'text-010',
+      'text-011',
+    ]);
+    expect(batches.flatMap((b) => b.items)).toHaveLength(36);
   });
 });
 
