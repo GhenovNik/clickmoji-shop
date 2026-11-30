@@ -41,6 +41,7 @@ export default function ShoppingListPage({ params }: { params: Promise<{ listId:
     clearAll,
     completeList,
     isItemBusy,
+    isPurchaseDisabled,
     isListBusy,
   } = useShoppingListItems(listId);
 
@@ -141,6 +142,7 @@ export default function ShoppingListPage({ params }: { params: Promise<{ listId:
               item={item}
               view={groupView}
               busy={isItemBusy(item.id)}
+              purchaseDisabled={isPurchaseDisabled(item.id)}
               onToggle={handleToggle}
               toggleButtonRef={(node) => registerTarget(item.id, node)}
               onToggleFocus={(event) => rememberFocus(item.id, event.currentTarget)}

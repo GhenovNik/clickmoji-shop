@@ -100,6 +100,7 @@ const removeItemAPI = async ({ listId, itemId }: { listId: string; itemId: strin
 
 type ListLockSnapshot = {
   busyIds: ReadonlySet<string>;
+  purchaseIds: ReadonlySet<string>;
   isCompleting: boolean;
 };
 
@@ -113,6 +114,7 @@ type ListLockState = {
 
 const EMPTY_LOCK_SNAPSHOT: ListLockSnapshot = {
   busyIds: new Set(),
+  purchaseIds: new Set(),
   isCompleting: false,
 };
 
@@ -145,6 +147,7 @@ function getListLockState(queryClient: QueryClient, listId: string): ListLockSta
 function publishListLock(state: ListLockState) {
   state.snapshot = {
     busyIds: new Set(state.lockedIds),
+    purchaseIds: new Set(state.purchaseCounts.keys()),
     isCompleting: state.completing,
   };
   notifyManager.schedule(() => {
@@ -210,7 +213,7 @@ export function useShoppingListItems(listId: string) {
     [lockState]
   );
   const getLockSnapshot = useCallback(() => lockState.snapshot, [lockState]);
-  const { busyIds, isCompleting } = useSyncExternalStore(
+  const { busyIds, purchaseIds, isCompleting } = useSyncExternalStore(
     subscribeLock,
     getLockSnapshot,
     () => EMPTY_LOCK_SNAPSHOT
@@ -307,6 +310,7 @@ export function useShoppingListItems(listId: string) {
     const count = lockState.purchaseCounts.get(itemId) ?? 0;
     if (lockState.completing || (!count && !lockRows(lockState, [itemId]))) return;
     lockState.purchaseCounts.set(itemId, count + 1);
+    publishListLock(lockState);
     try {
       await intentStore.toggle(
         listId,
@@ -316,6 +320,7 @@ export function useShoppingListItems(listId: string) {
         () => {
           if (!lockRows(lockState, [itemId])) return undefined;
           lockState.purchaseCounts.set(itemId, 1);
+          publishListLock(lockState);
           return () => {
             const remaining = (lockState.purchaseCounts.get(itemId) ?? 1) - 1;
             if (remaining) lockState.purchaseCounts.set(itemId, remaining);
@@ -420,6 +425,8 @@ export function useShoppingListItems(listId: string) {
     clearAll,
     completeList,
     isItemBusy: (itemId: string) => isCompleting || busyIds.has(itemId),
+    isPurchaseDisabled: (itemId: string) =>
+      isCompleting || (busyIds.has(itemId) && !purchaseIds.has(itemId)),
     isListBusy: isCompleting || busyIds.size > 0,
   };
 }
