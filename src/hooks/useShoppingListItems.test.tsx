@@ -2474,6 +2474,40 @@ describe('fresh handoff and late failure checkpoints (AGE-1646)', () => {
 });
 
 describe('independent ACK and GET generations (AGE-1646)', () => {
+  it('reconciles a rearmed ACK with a new read after an older held read', async () => {
+    spyDialogs();
+    enqueue('PUT', PUT_URL, Array.from({ length: 4 }, () => putRespond(500, 'retry')));
+    const { result } = await renderList();
+    const initial = startToggle(result);
+    await step(0); await step(1000); await step(2000); await step(4000);
+    await initial;
+    expect(result.current.isCompleteDisabled).toBe(true);
+    const oldRead = holdNext('GET', LIST_URL);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
+    await step(0);
+    const rearm = holdNext('PUT', PUT_URL);
+    act(() => { onlineManager.setOnline(false); onlineManager.setOnline(true); });
+    await step(0);
+    const beforeAck = getCount();
+    const freshRead = holdNext('GET', LIST_URL);
+    rearm(putRespond(200, '{}'));
+    await step(0);
+    expect(getCount()).toBe(beforeAck);
+    expect(result.current.isItemBusy('item-1')).toBe(true);
+    oldRead(putRespond(200, JSON.stringify(makeListData())));
+    await step(0);
+    expect(getCount()).toBe(beforeAck + 1);
+    expect(currentItem().isPurchased).toBe(true);
+    expect(result.current.isItemBusy('item-1')).toBe(true);
+    freshRead();
+    await step(0);
+    expect(result.current.isCompleteDisabled).toBe(false);
+    expect(putJournal()).toHaveLength(5);
+    // A subsequent server value is visible after the confirmed overlay hands off.
+    serverState.items[0].isPurchased = false;
+    await act(async () => { await queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') }); });
+    expect(currentItem().isPurchased).toBe(false);
+  });
   it('hands off only the item ACKed before a held read, then hands off the later item', async () => {
     const { result } = await renderList();
     const oldRead = holdNext('GET', LIST_URL);

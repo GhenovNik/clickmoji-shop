@@ -255,6 +255,7 @@ export function useShoppingListItems(listId: string) {
       await prepareFollowUpRead(applyConfirmed);
       if (!owns()) return { ok: true };
       await queryClient.invalidateQueries({ queryKey, refetchType: 'none' });
+      if (!owns()) return { ok: true };
       await queryClient.fetchQuery({
         queryKey,
         queryFn: fetchWithIntent,
