@@ -6,10 +6,23 @@ useDefault = true
 [[rules]]
 id = "generic-api-key"
 
-# Synthetic markers in safe-log tests, confirmed by curator.
+# Exact curator-reviewed synthetic fixture or historical image object key.
 [[rules.allowlists]]
-paths = ['''^src/lib/services/emoji-assets-safe-logs\.test\.ts$''']
+condition = "AND"
+paths = ['''^src/lib/services/emoji\-assets\-safe\-logs\.test\.ts$''']
+regexTarget = "secret"
+regexes = ['''^synthetic\-key\-marker\-347$''']
 
-# Historical documentation lists image storage object keys, not access keys.
+# Exact curator-reviewed synthetic fixture or historical image object key.
 [[rules.allowlists]]
-paths = ['''^scripts/README-cleanup-images\.md$''']
+condition = "AND"
+paths = ['''^scripts/README\-cleanup\-images\.md$''']
+regexTarget = "secret"
+regexes = ['''^abc123def456$''']
+
+# Exact curator-reviewed synthetic fixture or historical image object key.
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''^scripts/README\-cleanup\-images\.md$''']
+regexTarget = "secret"
+regexes = ['''^xyz789uvw012$''']
