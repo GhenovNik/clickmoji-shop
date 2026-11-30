@@ -214,6 +214,19 @@ export class PurchaseIntentStore {
     check?.resolve();
   }
 
+  sessionOwner() {
+    const epoch = this.epoch;
+    return () => epoch === this.epoch;
+  }
+
+  get sessionVerified() {
+    return !this.sessionCheck && this.identity !== null;
+  }
+
+  async waitForSession(owns: () => boolean) {
+    while (owns() && this.sessionCheck) await this.sessionCheck.done;
+  }
+
   observeSession(status: string, id: string | null) {
     if (status === 'loading') {
       this.suspendSession();

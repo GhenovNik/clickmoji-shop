@@ -3,6 +3,7 @@ import {
   QueryClient,
   QueryClientProvider,
   onlineManager,
+  useQueries,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
@@ -152,17 +153,18 @@ describe('account-bound mounted consumers', () => {
     async (nextId) => {
       session.status = 'authenticated';
       session.id = 'A';
-      const snapshots: Array<{ status: string; id: string | null; values: unknown[] }> = [];
       const keys = [queryKeys.list('x'), ['lists'], ['history'], ['favorites'], ['products', 'x']];
       const read = vi.fn(async () => 'network');
       let client!: QueryClient;
       function Consumer() {
         client = useQueryClient();
-        const values = keys.map(
-          (key) =>
-            useQuery({ queryKey: key, queryFn: read, enabled: session.status === 'loading' }).data
-        );
-        snapshots.push({ status: session.status, id: session.id, values });
+        const values = useQueries({
+          queries: keys.map((queryKey) => ({
+            queryKey,
+            queryFn: read,
+            enabled: session.status === 'loading',
+          })),
+        }).map((result) => result.data);
         return <div>{values.map((value) => String(value ?? '-')).join(',')}</div>;
       }
       const tree = () => (
@@ -213,7 +215,6 @@ describe('account-bound mounted consumers', () => {
           release();
         });
         expect(view.container.textContent).toBe('');
-        expect(snapshots.some((snapshot) => snapshot.status === 'loading')).toBe(false);
         expect(read).not.toHaveBeenCalled();
         expect(fetchSpy).not.toHaveBeenCalled();
         expect(settled).toBe(false);

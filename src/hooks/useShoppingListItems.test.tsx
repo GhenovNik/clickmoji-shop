@@ -15,13 +15,10 @@ import { useShoppingListItems, type Item, type ListData } from './useShoppingLis
 import { useImportListText } from './useListMutations';
 import { purchaseIntentStore } from './purchaseIntent';
 import Providers, { useRequestSessionRefresh } from '@/components/Providers';
+import { useSessionVerificationPending } from '@/providers/QueryProvider';
 
 const router = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => router }));
-vi.mock('next-auth/react', () => ({
-  SessionProvider: ({ children }: { children: ReactNode }) => children,
-  useSession: () => ({ status: 'authenticated', data: { user: { id: 'A' } } }),
-}));
 
 const makeListData = (): ListData => ({
   id: 'list-1',
@@ -68,6 +65,7 @@ type Queued =
   | { kind: 'serve' };
 
 const LIST_URL = '/api/lists/list-1';
+const SESSION_URL = '/api/auth/session';
 const PUT_URL = '/api/lists/list-1/items/item-1';
 const ITEM2_URL = '/api/lists/list-1/items/item-2';
 const HISTORY_URL = '/api/history';
@@ -2739,6 +2737,42 @@ describe('independent ACK and GET generations (AGE-1646)', () => {
 });
 
 describe('purchase cancellation on ownership loss', () => {
+  it.each([204, 403])(
+    'suppresses the old follow-up after PUT %s and a held GET',
+    async (status) => {
+      const { result } = await renderList();
+      const store = purchaseIntentStore(queryClient);
+      store.observeSession('authenticated', 'A');
+      const dialogs = spyDialogs();
+      const release = holdNext('GET', LIST_URL);
+      void queryClient.refetchQueries({ queryKey: queryKeys.list('list-1') });
+      await step(0);
+      expect(getCount()).toBe(2);
+      enqueue('PUT', PUT_URL, [putRespond(status, null)]);
+      let settled = false;
+      const toggle = startToggle(result).then(() => {
+        settled = true;
+      });
+      await step(0);
+      expect(putJournal()).toHaveLength(1);
+      expect(settled).toBe(false);
+
+      store.observeSession('authenticated', 'B');
+      const key = queryKeys.list('list-1');
+      expect(queryClient.getQueryData(key)).toBeUndefined();
+      const newOwnerList = { ...makeListData(), name: 'B list' };
+      queryClient.setQueryData(key, newOwnerList);
+      const invalidations = invalidateSpy.mock.calls.length;
+      release();
+      await step(0);
+      await toggle;
+      expect(getCount()).toBe(2);
+      expect(invalidateSpy).toHaveBeenCalledTimes(invalidations);
+      expect(queryClient.getQueryData(key)).toEqual(newOwnerList);
+      expect(dialogs.alert).not.toHaveBeenCalled();
+    }
+  );
+
   it.each(['reset', 'dispose'])('settles paused active and queued toggles on %s', async (mode) => {
     const { result } = await renderList();
     const store = purchaseIntentStore(queryClient);
@@ -2894,57 +2928,85 @@ describe('Poco reconnect and refresh regressions', () => {
     }
   );
 
-  it('B3 keeps a pending purchase and its owner through the real session refresh hook', async () => {
-    let list!: ReturnType<typeof useShoppingListItems>;
-    let mounts = 0;
-    function Consumer() {
-      queryClient = useQueryClient();
-      list = useShoppingListItems('list-1');
-      const refresh = useRequestSessionRefresh();
-      useEffect(() => {
-        mounts++;
-      }, []);
-      return <button onClick={refresh}>Refresh session</button>;
+  it.each(['success', '503 before recovery'])(
+    'B3 keeps a pending purchase and its owner through the real keyed SessionProvider (%s)',
+    async (scenario) => {
+      let list!: ReturnType<typeof useShoppingListItems>;
+      let mounts = 0;
+      function Consumer() {
+        queryClient = useQueryClient();
+        const pending = useSessionVerificationPending();
+        list = useShoppingListItems('list-1', !pending);
+        const refresh = useRequestSessionRefresh();
+        useEffect(() => {
+          mounts++;
+        }, []);
+        return <button onClick={refresh}>Refresh session</button>;
+      }
+
+      const session = putRespond(
+        200,
+        JSON.stringify({ user: { id: 'A' }, expires: '2030-01-01T00:00:00.000Z' })
+      );
+      enqueue('GET', SESSION_URL, [session]);
+      const view = render(
+        <NextIntlClientProvider locale="ru" messages={messages.ru} timeZone="UTC">
+          <Providers>
+            <Consumer />
+          </Providers>
+        </NextIntlClientProvider>
+      );
+      await step(0);
+      const client = queryClient;
+      const store = purchaseIntentStore(client);
+      const ownerRead = store.beginRead('list-1');
+      const release = holdNext('PUT', PUT_URL);
+      const purchase = list.togglePurchased('item-1');
+      await step(0);
+      expect(putJournal()).toHaveLength(1);
+      const queued = list.togglePurchased('item-1');
+      await step(0);
+      expect(putJournal()).toHaveLength(1);
+
+      const beforeRefresh = mounts;
+      const releaseSession = holdNext('GET', SESSION_URL);
+      fireEvent.click(view.getByRole('button', { name: 'Refresh session' }));
+      await step(0);
+      expect(view.queryByRole('button', { name: 'Refresh session' })).not.toBeInTheDocument();
+      expect(putJournal()).toHaveLength(1);
+      if (scenario === '503 before recovery') {
+        releaseSession(putRespond(503, null));
+        await step(0);
+        expect(view.queryByRole('button', { name: 'Refresh session' })).not.toBeInTheDocument();
+        expect(store.beginRead('list-1').epoch).toBe(ownerRead.epoch);
+        expect(putJournal()).toHaveLength(1);
+        enqueue('GET', SESSION_URL, [session]);
+        fireEvent(window, new Event('online'));
+      } else {
+        releaseSession(session);
+      }
+      await step(0);
+      expect(mounts).toBe(beforeRefresh + 1);
+      expect(queryClient).toBe(client);
+      expect(journal.filter(({ url }) => url === SESSION_URL)).toHaveLength(
+        scenario === 'success' ? 2 : 3
+      );
+      expect(currentItem().isPurchased).toBe(false);
+      expect.soft(store.beginRead('list-1').epoch).toBe(ownerRead.epoch);
+      expect(putJournal()).toHaveLength(1);
+      setServerItem('item-1', { isPurchased: true, note: SERVER_NOTE });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
+      await step(0);
+      expect.soft(currentItem()).toMatchObject({ isPurchased: false, note: SERVER_NOTE });
+
+      enqueue('PUT', PUT_URL, [putRespond(204, null)]);
+      release(putRespond(204, null));
+      await step(0);
+      await Promise.all([purchase, queued]);
+      expect
+        .soft(putJournal().map(({ body }) => body))
+        .toEqual([{ isPurchased: true }, { isPurchased: false }]);
+      expect(currentItem().isPurchased).toBe(false);
     }
-
-    const view = render(
-      <NextIntlClientProvider locale="ru" messages={messages.ru} timeZone="UTC">
-        <Providers>
-          <Consumer />
-        </Providers>
-      </NextIntlClientProvider>
-    );
-    await step(0);
-    const client = queryClient;
-    const store = purchaseIntentStore(client);
-    const ownerRead = store.beginRead('list-1');
-    const release = holdNext('PUT', PUT_URL);
-    const purchase = list.togglePurchased('item-1');
-    await step(0);
-    expect(putJournal()).toHaveLength(1);
-    const queued = list.togglePurchased('item-1');
-    await step(0);
-    expect(putJournal()).toHaveLength(1);
-
-    fireEvent.click(view.getByRole('button', { name: 'Refresh session' }));
-    await step(0);
-    expect(mounts).toBe(2);
-    expect(queryClient).toBe(client);
-    expect(currentItem().isPurchased).toBe(false);
-    expect.soft(store.beginRead('list-1').epoch).toBe(ownerRead.epoch);
-    expect(putJournal()).toHaveLength(1);
-    setServerItem('item-1', { isPurchased: true, note: SERVER_NOTE });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
-    await step(0);
-    expect.soft(currentItem()).toMatchObject({ isPurchased: false, note: SERVER_NOTE });
-
-    enqueue('PUT', PUT_URL, [putRespond(204, null)]);
-    release(putRespond(204, null));
-    await step(0);
-    await Promise.all([purchase, queued]);
-    expect
-      .soft(putJournal().map(({ body }) => body))
-      .toEqual([{ isPurchased: true }, { isPurchased: false }]);
-    expect(currentItem().isPurchased).toBe(false);
-  });
+  );
 });

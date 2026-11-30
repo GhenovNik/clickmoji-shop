@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
+import { useSessionVerificationPending } from '@/providers/QueryProvider';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { listsQueryKey, useActiveList } from './useListsQuery';
@@ -115,6 +116,7 @@ const addToListAPI = async (
 export function useProductSelection(categoryId: string) {
   const router = useRouter();
   const { data: session } = useSession();
+  const sessionPending = useSessionVerificationPending();
   const { activeListId } = useActiveList();
   const queryClient = useQueryClient();
   const t = useTranslations('catalog.shared');
@@ -129,13 +131,14 @@ export function useProductSelection(categoryId: string) {
   // Query for products by category
   const {
     data: products = [],
-    isLoading: loading,
+    isLoading: productsLoading,
     isError: productsError,
   } = useQuery({
     queryKey: queryKeys.categoryProducts(categoryId),
     queryFn: () => fetchProductsByCategoryAPI(categoryId),
-    enabled: !!categoryId,
+    enabled: !!categoryId && !sessionPending,
   });
+  const loading = productsLoading || sessionPending;
 
   // Restore the guest's marks once, after the catalogue arrives; anything the catalogue no
   // longer has is dropped, and the stored copy is deleted either way.

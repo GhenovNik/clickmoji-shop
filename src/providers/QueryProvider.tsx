@@ -2,10 +2,16 @@
 
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useState } from 'react';
 import type { MutableRefObject } from 'react';
 import { useSession } from 'next-auth/react';
 import { purchaseIntentStore } from '@/hooks/purchaseIntent';
+
+const SessionVerificationPending = createContext(false);
+
+export function useSessionVerificationPending() {
+  return useContext(SessionVerificationPending);
+}
 
 export function SessionObserver() {
   const client = useQueryClient();
@@ -34,17 +40,27 @@ export type IdentityHolder = { identity: string | null; client: QueryClient; gen
 export function QueryProvider({
   children,
   holder,
+  checkingSession,
+  onSessionChange,
 }: {
   children: React.ReactNode;
   holder: MutableRefObject<IdentityHolder | null>;
+  checkingSession: { identity?: string | null } | null;
+  onSessionChange: () => void;
 }) {
   const { data, status } = useSession();
-  let identity: string | null | undefined;
-  if (status === 'unauthenticated') identity = null;
-  if (status === 'authenticated') identity = data?.user?.id || undefined;
+  let observed: string | null | undefined;
+  if (status === 'unauthenticated') observed = null;
+  if (status === 'authenticated') observed = data?.user?.id || undefined;
 
   const [provisionalClient] = useState(createClient);
   const [current, setCurrent] = useState(() => holder.current);
+  // A logout or account change reported by NextAuth takes precedence over our refresh.
+  const sessionChanged =
+    checkingSession?.identity !== undefined &&
+    observed !== undefined &&
+    observed !== checkingSession.identity;
+  const identity = checkingSession && !sessionChanged ? undefined : observed;
   let selected = current;
   if (identity !== undefined && (!current || identity !== current.identity)) {
     selected = { identity, client: createClient(), generation: (current?.generation ?? 0) + 1 };
@@ -66,7 +82,8 @@ export function QueryProvider({
     const store = purchaseIntentStore(selected.client);
     store.retainProvider();
     store.observeSession(status, identity);
-  }, [holder, identity, selected, status]);
+    if (sessionChanged) onSessionChange();
+  }, [holder, identity, onSessionChange, selected, sessionChanged, status]);
 
   // Once an account has been seen the subtree may contain account-scoped queries, including
   // catalog queries. Withhold it until the same owner is verified or a fresh cache is selected.
@@ -78,7 +95,9 @@ export function QueryProvider({
       key={verified ? verified.generation : 0}
       client={verified ? verified.client : provisionalClient}
     >
-      {children}
+      <SessionVerificationPending.Provider value={identity === undefined}>
+        {children}
+      </SessionVerificationPending.Provider>
       <ReactQueryDevtools initialIsOpen={false} />
     </QueryClientProvider>
   );

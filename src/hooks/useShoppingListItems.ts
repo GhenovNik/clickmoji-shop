@@ -181,10 +181,12 @@ export function useShoppingListItems(listId: string, enabled = true) {
   const t = useTranslations('lists');
   const queryKey = queryKeys.list(listId);
   const intentStore = purchaseIntentStore(queryClient);
+  const ownsSession = intentStore.sessionOwner();
   useEffect(() => {
     intentStore.activate();
   }, [intentStore]);
   const fetchWithIntent = async () => {
+    if (!ownsSession() || !intentStore.sessionVerified) throw new Error('Session is not verified');
     const read = intentStore.beginRead(listId);
     return intentStore.tagRead(await fetchListAPI(listId), read);
   };
@@ -231,19 +233,21 @@ export function useShoppingListItems(listId: string, enabled = true) {
   // Settle any live list read (fetching or paused) without cancelling it, then patch any
   // server-ACKed changes onto the current cache before the follow-up GET runs — even if an older
   // read already finished and went idle before entry.
-  const prepareFollowUpRead = async (applyConfirmed?: () => void) => {
+  const settleExistingRead = async () => {
     const inFlight = getInFlightListPromises(queryClient, queryKey, true);
     if (inFlight.length > 0) {
       await Promise.allSettled(inFlight);
     }
-    applyConfirmed?.();
   };
 
   // Required server read after a failed cycle.
   const readListRequired = async (
     applyConfirmed?: () => void,
-    owns: () => boolean = () => true
+    owns: () => boolean = ownsSession
   ): Promise<{ ok: true } | { ok: false; error: unknown }> => {
+    const canRead = () => owns() && intentStore.sessionVerified;
+    if (!canRead()) await intentStore.waitForSession(owns);
+    if (!canRead()) return { ok: true };
     // Keep a disabled observer subscribed for the duration of the required read so unmounting the
     // page cannot drop observer count to zero and cancel TanStack Query retries.
     const observer = new QueryObserver(queryClient, {
@@ -255,10 +259,13 @@ export function useShoppingListItems(listId: string, enabled = true) {
     });
     const unsubscribe = observer.subscribe(() => undefined);
     try {
-      await prepareFollowUpRead(applyConfirmed);
-      if (!owns()) return { ok: true };
+      await settleExistingRead();
+      if (!canRead()) await intentStore.waitForSession(owns);
+      if (!canRead()) return { ok: true };
+      applyConfirmed?.();
       await queryClient.invalidateQueries({ queryKey, refetchType: 'none' });
-      if (!owns()) return { ok: true };
+      if (!canRead()) await intentStore.waitForSession(owns);
+      if (!canRead()) return { ok: true };
       await queryClient.fetchQuery({
         queryKey,
         queryFn: fetchWithIntent,
@@ -276,13 +283,18 @@ export function useShoppingListItems(listId: string, enabled = true) {
 
   // Ordinary refresh after a committed write. Never cancels a running read.
   const refreshAfterWrite = async (applyConfirmed?: () => void) => {
-    await prepareFollowUpRead(applyConfirmed);
+    if (!ownsSession()) return;
+    await settleExistingRead();
+    if (!intentStore.sessionVerified) await intentStore.waitForSession(ownsSession);
+    if (!ownsSession() || !intentStore.sessionVerified) return;
+    applyConfirmed?.();
     await queryClient.invalidateQueries({ queryKey }, { cancelRefetch: false });
   };
 
   // One message and one log per failed cycle; the message names what the user now sees.
   const reportFailedCycle = async (cause: unknown, applyConfirmed?: () => void) => {
     const reload = await readListRequired(applyConfirmed);
+    if (!ownsSession() || !intentStore.sessionVerified) return;
     console.error('List item action failed:', {
       cause,
       reloadError: reload.ok ? null : reload.error,
@@ -323,8 +335,8 @@ export function useShoppingListItems(listId: string, enabled = true) {
         itemId,
         (dispatch) => toggleMutation.mutateAsync({ dispatch }),
         async (error, owns) => {
-          const reload = await readListRequired();
-          if (!owns()) return;
+          const reload = await readListRequired(undefined, owns);
+          if (!owns() || !intentStore.sessionVerified) return;
           console.error('List item action failed:', {
             cause: error,
             reloadError: reload.ok ? null : reload.error,
