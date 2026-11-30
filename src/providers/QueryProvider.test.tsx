@@ -6,6 +6,7 @@ import { queryKeys } from '@/lib/query-keys';
 
 const session = vi.hoisted(() => ({ status: 'authenticated', id: 'A' as string | null }));
 vi.mock('next-auth/react', () => ({
+  SessionProvider: ({ children }: { children: React.ReactNode }) => children,
   useSession: () => ({
     status: session.status,
     data: session.id ? { user: { id: session.id } } : null,
@@ -65,7 +66,7 @@ describe('session ownership observer', () => {
 
 import { act, waitFor } from '@testing-library/react';
 import { onlineManager, useQueryClient } from '@tanstack/react-query';
-import { QueryProvider } from './QueryProvider';
+import Providers from '@/components/Providers';
 import { purchaseIntentStore } from '@/hooks/purchaseIntent';
 import type { ListData } from '@/hooks/useShoppingListItems';
 
@@ -79,15 +80,15 @@ describe('QueryProvider ownership without list consumers', () => {
       return null;
     }
     const view = render(
-      <QueryProvider>
+      <Providers>
         <CaptureClient />
-      </QueryProvider>
+      </Providers>
     );
     const rerender = () =>
       view.rerender(
-        <QueryProvider>
+        <Providers>
           <CaptureClient />
-        </QueryProvider>
+        </Providers>
       );
     client.setQueryData(queryKeys.list('x'), {
       items: [{ id: 'item', isPurchased: false }],
