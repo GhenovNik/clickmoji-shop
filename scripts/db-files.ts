@@ -1,196 +1,155 @@
 import { PrismaClient } from '@prisma/client';
+import { pathToFileURL } from 'node:url';
 import { UTApi } from 'uploadthing/server';
 import { createPrismaPgAdapter } from '../src/lib/prisma-adapter';
 import { collectReferencedFileKeys } from '../src/lib/services/stored-image-references';
+import { deleteUnreferencedStoredImages } from '../src/lib/services/stored-image-deletion';
 import { legacyEnglishReferences } from './lib/legacy-picture-references';
-
-// Deletes UploadThing files that nothing in the database points at. Run it only while the
-// application is stopped: the references are read once and the files are deleted afterwards, so a
-// picture attached by a running app in between would be deleted while in use. A safe protocol for
-// a running app (tombstones / maintenance gate) is Linear AGE-1472; until then this is not a safe
-// replacement for deleting files in the app.
-const STOPPED_APP_WARNING =
-  '⚠️  Run only with the app stopped: with writers running, a picture attached during this run can be deleted while in use (Linear AGE-1472).';
-
-const prisma = new PrismaClient({
-  adapter: createPrismaPgAdapter(),
-});
+import {
+  listAllStoredFiles,
+  selectUnusedUploads,
+  UNATTACHED_UPLOAD_MIN_AGE_MS,
+} from './lib/stored-file-listing';
 
 type Command = 'cleanup-orphaned-files' | 'cleanup-unused-images';
-
 const commands: Command[] = ['cleanup-orphaned-files', 'cleanup-unused-images'];
 
-const usage = () => {
-  console.log('Usage:');
-  console.log('  npx tsx scripts/db-files.ts <command> [--dry-run]');
-  console.log('');
-  console.log('Available commands:');
-  commands.forEach((command) => console.log(`  - ${command}`));
-  console.log('');
-  console.log('Flags:');
-  console.log('  --dry-run  (only for cleanup-unused-images)');
-  console.log('');
-  console.log(STOPPED_APP_WARNING);
-};
-
-async function cleanupOrphanedFiles() {
-  const utapi = new UTApi();
-  console.log(`${STOPPED_APP_WARNING}\n`);
-  console.log('🧹 Starting orphaned files cleanup...\n');
-
-  const { files } = await utapi.listFiles();
-
-  if (!files || files.length === 0) {
-    console.log('✅ No files found in UploadThing');
-    return;
-  }
-
-  console.log(`📦 Found ${files.length} files in UploadThing\n`);
-
-  console.log('🔍 Checking database for used images...');
-  const { keys: usedFileKeys } = await collectReferencedFileKeys(prisma, legacyEnglishReferences);
-
-  console.log(`✅ Found ${usedFileKeys.size} files currently in use\n`);
-
-  const orphanedFiles: string[] = [];
-
-  files.forEach((file) => {
-    if (!usedFileKeys.has(file.key)) {
-      orphanedFiles.push(file.key);
-    }
-  });
-
-  if (orphanedFiles.length === 0) {
-    console.log('✨ No orphaned files found. Everything is clean!\n');
-    return;
-  }
-
-  console.log(`🗑️  Found ${orphanedFiles.length} orphaned files:\n`);
-  orphanedFiles.forEach((key, index) => {
-    console.log(`  ${index + 1}. ${key}`);
-  });
-
-  console.log('\n⚠️  These files will be PERMANENTLY deleted from UploadThing.');
-  console.log('Press Ctrl+C to cancel, or wait 5 seconds to continue...\n');
-
-  await new Promise((resolve) => setTimeout(resolve, 5000));
-
-  console.log('🗑️  Deleting orphaned files...\n');
-
-  await utapi.deleteFiles(orphanedFiles);
-  console.log(`✅ Successfully deleted ${orphanedFiles.length} orphaned files!\n`);
-  console.log('🎉 Cleanup completed successfully!');
+function usage() {
+  console.log('Usage: npx tsx scripts/db-files.ts <command> [--dry-run]');
+  console.log('Available commands:', commands.join(', '));
+  console.log('--dry-run previews candidates without claiming or deleting files.');
 }
 
-async function cleanupUnusedImages(isDryRun: boolean) {
-  const utapi = new UTApi();
+// One claim rechecks every reference under the guard, so the claims are grouped: a cleanup of N files
+// scans the references about N / CLAIM_GROUP_SIZE times, and the storage requests stay 10 keys each.
+export const CLAIM_GROUP_SIZE = 200;
 
-  if (isDryRun) {
-    console.log('🔍 Running in DRY-RUN mode (no files will be deleted)\n');
-  } else {
-    console.log(`${STOPPED_APP_WARNING}\n`);
-    console.log('🧹 Starting cleanup of unused images...\n');
-  }
-
-  console.log('📊 Fetching used images from database...');
-  const { keys: usedFileKeys, counts } = await collectReferencedFileKeys(
-    prisma,
-    legacyEnglishReferences
-  );
-
-  console.log(`✅ Found ${usedFileKeys.size} files in use`);
-  console.log(`   - Categories with a picture: ${counts.categories}`);
-  console.log(`   - Products with a picture: ${counts.products}`);
-  console.log(`   - Variants with a picture: ${counts.variants}`);
-  console.log(`   - History rows with a picture: ${counts.history}`);
-  console.log(`   - Library: ${counts.library}\n`);
-
-  console.log('☁️  Fetching files from UploadThing...');
-  const uploadThingFiles = await utapi.listFiles();
-
-  if (!uploadThingFiles.files || uploadThingFiles.files.length === 0) {
-    console.log('ℹ️  No files found in UploadThing storage');
-    return;
-  }
-
-  console.log(`✅ Found ${uploadThingFiles.files.length} files in UploadThing\n`);
-
-  const unusedFiles = uploadThingFiles.files.filter((file) => !usedFileKeys.has(file.key));
-
-  if (unusedFiles.length === 0) {
-    console.log('✨ No unused files found. Storage is clean!');
-    return;
-  }
-
-  console.log(`🗑️  Found ${unusedFiles.length} unused files:\n`);
-
-  unusedFiles.forEach((file, index) => {
-    const uploadDate = new Date(file.uploadedAt).toLocaleDateString('ru-RU');
-    const sizeKB = (file.size / 1024).toFixed(2);
-    console.log(`   ${index + 1}. ${file.name}`);
-    console.log(`      Key: ${file.key}`);
-    console.log(`      Size: ${sizeKB} KB`);
-    console.log(`      Uploaded: ${uploadDate}\n`);
+export async function cleanupStoredImages(
+  db: PrismaClient,
+  storage: Pick<UTApi, 'listFiles' | 'deleteFiles'>,
+  {
+    dryRun = false,
+    gracePeriodMs = 0,
+    now = Date.now(),
+    minUploadAgeMs = UNATTACHED_UPLOAD_MIN_AGE_MS,
+  } = {}
+) {
+  // Read before the listing and independent of it: a retry of an interrupted deletion must run
+  // even when UploadThing cannot be listed.
+  const pending = await db.storedImageFile.findMany({
+    where: { state: 'pending' },
+    select: { key: true },
   });
 
-  const totalSize = unusedFiles.reduce((sum, file) => sum + file.size, 0);
-  const totalSizeMB = (totalSize / 1024 / 1024).toFixed(2);
-  console.log(`📦 Total size to free: ${totalSizeMB} MB\n`);
+  console.log('Checking database for used images...');
+  const {
+    keys: usedFileKeys,
+    referencesFile,
+    counts,
+  } = await collectReferencedFileKeys(db, legacyEnglishReferences);
+  console.log(`Found ${usedFileKeys.size} files in use`, counts);
 
-  if (isDryRun) {
-    console.log('ℹ️  DRY-RUN: Files that WOULD be deleted:\n');
-    console.log(`   - Would delete: ${unusedFiles.length} files`);
-    console.log(`   - Would free: ${totalSizeMB} MB`);
-    console.log(`   - Remaining in use: ${usedFileKeys.size} files\n`);
-    console.log('💡 Run without --dry-run to actually delete these files');
-    console.log('   Command: npm run db:files');
-  } else {
-    console.log('🗑️  Deleting unused files...\n');
-
-    const fileKeysToDelete = unusedFiles.map((file) => file.key);
-    const batchSize = 10;
-    let deletedCount = 0;
-
-    for (let i = 0; i < fileKeysToDelete.length; i += batchSize) {
-      const batch = fileKeysToDelete.slice(i, i + batchSize);
-
-      try {
-        await utapi.deleteFiles(batch);
-        deletedCount += batch.length;
-        console.log(`   Deleted ${deletedCount}/${fileKeysToDelete.length} files...`);
-      } catch (error) {
-        console.error(`   ❌ Error deleting batch ${i / batchSize + 1}:`, error);
-      }
-    }
-
-    console.log(`\n✅ Cleanup completed!`);
-    console.log(`   - Deleted: ${deletedCount} files`);
-    console.log(`   - Freed: ${totalSizeMB} MB`);
-    console.log(`   - Remaining in use: ${usedFileKeys.size} files`);
+  let files: Awaited<ReturnType<typeof listAllStoredFiles>> = [];
+  let listingError: unknown = null;
+  try {
+    files = await listAllStoredFiles(storage);
+  } catch (error) {
+    listingError = error;
+    console.error('Listing UploadThing files failed:', error);
   }
+
+  const { unused: unusedFiles, recent } = selectUnusedUploads(files, referencesFile, {
+    now,
+    minAgeMs: minUploadAgeMs,
+  });
+  const candidates = [
+    ...new Set([...unusedFiles.map(({ key }) => key), ...pending.map(({ key }) => key)]),
+  ];
+  const totalSizeMB = (unusedFiles.reduce((sum, file) => sum + file.size, 0) / 1024 / 1024).toFixed(
+    2
+  );
+
+  console.log(`Found ${unusedFiles.length} unused listed files (estimated ${totalSizeMB} MB):`);
+  for (const file of unusedFiles) {
+    console.log(`  ${file.name} (${file.key}, ${(file.size / 1024).toFixed(2)} KB)`);
+  }
+  if (recent.length > 0) {
+    console.log(
+      `Kept ${recent.length} unused files that are uploading or younger than ${minUploadAgeMs / 3_600_000} hours (they may not be attached yet).`
+    );
+  }
+  if (pending.length > 0) {
+    console.log('Pending deletion retries:', pending.map(({ key }) => key).join(', '));
+  }
+  if (dryRun || candidates.length === 0) {
+    if (listingError) throw listingError;
+    return;
+  }
+
+  if (gracePeriodMs > 0) {
+    console.log(
+      `Deletion is permanent. Press Ctrl+C to cancel within ${gracePeriodMs / 1000} seconds.`
+    );
+    await new Promise((resolve) => setTimeout(resolve, gracePeriodMs));
+  }
+
+  let deleted = 0;
+  let kept = 0;
+  let failed = 0;
+  for (let i = 0; i < candidates.length; i += CLAIM_GROUP_SIZE) {
+    const group = candidates.slice(i, i + CLAIM_GROUP_SIZE);
+    try {
+      const result = await deleteUnreferencedStoredImages(
+        db,
+        storage,
+        group,
+        legacyEnglishReferences,
+        { storageBatchSize: 10 }
+      );
+      deleted += result.deleted;
+      kept += result.inUse.length;
+    } catch (error) {
+      failed += group.length;
+      console.error('Deletion batch failed:', group, error);
+    }
+  }
+
+  console.log(`Storage deleted ${deleted} files. Kept ${kept} that are in use.`);
+  if (failed > 0)
+    throw new Error(`Deletion batches failed for ${failed} candidates. Rerun to retry.`);
+  if (listingError)
+    throw new Error(
+      'Listing UploadThing files failed; pending retries ran, unused files were not checked. Rerun to clean them.',
+      { cause: listingError }
+    );
 }
 
 async function main() {
-  const [command, ...rest] = process.argv.slice(2);
-  const isDryRun = rest.includes('--dry-run');
-
-  if (!command || !commands.includes(command as Command)) {
+  const [command, ...flags] = process.argv.slice(2);
+  if (!commands.includes(command as Command) || flags.some((flag) => flag !== '--dry-run')) {
     usage();
-    process.exit(command ? 1 : 0);
+    return command ? 1 : 0;
   }
 
-  if (command === 'cleanup-orphaned-files') {
-    await cleanupOrphanedFiles();
-  } else if (command === 'cleanup-unused-images') {
-    await cleanupUnusedImages(isDryRun);
+  const db = new PrismaClient({ adapter: createPrismaPgAdapter() });
+  try {
+    await cleanupStoredImages(db, new UTApi(), {
+      dryRun: flags.includes('--dry-run'),
+      gracePeriodMs: command === 'cleanup-orphaned-files' ? 5000 : 0,
+    });
+    return 0;
+  } finally {
+    await db.$disconnect();
   }
 }
 
-main()
-  .catch((error) => {
-    console.error('DB files error:', error);
-    process.exit(1);
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main()
+    .then((code) => {
+      process.exitCode = code;
+    })
+    .catch((error) => {
+      console.error('DB files error:', error);
+      process.exitCode = 1;
+    });
+}

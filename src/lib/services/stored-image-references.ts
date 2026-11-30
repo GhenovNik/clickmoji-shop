@@ -1,5 +1,4 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { localizedImagesOf } from '../product-image';
 
 // Every picture URL the database still points at, from one place for every cleanup command:
 // the main picture and every dictionary entry (whatever its language) of a product, of a variant
@@ -14,10 +13,40 @@ import { localizedImagesOf } from '../product-image';
 export function storedFileKey(url: string | null | undefined): string | null {
   if (!url) return null;
   try {
-    return new URL(url).pathname.split('/').pop() || null;
+    const segment = new URL(url).pathname.split('/').pop();
+    return (
+      segment?.replace(/%([0-9a-f]{2})/gi, (encoded, hex: string) => {
+        const character = String.fromCharCode(Number.parseInt(hex, 16));
+        return /^[A-Za-z0-9._~-]$/.test(character) ? character : encoded;
+      }) || null
+    );
   } catch {
     return null;
   }
+}
+
+// The text a browser or CDN may resolve a URL to. Must stay identical to stored_image_url_text()
+// in the guard migration: both sides then find a file key wherever a URL spells it.
+export function storedImageUrlText(url: string): string {
+  return url.replace(/[\t\n\r]/g, '').replace(/%([0-9A-Fa-f]{2})/g, (encoded, hex: string) => {
+    const code = Number.parseInt(hex, 16);
+    return code >= 33 && code <= 126 ? String.fromCharCode(code) : encoded;
+  });
+}
+
+// Every filled string of a picture dictionary, read as the guard trigger reads it: each own
+// property, whatever its name. localizedImagesOf() copies the entries into a plain object, and that
+// drops a `__proto__` entry, so the claim would miss a file the trigger still protects.
+export function storedPictureUrls(raw: unknown): string[] {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
+  return Object.entries(raw).flatMap(([, value]) =>
+    typeof value === 'string' && value.length > 0 ? [value] : []
+  );
+}
+
+// Only keys of this shape can be claimed: a deleted key must not be a path fragment or a dot segment.
+export function isDeletableStoredFileKey(key: string): boolean {
+  return /^(?=.*[A-Za-z0-9])[A-Za-z0-9._~-]+$/.test(key);
 }
 
 type ReferenceReader = Pick<
@@ -66,24 +95,32 @@ export async function collectReferencedFileKeys(
   const urls = [
     ...products.flatMap((product) => [
       product.imageUrl,
-      ...Object.values(localizedImagesOf(product.localizedImages)),
+      ...storedPictureUrls(product.localizedImages),
     ]),
     ...variants.flatMap((variant) => [
       variant.imageUrl,
-      ...Object.values(localizedImagesOf(variant.localizedImages)),
+      ...storedPictureUrls(variant.localizedImages),
     ]),
     ...history.flatMap((item) => [
       item.productImageUrl,
-      ...Object.values(localizedImagesOf(item.localizedImages)),
+      ...storedPictureUrls(item.localizedImages),
     ]),
     ...extra,
     ...categories.map((category) => category.imageUrl),
     ...libraryItems.map((item) => item.imageUrl),
   ];
   const keys = new Set(urls.map(storedFileKey).filter((key): key is string => Boolean(key)));
+  // A file is referenced when its key appears anywhere in a reference's text, whatever the URL's
+  // scheme, host, dot segments or escapes. Matching the same way as the guard trigger means the
+  // claim never frees a file that some URL spelling still names.
+  const haystack = urls
+    .filter((url): url is string => typeof url === 'string' && url.length > 0)
+    .map(storedImageUrlText)
+    .join('\n');
 
   return {
     keys,
+    referencesFile: (key: string) => haystack.includes(key),
     counts: {
       products: products.length,
       variants: variants.length,

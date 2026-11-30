@@ -90,6 +90,19 @@ describe('collectReferencedFileKeys', () => {
 
 // A variant has its own picture and a history snapshot keeps its product's picture for good: a
 // file referenced only there must never be judged unused (AGE-1667 Ya3 review).
+describe('collectReferencedFileKeys with a __proto__ dictionary entry', () => {
+  it('keeps a file named only by a __proto__ entry, as the guard trigger does', async () => {
+    // JSON.parse keeps `__proto__` as an own property; copying it into a plain object would drop it.
+    const localizedImages = JSON.parse('{"__proto__":"https://utfs.io/f/proto-only.webp"}');
+    const { keys, referencesFile } = await collectReferencedFileKeys(
+      reader({ products: [{ imageUrl: null, localizedImages }] })
+    );
+
+    expect(keys.has('proto-only.webp')).toBe(true);
+    expect(referencesFile('proto-only.webp')).toBe(true);
+  });
+});
+
 describe('collectReferencedFileKeys with variants and history snapshots', () => {
   it('keeps a file only a variant shows, as its main picture or a dictionary entry of any language', async () => {
     const { keys, counts } = await collectReferencedFileKeys(
@@ -178,6 +191,28 @@ describe('collectReferencedFileKeys with an extra reference reader', () => {
     await expect(collectReferencedFileKeys(reader({}), extra)).rejects.toThrow(
       'column does not exist'
     );
+  });
+});
+
+describe('referencesFile', () => {
+  it('finds a file in every spelling of a reference, including non-canonical aliases', async () => {
+    const { referencesFile } = await collectReferencedFileKeys(
+      reader({
+        products: [
+          { imageUrl: 'custom:abc-1.webp', localizedImages: { 'pt-BR': 'https://h/f/x%2D2.webp' } },
+        ],
+      })
+    );
+    expect(referencesFile('abc-1.webp')).toBe(true);
+    expect(referencesFile('x-2.webp')).toBe(true);
+    expect(referencesFile('other.webp')).toBe(false);
+  });
+
+  it('does not treat a key that only spans two references as referenced', async () => {
+    const { referencesFile } = await collectReferencedFileKeys(
+      reader({ products: [{ imageUrl: 'https://h/f/ab' }, { imageUrl: 'https://h/f/cd' }] })
+    );
+    expect(referencesFile('abcd')).toBe(false);
   });
 });
 

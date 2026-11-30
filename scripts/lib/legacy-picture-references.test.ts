@@ -2,7 +2,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { collectReferencedFileKeys } from '../../src/lib/services/stored-image-references';
-import { legacyEnglishReferenceExists, legacyEnglishReferences } from './legacy-picture-references';
+import { legacyEnglishReferences } from './legacy-picture-references';
 
 type Row = Record<string, unknown>;
 
@@ -85,76 +85,6 @@ describe('legacyEnglishReferences', () => {
         new Error('connection lost')
       );
       await expect(legacyEnglishReferences(prisma)).rejects.toThrow('connection lost');
-    }
-  );
-});
-
-describe('legacyEnglishReferenceExists', () => {
-  function counters(counts: { product?: number; variant?: number; history?: number } = {}) {
-    const product = { count: vi.fn(async () => counts.product ?? 0) };
-    const productVariant = { count: vi.fn(async () => counts.variant ?? 0) };
-    const listHistoryItem = { count: vi.fn(async () => counts.history ?? 0) };
-    return {
-      prisma: { product, productVariant, listHistoryItem } as unknown as Pick<
-        PrismaClient,
-        'product' | 'productVariant' | 'listHistoryItem'
-      >,
-      product,
-      productVariant,
-      listHistoryItem,
-    };
-  }
-
-  it('is a boolean from database counts and returns no legacy value', async () => {
-    const found = counters({ product: 2 });
-    expect(await legacyEnglishReferenceExists(found.prisma, 'https://utfs.io/f/a')).toBe(true);
-    expect(found.product.count).toHaveBeenCalledWith({
-      where: { imageUrlEn: 'https://utfs.io/f/a' },
-    });
-    expect(found.productVariant.count).toHaveBeenCalledWith({
-      where: { imageUrlEn: 'https://utfs.io/f/a' },
-    });
-    expect(found.listHistoryItem.count).toHaveBeenCalledWith({
-      where: { productImageUrlEn: 'https://utfs.io/f/a' },
-    });
-
-    expect(await legacyEnglishReferenceExists(counters().prisma, 'https://utfs.io/f/a')).toBe(
-      false
-    );
-  });
-
-  it.each([['variant'], ['history']] as const)(
-    'is true when only a %s holds the address',
-    async (kind) => {
-      expect(
-        await legacyEnglishReferenceExists(counters({ [kind]: 1 }).prisma, 'https://utfs.io/f/a')
-      ).toBe(true);
-    }
-  );
-
-  it('leaves the excepted product out of the product count only', async () => {
-    const none = counters();
-    await legacyEnglishReferenceExists(none.prisma, 'https://utfs.io/f/a', 'p1');
-    expect(none.product.count).toHaveBeenCalledWith({
-      where: { imageUrlEn: 'https://utfs.io/f/a', id: { not: 'p1' } },
-    });
-    // A variant or snapshot of that product still shows the file.
-    expect(none.productVariant.count).toHaveBeenCalledWith({
-      where: { imageUrlEn: 'https://utfs.io/f/a' },
-    });
-    expect(none.listHistoryItem.count).toHaveBeenCalledWith({
-      where: { productImageUrlEn: 'https://utfs.io/f/a' },
-    });
-  });
-
-  it.each(['product', 'productVariant', 'listHistoryItem'] as const)(
-    'fails instead of answering "unused" when the count of %s fails',
-    async (model) => {
-      const failing = counters();
-      failing[model].count.mockRejectedValue(new Error('connection lost'));
-      await expect(
-        legacyEnglishReferenceExists(failing.prisma, 'https://utfs.io/f/a')
-      ).rejects.toThrow('connection lost');
     }
   );
 });
