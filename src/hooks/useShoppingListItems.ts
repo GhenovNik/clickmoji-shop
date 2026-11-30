@@ -14,6 +14,7 @@ import { useTranslations } from 'next-intl';
 import { queryKeys } from '@/lib/query-keys';
 import { getInFlightListPromises } from '@/lib/refresh-query-cache';
 import { useCompleteList } from '@/hooks/useListMutations';
+import { purchaseIntentStore } from '@/hooks/purchaseIntent';
 
 export type Item = {
   id: string;
@@ -49,27 +50,6 @@ export type ListData = {
   items: Item[];
 };
 
-// Typed PUT delivery outcome: status === null means the fetch rejected before
-// a response arrived (transport); a number is the HTTP status received.
-class TogglePurchasedError extends Error {
-  readonly status: number | null;
-
-  constructor(status: number | null, options?: { cause?: unknown }) {
-    super(
-      status === null ? 'Network request failed' : `Request failed with status ${status}`,
-      options
-    );
-    this.name = 'TogglePurchasedError';
-    this.status = status;
-  }
-}
-
-const isRetryablePutStatus = (status: number) =>
-  status === 408 || status === 429 || (status >= 500 && status <= 599);
-
-const isTogglePurchasedError = (error: unknown): error is TogglePurchasedError =>
-  error instanceof TogglePurchasedError;
-
 // API functions
 const fetchListAPI = async (listId: string): Promise<ListData> => {
   const response = await fetch(`/api/lists/${listId}`);
@@ -85,32 +65,6 @@ const fetchListAPI = async (listId: string): Promise<ListData> => {
     throw new Error('Invalid list response');
   }
   return data as ListData;
-};
-
-const togglePurchasedAPI = async ({
-  listId,
-  itemId,
-  isPurchased,
-}: {
-  listId: string;
-  itemId: string;
-  isPurchased: boolean;
-}) => {
-  let response: Response;
-  try {
-    response = await fetch(`/api/lists/${listId}/items/${itemId}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ isPurchased }),
-    });
-  } catch (error) {
-    throw new TogglePurchasedError(null, { cause: error });
-  }
-  // Any 2xx acknowledges delivery; the body is not required to parse.
-  if (response.status >= 200 && response.status < 300) {
-    return { success: true };
-  }
-  throw new TogglePurchasedError(response.status);
 };
 
 const updateNoteAPI = async ({
@@ -151,6 +105,7 @@ type ListLockSnapshot = {
 
 type ListLockState = {
   lockedIds: Set<string>;
+  purchaseCounts: Map<string, number>;
   completing: boolean;
   snapshot: ListLockSnapshot;
   listeners: Set<() => void>;
@@ -175,6 +130,7 @@ function getListLockState(queryClient: QueryClient, listId: string): ListLockSta
   if (!state) {
     state = {
       lockedIds: new Set(),
+      purchaseCounts: new Map(),
       completing: false,
       snapshot: EMPTY_LOCK_SNAPSHOT,
       listeners: new Set(),
@@ -221,6 +177,11 @@ export function useShoppingListItems(listId: string) {
   const queryClient = useQueryClient();
   const t = useTranslations('lists');
   const queryKey = queryKeys.list(listId);
+  const intentStore = purchaseIntentStore(queryClient);
+  const fetchWithIntent = async () => {
+    const read = intentStore.beginRead(listId);
+    return intentStore.tagRead(await fetchListAPI(listId), read);
+  };
 
   // Query for fetching list
   const {
@@ -229,7 +190,8 @@ export function useShoppingListItems(listId: string) {
     refetch: fetchListItems,
   } = useQuery({
     queryKey,
-    queryFn: () => fetchListAPI(listId),
+    queryFn: fetchWithIntent,
+    structuralSharing: (old, data) => intentStore.applyRead(old as ListData | undefined, data as ListData),
     enabled: !!listId,
   });
 
@@ -279,14 +241,14 @@ export function useShoppingListItems(listId: string) {
     // page cannot drop observer count to zero and cancel TanStack Query retries.
     const observer = new QueryObserver(queryClient, {
       queryKey,
-      queryFn: () => fetchListAPI(listId),
+      queryFn: fetchWithIntent,
       enabled: false,
     });
     const unsubscribe = observer.subscribe(() => undefined);
     try {
       await queryClient.fetchQuery({
         queryKey,
-        queryFn: () => fetchListAPI(listId),
+        queryFn: fetchWithIntent,
         staleTime: 0,
       });
       return { ok: true };
@@ -328,36 +290,30 @@ export function useShoppingListItems(listId: string) {
   // Mutation for toggling purchased status with optimistic updates. No snapshot is kept:
   // a failed cycle is replaced by the server read, never rolled back.
   const toggleMutation = useMutation({
-    mutationFn: togglePurchasedAPI,
-    retry: (failureCount, error) =>
-      failureCount < 3 &&
-      isTogglePurchasedError(error) &&
-      (error.status === null || isRetryablePutStatus(error.status)),
-    retryDelay: (failureCount) => [1000, 2000, 4000][Math.min(failureCount, 2)],
-    onMutate: ({ itemId, isPurchased }) => {
-      updateCachedItems((prev) => prev.map((i) => (i.id === itemId ? { ...i, isPurchased } : i)));
-    },
+    mutationFn: ({ dispatch }: { dispatch: () => Promise<Response> }) => dispatch(),
+    networkMode: 'online',
+    retry: false,
   });
 
   // Wrapper functions to maintain API compatibility. They settle after the row's cycle and
   // never reject: a failed cycle is reported here, once.
   const togglePurchased = async (itemId: string) => {
-    const item = items.find((i) => i.id === itemId);
-    if (!item) return;
-    const nextPurchased = !item.isPurchased;
-
-    await runRowAction([itemId], async () => {
-      await toggleMutation.mutateAsync({
-        listId,
-        itemId,
-        isPurchased: nextPurchased,
-      });
-      await refreshAfterWrite(() =>
-        updateCachedItems((prev) =>
-          prev.map((i) => (i.id === itemId ? { ...i, isPurchased: nextPurchased } : i))
-        )
-      );
-    });
+    const count = lockState.purchaseCounts.get(itemId) ?? 0;
+    if (lockState.completing || (!count && !lockRows(lockState, [itemId]))) return;
+    lockState.purchaseCounts.set(itemId, count + 1);
+    try {
+      await intentStore.toggle(listId, itemId, (dispatch) => toggleMutation.mutateAsync({ dispatch }));
+      await refreshAfterWrite();
+    } catch (error) {
+      await reportFailedCycle(error);
+    } finally {
+      const remaining = (lockState.purchaseCounts.get(itemId) ?? 1) - 1;
+      if (remaining) lockState.purchaseCounts.set(itemId, remaining);
+      else {
+        lockState.purchaseCounts.delete(itemId);
+        unlockRows(lockState, [itemId]);
+      }
+    }
   };
 
   const removeItem = async (itemId: string) => {
