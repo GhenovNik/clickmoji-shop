@@ -49,10 +49,9 @@ test.describe('Purchase focus across held network requests', () => {
           const put = await heldPut;
           expect(put.request().postDataJSON()).toEqual({ isPurchased: !initiallyPurchased });
           await expect(toggle).toHaveAttribute('aria-pressed', String(!initiallyPurchased));
-          // No response yet: the busy toggle is disabled (AGE-1649). A disabled control cannot
-          // hold focus, so focus is not expected on it here; it returns to the toggle once the
-          // row unlocks, which the final assertion below checks.
-          await expect(toggle).toBeDisabled();
+          // Optimistic movement keeps the purchase control interactive and focused.
+          await expect(toggle).toBeEnabled();
+          await expect(toggle).toBeFocused();
           expect(state.items[0].isPurchased).toBe(initiallyPurchased);
           const neighbour = page.getByRole('button', { name: /Импорт из текста/ });
           if (moveFocus) {
@@ -71,7 +70,8 @@ test.describe('Purchase focus across held network requests', () => {
           await expect
             .poll(() => state.listRequests, { timeout: 12_000 })
             .toBeGreaterThan(readsBeforeResponse);
-          const expected = outcome === 'success' ? !initiallyPurchased : initiallyPurchased;
+          // Retry exhaustion retains the optimistic intent until it can be reconciled.
+          const expected = !initiallyPurchased;
           await expect(toggle).toHaveAttribute('aria-pressed', String(expected));
           await expect(moveFocus ? neighbour : toggle).toBeFocused();
           expect(pageErrors).toEqual([]);
