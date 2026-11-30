@@ -4,6 +4,12 @@ import Providers from './Providers';
 
 describe('Providers server rendering', () => {
   it('renders the real provider composition', () => {
-    expect(renderToString(<Providers><span>content</span></Providers>)).toContain('content');
+    expect(
+      renderToString(
+        <Providers>
+          <span>content</span>
+        </Providers>
+      )
+    ).toContain('content');
   });
 });
