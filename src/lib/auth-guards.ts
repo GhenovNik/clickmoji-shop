@@ -9,13 +9,14 @@ import { GUEST_ACTIVITY_TOUCH_INTERVAL_MS, isSessionTokenValidForRow } from '@/l
 type GuardResult = { session: Session } | NextResponse;
 
 export async function requireAdmin(): Promise<GuardResult> {
-  const session = await auth();
+  const result = await requireUser();
+  if (result instanceof NextResponse) return result;
 
-  if (!session || session.user.role !== 'ADMIN' || session.user.isGuest) {
+  if (result.session.user.role !== 'ADMIN' || result.session.user.isGuest) {
     return NextResponse.json({ error: await apiText(undefined, 'unauthorized') }, { status: 401 });
   }
 
-  return { session };
+  return result;
 }
 
 export async function requireUser(): Promise<GuardResult> {
