@@ -2468,3 +2468,85 @@ describe('fresh handoff and late failure checkpoints (AGE-1646)', () => {
     expect(putJournal()).toHaveLength(2);
   });
 });
+
+describe('independent ACK and GET generations (AGE-1646)', () => {
+  it('hands off only the item ACKed before a held read, then hands off the later item', async () => {
+    const { result } = await renderList();
+    const oldRead = holdNext('GET', LIST_URL);
+    enqueue('PUT', PUT_URL, [putRespond(204, null)]);
+    const first = startToggle(result);
+    await step(0);
+    expect(getCount()).toBe(2);
+    const laterRead = holdNext('GET', LIST_URL);
+    enqueue('PUT', ITEM2_URL, [putRespond(204, null)]);
+    const second = result.current.togglePurchased('item-2');
+    await step(0);
+    expect(currentItem().isPurchased).toBe(true);
+    expect(currentItem('item-2').isPurchased).toBe(false);
+    const snapshot = makeListData();
+    oldRead(putRespond(200, JSON.stringify(snapshot)));
+    await step(0);
+    expect(currentItem().isPurchased).toBe(false);
+    expect(currentItem('item-2').isPurchased).toBe(false);
+    expect(putJournal().map(({ url, body }) => [url, body])).toEqual([
+      [PUT_URL, { isPurchased: true }],
+      [ITEM2_URL, { isPurchased: false }],
+    ]);
+    laterRead(putRespond(200, JSON.stringify(snapshot)));
+    await step(0);
+    await Promise.all([first, second]);
+    expect(currentItem('item-2').isPurchased).toBe(true);
+    await step(10000);
+    expect(putJournal()).toHaveLength(2);
+  });
+
+  it('protects a newer ACK from an older read and earlier cleanup until a fresh handoff', async () => {
+    spyDialogs();
+    const { result } = await renderList();
+    const oldRead = holdNext('GET', LIST_URL);
+    enqueue('PUT', PUT_URL, [putRespond(204, null), putRespond(204, null)]);
+    const first = startToggle(result);
+    await step(0);
+    expect(getCount()).toBe(2);
+    const laterRead = holdNext('GET', LIST_URL);
+    const second = startToggle(result);
+    await step(0);
+    expect(currentItem().isPurchased).toBe(false);
+    const stale = makeListData();
+    stale.items[0] = { ...stale.items[0], isPurchased: true, note: 'old read' };
+    oldRead(putRespond(200, JSON.stringify(stale)));
+    await step(0);
+    await first; // The earlier toggle's refresh and cleanup have completed.
+    expect(currentItem().isPurchased).toBe(false);
+    expect(currentItem().note).toBe('old read');
+    expect(putJournal().map(({ body }) => body)).toEqual([
+      { isPurchased: true },
+      { isPurchased: false },
+    ]);
+    laterRead(putRespond(500, 'failed read'));
+    await step(0);
+    await Promise.all([first, second]);
+    expect(currentItem().isPurchased).toBe(false);
+    expect(putJournal()).toHaveLength(2);
+    enqueue('GET', LIST_URL, [putRespond(200, JSON.stringify(stale))]);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
+    await step(0);
+    expect(currentItem().isPurchased).toBe(true);
+    expect(putJournal()).toHaveLength(2);
+    const reload = holdNext('GET', LIST_URL);
+    enqueue('PUT', PUT_URL, [putRespond(401, 'denied')]);
+    const third = startToggle(result);
+    await step(0);
+    expect(currentItem().isPurchased).toBe(true); // rollback uses the fresh GET baseline
+    expect(putJournal().map(({ body }) => body)).toEqual([
+      { isPurchased: true },
+      { isPurchased: false },
+      { isPurchased: false },
+    ]);
+    reload();
+    await step(0);
+    await third;
+    await step(10000);
+    expect(putJournal()).toHaveLength(3);
+  });
+});
