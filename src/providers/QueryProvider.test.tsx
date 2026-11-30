@@ -1,8 +1,18 @@
-import { render } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, render, waitFor } from '@testing-library/react';
+import {
+  QueryClient,
+  QueryClientProvider,
+  onlineManager,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import { StrictMode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { SessionObserver } from './QueryProvider';
 import { queryKeys } from '@/lib/query-keys';
+import Providers from '@/components/Providers';
+import { purchaseIntentStore } from '@/hooks/purchaseIntent';
+import type { ListData } from '@/hooks/useShoppingListItems';
 
 const session = vi.hoisted(() => ({ status: 'authenticated', id: 'A' as string | null }));
 vi.mock('next-auth/react', () => ({
@@ -63,12 +73,6 @@ describe('session ownership observer', () => {
     other.clear();
   });
 });
-
-import { act, waitFor } from '@testing-library/react';
-import { onlineManager, useQuery, useQueryClient } from '@tanstack/react-query';
-import Providers from '@/components/Providers';
-import { purchaseIntentStore } from '@/hooks/purchaseIntent';
-import type { ListData } from '@/hooks/useShoppingListItems';
 
 describe('QueryProvider ownership without list consumers', () => {
   it.each(['logout', 'A-B-A'])('invalidates a deferred dispatch on %s', async (transition) => {
@@ -143,45 +147,169 @@ describe('QueryProvider ownership without list consumers', () => {
 });
 
 describe('account-bound mounted consumers', () => {
-  it('never renders A data under B, and keeps the client during a same-account refresh', () => {
-    session.status = 'authenticated';
-    session.id = 'A';
-    const snapshots: Array<{ id: string | null; values: unknown[] }> = [];
-    let client!: QueryClient;
-    function Consumer() {
-      client = useQueryClient();
-      const values = [queryKeys.list('x'), ['lists'], ['history'], ['favorites']].map(
-        (key) => useQuery({ queryKey: key, queryFn: async () => 'network', enabled: false }).data
+  it.each(['A', 'B', null])(
+    'hides A’s cache and defers dispatch until identity resolves to %s',
+    async (nextId) => {
+      session.status = 'authenticated';
+      session.id = 'A';
+      const snapshots: Array<{ status: string; id: string | null; values: unknown[] }> = [];
+      const keys = [queryKeys.list('x'), ['lists'], ['history'], ['favorites'], ['products', 'x']];
+      const read = vi.fn(async () => 'network');
+      let client!: QueryClient;
+      function Consumer() {
+        client = useQueryClient();
+        const values = keys.map(
+          (key) =>
+            useQuery({ queryKey: key, queryFn: read, enabled: session.status === 'loading' }).data
+        );
+        snapshots.push({ status: session.status, id: session.id, values });
+        return <div>{values.map((value) => String(value ?? '-')).join(',')}</div>;
+      }
+      const tree = () => (
+        <Providers>
+          <Consumer />
+        </Providers>
       );
-      snapshots.push({ id: session.id, values });
-      return <div>{values.map((value) => String(value ?? '-')).join(',')}</div>;
+      const view = render(tree());
+      const a = client;
+      for (const key of keys.slice(1)) a.setQueryData(key, 'A');
+      a.setQueryData(queryKeys.list('x'), {
+        id: 'x',
+        name: 'A',
+        items: [{ id: 'item', isPurchased: false }],
+      });
+      view.rerender(tree());
+      const store = purchaseIntentStore(a);
+      const { epoch } = store.beginRead('x');
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const fetchSpy = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValue(new Response(null, { status: 204 }));
+      const execute = vi.fn(async (dispatch: () => Promise<Response>) => {
+        await gate;
+        return dispatch();
+      });
+      const done = store.toggle(
+        'x',
+        'item',
+        execute,
+        vi.fn(),
+        vi.fn(),
+        () => undefined,
+        () => () => {}
+      );
+      expect(execute).toHaveBeenCalledTimes(1);
+      session.status = 'loading';
+      view.rerender(tree());
+      let settled = false;
+      void done.then(() => {
+        settled = true;
+      });
+      try {
+        await act(async () => {
+          release();
+        });
+        expect(view.container.textContent).toBe('');
+        expect(snapshots.some((snapshot) => snapshot.status === 'loading')).toBe(false);
+        expect(read).not.toHaveBeenCalled();
+        expect(fetchSpy).not.toHaveBeenCalled();
+        expect(settled).toBe(false);
+
+        session.status = nextId ? 'authenticated' : 'unauthenticated';
+        session.id = nextId;
+        view.rerender(tree());
+        if (nextId === 'A') {
+          expect(client).toBe(a);
+          expect(store.beginRead('x').epoch).toBe(epoch);
+          expect(await done).toBe('ack');
+          expect(fetchSpy).toHaveBeenCalledExactlyOnceWith('/api/lists/x/items/item', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{"isPurchased":true}',
+          });
+        } else {
+          expect(client).not.toBe(a);
+          expect(
+            client
+              .getQueryCache()
+              .getAll()
+              .every((query) => query.state.data === undefined)
+          ).toBe(true);
+          expect(a.getQueryCache().getAll()).toHaveLength(0);
+          expect(await done).toBe('cancelled');
+          expect(fetchSpy).not.toHaveBeenCalled();
+        }
+        expect(execute).toHaveBeenCalledTimes(1);
+      } finally {
+        fetchSpy.mockRestore();
+        view.unmount();
+      }
+    }
+  );
+
+  it('serves public content on first load without promoting the unverified cache', async () => {
+    session.status = 'loading';
+    session.id = null;
+    let client!: QueryClient;
+    function PublicContent() {
+      client = useQueryClient();
+      const { data } = useQuery({
+        queryKey: ['categories'],
+        queryFn: () => Promise.resolve('catalog'),
+      });
+      return <div>{data}</div>;
     }
     const tree = () => (
       <Providers>
-        <Consumer />
+        <PublicContent />
       </Providers>
     );
     const view = render(tree());
-    const a = client;
-    for (const key of [queryKeys.list('x'), ['lists'], ['history'], ['favorites']]) {
-      a.setQueryData(key, 'A');
-    }
+    expect(await view.findByText('catalog')).toBeVisible();
+    const provisional = client;
+    session.status = 'unauthenticated';
     view.rerender(tree());
-    session.status = 'loading';
-    session.id = null;
-    view.rerender(tree());
+    expect(client).not.toBe(provisional);
+    expect(await view.findByText('catalog')).toBeVisible();
+  });
+
+  it('does not invalidate an in-flight list read during Strict Mode replay', async () => {
     session.status = 'authenticated';
     session.id = 'A';
-    view.rerender(tree());
-    expect(client).toBe(a);
-    session.id = 'B';
-    view.rerender(tree());
-    expect(client).not.toBe(a);
-    expect(
-      snapshots
-        .filter((snapshot) => snapshot.id === 'B')
-        .every((snapshot) => snapshot.values.every((value) => value !== 'A'))
-    ).toBe(true);
-    view.unmount();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const read = vi.fn();
+    const data = { id: 'x', name: 'A list', items: [] };
+    function Consumer() {
+      const store = purchaseIntentStore(useQueryClient());
+      const query = useQuery({
+        queryKey: queryKeys.list('x'),
+        queryFn: async () => {
+          read();
+          const owner = store.beginRead('x');
+          await gate;
+          return store.tagRead(data, owner);
+        },
+      });
+      return <div>{query.data?.name}</div>;
+    }
+    const view = render(
+      <StrictMode>
+        <Providers>
+          <Consumer />
+        </Providers>
+      </StrictMode>
+    );
+    expect(read).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      release();
+    });
+    expect(await view.findByText('A list')).toBeVisible();
+    expect(read).toHaveBeenCalledTimes(1);
   });
 });

@@ -175,7 +175,7 @@ function unlockRows(state: ListLockState, itemIds: readonly string[]) {
   publishListLock(state);
 }
 
-export function useShoppingListItems(listId: string) {
+export function useShoppingListItems(listId: string, enabled = true) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const t = useTranslations('lists');
@@ -199,7 +199,7 @@ export function useShoppingListItems(listId: string) {
     queryFn: fetchWithIntent,
     structuralSharing: (old, data) =>
       intentStore.applyRead(old as ListData | undefined, data as ListData),
-    enabled: !!listId,
+    enabled: enabled && !!listId,
   });
 
   const items = list?.items || [];

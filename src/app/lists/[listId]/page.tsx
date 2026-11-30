@@ -44,7 +44,7 @@ export default function ShoppingListPage({ params }: { params: Promise<{ listId:
     isPurchaseDisabled,
     isListBusy,
     isCompleteDisabled,
-  } = useShoppingListItems(listId);
+  } = useShoppingListItems(listId, status === 'authenticated' && !!session?.user?.id);
 
   const handleToggle = async (itemId: string) => {
     const item = items.find((entry) => entry.id === itemId);

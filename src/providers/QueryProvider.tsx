@@ -2,7 +2,7 @@
 
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import type { MutableRefObject } from 'react';
 import { useSession } from 'next-auth/react';
 import { purchaseIntentStore } from '@/hooks/purchaseIntent';
@@ -29,14 +29,7 @@ function createClient() {
   });
 }
 
-const clientKeys = new WeakMap<QueryClient, number>();
-let nextClientKey = 0;
-function clientKey(client: QueryClient) {
-  if (!clientKeys.has(client)) clientKeys.set(client, ++nextClientKey);
-  return clientKeys.get(client);
-}
-
-export type IdentityHolder = { identity: string | null | undefined; client: QueryClient };
+export type IdentityHolder = { identity: string | null; client: QueryClient; generation: number };
 
 export function QueryProvider({
   children,
@@ -46,29 +39,45 @@ export function QueryProvider({
   holder: MutableRefObject<IdentityHolder | null>;
 }) {
   const { data, status } = useSession();
-  const identity =
-    status === 'loading' ? undefined : status === 'authenticated' ? (data?.user?.id ?? null) : null;
-  const [current, setCurrent] = useState(
-    () => holder.current ?? { identity, client: createClient() }
-  );
+  let identity: string | null | undefined;
+  if (status === 'unauthenticated') identity = null;
+  if (status === 'authenticated') identity = data?.user?.id || undefined;
+
+  const [provisionalClient] = useState(createClient);
+  const [current, setCurrent] = useState(() => holder.current);
   let selected = current;
-  if (identity !== undefined && current.identity !== undefined && identity !== current.identity) {
-    selected = { identity, client: createClient() };
-    setCurrent(selected);
-  } else if (identity !== undefined && current.identity === undefined) {
-    selected = { ...current, identity };
+  if (identity !== undefined && (!current || identity !== current.identity)) {
+    selected = { identity, client: createClient(), generation: (current?.generation ?? 0) + 1 };
     setCurrent(selected);
   }
-  useEffect(() => {
-    const previous = holder.current?.client;
-    if (previous && previous !== selected.client) purchaseIntentStore(previous).dispose();
+
+  useLayoutEffect(() => {
+    const previous = holder.current;
+    if (identity === undefined) {
+      if (previous) purchaseIntentStore(previous.client).suspendSession();
+      return;
+    }
+    if (!selected) return;
+    if (previous && previous.client !== selected.client) {
+      purchaseIntentStore(previous.client).dispose();
+      previous.client.clear();
+    }
     holder.current = selected;
-    purchaseIntentStore(selected.client).retainProvider();
-  }, [holder, selected]);
-  const queryClient = selected.client;
+    const store = purchaseIntentStore(selected.client);
+    store.retainProvider();
+    store.observeSession(status, identity);
+  }, [holder, identity, selected, status]);
+
+  // Once an account has been seen the subtree may contain account-scoped queries, including
+  // catalog queries. Withhold it until the same owner is verified or a fresh cache is selected.
+  if (identity === undefined && typeof selected?.identity === 'string') return null;
+  const verified = identity !== undefined && selected;
 
   return (
-    <QueryClientProvider key={clientKey(queryClient)} client={queryClient}>
+    <QueryClientProvider
+      key={verified ? verified.generation : 0}
+      client={verified ? verified.client : provisionalClient}
+    >
       {children}
       <ReactQueryDevtools initialIsOpen={false} />
     </QueryClientProvider>

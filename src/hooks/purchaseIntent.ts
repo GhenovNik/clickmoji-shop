@@ -49,6 +49,7 @@ export function purchaseIntentStore(client: QueryClient) {
 export class PurchaseIntentStore {
   private epoch = 0;
   private identity: string | null | undefined;
+  private sessionCheck?: { done: Promise<void>; resolve: () => void };
   private generation = 0;
   private appliedReads = new Map<string, number>();
   private appliedReadData = new WeakMap<ListData, Read>();
@@ -193,13 +194,35 @@ export class PurchaseIntentStore {
       }
     this.lists.clear();
     this.appliedReads.clear();
+    this.endSessionCheck();
+  }
+
+  suspendSession(cancelReads = true) {
+    if (!this.sessionCheck) {
+      let resolve!: () => void;
+      const done = new Promise<void>((resume) => {
+        resolve = resume;
+      });
+      this.sessionCheck = { done, resolve };
+    }
+    if (cancelReads) void this.client.cancelQueries();
+  }
+
+  private endSessionCheck() {
+    const check = this.sessionCheck;
+    this.sessionCheck = undefined;
+    check?.resolve();
   }
 
   observeSession(status: string, id: string | null) {
-    if (status === 'loading') return;
+    if (status === 'loading') {
+      this.suspendSession();
+      return;
+    }
     const identity = status === 'authenticated' ? id : null;
     if (this.identity === undefined) {
       this.identity = identity;
+      this.endSessionCheck();
       return;
     }
     if (identity !== this.identity) {
@@ -218,6 +241,11 @@ export class PurchaseIntentStore {
       } finally {
         this.resettingSession = false;
       }
+    }
+    if (this.sessionCheck) {
+      this.endSessionCheck();
+      // Connectivity may have returned while the QueryClientProvider was detached.
+      void this.client.resumePausedMutations();
     }
   }
 
@@ -271,7 +299,7 @@ export class PurchaseIntentStore {
     acquireRearm: Intent['acquireRearm'],
     watchRearm: Intent['watchRearm']
   ): Promise<'ack' | 'cancelled'> {
-    if (this.identity === null) return Promise.resolve('cancelled');
+    if (this.identity === null || this.sessionCheck) return Promise.resolve('cancelled');
     const data = this.client.getQueryData<ListData>(queryKeys.list(listId));
     const row = data?.items.find((item) => item.id === itemId);
     if (!row) return Promise.resolve('cancelled');
@@ -404,22 +432,18 @@ export class PurchaseIntentStore {
         item.active = intent;
         let failure: unknown;
         for (let attempt = 0; attempt < 4; attempt++) {
-          if (
-            !this.valid(intent) ||
-            ((intent.cycles > 0 || attempt > 0) && item.current !== intent)
-          )
-            break;
+          const ownsDispatch = () =>
+            this.valid(intent) &&
+            ((intent.cycles === 0 && attempt === 0) || item.current === intent);
+          while (ownsDispatch() && this.sessionCheck) await this.sessionCheck.done;
+          if (!ownsDispatch()) break;
           intent.state = 'delivering';
           try {
             let response: Response;
             try {
-              response = await intent.execute(() => {
-                if (
-                  !this.valid(intent) ||
-                  ((intent.cycles > 0 || attempt > 0) && item.current !== intent)
-                ) {
-                  throw new Error('Intent no longer owns dispatch');
-                }
+              response = await intent.execute(async () => {
+                while (ownsDispatch() && this.sessionCheck) await this.sessionCheck.done;
+                if (!ownsDispatch()) throw new Error('Intent no longer owns dispatch');
                 return fetch(`/api/lists/${listId}/items/${itemId}`, {
                   method: 'PUT',
                   headers: { 'Content-Type': 'application/json' },
