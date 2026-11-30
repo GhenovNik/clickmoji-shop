@@ -8,6 +8,7 @@ import {
   changedUsBatches,
   describePlan,
   entryOf,
+  isUsBatchId,
   mergeManifest,
   nextUsRegistry,
   parseUsCandidates,
@@ -127,6 +128,13 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   }
   const registryRaw = registryFile as Record<string, unknown> | undefined;
   const usRegistry = parseUsRegistry(registryRaw?.us);
+  const issuedUs = new Set(usRegistry.issued.map(({ batch }) => batch));
+  const missingUs = committed.filter(({ batch }) => isUsBatchId(batch) && !issuedUs.has(batch));
+  if (missingUs.length > 0) {
+    throw new UsPlanError(
+      `${registryPath}: missing issued US IDs: ${missingUs.map(({ batch }) => batch).join(', ')}; restore the registry before rebuilding`
+    );
+  }
   const changed = changedUsBatches(committed, batches, usRegistry);
   if (changed.length > 0) {
     throw new UsPlanError(

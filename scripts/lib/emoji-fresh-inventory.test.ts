@@ -85,7 +85,10 @@ function inventoryOf(imported: number, options: { extra?: boolean } = {}) {
 }
 
 // Plans both sides for one inventory, as scripts/emoji-rebuild-all.sh does with --snapshot.
-function planBoth(inventory: unknown, file: UsCandidatesFile = us) {
+function planBoth(
+  inventory: unknown,
+  file: UsCandidatesFile = { ...us, adoptProductIds: US_ORDER.map((_, i) => `us-${i}`) }
+) {
   const usPlan = planUsBatches(file, snapshotFromInput(inventory), OTHERS);
   const refreshPlan = planRefreshBatches(refreshProductsOf(inventory), {
     ...legacyLabelsOf(manifest),

@@ -344,3 +344,25 @@ export function nextRefreshRegistry(
     ...(registry.us !== undefined && { us: registry.us }),
   };
 }
+
+/**
+ * Fails closed when a refresh ID that the manifest names is missing from the registry. nextRefreshRegistry
+ * only keeps the IDs it holds and the planned ones, so writing such a plan would drop the ID for good and
+ * a later plan could issue its number again to other content (AGE-1465 #19). Restore the registry, or
+ * migrate the listed entries into it by hand, before planning.
+ */
+export function requireRegistryCovers(
+  registry: RefreshRegistry,
+  manifestIds: readonly string[]
+): void {
+  const known = new Set(registry.issued.map((entry) => entry.batch));
+  const missing = [...new Set(manifestIds.filter((id) => isRefreshId(id)))]
+    .filter((id) => !known.has(id))
+    .sort();
+  if (missing.length > 0) {
+    throw new UsPlanError(
+      `refresh-ids.json does not list ${missing.join(', ')}, which the manifest still names. ` +
+        'The plan would drop these IDs from the registry and could issue them again; restore refresh-ids.json, then rerun'
+    );
+  }
+}

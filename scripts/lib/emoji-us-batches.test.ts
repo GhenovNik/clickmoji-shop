@@ -352,6 +352,48 @@ describe('committed US plan', () => {
   });
 });
 
+// AGE-1465 #20: an exact name and category match to an existing product is not provenance by itself.
+describe('US planner provenance (AGE-1465 #20)', () => {
+  const existingInventory = () =>
+    snapshotFromInput({
+      format: 'clickmoji-catalog-inventory',
+      version: 1,
+      categories: [
+        { name: 'Молочные продукты', products: [] },
+        {
+          name: 'Напитки',
+          products: [{ id: 'p-1', name: 'Товар 1', nameEn: 'Item 1', variants: [] }],
+        },
+      ],
+    });
+
+  it('refuses an exact match to an existing product without its ID in adoptProductIds', () => {
+    expect(() => planUsBatches(fixtureFile(), existingInventory())).toThrow(
+      /without a recorded provenance/
+    );
+  });
+
+  it('plans the update only after the operator adopts that product ID', () => {
+    const batches = planUsBatches(fixtureFile({ adoptProductIds: ['p-1'] }), existingInventory());
+    const item = batches.flatMap((b) => b.items).find((i) => i.name === 'Товар 1');
+    expect(item).toMatchObject({ action: 'update-image', productId: 'p-1', refresh: true });
+  });
+
+  it('does not adopt a different product ID than the one that matched', () => {
+    expect(() =>
+      planUsBatches(fixtureFile({ adoptProductIds: ['p-999'] }), existingInventory())
+    ).toThrow(/without a recorded provenance/);
+  });
+
+  it('refuses a duplicate or empty adoptProductIds entry at parse time', () => {
+    const raw = JSON.parse(JSON.stringify(fixtureFile())) as Record<string, unknown>;
+    expect(() => parseUsCandidates({ ...raw, adoptProductIds: ['p-1', 'p-1'] })).toThrow(
+      UsPlanError
+    );
+    expect(() => parseUsCandidates({ ...raw, adoptProductIds: [''] })).toThrow(UsPlanError);
+  });
+});
+
 describe('parseArgs', () => {
   it('accepts --dry-run, --dir and --snapshot', () => {
     expect(parseArgs(['--dry-run', '--dir', 'x', '--snapshot', 'y.json'])).toEqual({

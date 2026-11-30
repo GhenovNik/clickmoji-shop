@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { PrismaClient } from '@prisma/client';
@@ -46,6 +46,17 @@ import {
 // committed: it lists the picture URL the operator saw on each replaced category, see the README.
 
 const MANIFESTS = ['docs/emoji-batches/manifest.json', 'docs/emoji-batches/queue-manifest.json'];
+
+// A rebuild that was killed, or a recovery that has not finished, leaves .emoji-rebuild.lock behind. The
+// manifest it leaves may mix two generations, so nothing is read from it until the recovery has run
+// (AGE-1465 #17). The lock is checked by its presence alone: an owner that is gone is still a pending recovery.
+export function assertNoPendingRebuild(root: string = process.cwd()) {
+  if (existsSync(join(root, '.emoji-rebuild.lock'))) {
+    throw new Error(
+      'Есть незавершённая пересборка: .emoji-rebuild.lock. Импорт остановлен, ничего не прочитано. Сначала: bash scripts/emoji-rebuild-recover.sh'
+    );
+  }
+}
 
 function argument(name: string) {
   const index = process.argv.indexOf(name);
@@ -297,6 +308,7 @@ export async function main() {
     );
   }
 
+  assertNoPendingRebuild();
   const manifest = MANIFESTS.flatMap(
     (path) => JSON.parse(readFileSync(path, 'utf8')) as ManifestBatch[]
   );

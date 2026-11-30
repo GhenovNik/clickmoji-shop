@@ -19,6 +19,7 @@ import {
   parseRefreshRegistry,
   planRefreshBatches,
   refreshProductsOf,
+  requireRegistryCovers,
   staleRefreshFiles,
   type RefreshRegistry,
 } from './lib/emoji-refresh-batches';
@@ -99,6 +100,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   const registry: RefreshRegistry = existsSync(registryPath)
     ? parseRefreshRegistry(readJsonFile(registryPath))
     : { schema_version: 1, issued: [] };
+  // Every refresh ID the manifest or the --previous manifest names must be in the registry (AGE-1465 #19).
+  requireRegistryCovers(
+    registry,
+    [...existing, ...previous].map((entry) => entry.batch)
+  );
   const batches = planRefreshBatches(products, {
     ...legacyLabelsOf(existing),
     reserved,

@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import {
   closeSync,
   constants,
+  fstatSync,
   fsyncSync,
   linkSync,
   lstatSync,
@@ -138,6 +139,7 @@ export function writeExportNoOverwrite(
   const temp = `${dir}/.${basename(dest)}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
 
   let fd: number | undefined;
+  let ours: ReturnType<typeof fstatSync>;
   try {
     fd = openSync(
       temp,
@@ -146,18 +148,19 @@ export function writeExportNoOverwrite(
     );
     writeAll(fd, Buffer.from(content, 'utf8'));
     fsyncSync(fd);
+    ours = fstatSync(fd);
     closeSync(fd);
     fd = undefined;
   } catch (error) {
     if (fd !== undefined) closeSyncQuietly(fd);
-    rmSync(temp, { force: true });
+    removeQuietly(temp);
     throw error;
   }
 
   try {
     linkSync(temp, dest);
   } catch (error) {
-    rmSync(temp, { force: true });
+    removeQuietly(temp);
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
       throw new ExportRefused(
         'the export file already exists and is never overwritten; choose a new name'
@@ -165,29 +168,39 @@ export function writeExportNoOverwrite(
     }
     throw error;
   }
-  // The re-check after the link: the folder must still be the checked one (same path, owner and
-  // device/inode), and the new name must be the file this call wrote. Otherwise the entry we placed is
-  // removed, and nothing is reported as written.
-  let sameFile = false;
-  let folderHeld = false;
   try {
     const placed = lstatSync(dest);
-    const ours = lstatSync(temp);
-    sameFile = placed.dev === ours.dev && placed.ino === ours.ino;
     const folderNow = lstatSync(dir);
-    folderHeld =
-      realpathSync(dir) === dir &&
-      (uid === undefined || folderNow.uid === uid) &&
-      folderNow.dev === folderBefore.dev &&
-      folderNow.ino === folderBefore.ino;
+    if (
+      placed.dev !== ours.dev ||
+      placed.ino !== ours.ino ||
+      realpathSync(dir) !== dir ||
+      (uid !== undefined && folderNow.uid !== uid) ||
+      folderNow.dev !== folderBefore.dev ||
+      folderNow.ino !== folderBefore.ino
+    ) {
+      throw new ExportRefused('the output folder changed during the write');
+    }
+  } catch (error) {
+    try {
+      const placed = lstatSync(dest, { throwIfNoEntry: false });
+      if (placed?.dev === ours.dev && placed.ino === ours.ino) unlinkSync(dest);
+    } catch {
+      // Preserve the export failure even if the destination can no longer be removed.
+    }
+    throw error;
   } finally {
-    rmSync(temp, { force: true });
-  }
-  if (!sameFile || !folderHeld) {
-    if (sameFile) unlinkSync(dest);
-    throw new ExportRefused('the output folder changed during the write; the export was removed');
+    removeQuietly(temp);
   }
   return dest;
+}
+
+function removeQuietly(path: string): void {
+  try {
+    rmSync(path, { force: true });
+  } catch {
+    // Cleanup cannot change the outcome of a verified publish or hide its original failure.
+  }
 }
 
 function closeSyncQuietly(fd: number): void {

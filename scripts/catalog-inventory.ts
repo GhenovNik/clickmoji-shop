@@ -5,6 +5,7 @@ import { safeErrorTag } from '../src/lib/services/catalog-image-http';
 import {
   DEFAULT_DB_TIMEOUT_MS,
   DEFAULT_HEAD_CONCURRENCY,
+  MAX_HEAD_CONCURRENCY,
   DEFAULT_SIZE_THRESHOLD_BYTES,
   MAX_DB_TIMEOUT_MS,
   buildCatalogInventory,
@@ -35,6 +36,7 @@ class UsageError extends Error {}
 
 // Node's timers hold a delay of at most 2^31-1 ms; a larger AbortSignal.timeout throws or fires early.
 const MAX_TIMER_MS = 2_147_483_647;
+// The most parallel HEAD requests the CLI starts (AGE-1465 review: an unbounded --concurrency).
 
 const USAGE = [
   'Usage: DATABASE_URL=... npx tsx scripts/catalog-inventory.ts --out <file.json> [options]',
@@ -46,7 +48,7 @@ const USAGE = [
   '  --out <file.json>          New export file in an existing private folder you own, outside the repository (required; never overwritten)',
   `  --timeout-ms <ms>          Per-URL HEAD timeout (default 15000, at most ${MAX_TIMER_MS})`,
   `  --db-timeout-ms <ms>       Bound of the one read-only database transaction (default ${DEFAULT_DB_TIMEOUT_MS}, at most ${MAX_DB_TIMEOUT_MS})`,
-  `  --concurrency <n>          Parallel HEAD workers (default ${DEFAULT_HEAD_CONCURRENCY})`,
+  `  --concurrency <n>          Parallel HEAD workers (default ${DEFAULT_HEAD_CONCURRENCY}, at most ${MAX_HEAD_CONCURRENCY})`,
   `  --size-threshold <bytes>   Oversize threshold (default ${DEFAULT_SIZE_THRESHOLD_BYTES})`,
   '  -h, --help                 Show this help message',
 ].join('\n');
@@ -72,8 +74,12 @@ export function parseFlags(argv: string[]): Partial<Record<ValueFlag, string>> {
     const eq = arg.startsWith('--') ? arg.indexOf('=') : -1;
     const name = eq < 0 ? arg : arg.slice(0, eq);
     if (!(VALUE_FLAGS as readonly string[]).includes(name)) {
+      // The text of an unknown argument is never printed: an operator may pass a DATABASE_URL by mistake,
+      // and that URL carries credentials. Only the position is reported (AGE-1465 review, catalog-inventory).
       throw new UsageError(
-        name.startsWith('-') ? `Unknown option: ${name}` : `Unexpected argument: ${name}`
+        name.startsWith('-')
+          ? `Unknown option at argument ${i + 1}`
+          : `Unexpected argument at position ${i + 1} (value not shown)`
       );
     }
     const flag = name as ValueFlag;
@@ -117,10 +123,13 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     '--db-timeout-ms',
     MAX_DB_TIMEOUT_MS
   );
+  // A hard ceiling: mapWithConcurrency starts one worker per URL up to this number, so an unbounded value
+  // would open the whole catalogue's HEAD workload at once and turn healthy images into unknowns.
   const concurrency = positiveInt(
     flags['--concurrency'],
     DEFAULT_HEAD_CONCURRENCY,
-    '--concurrency'
+    '--concurrency',
+    MAX_HEAD_CONCURRENCY
   );
   const sizeThresholdBytes = positiveInt(
     flags['--size-threshold'],

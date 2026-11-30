@@ -63,6 +63,11 @@ describe('parseManifest (AGE-1465 #11)', () => {
     [[entry({ batch: 7 })], 'manifest.json: entry [0]: "batch" must be an ID'],
     [[entry({ kind: 'both' })], 'entry [0]: "kind" must be "universal" or "text"'],
     [[entry({ file: 3 })], 'entry [0]: "file" must be a string'],
+    [[entry({ file: undefined })], 'entry [0]: "file" must be a string'],
+    [[entry({ cells: [] })], 'entry [0]: "cells" must be a list of 1 to 9 cells'],
+    [[entry({ cells: [cell(), cell()] })], '"cell" must be unique'],
+    [[entry({ cells: [cell({ cell: 2 })] })], '"cell" must be unique'],
+
     [[entry({ cells: undefined })], 'entry [0]: "cells" must be a list'],
     [[entry(), entry({ cells: 'none' })], 'entry [1]: "cells" must be a list'],
     [[entry({ cells: [null] })], 'entry [0] cell [0] must be an object'],

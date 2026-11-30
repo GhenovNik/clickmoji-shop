@@ -11,7 +11,9 @@
 #
 # This script puts the previous output back from the backup and clears the lock. It is fail-closed:
 # it changes nothing unless the lock is there, its owner PID is readable and no longer running, and the
-# backup is inside this repository and whole. Anything else is an error that names what to check.
+# backup is inside this repository, contains no symlinks, is whole and records whether a registry existed.
+# Anything else is an error that names what to check. Only one recovery runs at a time: it holds
+# .emoji-rebuild.lock/recovering from the first look at the lock until the lock is removed (AGE-1465 #21).
 # If the run had been killed after the last move but before it printed "published", the previous output
 # is restored all the same: that is a consistent state, and the rebuild can be run again.
 #
@@ -22,6 +24,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+ROOT_REAL="$(cd -P "$ROOT" && pwd -P)"
 
 fail() {
   echo "emoji-rebuild-recover: $1" >&2
@@ -35,6 +38,21 @@ if [ ! -d "$LOCK" ]; then
   fail "no $LOCK: no rebuild was interrupted, nothing to recover"
 fi
 
+# Exclusive ownership comes before any read of the lock. The marker lives inside the lock, so a rebuild
+# cannot start meanwhile (its mkdir of the lock fails), and a second recovery cannot interleave with this one.
+RECOVERING_MINE=0
+recovery_trap() {
+  if [ "$RECOVERING_MINE" = 1 ]; then
+    rm -rf "$LOCK/recovering" 2>/dev/null || true
+  fi
+}
+trap recovery_trap EXIT
+if ! mkdir "$LOCK/recovering" 2>/dev/null; then
+  fail "another recovery holds $LOCK/recovering, or an earlier recovery was killed (its pid, if any: $(cat "$LOCK/recovering/owner" 2>/dev/null || echo unknown)). Check with ps that no emoji-rebuild-recover.sh is running, then remove $LOCK/recovering by hand and rerun. Nothing was changed"
+fi
+RECOVERING_MINE=1
+echo "$$" > "$LOCK/recovering/owner"
+
 OWNER_PID="$(cat "$LOCK/owner" 2>/dev/null || true)"
 case "$OWNER_PID" in
   '' | *[!0-9]*)
@@ -45,13 +63,29 @@ if kill -0 "$OWNER_PID" 2>/dev/null; then
   fail "process $OWNER_PID is running: a rebuild may still be writing, or the pid was reused (check: ps -p $OWNER_PID -o pid=,command=). Nothing was changed"
 fi
 
-BACKUP="$(cat "$LOCK/backup" 2>/dev/null || true)"
+# The backup record is absent only when the run never reached publish: the path is written before the
+# first move. A record that exists but cannot be read is an error, never a sign that nothing started.
+BACKUP=""
+if [ -e "$LOCK/backup" ] || [ -L "$LOCK/backup" ]; then
+  if [ -L "$LOCK/backup" ] || [ ! -f "$LOCK/backup" ] || [ ! -r "$LOCK/backup" ]; then
+    fail "$LOCK/backup is present but unreadable. The lock is kept; check the record by hand. Nothing was changed"
+  fi
+  BACKUP="$(cat "$LOCK/backup" 2>/dev/null)" || fail "$LOCK/backup could not be read. The lock is kept. Nothing was changed"
+  if [ -z "$BACKUP" ]; then
+    fail "$LOCK/backup is empty. The lock is kept; check the record by hand. Nothing was changed"
+  fi
+  case "$BACKUP" in
+    *$'\n'*) fail "$LOCK/backup holds more than one line. The lock is kept. Nothing was changed" ;;
+  esac
+fi
+
 if [ -f "$LOCK/rollback-incomplete" ]; then
   recorded="$(cat "$LOCK/rollback-incomplete" 2>/dev/null || true)"
   if [ -z "$BACKUP" ] || [ "$recorded" != "$BACKUP" ]; then
     fail "the incomplete rollback has no consistent backup path. The lock is kept; check both records before retrying"
   fi
 fi
+
 if [ -z "$BACKUP" ]; then
   # The path is recorded only after the backup is whole and just before the first move, so the
   # interrupted run never touched the live output.
@@ -62,15 +96,45 @@ else
     "$ROOT"/.emoji-rebuild-backup.*) ;;
     *) fail "the backup path in $LOCK/backup is not a .emoji-rebuild-backup.* folder of this repository. Nothing was changed" ;;
   esac
+  if [ -L "$BACKUP" ] || [ ! -d "$BACKUP" ]; then
+    fail "the backup $BACKUP is missing or is a symlink. Nothing was changed"
+  fi
+  # The resolved folder must still be a backup folder of this repository, so no ancestor link can redirect it.
+  BACKUP_REAL="$(cd -P "$BACKUP" 2>/dev/null && pwd -P)" || fail "the backup $BACKUP cannot be resolved. Nothing was changed"
+  case "$BACKUP_REAL" in
+    "$ROOT_REAL"/.emoji-rebuild-backup.*) ;;
+    *) fail "the backup $BACKUP resolves outside this repository. Nothing was changed" ;;
+  esac
   PREVIOUS="$BACKUP/previous"
   if [ ! -d "$PREVIOUS/batches" ] || [ ! -f "$PREVIOUS/manifest.json" ]; then
     fail "the backup $BACKUP is incomplete (batches/ and manifest.json are required). Restore by hand from it or from git. Nothing was changed"
   fi
+  if [ -n "$(find "$BACKUP" -type l -print -quit)" ]; then
+    fail "the backup $BACKUP contains a symlink. Nothing was changed"
+  fi
+  # The registry state was recorded before the backup was published. Without it, recovery cannot tell
+  # whether refresh-ids.json must come back or must be removed, so it stops here.
+  REGISTRY_STATE="$(cat "$BACKUP/registry-state" 2>/dev/null || true)"
+  case "$REGISTRY_STATE" in
+    present)
+      if [ ! -f "$PREVIOUS/refresh-ids.json" ]; then
+        fail "the backup $BACKUP records a registry, but refresh-ids.json is missing. Lock and backup are kept. Nothing was changed"
+      fi
+      ;;
+    absent)
+      if [ -e "$PREVIOUS/refresh-ids.json" ]; then
+        fail "the backup $BACKUP records no registry, but holds refresh-ids.json. Lock and backup are kept. Nothing was changed"
+      fi
+      ;;
+    *)
+      fail "the backup $BACKUP has no readable registry record (registry-state). Lock and backup are kept. Nothing was changed"
+      ;;
+  esac
   # Files are copied, never moved, so the backup stays whole until the copy-back has finished.
   rm -rf "$TARGET/batches"
   cp -Rp "$PREVIOUS/batches" "$TARGET/batches" || fail "copying batches/ back failed; the backup is kept in $BACKUP"
   cp -p "$PREVIOUS/manifest.json" "$TARGET/manifest.json" || fail "copying manifest.json back failed; the backup is kept in $BACKUP"
-  if [ -f "$PREVIOUS/refresh-ids.json" ]; then
+  if [ "$REGISTRY_STATE" = present ]; then
     cp -p "$PREVIOUS/refresh-ids.json" "$TARGET/refresh-ids.json" || fail "copying refresh-ids.json back failed; the backup is kept in $BACKUP"
   else
     rm -f "$TARGET/refresh-ids.json"
@@ -80,7 +144,7 @@ else
   if ! diff -r "$PREVIOUS/batches" "$TARGET/batches" >/dev/null 2>&1 || ! cmp -s "$PREVIOUS/manifest.json" "$TARGET/manifest.json"; then
     fail "the restored batches/ or manifest.json differ from the backup $BACKUP. Lock and backup are kept. Nothing else was changed"
   fi
-  if [ -f "$PREVIOUS/refresh-ids.json" ]; then
+  if [ "$REGISTRY_STATE" = present ]; then
     cmp -s "$PREVIOUS/refresh-ids.json" "$TARGET/refresh-ids.json" || fail "the restored refresh-ids.json differs from the backup $BACKUP. Lock and backup are kept. Nothing else was changed"
   elif [ -e "$TARGET/refresh-ids.json" ]; then
     fail "refresh-ids.json is still present, but the backup $BACKUP had none. Lock and backup are kept. Nothing else was changed"
@@ -90,6 +154,8 @@ fi
 
 # The staged copy of the interrupted run is scratch. Other .emoji-rebuild-backup.* folders are not
 # touched: one may hold the output of an earlier failed rollback, and only the operator knows.
+# Order: stage, then the lock (which also removes the recovering marker), and the backup last. A kill
+# after the lock is gone leaves only a backup folder, which the report below names.
 rm -rf "$ROOT"/.emoji-rebuild-stage.*
 rm -rf "$LOCK"
 if [ -n "$BACKUP" ]; then

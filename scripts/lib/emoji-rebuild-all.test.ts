@@ -11,6 +11,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -394,6 +395,84 @@ describe('emoji-rebuild-all after SIGKILL (AGE-1465 #19)', () => {
     expect(digest(fx.target)).toBe(before);
     expect(existsSync(lockOf(fx))).toBe(true);
     expect(existsSync(hollow)).toBe(true);
+  });
+
+  it('refuses a second recovery while another holds the recovering marker, and changes nothing (AGE-1465 #21)', () => {
+    const fx = makeFixture(true);
+    runRebuild(fx, [killDuringPublish]);
+    const halfPublished = digest(fx.target);
+    const leftBefore = leftovers(fx.root);
+    mkdirSync(join(lockOf(fx), 'recovering'));
+    writeFileSync(join(lockOf(fx), 'recovering', 'owner'), `${process.pid}\n`);
+
+    const second = runRecover(fx);
+
+    expect(second.status).toBe(1);
+    expect(second.stderr).toContain('another recovery holds');
+    expect(digest(fx.target)).toBe(halfPublished);
+    expect(leftovers(fx.root)).toEqual(leftBefore);
+    // The refused recovery must not remove the marker that belongs to the other one.
+    expect(existsSync(join(lockOf(fx), 'recovering'))).toBe(true);
+  });
+
+  it('refuses recovery when the backup record exists but cannot be read, and keeps the lock (AGE-1465 #23)', () => {
+    const fx = makeFixture(true);
+    runRebuild(fx, [killDuringPublish]);
+    const halfPublished = digest(fx.target);
+    rmSync(join(lockOf(fx), 'backup'));
+    mkdirSync(join(lockOf(fx), 'backup'));
+
+    const recovered = runRecover(fx);
+
+    expect(recovered.status).toBe(1);
+    expect(recovered.stderr).toContain('is present but unreadable');
+    expect(digest(fx.target)).toBe(halfPublished);
+    expect(existsSync(lockOf(fx))).toBe(true);
+    expect(existsSync(join(lockOf(fx), 'recovering'))).toBe(false);
+  });
+
+  it('refuses recovery when the backup record is empty, and changes nothing (AGE-1465 #23)', () => {
+    const fx = makeFixture(true);
+    runRebuild(fx, [killDuringPublish]);
+    const halfPublished = digest(fx.target);
+    writeFileSync(join(lockOf(fx), 'backup'), '');
+
+    const recovered = runRecover(fx);
+
+    expect(recovered.status).toBe(1);
+    expect(recovered.stderr).toContain('is empty');
+    expect(digest(fx.target)).toBe(halfPublished);
+    expect(existsSync(lockOf(fx))).toBe(true);
+  });
+
+  it('refuses recovery when the backup contains a symlink, and changes nothing (AGE-1465 #22)', () => {
+    const fx = makeFixture(true);
+    runRebuild(fx, [killDuringPublish]);
+    const backup = readFileSync(join(lockOf(fx), 'backup'), 'utf8').trim();
+    symlinkSync('/etc/hosts', join(backup, 'previous', 'batches', 'link'));
+    const halfPublished = digest(fx.target);
+
+    const recovered = runRecover(fx);
+
+    expect(recovered.status).toBe(1);
+    expect(recovered.stderr).toContain('contains a symlink');
+    expect(digest(fx.target)).toBe(halfPublished);
+    expect(existsSync(lockOf(fx))).toBe(true);
+  });
+
+  it('refuses recovery when the backup has no registry record, and changes nothing (AGE-1465 #22)', () => {
+    const fx = makeFixture(true);
+    runRebuild(fx, [killDuringPublish]);
+    const backup = readFileSync(join(lockOf(fx), 'backup'), 'utf8').trim();
+    rmSync(join(backup, 'registry-state'));
+    const halfPublished = digest(fx.target);
+
+    const recovered = runRecover(fx);
+
+    expect(recovered.status).toBe(1);
+    expect(recovered.stderr).toContain('no readable registry record');
+    expect(digest(fx.target)).toBe(halfPublished);
+    expect(existsSync(lockOf(fx))).toBe(true);
   });
 
   it('has nothing to recover without a lock', () => {

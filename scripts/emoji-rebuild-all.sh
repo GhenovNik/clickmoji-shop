@@ -67,7 +67,6 @@ PREVIOUS=""
 PUBLISHING=0
 PUBLISHED=0
 HAD_REGISTRY=0
-MOVED_ASIDE=0
 KEEP_LOCK=0
 
 # Puts the previous output back from the backup copy. Files are copied, never moved, so the backup
@@ -85,32 +84,36 @@ restore_previous() {
 
 cleanup() {
   # Under set -e a failing rm must not end the trap before the lock is released, so every step is guarded.
+  # The backup is deleted last: once the lock is gone, the backup is only a leftover that recovery reports.
+  local discard_backup=1
   if [ "$PUBLISHING" = 1 ] && [ "$PUBLISHED" = 0 ]; then
-    if [ "$MOVED_ASIDE" = 0 ]; then
-      # The first move failed, so the live output was never touched: nothing to restore.
+    # Judged by the filesystem, not by an in-memory flag: a signal can arrive after mv has renamed
+    # batches/ but before the flag is set. replaced-batches exists only once that rename has happened.
+    if [ ! -e "$STAGE/replaced-batches" ]; then
+      # The first move never took effect, so the live output was never touched: nothing to restore.
       echo "emoji-rebuild-all: publish did not start, docs/emoji-batches is unchanged" >&2
-      rm -rf "$BACKUP" 2>/dev/null || echo "emoji-rebuild-all: could not remove $BACKUP" >&2
     elif restore_previous; then
-      rm -rf "$BACKUP" 2>/dev/null || echo "emoji-rebuild-all: could not remove $BACKUP" >&2
       echo "emoji-rebuild-all: publish did not finish, the previous batches/, refresh-ids.json and manifest.json are back" >&2
     else
       # The rollback did not finish, so docs/emoji-batches may mix two generations. The lock stays and
       # rollback-incomplete names the backup: the next rebuild refuses until the recovery has restored
       # the whole backup, checked it and removed the lock (AGE-1465 Poco r2 B2).
       KEEP_LOCK=1
+      discard_backup=0
       printf '%s\n' "$BACKUP" > "$LOCK/rollback-incomplete" 2>/dev/null || echo "emoji-rebuild-all: could not write $LOCK/rollback-incomplete" >&2
       echo "emoji-rebuild-all: automatic rollback failed; the previous output is kept in $BACKUP (batches/, refresh-ids.json, manifest.json); the lock stays. Restore with: bash scripts/emoji-rebuild-recover.sh" >&2
     fi
-  elif [ -n "$BACKUP" ]; then
-    rm -rf "$BACKUP" 2>/dev/null || echo "emoji-rebuild-all: could not remove $BACKUP" >&2
   fi
   if [ -n "$STAGE" ]; then
     rm -rf "$STAGE" 2>/dev/null || echo "emoji-rebuild-all: could not remove staging $STAGE" >&2
   fi
-  # The lock holds owner and backup files, so it is removed as a whole; it is ours until this point.
-  # A failed rollback keeps it, so the rebuild stays blocked until the recovery has run.
+  # The lock is released before the backup it names. A failed rollback keeps it, so the rebuild stays
+  # blocked until the recovery has run.
   if [ "$KEEP_LOCK" = 0 ]; then
-    rm -rf "$LOCK" 2>/dev/null || true
+    rm -rf "$LOCK" 2>/dev/null || discard_backup=0
+  fi
+  if [ "$discard_backup" = 1 ] && [ -n "$BACKUP" ]; then
+    rm -rf "$BACKUP" 2>/dev/null || echo "emoji-rebuild-all: could not remove $BACKUP" >&2
   fi
 }
 trap cleanup EXIT
@@ -157,15 +160,21 @@ if [ -f "$TARGET/refresh-ids.json" ]; then
   cp -p "$TARGET/refresh-ids.json" "$PREVIOUS/refresh-ids.json" || fail "saving the previous refresh-ids.json failed, nothing was changed"
   HAD_REGISTRY=1
 fi
+# Persisted for recovery: whether a registry existed before this run. Recovery cannot restore the
+# registry state without it, so it is written and checked before the backup is recorded.
+if [ "$HAD_REGISTRY" = 1 ]; then
+  printf '%s\n' present > "$BACKUP/registry-state" || fail "recording the previous registry state failed, nothing was changed"
+else
+  printf '%s\n' absent > "$BACKUP/registry-state" || fail "recording the previous registry state failed, nothing was changed"
+fi
 
 # Publish. The rollback is armed before the first move. manifest.json is replaced last, by one rename.
-# The backup path goes into the lock first, so a run killed during publish leaves it on record.
-echo "$BACKUP" > "$LOCK/backup"
+# The backup path goes into the lock first, so a run killed during publish leaves it on record. The
+# record must be written: without it a killed run would look as if it had not started to publish.
+printf '%s\n' "$BACKUP" > "$LOCK/backup" || fail "recording the backup path in $LOCK failed, nothing was changed"
 PUBLISHING=1
-# MOVED_ASIDE is set only after this move succeeds: if it fails, the live batches/ is still in place
-# and the cleanup must not restore anything over it.
+# A move that signals failure stops here; cleanup judges by the filesystem whether batches/ was moved aside.
 mv "$TARGET/batches" "$STAGE/replaced-batches" || fail "moving the previous batches/ aside failed"
-MOVED_ASIDE=1
 mv "$STAGED/batches" "$TARGET/batches" || fail "publishing batches/ failed"
 mv "$STAGED/refresh-ids.json" "$TARGET/refresh-ids.json" || fail "publishing refresh-ids.json failed"
 mv "$STAGED/manifest.json" "$TARGET/manifest.json" || fail "publishing manifest.json failed"

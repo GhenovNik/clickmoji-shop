@@ -68,18 +68,29 @@ export function parseManifest(raw: unknown, path: string): ManifestEntry[] {
     if (entry.kind !== 'universal' && entry.kind !== 'text') {
       throw new UsPlanError(`${at}: "kind" must be "universal" or "text"`);
     }
-    for (const field of ['file', 'fileEn'] as const) {
-      if (entry[field] !== undefined && typeof entry[field] !== 'string') {
-        throw new UsPlanError(`${at}: "${field}" must be a string`);
-      }
+    if (typeof entry.file !== 'string' || entry.file.trim() === '') {
+      throw new UsPlanError(`${at}: "file" must be a string`);
     }
-    if (!Array.isArray(entry.cells)) throw new UsPlanError(`${at}: "cells" must be a list`);
+    if (entry.fileEn !== undefined && typeof entry.fileEn !== 'string') {
+      throw new UsPlanError(`${at}: "fileEn" must be a string`);
+    }
+    if (!Array.isArray(entry.cells) || entry.cells.length === 0 || entry.cells.length > 9) {
+      throw new UsPlanError(`${at}: "cells" must be a list of 1 to 9 cells`);
+    }
+    const slots = new Set<number>();
+    const cellCount = entry.cells.length;
     entry.cells.forEach((cell: unknown, cellIndex) => {
       const where = `${at} cell [${cellIndex}]`;
       if (!isObject(cell)) throw new UsPlanError(`${where} must be an object`);
       if (typeof cell.cell !== 'number' || !Number.isInteger(cell.cell) || cell.cell < 1) {
         throw new UsPlanError(`${where}: "cell" must be a positive integer`);
       }
+      if (cell.cell > cellCount || slots.has(cell.cell)) {
+        throw new UsPlanError(
+          `${where}: "cell" must be unique and no larger than the number of cells`
+        );
+      }
+      slots.add(cell.cell);
       for (const field of ['category', 'name', 'nameEn'] as const) {
         const value = cell[field];
         if (typeof value !== 'string' || value.trim() === '') {
@@ -115,6 +126,12 @@ function numberOfId(id: string): number | null {
   return match ? Number(match[1]) : null;
 }
 
+export function isUsBatchId(id: string): boolean {
+  const number = numberOfId(id);
+  const lastHistorical = id.startsWith('text-') ? LEGACY_MAX.text : LEGACY_MAX.batch;
+  return number !== null && number > lastHistorical && number < REFRESH_FIRST_NUMBER;
+}
+
 /**
  * Fails when an entry the ledger does not own sits in the US number range (the historical
  * generator grew into it). Such an entry would be replaced or duplicated by the US plan.
@@ -122,10 +139,7 @@ function numberOfId(id: string): number | null {
 export function assertUsRangeFree(existing: ManifestEntry[], ledger: string[]): void {
   for (const entry of existing) {
     if (ledger.includes(entry.batch)) continue;
-    const number = numberOfId(entry.batch);
-    const isText = entry.batch.startsWith('text-');
-    const first = (isText ? LEGACY_MAX.text : LEGACY_MAX.batch) + 1;
-    if (number !== null && number >= first && number < REFRESH_FIRST_NUMBER) {
+    if (isUsBatchId(entry.batch)) {
       throw new UsPlanError(
         `${entry.batch} in manifest.json is not in the US ledger but sits in its number range; the historical plan has grown into it`
       );
@@ -146,6 +160,10 @@ export type UsCandidatesFile = {
   redo: Omit<Candidate, 'action'>[];
   categories: { category: string; products: Omit<Candidate, 'action' | 'category'>[] }[];
   knownSynonyms?: [string, string][];
+  // Product IDs of existing catalogue products that the operator has confirmed to be the products this
+  // ledger imported. Nothing in the manifest records which product a US batch created, so a name and
+  // category match alone is not provenance: an exact match without its ID here stops the plan (AGE-1465 #20).
+  adoptProductIds?: string[];
 };
 
 export type ManifestEntry = {
@@ -234,12 +252,18 @@ export function parseUsCandidates(raw: unknown): UsCandidatesFile {
     });
   }
 
+  let adoptProductIds: string[] | undefined;
+  if (raw.adoptProductIds !== undefined) {
+    adoptProductIds = requireIds(raw.adoptProductIds, /^.+$/, 'adoptProductIds');
+  }
+
   return {
     ...(typeof raw.note === 'string' && { note: raw.note }),
     batches: { universal, text },
     redo: raw.redo as UsCandidatesFile['redo'],
     categories,
     ...(knownSynonyms && { knownSynonyms }),
+    ...(adoptProductIds && { adoptProductIds }),
   };
 }
 
@@ -396,6 +420,14 @@ export function planUsCandidates(file: UsCandidatesFile, snapshot: Snapshot): Us
       if (!exact) {
         throw new UsPlanError(
           `"${item.name}" is already in the catalog as "${hit!.name}" (${hit!.nameEn}, ${hit!.category}): not the same product, stop`
+        );
+      }
+      // An exact match is still only a guess about provenance. Without the operator's explicit approval
+      // of this product ID, a product that was not created by this ledger would be promoted to a refresh
+      // target and its image replaced (AGE-1465 #20).
+      if (!(file.adoptProductIds ?? []).includes(hit!.id)) {
+        throw new UsPlanError(
+          `"${item.name}" matches the existing product ${hit!.id} without a recorded provenance: add its id to adoptProductIds in candidates-us.json only after confirming it is this US product`
         );
       }
       result.push({ ...base, action: 'update-image', productId: hit!.id, refresh: true });
@@ -723,8 +755,7 @@ export function parseUsRegistry(raw: unknown): UsRegistry {
       entry.fingerprint,
       `refresh-ids.json: us.issued[${index}].fingerprint`
     );
-    const number = numberOfId(batch);
-    if (number === null || number >= REFRESH_FIRST_NUMBER) {
+    if (!isUsBatchId(batch)) {
       throw new UsPlanError(`refresh-ids.json: "${batch}" is not a US ID`);
     }
     if (seen.has(batch)) throw new UsPlanError(`refresh-ids.json: us ${batch} is listed twice`);

@@ -27,6 +27,7 @@ const FILES = [
   'candidates.json',
   'queue-candidates.json',
   'manifest.json',
+  'refresh-ids.json',
   'catalog-snapshot-2026-11-25.json',
 ];
 
@@ -130,7 +131,11 @@ function inventoryWithImportedUsProduct() {
 
 describe('an imported US product is not a changed sheet (AGE-1465 #19 with #30)', () => {
   it('a create turned into an id-bound update-image keeps its sheet and its ID', () => {
-    const batches = planUsBatches(us, snapshotFromInput(inventoryWithImportedUsProduct()), OTHERS);
+    const batches = planUsBatches(
+      { ...us, adoptProductIds: ['us-1'] },
+      snapshotFromInput(inventoryWithImportedUsProduct()),
+      OTHERS
+    );
     const cell = batches[0]!.items[0]!;
     expect(cell).toMatchObject({ action: 'update-image', productId: 'us-1', refresh: true });
     expect(changedUsBatches(manifest, batches)).toEqual([]);
@@ -139,13 +144,17 @@ describe('an imported US product is not a changed sheet (AGE-1465 #19 with #30)'
   it('the rebuild refuses nothing when the inventory holds an imported US product', async () => {
     vi.stubEnv(STAGED_WRITE_ENV, '1');
     const dir = workdir();
+    writeFileSync(
+      join(dir, 'candidates-us.json'),
+      JSON.stringify({ ...us, adoptProductIds: ['us-1'] })
+    );
     const inventory = join(dir, 'inventory.json');
     writeFileSync(inventory, JSON.stringify(inventoryWithImportedUsProduct()));
     expect(await main(['--dir', dir, '--snapshot', inventory, '--dry-run'])).toBe(0);
   });
 
   it('a changed hint of an imported product is still a changed sheet', () => {
-    const changed = structuredClone(us);
+    const changed = structuredClone({ ...us, adoptProductIds: ['us-1'] });
     changed.categories[0]!.products[0]!.hint = 'другая подсказка для промпта';
     const batches = planUsBatches(
       changed,

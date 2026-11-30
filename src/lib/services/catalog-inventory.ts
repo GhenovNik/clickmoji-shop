@@ -19,6 +19,7 @@ import {
 
 export const DEFAULT_SIZE_THRESHOLD_BYTES = 100_000;
 export const DEFAULT_HEAD_CONCURRENCY = 8;
+export const MAX_HEAD_CONCURRENCY = 16;
 export const MAX_HEAD_REDIRECTS = 5;
 
 // The UploadThing hosts that serve catalogue pictures: the legacy `utfs.io` and the app host
@@ -660,6 +661,10 @@ export async function buildCatalogInventory(
   if (!Number.isInteger(dbTimeoutMs) || dbTimeoutMs < 1 || dbTimeoutMs > MAX_DB_TIMEOUT_MS) {
     throw new RangeError(`dbTimeoutMs must be an integer from 1 to ${MAX_DB_TIMEOUT_MS}`);
   }
+  const concurrency = options?.concurrency ?? DEFAULT_HEAD_CONCURRENCY;
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > MAX_HEAD_CONCURRENCY) {
+    throw new RangeError(`concurrency must be an integer from 1 to ${MAX_HEAD_CONCURRENCY}`);
+  }
   let rows: Awaited<ReturnType<typeof readCatalogRows>>;
   try {
     rows = await readCatalogRows(db, dbTimeoutMs);
@@ -678,15 +683,12 @@ export async function buildCatalogInventory(
 
   const uniqueUrls = [...new Set(rawByRecord.flatMap((pictures) => pictures.map((p) => p.url)))];
   const probes = new Map<string, PictureProbe>();
-  const results = await mapWithConcurrency(
-    uniqueUrls,
-    options?.concurrency ?? DEFAULT_HEAD_CONCURRENCY,
-    (url) =>
-      probeHeadPicture(url, {
-        fetchImpl: options?.fetchImpl,
-        timeoutMs: options?.timeoutMs,
-        sizeThresholdBytes: options?.sizeThresholdBytes,
-      })
+  const results = await mapWithConcurrency(uniqueUrls, concurrency, (url) =>
+    probeHeadPicture(url, {
+      fetchImpl: options?.fetchImpl,
+      timeoutMs: options?.timeoutMs,
+      sizeThresholdBytes: options?.sizeThresholdBytes,
+    })
   );
   uniqueUrls.forEach((url, index) => probes.set(url, pictureProbeFromHead(results[index]!)));
 

@@ -265,6 +265,7 @@ describe('scripts/emoji-refresh-batches.ts end to end', () => {
     dirs.push(dir);
     copyFileSync(`${DOCS}candidates-us.json`, join(dir, 'candidates-us.json'));
     copyFileSync(`${DOCS}manifest.json`, join(dir, 'manifest.json'));
+    copyFileSync(`${DOCS}refresh-ids.json`, join(dir, 'refresh-ids.json'));
     return dir;
   }
   const snapshotFile = (dir: string, products: unknown) => {
