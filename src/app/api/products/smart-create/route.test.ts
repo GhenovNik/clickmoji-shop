@@ -268,3 +268,31 @@ describe('smart-create messages follow the request language', () => {
     expect(await response.json()).toEqual({ error: message });
   });
 });
+
+
+describe('visibility and generation limits', () => {
+  it('queries only global and user B products and creates a private product with the generated image', async () => {
+    doubles.findUnique.mockResolvedValue({ id: 'user-b', role: 'USER', createdProductsCount: 0 });
+    doubles.requireUser.mockResolvedValue({ session: { user: { id: 'user-b' } } });
+    doubles.findProduct.mockImplementation(async ({ where }) => {
+      expect(where.AND[0]).toEqual({ OR: [{ isGlobal: true }, { createdById: 'user-b' }] });
+      return null; // A matching private product owned by user A is outside this filter.
+    });
+    doubles.generateAndUploadEmojiAsset.mockResolvedValue({ imageUrl: 'https://example.test/image.png' });
+    const response = await POST(smartCreateRequest());
+    expect(response.status).toBe(200);
+    expect(doubles.generateAndUploadEmojiAsset).toHaveBeenCalledOnce();
+    expect(doubles.createProduct).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ createdById: 'user-b', isGlobal: false, isCustom: true, imageUrl: 'https://example.test/image.png' }) }));
+    expect(doubles.updateUser).toHaveBeenCalledOnce();
+  });
+
+  it('blocks a non-admin at the product generation limit before any generation or write', async () => {
+    doubles.findUnique.mockResolvedValue({ id: 'user-1', role: 'USER', createdProductsCount: 10 });
+    const response = await POST(smartCreateRequest());
+    expect(response.status).toBe(403);
+    expect(doubles.analyzeSmartProduct).not.toHaveBeenCalled();
+    expect(doubles.generateAndUploadEmojiAsset).not.toHaveBeenCalled();
+    expect(doubles.createProduct).not.toHaveBeenCalled();
+    expect(doubles.updateUser).not.toHaveBeenCalled();
+  });
+});

@@ -576,3 +576,15 @@ describe('import funnel recording', () => {
     expect(result.body.results.added).toHaveLength(1);
   });
 });
+
+
+describe('private catalog isolation', () => {
+  it('does not expose or reuse user A’s private product for user B', async () => {
+    state.products.push({ ...catalogProduct('private-a', 'Тархун', 'Tarragon soda', 'cat-dairy'), isGlobal: false, createdById: 'user-a' });
+    const result = await runImport([{ existingProductId: 'private-a', nameRu: 'Тархун', nameEn: 'Tarragon soda', categoryName: 'Dairy', emoji: '🥤' }], 'Тархун');
+    expect(result.status).toBe(200);
+    expect(result.prompt).not.toContain('private-a');
+    expect(result.addedProductIds).not.toContain('private-a');
+    expect(state.products.at(-1)).toMatchObject({ createdById: 'user-b', isGlobal: false });
+  });
+});
