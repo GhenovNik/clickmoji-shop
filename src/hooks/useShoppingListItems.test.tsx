@@ -2065,3 +2065,48 @@ describe('F8 required GET retry lifecycle across unmount and remount (AGE-1649)'
     ).toBe(0);
   });
 });
+
+describe('FIFO behavioral checkpoints', () => {
+  const bodies = (url = PUT_URL) => putJournal().filter((entry) => entry.url === url).map((entry) => entry.body);
+  const toggle = (result: { current: { togglePurchased: (id: string) => Promise<void> } }, id = 'item-1') => {
+    void result.current.togglePurchased(id).catch(() => {});
+  };
+
+  it('holds ABA first attempts per item while another item progresses', async () => {
+    const release = holdNext('PUT', PUT_URL);
+    enqueue('PUT', PUT_URL, [putRespond(200, '{}'), putRespond(200, '{}')]);
+    enqueue('PUT', ITEM2_URL, [putRespond(200, '{}')]);
+    const { result } = await renderList();
+    toggle(result); await step(0);
+    toggle(result); await step(0);
+    toggle(result); toggle(result, 'item-2'); await step(0);
+    expect(bodies(ITEM2_URL)).toEqual([{ isPurchased: false }]);
+    expect(bodies()).toEqual([{ isPurchased: true }]);
+    release(putRespond(200, '{}'));
+    await step(0);
+    expect(bodies()).toEqual([{ isPurchased: true }, { isPurchased: false }, { isPurchased: true }]);
+  });
+
+  it('retains the middle ABA attempt after the first settles', async () => {
+    const first = holdNext('PUT', PUT_URL);
+    const second = holdNext('PUT', PUT_URL);
+    enqueue('PUT', PUT_URL, [putRespond(200, '{}')]);
+    const { result } = await renderList();
+    toggle(result); await step(0);
+    toggle(result); await step(0);
+    toggle(result); await step(0);
+    first(putRespond(200, '{}')); await step(0);
+    expect(bodies()).toEqual([{ isPurchased: true }, { isPurchased: false }]);
+    second(putRespond(200, '{}')); await step(0);
+    expect(bodies()).toEqual([{ isPurchased: true }, { isPurchased: false }, { isPurchased: true }]);
+  });
+
+  it('does not retry a superseded revision after its backoff', async () => {
+    enqueue('PUT', PUT_URL, [putRespond(500, '{}'), putRespond(200, '{}'), putRespond(200, '{}')]);
+    const { result } = await renderList();
+    toggle(result); await step(0);
+    toggle(result); await step(0);
+    await step(10000);
+    expect(bodies()).toEqual([{ isPurchased: true }, { isPurchased: false }]);
+  });
+});
