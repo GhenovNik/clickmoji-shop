@@ -42,8 +42,16 @@ fi
 TARGET="$ROOT/docs/emoji-batches"
 LOCK="$ROOT/.emoji-rebuild.lock"
 if ! mkdir "$LOCK" 2>/dev/null; then
-  fail "another rebuild holds $LOCK, nothing was changed"
+  # The lock holds the owner's PID and, once publishing starts, the backup path. After a SIGKILL the
+  # trap never runs, so these lines are the only record of what to recover by hand.
+  OWNER_PID="$(cat "$LOCK/owner" 2>/dev/null || echo unknown)"
+  OWNER_BACKUP="$(cat "$LOCK/backup" 2>/dev/null || echo none)"
+  if [ "$OWNER_PID" != unknown ] && kill -0 "$OWNER_PID" 2>/dev/null; then
+    fail "another rebuild (pid $OWNER_PID) holds $LOCK, nothing was changed"
+  fi
+  fail "$LOCK is left from an earlier run (pid $OWNER_PID, not running; backup $OWNER_BACKUP). Check docs/emoji-batches, restore from the backup if needed, then remove $LOCK by hand. Nothing was changed"
 fi
+echo "$$" > "$LOCK/owner"
 
 STAGE=""
 BACKUP=""
@@ -51,6 +59,7 @@ PREVIOUS=""
 PUBLISHING=0
 PUBLISHED=0
 HAD_REGISTRY=0
+MOVED_ASIDE=0
 
 # Puts the previous output back from the backup copy. Files are copied, never moved, so the backup
 # stays whole until the copy-back has finished. Returns non-zero when a copy fails.
@@ -66,22 +75,34 @@ restore_previous() {
 }
 
 cleanup() {
+  # Under set -e a failing rm must not end the trap before the lock is released, so every step is guarded.
   if [ "$PUBLISHING" = 1 ] && [ "$PUBLISHED" = 0 ]; then
-    if restore_previous; then
-      rm -rf "$BACKUP"
+    if [ "$MOVED_ASIDE" = 0 ]; then
+      # The first move failed, so the live output was never touched: nothing to restore.
+      echo "emoji-rebuild-all: publish did not start, docs/emoji-batches is unchanged" >&2
+      rm -rf "$BACKUP" 2>/dev/null || echo "emoji-rebuild-all: could not remove $BACKUP" >&2
+    elif restore_previous; then
+      rm -rf "$BACKUP" 2>/dev/null || echo "emoji-rebuild-all: could not remove $BACKUP" >&2
       echo "emoji-rebuild-all: publish did not finish, the previous batches/, refresh-ids.json and manifest.json are back" >&2
     else
       echo "emoji-rebuild-all: automatic rollback failed; the previous output is kept in $BACKUP (batches/, refresh-ids.json, manifest.json), copy it back into docs/emoji-batches by hand" >&2
     fi
   elif [ -n "$BACKUP" ]; then
-    rm -rf "$BACKUP"
+    rm -rf "$BACKUP" 2>/dev/null || echo "emoji-rebuild-all: could not remove $BACKUP" >&2
   fi
   if [ -n "$STAGE" ]; then
-    rm -rf "$STAGE"
+    rm -rf "$STAGE" 2>/dev/null || echo "emoji-rebuild-all: could not remove staging $STAGE" >&2
   fi
-  rmdir "$LOCK" 2>/dev/null || true
+  # The lock holds owner and backup files, so it is removed as a whole; it is ours until this point.
+  rm -rf "$LOCK" 2>/dev/null || true
 }
 trap cleanup EXIT
+
+# A symlink in the output would let a generator's writeFileSync overwrite its target outside the staged
+# tree, so the rebuild refuses to start. cp -R would copy the link as it is, so no copy is made here.
+if [ -n "$(find "$TARGET" -type l -print -quit)" ]; then
+  fail "docs/emoji-batches contains a symlink; replace it with a regular file first, nothing was changed"
+fi
 
 # Stage: every step writes into the copy. Its relative paths resolve from the staging root.
 STAGE="$(mktemp -d "$ROOT/.emoji-rebuild-stage.XXXXXX")"
@@ -121,8 +142,13 @@ if [ -f "$TARGET/refresh-ids.json" ]; then
 fi
 
 # Publish. The rollback is armed before the first move. manifest.json is replaced last, by one rename.
+# The backup path goes into the lock first, so a run killed during publish leaves it on record.
+echo "$BACKUP" > "$LOCK/backup"
 PUBLISHING=1
+# MOVED_ASIDE is set only after this move succeeds: if it fails, the live batches/ is still in place
+# and the cleanup must not restore anything over it.
 mv "$TARGET/batches" "$STAGE/replaced-batches" || fail "moving the previous batches/ aside failed"
+MOVED_ASIDE=1
 mv "$STAGED/batches" "$TARGET/batches" || fail "publishing batches/ failed"
 mv "$STAGED/refresh-ids.json" "$TARGET/refresh-ids.json" || fail "publishing refresh-ids.json failed"
 mv "$STAGED/manifest.json" "$TARGET/manifest.json" || fail "publishing manifest.json failed"
