@@ -9,13 +9,13 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { NextIntlClientProvider } from 'next-intl';
+import { useSession } from 'next-auth/react';
 import { messages } from '@/i18n/messages';
 import { queryKeys } from '@/lib/query-keys';
 import { useShoppingListItems, type Item, type ListData } from './useShoppingListItems';
 import { useImportListText } from './useListMutations';
 import { purchaseIntentStore } from './purchaseIntent';
 import Providers, { useRequestSessionRefresh } from '@/components/Providers';
-import { useSessionVerificationPending } from '@/providers/QueryProvider';
 
 const router = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => router }));
@@ -2928,15 +2928,21 @@ describe('Poco reconnect and refresh regressions', () => {
     }
   );
 
-  it.each(['success', '503 before recovery'])(
-    'B3 keeps a pending purchase and its owner through the real keyed SessionProvider (%s)',
-    async (scenario) => {
+  it.each([
+    { scenario: 'success' },
+    { scenario: '503 before recovery', failure: putRespond(503, null) },
+    { scenario: 'transport error before recovery', failure: putReject() },
+    { scenario: 'invalid JSON before recovery', failure: putRespond(200, '<html>') },
+    { scenario: 'confirmed sign-out', signOut: true },
+  ])(
+    'B3 checks purchase ownership through the real keyed SessionProvider ($scenario)',
+    async ({ failure, signOut }) => {
       let list!: ReturnType<typeof useShoppingListItems>;
       let mounts = 0;
       function Consumer() {
         queryClient = useQueryClient();
-        const pending = useSessionVerificationPending();
-        list = useShoppingListItems('list-1', !pending);
+        const { status } = useSession();
+        list = useShoppingListItems('list-1', status === 'authenticated');
         const refresh = useRequestSessionRefresh();
         useEffect(() => {
           mounts++;
@@ -2974,8 +2980,19 @@ describe('Poco reconnect and refresh regressions', () => {
       await step(0);
       expect(view.queryByRole('button', { name: 'Refresh session' })).not.toBeInTheDocument();
       expect(putJournal()).toHaveLength(1);
-      if (scenario === '503 before recovery') {
-        releaseSession(putRespond(503, null));
+      if (signOut) {
+        releaseSession(putRespond(200, '{}'));
+        await step(0);
+        expect(queryClient).not.toBe(client);
+        expect(client.getQueryCache().getAll()).toHaveLength(0);
+        release(putRespond(204, null));
+        await step(0);
+        await Promise.all([purchase, queued]);
+        expect(putJournal()).toHaveLength(1);
+        return;
+      }
+      if (failure) {
+        releaseSession(failure);
         await step(0);
         expect(view.queryByRole('button', { name: 'Refresh session' })).not.toBeInTheDocument();
         expect(store.beginRead('list-1').epoch).toBe(ownerRead.epoch);
@@ -2988,9 +3005,7 @@ describe('Poco reconnect and refresh regressions', () => {
       await step(0);
       expect(mounts).toBe(beforeRefresh + 1);
       expect(queryClient).toBe(client);
-      expect(journal.filter(({ url }) => url === SESSION_URL)).toHaveLength(
-        scenario === 'success' ? 2 : 3
-      );
+      expect(journal.filter(({ url }) => url === SESSION_URL)).toHaveLength(failure ? 3 : 2);
       expect(currentItem().isPurchased).toBe(false);
       expect.soft(store.beginRead('list-1').epoch).toBe(ownerRead.epoch);
       expect(putJournal()).toHaveLength(1);

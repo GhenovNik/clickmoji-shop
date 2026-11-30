@@ -51,7 +51,8 @@ export function QueryProvider({
   const { data, status } = useSession();
   let observed: string | null | undefined;
   if (status === 'unauthenticated') observed = null;
-  if (status === 'authenticated') observed = data?.user?.id || undefined;
+  const userId = data?.user?.id;
+  if (status === 'authenticated' && typeof userId === 'string' && userId) observed = userId;
 
   const [provisionalClient] = useState(createClient);
   const [current, setCurrent] = useState(() => holder.current);
