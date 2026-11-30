@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { NextIntlClientProvider } from 'next-intl';
 import { getLocale, getTranslations } from 'next-intl/server';
-import { Rubik, Nunito } from 'next/font/google';
+import localFont from 'next/font/local';
 import './globals.css';
 import Providers from '@/components/Providers';
 import PwaRegister from '@/components/PwaRegister';
@@ -11,16 +11,16 @@ import UserMenu from '@/components/UserMenu';
 import Link from 'next/link';
 import { Home } from 'lucide-react';
 
-const bodyFont = Nunito({
+const bodyFont = localFont({
+  src: './fonts/Nunito.ttf',
   variable: '--font-body',
-  subsets: ['latin', 'cyrillic'],
-  weight: ['300', '400', '500', '600', '700'],
+  weight: '300 700',
 });
 
-const headingFont = Rubik({
+const headingFont = localFont({
+  src: './fonts/Rubik.ttf',
   variable: '--font-heading',
-  subsets: ['latin', 'cyrillic'],
-  weight: ['400', '500', '600', '700', '800', '900'],
+  weight: '400 900',
 });
 
 export const metadata: Metadata = {
