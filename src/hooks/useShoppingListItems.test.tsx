@@ -2737,6 +2737,36 @@ describe('independent ACK and GET generations (AGE-1646)', () => {
 });
 
 describe('purchase cancellation on ownership loss', () => {
+  it('resumes both first attempts in FIFO order after an offline start in the same session', async () => {
+    const { result } = await renderList();
+    const store = purchaseIntentStore(queryClient);
+    store.observeSession('authenticated', 'A');
+    onlineManager.setOnline(false);
+    const release = holdNext('PUT', PUT_URL);
+    enqueue('PUT', PUT_URL, [putRespond(204, null)]);
+    const first = startToggle(result);
+    const second = startToggle(result);
+    await step(10000);
+    expect(putJournal()).toEqual([]);
+
+    store.suspendSession();
+    onlineManager.setOnline(true);
+    await step(0);
+    expect(putJournal()).toEqual([]);
+    store.observeSession('authenticated', 'A');
+    await step(0);
+    expect(putJournal().map(({ body }) => body)).toEqual([{ isPurchased: true }]);
+    release(putRespond(204, null));
+    await step(0);
+    await Promise.all([first, second]);
+    await step(10000);
+    expect(putJournal().map(({ body }) => body)).toEqual([
+      { isPurchased: true },
+      { isPurchased: false },
+    ]);
+    expect(currentItem().isPurchased).toBe(false);
+  });
+
   it.each([204, 403])(
     'suppresses the old follow-up after PUT %s and a held GET',
     async (status) => {
