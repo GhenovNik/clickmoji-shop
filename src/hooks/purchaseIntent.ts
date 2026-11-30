@@ -17,7 +17,7 @@ type Intent = {
   watchRearm: (callback: () => void) => () => void;
   cancelPending?: () => void;
   pendingRearm?: () => void;
-  resolve: () => void;
+  resolve: (result: 'ack' | 'cancelled') => void;
   reject: (error: unknown) => void;
 };
 type ItemState = {
@@ -115,10 +115,7 @@ export class PurchaseIntentStore {
       ) {
         const items = this.lists.get(String(event.query.queryKey[1]));
         for (const item of items?.values() ?? []) {
-          item.current.cancelPending?.();
-          if (item.active) item.active.cancelled = true;
-          for (const intent of item.queue) intent.cancelled = true;
-          item.wake?.();
+          this.cancelItem(item);
         }
         this.lists.delete(String(event.query.queryKey[1]));
         if (
@@ -138,6 +135,18 @@ export class PurchaseIntentStore {
     this.activate();
   }
 
+  private cancelItem(item: ItemState) {
+    item.current.cancelPending?.();
+    for (const intent of [item.active, ...item.queue]) {
+      if (!intent) continue;
+      intent.cancelled = true;
+      intent.resolve('cancelled');
+      intent.releaseRearm?.();
+      intent.releaseRearm = undefined;
+    }
+    item.wake?.();
+  }
+
   dispose() {
     this.providerActive = false;
     this.unsubscribeOnline?.();
@@ -147,8 +156,7 @@ export class PurchaseIntentStore {
     this.epoch++;
     for (const items of this.lists.values())
       for (const item of items.values()) {
-        item.current.cancelPending?.();
-        item.wake?.();
+        this.cancelItem(item);
       }
     this.lists.clear();
   }
@@ -165,8 +173,7 @@ export class PurchaseIntentStore {
       this.epoch++;
       for (const items of this.lists.values()) {
         for (const item of items.values()) {
-          item.current.cancelPending?.();
-          item.wake?.();
+          this.cancelItem(item);
         }
       }
       this.lists.clear();
@@ -221,17 +228,17 @@ export class PurchaseIntentStore {
     reportFailure: Intent['reportFailure'],
     acquireRearm: Intent['acquireRearm'],
     watchRearm: Intent['watchRearm']
-  ): Promise<void> {
-    if (this.identity === null) return Promise.resolve();
+  ): Promise<'ack' | 'cancelled'> {
+    if (this.identity === null) return Promise.resolve('cancelled');
     const data = this.client.getQueryData<ListData>(queryKeys.list(listId));
     const row = data?.items.find((item) => item.id === itemId);
-    if (!row) return Promise.resolve();
+    if (!row) return Promise.resolve('cancelled');
     let items = this.lists.get(listId);
     if (!items) this.lists.set(listId, (items = new Map()));
     let item = items.get(itemId);
-    let resolve!: () => void;
+    let resolve!: (result: 'ack' | 'cancelled') => void;
     let reject!: (error: unknown) => void;
-    const promise = new Promise<void>((res, rej) => {
+    const promise = new Promise<'ack' | 'cancelled'>((res, rej) => {
       resolve = res;
       reject = rej;
     });
@@ -378,9 +385,9 @@ export class PurchaseIntentStore {
         }
         if (failure && this.valid(intent) && item.current === intent) {
           await intent.reportFailure(failure);
-          if (intent.cycles > 0) intent.resolve();
+          if (intent.cycles > 0) intent.resolve('ack');
           else intent.reject({ reported: true });
-        } else intent.resolve();
+        } else intent.resolve(this.valid(intent) ? 'ack' : 'cancelled');
         intent.releaseRearm?.();
         intent.releaseRearm = undefined;
       }

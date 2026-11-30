@@ -312,7 +312,7 @@ export function useShoppingListItems(listId: string) {
     lockState.purchaseCounts.set(itemId, count + 1);
     publishListLock(lockState);
     try {
-      await intentStore.toggle(
+      const settlement = await intentStore.toggle(
         listId,
         itemId,
         (dispatch) => toggleMutation.mutateAsync({ dispatch }),
@@ -335,9 +335,11 @@ export function useShoppingListItems(listId: string) {
           return () => lockState.listeners.delete(callback);
         }
       );
-      await refreshAfterWrite(() => {
-        updateCachedItems((items) => items.map((item) => intentStore.overlay(listId, item)));
-      });
+      if (settlement === 'ack') {
+        await refreshAfterWrite(() => {
+          updateCachedItems((items) => items.map((item) => intentStore.overlay(listId, item)));
+        });
+      }
     } catch (error) {
       if (!(error as { reported?: boolean })?.reported) await reportFailedCycle(error);
     } finally {
