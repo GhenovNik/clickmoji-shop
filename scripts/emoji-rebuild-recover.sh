@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Recovery after scripts/emoji-rebuild-all.sh was stopped without running its cleanup (SIGKILL, power
-# loss, a closed terminal that sent SIGKILL) while it held .emoji-rebuild.lock (AGE-1465 #19).
+# Recovery after scripts/emoji-rebuild-all.sh was stopped without running its cleanup (SIGKILL, a closed
+# terminal that sent SIGKILL, or another process interruption) while it held .emoji-rebuild.lock (AGE-1465 #19).
+# It does NOT cover power loss or an operating-system crash: those writes are not synced, see the README.
 #
 # What the interrupted run leaves behind:
-#   .emoji-rebuild.lock/owner   the PID of the rebuild
-#   .emoji-rebuild.lock/backup  a full copy of the previous batches/, manifest.json and refresh-ids.json,
-#                               recorded only once the copy is whole and just before publishing starts
-#   .emoji-rebuild-stage.*      the staged copy
+#   .emoji-rebuild.lock/owner      the PID of the rebuild
+#   .emoji-rebuild.lock/inventory  the exact previous set, recorded before the first generator runs
+#   .emoji-rebuild.lock/backup     a full copy of the previous batches/, manifest.json and refresh-ids.json,
+#                                  recorded only once the copy is whole and just before publishing starts
+#   .emoji-rebuild-stage.*         the staged copy
 # If it was killed while publishing, docs/emoji-batches may lack batches/ or mix two generations.
 #
 # This script puts the previous output back from the backup and clears the lock. It is fail-closed:
@@ -50,6 +52,9 @@ recovery_trap() {
 }
 trap recovery_trap EXIT
 if ! mkdir "$LOCK/recovering" 2>/dev/null; then
+  if [ ! -d "$LOCK" ]; then
+    fail "$LOCK was released by another recovery while this one started: nothing to recover. Nothing was changed"
+  fi
   fail "another recovery holds $LOCK/recovering, or an earlier recovery was killed (its pid, if any: $(cat "$LOCK/recovering/owner" 2>/dev/null || echo unknown)). Check with ps that no emoji-rebuild-recover.sh is running, then remove $LOCK/recovering by hand and rerun. Nothing was changed"
 fi
 RECOVERING_MINE=1
@@ -63,6 +68,10 @@ case "$OWNER_PID" in
 esac
 if kill -0 "$OWNER_PID" 2>/dev/null; then
   fail "process $OWNER_PID is running: a rebuild may still be writing, or the pid was reused (check: ps -p $OWNER_PID -o pid=,command=). Nothing was changed"
+fi
+
+if ! emoji_live_writer_stopped "$LOCK"; then
+  fail "a child writer may still be active or its PID is unknown. The lock is kept. Verify the process has stopped before retrying"
 fi
 
 # The backup record is absent only when the run never reached publish: the path is written before the
@@ -143,6 +152,11 @@ else
       fail "the backup $BACKUP has no readable registry record (registry-state). Lock and backup are kept. Nothing was changed"
       ;;
   esac
+  # The live output is checked before anything is removed or copied: a symlink in the way (the output folder,
+  # batches/, manifest.json or refresh-ids.json) is refused, never followed or replaced (AGE-1465 Poco r3 #32).
+  if ! emoji_check_destination "$TARGET" "$ROOT_REAL/docs/emoji-batches"; then
+    fail "docs/emoji-batches, or one of batches/, manifest.json, refresh-ids.json in it, is a symlink or not the expected folder. The lock and backup are kept. Nothing was changed"
+  fi
   # Files are copied, never moved, so the backup stays whole until the copy-back has finished.
   rm -rf "$TARGET/batches"
   cp -Rp "$PREVIOUS/batches" "$TARGET/batches" || fail "copying batches/ back failed; the backup is kept in $BACKUP"
@@ -162,15 +176,27 @@ else
   elif [ -e "$TARGET/refresh-ids.json" ]; then
     fail "refresh-ids.json is still present, but the backup $BACKUP had none. Lock and backup are kept. Nothing else was changed"
   fi
+  # The restored tree must also match the inventory recorded before publishing (AGE-1465 Poco r3 #32).
+  if ! emoji_verify_inventory "$LOCK/inventory" "$TARGET"; then
+    fail "the restored docs/emoji-batches does not match the inventory recorded before publishing. Lock and backup are kept. Nothing else was changed"
+  fi
   echo "emoji-rebuild-recover: restored the previous batches/, manifest.json and refresh-ids.json from $BACKUP"
 fi
 
 # The staged copy of the interrupted run is scratch. Other .emoji-rebuild-backup.* folders are not
 # touched: one may hold the output of an earlier failed rollback, and only the operator knows.
-# Order: stage, then the lock (which also removes the recovering marker), and the backup last. A kill
-# after the lock is gone leaves only a backup folder, which the report below names.
+# Order: stage, then the lock, and the backup last. The lock is released in one rename out of the
+# acquisition path and only then deleted (AGE-1465 Poco r3 #31). The EXIT trap is disowned before the
+# rename: from then on $LOCK may already be another run's lock, so the trap must not touch its marker.
+# A kill after the lock is gone leaves only a backup folder, which the report below names.
 rm -rf "$ROOT"/.emoji-rebuild-stage.*
-rm -rf "$LOCK"
+RECOVERING_MINE=0
+RELEASED="$ROOT/.emoji-rebuild-release.$$"
+if ! mv "$LOCK" "$RELEASED"; then
+  RECOVERING_MINE=1
+  fail "could not release $LOCK; the lock and backup are kept. Nothing else was changed"
+fi
+rm -rf "$RELEASED" || echo "emoji-rebuild-recover: could not remove $RELEASED, remove it by hand" >&2
 if [ -n "$BACKUP" ]; then
   rm -rf "$BACKUP"
 fi

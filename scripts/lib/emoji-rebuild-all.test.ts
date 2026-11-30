@@ -1,10 +1,12 @@
 // @vitest-environment node
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import {
   chmodSync,
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -159,6 +161,9 @@ function digest(dir: string): string {
   return out.digest('hex');
 }
 
+// The inventory writes every path as hex (AGE-1465 Poco r3 #15); the tests use the same encoding.
+const hex = (text: string) => Buffer.from(text).toString('hex');
+
 function leftovers(root: string): string[] {
   return readdirSync(root)
     .filter((name) => name.startsWith('.emoji-rebuild'))
@@ -273,6 +278,54 @@ describe('emoji-rebuild-all after SIGKILL (AGE-1465 #19)', () => {
 
   const lockOf = (fx: Fixture) => join(fx.root, '.emoji-rebuild.lock');
 
+  // AGE-1465 Poco r3 #12, #13: the inventory is taken before the staged generators run. A real SIGKILL during
+  // a generator (the stand-in kills the rebuild script, its parent, and exits) must leave a verifiable
+  // pre-publish state: no backup, the live output untouched, and recovery restores nothing and clears the lock.
+  it('recovers after a real SIGKILL during a generator, before anything was published (AGE-1465 Poco r3 #12, #13)', () => {
+    const fx = makeFixture(true);
+    const before = digest(fx.target);
+    writeExecutable(
+      join(fx.root, 'node_modules', '.bin', 'tsx'),
+      `#!/bin/bash
+kill -9 "$PPID"
+exit 0
+`
+    );
+
+    const killed = runRebuild(fx, []);
+
+    expect(killed.signal).toBe('SIGKILL');
+    expect(existsSync(join(lockOf(fx), 'backup'))).toBe(false);
+    expect(existsSync(join(lockOf(fx), 'inventory'))).toBe(true);
+    expect(digest(fx.target)).toBe(before);
+
+    const recovered = runRecover(fx);
+
+    expect(recovered.status, recovered.stderr).toBe(0);
+    expect(recovered.stdout).toContain('had not started to publish');
+    expect(digest(fx.target)).toBe(before);
+    expect(leftovers(fx.root)).toEqual([]);
+  });
+
+  // AGE-1465 Poco r3 #32: a symlink where the output lives is never followed by a restore. The manifest is
+  // replaced by a link to a file outside the repository; recovery refuses before it copies anything.
+  it('refuses recovery when a file of the output is a symlink, and leaves the link and its target alone (AGE-1465 Poco r3 #32)', () => {
+    const fx = makeFixture(true);
+    runRebuild(fx, [killDuringPublish]);
+    const outside = join(fx.root, 'outside-manifest.json');
+    writeFileSync(outside, 'outside\n');
+    rmSync(join(fx.target, 'manifest.json'));
+    symlinkSync(outside, join(fx.target, 'manifest.json'));
+
+    const recovered = runRecover(fx);
+
+    expect(recovered.status).toBe(1);
+    expect(recovered.stderr).toContain('symlink');
+    expect(readFileSync(outside, 'utf8')).toBe('outside\n');
+    expect(lstatSync(join(fx.target, 'manifest.json')).isSymbolicLink()).toBe(true);
+    expect(existsSync(lockOf(fx))).toBe(true);
+  });
+
   it('leaves the lock with the owner and a whole backup, and the live output half published', () => {
     const fx = makeFixture(true);
     const before = digest(fx.target);
@@ -305,6 +358,43 @@ describe('emoji-rebuild-all after SIGKILL (AGE-1465 #19)', () => {
     expect(digest(fx.target)).toBe(stateAfterKill);
     expect(leftovers(fx.root)).toEqual(leftBefore);
     expect(existsSync(lockOf(fx))).toBe(true);
+  });
+
+  it('refuses recovery while a recorded publish move can still write', async () => {
+    const fx = makeFixture(true);
+    const before = digest(fx.target);
+    runRebuild(fx, [killDuringPublish]);
+    const ready = join(fx.root, 'allow-move');
+    const staging = readdirSync(fx.root).find((name) => name.startsWith('.emoji-rebuild-stage.'));
+    expect(staging).toBeDefined();
+    const child = spawn(
+      'sh',
+      [
+        '-c',
+        'while [ ! -f "$1" ]; do sleep 0.02; done; exec /bin/mv "$2" "$3"',
+        'pending-move',
+        ready,
+        join(fx.root, staging!, 'docs', 'emoji-batches', 'batches'),
+        join(fx.target, 'batches'),
+      ],
+      { stdio: 'ignore' }
+    );
+    try {
+      writeFileSync(join(lockOf(fx), 'writer'), String(child.pid));
+      const interrupted = digest(fx.target);
+      const rejected = runRecover(fx);
+      expect(rejected.status).toBe(1);
+      expect(rejected.stderr).toContain('a child writer may still be active');
+      expect(digest(fx.target)).toBe(interrupted);
+      const completed = once(child, 'exit');
+      writeFileSync(ready, '');
+      expect(await completed).toEqual([0, null]);
+      const recovered = runRecover(fx);
+      expect(recovered.status, recovered.stderr).toBe(0);
+      expect(digest(fx.target)).toBe(before);
+    } finally {
+      if (child.exitCode === null) child.kill();
+    }
   });
 
   it('recovers the previous output byte for byte, clears the lock, and a new rebuild then succeeds', () => {
@@ -605,13 +695,38 @@ describe('emoji-rebuild-all inventory (AGE-1465 Poco B3)', () => {
     runRebuild(fx, [killDuringPublish]);
     const inventory = readFileSync(join(lockOf(fx), 'inventory'), 'utf8');
     const lines = inventory.split('\n');
-    expect(lines).toContain('d batches');
+    expect(lines).toContain(`d ${hex('batches')}`);
     expect(lines).toContain(
-      `f manifest.json ${createHash('sha256').update('{"old":true}\n').digest('hex')}`
+      `f ${hex('manifest.json')} ${createHash('sha256').update('{"old":true}\n').digest('hex')}`
     );
-    expect(lines.some((line) => line.startsWith('f refresh-ids.json '))).toBe(true);
+    expect(lines.some((line) => line.startsWith(`f ${hex('refresh-ids.json')} `))).toBe(true);
     // The inventory is independent of the folder it was taken from.
     expect(inventory).not.toContain(fx.root);
+  });
+
+  // AGE-1465 Poco r3 #15: a name with spaces and a newline is one hex token per path. The inventory has
+  // no raw name in it, verifies, and an interrupted run recovers the previous output byte for byte.
+  it('serializes names with spaces and newlines losslessly, and recovers them byte for byte (AGE-1465 Poco r3 #15)', () => {
+    const fx = makeFixture(true);
+    writeFileSync(join(fx.target, 'batches', 'operator notes.md'), 'spaces\n');
+    writeFileSync(join(fx.target, 'batches', 'line\nbreak.md'), 'newline\n');
+    const before = digest(fx.target);
+
+    const killed = runRebuild(fx, [killDuringPublish]);
+
+    expect(killed.signal).toBe('SIGKILL');
+    const inventory = readFileSync(join(lockOf(fx), 'inventory'), 'utf8');
+    const lines = inventory.split('\n').filter((line) => line.length > 0);
+    expect(lines.every((line) => /^(d|f|missing) /.test(line))).toBe(true);
+    const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+    expect(lines).toContain(`f ${hex('batches/operator notes.md')} ${sha('spaces\n')}`);
+    expect(lines).toContain(`f ${hex('batches/line\nbreak.md')} ${sha('newline\n')}`);
+
+    const recovered = runRecover(fx);
+
+    expect(recovered.status, recovered.stderr).toBe(0);
+    expect(digest(fx.target)).toBe(before);
+    expect(leftovers(fx.root)).toEqual([]);
   });
 
   // The backup is damaged after the killed publish. The recovery must refuse it before it touches anything.
