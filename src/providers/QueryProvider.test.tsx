@@ -102,12 +102,13 @@ describe('QueryProvider ownership without list consumers', () => {
       await gate;
       return dispatch();
     });
-    let done!: Promise<void>;
+    let done!: Promise<'ack' | 'cancelled'>;
     act(() => {
       done = purchaseIntentStore(client).toggle(
         'x',
         'item',
         execute,
+        async () => {},
         async () => {},
         () => () => {},
         () => () => {}
@@ -127,7 +128,7 @@ describe('QueryProvider ownership without list consumers', () => {
     expect(client.getQueryData(queryKeys.list('x'))).toBeUndefined();
     await act(async () => {
       release();
-      await done;
+      expect(await done).toBe('cancelled');
     });
     act(() => {
       onlineManager.setOnline(false);

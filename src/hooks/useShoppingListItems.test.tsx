@@ -780,7 +780,6 @@ describe('row lock and terminal reload (AGE-1649)', () => {
       putReject(),
       putReject(),
       putReject(),
-      putRespond(200, '{"isPurchased":false}'),
       putRespond(200, '{"isPurchased":true}'),
     ]);
     const { result } = await renderList();
@@ -794,19 +793,25 @@ describe('row lock and terminal reload (AGE-1649)', () => {
     await step(10_000);
     expect(putJournal()).toHaveLength(4);
 
-    // A purchase queues while conflicting writes remain blocked.
+    const releaseFollowup = holdNext('PUT', PUT_URL);
+    // The next purchase starts while the mandatory reload remains held.
     const queued = settle(result.current.togglePurchased('item-1'));
     await settle(result.current.removeItem('item-1'));
     await settle(result.current.updateNote('item-1', 'x'));
     await settle(result.current.clearAll());
-    expect.soft(putJournal()).toHaveLength(4);
+    expect(putJournal()).toHaveLength(5);
+    expect(getCount()).toBe(2);
+    expect(result.current.isItemBusy('item-1')).toBe(true);
     expect.soft(methodJournal('DELETE')).toHaveLength(0);
+    releaseFollowup(putRespond(200, '{"isPurchased":false}'));
+    await queued;
+    expect(result.current.isItemBusy('item-1')).toBe(true);
 
     setServerItem('item-1', { isPurchased: true, note: SERVER_NOTE });
     releaseReload();
     await Promise.all([done, queued]);
 
-    expect(currentItem().isPurchased).toBe(false);
+    expect(currentItem().isPurchased).toBe(true);
     expect(currentItem().note).toBe(SERVER_NOTE);
     expect(dialogs.alert).toHaveBeenCalledTimes(1);
     expect(dialogs.alert).toHaveBeenCalledWith('Не удалось выполнить действие');
@@ -1141,14 +1146,19 @@ describe('F3/F4/F5 regressions (AGE-1649)', () => {
     expect(remounted.result.current.isListBusy).toBe(true);
     expect(remounted.result.current.isItemBusy('item-2')).toBe(false);
 
-    enqueue('PUT', PUT_URL, [putRespond(200, '{}')]);
+    const releaseFollowup = holdNext('PUT', PUT_URL);
     const queued = settle(remounted.result.current.togglePurchased('item-1'));
     await settle(remounted.result.current.removeItem('item-1'));
+    await settle(remounted.result.current.updateNote('item-1', 'x'));
     await settle(remounted.result.current.clearAll());
     await settle(remounted.result.current.completeList());
-    expect(putJournal()).toHaveLength(1);
+    expect(putJournal()).toHaveLength(2);
+    expect(getCount()).toBe(2);
     expect(methodJournal('DELETE')).toHaveLength(0);
     expect(methodJournal('POST')).toHaveLength(0);
+    releaseFollowup(putRespond(200, '{}'));
+    await queued;
+    expect(remounted.result.current.isItemBusy('item-1')).toBe(true);
 
     await act(async () => {
       releaseReload(putRespond(500, 'boom'));
