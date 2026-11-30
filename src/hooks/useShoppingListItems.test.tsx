@@ -2167,7 +2167,19 @@ describe('FIFO behavioral checkpoints', () => {
   it('holds ABA first attempts per item while another item progresses', async () => {
     const release = holdNext('PUT', PUT_URL);
     enqueue('PUT', PUT_URL, [putRespond(200, '{}'), putRespond(200, '{}')]);
-    enqueue('PUT', ITEM2_URL, [putRespond(200, '{}')]);
+    const releaseNeighbor = holdNext('PUT', ITEM2_URL);
+    const originalFetch = globalThis.fetch;
+    let active = 0;
+    let itemActive = 0;
+    let maxItemActive = 0;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const tracked = init?.method === 'PUT' && [PUT_URL, ITEM2_URL].includes(String(input));
+      const item = tracked && String(input) === PUT_URL;
+      if (tracked) active++;
+      if (item) maxItemActive = Math.max(maxItemActive, ++itemActive);
+      try { return await originalFetch(input, init); }
+      finally { if (tracked) active--; if (item) itemActive--; }
+    });
     const { result } = await renderList();
     toggle(result);
     await step(0);
@@ -2178,6 +2190,9 @@ describe('FIFO behavioral checkpoints', () => {
     await step(0);
     expect(bodies(ITEM2_URL)).toEqual([{ isPurchased: false }]);
     expect(bodies()).toEqual([{ isPurchased: true }]);
+    expect(maxItemActive).toBe(1);
+    expect(active).toBe(2);
+    releaseNeighbor(putRespond(200, '{}'));
     release(putRespond(200, '{}'));
     await step(0);
     expect(bodies()).toEqual([
@@ -2215,8 +2230,11 @@ describe('FIFO behavioral checkpoints', () => {
     const { result } = await renderList();
     toggle(result);
     await step(0);
-    toggle(result);
+    const second = startToggle(result);
     await step(0);
+    await second;
+    expect(bodies()).toEqual([{ isPurchased: true }, { isPurchased: false }]);
+    expect(currentItem().isPurchased).toBe(false);
     await step(10000);
     expect(bodies()).toEqual([{ isPurchased: true }, { isPurchased: false }]);
   });
