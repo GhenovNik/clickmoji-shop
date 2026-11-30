@@ -17,7 +17,7 @@ type Intent = {
   releaseRearm?: () => void;
   watchRearm: (callback: () => void) => () => void;
   cancelPending?: () => void;
-  pendingRearm?: () => void;
+  pendingRearm?: (confirmedByRead?: boolean) => void;
   resolve: (result: 'ack' | 'cancelled') => void;
   reject: (error: unknown) => void;
 };
@@ -51,6 +51,7 @@ export class PurchaseIntentStore {
   private identity: string | null | undefined;
   private generation = 0;
   private appliedReads = new Map<string, number>();
+  private appliedReadData = new WeakMap<ListData, Read>();
   private revision = 0;
   private lists = new Map<string, Map<string, ItemState>>();
   private online = onlineManager.isOnline();
@@ -72,25 +73,32 @@ export class PurchaseIntentStore {
           const intent = item.current;
           if (edge && intent.state === 'exhausted' && intent.epoch === this.epoch) {
             if (!intent.cancelPending) {
-              const tryRearm = () => {
+              let needsRead = false;
+              const tryRearm = (confirmedByRead = false) => {
                 if (
                   !this.valid(intent) ||
                   item.current !== intent ||
                   intent.state !== 'exhausted' ||
-                  this.lists.get(listId)?.get(itemId) !== item ||
-                  !this.client
-                    .getQueryData<ListData>(queryKeys.list(listId))
-                    ?.items.some((row) => row.id === itemId)
+                  this.lists.get(listId)?.get(itemId) !== item
                 ) {
-                  intent.cancelPending?.();
-                  intent.cancelPending = undefined;
+                  this.clearPendingRearm(intent);
+                  return;
+                }
+                const data = this.client.getQueryData<ListData>(queryKeys.list(listId));
+                if (!data) {
+                  needsRead = true;
+                  return;
+                }
+                if (needsRead && !confirmedByRead) return;
+                needsRead = false;
+                if (!data.items.some((row) => row.id === itemId)) {
+                  this.clearPendingRearm(intent);
                   return;
                 }
                 if (!this.online) return;
                 const release = intent.acquireRearm();
                 if (!release) return;
-                intent.cancelPending?.();
-                intent.cancelPending = undefined;
+                this.clearPendingRearm(intent);
                 intent.releaseRearm = release;
                 intent.state = 'queued';
                 intent.cycles++;
@@ -98,7 +106,7 @@ export class PurchaseIntentStore {
                 this.run(listId, itemId, item);
               };
               intent.pendingRearm = tryRearm;
-              intent.cancelPending = intent.watchRearm(tryRearm);
+              intent.cancelPending = intent.watchRearm(() => tryRearm());
               tryRearm();
             } else {
               // A pending edge also gets another opportunity when connectivity returns.
@@ -109,13 +117,19 @@ export class PurchaseIntentStore {
       }
     });
     this.unsubscribeCache = this.client.getQueryCache().subscribe((event) => {
-      if (
-        !this.resettingSession &&
-        event.type === 'removed' &&
-        event.query.queryKey[0] === 'list'
-      ) {
-        const items = this.lists.get(String(event.query.queryKey[1]));
+      if (this.resettingSession || event.query.queryKey[0] !== 'list') return;
+      const listId = String(event.query.queryKey[1]);
+      const items = this.lists.get(listId);
+      if (event.type === 'updated' && event.action.type === 'success' && !event.action.manual) {
+        const data = event.action.data as ListData | undefined;
+        const read = data && this.appliedReadData.get(data);
+        if (read?.epoch === this.epoch && read.listId === listId) {
+          for (const item of items?.values() ?? []) item.current.pendingRearm?.(true);
+        }
+      }
+      if (event.type === 'removed') {
         for (const [id, item] of items ?? []) {
+          item.current.pendingRearm?.();
           if (
             item.current.state === 'permanent' &&
             !item.running &&
@@ -126,8 +140,8 @@ export class PurchaseIntentStore {
             items?.delete(id);
         }
         if (!items?.size) {
-          this.lists.delete(String(event.query.queryKey[1]));
-          this.appliedReads.delete(String(event.query.queryKey[1]));
+          this.lists.delete(listId);
+          this.appliedReads.delete(listId);
         }
         if (
           !this.providerActive &&
@@ -148,8 +162,14 @@ export class PurchaseIntentStore {
     this.activate();
   }
 
+  private clearPendingRearm(intent: Intent) {
+    intent.cancelPending?.();
+    intent.cancelPending = undefined;
+    intent.pendingRearm = undefined;
+  }
+
   private cancelItem(item: ItemState) {
-    item.current.cancelPending?.();
+    this.clearPendingRearm(item.current);
     for (const intent of [item.active, ...item.queue, ...item.finishing]) {
       if (!intent) continue;
       intent.cancelled = true;
@@ -218,7 +238,7 @@ export class PurchaseIntentStore {
     this.appliedReads.set(read.listId, read.generation);
     const items = this.lists.get(read.listId);
     if (!items) return data;
-    return {
+    const applied = {
       ...data,
       items: data.items.map((row) => {
         const item = items.get(row.id);
@@ -238,6 +258,8 @@ export class PurchaseIntentStore {
         };
       }),
     };
+    this.appliedReadData.set(applied, read);
+    return applied;
   }
 
   toggle(
@@ -303,7 +325,7 @@ export class PurchaseIntentStore {
       };
       items.set(itemId, item);
     }
-    item.current.cancelPending?.();
+    this.clearPendingRearm(item.current);
     item.current = intent;
     item.queue.push(intent);
     this.write(listId, itemId, intent.desired);
