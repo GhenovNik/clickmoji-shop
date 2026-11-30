@@ -1,0 +1,218 @@
+{
+  "note": "US grocery and household expansion (AGE-1465). Chosen from the category trees of Open Food Facts (https://world.openfoodfacts.org) and USDA FoodData Central (https://fdc.nal.usda.gov) and the shelves of large US grocery and drugstore chains. NOT cross-checked against the live trees in this revision: UNKNOWN until the curator runs the check in US-EXPANSION.md. Every name is absent from catalog-snapshot-2026-11-25.json, candidates.json and queue-candidates.json (scripts/emoji-us-batches.ts fails otherwise), and no name is a rejected synonym (knownSynonyms). Every entry is a new product: action create. `batches` is the ID ledger owned by scripts/emoji-us-batches.ts: only these IDs are rewritten. `text: true` marks a product shown with a label on the packaging (text batch, Russian and English labels). Russian and English only: the app supports the locales ru and en (src/i18n/config.ts).",
+  "batches": {
+    "universal": ["batch-015", "batch-016"],
+    "text": ["text-010"]
+  },
+  "redo": [],
+  "categories": [
+    {
+      "category": "Молочные продукты",
+      "products": [
+        {
+          "name": "Чеддер",
+          "nameEn": "Cheddar",
+          "hint": "a wedge of orange cheddar cheese with a cut face"
+        },
+        {
+          "name": "Пудинг",
+          "nameEn": "Pudding",
+          "hint": "a clear cup of chocolate pudding with a spoon"
+        },
+        { "name": "Бри", "nameEn": "Brie", "hint": "a round soft brie cheese with a cut wedge" }
+      ]
+    },
+    {
+      "category": "Мясо и мясные продукты",
+      "products": [
+        { "name": "Рёбрышки", "nameEn": "Pork ribs", "hint": "a rack of barbecue pork spare ribs" }
+      ]
+    },
+    {
+      "category": "Консервы и готовая еда",
+      "products": [
+        {
+          "name": "Хот-дог",
+          "nameEn": "Hot dog",
+          "hint": "a hot dog in a soft bun with a line of mustard"
+        },
+        {
+          "name": "Макароны с сыром",
+          "nameEn": "Mac and cheese",
+          "hint": "a bowl of orange macaroni and cheese"
+        },
+        {
+          "name": "Гуакамоле",
+          "nameEn": "Guacamole",
+          "hint": "a small bowl of green guacamole with a lime wedge"
+        },
+        {
+          "name": "Начос",
+          "nameEn": "Nachos",
+          "hint": "a plate of triangle corn tortilla chips with melted cheese"
+        }
+      ]
+    },
+    {
+      "category": "Хлеб и выпечка",
+      "products": [
+        {
+          "name": "Булочки для хот-догов",
+          "nameEn": "Hot dog buns",
+          "hint": "two soft split buns side by side, longer than burger buns"
+        }
+      ]
+    },
+    {
+      "category": "Напитки",
+      "products": [
+        { "name": "Соевое молоко", "nameEn": "Soy milk", "hint": "a carton of soy milk" },
+        {
+          "name": "Кокосовое молоко",
+          "nameEn": "Coconut milk",
+          "hint": "a can of coconut milk with a coconut beside it"
+        }
+      ]
+    },
+    {
+      "category": "Масла и соусы",
+      "products": [
+        {
+          "name": "Соус Цезарь",
+          "nameEn": "Caesar dressing",
+          "hint": "a small bottle of creamy caesar dressing"
+        },
+        {
+          "name": "Кленовый сироп",
+          "nameEn": "Maple syrup",
+          "hint": "a glass bottle of maple syrup with a maple leaf",
+          "text": true
+        },
+        {
+          "name": "Соус тартар",
+          "nameEn": "Tartar sauce",
+          "hint": "a small cup of creamy tartar sauce with a pickle",
+          "text": true
+        }
+      ]
+    },
+    {
+      "category": "Сладости",
+      "products": [
+        {
+          "name": "Брауни",
+          "nameEn": "Brownies",
+          "hint": "two square chocolate brownies on a small plate"
+        },
+        {
+          "name": "Чизкейк",
+          "nameEn": "Cheesecake",
+          "hint": "a slice of cheesecake on a biscuit base"
+        },
+        {
+          "name": "Батончик",
+          "nameEn": "Granola bar",
+          "hint": "a single wrapped granola bar, half unwrapped"
+        },
+        {
+          "name": "Сэндвич-печенье",
+          "nameEn": "Sandwich cookies",
+          "hint": "two round chocolate cookies with cream filling",
+          "text": true
+        },
+        {
+          "name": "Желе",
+          "nameEn": "Jelly dessert",
+          "hint": "a clear cup of wobbly fruit jelly dessert",
+          "text": true
+        }
+      ]
+    },
+    {
+      "category": "Товары для дома",
+      "products": [
+        {
+          "name": "Контейнеры для хранения",
+          "nameEn": "Food storage containers",
+          "hint": "a stack of two clear plastic food containers with lids"
+        },
+        {
+          "name": "Скотч",
+          "nameEn": "Tape",
+          "hint": "a roll of clear adhesive tape on a dispenser",
+          "text": true
+        }
+      ]
+    },
+    {
+      "category": "Косметика",
+      "products": [
+        {
+          "name": "Лосьон для тела",
+          "nameEn": "Body lotion",
+          "hint": "a pump bottle of body lotion",
+          "text": true
+        }
+      ]
+    },
+    {
+      "category": "Аптека",
+      "products": [
+        {
+          "name": "Ибупрофен",
+          "nameEn": "Ibuprofen",
+          "hint": "a small blister pack of pain relief tablets"
+        },
+        {
+          "name": "Прокладки",
+          "nameEn": "Sanitary pads",
+          "hint": "a flat pack of sanitary pads",
+          "text": true
+        },
+        {
+          "name": "Репеллент",
+          "nameEn": "Insect repellent",
+          "hint": "a spray can of insect repellent",
+          "text": true
+        }
+      ]
+    },
+    {
+      "category": "Замороженные продукты",
+      "products": [
+        {
+          "name": "Сырные палочки",
+          "nameEn": "Mozzarella sticks",
+          "hint": "a few golden breaded mozzarella sticks on a plate"
+        }
+      ]
+    },
+    {
+      "category": "Бытовая химия",
+      "products": [
+        {
+          "name": "Очиститель труб",
+          "nameEn": "Drain cleaner",
+          "hint": "a plastic bottle of drain cleaner",
+          "text": true
+        }
+      ]
+    }
+  ],
+  "knownSynonyms": [
+    ["Ледяной чай", "Холодный чай"],
+    ["Какао-порошок", "Какао"],
+    ["Батат", "Сладкий картофель"],
+    ["Бейгл", "Бублик"],
+    ["Кола", "Газировка"],
+    ["Канталупа", "Дыня"],
+    ["Голубика", "Черника"],
+    ["Соус сальса", "Сальса"],
+    ["Фасоль чёрная", "Бобы"],
+    ["Брецель", "Крендель"],
+    ["Панкейки", "Блины"],
+    ["Донат", "Пончик"],
+    ["Цукини", "Кабачок"],
+    ["Сливочный сыр", "Творожный сыр"]
+  ]
+}

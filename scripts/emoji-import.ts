@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { PrismaClient } from '@prisma/client';
@@ -15,6 +15,7 @@ import {
 import { assertOutputsSeparate } from '../src/lib/services/safe-paths';
 import {
   applyCell,
+  boundToId,
   cellRef,
   findBatchFiles,
   loadCatalogIndex,
@@ -23,6 +24,7 @@ import {
   parseReplacementAuthorization,
   planProduct,
   readBatchImages,
+  requiresLink,
   storedPictures,
   type CellPlan,
   type ManifestBatch,
@@ -44,6 +46,17 @@ import {
 // committed: it lists the picture URL the operator saw on each replaced category, see the README.
 
 const MANIFESTS = ['docs/emoji-batches/manifest.json', 'docs/emoji-batches/queue-manifest.json'];
+
+// A rebuild that was killed, or a recovery that has not finished, leaves .emoji-rebuild.lock behind. The
+// manifest it leaves may mix two generations, so nothing is read from it until the recovery has run
+// (AGE-1465 #17). The lock is checked by its presence alone: an owner that is gone is still a pending recovery.
+export function assertNoPendingRebuild(root: string = process.cwd()) {
+  if (existsSync(join(root, '.emoji-rebuild.lock'))) {
+    throw new Error(
+      'Есть незавершённая пересборка: .emoji-rebuild.lock. Импорт остановлен, ничего не прочитано. Сначала: bash scripts/emoji-rebuild-recover.sh'
+    );
+  }
+}
 
 function argument(name: string) {
   const index = process.argv.indexOf(name);
@@ -138,7 +151,7 @@ export function previewHtml(
         (row.enDetail !== undefined && isDetailAboveThreshold(row.enDetail, threshold));
       return `<tr${outlier ? ' class="outlier"' : ''}><td>${escapeHtml(row.ref)}</td><td>${tiles(row)}</td>
 <td><b>${escapeHtml(row.name)}</b><br><small>${escapeHtml(row.nameEn)} · ${escapeHtml(row.category)}</small><br>${detailCell(row)}</td>
-<td>${escapeHtml(row.action)}${row.stored ? '<br><small>уже в библиотеке — повторной загрузки не будет</small>' : ''}</td></tr>`;
+<td>${escapeHtml(row.action)}${row.stored ? '<br><small>в библиотеке есть запись этой ячейки</small>' : ''}</td></tr>`;
     })
     .join('\n');
 
@@ -187,6 +200,10 @@ function describeAction(cell: ManifestCell, product: ProductPlan | null) {
       ? 'создать товар (по манифесту; каталог не проверялся)'
       : 'картинка для существующего товара (по манифесту)';
   }
+  // A cell that requires a link stops unless it found its one product (AGE-1465).
+  if (requiresLink(cell) && product.kind !== 'link' && product.kind !== 'not-found') {
+    return 'стоп, не записывается: нет единственного товара с таким названием в категории ячейки';
+  }
   switch (product.kind) {
     case 'link':
       return `привязать к товару «${product.productName}»`;
@@ -205,7 +222,10 @@ function describeAction(cell: ManifestCell, product: ProductPlan | null) {
     case 'ambiguous-category':
       return `только в библиотеку: похожие названия категорий (${product.categoryNames.join(', ')}) — уточните каталог`;
     case 'not-found':
-      return `только в библиотеку: не найдено — ${product.reason}`;
+      // A cell bound to a catalogue id stops: nothing is uploaded or written for it (AGE-1465).
+      return requiresLink(cell)
+        ? `стоп, не записывается: ${product.reason}`
+        : `только в библиотеку: не найдено — ${product.reason}`;
     case 'no-category':
       return `только в библиотеку: нет категории «${cell.category}»`;
   }
@@ -288,10 +308,19 @@ export async function main() {
     );
   }
 
+  assertNoPendingRebuild();
   const manifest = MANIFESTS.flatMap(
     (path) => JSON.parse(readFileSync(path, 'utf8')) as ManifestBatch[]
   );
   const batches = manifest.filter((batch) => !only || only.includes(batch.batch));
+  // A requested batch that the manifest lacks (an old manifest after the historical generator ran)
+  // would otherwise give an empty preview and an empty apply, with no warning (AGE-1465).
+  const unknownBatches = (only ?? []).filter((id) => !manifest.some((batch) => batch.batch === id));
+  if (unknownBatches.length > 0) {
+    throw new Error(
+      `Нет в манифесте: ${unknownBatches.join(', ')}. Полная пересборка: bash scripts/emoji-rebuild-all.sh`
+    );
+  }
 
   // Before any read of a picture and before any write: the sources and every planned output stay apart.
   assertOutputsSeparate({
@@ -322,160 +351,182 @@ export async function main() {
   }
   const styleRefs = await loadStyleRefs(styleRefsDir);
   const prisma = checkCatalog ? await openCatalog() : null;
-  if (!checkCatalog && process.env.DATABASE_URL) {
-    console.log(
-      'DATABASE_URL не читается в C3 preview-only: каталог не открыт. Сверка с каталогом — флагом --check-catalog.'
-    );
-  }
-
-  mkdirSync(out, { recursive: true });
-  for (const ref of styleRefs) {
-    writeFileSync(join(out, ref.outFile), ref.buffer);
-  }
-  const index = prisma ? await loadCatalogIndex(prisma) : null;
-  const plans: CellPlan[] = [];
-  const rows: PreviewRow[] = [];
-  const missing: string[] = [];
-  const targets: { cell: ManifestCell; product: ProductPlan | null }[] = [];
-
-  for (const batch of batches) {
-    const files = findBatchFiles(dir, batch.batch);
-    const refs = batch.cells.map((cell) => cellRef(batch.batch, cell.cell));
-    // Every cell is a target, whether or not its picture is on disk yet.
-    for (const cell of batch.cells) {
-      targets.push({ cell, product: index ? planProduct(cell, index) : null });
-    }
-    if (!files.sheet && files.cells.size === 0) {
-      if (only) missing.push(batch.batch);
-      continue;
-    }
-    const images = await readBatchImages(batch, files, (path) => readFileSync(path));
-    const stored = prisma ? await storedPictures(prisma, refs) : new Map<string, StoredPicture>();
-
-    for (const cell of batch.cells) {
-      const picture = images.get(cell.cell);
-      const ref = cellRef(batch.batch, cell.cell);
-      if (!picture) {
-        missing.push(ref);
-        continue;
-      }
-      const ruFile = `${batch.batch}-${cell.cell}.webp`;
-      const enFile = picture.en ? `${batch.batch}-${cell.cell}-en.webp` : undefined;
-      writeFileSync(join(out, ruFile), picture.ru);
-      if (enFile && picture.en) writeFileSync(join(out, enFile), picture.en);
-
-      const ruDetail = detailScoreFromNormalized(picture.ru);
-      const enDetail = picture.en ? detailScoreFromNormalized(picture.en) : undefined;
-
-      const product = index ? planProduct(cell, index) : null;
-      const replacement =
-        cell.action === 'replace' && authorization
-          ? authorization.get(normalizeCatalogName(cell.name))
-          : undefined;
-      // A queue cell whose library record belongs to another target is refused at apply time.
-      const owner = stored.get(ref);
-      const clash = cell.target !== undefined && owner && !ownsLibraryItem(owner, cell);
-      rows.push({
-        ref,
-        name: cell.name,
-        nameEn: cell.nameEn,
-        category: cell.category,
-        ru: ruFile,
-        ruDetail,
-        en: enFile,
-        enDetail,
-        action: clash
-          ? `конфликт: картинка записана для другой цели («${owner?.name}») — не будет записана`
-          : describeAction(cell, product),
-        stored: stored.has(ref),
-      });
-      if (product) {
-        plans.push({
-          ref,
-          batch: batch.batch,
-          batchKind: batch.kind ?? 'universal',
-          cell,
-          images: picture,
-          stored: { ru: owner?.imageUrl, en: stored.get(`${ref}:en`)?.imageUrl },
-          product,
-          replacement,
-        });
-      }
-    }
-  }
-
-  const summary = index
-    ? summarize(targets)
-    : [
-        `Целей: ${targets.length}; каталог не проверялся (C3 preview-only; сверка — --check-catalog).`,
-      ];
-  const replaces = replaceCount(batches);
-  if (replaces > 0) {
-    summary.push(
-      `Замен картинок категорий: ${replaces}; ${authorization ? 'старые URL проверены по --replace-auth' : 'без --replace-auth запись невозможна'}.`
-    );
-  }
-  const scores = rows.flatMap((row) =>
-    row.enDetail !== undefined ? [row.ruDetail, row.enDetail] : [row.ruDetail]
-  );
-  const aboveThreshold = scores.filter((score) => isDetailAboveThreshold(score, threshold)).length;
-  summary.push(
-    `Детальность (байты WebP, порог > ${threshold} Б): выше порога ${aboveThreshold} из ${scores.length} картинок.`
-  );
-  writeFileSync(
-    join(out, 'preview.html'),
-    previewHtml(rows, missing, summary, { styleRefs, threshold })
-  );
-  console.log(`Preview: ${join(out, 'preview.html')} (${rows.length} cells)`);
-  for (const line of summary) console.log(line);
-  if (missing.length) console.log(`Missing: ${missing.join(', ')}`);
-
-  if (apply && prisma) {
-    const { uploadNormalizedEmojiImage } = await import('../src/lib/services/emoji-assets');
-    const { UTApi } = await import('uploadthing/server');
-    const utapi = new UTApi();
-    const upload = async (image: Buffer, name: string) =>
-      (await uploadNormalizedEmojiImage({ imageBuffer: image, productName: name, utapi })).imageUrl;
-    let uploaded = 0;
-    let changed = 0;
-    let conflicts = 0;
-    for (const plan of plans) {
-      const result = await applyCell(prisma, plan, upload);
-      uploaded += result.uploaded;
-      if (result.changed) changed++;
-      if (result.product === 'conflict') conflicts++;
-      const target =
-        result.product === 'conflict'
-          ? `→ конфликт: ${result.conflict}`
-          : result.product === 'linked'
-            ? `→ ${result.productName}`
-            : result.product === 'variant' || result.product === 'category'
-              ? `→ ${result.productName}`
-              : result.product === 'created'
-                ? '→ новый товар'
-                : result.product === 'superseded'
-                  ? '→ только библиотека (перерисован в текстовой пачке)'
-                  : result.product === 'ambiguous'
-                    ? '→ только библиотека (неоднозначное название или категория, уточните каталог)'
-                    : result.product === 'ambiguous-variant'
-                      ? '→ только библиотека (неоднозначный вариант, выберите в админке)'
-                      : result.product === 'not-found'
-                        ? '→ только библиотека (цель не найдена в каталоге)'
-                        : '→ только библиотека';
+  try {
+    if (!checkCatalog && process.env.DATABASE_URL) {
       console.log(
-        `${result.ref} ${result.name} ${target}${result.changed ? '' : ' (без изменений)'}${
-          result.uploaded ? ` (загружено ${result.uploaded})` : ''
-        }`
+        'DATABASE_URL не читается в C3 preview-only: каталог не открыт. Сверка с каталогом — флагом --check-catalog.'
       );
     }
-    console.log(
-      `Applied ${plans.length} cells, uploaded ${uploaded} files, changed ${changed}, conflicts ${conflicts}.`
-    );
-  } else if (apply) {
-    console.log('Nothing applied.');
-  }
 
-  await prisma?.$disconnect();
+    mkdirSync(out, { recursive: true });
+    for (const ref of styleRefs) {
+      writeFileSync(join(out, ref.outFile), ref.buffer);
+    }
+    // Only the products the selected cells name by id are read besides the global ones (AGE-1465).
+    const boundIds = batches.flatMap((batch) =>
+      batch.cells.flatMap((cell) => (cell.productId !== undefined ? [cell.productId] : []))
+    );
+    const index = prisma ? await loadCatalogIndex(prisma, boundIds) : null;
+    const plans: CellPlan[] = [];
+    const rows: PreviewRow[] = [];
+    const missing: string[] = [];
+    const targets: { cell: ManifestCell; product: ProductPlan | null }[] = [];
+
+    for (const batch of batches) {
+      const files = findBatchFiles(dir, batch.batch);
+      const refs = batch.cells.map((cell) => cellRef(batch.batch, cell.cell));
+      // Every cell is a target, whether or not its picture is on disk yet.
+      for (const cell of batch.cells) {
+        targets.push({ cell, product: index ? planProduct(cell, index) : null });
+      }
+      if (!files.sheet && files.cells.size === 0) {
+        if (only) missing.push(batch.batch);
+        continue;
+      }
+      const images = await readBatchImages(batch, files, (path) => readFileSync(path));
+      const stored = prisma ? await storedPictures(prisma, refs) : new Map<string, StoredPicture>();
+
+      for (const cell of batch.cells) {
+        const picture = images.get(cell.cell);
+        const ref = cellRef(batch.batch, cell.cell);
+        if (!picture) {
+          missing.push(ref);
+          continue;
+        }
+        const ruFile = `${batch.batch}-${cell.cell}.webp`;
+        const enFile = picture.en ? `${batch.batch}-${cell.cell}-en.webp` : undefined;
+        writeFileSync(join(out, ruFile), picture.ru);
+        if (enFile && picture.en) writeFileSync(join(out, enFile), picture.en);
+
+        const ruDetail = detailScoreFromNormalized(picture.ru);
+        const enDetail = picture.en ? detailScoreFromNormalized(picture.en) : undefined;
+
+        const product = index ? planProduct(cell, index) : null;
+        const replacement =
+          cell.action === 'replace' && authorization
+            ? authorization.get(normalizeCatalogName(cell.name))
+            : undefined;
+        // A queue cell whose library record belongs to another target is refused at apply time.
+        const owner = stored.get(ref);
+        const clash = cell.target !== undefined && owner && !ownsLibraryItem(owner, cell);
+        rows.push({
+          ref,
+          name: cell.name,
+          nameEn: cell.nameEn,
+          category: cell.category,
+          ru: ruFile,
+          ruDetail,
+          en: enFile,
+          enDetail,
+          action: clash
+            ? `конфликт: картинка записана для другой цели («${owner?.name}») — не будет записана`
+            : describeAction(cell, product),
+          stored: stored.has(ref),
+        });
+        if (product) {
+          plans.push({
+            ref,
+            batch: batch.batch,
+            batchKind: batch.kind ?? 'universal',
+            cell,
+            images: picture,
+            stored: { ru: owner?.imageUrl, en: stored.get(`${ref}:en`)?.imageUrl },
+            product,
+            replacement,
+          });
+        }
+      }
+    }
+
+    const summary = index
+      ? summarize(targets)
+      : [
+          `Целей: ${targets.length}; каталог не проверялся (C3 preview-only; сверка — --check-catalog).`,
+        ];
+    const replaces = replaceCount(batches);
+    if (replaces > 0) {
+      summary.push(
+        `Замен картинок категорий: ${replaces}; ${authorization ? 'старые URL проверены по --replace-auth' : 'без --replace-auth запись невозможна'}.`
+      );
+    }
+    const scores = rows.flatMap((row) =>
+      row.enDetail !== undefined ? [row.ruDetail, row.enDetail] : [row.ruDetail]
+    );
+    const aboveThreshold = scores.filter((score) =>
+      isDetailAboveThreshold(score, threshold)
+    ).length;
+    summary.push(
+      `Детальность (байты WebP, порог > ${threshold} Б): выше порога ${aboveThreshold} из ${scores.length} картинок.`
+    );
+    writeFileSync(
+      join(out, 'preview.html'),
+      previewHtml(rows, missing, summary, { styleRefs, threshold })
+    );
+    console.log(`Preview: ${join(out, 'preview.html')} (${rows.length} cells)`);
+    for (const line of summary) console.log(line);
+    if (missing.length) console.log(`Missing: ${missing.join(', ')}`);
+
+    // A cell bound to a catalogue id that does not match stops the whole apply before the first upload:
+    // the deviations were shown above by the catalogue check (AGE-1465).
+    // The same stop covers a refresh cell without an id: the default rebuild plans those from the
+    // dated snapshot, and each must find exactly one product of its name in its own category.
+    const staleIds = targets.filter(
+      ({ cell, product }) => requiresLink(cell) && !boundToId(cell, product)
+    );
+    if (apply && staleIds.length > 0) {
+      throw new Error(
+        `--apply остановлен до загрузок: ${staleIds.length} цел(ь/и) с productId или обновлением без id не совпадают с каталогом (см. «Не найдено» выше): ${staleIds.map(({ cell }) => cell.name).join(', ')}`
+      );
+    }
+
+    if (apply && prisma) {
+      const { uploadNormalizedEmojiImage } = await import('../src/lib/services/emoji-assets');
+      const { UTApi } = await import('uploadthing/server');
+      const utapi = new UTApi();
+      const upload = async (image: Buffer, name: string) =>
+        (await uploadNormalizedEmojiImage({ imageBuffer: image, productName: name, utapi }))
+          .imageUrl;
+      let uploaded = 0;
+      let changed = 0;
+      let conflicts = 0;
+      for (const plan of plans) {
+        const result = await applyCell(prisma, plan, upload);
+        uploaded += result.uploaded;
+        if (result.changed) changed++;
+        if (result.product === 'conflict') conflicts++;
+        const target =
+          result.product === 'conflict'
+            ? `→ конфликт: ${result.conflict}`
+            : result.product === 'linked'
+              ? `→ ${result.productName}`
+              : result.product === 'variant' || result.product === 'category'
+                ? `→ ${result.productName}`
+                : result.product === 'created'
+                  ? '→ новый товар'
+                  : result.product === 'superseded'
+                    ? '→ только библиотека (перерисован в текстовой пачке)'
+                    : result.product === 'ambiguous'
+                      ? '→ только библиотека (неоднозначное название или категория, уточните каталог)'
+                      : result.product === 'ambiguous-variant'
+                        ? '→ только библиотека (неоднозначный вариант, выберите в админке)'
+                        : result.product === 'not-found'
+                          ? '→ только библиотека (цель не найдена в каталоге)'
+                          : '→ только библиотека';
+        console.log(
+          `${result.ref} ${result.name} ${target}${result.changed ? '' : ' (без изменений)'}${
+            result.uploaded ? ` (загружено ${result.uploaded})` : ''
+          }`
+        );
+      }
+      console.log(
+        `Applied ${plans.length} cells, uploaded ${uploaded} files, changed ${changed}, conflicts ${conflicts}.`
+      );
+    } else if (apply) {
+      console.log('Nothing applied.');
+    }
+  } finally {
+    await prisma?.$disconnect();
+  }
 }
 
 if (process.argv[1]?.endsWith('emoji-import.ts')) {
