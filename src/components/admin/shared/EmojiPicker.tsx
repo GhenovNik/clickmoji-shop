@@ -164,7 +164,9 @@ export default function EmojiPicker({
           placeholder={isRequired ? '🍎' : t('emojiPicker.optionalPlaceholder')}
           required={isRequired}
         />
-        <div className={`grid gap-2 ${onSelectLibraryImage ? 'grid-cols-3' : 'grid-cols-2'}`}>
+        <div
+          className={`grid grid-cols-1 gap-2 ${onSelectLibraryImage ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}
+        >
           <div className="flex flex-col gap-1">
             <button
               type="button"
