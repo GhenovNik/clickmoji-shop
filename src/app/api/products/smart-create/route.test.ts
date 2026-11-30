@@ -1,12 +1,12 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// The shared daily AI budget is covered by src/app/api/ai-daily-quota.test.ts.
-vi.mock('@/lib/ai-quota', () => ({ enforceAiQuota: async () => null }));
+vi.mock('@/lib/ai-quota', () => ({ enforceAiQuota: doubles.enforceAiQuota }));
 
 const marker = 'synthetic-provider-marker-347';
 
 const doubles = vi.hoisted(() => ({
+  enforceAiQuota: vi.fn(),
   sdkCalls: [] as string[],
   findUnique: vi.fn(),
   updateUser: vi.fn(),
@@ -109,6 +109,7 @@ function smartCreateRequest(productName = 'молоко') {
 beforeEach(() => {
   doubles.sdkCalls.length = 0;
   for (const mock of [
+    doubles.enforceAiQuota,
     doubles.findUnique,
     doubles.updateUser,
     doubles.findCategories,
@@ -124,6 +125,7 @@ beforeEach(() => {
     mock.mockReset();
   }
 
+  doubles.enforceAiQuota.mockResolvedValue(null);
   process.env.GOOGLE_GENAI_API_KEY = 'synthetic-google-genai-key-for-tests';
   process.env.AI_PROVIDER = undefined;
   delete process.env.AI_PROVIDER;
@@ -269,7 +271,6 @@ describe('smart-create messages follow the request language', () => {
   });
 });
 
-
 describe('visibility and generation limits', () => {
   it('queries only global and user B products and creates a private product with the generated image', async () => {
     doubles.findUnique.mockResolvedValue({ id: 'user-b', role: 'USER', createdProductsCount: 0 });
@@ -278,12 +279,40 @@ describe('visibility and generation limits', () => {
       expect(where.AND[0]).toEqual({ OR: [{ isGlobal: true }, { createdById: 'user-b' }] });
       return null; // A matching private product owned by user A is outside this filter.
     });
-    doubles.generateAndUploadEmojiAsset.mockResolvedValue({ imageUrl: 'https://example.test/image.png' });
+    doubles.generateAndUploadEmojiAsset.mockResolvedValue({
+      imageUrl: 'https://example.test/image.png',
+    });
     const response = await POST(smartCreateRequest());
     expect(response.status).toBe(200);
     expect(doubles.generateAndUploadEmojiAsset).toHaveBeenCalledOnce();
-    expect(doubles.createProduct).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ createdById: 'user-b', isGlobal: false, isCustom: true, imageUrl: 'https://example.test/image.png' }) }));
+    expect(doubles.createProduct).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          createdById: 'user-b',
+          isGlobal: false,
+          isCustom: true,
+          imageUrl: 'https://example.test/image.png',
+        }),
+      })
+    );
     expect(doubles.updateUser).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the Unicode emoji when the image call exceeds the AI quota', async () => {
+    doubles.enforceAiQuota
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(new Response(null, { status: 429 }));
+
+    const response = await POST(smartCreateRequest());
+
+    expect(response.status).toBe(200);
+    expect(doubles.enforceAiQuota).toHaveBeenCalledTimes(2);
+    expect(doubles.generateAndUploadEmojiAsset).not.toHaveBeenCalled();
+    expect(doubles.createProduct).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ emoji: '🥛', imageUrl: null, isCustom: false }),
+      })
+    );
   });
 
   it('blocks a non-admin at the product generation limit before any generation or write', async () => {
