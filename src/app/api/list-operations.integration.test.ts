@@ -169,6 +169,26 @@ describe.skipIf(!url)('list operations on PostgreSQL', () => {
     expect(await other.item.count({ where: { listId } })).toBe(2);
   });
 
+  it('accepts legacy boolean payloads including repeated delivery across toggles', async () => {
+    const item = await other.item.create({
+      data: { listId, productId: productIds[0], isPurchased: false },
+    });
+    for (const isPurchased of [true, true, false, false, true, false]) {
+      const response = await routes.updateItem.PUT(
+        new Request('http://localhost/', {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ isPurchased }),
+        }),
+        { params: Promise.resolve({ listId, itemId: item.id }) }
+      );
+      expect(response.status).toBe(200);
+      expect((await other.item.findUniqueOrThrow({ where: { id: item.id } })).isPurchased).toBe(
+        isPurchased
+      );
+    }
+  });
+
   it('does not lose an item added while the list is being completed', async () => {
     const [milk, bread, eggs] = productIds;
     await other.item.createMany({
