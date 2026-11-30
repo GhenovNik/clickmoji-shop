@@ -59,9 +59,7 @@ export default async function RootLayout({
 
   return (
     <html lang={locale}>
-      <body
-        className="antialiased bg-background pb-mobile-nav-clearance sm:pb-safe-bottom"
-      >
+      <body className="antialiased bg-background pb-mobile-nav-clearance sm:pb-safe-bottom">
         <NextIntlClientProvider>
           <Providers>
             <PwaRegister />
