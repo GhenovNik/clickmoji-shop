@@ -1,0 +1,15 @@
+title = "AGE-1749 reviewed examples"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+# Synthetic markers in safe-log tests, confirmed by curator.
+[[rules.allowlists]]
+paths = ['''^src/lib/services/emoji-assets-safe-logs\.test\.ts$''']
+
+# Historical documentation lists image storage object keys, not access keys.
+[[rules.allowlists]]
+paths = ['''^scripts/README-cleanup-images\.md$''']
