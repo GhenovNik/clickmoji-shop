@@ -1,10 +1,30 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import type { GenerateContentResponse } from '@google/genai';
 import { parseArgs, parsePrompts, run, type Generator } from '../emoji-generate-batches';
+
+const faults = vi.hoisted(() => ({
+  write: undefined as undefined | ((fd: number, data: Buffer) => void),
+  link: undefined as undefined | ((source: string, target: string) => void),
+}));
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return {
+    ...fs,
+    writeFileSync: (...args: Parameters<typeof fs.writeFileSync>) => {
+      if (typeof args[0] === 'number' && faults.write)
+        return faults.write(args[0], args[1] as Buffer);
+      return fs.writeFileSync(...args);
+    },
+    linkSync: (source: string, target: string) => {
+      faults.link?.(source, target);
+      return fs.linkSync(source, target);
+    },
+  };
+});
 
 const batches = join(process.cwd(), 'docs/emoji-batches');
 const scratch = process.env.TMPDIR || '/tmp';
@@ -20,7 +40,11 @@ beforeEach(async () => {
   ).toString('base64');
 });
 
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => {
+  faults.write = undefined;
+  faults.link = undefined;
+  rmSync(dir, { recursive: true, force: true });
+});
 
 function fakeGenerator() {
   return vi.fn<Generator>(
@@ -176,5 +200,110 @@ describe('emoji batch generator', () => {
     await expect(run(options, generator, () => {})).rejects.toThrow(/differs|refus/i);
     expect(generator).not.toHaveBeenCalled();
     expect(readFileSync(join(dir, 'text-001.jpg'))).toEqual(changed);
+  });
+
+  it('recovers a failed partial JPEG write from ready state without another request', async () => {
+    const fs = await vi.importActual<typeof import('node:fs')>('node:fs');
+    const generator = fakeGenerator();
+    const options = { execute: true, dir, only: ['batch-001'] };
+    faults.write = (fd, data) => {
+      fs.writeFileSync(fd, data.subarray(0, 10));
+      throw new Error('disk full');
+    };
+    await expect(run(options, generator, () => {})).rejects.toThrow('disk full');
+    expect(existsSync(join(dir, 'batch-001.jpg'))).toBe(false);
+    expect(
+      readdirSync(dir).filter(
+        (name) => name.startsWith('.emoji-generate-') && name.endsWith('.tmp')
+      )
+    ).toEqual([]);
+    const state = JSON.parse(
+      readFileSync(join(dir, '.emoji-generate-private', 'batch-001.json'), 'utf8')
+    );
+    expect(state.phase).toBe('ru-ready');
+    faults.write = undefined;
+    await run(options, generator, () => {});
+    expect(generator).toHaveBeenCalledTimes(1);
+    expect((await sharp(join(dir, 'batch-001.jpg')).metadata()).format).toBe('jpeg');
+    expect(readFileSync(join(dir, 'batch-001.jpg'))).toEqual(Buffer.from(state.ru, 'base64'));
+  });
+
+  it('rejects a silent short write and estimates universal recovery as zero calls', async () => {
+    const fs = await vi.importActual<typeof import('node:fs')>('node:fs');
+    const generator = fakeGenerator();
+    const options = { execute: true, dir, only: ['batch-001'] };
+    faults.write = (fd, data) => {
+      fs.writeFileSync(fd, data.subarray(0, 10));
+    };
+    await expect(run(options, generator, () => {})).rejects.toThrow('incomplete image write');
+    expect(existsSync(join(dir, 'batch-001.jpg'))).toBe(false);
+    faults.write = undefined;
+    const logs: string[] = [];
+    await run({ ...options, execute: false }, undefined, (line) => logs.push(line));
+    expect(logs.join('\n')).toContain('Planned output images: 0;');
+    await run(options, generator, () => {});
+    expect(generator).toHaveBeenCalledTimes(1);
+  });
+
+  it('estimates text ru-ready recovery as one call', async () => {
+    const generator = fakeGenerator();
+    const options = { execute: true, dir, only: ['text-001'] };
+    faults.link = () => {
+      throw new Error('publication failed');
+    };
+    await expect(run(options, generator, () => {})).rejects.toThrow('publication failed');
+    faults.link = undefined;
+    const logs: string[] = [];
+    await run({ ...options, execute: false }, undefined, (line) => logs.push(line));
+    expect(logs.join('\n')).toContain('Planned output images: 1;');
+  });
+
+  it('publishes complete bytes atomically and does not overwrite a racing destination', async () => {
+    const fs = await vi.importActual<typeof import('node:fs')>('node:fs');
+    const generator = fakeGenerator();
+    const options = { execute: true, dir, only: ['batch-001'] };
+    const competing = Buffer.from('concurrent image');
+    faults.link = (source, target) => {
+      expect(existsSync(target)).toBe(false);
+      expect(readFileSync(source).subarray(0, 3)).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
+      expect(fs.statSync(source).mode & 0o777).toBe(0o600);
+      fs.writeFileSync(target, competing, { flag: 'wx' });
+    };
+    await expect(run(options, generator, () => {})).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(readFileSync(join(dir, 'batch-001.jpg'))).toEqual(competing);
+    expect(
+      readdirSync(dir).filter(
+        (name) => name.startsWith('.emoji-generate-') && name.endsWith('.tmp')
+      )
+    ).toEqual([]);
+    faults.link = undefined;
+    await expect(run(options, generator, () => {})).rejects.toThrow(/differs|refus/i);
+    expect(generator).toHaveBeenCalledTimes(1);
+    expect(readFileSync(join(dir, 'batch-001.jpg'))).toEqual(competing);
+  });
+
+  it('recovers a failed EN publication without repeating either generation', async () => {
+    const generator = fakeGenerator();
+    const options = { execute: true, dir, only: ['text-001'] };
+    faults.link = (_source, target) => {
+      if (target.endsWith('text-001-en.jpg')) throw new Error('link failed');
+    };
+    await expect(run(options, generator, () => {})).rejects.toThrow('link failed');
+    const ru = readFileSync(join(dir, 'text-001.jpg'));
+    expect(existsSync(join(dir, 'text-001-en.jpg'))).toBe(false);
+    const state = JSON.parse(
+      readFileSync(join(dir, '.emoji-generate-private', 'text-001.json'), 'utf8')
+    );
+    expect(state.phase).toBe('en-ready');
+    faults.link = undefined;
+    await run(options, generator, () => {});
+    expect(generator).toHaveBeenCalledTimes(2);
+    expect(readFileSync(join(dir, 'text-001.jpg'))).toEqual(ru);
+    expect(readFileSync(join(dir, 'text-001-en.jpg'))).toEqual(Buffer.from(state.en, 'base64'));
+    expect(
+      readdirSync(dir).filter(
+        (name) => name.startsWith('.emoji-generate-') && name.endsWith('.tmp')
+      )
+    ).toEqual([]);
   });
 });

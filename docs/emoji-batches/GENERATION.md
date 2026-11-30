@@ -12,9 +12,13 @@ scripts/with-gemini-key.sh --only text-005 --limit 1
 scripts/with-gemini-key.sh --execute --only text-005 --limit 1
 ```
 
-В режиме `--execute` wrapper получает ключ из macOS Keychain по сервису `gemini-api-clickmojo`
-и передаёт его в окружении, не печатая. Прямой запуск `tsx scripts/emoji-generate-batches.ts`
-использует `GEMINI_API_KEY`. Все обращения платные; автоматических повторов нет.
+В режиме `--execute` генератор получает ключ из macOS Keychain по сервису `gemini-api-clickmojo`:
+ключ передаётся через закрытый pipe непосредственно в процесс генератора, не через аргументы или
+окружение дочерних процессов. Wrapper отключает xtrace и игнорирует унаследованный `GEMINI_API_KEY`.
+Прямой запуск `tsx scripts/emoji-generate-batches.ts` поддерживает `GEMINI_API_KEY` из окружения;
+при этом сам способ запуска с переменной окружения не обеспечивает защиту от просмотра окружения
+процесса или промежуточных процессов запуска. Ошибки выполнения выводятся без деталей SDK, чтобы
+не раскрыть секрет. Все обращения платные; автоматических повторов нет.
 
 Модель — `gemini-nano-banana-2.1`; [прайс Gemini API](https://ai.google.dev/gemini-api/docs/pricing)
 указывает $0.0336 за изображение 1K для обычного API. Оценка не включает входные токены, текст

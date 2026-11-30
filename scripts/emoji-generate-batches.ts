@@ -1,9 +1,13 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   chmodSync,
+  closeSync,
   existsSync,
+  fsyncSync,
+  linkSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -110,14 +114,33 @@ function modelContent(response: GenerateContentResponse): Content {
   imageData(candidate.content);
   return { ...candidate.content, role: 'model' };
 }
-function output(dir: string, id: string, data: Buffer, expectedHash?: string) {
+async function output(dir: string, id: string, data: Buffer, expectedHash?: string) {
   const found = existing(dir, id);
   if (found.length) {
     if (found.length !== 1 || !expectedHash || hash(readFileSync(found[0])) !== expectedHash)
       throw new Error(`${id}: existing image is not the saved generated image; refusing`);
     return;
   }
-  writeFileSync(join(dir, `${id}.jpg`), data, { flag: 'wx', mode: 0o600 });
+  // Publish only a complete file, without ever replacing a concurrently created destination.
+  // The temporary file is in the same directory so the hard link is atomic on one filesystem.
+  const tmp = join(dir, `.emoji-generate-${randomUUID()}.tmp`);
+  const fd = openSync(tmp, 'wx', 0o600);
+  try {
+    try {
+      writeFileSync(fd, data);
+      const written = readFileSync(tmp);
+      if (!written.equals(data)) throw new Error(`${id}: incomplete image write`);
+      const image = sharp(written, { failOn: 'warning' });
+      if ((await image.metadata()).format !== 'jpeg') throw new Error(`${id}: invalid JPEG`);
+      await image.raw().toBuffer();
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    linkSync(tmp, join(dir, `${id}.jpg`));
+  } finally {
+    rmSync(tmp, { force: true });
+  }
 }
 
 /** Injection point: generator is only called in execute mode. No automatic retries. */
@@ -177,7 +200,9 @@ export async function run(
         : job.state?.phase === 'en-ready'
           ? 0
           : job.state?.phase === 'ru-ready'
-            ? 1
+            ? job.entry.kind === 'text'
+              ? 1
+              : 0
             : job.entry.kind === 'text'
               ? 2
               : 1),
@@ -258,7 +283,7 @@ export async function run(
       }
       if (!state.ru || !state.ruHash || hash(Buffer.from(state.ru, 'base64')) !== state.ruHash)
         throw new Error('Invalid RU state');
-      output(options.dir, job.entry.batch, Buffer.from(state.ru, 'base64'), state.ruHash);
+      await output(options.dir, job.entry.batch, Buffer.from(state.ru, 'base64'), state.ruHash);
       if (job.entry.kind === 'text') {
         if (state.phase === 'ru-ready') {
           if (existing(options.dir, `${job.entry.batch}-en`).length)
@@ -294,7 +319,12 @@ export async function run(
         }
         if (!state.en || !state.enHash || hash(Buffer.from(state.en, 'base64')) !== state.enHash)
           throw new Error('Invalid EN state');
-        output(options.dir, `${job.entry.batch}-en`, Buffer.from(state.en, 'base64'), state.enHash);
+        await output(
+          options.dir,
+          `${job.entry.batch}-en`,
+          Buffer.from(state.en, 'base64'),
+          state.enHash
+        );
       }
       state = { ...state, phase: 'done' };
       saveState(job.path, state);
@@ -306,11 +336,16 @@ export async function run(
 }
 
 async function cli() {
+  const inheritedKey = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
   const options = parseArgs(process.argv.slice(2));
   let generator: Generator | undefined;
   if (options.execute) {
-    const key = process.env.GEMINI_API_KEY;
-    if (!key) throw new Error('GEMINI_API_KEY is required for --execute');
+    const key =
+      process.env.EMOJI_GEMINI_KEYCHAIN === '1'
+        ? (await import('./lib/gemini-keychain')).readGeminiKeychain()
+        : inheritedKey;
+    if (!key?.trim()) throw new Error('GEMINI_API_KEY is required for --execute');
     const { createGoogleImageGenerator } = await import('../src/lib/services/emoji-image-adapters');
     generator = createGoogleImageGenerator(key);
   }
@@ -318,8 +353,11 @@ async function cli() {
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
   cli().catch((error) => {
-    const key = process.env.GEMINI_API_KEY;
-    const message = String(error?.message ?? 'Unknown error');
-    console.error(key ? message.split(key).join('[REDACTED]') : message);
+    // SDK errors may contain transformed secrets, request headers or URLs; do not print them.
+    console.error(
+      process.argv.includes('--execute')
+        ? 'Generation failed; inspect private state before retrying'
+        : String(error?.message ?? 'Unknown error')
+    );
     process.exitCode = 1;
   });
