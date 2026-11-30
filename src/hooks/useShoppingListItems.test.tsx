@@ -2076,6 +2076,35 @@ describe('F8 required GET retry lifecycle across unmount and remount (AGE-1649)'
   });
 });
 
+describe('background purchase lease', () => {
+  it('excludes other row writes and queues a toggle until the rearmed PUT settles', async () => {
+    spyDialogs();
+    enqueue('PUT', PUT_URL, Array.from({ length: 4 }, () => putRespond(500, 'retry')));
+    const { result } = await renderList();
+    const initial = startToggle(result);
+    await step(0); await step(1000); await step(2000); await step(4000);
+    await initial;
+    const release = holdNext('PUT', PUT_URL);
+    enqueue('PUT', PUT_URL, [putRespond(200, '{}')]);
+    act(() => { onlineManager.setOnline(false); onlineManager.setOnline(true); });
+    await step(0);
+    expect(putJournal()).toHaveLength(5);
+    const removal = settle(result.current.removeItem('item-1'));
+    const next = startToggle(result);
+    await step(0);
+    expect(methodJournal('DELETE')).toHaveLength(0);
+    expect(putJournal()).toHaveLength(5);
+    expect(currentItem().isPurchased).toBe(false);
+    release(putRespond(200, '{}'));
+    await step(0);
+    await Promise.all([removal, next]);
+    expect(putJournal()).toHaveLength(6);
+    expect(putJournal()[5].body).toEqual({ isPurchased: false });
+    await step(10000);
+    expect(putJournal()).toHaveLength(6);
+  });
+});
+
 describe('FIFO behavioral checkpoints', () => {
   const bodies = (url = PUT_URL) => putJournal().filter((entry) => entry.url === url).map((entry) => entry.body);
   const toggle = (result: { current: { togglePurchased: (id: string) => Promise<void> } }, id = 'item-1') => {

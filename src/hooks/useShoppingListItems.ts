@@ -305,7 +305,18 @@ export function useShoppingListItems(listId: string) {
     if (lockState.completing || (!count && !lockRows(lockState, [itemId]))) return;
     lockState.purchaseCounts.set(itemId, count + 1);
     try {
-      await intentStore.toggle(listId, itemId, (dispatch) => toggleMutation.mutateAsync({ dispatch }), reportFailedCycle);
+      await intentStore.toggle(listId, itemId, (dispatch) => toggleMutation.mutateAsync({ dispatch }), reportFailedCycle, () => {
+        if (!lockRows(lockState, [itemId])) return undefined;
+        lockState.purchaseCounts.set(itemId, 1);
+        return () => {
+          const remaining = (lockState.purchaseCounts.get(itemId) ?? 1) - 1;
+          if (remaining) lockState.purchaseCounts.set(itemId, remaining);
+          else {
+            lockState.purchaseCounts.delete(itemId);
+            unlockRows(lockState, [itemId]);
+          }
+        };
+      });
       await refreshAfterWrite();
     } catch (error) {
       if (!(error as { reported?: boolean })?.reported) await reportFailedCycle(error);

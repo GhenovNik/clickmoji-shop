@@ -12,6 +12,8 @@ type Intent = {
   cycles: number;
   execute: (dispatch: () => Promise<Response>) => Promise<Response>;
   reportFailure: (error: unknown) => Promise<void>;
+  acquireRearm: () => (() => void) | undefined;
+  releaseRearm?: () => void;
   resolve: () => void;
   reject: (error: unknown) => void;
 };
@@ -64,6 +66,9 @@ export class PurchaseIntentStore {
         for (const [itemId, item] of items) {
           const intent = item.current;
           if (edge && intent.state === 'exhausted' && intent.epoch === this.epoch) {
+            const release = intent.acquireRearm();
+            if (!release) continue;
+            intent.releaseRearm = release;
             intent.state = 'queued';
             intent.cycles++;
             item.queue.push(intent);
@@ -172,7 +177,7 @@ export class PurchaseIntentStore {
     };
   }
 
-  toggle(listId: string, itemId: string, execute: Intent['execute'], reportFailure: Intent['reportFailure']): Promise<void> {
+  toggle(listId: string, itemId: string, execute: Intent['execute'], reportFailure: Intent['reportFailure'], acquireRearm: Intent['acquireRearm']): Promise<void> {
     if (this.identity === null) return Promise.resolve();
     const data = this.client.getQueryData<ListData>(queryKeys.list(listId));
     const row = data?.items.find((item) => item.id === itemId);
@@ -198,6 +203,7 @@ export class PurchaseIntentStore {
       cycles: 0,
       execute,
       reportFailure,
+      acquireRearm,
       resolve,
       reject,
     };
@@ -329,6 +335,8 @@ export class PurchaseIntentStore {
           if (intent.cycles > 0) intent.resolve();
           else intent.reject({ reported: true });
         } else intent.resolve();
+        intent.releaseRearm?.();
+        intent.releaseRearm = undefined;
       }
       item.active = undefined;
       item.running = false;
