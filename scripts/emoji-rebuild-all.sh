@@ -16,11 +16,17 @@
 # rebuild refuses (fail-closed). The documented way out is scripts/emoji-rebuild-recover.sh, which checks
 # that the owner is gone and the backup is whole, restores it and removes the lock (AGE-1465 #19).
 #
+# Before the first move the exact previous set is inventoried (relative paths and SHA-256, see
+# scripts/lib/emoji-rebuild-inventory.sh) and kept in the lock. The backup copy is checked against it before
+# publishing, and every restore, the automatic rollback included, checks it again (AGE-1465 Poco B3).
+#
 # Offline: no database, no network, no UploadThing, no Gemini. Needs node_modules (npm ci).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+# Inventory helper shared with emoji-rebuild-recover.sh (AGE-1465 Poco B3).
+source "$ROOT/scripts/lib/emoji-rebuild-inventory.sh"
 
 fail() {
   echo "emoji-rebuild-all: $1" >&2
@@ -70,8 +76,10 @@ HAD_REGISTRY=0
 KEEP_LOCK=0
 
 # Puts the previous output back from the backup copy. Files are copied, never moved, so the backup
-# stays whole until the copy-back has finished. Returns non-zero when a copy fails.
+# stays whole until the copy-back has finished. Returns non-zero when a copy fails, and before any copy
+# when the backup is not exactly the inventory recorded before publishing (AGE-1465 Poco B3).
 restore_previous() {
+  emoji_verify_inventory "$LOCK/inventory" "$PREVIOUS" || return 1
   rm -rf "$TARGET/batches" &&
     cp -Rp "$PREVIOUS/batches" "$TARGET/batches" &&
     cp -p "$PREVIOUS/manifest.json" "$TARGET/manifest.json" || return 1
@@ -80,6 +88,7 @@ restore_previous() {
   else
     rm -f "$TARGET/refresh-ids.json" || return 1
   fi
+  emoji_verify_inventory "$LOCK/inventory" "$TARGET"
 }
 
 cleanup() {
@@ -145,15 +154,21 @@ if [ ! -f "$STAGED/manifest.json" ] || [ ! -d "$STAGED/batches" ] || [ ! -f "$ST
   fail "a step did not produce its output, nothing was published"
 fi
 
+# The inventory of the exact previous set (AGE-1465 Poco B3). It is taken from the live output before the
+# first copy and kept in the lock, not in the backup, so a damaged backup cannot redefine what is whole.
+# The copy is checked against it before publishing, and every restore checks the copy against it again.
+if [ ! -d "$TARGET/batches" ]; then
+  fail "docs/emoji-batches/batches/ is missing, nothing was changed"
+fi
+{ emoji_inventory "$TARGET" batches manifest.json refresh-ids.json > "$LOCK/inventory" &&
+  emoji_verify_inventory "$LOCK/inventory" "$TARGET"; } || fail "recording the inventory of docs/emoji-batches failed, nothing was changed"
+
 # Save the previous output in full. Any failure here stops before the first move, so the real docs
 # are still exactly as they were. The registry only grows (AGE-1465 #30): a retired refresh ID stays
 # in it, so its number is never issued again.
 BACKUP="$(mktemp -d "$ROOT/.emoji-rebuild-backup.XXXXXX")"
 PREVIOUS="$BACKUP/previous"
 mkdir -p "$PREVIOUS"
-if [ ! -d "$TARGET/batches" ]; then
-  fail "docs/emoji-batches/batches/ is missing, nothing was changed"
-fi
 cp -Rp "$TARGET/batches" "$PREVIOUS/batches" || fail "saving the previous batches/ failed, nothing was changed"
 cp -p "$TARGET/manifest.json" "$PREVIOUS/manifest.json" || fail "saving the previous manifest.json failed, nothing was changed"
 if [ -f "$TARGET/refresh-ids.json" ]; then
@@ -167,6 +182,8 @@ if [ "$HAD_REGISTRY" = 1 ]; then
 else
   printf '%s\n' absent > "$BACKUP/registry-state" || fail "recording the previous registry state failed, nothing was changed"
 fi
+# The copy must be exactly the recorded inventory before publishing starts. Nothing live has moved yet.
+emoji_verify_inventory "$LOCK/inventory" "$PREVIOUS" || fail "the copy of the previous output does not match the inventory recorded before publishing, nothing was changed"
 
 # Publish. The rollback is armed before the first move. manifest.json is replaced last, by one rename.
 # The backup path goes into the lock first, so a run killed during publish leaves it on record. The

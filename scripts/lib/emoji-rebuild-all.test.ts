@@ -29,6 +29,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 const SCRIPTS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = join(SCRIPTS_DIR, 'emoji-rebuild-all.sh');
 const RECOVER_SCRIPT = join(SCRIPTS_DIR, 'emoji-rebuild-recover.sh');
+const INVENTORY_LIB = join(SCRIPTS_DIR, 'lib', 'emoji-rebuild-inventory.sh');
 
 // Stand-in for scripts/emoji-batches.ts, emoji-us-batches.ts and emoji-refresh-batches.ts: it runs in the
 // staged copy and writes the new output there.
@@ -89,6 +90,8 @@ function makeFixture(withRegistry: boolean, withBatches = true): Fixture {
   mkdirSync(join(root, 'scripts'), { recursive: true });
   copyFileSync(SCRIPT, join(root, 'scripts', 'emoji-rebuild-all.sh'));
   copyFileSync(RECOVER_SCRIPT, join(root, 'scripts', 'emoji-rebuild-recover.sh'));
+  mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
+  copyFileSync(INVENTORY_LIB, join(root, 'scripts', 'lib', 'emoji-rebuild-inventory.sh'));
   mkdirSync(join(target, 'batches'), { recursive: true });
   if (!withBatches) {
     rmSync(join(target, 'batches'), { recursive: true });
@@ -577,4 +580,187 @@ describe('emoji-rebuild-all after a failed rollback (AGE-1465 Poco r2 B2)', () =
       expect(readFileSync(join(fx.target, 'manifest.json'), 'utf8')).toBe('{"new":true}\n');
     });
   }
+});
+
+// AGE-1465 Poco B3: before the first move the previous set is inventoried (relative paths and SHA-256) and
+// kept in the lock, independent of the backup. The copy is checked against it before publishing and before
+// any restore, including the automatic rollback. A difference stops that step and leaves the live output,
+// the backup and the lock as they were. Recovery also refuses a missing or damaged inventory.
+describe('emoji-rebuild-all inventory (AGE-1465 Poco B3)', () => {
+  const STAGE_BATCHES = 'emoji-rebuild-stage\\.[^ ]*/batches [^ ]*/docs/emoji-batches/batches$';
+  const killDuringPublish: Fault = ['mv', STAGE_BATCHES, 'kill'];
+  const killDuringBackup: Fault = ['cp', 'previous/manifest\\.json$', 'kill'];
+  const lockOf = (fx: Fixture) => join(fx.root, '.emoji-rebuild.lock');
+  const backupOf = (fx: Fixture) => readFileSync(join(lockOf(fx), 'backup'), 'utf8').trim();
+
+  function runRecover(fx: Fixture) {
+    return spawnSync('bash', [join(fx.root, 'scripts', 'emoji-rebuild-recover.sh')], {
+      cwd: fx.root,
+      encoding: 'utf8',
+    });
+  }
+
+  it('records the inventory before publishing, with relative paths and the digests of the previous files', () => {
+    const fx = makeFixture(true);
+    runRebuild(fx, [killDuringPublish]);
+    const inventory = readFileSync(join(lockOf(fx), 'inventory'), 'utf8');
+    const lines = inventory.split('\n');
+    expect(lines).toContain('d batches');
+    expect(lines).toContain(
+      `f manifest.json ${createHash('sha256').update('{"old":true}\n').digest('hex')}`
+    );
+    expect(lines.some((line) => line.startsWith('f refresh-ids.json '))).toBe(true);
+    // The inventory is independent of the folder it was taken from.
+    expect(inventory).not.toContain(fx.root);
+  });
+
+  // The backup is damaged after the killed publish. The recovery must refuse it before it touches anything.
+  const damages: Array<{ name: string; damage: (previous: string) => void }> = [
+    { name: 'a batch sheet is missing', damage: (p) => rmSync(join(p, 'batches', 'batch-2.md')) },
+    {
+      name: 'a batch sheet is changed',
+      damage: (p) => writeFileSync(join(p, 'batches', 'batch-2.md'), 'synthetic truncated copy\n'),
+    },
+    {
+      name: 'the registry is broken but present',
+      damage: (p) => writeFileSync(join(p, 'refresh-ids.json'), ''),
+    },
+    { name: 'the registry is missing', damage: (p) => rmSync(join(p, 'refresh-ids.json')) },
+  ];
+  for (const d of damages) {
+    it(`recovery refuses when ${d.name} in the backup, and leaves live output, backup and lock unchanged`, () => {
+      const fx = makeFixture(true);
+      runRebuild(fx, [killDuringPublish]);
+      d.damage(join(backupOf(fx), 'previous'));
+      const live = digest(fx.target);
+      const lock = digest(lockOf(fx));
+      const backup = digest(backupOf(fx));
+
+      const recovered = runRecover(fx);
+
+      expect(recovered.status).toBe(1);
+      expect(recovered.stderr).toContain('does not match the inventory');
+      expect(digest(fx.target)).toBe(live);
+      expect(digest(lockOf(fx))).toBe(lock);
+      expect(digest(backupOf(fx))).toBe(backup);
+      expect(existsSync(lockOf(fx))).toBe(true);
+    });
+  }
+
+  // An undamaged backup, and an absent registry that is still absent, are restored byte for byte.
+  for (const withRegistry of [true, false]) {
+    it(`an undamaged backup recovers byte for byte (registry ${withRegistry ? 'present' : 'absent'})`, () => {
+      const fx = makeFixture(withRegistry);
+      const before = digest(fx.target);
+      runRebuild(fx, [killDuringPublish]);
+      const recovered = runRecover(fx);
+      expect(recovered.status, recovered.stderr).toBe(0);
+      expect(digest(fx.target)).toBe(before);
+      expect(leftovers(fx.root)).toEqual([]);
+    });
+  }
+
+  const brokenInventories: Array<{ name: string; break: (file: string) => void }> = [
+    { name: 'missing', break: (file) => rmSync(file) },
+    { name: 'empty', break: (file) => writeFileSync(file, '') },
+    {
+      name: 'damaged',
+      break: (file) => writeFileSync(file, 'd batches\nnot an inventory line\n'),
+    },
+  ];
+  for (const b of brokenInventories) {
+    it(`recovery refuses a ${b.name} inventory and changes nothing`, () => {
+      const fx = makeFixture(true);
+      runRebuild(fx, [killDuringPublish]);
+      b.break(join(lockOf(fx), 'inventory'));
+      const live = digest(fx.target);
+      const lock = digest(lockOf(fx));
+      const backup = digest(backupOf(fx));
+
+      const recovered = runRecover(fx);
+
+      expect(recovered.status).toBe(1);
+      expect(recovered.stderr).toContain('inventory');
+      expect(digest(fx.target)).toBe(live);
+      expect(digest(lockOf(fx))).toBe(lock);
+      expect(digest(backupOf(fx))).toBe(backup);
+    });
+  }
+
+  it('recovery of a run killed before publishing refuses when docs/emoji-batches changed since the inventory', () => {
+    const fx = makeFixture(true);
+    runRebuild(fx, [killDuringBackup]);
+    writeFileSync(join(fx.target, 'manifest.json'), '{"changed":true}\n');
+    const live = digest(fx.target);
+    const lock = digest(lockOf(fx));
+
+    const recovered = runRecover(fx);
+
+    expect(recovered.status).toBe(1);
+    expect(recovered.stderr).toContain('does not match the inventory');
+    expect(digest(fx.target)).toBe(live);
+    expect(digest(lockOf(fx))).toBe(lock);
+  });
+
+  it('refuses to publish when the copy of the previous output differs from the inventory, and changes nothing', () => {
+    const fx = makeFixture(true);
+    const before = digest(fx.target);
+    // The fake cp damages the copy of batches/ right after it is made.
+    writeExecutable(
+      join(fx.fakeBin, 'cp'),
+      `#!/bin/bash
+/bin/cp "$@" || exit $?
+case "$*" in
+  *previous/batches)
+    for arg; do dest="$arg"; done
+    printf 'synthetic truncated copy\\n' > "$dest/batch-1.md"
+    ;;
+esac
+`
+    );
+
+    const result = runRebuild(fx, []);
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('does not match the inventory recorded before publishing');
+    expect(digest(fx.target)).toBe(before);
+    expect(leftovers(fx.root)).toEqual([]);
+  });
+
+  it('the automatic rollback does not copy back a backup that differs from the inventory', () => {
+    const fx = makeFixture(true);
+    // The fake mv damages the backup's batches/ as the manifest is published, then fails, so the rollback runs.
+    writeExecutable(
+      join(fx.fakeBin, 'mv'),
+      `#!/bin/bash
+case "$*" in
+  *emoji-rebuild-stage.*/manifest.json*)
+    printf 'synthetic truncated copy\\n' > "$(cat '${lockOf(fx)}/backup')/previous/batches/batch-2.md"
+    echo "simulated I/O error: mv $*" >&2
+    exit 1
+    ;;
+esac
+exec /bin/mv "$@"
+`
+    );
+
+    const result = runRebuild(fx, []);
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('automatic rollback failed');
+    // The rollback copied nothing: the output is what the failed publish left, and the backup is kept.
+    expect(readdirSync(join(fx.target, 'batches'))).toEqual(['new-batch.md']);
+    expect(readFileSync(join(fx.target, 'manifest.json'), 'utf8')).toBe('{"old":true}\n');
+    expect(existsSync(join(lockOf(fx), 'rollback-incomplete'))).toBe(true);
+    const backup = backupOf(fx);
+    expect(readFileSync(join(backup, 'previous', 'batches', 'batch-2.md'), 'utf8')).toBe(
+      'synthetic truncated copy\n'
+    );
+
+    const live = digest(fx.target);
+    const recovered = runRecover(fx);
+    expect(recovered.status).toBe(1);
+    expect(recovered.stderr).toContain('does not match the inventory');
+    expect(digest(fx.target)).toBe(live);
+  });
 });

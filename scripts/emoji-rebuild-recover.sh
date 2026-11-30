@@ -25,6 +25,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 ROOT_REAL="$(cd -P "$ROOT" && pwd -P)"
+# Inventory helper shared with emoji-rebuild-all.sh (AGE-1465 Poco B3).
+source "$ROOT/scripts/lib/emoji-rebuild-inventory.sh"
 
 fail() {
   echo "emoji-rebuild-recover: $1" >&2
@@ -88,6 +90,12 @@ fi
 
 if [ -z "$BACKUP" ]; then
   # The path is recorded only after the backup is whole and just before the first move, so the
+  # interrupted run never touched the live output. Its state must still be the inventory recorded before
+  # the first move (AGE-1465 Poco B3); a missing or damaged inventory or a changed live output stops here.
+  if ! emoji_verify_inventory "$LOCK/inventory" "$TARGET"; then
+    fail "docs/emoji-batches does not match the inventory recorded before publishing, or $LOCK/inventory is missing or damaged. The lock is kept. Nothing was changed"
+  fi
+  # The path is recorded only after the backup is whole and just before the first move, so the
   # interrupted run never touched the live output.
   echo "emoji-rebuild-recover: no backup was recorded, so the interrupted run had not started to publish; docs/emoji-batches is unchanged"
 else
@@ -111,6 +119,11 @@ else
   fi
   if [ -n "$(find "$BACKUP" -type l -print -quit)" ]; then
     fail "the backup $BACKUP contains a symlink. Nothing was changed"
+  fi
+  # AGE-1465 Poco B3: before anything in docs/emoji-batches changes, the backup must be exactly the inventory
+  # recorded before the first move. A missing or damaged inventory is refused the same way.
+  if ! emoji_verify_inventory "$LOCK/inventory" "$PREVIOUS"; then
+    fail "the backup $BACKUP does not match the inventory recorded before publishing, or $LOCK/inventory is missing or damaged. Lock and backup are kept. Nothing was changed"
   fi
   # The registry state was recorded before the backup was published. Without it, recovery cannot tell
   # whether refresh-ids.json must come back or must be removed, so it stops here.
