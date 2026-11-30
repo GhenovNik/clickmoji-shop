@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { NextIntlClientProvider } from 'next-intl';
 import { getLocale, getTranslations } from 'next-intl/server';
-import localFont from 'next/font/local';
+import './fonts/fonts.css';
 import './globals.css';
 import Providers from '@/components/Providers';
 import PwaRegister from '@/components/PwaRegister';
@@ -10,18 +10,6 @@ import SiteFooter from '@/components/layout/SiteFooter';
 import UserMenu from '@/components/UserMenu';
 import Link from 'next/link';
 import { Home } from 'lucide-react';
-
-const bodyFont = localFont({
-  src: './fonts/Nunito.ttf',
-  variable: '--font-body',
-  weight: '300 700',
-});
-
-const headingFont = localFont({
-  src: './fonts/Rubik.ttf',
-  variable: '--font-heading',
-  weight: '400 900',
-});
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || 'https://clickmoji-shop.vercel.app'),
@@ -72,7 +60,7 @@ export default async function RootLayout({
   return (
     <html lang={locale}>
       <body
-        className={`${bodyFont.variable} ${headingFont.variable} antialiased bg-background pb-mobile-nav-clearance sm:pb-safe-bottom`}
+        className="antialiased bg-background pb-mobile-nav-clearance sm:pb-safe-bottom"
       >
         <NextIntlClientProvider>
           <Providers>
