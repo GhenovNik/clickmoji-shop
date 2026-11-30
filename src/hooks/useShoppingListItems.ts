@@ -240,7 +240,6 @@ export function useShoppingListItems(listId: string) {
   const readListRequired = async (
     applyConfirmed?: () => void
   ): Promise<{ ok: true } | { ok: false; error: unknown }> => {
-    await prepareFollowUpRead(applyConfirmed);
     // Keep a disabled observer subscribed for the duration of the required read so unmounting the
     // page cannot drop observer count to zero and cancel TanStack Query retries.
     const observer = new QueryObserver(queryClient, {
@@ -252,6 +251,7 @@ export function useShoppingListItems(listId: string) {
     });
     const unsubscribe = observer.subscribe(() => undefined);
     try {
+      await prepareFollowUpRead(applyConfirmed);
       await queryClient.invalidateQueries({ queryKey, refetchType: 'none' });
       await queryClient.fetchQuery({
         queryKey,
@@ -335,7 +335,9 @@ export function useShoppingListItems(listId: string) {
           return () => lockState.listeners.delete(callback);
         }
       );
-      await refreshAfterWrite();
+      await refreshAfterWrite(() => {
+        updateCachedItems((items) => items.map((item) => intentStore.overlay(listId, item)));
+      });
     } catch (error) {
       if (!(error as { reported?: boolean })?.reported) await reportFailedCycle(error);
     } finally {
