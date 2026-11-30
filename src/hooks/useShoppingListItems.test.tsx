@@ -2221,3 +2221,75 @@ describe('FIFO behavioral checkpoints', () => {
     expect(bodies()).toEqual([{ isPurchased: true }, { isPurchased: false }]);
   });
 });
+
+describe('started retry ownership', () => {
+  it.each([2, 3, 4])(
+    'lets started attempt #%i settle before the next FIFO intent',
+    async (attempt) => {
+      spyDialogs();
+      enqueue(
+        'PUT',
+        PUT_URL,
+        Array.from({ length: attempt - 1 }, () => putRespond(500, 'retry'))
+      );
+      const release = holdNext('PUT', PUT_URL);
+      enqueue('PUT', PUT_URL, [putRespond(200, '{}')]);
+      const { result } = await renderList();
+      const first = startToggle(result);
+      await step(0);
+      for (const delay of [1000, 2000, 4000].slice(0, attempt - 1)) await step(delay);
+      expect(putJournal()).toHaveLength(attempt);
+      const second = startToggle(result);
+      await step(0);
+      expect(putJournal()).toHaveLength(attempt);
+      expect(currentItem().isPurchased).toBe(false);
+      release(putRespond(500, 'retry'));
+      await step(0);
+      await Promise.all([first, second]);
+      expect(putJournal().map((entry) => entry.body)).toEqual([
+        ...Array.from({ length: attempt }, () => ({ isPurchased: true })),
+        { isPurchased: false },
+      ]);
+      await step(10000);
+      expect(putJournal()).toHaveLength(attempt + 1);
+      expect(currentItem().isPurchased).toBe(false);
+    }
+  );
+});
+
+describe('started rearm ownership', () => {
+  it('settles an old rearm before starting the next intent and suppresses further retries', async () => {
+    spyDialogs();
+    enqueue(
+      'PUT',
+      PUT_URL,
+      Array.from({ length: 4 }, () => putRespond(500, 'retry'))
+    );
+    const { result } = await renderList();
+    const first = startToggle(result);
+    await step(0);
+    await step(1000);
+    await step(2000);
+    await step(4000);
+    await first;
+    const release = holdNext('PUT', PUT_URL);
+    enqueue('PUT', PUT_URL, [putRespond(200, '{}')]);
+    act(() => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+    await step(0);
+    expect(putJournal()).toHaveLength(5);
+    const second = startToggle(result);
+    await step(0);
+    expect(putJournal()).toHaveLength(5);
+    expect(currentItem().isPurchased).toBe(false);
+    release(putRespond(500, 'retry'));
+    await step(0);
+    await second;
+    await step(10000);
+    expect(putJournal()).toHaveLength(6);
+    expect(putJournal()[5].body).toEqual({ isPurchased: false });
+    expect(currentItem().isPurchased).toBe(false);
+  });
+});
