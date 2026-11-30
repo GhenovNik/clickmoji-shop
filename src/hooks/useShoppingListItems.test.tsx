@@ -2474,6 +2474,50 @@ describe('fresh handoff and late failure checkpoints (AGE-1646)', () => {
 });
 
 describe('independent ACK and GET generations (AGE-1646)', () => {
+  it('keeps the ACK baseline through permanent failure and a stale read when reload fails', async () => {
+    spyDialogs();
+    const { result } = await renderList();
+    const staleRead = holdNext('GET', LIST_URL);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
+    await step(0);
+    enqueue('PUT', PUT_URL, [putRespond(204, null), putRespond(401, 'denied')]);
+    const first = startToggle(result);
+    await step(0);
+    const second = startToggle(result);
+    await step(0);
+    expect(currentItem().isPurchased).toBe(true);
+    const stale = makeListData();
+    stale.items[0].note = 'unrelated stale field';
+    enqueue('GET', LIST_URL, [putRespond(500, 'reload failed')]);
+    staleRead(putRespond(200, JSON.stringify(stale)));
+    await step(0);
+    await Promise.all([first, second]);
+    expect(currentItem().isPurchased).toBe(true);
+    expect(currentItem().note).toBe('unrelated stale field');
+    expect(putJournal()).toHaveLength(2);
+  });
+
+  it('uses a read started before the first toggle as baseline when it applies during PUT', async () => {
+    spyDialogs();
+    const { result } = await renderList();
+    const read = holdNext('GET', LIST_URL);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
+    await step(0);
+    const put = holdNext('PUT', PUT_URL);
+    const toggle = startToggle(result);
+    await step(0);
+    const fresh = makeListData();
+    fresh.items[0] = { ...fresh.items[0], isPurchased: true, note: 'server read' };
+    read(putRespond(200, JSON.stringify(fresh)));
+    await step(0);
+    expect(currentItem().note).toBe('server read');
+    enqueue('GET', LIST_URL, [putRespond(500, 'reload failed')]);
+    put(putRespond(401, 'denied'));
+    await step(0);
+    await toggle;
+    expect(currentItem().isPurchased).toBe(true);
+    expect(putJournal()).toHaveLength(1);
+  });
   it('reconciles a rearmed ACK with a new read after an older held read', async () => {
     spyDialogs();
     enqueue('PUT', PUT_URL, Array.from({ length: 4 }, () => putRespond(500, 'retry')));

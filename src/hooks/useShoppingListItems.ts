@@ -300,7 +300,7 @@ export function useShoppingListItems(listId: string) {
   };
 
   // Mutation for toggling purchased status with optimistic updates. No snapshot is kept:
-  // a failed cycle is replaced by the server read, never rolled back.
+  // Permanent failures roll back; exhausted retryable intents remain optimistic.
   const toggleMutation = useMutation({
     mutationFn: ({ dispatch }: { dispatch: () => Promise<Response> }) => dispatch(),
     networkMode: 'online',

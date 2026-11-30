@@ -50,6 +50,7 @@ export class PurchaseIntentStore {
   private epoch = 0;
   private identity: string | null | undefined;
   private generation = 0;
+  private appliedReads = new Map<string, number>();
   private revision = 0;
   private lists = new Map<string, Map<string, ItemState>>();
   private online = onlineManager.isOnline();
@@ -119,6 +120,7 @@ export class PurchaseIntentStore {
           this.cancelItem(item);
         }
         this.lists.delete(String(event.query.queryKey[1]));
+        this.appliedReads.delete(String(event.query.queryKey[1]));
         if (
           !this.client
             .getQueryCache()
@@ -160,6 +162,7 @@ export class PurchaseIntentStore {
         this.cancelItem(item);
       }
     this.lists.clear();
+    this.appliedReads.clear();
   }
 
   observeSession(status: string, id: string | null) {
@@ -178,6 +181,7 @@ export class PurchaseIntentStore {
         }
       }
       this.lists.clear();
+      this.appliedReads.clear();
       this.resettingSession = true;
       try {
         this.client.removeQueries({ queryKey: queryKeys.listPrefix() });
@@ -201,6 +205,7 @@ export class PurchaseIntentStore {
     const read = reads.get(data);
     if (!read) return data;
     if (read.epoch !== this.epoch) return old ?? data;
+    this.appliedReads.set(read.listId, read.generation);
     const items = this.lists.get(read.listId);
     if (!items) return data;
     return {
@@ -217,7 +222,7 @@ export class PurchaseIntentStore {
         if (intent.state === 'confirmed' && read.generation > intent.ackGeneration && canUpdate) {
           item.current.state = 'permanent';
         }
-        return intent.state === 'permanent' ? row : { ...row, isPurchased: intent.desired };
+        return { ...row, isPurchased: intent.state === 'permanent' ? item.baseline : intent.desired };
       }),
     };
   }
@@ -276,7 +281,7 @@ export class PurchaseIntentStore {
     if (!item) {
       item = {
         baseline: row.isPurchased,
-        baselineGeneration: this.generation,
+        baselineGeneration: this.appliedReads.get(listId) ?? 0,
         lastAckedRevision: 0,
         current: intent,
         queue: [],
