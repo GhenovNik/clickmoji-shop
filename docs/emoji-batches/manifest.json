@@ -1887,6 +1887,53 @@
     ]
   },
   {
+    "batch": "batch-017",
+    "kind": "universal",
+    "file": "batch-017.png",
+    "cells": [
+      {
+        "cell": 1,
+        "name": "Тостерные пирожные",
+        "nameEn": "Toaster pastries",
+        "hint": "two rectangular frosted filled toaster pastries, one broken to show fruit filling",
+        "category": "Хлеб и выпечка",
+        "action": "create"
+      },
+      {
+        "cell": 2,
+        "name": "Булочки с корицей",
+        "nameEn": "Cinnamon rolls",
+        "hint": "two spiral cinnamon rolls with white icing on a plate",
+        "category": "Хлеб и выпечка",
+        "action": "create"
+      },
+      {
+        "cell": 3,
+        "name": "Корн-дог",
+        "nameEn": "Corn dog",
+        "hint": "a golden corn battered sausage on a wooden stick",
+        "category": "Замороженные продукты",
+        "action": "create"
+      },
+      {
+        "cell": 4,
+        "name": "Манчего",
+        "nameEn": "Manchego",
+        "hint": "a wedge of manchego cheese with distinctive patterned rind",
+        "category": "Молочные продукты",
+        "action": "create"
+      },
+      {
+        "cell": 5,
+        "name": "Конте",
+        "nameEn": "Comté",
+        "hint": "a wedge of comté cheese with a firm pale yellow cut face and natural rind",
+        "category": "Молочные продукты",
+        "action": "create"
+      }
+    ]
+  },
+  {
     "batch": "text-010",
     "kind": "text",
     "file": "text-010.png",
@@ -1971,6 +2018,50 @@
         "hint": "a plastic bottle of drain cleaner",
         "text": true,
         "category": "Бытовая химия",
+        "action": "create"
+      }
+    ]
+  },
+  {
+    "batch": "text-011",
+    "kind": "text",
+    "file": "text-011.png",
+    "fileEn": "text-011-en.png",
+    "cells": [
+      {
+        "cell": 1,
+        "name": "Сладкий релиш",
+        "nameEn": "Sweet relish",
+        "hint": "a jar of sweet pickle relish with chopped green pickles",
+        "text": true,
+        "category": "Масла и соусы",
+        "action": "create"
+      },
+      {
+        "cell": 2,
+        "name": "Бальзамическая глазурь",
+        "nameEn": "Balsamic glaze",
+        "hint": "a squeeze bottle of thick dark balsamic glaze",
+        "text": true,
+        "category": "Масла и соусы",
+        "action": "create"
+      },
+      {
+        "cell": 3,
+        "name": "Салфетки для сушильной машины",
+        "nameEn": "Dryer sheets",
+        "hint": "a box of dryer sheets with a white sheet protruding",
+        "text": true,
+        "category": "Бытовая химия",
+        "action": "create"
+      },
+      {
+        "cell": 4,
+        "name": "Таблетки для чистки протезов",
+        "nameEn": "Denture cleanser tablets",
+        "hint": "a box of denture cleanser tablets beside a glass of water",
+        "text": true,
+        "category": "Аптека",
         "action": "create"
       }
     ]
