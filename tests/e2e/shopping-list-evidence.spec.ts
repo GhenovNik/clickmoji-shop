@@ -37,7 +37,10 @@ for (const width of [375, 1440]) {
   });
 }
 
-test('purchase taps remain ordered through a browser reconnect', async ({ page, context }) => {
+test('purchase taps remain ordered through a browser reconnect @smoke', async ({
+  page,
+  context,
+}) => {
   const item = createShoppingItem('reconnect-item');
   const state = await mockAuthenticatedShopping(page, [item]);
   const bodies: unknown[] = [];
