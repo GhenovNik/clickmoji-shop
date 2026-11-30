@@ -325,8 +325,9 @@ export class PurchaseIntentStore {
           }
         }
         if (failure && this.valid(intent) && item.current === intent) {
-          if (intent.cycles > 0) void intent.reportFailure(failure);
-          else intent.reject(failure);
+          await intent.reportFailure(failure);
+          if (intent.cycles > 0) intent.resolve();
+          else intent.reject({ reported: true });
         } else intent.resolve();
       }
       item.active = undefined;

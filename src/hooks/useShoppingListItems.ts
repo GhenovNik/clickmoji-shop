@@ -308,7 +308,7 @@ export function useShoppingListItems(listId: string) {
       await intentStore.toggle(listId, itemId, (dispatch) => toggleMutation.mutateAsync({ dispatch }), reportFailedCycle);
       await refreshAfterWrite();
     } catch (error) {
-      await reportFailedCycle(error);
+      if (!(error as { reported?: boolean })?.reported) await reportFailedCycle(error);
     } finally {
       const remaining = (lockState.purchaseCounts.get(itemId) ?? 1) - 1;
       if (remaining) lockState.purchaseCounts.set(itemId, remaining);

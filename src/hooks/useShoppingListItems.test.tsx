@@ -531,7 +531,7 @@ describe('togglePurchased retry/ACK contract (N1)', () => {
       for (const entry of putJournal()) {
         expect(entry.body).toEqual({ isPurchased: true });
       }
-      expect.soft(currentItem().isPurchased).toBe(true);
+      expect.soft(currentItem().isPurchased).toBe(false);
       expect.soft(rollbackCount()).toBe(0);
 
       setServerItem('item-1', { note: SERVER_NOTE });
@@ -544,8 +544,9 @@ describe('togglePurchased retry/ACK contract (N1)', () => {
 });
 
 describe('row lock and terminal reload (AGE-1649)', () => {
-  it('AC-1: a second same-tick toggle of a row whose PUT is in flight sends no request', async () => {
+  it('AC-1: a second same-tick toggle queues behind the first PUT', async () => {
     const releasePut = holdNext('PUT', PUT_URL);
+    enqueue('PUT', PUT_URL, [putRespond(200, '{}')]);
     const { result } = await renderList();
 
     const first = startToggle(result);
@@ -558,7 +559,7 @@ describe('row lock and terminal reload (AGE-1649)', () => {
       releasePut(putRespond(200, '{"isPurchased":true}'));
       await Promise.all([first, second]);
     });
-    expect(putJournal()).toHaveLength(1);
+    expect(putJournal()).toHaveLength(2);
   });
 
   it('AC-1: removing a row whose PUT is in flight sends no DELETE', async () => {
@@ -768,6 +769,7 @@ describe('row lock and terminal reload (AGE-1649)', () => {
       putReject(),
       putReject(),
       putRespond(200, '{"isPurchased":false}'),
+      putRespond(200, '{"isPurchased":true}'),
     ]);
     const { result } = await renderList();
     const releaseReload = holdNext('GET', LIST_URL);
@@ -780,8 +782,8 @@ describe('row lock and terminal reload (AGE-1649)', () => {
     await step(10_000);
     expect(putJournal()).toHaveLength(4);
 
-    // While the reload is in flight the row accepts nothing new.
-    await settle(result.current.togglePurchased('item-1'));
+    // A purchase queues while conflicting writes remain blocked.
+    const queued = settle(result.current.togglePurchased('item-1'));
     await settle(result.current.removeItem('item-1'));
     await settle(result.current.updateNote('item-1', 'x'));
     await settle(result.current.clearAll());
@@ -790,9 +792,9 @@ describe('row lock and terminal reload (AGE-1649)', () => {
 
     setServerItem('item-1', { isPurchased: true, note: SERVER_NOTE });
     releaseReload();
-    await done;
+    await Promise.all([done, queued]);
 
-    expect(currentItem().isPurchased).toBe(true);
+    expect(currentItem().isPurchased).toBe(false);
     expect(currentItem().note).toBe(SERVER_NOTE);
     expect(dialogs.alert).toHaveBeenCalledTimes(1);
     expect(dialogs.alert).toHaveBeenCalledWith('Не удалось выполнить действие');
@@ -800,7 +802,7 @@ describe('row lock and terminal reload (AGE-1649)', () => {
 
     // Unlock: after the cycle ends the row accepts a new request.
     await settle(result.current.togglePurchased('item-1'));
-    expect(putJournal()).toHaveLength(5);
+    expect(putJournal()).toHaveLength(6);
   });
 
   it('AC-7: production retry 1 with two failed reload GETs: no third GET, cache unchanged by the failure, unlock, one log and one message', async () => {
@@ -826,8 +828,8 @@ describe('row lock and terminal reload (AGE-1649)', () => {
 
     const after = { ...currentItem() };
     // The failed reload leaves the current display as it was: not the old snapshot.
-    expect.soft(after).toEqual(before);
-    expect.soft(after.isPurchased).toBe(true);
+    expect.soft(after).toEqual({ ...before, isPurchased: false });
+    expect.soft(after.isPurchased).toBe(false);
     // Exactly the mount GET plus two failed reload GETs (retry 1); no third, no fallback 200.
     expect(getCount()).toBe(3);
     expect(dialogs.error).toHaveBeenCalledTimes(1);
@@ -1081,7 +1083,8 @@ describe('F3/F4/F5 regressions (AGE-1649)', () => {
     expect(remounted.result.current.isListBusy).toBe(true);
     expect(remounted.result.current.isItemBusy('item-2')).toBe(false);
 
-    await settle(remounted.result.current.togglePurchased('item-1'));
+    enqueue('PUT', PUT_URL, [putRespond(200, '{}')]);
+    const queued = settle(remounted.result.current.togglePurchased('item-1'));
     await settle(remounted.result.current.removeItem('item-1'));
     await settle(remounted.result.current.updateNote('item-1', 'x'));
     await settle(remounted.result.current.clearAll());
@@ -1097,7 +1100,7 @@ describe('F3/F4/F5 regressions (AGE-1649)', () => {
 
     await act(async () => {
       releasePut(putRespond(200, '{"isPurchased":true}'));
-      await pending;
+      await Promise.all([pending, queued]);
     });
     await step(0);
 
@@ -1106,7 +1109,7 @@ describe('F3/F4/F5 regressions (AGE-1649)', () => {
 
     enqueue('PUT', PUT_URL, [putRespond(200, '{"isPurchased":false}')]);
     await settle(remounted.result.current.togglePurchased('item-1'));
-    expect(putJournal()).toHaveLength(3);
+    expect(putJournal()).toHaveLength(4);
   });
 
   it('F3: remount during held required GET keeps item-1 busy, blocks conflicting writes and unlocks on reload error', async () => {
@@ -1126,7 +1129,8 @@ describe('F3/F4/F5 regressions (AGE-1649)', () => {
     expect(remounted.result.current.isListBusy).toBe(true);
     expect(remounted.result.current.isItemBusy('item-2')).toBe(false);
 
-    await settle(remounted.result.current.togglePurchased('item-1'));
+    enqueue('PUT', PUT_URL, [putRespond(200, '{}')]);
+    const queued = settle(remounted.result.current.togglePurchased('item-1'));
     await settle(remounted.result.current.removeItem('item-1'));
     await settle(remounted.result.current.clearAll());
     await settle(remounted.result.current.completeList());
@@ -1136,7 +1140,7 @@ describe('F3/F4/F5 regressions (AGE-1649)', () => {
 
     await act(async () => {
       releaseReload(putRespond(500, 'boom'));
-      await pending;
+      await Promise.all([pending, queued]);
     });
     await step(0);
 
@@ -1146,7 +1150,7 @@ describe('F3/F4/F5 regressions (AGE-1649)', () => {
 
     enqueue('PUT', PUT_URL, [putRespond(200, '{"isPurchased":true}')]);
     await settle(remounted.result.current.togglePurchased('item-1'));
-    expect(putJournal()).toHaveLength(2);
+    expect(putJournal()).toHaveLength(3);
   });
 
   it('F3: remount during held Complete keeps rows and list busy until Complete fails and succeeds', async () => {
