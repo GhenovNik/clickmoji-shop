@@ -238,7 +238,8 @@ export function useShoppingListItems(listId: string) {
 
   // Required server read after a failed cycle.
   const readListRequired = async (
-    applyConfirmed?: () => void
+    applyConfirmed?: () => void,
+    owns: () => boolean = () => true
   ): Promise<{ ok: true } | { ok: false; error: unknown }> => {
     // Keep a disabled observer subscribed for the duration of the required read so unmounting the
     // page cannot drop observer count to zero and cancel TanStack Query retries.
@@ -252,6 +253,7 @@ export function useShoppingListItems(listId: string) {
     const unsubscribe = observer.subscribe(() => undefined);
     try {
       await prepareFollowUpRead(applyConfirmed);
+      if (!owns()) return { ok: true };
       await queryClient.invalidateQueries({ queryKey, refetchType: 'none' });
       await queryClient.fetchQuery({
         queryKey,
@@ -321,6 +323,9 @@ export function useShoppingListItems(listId: string) {
           if (!owns()) return;
           console.error('List item action failed:', { cause: error, reloadError: reload.ok ? null : reload.error });
           alert(t(reload.ok ? 'listItems.rowFailed' : 'listItems.reloadFailed'));
+        },
+        async (owns) => {
+          await readListRequired(undefined, owns);
         },
         () => {
           if (!lockRows(lockState, [itemId])) return undefined;

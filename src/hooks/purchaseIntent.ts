@@ -12,6 +12,7 @@ type Intent = {
   cycles: number;
   execute: (dispatch: () => Promise<Response>) => Promise<Response>;
   reportFailure: (error: unknown, owns: () => boolean) => Promise<void>;
+  reconcileRearm: (owns: () => boolean) => Promise<void>;
   acquireRearm: () => (() => void) | undefined;
   releaseRearm?: () => void;
   watchRearm: (callback: () => void) => () => void;
@@ -226,6 +227,7 @@ export class PurchaseIntentStore {
     itemId: string,
     execute: Intent['execute'],
     reportFailure: Intent['reportFailure'],
+    reconcileRearm: Intent['reconcileRearm'],
     acquireRearm: Intent['acquireRearm'],
     watchRearm: Intent['watchRearm']
   ): Promise<'ack' | 'cancelled'> {
@@ -265,6 +267,7 @@ export class PurchaseIntentStore {
       cycles: 0,
       execute,
       reportFailure,
+      reconcileRearm,
       acquireRearm,
       watchRearm,
       resolve: settleOnce,
@@ -407,7 +410,12 @@ export class PurchaseIntentStore {
           await intent.reportFailure(failure, () => this.valid(intent));
           if (intent.cycles > 0) intent.resolve('ack');
           else intent.reject({ reported: true });
-        } else intent.resolve(this.valid(intent) ? 'ack' : 'cancelled');
+        } else {
+          if (!failure && intent.cycles > 0 && this.valid(intent) && item.current === intent) {
+            await intent.reconcileRearm(() => this.valid(intent) && item.current === intent);
+          }
+          intent.resolve(this.valid(intent) ? 'ack' : 'cancelled');
+        }
         intent.releaseRearm?.();
         intent.releaseRearm = undefined;
       }
