@@ -4,6 +4,7 @@ import {
   batchMarkdown,
   chunk,
   englishFollowUpPrompt,
+  HISTORICAL_LAST,
   normalizeName,
   textPrompt,
   universalPrompt,
@@ -19,7 +20,7 @@ export const US_BATCH_SIZE = 9;
 
 // The IDs written by scripts/emoji-batches.ts end at batch-014 and text-009. The ledger starts
 // above them, so a rebuild can never overwrite a batch of the original plan.
-const LEGACY_MAX = { batch: 14, text: 9 } as const;
+const LEGACY_MAX = HISTORICAL_LAST;
 // The picture refresh (scripts/lib/emoji-refresh-batches.ts) starts here. The US ledger must stay
 // below it, so the two plans can never claim the same ID.
 export const REFRESH_FIRST_NUMBER = 101;
@@ -521,6 +522,9 @@ export function describePlan(batches: PlannedBatch[]): string[] {
 }
 
 type FingerprintCell = {
+  // The explicit slot of a manifest cell. The importer crops and references a cell by this number
+  // (`batch#cell`), not by its position in the list (AGE-1465 #10).
+  cell?: number;
   category: string;
   name: string;
   nameEn: string;
@@ -530,6 +534,12 @@ type FingerprintCell = {
   productId?: string;
   refresh?: true;
 };
+
+// The slot a cell occupies, only when it is not simply its position: a sequential batch hashes
+// exactly as before (the registries already hold those fingerprints), while a swap of two `cell`
+// numbers under the same names changes the fingerprint and so cannot keep its ID.
+const slotOf = (item: FingerprintCell, index: number) =>
+  item.cell !== undefined && item.cell !== index + 1 ? { slot: item.cell } : {};
 
 /**
  * What a batch's sheet depends on (AGE-1465 #30): its kind, and for every cell in order its product
@@ -541,7 +551,7 @@ export function batchFingerprint(
   kind: 'universal' | 'text',
   items: readonly FingerprintCell[]
 ): string {
-  const cells = items.map((item) => ({
+  const cells = items.map((item, index) => ({
     productId: item.productId ?? null,
     category: item.category,
     name: item.name,
@@ -550,6 +560,7 @@ export function batchFingerprint(
     text: item.text === true,
     action: item.action,
     refresh: item.refresh === true,
+    ...slotOf(item, index),
   }));
   const prompt = batchMarkdown({ id: 'FINGERPRINT', kind, items: items as Candidate[] });
   return createHash('sha256').update(JSON.stringify({ kind, cells, prompt })).digest('hex');
@@ -566,12 +577,13 @@ export function sheetFingerprint(
   kind: 'universal' | 'text',
   items: readonly FingerprintCell[]
 ): string {
-  const cells = items.map((item) => ({
+  const cells = items.map((item, index) => ({
     category: item.category,
     name: item.name,
     nameEn: item.nameEn,
     hint: item.hint ?? null,
     text: item.text === true,
+    ...slotOf(item, index),
   }));
   const asCandidates = items as Candidate[];
   const prompts =
@@ -589,15 +601,69 @@ export function sheetFingerprint(
  * Only the sheet counts (sheetFingerprint): a product that the first import has created turns into
  * an id-bound update-image on a fresh inventory (#19), and that is the same sheet.
  */
-export function changedUsBatches(previous: ManifestEntry[], planned: PlannedBatch[]): string[] {
+export function changedUsBatches(
+  previous: ManifestEntry[],
+  planned: PlannedBatch[],
+  registry: UsRegistry = { issued: [] }
+): string[] {
   const before = new Map(previous.map((entry) => [entry.batch, entry]));
+  const issued = new Map(registry.issued.map((entry) => [entry.batch, entry.fingerprint]));
   return planned
     .filter((batch) => {
+      // The reference is the fingerprint saved when the ID was issued: it holds for an ID that the
+      // manifest no longer lists (retired, then given to other cells) and for an edit of the shared
+      // prompt, which would otherwise render the same way in both sides of the comparison. An ID the
+      // registry has never seen falls back to the committed entry, read with the current prompt.
       const old = before.get(batch.id);
-      return (
-        old !== undefined &&
-        sheetFingerprint(old.kind, old.cells) !== sheetFingerprint(batch.kind, batch.items)
-      );
+      const reference =
+        issued.get(batch.id) ??
+        (old === undefined ? undefined : sheetFingerprint(old.kind, old.cells));
+      return reference !== undefined && reference !== sheetFingerprint(batch.kind, batch.items);
     })
     .map((batch) => batch.id);
+}
+
+/**
+ * The durable record of every US ID ever issued, with the fingerprint of its sheet at issuance. It is
+ * kept in refresh-ids.json (the `us` field) because the rebuild publishes that file together with
+ * manifest.json. It only grows: an ID retired from the ledger and the manifest stays in it, so a later
+ * ledger edit cannot give that ID to different cells (AGE-1465 #24), and the sheet fingerprint
+ * saved here is what a changed prompt or changed cells are compared with (#22).
+ */
+export type UsRegistry = { issued: { batch: string; fingerprint: string }[] };
+
+/** Reads the `us` field of refresh-ids.json; an absent field is an empty record. */
+export function parseUsRegistry(raw: unknown): UsRegistry {
+  if (raw === undefined) return { issued: [] };
+  if (!isObject(raw) || !Array.isArray(raw.issued)) {
+    throw new UsPlanError('refresh-ids.json: "us" must be { issued: [...] }');
+  }
+  const seen = new Set<string>();
+  const issued = raw.issued.map((entry, index) => {
+    if (!isObject(entry)) {
+      throw new UsPlanError(`refresh-ids.json: us.issued[${index}] is malformed`);
+    }
+    const batch = requireString(entry.batch, `refresh-ids.json: us.issued[${index}].batch`);
+    const fingerprint = requireString(
+      entry.fingerprint,
+      `refresh-ids.json: us.issued[${index}].fingerprint`
+    );
+    const number = numberOfId(batch);
+    if (number === null || number >= REFRESH_FIRST_NUMBER) {
+      throw new UsPlanError(`refresh-ids.json: "${batch}" is not a US ID`);
+    }
+    if (seen.has(batch)) throw new UsPlanError(`refresh-ids.json: us ${batch} is listed twice`);
+    seen.add(batch);
+    return { batch, fingerprint };
+  });
+  return { issued };
+}
+
+/** The record after a plan: every ID it held stays, and each planned ID new to it is added. */
+export function nextUsRegistry(registry: UsRegistry, planned: PlannedBatch[]): UsRegistry {
+  const known = new Map(registry.issued.map((entry) => [entry.batch, entry.fingerprint]));
+  for (const batch of planned) {
+    if (!known.has(batch.id)) known.set(batch.id, sheetFingerprint(batch.kind, batch.items));
+  }
+  return { issued: [...known].map(([batch, fingerprint]) => ({ batch, fingerprint })) };
 }

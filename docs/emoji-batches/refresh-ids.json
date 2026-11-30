@@ -157,5 +157,21 @@
       "batch": "text-104",
       "fingerprint": "4bce1421c13ba08647c4c755d3ea31ec80766e03b0c3d6bbb78b814ced00b864"
     }
-  ]
+  ],
+  "us": {
+    "issued": [
+      {
+        "batch": "batch-015",
+        "fingerprint": "a1bc618ead82bfd56bd41629417ae32c3576b899c72f764065cbfbeffc3aa466"
+      },
+      {
+        "batch": "batch-016",
+        "fingerprint": "5a3f6b65504bf9ee82681464a270da836e93f117e43d5fd47152eeaff27ac421"
+      },
+      {
+        "batch": "text-010",
+        "fingerprint": "b23a8b406f10258cfb71d46e7e4b39b423c13f17fb7fa8f5b0f1cafe13cc7d6e"
+      }
+    ]
+  }
 }

@@ -93,6 +93,25 @@ export function batchId(index: number, kind: BatchKind = 'universal') {
 
 export type BatchKind = 'universal' | 'text';
 
+// The last IDs the historical generator may write. Above them the numbers belong to the US expansion
+// (batch-015…100, text-010…100) and the picture refresh (from 101), which replace entries by ID.
+export const HISTORICAL_LAST = { batch: 14, text: 9 } as const;
+
+// Stops the historical generator before it writes when its plan has grown into a reserved number: the
+// US step would otherwise take that entry for its own and replace it, dropping its cells (AGE-1465).
+export function assertHistoricalIds(batches: readonly { id: string }[]) {
+  for (const { id } of batches) {
+    const number = Number(id.slice(id.lastIndexOf('-') + 1));
+    const last = id.startsWith('text-') ? HISTORICAL_LAST.text : HISTORICAL_LAST.batch;
+    if (number > last) {
+      throw new Error(
+        `${id}: the historical plan grew past ${last} ${id.startsWith('text-') ? 'text' : 'batch'} IDs; ` +
+          'the next numbers belong to the US expansion and the picture refresh. Nothing was written'
+      );
+    }
+  }
+}
+
 export type PlannedBatch = {
   id: string;
   kind: BatchKind;
@@ -264,6 +283,7 @@ export async function main(dir = DIR, formatMarkdown = format) {
   const file = JSON.parse(readFileSync(join(dir, 'candidates.json'), 'utf8')) as CandidatesFile;
   const snapshot = JSON.parse(readFileSync(join(dir, SNAPSHOT), 'utf8')) as Snapshot;
   const batches = planBatches(collectCandidates(file, snapshot));
+  assertHistoricalIds(batches);
 
   const batchDir = join(dir, 'batches');
 

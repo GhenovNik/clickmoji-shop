@@ -3484,7 +3484,8 @@ describe('refresh cells, catalogue ids and the scoped catalogue read (AGE-1465 r
   });
 
   it('reuses the URL its own record holds, so a re-run uploads nothing', async () => {
-    const prisma = prismaWith(libraryRow('Морковь', 'https://utfs.io/f/carrot.webp'));
+    const stored = libraryRow('Морковь', 'https://utfs.io/f/carrot.webp');
+    const prisma = prismaWith({ ...stored, tags: [...stored.tags, 'product:p-carrot'] });
     const upload = vi.fn(async () => 'https://utfs.io/f/unused.webp');
 
     const result = await applyCell(prisma, plan(cell()), upload);

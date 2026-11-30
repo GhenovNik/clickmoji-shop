@@ -24,6 +24,7 @@ import {
   parseReplacementAuthorization,
   planProduct,
   readBatchImages,
+  requiresLink,
   storedPictures,
   type CellPlan,
   type ManifestBatch,
@@ -188,6 +189,10 @@ function describeAction(cell: ManifestCell, product: ProductPlan | null) {
       ? 'создать товар (по манифесту; каталог не проверялся)'
       : 'картинка для существующего товара (по манифесту)';
   }
+  // A cell that requires a link stops unless it found its one product (AGE-1465).
+  if (requiresLink(cell) && product.kind !== 'link' && product.kind !== 'not-found') {
+    return 'стоп, не записывается: нет единственного товара с таким названием в категории ячейки';
+  }
   switch (product.kind) {
     case 'link':
       return `привязать к товару «${product.productName}»`;
@@ -207,7 +212,7 @@ function describeAction(cell: ManifestCell, product: ProductPlan | null) {
       return `только в библиотеку: похожие названия категорий (${product.categoryNames.join(', ')}) — уточните каталог`;
     case 'not-found':
       // A cell bound to a catalogue id stops: nothing is uploaded or written for it (AGE-1465).
-      return cell.productId !== undefined
+      return requiresLink(cell)
         ? `стоп, не записывается: ${product.reason}`
         : `только в библиотеку: не найдено — ${product.reason}`;
     case 'no-category':
@@ -451,12 +456,14 @@ export async function main() {
 
     // A cell bound to a catalogue id that does not match stops the whole apply before the first upload:
     // the deviations were shown above by the catalogue check (AGE-1465).
+    // The same stop covers a refresh cell without an id: the default rebuild plans those from the
+    // dated snapshot, and each must find exactly one product of its name in its own category.
     const staleIds = targets.filter(
-      ({ cell, product }) => cell.productId !== undefined && !boundToId(cell, product)
+      ({ cell, product }) => requiresLink(cell) && !boundToId(cell, product)
     );
     if (apply && staleIds.length > 0) {
       throw new Error(
-        `--apply остановлен до загрузок: ${staleIds.length} цел(ь/и) с productId не совпадают с каталогом (см. «Не найдено» выше): ${staleIds.map(({ cell }) => cell.name).join(', ')}`
+        `--apply остановлен до загрузок: ${staleIds.length} цел(ь/и) с productId или обновлением без id не совпадают с каталогом (см. «Не найдено» выше): ${staleIds.map(({ cell }) => cell.name).join(', ')}`
       );
     }
 

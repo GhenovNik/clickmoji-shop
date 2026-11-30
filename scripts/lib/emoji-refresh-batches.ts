@@ -9,9 +9,11 @@ import {
   batchFingerprint,
   entryOf,
   mergeManifest,
+  parseUsRegistry,
   REFRESH_FIRST_NUMBER,
   UsPlanError,
   type ManifestEntry,
+  type UsRegistry,
 } from './emoji-us-batches';
 
 // Pure planning for the picture refresh of the common catalogue (AGE-1465). No file system, no
@@ -53,6 +55,11 @@ export type RefreshOptions = {
   previous?: readonly ManifestEntry[];
   // Every refresh ID ever issued (the registry, see RefreshRegistry). None of them is given out again.
   issued?: readonly string[];
+  // The fingerprint each issued ID was given when it was issued (the registry, ID → fingerprint). An
+  // ID is kept only while the new content still has that fingerprint. Without it the previous entry
+  // is fingerprinted again with the current prompt template, and an edit of the template would leave
+  // both fingerprints equal under the old ID (AGE-1465 #21).
+  issuedFingerprints?: ReadonlyMap<string, string>;
 };
 
 // The durable record of issued IDs, written next to manifest.json as refresh-ids.json. It only grows:
@@ -60,6 +67,9 @@ export type RefreshOptions = {
 export type RefreshRegistry = {
   schema_version: 1;
   issued: { batch: string; fingerprint: string }[];
+  // The record of the US expansion (scripts/emoji-us-batches.ts). This plan never changes it, and
+  // writes it back as it read it.
+  us?: UsRegistry;
 };
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -189,10 +199,14 @@ export function planRefreshBatches(
   }
 
   // Pass 1: a batch whose fingerprint matches an entry of the previous plan keeps that entry's ID.
+  // The fingerprint of an entry is the one persisted when its ID was issued, when the registry has
+  // it: a changed prompt template then gives the batch another fingerprint, so it takes a new ID and
+  // the old one stays reserved, instead of the importer serving the old stored picture.
   const previousByFingerprint = new Map<string, string>();
   for (const entry of options.previous ?? []) {
     if (!isRefreshId(entry.batch)) continue;
-    const fingerprint = batchFingerprint(entry.kind, entry.cells);
+    const fingerprint =
+      options.issuedFingerprints?.get(entry.batch) ?? batchFingerprint(entry.kind, entry.cells);
     if (!previousByFingerprint.has(fingerprint))
       previousByFingerprint.set(fingerprint, entry.batch);
   }
@@ -305,7 +319,11 @@ export function parseRefreshRegistry(raw: unknown): RefreshRegistry {
     seen.add(batch);
     return { batch, fingerprint };
   });
-  return { schema_version: 1, issued };
+  return {
+    schema_version: 1,
+    issued,
+    ...(raw.us !== undefined && { us: parseUsRegistry(raw.us) }),
+  };
 }
 
 /**
@@ -323,5 +341,6 @@ export function nextRefreshRegistry(
   return {
     schema_version: 1,
     issued: [...known].map(([batch, fingerprint]) => ({ batch, fingerprint })),
+    ...(registry.us !== undefined && { us: registry.us }),
   };
 }

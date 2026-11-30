@@ -457,12 +457,23 @@ function planByProductId(cell: ManifestCell, productId: string, index: CatalogIn
 }
 
 /**
- * True when a cell bound to a catalogue id is planned to link exactly that product. Anything else
- * (not found, ambiguous, another product) must stop the cell before any write.
+ * A cell that must link an existing product or stop: one bound to a catalogue id, and a refresh cell
+ * without an id (the default rebuild plans those from the dated snapshot). Such a cell never falls
+ * back to the historical planning: no create, no library-only upload, no match in another category.
+ */
+export function requiresLink(cell: ManifestCell): boolean {
+  return cell.productId !== undefined || (cell.refresh === true && cell.target === undefined);
+}
+
+/**
+ * True when a cell that requires a link is planned to link its product: exactly the id for a cell
+ * bound to an id, the unique product of its category for a refresh cell without an id. Anything
+ * else (not found, ambiguous, another product) must stop the cell before any upload or write.
  */
 export function boundToId(cell: ManifestCell, plan: ProductPlan | null): boolean {
-  if (cell.productId === undefined) return true;
-  return plan?.kind === 'link' && plan.productId === cell.productId;
+  if (!requiresLink(cell)) return true;
+  if (plan?.kind !== 'link') return false;
+  return cell.productId === undefined || plan.productId === cell.productId;
 }
 
 export function planProduct(cell: ManifestCell, index: CatalogIndex): ProductPlan {
@@ -490,7 +501,9 @@ export function planProduct(cell: ManifestCell, index: CatalogIndex): ProductPla
       ? { kind: 'category', categoryId: category.id, categoryName: category.name }
       : { kind: 'not-found', reason: `нет категории «${cell.name}»` };
   }
-  if (cell.target === 'product') {
+  // A queue product target, and a refresh cell without an id (AGE-1465): the product is the unique
+  // one of that name in the cell's own category. A same-named product of another category is not it.
+  if (cell.target === 'product' || (cell.refresh === true && cell.target === undefined)) {
     const scope = productsInCategory(cell, cell.name, index, 'товара');
     if ('plan' in scope) return scope.plan;
     if (scope.products.length > 1) {
@@ -528,22 +541,53 @@ export function planProduct(cell: ManifestCell, index: CatalogIndex): ProductPla
 // The target a library record was written for: its category and, for a queue cell, its kind and
 // parent. A reordered queue puts another target under the same reference; its record then carries
 // different tags and is refused instead of being reused.
-export function libraryTags(cell: ManifestCell): string[] {
+//
+// A refresh cell is bound to the catalogue product it links, and the same `batch#cell` reference can
+// name another product after a fresh inventory (a product deleted and created again gets a new id).
+// Its record therefore also carries the id of that product as an owner tag (`product:<id>`), kept in
+// the existing `tags` column: no schema change. Only a record that holds the owner tag of the linked
+// product is reused. A record without any owner tag is adopted once, see `adoptableLibraryItem`.
+export const OWNER_TAG_PREFIX = 'product:';
+
+export function libraryTags(cell: ManifestCell, ownerProductId?: string): string[] {
   const category = normalizeCatalogName(cell.category);
-  if (cell.target === undefined) return [category];
+  const owner = ownerProductId === undefined ? [] : [`${OWNER_TAG_PREFIX}${ownerProductId}`];
+  if (cell.target === undefined) return [category, ...owner];
   return [
     category,
     `queue:${cell.target}`,
     ...(cell.target === 'variant' ? [`parent:${normalizeCatalogName(cell.parent ?? '')}`] : []),
+    ...owner,
   ];
 }
 
-export function ownsLibraryItem(item: { name: string; tags: string[] }, cell: ManifestCell) {
-  const tags = libraryTags(cell);
+const sameTags = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((tag, i) => tag === b[i]);
+
+export function ownsLibraryItem(
+  item: { name: string; tags: string[] },
+  cell: ManifestCell,
+  ownerProductId?: string
+) {
+  return item.name === cell.name && sameTags(item.tags, libraryTags(cell, ownerProductId));
+}
+
+// The one transition from a record without an owner tag to an owned one (a create cell wrote the
+// record, and the next plan turned the same cell into a refresh of the product it created): the
+// record is adopted only while the linked product shows exactly the picture the record holds. A
+// product that is not holding it (another one under the same name and category, created later) never
+// adopts it.
+export function adoptableLibraryItem(
+  item: { name: string; tags: string[]; imageUrl: string },
+  cell: ManifestCell,
+  ownerProductId: string | undefined,
+  productPictures: ReadonlySet<string>
+) {
   return (
+    ownerProductId !== undefined &&
     item.name === cell.name &&
-    item.tags.length === tags.length &&
-    item.tags.every((tag, i) => tag === tags[i])
+    sameTags(item.tags, libraryTags(cell)) &&
+    productPictures.has(item.imageUrl)
   );
 }
 
@@ -705,6 +749,16 @@ type CatalogRecord = {
 const WRITE_RACE = 'запись изменилась после чтения или её нет';
 const IDENTITY_RACE = 'товар изменился после проверки (личный, переименован или перенесён)';
 
+// A product written by id must still have the identity its plan was made for at the moment a writer
+// reads it. This runs before every "already holds the picture" return: a product renamed, moved or
+// made personal while the library records were staged must be a conflict, never `linked` (AGE-1465).
+function identityConflict(record: CatalogRecord): { changed: false; conflict: string } | null {
+  if (record.identity && !record.identity.holds(record.current)) {
+    return { changed: false, conflict: IDENTITY_RACE };
+  }
+  return null;
+}
+
 // Applies one conditional write. Another run may have written this very picture since the read:
 // that is the state this run wants, but only while the record still has the identity it was planned
 // for.
@@ -741,6 +795,8 @@ async function writeQueuePicture(
   stagedRu?: string
 ): Promise<{ changed: boolean; conflict?: string }> {
   const { current, english } = record;
+  const moved = identityConflict(record);
+  if (moved) return moved;
   if (holdsIntent(current, intent, flat)) return { changed: false };
 
   const free =
@@ -777,17 +833,22 @@ async function writePicture(
   flat: Record<string, unknown>
 ): Promise<{ changed: boolean; conflict?: string }> {
   const { current } = record;
+  const moved = identityConflict(record);
+  if (moved) return moved;
   if (holdsIntent(current, intent, flat)) return { changed: false };
   const data = { ...flat, ...pictureData(current, intent) };
+  // The dictionary is part of the condition when this write changes it, and also when the write
+  // relies on its Russian entry being absent (`russian` set): an override added by an admin between
+  // the read and the write would mask the refreshed picture, so that race is a conflict.
+  const guardsDictionary = 'localizedImages' in data || intent.russian !== undefined;
   // A product written by id is never updated by id alone: its write must still find the identity.
-  if (record.identity === undefined && (current === null || !('localizedImages' in data))) {
+  if (record.identity === undefined && (current === null || !guardsDictionary)) {
     await record.update(data);
     return { changed: true };
   }
-  // The dictionary is part of the condition only when this write changes it.
   const where = {
     imageUrl: current?.imageUrl ?? null,
-    ...('localizedImages' in data && dictionaryAs(current)),
+    ...(guardsDictionary && dictionaryAs(current)),
   };
   return writeWhere(record, where, data, intent, flat);
 }
@@ -870,7 +931,9 @@ export async function applyCell(
       conflict:
         plan.product.kind === 'not-found'
           ? plan.product.reason
-          : `${ref}: цель не совпадает с id ${cell.productId}`,
+          : cell.productId !== undefined
+            ? `${ref}: цель не совпадает с id ${cell.productId}`
+            : `${ref}: ячейка обновления без id требует ровно один товар «${cell.name}» в категории «${cell.category}»`,
     };
   }
 
@@ -933,11 +996,23 @@ export async function applyCell(
 
   // A product the plan links must still be the product it was planned for before anything is staged:
   // a product made personal, renamed or moved since the catalogue was read is a conflict (AGE-1465).
+  // The pictures it shows are kept: they are the proof for adopting a record that has no owner yet.
+  const productPictures = new Set<string>();
   if (plan.product.kind === 'link') {
     const fresh = await prisma.product.findUnique({
       where: { id: plan.product.productId },
-      select: { isGlobal: true, name: true, categoryId: true },
+      select: {
+        isGlobal: true,
+        name: true,
+        categoryId: true,
+        imageUrl: true,
+        localizedImages: true,
+      },
     });
+    if (fresh) {
+      const shown = [fresh.imageUrl, ...Object.values(localizedImagesOf(fresh.localizedImages))];
+      for (const url of shown) if (typeof url === 'string') productPictures.add(url);
+    }
     if (!bindingHolds(fresh, plan.product)) {
       return {
         ref,
@@ -951,12 +1026,25 @@ export async function applyCell(
     }
   }
 
+  // The product a refresh cell is bound to, by the id it links (an id-less cell included): its
+  // record carries that id as the owner tag.
+  const ownerId =
+    cell.refresh === true && plan.product.kind === 'link' ? plan.product.productId : undefined;
+
   // A queue cell reuses the URL its record holds. A refresh cell reuses only a URL that its own
-  // record holds: the same cell reference can name another product after a fresh snapshot, and the
-  // stored picture belongs to that product (AGE-1465). A historical cell reuses the prefetched URL.
+  // record holds: the same cell reference can name another product after a fresh snapshot (a product
+  // deleted and created again under a new id), and the stored picture belongs to the previous one
+  // (AGE-1465). It is the owner tag that tells them apart; a record with no owner tag is adopted only
+  // while the linked product shows its picture. A historical cell reuses the prefetched URL.
   const reusable = (row: EmojiLibraryItem | null, prefetched: string | undefined) => {
     if (queue) return row?.imageUrl;
-    if (cell.refresh) return row !== null && ownsLibraryItem(row, cell) ? row.imageUrl : undefined;
+    if (cell.refresh) {
+      if (row === null) return undefined;
+      return ownsLibraryItem(row, cell, ownerId) ||
+        adoptableLibraryItem(row, cell, ownerId, productPictures)
+        ? row.imageUrl
+        : undefined;
+    }
     return prefetched;
   };
 
@@ -986,7 +1074,7 @@ export async function applyCell(
     const meta = {
       name: cell.name,
       nameEn: cell.nameEn,
-      tags: libraryTags(cell),
+      tags: libraryTags(cell, ownerId),
       source: 'batch',
       locale,
       groupKey: ref,

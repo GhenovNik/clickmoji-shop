@@ -1,4 +1,4 @@
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { format, resolveConfig } from 'prettier';
 import { assertStagedWrite } from './lib/staged-write';
@@ -8,7 +8,9 @@ import {
   describePlan,
   entryOf,
   mergeManifest,
+  nextUsRegistry,
   parseUsCandidates,
+  parseUsRegistry,
   planUsBatches,
   readJsonFile,
   renderBatchMarkdown,
@@ -30,6 +32,11 @@ import {
 
 const DEFAULT_DIR = 'docs/emoji-batches';
 const DEFAULT_SNAPSHOT = 'catalog-snapshot-2026-11-25.json';
+// The durable record of issued IDs, shared with the picture refresh (its `us` field is this plan's).
+const REGISTRY_FILE = 'refresh-ids.json';
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 type ReadCandidates = {
   redo: { name: string; nameEn: string }[];
@@ -113,14 +120,25 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     options.previous === undefined ? existing : (readJsonFile(options.previous) as ManifestEntry[]);
   if (!Array.isArray(committed))
     throw new UsPlanError(`${options.previous}: must hold a list of entries`);
-  const changed = changedUsBatches(committed, batches);
+  // Every US ID ever issued, with its sheet fingerprint at issuance (the `us` field of
+  // refresh-ids.json). It outlives the manifest entry: a retired ID cannot be reissued to other cells
+  // or to a reworded prompt (AGE-1465 #22, #24). A missing file or field is an empty record.
+  const registryPath = join(dir, REGISTRY_FILE);
+  const registryFile = existsSync(registryPath) ? readJsonFile(registryPath) : undefined;
+  if (registryFile !== undefined && !isRecord(registryFile)) {
+    throw new UsPlanError(`${registryPath}: must hold an object`);
+  }
+  const registryRaw = registryFile as Record<string, unknown> | undefined;
+  const usRegistry = parseUsRegistry(registryRaw?.us);
+  const changed = changedUsBatches(committed, batches, usRegistry);
   if (changed.length > 0) {
     throw new UsPlanError(
-      `${changed.join(', ')}: the cells changed under an ID the manifest already holds, and its sheet may already be drawn; ` +
-        'the importer would reuse the stored picture of that reference. Move the changed batch to an ID the manifest does not hold ' +
+      `${changed.join(', ')}: the cells or the prompt changed under an ID that was already issued, and its sheet may already be drawn; ` +
+        'the importer would reuse the stored picture of that reference. Move the changed batch to an ID that was never issued ' +
         '(ledger in candidates-us.json), and retire the old entry and its .md by hand'
     );
   }
+  const nextUs = nextUsRegistry(usRegistry, batches);
   const merged = mergeManifest(existing, batches.map(entryOf), ledger);
   if (options.dryRun) {
     console.log(`dry run: nothing written (manifest would hold ${merged.length} entries)`);
@@ -142,8 +160,19 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   for (const { batch, markdown } of rendered) {
     writeAtomic(join(dir, 'batches', `${batch.id}.md`), markdown);
   }
+  // The registry is written before the manifest, so a manifest never names an ID the registry lacks.
+  // The refresh step owns `schema_version` and `issued`; they stay as they are.
+  const registryOut = {
+    schema_version: 1,
+    issued: [],
+    ...(registryRaw ?? {}),
+    us: nextUs,
+  };
+  writeAtomic(registryPath, `${JSON.stringify(registryOut, null, 2)}\n`);
   writeAtomic(manifestPath, `${JSON.stringify(merged, null, 2)}\n`);
-  console.log(`wrote ${rendered.length} batch files and manifest.json (${merged.length} entries)`);
+  console.log(
+    `wrote ${rendered.length} batch files, ${REGISTRY_FILE} and manifest.json (${merged.length} entries)`
+  );
   return 0;
 }
 

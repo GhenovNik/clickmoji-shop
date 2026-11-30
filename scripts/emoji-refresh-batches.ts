@@ -108,6 +108,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     reserved,
     previous: previous.filter((entry) => isRefreshId(entry.batch)),
     issued: registry.issued.map((entry) => entry.batch),
+    issuedFingerprints: new Map(registry.issued.map((entry) => [entry.batch, entry.fingerprint])),
   });
   // Read and merged before the dry run returns, so the preview catches a malformed manifest too.
   const merged = mergeRefreshManifest(existing, batches);
