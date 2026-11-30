@@ -2182,8 +2182,12 @@ describe('FIFO behavioral checkpoints', () => {
       const item = tracked && String(input) === PUT_URL;
       if (tracked) active++;
       if (item) maxItemActive = Math.max(maxItemActive, ++itemActive);
-      try { return await originalFetch(input, init); }
-      finally { if (tracked) active--; if (item) itemActive--; }
+      try {
+        return await originalFetch(input, init);
+      } finally {
+        if (tracked) active--;
+        if (item) itemActive--;
+      }
     });
     const { result } = await renderList();
     toggle(result);
@@ -2276,7 +2280,9 @@ describe('started retry ownership', () => {
     await step(0);
     await Promise.all([first, second]);
     expect(putJournal().map((entry) => entry.body)).toEqual([
-      { isPurchased: true }, { isPurchased: true }, { isPurchased: false },
+      { isPurchased: true },
+      { isPurchased: true },
+      { isPurchased: false },
     ]);
     expect(currentItem().isPurchased).toBe(true);
     await step(10000);
@@ -2352,5 +2358,113 @@ describe('started rearm ownership', () => {
     expect(putJournal()).toHaveLength(6);
     expect(putJournal()[5].body).toEqual({ isPurchased: false });
     expect(currentItem().isPurchased).toBe(false);
+  });
+});
+
+describe('rollback isolation checkpoints (AGE-1646)', () => {
+  it.each(['sibling', 'deleted'] as const)(
+    'permanent failure preserves concurrent %s changes',
+    async (scenario) => {
+      spyDialogs();
+      const { result } = await renderList();
+      const releasePut = holdNext('PUT', PUT_URL);
+      const releaseReload = holdNext('GET', LIST_URL);
+      const done = startToggle(result);
+      await step(0);
+      queryClient.setQueryData<ListData>(queryKeys.list('list-1'), (old) => {
+        if (!old) throw new Error('missing list');
+        return {
+          ...old,
+          items: old.items
+            .filter((item) => scenario !== 'deleted' || item.id !== 'item-1')
+            .map((item) =>
+              item.id === 'item-2' ? { ...item, note: 'concurrent note', isPurchased: false } : item
+            ),
+        };
+      });
+      releasePut(putRespond(401, 'denied'));
+      await step(0);
+      expect(hasItem()).toBe(scenario !== 'deleted');
+      if (scenario === 'sibling') expect(currentItem().isPurchased).toBe(false);
+      expect(currentItem('item-2').note).toBe('concurrent note');
+      expect(currentItem('item-2').isPurchased).toBe(false);
+      expect(putJournal().map((entry) => entry.body)).toEqual([{ isPurchased: true }]);
+      releaseReload();
+      await step(0);
+      await done;
+    }
+  );
+});
+
+describe('fresh handoff and late failure checkpoints (AGE-1646)', () => {
+  it('uses the fresh post-ACK read as baseline for a later permanent failure', async () => {
+    spyDialogs();
+    const { result } = await renderList();
+    enqueue('PUT', PUT_URL, [putRespond(204, null)]);
+    const fresh: ListData = {
+      ...makeListData(),
+      items: [{ ...makeListData().items[0], note: 'fresh' }, makeListData().items[1]],
+    };
+    enqueue('GET', LIST_URL, [putRespond(200, JSON.stringify(fresh))]);
+    const first = startToggle(result);
+    await step(0);
+    await first;
+    await step(0);
+    expect(currentItem().isPurchased).toBe(false);
+    expect(currentItem().note).toBe('fresh');
+    const release = holdNext('PUT', PUT_URL);
+    const reload = holdNext('GET', LIST_URL);
+    const second = startToggle(result);
+    await step(0);
+    expect(currentItem().isPurchased).toBe(true);
+    release(putRespond(401, 'denied'));
+    await step(0);
+    expect(currentItem().isPurchased).toBe(false);
+    expect(currentItem().note).toBe('fresh');
+    expect(currentItem('item-2')).toEqual(fresh.items[1]);
+    expect(putJournal().map((entry) => entry.body)).toEqual([
+      { isPurchased: true },
+      { isPurchased: true },
+    ]);
+    reload();
+    await step(0);
+    await second;
+  });
+
+  it('keeps the newer revision through an old failure and held GET', async () => {
+    spyDialogs();
+    const { result } = await renderList();
+    const oldGet = holdNext('GET', LIST_URL);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
+    await step(0);
+    const oldPut = holdNext('PUT', PUT_URL);
+    const newPut = holdNext('PUT', PUT_URL);
+    const first = startToggle(result);
+    await step(0);
+    const second = startToggle(result);
+    await step(0);
+    oldPut(putRespond(401, 'denied'));
+    await step(0);
+    expect(putJournal().map((entry) => entry.body)).toEqual([
+      { isPurchased: true },
+      { isPurchased: false },
+    ]);
+    expect(currentItem().isPurchased).toBe(false);
+    const stale: ListData = {
+      ...makeListData(),
+      items: [
+        { ...makeListData().items[0], isPurchased: true, note: 'stale' },
+        makeListData().items[1],
+      ],
+    };
+    oldGet(putRespond(200, JSON.stringify(stale)));
+    await step(0);
+    expect(currentItem().isPurchased).toBe(false);
+    expect(currentItem('item-2')).toEqual(stale.items[1]);
+    newPut(putRespond(204, null));
+    await step(0);
+    await Promise.all([first, second]);
+    await step(10000);
+    expect(putJournal()).toHaveLength(2);
   });
 });
