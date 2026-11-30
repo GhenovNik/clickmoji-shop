@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import {
   notifyManager,
   QueryObserver,
@@ -181,6 +181,9 @@ export function useShoppingListItems(listId: string) {
   const t = useTranslations('lists');
   const queryKey = queryKeys.list(listId);
   const intentStore = purchaseIntentStore(queryClient);
+  useEffect(() => {
+    intentStore.activate();
+  }, [intentStore]);
   const fetchWithIntent = async () => {
     const read = intentStore.beginRead(listId);
     return intentStore.tagRead(await fetchListAPI(listId), read);
@@ -322,7 +325,10 @@ export function useShoppingListItems(listId: string) {
         async (error, owns) => {
           const reload = await readListRequired();
           if (!owns()) return;
-          console.error('List item action failed:', { cause: error, reloadError: reload.ok ? null : reload.error });
+          console.error('List item action failed:', {
+            cause: error,
+            reloadError: reload.ok ? null : reload.error,
+          });
           alert(t(reload.ok ? 'listItems.rowFailed' : 'listItems.reloadFailed'));
         },
         async (owns) => {
@@ -415,8 +421,13 @@ export function useShoppingListItems(listId: string) {
     // rows arriving mid-flight) and refuses to start while any row or batch lock is held.
     const lock = lockState;
     const currentItems = queryClient.getQueryData<ListData>(queryKey)?.items ?? [];
-    if (currentItems.length === 0 || lock.completing || lock.lockedIds.size > 0 ||
-        intentStore.hasUnacknowledgedPurchases(listId, currentItems)) return;
+    if (
+      currentItems.length === 0 ||
+      lock.completing ||
+      lock.lockedIds.size > 0 ||
+      intentStore.hasUnacknowledgedPurchases(listId, currentItems)
+    )
+      return;
     lock.completing = true;
     publishListLock(lock);
 
@@ -445,6 +456,7 @@ export function useShoppingListItems(listId: string) {
     isPurchaseDisabled: (itemId: string) =>
       isCompleting || (busyIds.has(itemId) && !purchaseIds.has(itemId)),
     isListBusy: isCompleting || busyIds.size > 0,
-    isCompleteDisabled: isCompleting || busyIds.size > 0 || intentStore.hasUnacknowledgedPurchases(listId, items),
+    isCompleteDisabled:
+      isCompleting || busyIds.size > 0 || intentStore.hasUnacknowledgedPurchases(listId, items),
   };
 }

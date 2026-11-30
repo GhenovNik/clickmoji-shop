@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { act, render, renderHook } from '@testing-library/react';
+import { renderToString } from 'react-dom/server';
 import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
 import { NextIntlClientProvider } from 'next-intl';
 import { messages } from '@/i18n/messages';
@@ -407,7 +408,9 @@ describe('togglePurchased retry/ACK contract (N1)', () => {
       expect(currentItem().isPurchased).toBe(true);
       expect(result.current.isCompleteDisabled).toBe(true);
       await settle(result.current.completeList());
-      expect(journal.filter((entry) => entry.url === HISTORY_URL && entry.method === 'POST')).toHaveLength(0);
+      expect(
+        journal.filter((entry) => entry.url === HISTORY_URL && entry.method === 'POST')
+      ).toHaveLength(0);
       expect.soft(rollbackCount()).toBe(0);
 
       await step(10_000);
@@ -2401,6 +2404,57 @@ describe('rollback isolation checkpoints (AGE-1646)', () => {
 });
 
 describe('fresh handoff and late failure checkpoints (AGE-1646)', () => {
+  it('keeps store lookup free of subscriptions until activation', () => {
+    const client = new QueryClient();
+    const subscribe = vi.spyOn(client.getQueryCache(), 'subscribe');
+    const store = purchaseIntentStore(client);
+    expect(subscribe).not.toHaveBeenCalled();
+    store.activate();
+    expect(subscribe).toHaveBeenCalledOnce();
+    store.dispose();
+  });
+
+  it('does not subscribe when a hook render never commits', () => {
+    const subscribe = vi.spyOn(queryClient.getQueryCache(), 'subscribe');
+    function Consumer() {
+      useShoppingListItems('list-1');
+      return null;
+    }
+    renderToString(wrapper({ children: <Consumer /> }));
+    expect(subscribe).not.toHaveBeenCalled();
+  });
+
+  it('prunes reconciled entries on list eviction while a provider is retained', async () => {
+    const { result } = await renderList();
+    const store = purchaseIntentStore(queryClient);
+    store.retainProvider();
+    enqueue('PUT', PUT_URL, [putRespond(204, null)]);
+    const first = startToggle(result);
+    await step(0);
+    await first;
+    await step(0);
+    const lists = (store as unknown as { lists: Map<string, unknown> }).lists;
+    expect(lists.has('list-1')).toBe(true);
+    queryClient.removeQueries({ queryKey: queryKeys.list('list-1') });
+    expect(lists.has('list-1')).toBe(false);
+    store.dispose();
+  });
+
+  it('retains an unresolved intent on list eviction', async () => {
+    const { result } = await renderList();
+    const store = purchaseIntentStore(queryClient);
+    store.retainProvider();
+    const release = holdNext('PUT', PUT_URL);
+    const pending = startToggle(result);
+    await step(0);
+    queryClient.removeQueries({ queryKey: queryKeys.list('list-1') });
+    const lists = (store as unknown as { lists: Map<string, unknown> }).lists;
+    expect(lists.has('list-1')).toBe(true);
+    release(putRespond(204, null));
+    await step(0);
+    await pending;
+    store.dispose();
+  });
   it('starts the next PUT while the failed cycle holds its required GET', async () => {
     const dialogs = spyDialogs();
     const { result } = await renderList();
@@ -2538,17 +2592,27 @@ describe('independent ACK and GET generations (AGE-1646)', () => {
   });
   it('reconciles a rearmed ACK with a new read after an older held read', async () => {
     spyDialogs();
-    enqueue('PUT', PUT_URL, Array.from({ length: 4 }, () => putRespond(500, 'retry')));
+    enqueue(
+      'PUT',
+      PUT_URL,
+      Array.from({ length: 4 }, () => putRespond(500, 'retry'))
+    );
     const { result } = await renderList();
     const initial = startToggle(result);
-    await step(0); await step(1000); await step(2000); await step(4000);
+    await step(0);
+    await step(1000);
+    await step(2000);
+    await step(4000);
     await initial;
     expect(result.current.isCompleteDisabled).toBe(true);
     const oldRead = holdNext('GET', LIST_URL);
     void queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
     await step(0);
     const rearm = holdNext('PUT', PUT_URL);
-    act(() => { onlineManager.setOnline(false); onlineManager.setOnline(true); });
+    act(() => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
     await step(0);
     const beforeAck = getCount();
     const freshRead = holdNext('GET', LIST_URL);
@@ -2567,7 +2631,9 @@ describe('independent ACK and GET generations (AGE-1646)', () => {
     expect(putJournal()).toHaveLength(5);
     // A subsequent server value is visible after the confirmed overlay hands off.
     serverState.items[0].isPurchased = false;
-    await act(async () => { await queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') }); });
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
+    });
     expect(currentItem().isPurchased).toBe(false);
   });
   it('hands off only the item ACKed before a held read, then hands off the later item', async () => {
@@ -2651,7 +2717,6 @@ describe('independent ACK and GET generations (AGE-1646)', () => {
   });
 });
 
-
 describe('purchase cancellation on ownership loss', () => {
   it.each(['reset', 'dispose'])('settles paused active and queued toggles on %s', async (mode) => {
     const { result } = await renderList();
@@ -2661,19 +2726,30 @@ describe('purchase cancellation on ownership loss', () => {
     onlineManager.setOnline(false);
     let firstDone = false;
     let secondDone = false;
-    const first = startToggle(result).then(() => { firstDone = true; });
-    const second = startToggle(result).then(() => { secondDone = true; });
+    const first = startToggle(result).then(() => {
+      firstDone = true;
+    });
+    const second = startToggle(result).then(() => {
+      secondDone = true;
+    });
     await step(0);
     expect(firstDone).toBe(false);
     expect(secondDone).toBe(false);
-    expect(queryClient.getMutationCache().getAll().some((mutation) => mutation.state.isPaused)).toBe(true);
+    expect(
+      queryClient
+        .getMutationCache()
+        .getAll()
+        .some((mutation) => mutation.state.isPaused)
+    ).toBe(true);
     store.observeSession('authenticated', 'A');
     await step(0);
     expect(firstDone || secondDone).toBe(false);
     expect(putJournal()).toHaveLength(0);
     if (mode === 'reset') store.observeSession('authenticated', 'B');
     else store.dispose();
-    await act(async () => { await Promise.all([first, second]); });
+    await act(async () => {
+      await Promise.all([first, second]);
+    });
     expect(firstDone && secondDone).toBe(true);
     await step(0);
     expect(result.current.isItemBusy('item-1')).toBe(false);

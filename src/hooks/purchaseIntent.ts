@@ -43,7 +43,6 @@ export function purchaseIntentStore(client: QueryClient) {
     store = new PurchaseIntentStore(client);
     stores.set(client, store);
   }
-  store.activate();
   return store;
 }
 
@@ -112,17 +111,27 @@ export class PurchaseIntentStore {
     this.unsubscribeCache = this.client.getQueryCache().subscribe((event) => {
       if (
         !this.resettingSession &&
-        !this.providerActive &&
         event.type === 'removed' &&
         event.query.queryKey[0] === 'list'
       ) {
         const items = this.lists.get(String(event.query.queryKey[1]));
-        for (const item of items?.values() ?? []) {
-          this.cancelItem(item);
+        for (const [id, item] of items ?? []) {
+          if (
+            item.current.state === 'permanent' &&
+            !item.running &&
+            !item.pendingReports &&
+            !item.current.cancelPending &&
+            !item.current.releaseRearm
+          )
+            items?.delete(id);
         }
-        this.lists.delete(String(event.query.queryKey[1]));
-        this.appliedReads.delete(String(event.query.queryKey[1]));
+        if (!items?.size) {
+          this.lists.delete(String(event.query.queryKey[1]));
+          this.appliedReads.delete(String(event.query.queryKey[1]));
+        }
         if (
+          !this.providerActive &&
+          !this.lists.size &&
           !this.client
             .getQueryCache()
             .getAll()
@@ -223,7 +232,10 @@ export class PurchaseIntentStore {
         if (intent.state === 'confirmed' && read.generation > intent.ackGeneration && canUpdate) {
           item.current.state = 'permanent';
         }
-        return { ...row, isPurchased: intent.state === 'permanent' ? item.baseline : intent.desired };
+        return {
+          ...row,
+          isPurchased: intent.state === 'permanent' ? item.baseline : intent.desired,
+        };
       }),
     };
   }
@@ -303,8 +315,11 @@ export class PurchaseIntentStore {
     const items = this.lists.get(listId);
     return rows.some((row) => {
       const intent = items?.get(row.id)?.current;
-      return !!intent && intent.desired &&
-        (intent.state === 'queued' || intent.state === 'delivering' || intent.state === 'exhausted');
+      return (
+        !!intent &&
+        intent.desired &&
+        (intent.state === 'queued' || intent.state === 'delivering' || intent.state === 'exhausted')
+      );
     });
   }
 
@@ -416,7 +431,10 @@ export class PurchaseIntentStore {
           item.pendingReports = (item.pendingReports ?? 0) + 1;
           void (async () => {
             try {
-              await intent.reportFailure(failure, () => this.valid(intent) && item.current === intent);
+              await intent.reportFailure(
+                failure,
+                () => this.valid(intent) && item.current === intent
+              );
             } catch {
               // The failed cycle still settles and releases its lease if reporting fails.
             } finally {
