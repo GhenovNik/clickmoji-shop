@@ -5,7 +5,10 @@
 // v2: v1 also cached server-rendered responses (React Server Component payloads, `?_rsc=`), so a
 // page refresh after a language switch or a data change could replay a stale copy forever.
 // Activating v2 deletes the v1 cache.
-const CACHE_NAME = 'clickmoji-cache-v3';
+// v4 isolates installation from an already controlling v3 worker. A successful
+// reload fetch obtains the current network response even if HTTP cache is fresh;
+// addAll commits the precache only on success, and activation removes older caches.
+const CACHE_NAME = 'clickmoji-cache-v4';
 const OFFLINE_URL = '/offline.html';
 const STATIC_ASSETS = ['/manifest.json', '/icon.svg', OFFLINE_URL];
 
