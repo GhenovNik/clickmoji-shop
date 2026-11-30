@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/query-keys';
+import { PurchaseIntentStore } from '@/hooks/purchaseIntent';
 import { renderWithIntl } from '@/test/intl';
 
 // The page decides what an empty list offers. Import must be reachable there too, and a finished
@@ -1681,4 +1682,16 @@ describe('F8 required GET retry survives unmount and remount (AGE-1649)', () => 
 
     sharedClient.clear();
   });
+});
+
+
+it('disables Complete while a displayed purchase is unacknowledged', async () => {
+  serverItems = [{ ...milk, isPurchased: true }];
+  const probe = vi.spyOn(PurchaseIntentStore.prototype, 'hasUnacknowledgedPurchases').mockReturnValue(true);
+  const view = renderPage();
+  expect(await screen.findByRole('button', { name: /Завершить покупку/ })).toBeDisabled();
+  expect(probe).toHaveBeenCalledWith('list-1', expect.arrayContaining([expect.objectContaining({ id: 'item-1' })]));
+  probe.mockReturnValue(false);
+  view.rerender(<QueryClientProvider client={view.queryClient}><Suspense fallback={<p>loading</p>}><ShoppingListPage params={params} /></Suspense></QueryClientProvider>);
+  expect(screen.getByRole('button', { name: /Завершить покупку/ })).toBeEnabled();
 });
