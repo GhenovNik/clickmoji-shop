@@ -2790,12 +2790,8 @@ describe('purchase cancellation on ownership loss', () => {
     await step(0);
     expect(firstDone).toBe(false);
     expect(secondDone).toBe(false);
-    expect(
-      queryClient
-        .getMutationCache()
-        .getAll()
-        .some((mutation) => mutation.state.isPaused)
-    ).toBe(true);
+    const [mutation] = queryClient.getMutationCache().getAll();
+    expect(mutation?.state.status).toBe('pending');
     store.observeSession('authenticated', 'A');
     await step(0);
     expect(firstDone || secondDone).toBe(false);
@@ -2808,6 +2804,9 @@ describe('purchase cancellation on ownership loss', () => {
     expect(firstDone && secondDone).toBe(true);
     await step(0);
     expect(result.current.isItemBusy('item-1')).toBe(false);
+    expect(onlineManager.isOnline()).toBe(false);
+    expect(mutation.state.status).toBe('error');
+    expect(mutation.state.isPaused).toBe(false);
     const invalidations = invalidateSpy.mock.calls.length;
     onlineManager.setOnline(true);
     await step(0);
@@ -2836,6 +2835,54 @@ describe('Poco reconnect and refresh regressions', () => {
       onlineManager.setOnline(true);
     });
   }
+
+  it('blocks direct Complete after an exhausted uncheck has unlocked the row', async () => {
+    setServerItem('item-1', { isPurchased: true });
+    spyDialogs();
+    const { result } = await renderList();
+    enqueue('PUT', PUT_URL, [putReject(), putReject(), putReject(), putReject()]);
+    enqueue('POST', HISTORY_URL, [putRespond(200, '{}')]);
+    const done = startToggle(result);
+    await step(7000);
+    await done;
+    await step(1);
+    expect(result.current.isItemBusy('item-1')).toBe(false);
+    expect(currentItem().isPurchased).toBe(false);
+    await act(() => result.current.completeList());
+    expect(methodJournal('POST')).toEqual([]);
+    expect(result.current.isCompleteDisabled).toBe(true);
+  });
+
+  it('B2 retires confirmed intent only when a fresh GET omits the row', async () => {
+    const { result } = await renderList();
+    const store = purchaseIntentStore(queryClient);
+    const listKey = queryKeys.list('list-1');
+    const lists = (store as unknown as { lists: Map<string, unknown> }).lists;
+    const withoutRow = makeListData();
+    withoutRow.items.shift();
+    const stale = holdNext('GET', LIST_URL);
+    const oldRead = queryClient.refetchQueries({ queryKey: listKey });
+    await step(0);
+    enqueue('PUT', PUT_URL, [putRespond(204, null)]);
+    const done = startToggle(result);
+    await step(0);
+    const fresh = holdNext('GET', LIST_URL);
+    stale(putRespond(200, JSON.stringify(withoutRow)));
+    await step(0);
+    await oldRead;
+    expect(lists.has('list-1')).toBe(true);
+    fresh(putRespond(200, JSON.stringify(withoutRow)));
+    await step(0);
+    await done;
+    expect(lists.has('list-1')).toBe(false);
+    serverState = makeListData();
+    void queryClient.refetchQueries({ queryKey: listKey });
+    await step(0);
+    expect(currentItem().isPurchased).toBe(false);
+    reconnect();
+    await step(0);
+    expect(putJournal()).toHaveLength(1);
+  });
 
   it('B1 starts the next purchase while the required rearm GET holds the row', async () => {
     const { result } = await exhaustPurchase();
@@ -2880,6 +2927,7 @@ describe('Poco reconnect and refresh regressions', () => {
     async (scenario) => {
       queryClient.setQueryDefaults(queryKeys.list('list-1'), { gcTime: 10 });
       const store = purchaseIntentStore(queryClient);
+      const lists = (store as unknown as { lists: Map<string, unknown> }).lists;
       store.retainProvider();
       store.observeSession('authenticated', 'A');
       try {
@@ -2887,6 +2935,7 @@ describe('Poco reconnect and refresh regressions', () => {
         first.unmount();
         await step(10);
         expect(queryClient.getQueryData(queryKeys.list('list-1'))).toBeUndefined();
+        expect(lists.has('list-1')).toBe(true);
         reconnect();
         reconnect();
         await step(0);
@@ -2901,6 +2950,15 @@ describe('Poco reconnect and refresh regressions', () => {
         enqueue('GET', LIST_URL, [putRespond(500, 'offline read failed')]);
         await renderList();
         expect(putJournal()).toHaveLength(4);
+        if (scenario !== 'old owner') expect(lists.has('list-1')).toBe(true);
+        if (scenario === 'deleted') {
+          const malformed = { ...serverState, items: [{ isPurchased: false }] };
+          enqueue('GET', LIST_URL, [putRespond(200, JSON.stringify(malformed))]);
+          void queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
+          await step(0);
+          expect(queryClient.getQueryData(queryKeys.list('list-1'))).toBeUndefined();
+          expect(lists.has('list-1')).toBe(true);
+        }
         const confirm = holdNext('GET', LIST_URL);
         void queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
         await step(0);
@@ -2916,10 +2974,14 @@ describe('Poco reconnect and refresh regressions', () => {
         await step(10000);
         expect(putJournal()).toHaveLength(scenario === 'existing' ? 5 : 4);
         if (scenario === 'deleted') {
+          expect(lists.has('list-1')).toBe(false);
           serverState = makeListData();
           void queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
           await step(0);
           expect(hasItem()).toBe(true);
+          expect(currentItem().isPurchased).toBe(false);
+          reconnect();
+          await step(0);
           expect(putJournal()).toHaveLength(4);
         }
       } finally {
