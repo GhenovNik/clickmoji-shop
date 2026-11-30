@@ -750,6 +750,22 @@ describe('AC-9 late AI responses are ignored', () => {
 });
 
 describe('AC-6 EmojiPicker button explanations', () => {
+  it('keeps name-dependent actions disabled without a product name', () => {
+    renderWithIntl(
+      <EmojiPicker
+        value=""
+        onChange={vi.fn()}
+        productName=""
+        onGenerateImage={vi.fn()}
+        onSelectLibraryImage={vi.fn()}
+      />
+    );
+
+    expect(screen.getByRole('button', { name: /подобрать/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /AI/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /библиотека/i })).toBeEnabled();
+  });
+
   it('shows three visible hints linked with aria-describedby', () => {
     renderWithIntl(
       <EmojiPicker
