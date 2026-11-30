@@ -284,8 +284,11 @@ describe('togglePurchased retry/ACK contract (N1)', () => {
     expect.soft(rollbackCount()).toBe(0);
 
     setServerItem('item-1', { note: SERVER_NOTE });
+    expect(serverState.items[0].isPurchased).toBe(false);
+    const getsBeforeRelease = getCount();
     releaseReload();
     await done;
+    expect(getsBeforeRelease).toBeGreaterThan(1);
     for (const entry of putJournal()) {
       expect(entry.body).toEqual({ isPurchased: true });
     }
@@ -377,7 +380,7 @@ describe('togglePurchased retry/ACK contract (N1)', () => {
     { name: 'HTTP 500', queued: () => putRespond(500, 'internal error') },
     { name: 'HTTP 503', queued: () => putRespond(503, 'service unavailable') },
   ])(
-    'AC-4 retryable: $name exhausts the budget of 4 PUTs; the terminal reload replaces the optimistic value',
+    'AC-4 retryable: $name exhausts the budget of 4 PUTs; the terminal reload retains the optimistic value',
     async ({ queued }) => {
       enqueue('PUT', PUT_URL, [queued(), queued(), queued(), queued()]);
       const { result } = await renderList();
@@ -395,6 +398,7 @@ describe('togglePurchased retry/ACK contract (N1)', () => {
       expect.soft(rollbackCount()).toBe(0);
 
       setServerItem('item-1', { note: SERVER_NOTE });
+      expect(serverState.items[0].isPurchased).toBe(false);
       releaseReload();
       await done;
 
@@ -509,6 +513,7 @@ describe('togglePurchased retry/ACK contract (N1)', () => {
     await done;
     expect(putJournal()).toHaveLength(4);
     expect(currentItem().note).toBe(SERVER_NOTE);
+    expect(currentItem().isPurchased).toBe(true);
     expect.soft(rollbackCount()).toBe(0);
   });
 
