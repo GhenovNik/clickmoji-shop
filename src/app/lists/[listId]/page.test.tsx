@@ -76,6 +76,7 @@ function renderPage(
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -265,7 +266,7 @@ describe.each(['list', 'grid'])('collapsed destination focus in %s view', (view)
           String(!initiallyPurchased)
         )
       );
-      expect(screen.getByRole('button', { name: 'Куплено: Молоко' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Куплено: Молоко' })).toBeEnabled();
       await act(async () => {
         resolvePut(Response.json({}, { status: 401 }));
         await heldPut;
@@ -322,11 +323,12 @@ describe.each(['list', 'grid'])('purchase focus in %s view', (view) => {
             // The real page and hook have committed the optimistic move, but PUT is still held.
             expect(queryClient.isMutating()).toBe(1);
             expect(getToggle()).not.toBe(original);
-            expect(getToggle()).toBeDisabled();
-            expect(getToggle()).not.toHaveFocus();
+            expect(getToggle()).toBeEnabled();
+            expect(getToggle()).toHaveFocus();
             const neighbour = screen.getByRole('button', { name: /Импорт из текста/ });
             if (moveFocus) neighbour.focus();
             const readsBeforeResponse = listRequests;
+            if (outcome !== 'success') vi.useFakeTimers();
             await act(async () => {
               if (outcome === 'success') {
                 serverItems = [{ ...milk, isPurchased: !initiallyPurchased }];
@@ -338,9 +340,19 @@ describe.each(['list', 'grid'])('purchase focus in %s view', (view) => {
               }
               await heldPut.catch(() => undefined);
             });
+            if (outcome !== 'success') {
+              for (const delay of [1000, 2000, 4000])
+                await act(async () => {
+                  await vi.advanceTimersByTimeAsync(delay);
+                });
+              vi.useRealTimers();
+            }
             await waitFor(() => expect(queryClient.isMutating()).toBe(0), { timeout: 10000 });
             await waitFor(() => expect(listRequests).toBeGreaterThan(readsBeforeResponse));
-            const expected = outcome === 'success' ? !initiallyPurchased : initiallyPurchased;
+            expect(
+              vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PUT')
+            ).toHaveLength(outcome === 'success' ? 1 : 4);
+            const expected = !initiallyPurchased;
             await waitFor(() =>
               expect(getToggle()).toHaveAttribute('aria-pressed', String(expected))
             );
@@ -394,13 +406,12 @@ for (const initiallyPurchased of [false, true]) {
           // The real page and hook have committed the optimistic move, but PUT is still held.
           expect(queryClient.isMutating()).toBe(1);
           expect(getToggle()).not.toBe(original);
-          // AGE-1649: a disabled control cannot hold focus, so the busy row's toggle is not
-          // focused. Focus is not stolen; it returns to the toggle when the row unlocks (below).
-          expect(getToggle()).toBeDisabled();
-          expect(getToggle()).not.toHaveFocus();
+          expect(getToggle()).toBeEnabled();
+          expect(getToggle()).toHaveFocus();
           const neighbour = screen.getByRole('button', { name: /Импорт из текста/ });
           if (moveFocus) neighbour.focus();
           const readsBeforeResponse = listRequests;
+          if (outcome !== 'success') vi.useFakeTimers();
           await act(async () => {
             if (outcome === 'success') {
               serverItems = [{ ...milk, isPurchased: !initiallyPurchased }];
@@ -412,19 +423,25 @@ for (const initiallyPurchased of [false, true]) {
             }
             await heldPut.catch(() => undefined);
           });
-          // N1 contract: a retryable PUT failure is retried at 1s/2s/4s before the terminal
-          // rollback; waitFor polls the predicate, so the timeout is an upper bound.
+          if (outcome !== 'success') {
+            for (const delay of [1000, 2000, 4000])
+              await act(async () => {
+                await vi.advanceTimersByTimeAsync(delay);
+              });
+            vi.useRealTimers();
+          }
           await waitFor(() => expect(queryClient.isMutating()).toBe(0), { timeout: 10000 });
           await waitFor(() => expect(listRequests).toBeGreaterThan(readsBeforeResponse));
-          const expected = outcome === 'success' ? !initiallyPurchased : initiallyPurchased;
+          expect(
+            vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PUT')
+          ).toHaveLength(outcome === 'success' ? 1 : 4);
+          const expected = !initiallyPurchased;
           await waitFor(() =>
             expect(getToggle()).toHaveAttribute('aria-pressed', String(expected))
           );
           expect(moveFocus ? neighbour : getToggle()).toHaveFocus();
           if (outcome !== 'success') expect(consoleError).toHaveBeenCalled();
           queryClient.clear();
-          // The terminal rollback lands after the full retry budget;
-          // the test timeout stays above it.
         },
         12000
       );
