@@ -50,6 +50,9 @@ LANGUAGE sql IMMUTABLE STRICT AS $$
     WHERE url IS NOT NULL;
 $$;
 
+-- An ordinary write is refused only when the URL it adds names a file that is pending or deleted.
+-- An opaque URL (any spelling that is not canonical) is accepted: it cannot be proven to name a file,
+-- so it is neither refused nor used to decide a deletion (see stored_image_opaque_references).
 CREATE FUNCTION guard_stored_image_references() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -113,5 +116,86 @@ FOR EACH ROW EXECUTE FUNCTION guard_stored_image_references();
 CREATE TRIGGER guard_stored_image_references
 AFTER INSERT OR UPDATE OF "imageUrl" ON emoji_library_items
 FOR EACH ROW EXECUTE FUNCTION guard_stored_image_references();
+
+-- The canonical storage URL: https on one of the two UploadThing picture hosts (the documented
+-- aliases, lower case), the default port `:443` or none, a `/f/<key>` path whose key starts with a
+-- letter or digit, and an optional empty query `?`. Its key is then literal in the URL text. Any
+-- other URL is opaque. Must stay identical to canonicalStoredImageKey() in stored-image-references.ts.
+CREATE FUNCTION stored_image_canonical_key(url text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT AS $$
+    SELECT (regexp_match(url, '^https://(?:utfs\.io|3kv5vvupx6\.ufs\.sh)(?::443)?/f/([A-Za-z0-9][A-Za-z0-9._~-]*)\??$'))[1];
+$$;
+
+-- Every picture URL of one row with its column. A picture dictionary entry is named by its language
+-- (`localizedImages.ru`, `localizedImages.en`) or `localizedImages.unrecognized`, so a key that holds a
+-- URL or a token is never reported. Reads by name, so a dropped legacy column only empties its value.
+CREATE FUNCTION stored_image_row_references(row_data jsonb)
+RETURNS TABLE (column_name text, url text)
+LANGUAGE sql IMMUTABLE STRICT AS $$
+    SELECT refs.column_name, refs.url
+    FROM (
+        VALUES ('imageUrl'::text, row_data->>'imageUrl'),
+               ('imageUrlEn'::text, row_data->>'imageUrlEn'),
+               ('productImageUrl'::text, row_data->>'productImageUrl'),
+               ('productImageUrlEn'::text, row_data->>'productImageUrlEn')
+        UNION ALL
+        SELECT 'localizedImages.' || CASE WHEN entry.key IN ('ru', 'en') THEN entry.key ELSE 'unrecognized' END,
+               entry.value #>> '{}'
+        FROM jsonb_each(
+            CASE WHEN jsonb_typeof(row_data->'localizedImages') = 'object'
+                THEN row_data->'localizedImages' ELSE '{}'::jsonb END
+        ) AS entry(key, value)
+        WHERE jsonb_typeof(entry.value) = 'string'
+    ) AS refs(column_name, url)
+    WHERE refs.url IS NOT NULL AND refs.url <> '';
+$$;
+
+-- Every stored picture URL of every table the guard covers, with its record and column. This is the
+-- reference set of a deletion claim and of the cleanup report: the current columns, the legacy English
+-- columns (imageUrlEn, productImageUrlEn) and every dictionary entry, whatever its language.
+CREATE FUNCTION stored_image_reference_sources()
+RETURNS TABLE (source_table text, row_id text, column_name text, url text)
+LANGUAGE sql STABLE AS $$
+    SELECT 'products'::text, r.id, refs.column_name, refs.url
+    FROM products AS r CROSS JOIN LATERAL stored_image_row_references(to_jsonb(r)) AS refs
+    UNION ALL
+    SELECT 'product_variants', r.id, refs.column_name, refs.url
+    FROM product_variants AS r CROSS JOIN LATERAL stored_image_row_references(to_jsonb(r)) AS refs
+    UNION ALL
+    SELECT 'list_history_items', r.id, refs.column_name, refs.url
+    FROM list_history_items AS r CROSS JOIN LATERAL stored_image_row_references(to_jsonb(r)) AS refs
+    UNION ALL
+    SELECT 'categories', r.id, refs.column_name, refs.url
+    FROM categories AS r CROSS JOIN LATERAL stored_image_row_references(to_jsonb(r)) AS refs
+    UNION ALL
+    SELECT 'emoji_library_items', r.id, refs.column_name, refs.url
+    FROM emoji_library_items AS r CROSS JOIN LATERAL stored_image_row_references(to_jsonb(r)) AS refs;
+$$;
+
+-- The candidate keys that some stored URL names by its text (the same substring rule as the trigger).
+-- A key that is named is in use. The text of every reference is computed once, not once per key.
+CREATE FUNCTION stored_image_named_keys(candidates text[]) RETURNS SETOF text
+LANGUAGE sql STABLE AS $$
+    WITH texts AS MATERIALIZED (
+        SELECT stored_image_url_text(s.url) AS text
+        FROM stored_image_reference_sources() AS s
+        WHERE s.url IS NOT NULL
+    )
+    SELECT candidate
+    FROM unnest(candidates) AS c(candidate)
+    WHERE EXISTS (SELECT 1 FROM texts WHERE position(c.candidate IN texts.text) > 0);
+$$;
+
+-- The records that store an opaque picture URL, by table, record and column only (never the URL). An
+-- opaque URL is reported and skipped: it never decides a deletion and never blocks the deletion of
+-- another file. It can still protect a file whose key it literally names (stored_image_named_keys).
+CREATE FUNCTION stored_image_opaque_references()
+RETURNS TABLE (source_table text, row_id text, column_name text)
+LANGUAGE sql STABLE AS $$
+    SELECT DISTINCT s.source_table, s.row_id, s.column_name
+    FROM stored_image_reference_sources() AS s
+    WHERE stored_image_canonical_key(s.url) IS NULL
+    ORDER BY 1, 2, 3;
+$$;
 
 COMMIT;
