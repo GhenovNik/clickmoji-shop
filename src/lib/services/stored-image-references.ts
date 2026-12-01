@@ -13,24 +13,35 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 
 type SqlClient = Pick<PrismaClient, '$queryRaw'>;
 
-// The text a browser or CDN may resolve a URL to. Must stay identical to stored_image_url_text()
-// in the guard migration, so both sides normalize a URL the same way before its key is read.
+// The text a browser or CDN may resolve a URL to, without its query or fragment. Tab and line breaks are
+// dropped; the query and the fragment are cut at the first literal `?` or `#`, before any decoding; then
+// only the escapes of unreserved characters (RFC 3986 section 2.3) are decoded. Every other escape stays
+// as written. Must stay identical to stored_image_url_text() in the guard migration.
+const UNRESERVED_CHARACTER = /^[A-Za-z0-9._~-]$/;
+
 export function storedImageUrlText(url: string): string {
-  return url.replace(/[\t\n\r]/g, '').replace(/%([0-9A-Fa-f]{2})/g, (encoded, hex: string) => {
-    const code = Number.parseInt(hex, 16);
-    return code >= 33 && code <= 126 ? String.fromCharCode(code) : encoded;
-  });
+  return url
+    .replace(/[\t\n\r]/g, '')
+    .replace(/[?#][\s\S]*$/, '')
+    .replace(/%([0-9A-Fa-f]{2})/g, (encoded, hex: string) => {
+      const character = String.fromCharCode(Number.parseInt(hex, 16));
+      return UNRESERVED_CHARACTER.test(character) ? character : encoded;
+    });
 }
 
-// The canonical storage URL: https on one of the two UploadThing picture hosts (the documented
-// aliases, in lower case), the default port `:443` or none, a `/f/<key>` path whose key starts with a
-// letter or digit, and an optional empty query `?`. It is read from the normalized URL text. Any other
-// URL is opaque. Must stay identical to stored_image_canonical_key() in the guard migration.
+// The canonical storage URL, read from the normalized URL text: https on one of the two UploadThing
+// picture hosts (matched in any letter case), the default port `:443` or none, and a `/f/<key>` path whose
+// key starts with a letter or digit and keeps its case. A query or fragment on it is ignored, so a signed
+// URL names its file. Any other URL is opaque. Must stay identical to stored_image_canonical_key() in the
+// guard migration.
 const CANONICAL_STORAGE_URL =
-  /^https:\/\/(?:utfs\.io|3kv5vvupx6\.ufs\.sh)(?::443)?\/f\/([A-Za-z0-9][A-Za-z0-9._~-]*)\??$/;
+  /^https:\/\/([A-Za-z0-9.-]+)(?::443)?\/f\/([A-Za-z0-9][A-Za-z0-9._~-]*)$/;
+const CANONICAL_STORAGE_HOSTS = new Set(['utfs.io', '3kv5vvupx6.ufs.sh']);
 
 export function canonicalStoredImageKey(url: string): string | null {
-  return CANONICAL_STORAGE_URL.exec(storedImageUrlText(url))?.[1] ?? null;
+  const match = CANONICAL_STORAGE_URL.exec(storedImageUrlText(url));
+  if (!match || !CANONICAL_STORAGE_HOSTS.has(match[1].toLowerCase())) return null;
+  return match[2];
 }
 
 // The canonical URL of a storage key on the primary UploadThing host. Used to validate a key by

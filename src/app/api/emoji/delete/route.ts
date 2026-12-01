@@ -14,7 +14,9 @@ const utapi = new UTApi();
 
 // Only a picture on the UploadThing hosts the catalogue uses (`isUploadthingPictureUrl`) names a key
 // that may be claimed, so an external URL never chooses a file. That check rejects a non-default port
-// and a non-empty query; the default port `:443` and a bare `?` normalize to the same URL and pass.
+// and a non-empty query (so a signed URL is refused as a request); the default port `:443` and a bare
+// `?` normalize to the same URL and pass. Reference matching is wider: a signed stored URL of the file
+// still names it (canonicalStoredImageKey ignores its query and fragment), so it keeps the file.
 // The key is the URL's canonical key, the same one the database reads for that URL, and it must pass
 // the claim boundary (isClaimableStoredFileKey).
 function uploadThingFileKey(url: unknown) {

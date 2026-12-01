@@ -73,6 +73,8 @@ describe('emoji delete request checks', () => {
     'https://utfs.io.example.com/f/0123456789abcdef-picture.webp',
     'https://utfs.io/f/jpg',
     'https://utfs.io/f/0123456789abcdef-picture.webp?format=jpg',
+    // The direct admin delete keeps refusing a signed URL; reference matching still recognizes it.
+    'https://utfs.io/f/0123456789abcdef-picture.webp?x-ut-signature=1#image',
   ])('refuses %s before any storage request', async (imageUrl) => {
     const response = await requestDelete(imageUrl);
 
@@ -260,18 +262,43 @@ describe.skipIf(!databaseUrl)('stored image deletion on disposable PostgreSQL', 
     expect((await requestDelete(imageUrl)).status).toBe(200);
     expect(deleteFiles).toHaveBeenCalledExactlyOnceWith([key]);
     expect(files.has(key)).toBe(false);
-    // A query other than a bare `?` is not canonical, so this alias is opaque: it is accepted and names no file.
-    await expect(
-      db.emojiLibraryItem.create({
-        data: { imageUrl: `${imageUrl}?signed=1`, name: key, source: 'upload' },
-      })
-    ).resolves.toBeDefined();
-    await db.emojiLibraryItem.deleteMany({ where: { imageUrl: `${imageUrl}?signed=1` } });
+    // After the removal, the plain URL and its signed spelling are both refused: the same file.
     await expect(
       db.emojiLibraryItem.create({
         data: { imageUrl, name: key, source: 'upload' },
       })
     ).rejects.toThrow('stored image is unavailable');
+    await expect(
+      db.emojiLibraryItem.create({
+        data: { imageUrl: `${imageUrl}?signed=1`, name: key, source: 'upload' },
+      })
+    ).rejects.toThrow('stored image is unavailable');
+  });
+
+  it('keeps a file that a live signed stored URL names, and refuses that signed URL after the removal', async () => {
+    const { key, imageUrl, files, storage } = fixture();
+    const signed = `${imageUrl}?x-ut-signature=fixture&expires=1#image`;
+    await db.emojiLibraryItem.create({ data: { imageUrl: signed, name: key, source: 'upload' } });
+
+    try {
+      // The live signed reference names the file, so the plain-URL request is answered 409 with no storage call.
+      expect((await requestDelete(imageUrl)).status).toBe(409);
+      expect(deleteFiles).not.toHaveBeenCalled();
+      expect(files.has(key)).toBe(true);
+      await cleanupStoredImages(db, storage, { dryRun: true });
+      expect(files.has(key)).toBe(true);
+
+      await db.emojiLibraryItem.deleteMany({ where: { imageUrl: signed } });
+      expect((await requestDelete(imageUrl)).status).toBe(200);
+      expect(files.has(key)).toBe(false);
+      await expect(
+        db.emojiLibraryItem.create({
+          data: { imageUrl: signed, name: key, source: 'upload' },
+        })
+      ).rejects.toThrow('stored image is unavailable');
+    } finally {
+      await db.emojiLibraryItem.deleteMany({ where: { imageUrl: signed } });
+    }
   });
 
   it('rejects a stale writer with a snapshot from before the deletion claim', async () => {

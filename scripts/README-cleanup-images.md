@@ -16,8 +16,9 @@ The reference set is read in PostgreSQL (`stored_image_reference_sources`): ever
 history snapshot, category and library picture, including all entries in `localizedImages` (whatever
 the language), and the legacy English columns (`imageUrlEn`, `productImageUrlEn`). Category pictures
 count regardless of `isCustom`. A file is named only when a stored canonical URL has exactly its key
-(equality, never a search inside a URL), so a CDN alias on a picture host, or a bare `?`, refers to
-the same file, while a longer key that contains the file's key does not. Unicode emoji and user
+(equality, never a search inside a URL), so a CDN alias on a picture host, a signed URL (a query or a
+fragment on the canonical URL), or a bare `?`, refers to the same file, while a longer key that contains
+the file's key does not. Unicode emoji and user
 avatars are outside this cleanup.
 
 ## Preview
@@ -65,19 +66,25 @@ Deletion is permanent. Pending and completed rows prevent stale URLs from being 
 picture again, upload it as a new file.
 
 The admin delete accepts only a picture on the catalogue UploadThing hosts (`utfs.io` and
-`3kv5vvupx6.ufs.sh`) whose canonical key passes the same claim check, and refuses any other URL before
-a claim. It answers 409 only when a stored canonical URL names the file.
+`3kv5vvupx6.ufs.sh`) with the default port or none and an empty query, whose canonical key passes the
+same claim check, and refuses any other URL before a claim. A signed URL (a non-empty query) is refused
+as a request. It answers 409 only when a stored canonical URL names the file, and a stored signed URL of
+the file does name it.
 
 ## Opaque picture URLs (AGE-1472)
 
-The URL text is normalized first, as a browser resolves it: tab and line breaks are dropped and ASCII
-`%XX` escapes (0x21-0x7E) are decoded. A picture URL is then canonical when it is
-`https://utfs.io/f/<key>` or `https://3kv5vvupx6.ufs.sh/f/<key>`, with the default port `:443` or none,
-an empty query (a bare `?` or none), and a key that starts with a letter or digit. Its key is the
-canonical key. Every other non-empty picture URL is opaque. The rule is the same in the database
-(`stored_image_canonical_key`, with `stored_image_url_text`) and in the application
-(`canonicalStoredImageKey`, with `storedImageUrlText`). A storage key is claimable only when its own
-canonical URL reads back as that key (`isClaimableStoredFileKey`).
+The URL text is normalized first, as a browser resolves it: tab and line breaks are dropped, the query
+and the fragment are cut at their first literal `?` or `#` (before any decoding), and only `%XX`
+escapes of unreserved characters (`A-Z a-z 0-9 - . _ ~`) are decoded. Every other escape, such as an
+encoded `/`, `?` or `#`, stays as written. A picture URL is then canonical when it is
+`https://utfs.io/f/<key>` or `https://3kv5vvupx6.ufs.sh/f/<key>`, in any letter case for the host, with
+the default port `:443` or none, and a key that starts with a letter or digit and keeps its case. A
+query or a fragment on a canonical URL is ignored, so a signed URL names its file. Its key is the
+canonical key. Every other picture URL is opaque: another scheme (the scheme is lower case only), userinfo,
+another host or port, a nested path, or an encoded delimiter. The rule is the same in the database
+(`stored_image_canonical_key`, with `stored_image_url_text` and `stored_image_decoded_escape`) and in the
+application (`canonicalStoredImageKey`, with `storedImageUrlText`). A storage key is claimable only when
+its own canonical URL reads back as that key (`isClaimableStoredFileKey`).
 
 What an opaque URL does:
 
@@ -85,7 +92,8 @@ What an opaque URL does:
 - It is **never used to choose a file** for deletion. Files are only chosen from the UploadThing
   listing or from the admin request, and the admin request must be a catalogue URL.
 - It **does not block** the deletion of any file, and it **protects** none: not even a file whose key
-  its query or path contains.
+  its query or path contains. Only a canonical URL names a file, and a canonical URL with a query or a
+  fragment (a signed URL) names its file.
 - It is **reported, not resolved**. Both the preview and a real run list each skipped record by table,
   record id and column (for example `products <id> localizedImages.unrecognized`). The URL text is
   never printed. A dictionary entry under a language other than `ru` or `en` is reported as
@@ -94,8 +102,9 @@ What an opaque URL does:
 ### Deliberate boundary
 
 Only a canonical URL proves a reference. A file that is stored under a non-canonical spelling (for
-example an upper-case host, a non-default port, or a path that is not `/f/<key>`) is not protected by
-that spelling, and deleting it is possible. This is accepted: the catalogue import (AGE-1465) stores
+example an upper-case scheme `HTTPS://`, a non-default port, an encoded `/` in the path, or a path that is not
+`/f/<key>`) is not protected by that spelling, and deleting it is possible. An upper-case host is
+canonical and does protect its file. This is accepted: the catalogue import (AGE-1465) stores
 external picture URLs as given, and the cleanup must not depend on network resolution or on searching
 URL text. To keep a file safe from this, store its canonical URL, or remove the opaque record before the
 cleanup.
