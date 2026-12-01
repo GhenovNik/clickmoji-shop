@@ -1,12 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ReactNode } from 'react';
-import { act, render, renderHook } from '@testing-library/react';
-import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
+import { useEffect, type ReactNode } from 'react';
+import { act, fireEvent, render, renderHook } from '@testing-library/react';
+import { renderToString } from 'react-dom/server';
+import {
+  QueryClient,
+  QueryClientProvider,
+  onlineManager,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { NextIntlClientProvider } from 'next-intl';
+import { useSession } from 'next-auth/react';
 import { messages } from '@/i18n/messages';
 import { queryKeys } from '@/lib/query-keys';
 import { useShoppingListItems, type Item, type ListData } from './useShoppingListItems';
 import { useImportListText } from './useListMutations';
+import { purchaseIntentStore } from './purchaseIntent';
+import Providers, { useRequestSessionRefresh } from '@/components/Providers';
 
 const router = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => router }));
@@ -56,6 +65,7 @@ type Queued =
   | { kind: 'serve' };
 
 const LIST_URL = '/api/lists/list-1';
+const SESSION_URL = '/api/auth/session';
 const PUT_URL = '/api/lists/list-1/items/item-1';
 const ITEM2_URL = '/api/lists/list-1/items/item-2';
 const HISTORY_URL = '/api/history';
@@ -284,13 +294,16 @@ describe('togglePurchased retry/ACK contract (N1)', () => {
     expect.soft(rollbackCount()).toBe(0);
 
     setServerItem('item-1', { note: SERVER_NOTE });
+    expect(serverState.items[0].isPurchased).toBe(false);
+    const getsBeforeRelease = getCount();
     releaseReload();
     await done;
+    expect(getsBeforeRelease).toBeGreaterThan(1);
     for (const entry of putJournal()) {
       expect(entry.body).toEqual({ isPurchased: true });
     }
     // Distinct final GET marker: the note exists only on the server, not in the snapshot.
-    expect(currentItem().isPurchased).toBe(false);
+    expect(currentItem().isPurchased).toBe(true);
     expect(currentItem().note).toBe(SERVER_NOTE);
     expect.soft(rollbackCount()).toBe(0);
 
@@ -340,6 +353,11 @@ describe('togglePurchased retry/ACK contract (N1)', () => {
       queue: [putReject(), putRespond(201, '{"isPurchased":true}')],
       expectedPuts: 2,
     },
+    {
+      name: 'AC-3d: 205 Reset Content after one reject is still an ACK',
+      queue: [putReject(), putRespond(205, null)],
+      expectedPuts: 2,
+    },
   ])('$name', async ({ queue, expectedPuts }) => {
     enqueue('PUT', PUT_URL, queue);
     const { result } = await renderList();
@@ -372,7 +390,7 @@ describe('togglePurchased retry/ACK contract (N1)', () => {
     { name: 'HTTP 500', queued: () => putRespond(500, 'internal error') },
     { name: 'HTTP 503', queued: () => putRespond(503, 'service unavailable') },
   ])(
-    'AC-4 retryable: $name exhausts the budget of 4 PUTs; the terminal reload replaces the optimistic value',
+    'AC-4 retryable: $name exhausts the budget of 4 PUTs; the terminal reload retains the optimistic value',
     async ({ queued }) => {
       enqueue('PUT', PUT_URL, [queued(), queued(), queued(), queued()]);
       const { result } = await renderList();
@@ -390,10 +408,17 @@ describe('togglePurchased retry/ACK contract (N1)', () => {
       expect.soft(rollbackCount()).toBe(0);
 
       setServerItem('item-1', { note: SERVER_NOTE });
+      expect(serverState.items[0].isPurchased).toBe(false);
       releaseReload();
       await done;
 
       expect(currentItem().note).toBe(SERVER_NOTE);
+      expect(currentItem().isPurchased).toBe(true);
+      expect(result.current.isCompleteDisabled).toBe(true);
+      await settle(result.current.completeList());
+      expect(
+        journal.filter((entry) => entry.url === HISTORY_URL && entry.method === 'POST')
+      ).toHaveLength(0);
       expect.soft(rollbackCount()).toBe(0);
 
       await step(10_000);
@@ -420,7 +445,7 @@ describe('togglePurchased retry/ACK contract (N1)', () => {
       await step(10_000);
 
       expect(putJournal()).toHaveLength(1);
-      expect.soft(currentItem().isPurchased).toBe(true);
+      expect.soft(currentItem().isPurchased).toBe(false);
       expect.soft(rollbackCount()).toBe(0);
 
       setServerItem('item-1', { note: SERVER_NOTE });
@@ -503,6 +528,7 @@ describe('togglePurchased retry/ACK contract (N1)', () => {
     await done;
     expect(putJournal()).toHaveLength(4);
     expect(currentItem().note).toBe(SERVER_NOTE);
+    expect(currentItem().isPurchased).toBe(true);
     expect.soft(rollbackCount()).toBe(0);
   });
 
@@ -525,7 +551,7 @@ describe('togglePurchased retry/ACK contract (N1)', () => {
       for (const entry of putJournal()) {
         expect(entry.body).toEqual({ isPurchased: true });
       }
-      expect.soft(currentItem().isPurchased).toBe(true);
+      expect.soft(currentItem().isPurchased).toBe(false);
       expect.soft(rollbackCount()).toBe(0);
 
       setServerItem('item-1', { note: SERVER_NOTE });
@@ -538,8 +564,9 @@ describe('togglePurchased retry/ACK contract (N1)', () => {
 });
 
 describe('row lock and terminal reload (AGE-1649)', () => {
-  it('AC-1: a second same-tick toggle of a row whose PUT is in flight sends no request', async () => {
+  it('AC-1: a second same-tick toggle queues behind the first PUT', async () => {
     const releasePut = holdNext('PUT', PUT_URL);
+    enqueue('PUT', PUT_URL, [putRespond(200, '{}')]);
     const { result } = await renderList();
 
     const first = startToggle(result);
@@ -552,7 +579,7 @@ describe('row lock and terminal reload (AGE-1649)', () => {
       releasePut(putRespond(200, '{"isPurchased":true}'));
       await Promise.all([first, second]);
     });
-    expect(putJournal()).toHaveLength(1);
+    expect(putJournal()).toHaveLength(2);
   });
 
   it('AC-1: removing a row whose PUT is in flight sends no DELETE', async () => {
@@ -754,15 +781,9 @@ describe('row lock and terminal reload (AGE-1649)', () => {
     expect(dialogs.error).toHaveBeenCalledTimes(1);
   });
 
-  it('AC-3: the row stays locked until the reload settles; server values show; one message, one log; then unlock', async () => {
+  it('AC-3: the row stays locked until the reload settles; server values show; superseded failure is silent; then unlock', async () => {
     const dialogs = spyDialogs();
-    enqueue('PUT', PUT_URL, [
-      putReject(),
-      putReject(),
-      putReject(),
-      putReject(),
-      putRespond(200, '{"isPurchased":false}'),
-    ]);
+    enqueue('PUT', PUT_URL, [putReject(), putReject(), putReject(), putReject()]);
     const { result } = await renderList();
     const releaseReload = holdNext('GET', LIST_URL);
     const done = startToggle(result);
@@ -774,26 +795,32 @@ describe('row lock and terminal reload (AGE-1649)', () => {
     await step(10_000);
     expect(putJournal()).toHaveLength(4);
 
-    // While the reload is in flight the row accepts nothing new.
-    await settle(result.current.togglePurchased('item-1'));
+    const releaseFollowup = holdNext('PUT', PUT_URL);
+    // The next purchase starts while the mandatory reload remains held.
+    const queued = settle(result.current.togglePurchased('item-1'));
     await settle(result.current.removeItem('item-1'));
     await settle(result.current.updateNote('item-1', 'x'));
     await settle(result.current.clearAll());
-    expect.soft(putJournal()).toHaveLength(4);
+    expect(putJournal()).toHaveLength(5);
+    expect(getCount()).toBe(2);
+    expect(result.current.isItemBusy('item-1')).toBe(true);
     expect.soft(methodJournal('DELETE')).toHaveLength(0);
+    releaseFollowup(putRespond(200, '{"isPurchased":false}'));
+    await step(0);
+    expect(result.current.isItemBusy('item-1')).toBe(true);
 
     setServerItem('item-1', { isPurchased: true, note: SERVER_NOTE });
     releaseReload();
-    await done;
+    await Promise.all([done, queued]);
+    await step(0);
 
     expect(currentItem().isPurchased).toBe(true);
     expect(currentItem().note).toBe(SERVER_NOTE);
-    expect(dialogs.alert).toHaveBeenCalledTimes(1);
-    expect(dialogs.alert).toHaveBeenCalledWith('Не удалось выполнить действие');
-    expect(dialogs.error).toHaveBeenCalledTimes(1);
+    expect(dialogs.alert).not.toHaveBeenCalled();
+    expect(dialogs.error).not.toHaveBeenCalled();
+    expect(getCount()).toBe(3);
 
-    // Unlock: after the cycle ends the row accepts a new request.
-    await settle(result.current.togglePurchased('item-1'));
+    expect(result.current.isItemBusy('item-1')).toBe(false);
     expect(putJournal()).toHaveLength(5);
   });
 
@@ -820,8 +847,8 @@ describe('row lock and terminal reload (AGE-1649)', () => {
 
     const after = { ...currentItem() };
     // The failed reload leaves the current display as it was: not the old snapshot.
-    expect.soft(after).toEqual(before);
-    expect.soft(after.isPurchased).toBe(true);
+    expect.soft(after).toEqual({ ...before, isPurchased: false });
+    expect.soft(after.isPurchased).toBe(false);
     // Exactly the mount GET plus two failed reload GETs (retry 1); no third, no fallback 200.
     expect(getCount()).toBe(3);
     expect(dialogs.error).toHaveBeenCalledTimes(1);
@@ -1075,7 +1102,8 @@ describe('F3/F4/F5 regressions (AGE-1649)', () => {
     expect(remounted.result.current.isListBusy).toBe(true);
     expect(remounted.result.current.isItemBusy('item-2')).toBe(false);
 
-    await settle(remounted.result.current.togglePurchased('item-1'));
+    enqueue('PUT', PUT_URL, [putRespond(200, '{}')]);
+    const queued = settle(remounted.result.current.togglePurchased('item-1'));
     await settle(remounted.result.current.removeItem('item-1'));
     await settle(remounted.result.current.updateNote('item-1', 'x'));
     await settle(remounted.result.current.clearAll());
@@ -1091,7 +1119,7 @@ describe('F3/F4/F5 regressions (AGE-1649)', () => {
 
     await act(async () => {
       releasePut(putRespond(200, '{"isPurchased":true}'));
-      await pending;
+      await Promise.all([pending, queued]);
     });
     await step(0);
 
@@ -1100,7 +1128,7 @@ describe('F3/F4/F5 regressions (AGE-1649)', () => {
 
     enqueue('PUT', PUT_URL, [putRespond(200, '{"isPurchased":false}')]);
     await settle(remounted.result.current.togglePurchased('item-1'));
-    expect(putJournal()).toHaveLength(3);
+    expect(putJournal()).toHaveLength(4);
   });
 
   it('F3: remount during held required GET keeps item-1 busy, blocks conflicting writes and unlocks on reload error', async () => {
@@ -1120,27 +1148,40 @@ describe('F3/F4/F5 regressions (AGE-1649)', () => {
     expect(remounted.result.current.isListBusy).toBe(true);
     expect(remounted.result.current.isItemBusy('item-2')).toBe(false);
 
-    await settle(remounted.result.current.togglePurchased('item-1'));
+    const releaseFollowup = holdNext('PUT', PUT_URL);
+    const queued = settle(remounted.result.current.togglePurchased('item-1'));
     await settle(remounted.result.current.removeItem('item-1'));
+    await settle(remounted.result.current.updateNote('item-1', 'x'));
     await settle(remounted.result.current.clearAll());
     await settle(remounted.result.current.completeList());
-    expect(putJournal()).toHaveLength(1);
+    expect(putJournal()).toHaveLength(2);
+    expect(getCount()).toBe(2);
     expect(methodJournal('DELETE')).toHaveLength(0);
     expect(methodJournal('POST')).toHaveLength(0);
+    const releaseFresh = holdNext('GET', LIST_URL);
+    releaseFollowup(putRespond(200, '{}'));
+    await step(0);
+    expect(remounted.result.current.isItemBusy('item-1')).toBe(true);
 
+    releaseReload(putRespond(500, 'boom'));
+    await step(0);
+    expect(getCount()).toBe(3);
+    expect(remounted.result.current.isItemBusy('item-1')).toBe(true);
     await act(async () => {
-      releaseReload(putRespond(500, 'boom'));
-      await pending;
+      releaseFresh();
+      await Promise.all([pending, queued]);
     });
     await step(0);
 
-    expect(dialogs.alert).toHaveBeenCalledWith('Не удалось обновить список');
+    expect(dialogs.alert).not.toHaveBeenCalled();
+    expect(dialogs.error).not.toHaveBeenCalled();
+    expect(getCount()).toBe(3);
     expect(remounted.result.current.isItemBusy('item-1')).toBe(false);
     expect(remounted.result.current.isListBusy).toBe(false);
 
     enqueue('PUT', PUT_URL, [putRespond(200, '{"isPurchased":true}')]);
     await settle(remounted.result.current.togglePurchased('item-1'));
-    expect(putJournal()).toHaveLength(2);
+    expect(putJournal()).toHaveLength(3);
   });
 
   it('F3: remount during held Complete keeps rows and list busy until Complete fails and succeeds', async () => {
@@ -2054,7 +2095,7 @@ describe('F8 required GET retry lifecycle across unmount and remount (AGE-1649)'
     await done;
 
     expect(getCount()).toBe(3);
-    expect(currentItem('item-1').isPurchased).toBe(true);
+    expect(currentItem('item-1').isPurchased).toBe(false);
     expect(dialogs.error).toHaveBeenCalledTimes(1);
     expect(dialogs.alert).toHaveBeenCalledWith('Не удалось обновить список');
     expect(
@@ -2064,4 +2105,1065 @@ describe('F8 required GET retry lifecycle across unmount and remount (AGE-1649)'
         ?.getObserversCount()
     ).toBe(0);
   });
+});
+
+describe('background purchase lease', () => {
+  it('retains one reconnect while a conflicting note holds the row, and waits for online', async () => {
+    spyDialogs();
+    enqueue(
+      'PUT',
+      PUT_URL,
+      Array.from({ length: 4 }, () => putRespond(500, 'retry'))
+    );
+    const { result } = await renderList();
+    const initial = startToggle(result);
+    await step(0);
+    await step(1000);
+    await step(2000);
+    await step(4000);
+    await initial;
+    const release = holdNext('PUT', PUT_URL);
+    const note = settle(result.current.updateNote('item-1', 'held'));
+    await step(0);
+    act(() => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+      onlineManager.setOnline(false);
+    });
+    release(putRespond(200, '{}'));
+    await step(0);
+    await note;
+    await step(0);
+    expect(putJournal()).toHaveLength(5);
+    enqueue('PUT', PUT_URL, [putRespond(200, '{}')]);
+    act(() => onlineManager.setOnline(true));
+    await step(0);
+    expect(putJournal()).toHaveLength(6);
+    await step(10000);
+    expect(putJournal()).toHaveLength(6);
+  });
+
+  it('excludes other row writes and queues a toggle until the rearmed PUT settles', async () => {
+    spyDialogs();
+    enqueue(
+      'PUT',
+      PUT_URL,
+      Array.from({ length: 4 }, () => putRespond(500, 'retry'))
+    );
+    const { result } = await renderList();
+    const initial = startToggle(result);
+    await step(0);
+    await step(1000);
+    await step(2000);
+    await step(4000);
+    await initial;
+    const release = holdNext('PUT', PUT_URL);
+    enqueue('PUT', PUT_URL, [putRespond(200, '{}')]);
+    act(() => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+    await step(0);
+    expect(putJournal()).toHaveLength(5);
+    const removal = settle(result.current.removeItem('item-1'));
+    const next = startToggle(result);
+    await step(0);
+    expect(methodJournal('DELETE')).toHaveLength(0);
+    expect(putJournal()).toHaveLength(5);
+    expect(currentItem().isPurchased).toBe(false);
+    release(putRespond(200, '{}'));
+    await step(0);
+    await Promise.all([removal, next]);
+    expect(putJournal()).toHaveLength(6);
+    expect(putJournal()[5].body).toEqual({ isPurchased: false });
+    await step(10000);
+    expect(putJournal()).toHaveLength(6);
+  });
+});
+
+describe('FIFO behavioral checkpoints', () => {
+  const bodies = (url = PUT_URL) =>
+    putJournal()
+      .filter((entry) => entry.url === url)
+      .map((entry) => entry.body);
+  const toggle = (
+    result: { current: { togglePurchased: (id: string) => Promise<void> } },
+    id = 'item-1'
+  ) => {
+    void result.current.togglePurchased(id).catch(() => {});
+  };
+
+  it('holds ABA first attempts per item while another item progresses', async () => {
+    const release = holdNext('PUT', PUT_URL);
+    enqueue('PUT', PUT_URL, [putRespond(200, '{}'), putRespond(200, '{}')]);
+    const releaseNeighbor = holdNext('PUT', ITEM2_URL);
+    const originalFetch = globalThis.fetch;
+    let active = 0;
+    let itemActive = 0;
+    let maxItemActive = 0;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const tracked = init?.method === 'PUT' && [PUT_URL, ITEM2_URL].includes(String(input));
+      const item = tracked && String(input) === PUT_URL;
+      if (tracked) active++;
+      if (item) maxItemActive = Math.max(maxItemActive, ++itemActive);
+      try {
+        return await originalFetch(input, init);
+      } finally {
+        if (tracked) active--;
+        if (item) itemActive--;
+      }
+    });
+    const { result } = await renderList();
+    toggle(result);
+    await step(0);
+    toggle(result);
+    await step(0);
+    toggle(result);
+    toggle(result, 'item-2');
+    await step(0);
+    expect(bodies(ITEM2_URL)).toEqual([{ isPurchased: false }]);
+    expect(bodies()).toEqual([{ isPurchased: true }]);
+    expect(maxItemActive).toBe(1);
+    expect(active).toBe(2);
+    releaseNeighbor(putRespond(200, '{}'));
+    release(putRespond(200, '{}'));
+    await step(0);
+    expect(bodies()).toEqual([
+      { isPurchased: true },
+      { isPurchased: false },
+      { isPurchased: true },
+    ]);
+  });
+
+  it('retains the middle ABA attempt after the first settles', async () => {
+    const first = holdNext('PUT', PUT_URL);
+    const second = holdNext('PUT', PUT_URL);
+    enqueue('PUT', PUT_URL, [putRespond(200, '{}')]);
+    const { result } = await renderList();
+    toggle(result);
+    await step(0);
+    toggle(result);
+    await step(0);
+    toggle(result);
+    await step(0);
+    first(putRespond(200, '{}'));
+    await step(0);
+    expect(bodies()).toEqual([{ isPurchased: true }, { isPurchased: false }]);
+    second(putRespond(200, '{}'));
+    await step(0);
+    expect(bodies()).toEqual([
+      { isPurchased: true },
+      { isPurchased: false },
+      { isPurchased: true },
+    ]);
+  });
+
+  it('does not retry a superseded revision after its backoff', async () => {
+    enqueue('PUT', PUT_URL, [putRespond(500, '{}'), putRespond(200, '{}'), putRespond(200, '{}')]);
+    const { result } = await renderList();
+    toggle(result);
+    await step(0);
+    const second = startToggle(result);
+    await step(0);
+    await second;
+    expect(bodies()).toEqual([{ isPurchased: true }, { isPurchased: false }]);
+    expect(currentItem().isPurchased).toBe(false);
+    await step(10000);
+    expect(bodies()).toEqual([{ isPurchased: true }, { isPurchased: false }]);
+  });
+});
+
+describe('started retry ownership', () => {
+  it('uses a superseded retry ACK as baseline when the next intent fails permanently', async () => {
+    spyDialogs();
+    enqueue('PUT', PUT_URL, [putRespond(500, 'retry')]);
+    const release = holdNext('PUT', PUT_URL);
+    enqueue('PUT', PUT_URL, [putRespond(401, 'denied')]);
+    const originalFetch = globalThis.fetch;
+    let active = 0;
+    let maxActive = 0;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const tracked = String(input) === PUT_URL && init?.method === 'PUT';
+      if (tracked) maxActive = Math.max(maxActive, ++active);
+      try {
+        return await originalFetch(input, init);
+      } finally {
+        if (tracked) active--;
+      }
+    });
+    const { result } = await renderList();
+    const first = startToggle(result);
+    await step(1000);
+    expect(putJournal()).toHaveLength(2);
+    const second = startToggle(result);
+    await step(0);
+    expect(putJournal()).toHaveLength(2);
+    expect(currentItem().isPurchased).toBe(false);
+    expect(maxActive).toBe(1);
+    release(putRespond(200, '{}'));
+    await step(0);
+    await Promise.all([first, second]);
+    expect(putJournal().map((entry) => entry.body)).toEqual([
+      { isPurchased: true },
+      { isPurchased: true },
+      { isPurchased: false },
+    ]);
+    expect(currentItem().isPurchased).toBe(true);
+    await step(10000);
+    expect(putJournal()).toHaveLength(3);
+    expect(maxActive).toBe(1);
+  });
+
+  it.each([2, 3, 4])(
+    'lets started attempt #%i settle before the next FIFO intent',
+    async (attempt) => {
+      spyDialogs();
+      enqueue(
+        'PUT',
+        PUT_URL,
+        Array.from({ length: attempt - 1 }, () => putRespond(500, 'retry'))
+      );
+      const release = holdNext('PUT', PUT_URL);
+      enqueue('PUT', PUT_URL, [putRespond(200, '{}')]);
+      const { result } = await renderList();
+      const first = startToggle(result);
+      await step(0);
+      for (const delay of [1000, 2000, 4000].slice(0, attempt - 1)) await step(delay);
+      expect(putJournal()).toHaveLength(attempt);
+      const second = startToggle(result);
+      await step(0);
+      expect(putJournal()).toHaveLength(attempt);
+      expect(currentItem().isPurchased).toBe(false);
+      release(putRespond(500, 'retry'));
+      await step(0);
+      await Promise.all([first, second]);
+      expect(putJournal().map((entry) => entry.body)).toEqual([
+        ...Array.from({ length: attempt }, () => ({ isPurchased: true })),
+        { isPurchased: false },
+      ]);
+      await step(10000);
+      expect(putJournal()).toHaveLength(attempt + 1);
+      expect(currentItem().isPurchased).toBe(false);
+    }
+  );
+});
+
+describe('started rearm ownership', () => {
+  it('settles an old rearm before starting the next intent and suppresses further retries', async () => {
+    spyDialogs();
+    enqueue(
+      'PUT',
+      PUT_URL,
+      Array.from({ length: 4 }, () => putRespond(500, 'retry'))
+    );
+    const { result } = await renderList();
+    const first = startToggle(result);
+    await step(0);
+    await step(1000);
+    await step(2000);
+    await step(4000);
+    await first;
+    const release = holdNext('PUT', PUT_URL);
+    enqueue('PUT', PUT_URL, [putRespond(200, '{}')]);
+    act(() => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+    await step(0);
+    expect(putJournal()).toHaveLength(5);
+    const second = startToggle(result);
+    await step(0);
+    expect(putJournal()).toHaveLength(5);
+    expect(currentItem().isPurchased).toBe(false);
+    release(putRespond(500, 'retry'));
+    await step(0);
+    await second;
+    await step(10000);
+    expect(putJournal()).toHaveLength(6);
+    expect(putJournal()[5].body).toEqual({ isPurchased: false });
+    expect(currentItem().isPurchased).toBe(false);
+  });
+});
+
+describe('rollback isolation checkpoints (AGE-1646)', () => {
+  it.each(['sibling', 'deleted'] as const)(
+    'permanent failure preserves concurrent %s changes',
+    async (scenario) => {
+      spyDialogs();
+      const { result } = await renderList();
+      const releasePut = holdNext('PUT', PUT_URL);
+      const releaseReload = holdNext('GET', LIST_URL);
+      const done = startToggle(result);
+      await step(0);
+      queryClient.setQueryData<ListData>(queryKeys.list('list-1'), (old) => {
+        if (!old) throw new Error('missing list');
+        return {
+          ...old,
+          items: old.items
+            .filter((item) => scenario !== 'deleted' || item.id !== 'item-1')
+            .map((item) =>
+              item.id === 'item-2' ? { ...item, note: 'concurrent note', isPurchased: false } : item
+            ),
+        };
+      });
+      releasePut(putRespond(401, 'denied'));
+      await step(0);
+      expect(hasItem()).toBe(scenario !== 'deleted');
+      if (scenario === 'sibling') expect(currentItem().isPurchased).toBe(false);
+      expect(currentItem('item-2').note).toBe('concurrent note');
+      expect(currentItem('item-2').isPurchased).toBe(false);
+      expect(putJournal().map((entry) => entry.body)).toEqual([{ isPurchased: true }]);
+      releaseReload();
+      await step(0);
+      await done;
+    }
+  );
+});
+
+describe('fresh handoff and late failure checkpoints (AGE-1646)', () => {
+  it('keeps store lookup free of subscriptions until activation', () => {
+    const client = new QueryClient();
+    const subscribe = vi.spyOn(client.getQueryCache(), 'subscribe');
+    const store = purchaseIntentStore(client);
+    expect(subscribe).not.toHaveBeenCalled();
+    store.activate();
+    expect(subscribe).toHaveBeenCalledOnce();
+    store.dispose();
+  });
+
+  it('does not subscribe when a hook render never commits', () => {
+    const subscribe = vi.spyOn(queryClient.getQueryCache(), 'subscribe');
+    function Consumer() {
+      useShoppingListItems('list-1');
+      return null;
+    }
+    renderToString(wrapper({ children: <Consumer /> }));
+    expect(subscribe).not.toHaveBeenCalled();
+  });
+
+  it('prunes reconciled entries on list eviction while a provider is retained', async () => {
+    const { result } = await renderList();
+    const store = purchaseIntentStore(queryClient);
+    store.retainProvider();
+    enqueue('PUT', PUT_URL, [putRespond(204, null)]);
+    const first = startToggle(result);
+    await step(0);
+    await first;
+    await step(0);
+    const lists = (store as unknown as { lists: Map<string, unknown> }).lists;
+    expect(lists.has('list-1')).toBe(true);
+    queryClient.removeQueries({ queryKey: queryKeys.list('list-1') });
+    expect(lists.has('list-1')).toBe(false);
+    store.dispose();
+  });
+
+  it('retains an unresolved intent on list eviction', async () => {
+    const { result } = await renderList();
+    const store = purchaseIntentStore(queryClient);
+    store.retainProvider();
+    const release = holdNext('PUT', PUT_URL);
+    const pending = startToggle(result);
+    await step(0);
+    queryClient.removeQueries({ queryKey: queryKeys.list('list-1') });
+    const lists = (store as unknown as { lists: Map<string, unknown> }).lists;
+    expect(lists.has('list-1')).toBe(true);
+    release(putRespond(204, null));
+    await step(0);
+    await pending;
+    store.dispose();
+  });
+  it('starts the next PUT while the failed cycle holds its required GET', async () => {
+    const dialogs = spyDialogs();
+    const { result } = await renderList();
+    enqueue('PUT', PUT_URL, [putRespond(401, 'denied')]);
+    const reload = holdNext('GET', LIST_URL);
+    const first = startToggle(result);
+    await step(0);
+    const nextPut = holdNext('PUT', PUT_URL);
+    const second = startToggle(result);
+    await step(0);
+    expect(putJournal()).toHaveLength(2);
+    reload();
+    await step(0);
+    expect(dialogs.alert).not.toHaveBeenCalled();
+    nextPut(putRespond(204, null));
+    await step(0);
+    await Promise.all([first, second]);
+  });
+  it('uses the fresh post-ACK read as baseline for a later permanent failure', async () => {
+    spyDialogs();
+    const { result } = await renderList();
+    enqueue('PUT', PUT_URL, [putRespond(204, null)]);
+    const fresh: ListData = {
+      ...makeListData(),
+      items: [{ ...makeListData().items[0], note: 'fresh' }, makeListData().items[1]],
+    };
+    enqueue('GET', LIST_URL, [putRespond(200, JSON.stringify(fresh))]);
+    const first = startToggle(result);
+    await step(0);
+    await first;
+    await step(0);
+    expect(currentItem().isPurchased).toBe(false);
+    expect(currentItem().note).toBe('fresh');
+    const release = holdNext('PUT', PUT_URL);
+    const reload = holdNext('GET', LIST_URL);
+    const second = startToggle(result);
+    await step(0);
+    expect(currentItem().isPurchased).toBe(true);
+    release(putRespond(401, 'denied'));
+    await step(0);
+    expect(currentItem().isPurchased).toBe(false);
+    expect(currentItem().note).toBe('fresh');
+    expect(currentItem('item-2')).toEqual(fresh.items[1]);
+    expect(putJournal().map((entry) => entry.body)).toEqual([
+      { isPurchased: true },
+      { isPurchased: true },
+    ]);
+    reload();
+    await step(0);
+    await second;
+  });
+
+  it('keeps the newer revision through an old failure and held GET', async () => {
+    spyDialogs();
+    const { result } = await renderList();
+    const oldGet = holdNext('GET', LIST_URL);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
+    await step(0);
+    const oldPut = holdNext('PUT', PUT_URL);
+    const newPut = holdNext('PUT', PUT_URL);
+    const first = startToggle(result);
+    await step(0);
+    const second = startToggle(result);
+    await step(0);
+    oldPut(putRespond(401, 'denied'));
+    await step(0);
+    expect(putJournal().map((entry) => entry.body)).toEqual([
+      { isPurchased: true },
+      { isPurchased: false },
+    ]);
+    expect(currentItem().isPurchased).toBe(false);
+    const stale: ListData = {
+      ...makeListData(),
+      items: [
+        { ...makeListData().items[0], isPurchased: true, note: 'stale' },
+        makeListData().items[1],
+      ],
+    };
+    oldGet(putRespond(200, JSON.stringify(stale)));
+    await step(0);
+    expect(currentItem().isPurchased).toBe(false);
+    expect(currentItem('item-2')).toEqual(stale.items[1]);
+    newPut(putRespond(204, null));
+    await step(0);
+    await Promise.all([first, second]);
+    await step(10000);
+    expect(putJournal()).toHaveLength(2);
+  });
+});
+
+describe('independent ACK and GET generations (AGE-1646)', () => {
+  it('keeps the ACK baseline through permanent failure and a stale read when reload fails', async () => {
+    spyDialogs();
+    const { result } = await renderList();
+    const staleRead = holdNext('GET', LIST_URL);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
+    await step(0);
+    enqueue('PUT', PUT_URL, [putRespond(204, null), putRespond(401, 'denied')]);
+    const first = startToggle(result);
+    await step(0);
+    const second = startToggle(result);
+    await step(0);
+    expect(currentItem().isPurchased).toBe(true);
+    const stale = makeListData();
+    stale.items[0].note = 'unrelated stale field';
+    enqueue('GET', LIST_URL, [putRespond(500, 'reload failed')]);
+    staleRead(putRespond(200, JSON.stringify(stale)));
+    await step(0);
+    await Promise.all([first, second]);
+    expect(currentItem().isPurchased).toBe(true);
+    expect(currentItem().note).toBe('unrelated stale field');
+    expect(putJournal()).toHaveLength(2);
+  });
+
+  it('uses a read started before the first toggle as baseline when it applies during PUT', async () => {
+    spyDialogs();
+    const { result } = await renderList();
+    const read = holdNext('GET', LIST_URL);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
+    await step(0);
+    const put = holdNext('PUT', PUT_URL);
+    const toggle = startToggle(result);
+    await step(0);
+    const fresh = makeListData();
+    fresh.items[0] = { ...fresh.items[0], isPurchased: true, note: 'server read' };
+    read(putRespond(200, JSON.stringify(fresh)));
+    await step(0);
+    expect(currentItem().note).toBe('server read');
+    enqueue('GET', LIST_URL, [putRespond(500, 'reload failed')]);
+    put(putRespond(401, 'denied'));
+    await step(0);
+    await toggle;
+    expect(currentItem().isPurchased).toBe(true);
+    expect(putJournal()).toHaveLength(1);
+  });
+  it('reconciles a rearmed ACK with a new read after an older held read', async () => {
+    spyDialogs();
+    enqueue(
+      'PUT',
+      PUT_URL,
+      Array.from({ length: 4 }, () => putRespond(500, 'retry'))
+    );
+    const { result } = await renderList();
+    const initial = startToggle(result);
+    await step(0);
+    await step(1000);
+    await step(2000);
+    await step(4000);
+    await initial;
+    expect(result.current.isCompleteDisabled).toBe(true);
+    const oldRead = holdNext('GET', LIST_URL);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
+    await step(0);
+    const rearm = holdNext('PUT', PUT_URL);
+    act(() => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+    await step(0);
+    const beforeAck = getCount();
+    const freshRead = holdNext('GET', LIST_URL);
+    rearm(putRespond(200, '{}'));
+    await step(0);
+    expect(getCount()).toBe(beforeAck);
+    expect(result.current.isItemBusy('item-1')).toBe(true);
+    oldRead(putRespond(200, JSON.stringify(makeListData())));
+    await step(0);
+    expect(getCount()).toBe(beforeAck + 1);
+    expect(currentItem().isPurchased).toBe(true);
+    expect(result.current.isItemBusy('item-1')).toBe(true);
+    freshRead();
+    await step(0);
+    expect(result.current.isCompleteDisabled).toBe(false);
+    expect(putJournal()).toHaveLength(5);
+    // A subsequent server value is visible after the confirmed overlay hands off.
+    serverState.items[0].isPurchased = false;
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
+    });
+    expect(currentItem().isPurchased).toBe(false);
+  });
+  it('hands off only the item ACKed before a held read, then hands off the later item', async () => {
+    const { result } = await renderList();
+    const oldRead = holdNext('GET', LIST_URL);
+    enqueue('PUT', PUT_URL, [putRespond(204, null)]);
+    const first = startToggle(result);
+    await step(0);
+    expect(getCount()).toBe(2);
+    const laterRead = holdNext('GET', LIST_URL);
+    enqueue('PUT', ITEM2_URL, [putRespond(204, null)]);
+    const second = result.current.togglePurchased('item-2');
+    await step(0);
+    expect(currentItem().isPurchased).toBe(true);
+    expect(currentItem('item-2').isPurchased).toBe(false);
+    const snapshot = makeListData();
+    oldRead(putRespond(200, JSON.stringify(snapshot)));
+    await step(0);
+    expect(currentItem().isPurchased).toBe(false);
+    expect(currentItem('item-2').isPurchased).toBe(false);
+    expect(putJournal().map(({ url, body }) => [url, body])).toEqual([
+      [PUT_URL, { isPurchased: true }],
+      [ITEM2_URL, { isPurchased: false }],
+    ]);
+    laterRead(putRespond(200, JSON.stringify(snapshot)));
+    await step(0);
+    await Promise.all([first, second]);
+    expect(currentItem('item-2').isPurchased).toBe(true);
+    await step(10000);
+    expect(putJournal()).toHaveLength(2);
+  });
+
+  it('protects a newer ACK from an older read and earlier cleanup until a fresh handoff', async () => {
+    spyDialogs();
+    const { result } = await renderList();
+    const oldRead = holdNext('GET', LIST_URL);
+    enqueue('PUT', PUT_URL, [putRespond(204, null), putRespond(204, null)]);
+    const first = startToggle(result);
+    await step(0);
+    expect(getCount()).toBe(2);
+    const laterRead = holdNext('GET', LIST_URL);
+    const second = startToggle(result);
+    await step(0);
+    expect(currentItem().isPurchased).toBe(false);
+    const stale = makeListData();
+    stale.items[0] = { ...stale.items[0], isPurchased: true, note: 'old read' };
+    oldRead(putRespond(200, JSON.stringify(stale)));
+    await step(0);
+    await first; // The earlier toggle's refresh and cleanup have completed.
+    expect(currentItem().isPurchased).toBe(false);
+    expect(currentItem().note).toBe('old read');
+    expect(putJournal().map(({ body }) => body)).toEqual([
+      { isPurchased: true },
+      { isPurchased: false },
+    ]);
+    laterRead(putRespond(500, 'failed read'));
+    await step(0);
+    await Promise.all([first, second]);
+    expect(currentItem().isPurchased).toBe(false);
+    expect(putJournal()).toHaveLength(2);
+    enqueue('GET', LIST_URL, [putRespond(200, JSON.stringify(stale))]);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
+    await step(0);
+    expect(currentItem().isPurchased).toBe(true);
+    expect(putJournal()).toHaveLength(2);
+    const reload = holdNext('GET', LIST_URL);
+    enqueue('PUT', PUT_URL, [putRespond(401, 'denied')]);
+    const third = startToggle(result);
+    await step(0);
+    expect(currentItem().isPurchased).toBe(true); // rollback uses the fresh GET baseline
+    expect(putJournal().map(({ body }) => body)).toEqual([
+      { isPurchased: true },
+      { isPurchased: false },
+      { isPurchased: false },
+    ]);
+    reload();
+    await step(0);
+    await third;
+    await step(10000);
+    expect(putJournal()).toHaveLength(3);
+  });
+});
+
+describe('purchase cancellation on ownership loss', () => {
+  it('resumes both first attempts in FIFO order after an offline start in the same session', async () => {
+    const { result } = await renderList();
+    const store = purchaseIntentStore(queryClient);
+    store.observeSession('authenticated', 'A');
+    onlineManager.setOnline(false);
+    const release = holdNext('PUT', PUT_URL);
+    enqueue('PUT', PUT_URL, [putRespond(204, null)]);
+    const first = startToggle(result);
+    const second = startToggle(result);
+    await step(10000);
+    expect(putJournal()).toEqual([]);
+
+    store.suspendSession();
+    onlineManager.setOnline(true);
+    await step(0);
+    expect(putJournal()).toEqual([]);
+    store.observeSession('authenticated', 'A');
+    await step(0);
+    expect(putJournal().map(({ body }) => body)).toEqual([{ isPurchased: true }]);
+    release(putRespond(204, null));
+    await step(0);
+    await Promise.all([first, second]);
+    await step(10000);
+    expect(putJournal().map(({ body }) => body)).toEqual([
+      { isPurchased: true },
+      { isPurchased: false },
+    ]);
+    expect(currentItem().isPurchased).toBe(false);
+  });
+
+  it.each([204, 403])(
+    'suppresses the old follow-up after PUT %s and a held GET',
+    async (status) => {
+      const { result } = await renderList();
+      const store = purchaseIntentStore(queryClient);
+      store.observeSession('authenticated', 'A');
+      const dialogs = spyDialogs();
+      const release = holdNext('GET', LIST_URL);
+      void queryClient.refetchQueries({ queryKey: queryKeys.list('list-1') });
+      await step(0);
+      expect(getCount()).toBe(2);
+      enqueue('PUT', PUT_URL, [putRespond(status, null)]);
+      let settled = false;
+      const toggle = startToggle(result).then(() => {
+        settled = true;
+      });
+      await step(0);
+      expect(putJournal()).toHaveLength(1);
+      expect(settled).toBe(false);
+
+      store.observeSession('authenticated', 'B');
+      const key = queryKeys.list('list-1');
+      expect(queryClient.getQueryData(key)).toBeUndefined();
+      const newOwnerList = { ...makeListData(), name: 'B list' };
+      queryClient.setQueryData(key, newOwnerList);
+      const invalidations = invalidateSpy.mock.calls.length;
+      release();
+      await step(0);
+      await toggle;
+      expect(getCount()).toBe(2);
+      expect(invalidateSpy).toHaveBeenCalledTimes(invalidations);
+      expect(queryClient.getQueryData(key)).toEqual(newOwnerList);
+      expect(dialogs.alert).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['reset', 'dispose'])('settles paused active and queued toggles on %s', async (mode) => {
+    const { result } = await renderList();
+    const store = purchaseIntentStore(queryClient);
+    store.observeSession('authenticated', 'A');
+    const dialogs = spyDialogs();
+    onlineManager.setOnline(false);
+    let firstDone = false;
+    let secondDone = false;
+    const first = startToggle(result).then(() => {
+      firstDone = true;
+    });
+    const second = startToggle(result).then(() => {
+      secondDone = true;
+    });
+    await step(0);
+    expect(firstDone).toBe(false);
+    expect(secondDone).toBe(false);
+    const [mutation] = queryClient.getMutationCache().getAll();
+    expect(mutation?.state.status).toBe('pending');
+    store.observeSession('authenticated', 'A');
+    await step(0);
+    expect(firstDone || secondDone).toBe(false);
+    expect(putJournal()).toHaveLength(0);
+    if (mode === 'reset') store.observeSession('authenticated', 'B');
+    else store.dispose();
+    await act(async () => {
+      await Promise.all([first, second]);
+    });
+    expect(firstDone && secondDone).toBe(true);
+    await step(0);
+    expect(result.current.isItemBusy('item-1')).toBe(false);
+    expect(onlineManager.isOnline()).toBe(false);
+    expect(mutation.state.status).toBe('error');
+    expect(mutation.state.isPaused).toBe(false);
+    const invalidations = invalidateSpy.mock.calls.length;
+    onlineManager.setOnline(true);
+    await step(0);
+    expect(putJournal()).toHaveLength(0);
+    expect(invalidateSpy).toHaveBeenCalledTimes(invalidations);
+    expect(dialogs.alert).not.toHaveBeenCalled();
+  });
+});
+
+describe('Poco reconnect and refresh regressions', () => {
+  async function exhaustPurchase() {
+    spyDialogs();
+    enqueue('PUT', PUT_URL, [putReject(), putReject(), putReject(), putReject()]);
+    const mounted = await renderList();
+    const done = startToggle(mounted.result);
+    await step(7000);
+    await done;
+    expect(putJournal()).toHaveLength(4);
+    expect(currentItem().isPurchased).toBe(true);
+    return mounted;
+  }
+
+  function reconnect() {
+    act(() => {
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+  }
+
+  it('blocks direct Complete after an exhausted uncheck has unlocked the row', async () => {
+    setServerItem('item-1', { isPurchased: true });
+    spyDialogs();
+    const { result } = await renderList();
+    enqueue('PUT', PUT_URL, [putReject(), putReject(), putReject(), putReject()]);
+    enqueue('POST', HISTORY_URL, [putRespond(200, '{}')]);
+    const done = startToggle(result);
+    await step(7000);
+    await done;
+    await step(1);
+    expect(result.current.isItemBusy('item-1')).toBe(false);
+    expect(currentItem().isPurchased).toBe(false);
+    await act(() => result.current.completeList());
+    expect(methodJournal('POST')).toEqual([]);
+    expect(result.current.isCompleteDisabled).toBe(true);
+  });
+
+  it('B2 retires confirmed intent only when a fresh GET omits the row', async () => {
+    const { result } = await renderList();
+    const store = purchaseIntentStore(queryClient);
+    const listKey = queryKeys.list('list-1');
+    const lists = (store as unknown as { lists: Map<string, unknown> }).lists;
+    const withoutRow = makeListData();
+    withoutRow.items.shift();
+    const stale = holdNext('GET', LIST_URL);
+    const oldRead = queryClient.refetchQueries({ queryKey: listKey });
+    await step(0);
+    enqueue('PUT', PUT_URL, [putRespond(204, null)]);
+    const done = startToggle(result);
+    await step(0);
+    const fresh = holdNext('GET', LIST_URL);
+    stale(putRespond(200, JSON.stringify(withoutRow)));
+    await step(0);
+    await oldRead;
+    expect(lists.has('list-1')).toBe(true);
+    fresh(putRespond(200, JSON.stringify(withoutRow)));
+    await step(0);
+    await done;
+    expect(lists.has('list-1')).toBe(false);
+    serverState = makeListData();
+    void queryClient.refetchQueries({ queryKey: listKey });
+    await step(0);
+    expect(currentItem().isPurchased).toBe(false);
+    reconnect();
+    await step(0);
+    expect(putJournal()).toHaveLength(1);
+  });
+
+  it('B1 starts the next purchase while the required rearm GET holds the row', async () => {
+    const { result } = await exhaustPurchase();
+    const requiredRead = holdNext('GET', LIST_URL);
+    enqueue('PUT', PUT_URL, [putRespond(204, null), putRespond(204, null)]);
+    const before = getCount();
+    reconnect();
+    await step(0);
+    expect(putJournal()).toHaveLength(5);
+    expect(getCount()).toBe(before + 1);
+    const removal = result.current.removeItem('item-1');
+    const note = result.current.updateNote('item-1', 'blocked');
+    await step(0);
+    expect(deleteUrls()).toEqual([]);
+    expect(noteWrites()).toEqual([]);
+    await Promise.all([removal, note]);
+
+    const next = startToggle(result);
+    await step(0);
+    expect(putJournal()).toHaveLength(6);
+    expect(putJournal()[5].body).toEqual({ isPurchased: false });
+
+    const nextRead = holdNext('GET', LIST_URL);
+    const snapshot = makeListData();
+    snapshot.items[0] = { ...snapshot.items[0], isPurchased: true, note: 'older GET' };
+    requiredRead(putRespond(200, JSON.stringify(snapshot)));
+    await step(0);
+    expect(getCount()).toBe(before + 2);
+    expect(currentItem()).toMatchObject({ isPurchased: false, note: 'older GET' });
+    expect(result.current.isItemBusy('item-1')).toBe(true);
+    setServerItem('item-1', { isPurchased: true, note: SERVER_NOTE });
+    nextRead();
+    await step(0);
+    await next;
+    expect(currentItem()).toMatchObject({ isPurchased: true, note: SERVER_NOTE });
+    await step(1);
+    expect(result.current.isItemBusy('item-1')).toBe(false);
+  });
+
+  it('releases the rearm lease and settles its TanStack mutation on offline disposal', async () => {
+    const { result } = await exhaustPurchase();
+    const store = purchaseIntentStore(queryClient);
+    enqueue('PUT', PUT_URL, [putReject()]);
+    reconnect();
+    await step(0);
+    expect(putJournal()).toHaveLength(5);
+    onlineManager.setOnline(false);
+    await step(1000);
+    await step(1);
+    const pending = queryClient.getMutationCache().getAll().at(-1);
+    expect(pending?.state.status).toBe('pending');
+    expect(result.current.isItemBusy('item-1')).toBe(true);
+    store.dispose();
+    await step(1);
+    expect(onlineManager.isOnline()).toBe(false);
+    expect(pending?.state.status).toBe('error');
+    expect(result.current.isItemBusy('item-1')).toBe(false);
+    onlineManager.setOnline(true);
+    await step(10000);
+    expect(putJournal()).toHaveLength(5);
+  });
+
+  it('B2 keeps an exhausted uncheck blocked through a stale omission until a fresh GET', async () => {
+    setServerItem('item-1', { isPurchased: true });
+    spyDialogs();
+    const { result } = await renderList();
+    enqueue('PUT', PUT_URL, [putReject(), putReject(), putReject(), putReject()]);
+    const done = startToggle(result);
+    await step(3000);
+    const stale = holdNext('GET', LIST_URL);
+    void queryClient.refetchQueries({ queryKey: queryKeys.list('list-1') });
+    await step(4000);
+    expect(putJournal()).toHaveLength(4);
+    const fresh = holdNext('GET', LIST_URL);
+    serverState.items.shift();
+    stale();
+    await step(1);
+    expect(hasItem()).toBe(false);
+    expect(result.current.isCompleteDisabled).toBe(true);
+    reconnect();
+    await step(0);
+    expect(putJournal()).toHaveLength(4);
+    fresh();
+    await step(1);
+    await done;
+    expect(result.current.isCompleteDisabled).toBe(false);
+    expect(putJournal()).toHaveLength(4);
+  });
+
+  it.each(['existing', 'deleted', 'old owner'])(
+    'B2 preserves at most one reconnect through GC for an %s row',
+    async (scenario) => {
+      queryClient.setQueryDefaults(queryKeys.list('list-1'), { gcTime: 10 });
+      const store = purchaseIntentStore(queryClient);
+      const lists = (store as unknown as { lists: Map<string, unknown> }).lists;
+      store.retainProvider();
+      store.observeSession('authenticated', 'A');
+      try {
+        const first = await exhaustPurchase();
+        first.unmount();
+        await step(10);
+        expect(queryClient.getQueryData(queryKeys.list('list-1'))).toBeUndefined();
+        expect(lists.has('list-1')).toBe(true);
+        reconnect();
+        reconnect();
+        await step(0);
+        expect(putJournal()).toHaveLength(4);
+
+        if (scenario === 'deleted') {
+          serverState.items = serverState.items.filter(({ id }) => id !== 'item-1');
+        } else if (scenario === 'old owner') {
+          store.observeSession('authenticated', 'B');
+        }
+
+        enqueue('GET', LIST_URL, [putRespond(500, 'offline read failed')]);
+        await renderList();
+        expect(putJournal()).toHaveLength(4);
+        if (scenario !== 'old owner') expect(lists.has('list-1')).toBe(true);
+        if (scenario === 'deleted') {
+          const malformed = { ...serverState, items: [{ isPurchased: false }] };
+          enqueue('GET', LIST_URL, [putRespond(200, JSON.stringify(malformed))]);
+          void queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
+          await step(0);
+          expect(queryClient.getQueryData(queryKeys.list('list-1'))).toBeUndefined();
+          expect(lists.has('list-1')).toBe(true);
+        }
+        const confirm = holdNext('GET', LIST_URL);
+        void queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
+        await step(0);
+        expect(putJournal()).toHaveLength(4);
+        enqueue('PUT', PUT_URL, [putRespond(204, null)]);
+        confirm();
+        await step(0);
+        expect(hasItem()).toBe(scenario !== 'deleted');
+        expect(putJournal()).toHaveLength(scenario === 'existing' ? 5 : 4);
+        if (scenario === 'existing') {
+          expect(putJournal()[4].body).toEqual({ isPurchased: true });
+        }
+        await step(10000);
+        expect(putJournal()).toHaveLength(scenario === 'existing' ? 5 : 4);
+        if (scenario === 'deleted') {
+          expect(lists.has('list-1')).toBe(false);
+          serverState = makeListData();
+          void queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
+          await step(0);
+          expect(hasItem()).toBe(true);
+          expect(currentItem().isPurchased).toBe(false);
+          reconnect();
+          await step(0);
+          expect(putJournal()).toHaveLength(4);
+        }
+      } finally {
+        store.dispose();
+      }
+    }
+  );
+
+  it.each([
+    { scenario: 'success' },
+    { scenario: '503 before recovery', failure: putRespond(503, null) },
+    { scenario: 'transport error before recovery', failure: putReject() },
+    { scenario: 'invalid JSON before recovery', failure: putRespond(200, '<html>') },
+    { scenario: 'confirmed sign-out', signOut: true },
+  ])(
+    'B3 checks purchase ownership through the real keyed SessionProvider ($scenario)',
+    async ({ failure, signOut }) => {
+      let list!: ReturnType<typeof useShoppingListItems>;
+      let mounts = 0;
+      function Consumer() {
+        queryClient = useQueryClient();
+        const { status } = useSession();
+        list = useShoppingListItems('list-1', status === 'authenticated');
+        const refresh = useRequestSessionRefresh();
+        useEffect(() => {
+          mounts++;
+        }, []);
+        return <button onClick={refresh}>Refresh session</button>;
+      }
+
+      const session = putRespond(
+        200,
+        JSON.stringify({ user: { id: 'A' }, expires: '2030-01-01T00:00:00.000Z' })
+      );
+      enqueue('GET', SESSION_URL, [session]);
+      const view = render(
+        <NextIntlClientProvider locale="ru" messages={messages.ru} timeZone="UTC">
+          <Providers>
+            <Consumer />
+          </Providers>
+        </NextIntlClientProvider>
+      );
+      await step(0);
+      const client = queryClient;
+      const store = purchaseIntentStore(client);
+      const ownerRead = store.beginRead('list-1');
+      const release = holdNext('PUT', PUT_URL);
+      const purchase = list.togglePurchased('item-1');
+      await step(0);
+      expect(putJournal()).toHaveLength(1);
+      const queued = list.togglePurchased('item-1');
+      await step(0);
+      expect(putJournal()).toHaveLength(1);
+
+      const beforeRefresh = mounts;
+      const releaseSession = holdNext('GET', SESSION_URL);
+      fireEvent.click(view.getByRole('button', { name: 'Refresh session' }));
+      await step(0);
+      expect(view.queryByRole('button', { name: 'Refresh session' })).not.toBeInTheDocument();
+      expect(putJournal()).toHaveLength(1);
+      if (signOut) {
+        releaseSession(putRespond(200, '{}'));
+        await step(0);
+        expect(queryClient).not.toBe(client);
+        expect(client.getQueryCache().getAll()).toHaveLength(0);
+        release(putRespond(204, null));
+        await step(0);
+        await Promise.all([purchase, queued]);
+        expect(putJournal()).toHaveLength(1);
+        return;
+      }
+      if (failure) {
+        releaseSession(failure);
+        await step(0);
+        expect(view.queryByRole('button', { name: 'Refresh session' })).not.toBeInTheDocument();
+        expect(store.beginRead('list-1').epoch).toBe(ownerRead.epoch);
+        expect(putJournal()).toHaveLength(1);
+        enqueue('GET', SESSION_URL, [session]);
+        fireEvent(window, new Event('online'));
+      } else {
+        releaseSession(session);
+      }
+      await step(0);
+      expect(mounts).toBe(beforeRefresh + 1);
+      expect(queryClient).toBe(client);
+      expect(journal.filter(({ url }) => url === SESSION_URL)).toHaveLength(failure ? 3 : 2);
+      expect(currentItem().isPurchased).toBe(false);
+      expect.soft(store.beginRead('list-1').epoch).toBe(ownerRead.epoch);
+      expect(putJournal()).toHaveLength(1);
+      setServerItem('item-1', { isPurchased: true, note: SERVER_NOTE });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
+      await step(0);
+      expect.soft(currentItem()).toMatchObject({ isPurchased: false, note: SERVER_NOTE });
+
+      enqueue('PUT', PUT_URL, [putRespond(204, null)]);
+      release(putRespond(204, null));
+      await step(0);
+      await Promise.all([purchase, queued]);
+      expect
+        .soft(putJournal().map(({ body }) => body))
+        .toEqual([{ isPurchased: true }, { isPurchased: false }]);
+      expect(currentItem().isPurchased).toBe(false);
+    }
+  );
 });

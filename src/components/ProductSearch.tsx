@@ -5,6 +5,7 @@ import Image from 'next/image';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
+import { useSessionVerificationPending } from '@/providers/QueryProvider';
 import { useLocale, useTranslations } from 'next-intl';
 import { listsQueryKey, useActiveList } from '@/hooks/useListsQuery';
 import { queryKeys } from '@/lib/query-keys';
@@ -101,6 +102,7 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
   const router = useRouter();
   const queryClient = useQueryClient();
   const { data: session } = useSession();
+  const sessionPending = useSessionVerificationPending();
   const t = useTranslations('catalog');
   const locale = useLocale();
   const addError =
@@ -131,7 +133,7 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
   const { data: results = [], isLoading } = useQuery({
     queryKey: queryKeys.searchQuery(debouncedQuery, locale),
     queryFn: () => searchProductsAPI(debouncedQuery, locale),
-    enabled: debouncedQuery.trim().length > 0,
+    enabled: debouncedQuery.trim().length > 0 && !sessionPending,
   });
 
   // Show dropdown when there are results or loading

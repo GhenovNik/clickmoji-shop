@@ -41,8 +41,10 @@ export default function ShoppingListPage({ params }: { params: Promise<{ listId:
     clearAll,
     completeList,
     isItemBusy,
+    isPurchaseDisabled,
     isListBusy,
-  } = useShoppingListItems(listId);
+    isCompleteDisabled,
+  } = useShoppingListItems(listId, status === 'authenticated' && !!session?.user?.id);
 
   const handleToggle = async (itemId: string) => {
     const item = items.find((entry) => entry.id === itemId);
@@ -141,6 +143,7 @@ export default function ShoppingListPage({ params }: { params: Promise<{ listId:
               item={item}
               view={groupView}
               busy={isItemBusy(item.id)}
+              purchaseDisabled={isPurchaseDisabled(item.id)}
               onToggle={handleToggle}
               toggleButtonRef={(node) => registerTarget(item.id, node)}
               onToggleFocus={(event) => rememberFocus(item.id, event.currentTarget)}
@@ -274,7 +277,7 @@ export default function ShoppingListPage({ params }: { params: Promise<{ listId:
               <div className="mb-6">
                 <button
                   onClick={completeList}
-                  disabled={isListBusy}
+                  disabled={isCompleteDisabled}
                   className="w-full bg-green-600 hover:bg-green-700 text-white px-8 py-4 rounded-xl font-bold text-lg transition-colors shadow-lg disabled:opacity-60 disabled:cursor-wait"
                 >
                   {t('listPage.completePurchase')}

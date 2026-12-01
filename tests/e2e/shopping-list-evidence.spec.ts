@@ -36,3 +36,49 @@ for (const width of [375, 1440]) {
     }
   });
 }
+
+test('purchase taps remain ordered through a browser reconnect @smoke', async ({
+  page,
+  context,
+}) => {
+  const item = createShoppingItem('reconnect-item');
+  const state = await mockAuthenticatedShopping(page, [item]);
+  const bodies: unknown[] = [];
+  let active = 0;
+  let maxActive = 0;
+  let releaseFirst!: () => void;
+  const firstGate = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  await page.route(`**/api/lists/${E2E_LIST_ID}/items/${item.id}`, async (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    active++;
+    maxActive = Math.max(maxActive, active);
+    const body = route.request().postDataJSON();
+    bodies.push(body);
+    if (bodies.length === 1) await firstGate;
+    item.isPurchased = body.isPurchased;
+    active--;
+    await route.fulfill({ status: 200, json: item });
+  });
+  await page.goto(`/lists/${E2E_LIST_ID}`);
+  const toggle = page.getByRole('button', { name: 'Куплено: Молоко' });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await toggle.click();
+  await expect.poll(() => bodies.length).toBe(1);
+  await toggle.click();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await context.setOffline(true);
+  releaseFirst();
+  await expect.poll(() => active).toBe(0);
+  await page.waitForTimeout(500);
+  expect(bodies).toEqual([{ isPurchased: true }]);
+  await context.setOffline(false);
+  await expect.poll(() => bodies.length).toBe(3);
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await page.waitForTimeout(500);
+  expect(bodies).toEqual([{ isPurchased: true }, { isPurchased: false }, { isPurchased: true }]);
+  expect(maxActive).toBe(1);
+  expect(state.items[0].isPurchased).toBe(true);
+});
