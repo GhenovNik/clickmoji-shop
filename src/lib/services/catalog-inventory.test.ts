@@ -446,6 +446,64 @@ describe('buildCatalogInventory', () => {
 });
 
 describe('buildCatalogInventory on a failed read (AGE-1465)', () => {
+  it.each([
+    [
+      { code: 'P2022', meta: { driverAdapterError: { cause: { originalCode: '42703' } } } },
+      'PRISMA_P2022 SQLSTATE_42703',
+    ],
+    [{ errorCode: 'P1001' }, 'PRISMA_P1001'],
+    [{ code: 'P2028' }, 'PRISMA_P2028'],
+    [{ name: 'PrismaClientValidationError' }, 'PRISMA_VALIDATION'],
+    [{ code: 'P2022\n', cause: { originalCode: 'https://example.test/?token=hidden' } }, undefined],
+  ])('keeps only structured allowlisted diagnostic codes', async (cause, expected) => {
+    const db = makeDb({});
+    db.product.findMany = vi.fn().mockRejectedValue({
+      ...cause,
+      message: 'SELECT private_driver_diagnostic',
+      stack: 'private_driver_diagnostic',
+    });
+    const fetchImpl = vi.fn();
+
+    const error = await buildCatalogInventory(db, { fetchImpl }).catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({
+      code: 'DATABASE_READ_FAILED',
+      phase: 'CATALOG_READ',
+      diagnostic: expected,
+    });
+    expect(JSON.stringify(error)).not.toContain('private_driver_diagnostic');
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes failure to set the read-only transaction from a catalogue SELECT failure', async () => {
+    const db = makeDb({});
+    const findMany = vi.fn();
+    const setup = vi.fn().mockRejectedValue({
+      code: 'P2010',
+      meta: { code: '25001', message: 'private_driver_diagnostic' },
+    });
+    db.$transaction = (fn) =>
+      fn({
+        $executeRawUnsafe: setup,
+        category: { findMany },
+        product: { findMany },
+        productVariant: { findMany },
+      });
+    const fetchImpl = vi.fn();
+
+    const error = await buildCatalogInventory(db, { fetchImpl }).catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({
+      code: 'DATABASE_READ_FAILED',
+      phase: 'TRANSACTION_SETUP',
+      diagnostic: 'PRISMA_P2010 SQLSTATE_25001',
+    });
+    expect(JSON.stringify(error)).not.toContain('private_driver_diagnostic');
+    expect(setup).toHaveBeenCalledOnce();
+    expect(findMany).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it('fails with DATABASE_READ_FAILED, without the driver message and without any HEAD request', async () => {
     const db = {
       category: { findMany: vi.fn(async () => []) },

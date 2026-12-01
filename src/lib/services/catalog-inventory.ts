@@ -571,6 +571,48 @@ function countPictures(
   }
 }
 
+// Prisma may put the PostgreSQL code in meta.code (raw SQL errors) or in the adapter's
+// nested cause. Read only these structured fields. Messages, queries and connection details
+// must never become part of an inventory diagnostic.
+function databaseDiagnostic(error: unknown): string | undefined {
+  let prismaCode: string | undefined;
+  let sqlState: string | undefined;
+  let validationError = false;
+  let layer = [error];
+  for (let depth = 0; depth < 4 && layer.length > 0; depth++) {
+    const next: unknown[] = [];
+    for (const item of layer) {
+      if (!item || typeof item !== 'object') continue;
+      const part = item as Record<string, unknown>;
+      validationError ||= part.name === 'PrismaClientValidationError';
+      for (const code of [part.code, part.errorCode, part.originalCode]) {
+        if (typeof code !== 'string' || code.length !== 5) continue;
+        if (/^P[0-9]{4}$/.test(code)) prismaCode ??= code;
+        else if (/^[0-9A-Z]{5}$/.test(code)) sqlState ??= code;
+      }
+      next.push(part.meta, part.cause, part.driverAdapterError);
+    }
+    layer = next;
+  }
+  const codes = [
+    prismaCode ? `PRISMA_${prismaCode}` : validationError ? 'PRISMA_VALIDATION' : undefined,
+    sqlState ? `SQLSTATE_${sqlState}` : undefined,
+  ].filter(Boolean);
+  return codes.length ? codes.join(' ') : undefined;
+}
+
+export class InventoryDatabaseReadError extends SafeOperationalError {
+  constructor(
+    readonly phase: 'TRANSACTION_SETUP' | 'CATALOG_READ',
+    error: unknown
+  ) {
+    super('DATABASE_READ_FAILED', 'Failed to read catalogue inventory');
+    this.diagnostic = databaseDiagnostic(error);
+  }
+
+  readonly diagnostic: string | undefined;
+}
+
 async function readCatalogRows(db: CatalogInventoryDbReader, dbTimeoutMs: number) {
   const run = async (reader: CatalogInventoryDbReader) => {
     const [categories, products, variants] = await Promise.all([
@@ -627,9 +669,13 @@ async function readCatalogRows(db: CatalogInventoryDbReader, dbTimeoutMs: number
         if (typeof maybeRaw.$executeRawUnsafe === 'function') {
           // One snapshot for the three reads: under READ COMMITTED a change between them could leave a
           // product whose category is absent from the export, and the raw totals would not match.
-          await maybeRaw.$executeRawUnsafe(
-            'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY'
-          );
+          try {
+            await maybeRaw.$executeRawUnsafe(
+              'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY'
+            );
+          } catch (error) {
+            throw new InventoryDatabaseReadError('TRANSACTION_SETUP', error);
+          }
         }
         return run(tx as unknown as CatalogInventoryDbReader);
       },
@@ -670,7 +716,7 @@ export async function buildCatalogInventory(
     rows = await readCatalogRows(db, dbTimeoutMs);
   } catch (error) {
     if (error instanceof SafeOperationalError) throw error;
-    throw new SafeOperationalError('DATABASE_READ_FAILED', 'Failed to read catalogue inventory');
+    throw new InventoryDatabaseReadError('CATALOG_READ', error);
   }
 
   // Categories have no English column or dictionary, so those fields are optional here.
