@@ -17,31 +17,47 @@ CREATE TABLE "stored_image_files" (
 
 INSERT INTO "stored_image_files" ("key", "state") VALUES ('', 'active');
 
--- The text a browser or CDN may resolve a URL to: tab and line breaks are dropped and ASCII %XX
--- escapes (0x21-0x7E) are decoded. The application computes the same text (storedImageUrlText in
--- src/lib/services/stored-image-references.ts), so both sides normalize a URL identically.
+-- The decoded character of one %XX escape, only when it is an unreserved character (RFC 3986 section 2.3:
+-- ALPHA, DIGIT, `-`, `.`, `_`, `~`). Any other escape, and any token that is not an escape, yields NULL.
+CREATE FUNCTION stored_image_decoded_escape(token text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT AS $$
+    SELECT CASE WHEN escape.b IN (45, 46, 95, 126) OR escape.b BETWEEN 48 AND 57
+                  OR escape.b BETWEEN 65 AND 90 OR escape.b BETWEEN 97 AND 122
+             THEN chr(escape.b) END
+    FROM (SELECT get_byte(decode(substring(token FROM 2), 'hex'), 0) AS b
+          WHERE token ~ '^%[0-9A-Fa-f]{2}$') AS escape;
+$$;
+
+-- The text a browser or CDN may resolve a URL to, without its query or fragment. Tab and line breaks are
+-- dropped; the query and the fragment are cut at the first literal `?` or `#`, before any decoding, so an
+-- encoded delimiter stays in the path; then only the escapes of unreserved characters are decoded. Every
+-- other escape stays as written, so an encoded `/`, `?` or `#` never makes a path canonical. The
+-- application computes the same text (storedImageUrlText in src/lib/services/stored-image-references.ts),
+-- so both sides normalize a URL identically.
 CREATE FUNCTION stored_image_url_text(url text) RETURNS text
 LANGUAGE sql IMMUTABLE STRICT AS $$
-    SELECT string_agg(
-        CASE WHEN parts.token[1] ~ '^%[0-9A-Fa-f]{2}$'
-                  AND get_byte(decode(substring(parts.token[1] FROM 2), 'hex'), 0) BETWEEN 33 AND 126
-             THEN chr(get_byte(decode(substring(parts.token[1] FROM 2), 'hex'), 0))
-             ELSE parts.token[1]
-        END, '' ORDER BY parts.position)
-    FROM regexp_matches(translate(url, E'\t\n\r', ''), '(%[0-9A-Fa-f]{2}|.)', 'g')
+    SELECT COALESCE(string_agg(
+        COALESCE(stored_image_decoded_escape(parts.token[1]), parts.token[1]), '' ORDER BY parts.position), '')
+    FROM regexp_matches(
+            substring(translate(url, E'\t\n\r', '') FROM '^[^?#]*'), '(%[0-9A-Fa-f]{2}|.)', 'g')
         WITH ORDINALITY AS parts(token, position);
 $$;
 
 -- The one extractor of a file key from a picture URL, shared by the guard, the reference set, the
--- claim and the report. It reads the normalized URL text (stored_image_url_text), then accepts only the
--- canonical storage URL: https on one of the two UploadThing picture hosts (the documented aliases, in
--- lower case), the default port `:443` or none, a `/f/<key>` path whose key starts with a letter or
--- digit, and an optional empty query `?`. Any other URL is opaque (NULL). A key is compared by equality
--- only, never searched for in a URL. Must stay identical to canonicalStoredImageKey() in
--- stored-image-references.ts.
+-- claim and the report. It reads the normalized URL text (stored_image_url_text, which has no query and
+-- no fragment), then accepts only the canonical storage URL: https on one of the two UploadThing picture
+-- hosts (the documented aliases, in any letter case), the default port `:443` or none, and a `/f/<key>`
+-- path whose key starts with a letter or digit and keeps its case. A signed URL (any query or fragment)
+-- names the same file. Any other URL is opaque (NULL): another scheme, userinfo, another port, a nested
+-- path, another host, or an encoded delimiter. A key is compared by equality only, never searched for in
+-- a URL. Must stay identical to canonicalStoredImageKey() in stored-image-references.ts.
 CREATE FUNCTION stored_image_canonical_key(url text) RETURNS text
 LANGUAGE sql IMMUTABLE STRICT AS $$
-    SELECT (regexp_match(stored_image_url_text(url), '^https://(?:utfs\.io|3kv5vvupx6\.ufs\.sh)(?::443)?/f/([A-Za-z0-9][A-Za-z0-9._~-]*)\??$'))[1];
+    SELECT CASE WHEN lower(parsed.m[1]) IN ('utfs.io', '3kv5vvupx6.ufs.sh') THEN parsed.m[2] END
+    FROM (
+        SELECT regexp_match(stored_image_url_text(url),
+            '^https://([A-Za-z0-9.-]+)(?::443)?/f/([A-Za-z0-9][A-Za-z0-9._~-]*)$') AS m
+    ) AS parsed;
 $$;
 
 CREATE FUNCTION stored_image_reference_urls(row_data jsonb) RETURNS SETOF text
