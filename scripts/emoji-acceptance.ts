@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { ManifestBatch } from '../src/lib/services/emoji-batch-import';
 import { assertNoPendingRebuild } from './emoji-import';
@@ -27,17 +27,34 @@ function expandHome(path: string): string {
 }
 
 function batchIds(value: string): string[] {
-  return value
+  const ids = value
     .split(',')
     .map((id) => id.trim())
     .filter(Boolean)
     .map((id) => (/^(batch|text)-/.test(id) ? id : `batch-${id.padStart(3, '0')}`));
+  if (!ids.length) throw new Error('--batch: нужен хотя бы один ID');
+  return ids;
 }
 
 async function main(): Promise<number> {
+  const allowed = new Set([
+    '--dir',
+    '--attempt',
+    '--batch',
+    '--accept-dir',
+    '--review-dir',
+    '--report',
+    '--manifest',
+  ]);
+  for (let i = 2; i < process.argv.length; i += 2) {
+    if (!allowed.has(process.argv[i])) throw new Error(`Неизвестный аргумент: ${process.argv[i]}`);
+    if (!process.argv[i + 1] || process.argv[i + 1].startsWith('--'))
+      throw new Error(`${process.argv[i]} нужен аргумент`);
+  }
   const dirArg = argument('--dir');
   if (!dirArg) throw new Error('--dir <папка попытки> обязателен');
   const dir = resolve(expandHome(dirArg));
+  if (!statSync(dir).isDirectory()) throw new Error('--dir должен быть существующей папкой');
   const attempt = validateAttempt(Number(argument('--attempt') ?? '1'));
   const acceptArg = argument('--accept-dir');
   const acceptDir = acceptArg ? resolve(expandHome(acceptArg)) : undefined;

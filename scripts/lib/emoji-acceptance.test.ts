@@ -287,6 +287,32 @@ describe('runAcceptance: сквозная приёмка папки попытк
     rmSync(root, { recursive: true, force: true });
   });
 
+  it('публикует снимок исходника, прочитанный до OCR', async () => {
+    const source = join(attempt, 'batch-901.png');
+    const original = readFileSync(source);
+    const destination = join(root, 'snapshot-accept');
+    try {
+      const report = await runAcceptance({
+        dir: attempt,
+        manifest,
+        batchIds: ['batch-901'],
+        attempt: 1,
+        acceptDir: destination,
+        reviewDir: join(root, 'snapshot-review'),
+        reportPath: join(root, 'snapshot.json'),
+        ocrName: 'fake',
+        ocr: async (items) => {
+          writeFileSync(source, Buffer.from('replaced during OCR'));
+          return new Map(items.map((item) => [item.ref, []]));
+        },
+      });
+      expect(report.accepted).toEqual(['batch-901']);
+      expect(readFileSync(join(destination, 'batch-901.png'))).toEqual(original);
+    } finally {
+      writeFileSync(source, original);
+    }
+  }, 60_000);
+
   it('OCR нашёл текст на универсальной ячейке: пачка на повтор, текстовая принята без OCR', async () => {
     const reportPath = join(root, 'r1.json');
     const reviewDir = join(root, 'review1');

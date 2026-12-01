@@ -1,10 +1,9 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import {
   cellRef,
   findBatchFiles,
   readBatchImages,
-  type BatchFiles,
   type ManifestBatch,
 } from '../../src/lib/services/emoji-batch-import';
 import { assertOutputsSeparate } from '../../src/lib/services/safe-paths';
@@ -95,6 +94,23 @@ type Picture = {
 
 export async function runAcceptance(options: AcceptanceOptions): Promise<AcceptanceReport> {
   validateAttempt(options.attempt);
+  const ids = new Set<string>();
+  for (const batch of options.manifest) {
+    if (ids.has(batch.batch)) throw new Error(`Повтор пачки: ${batch.batch}`);
+    ids.add(batch.batch);
+    const cells = new Set<number>();
+    for (const cell of batch.cells) {
+      if (
+        !Number.isInteger(cell.cell) ||
+        cell.cell < 1 ||
+        cell.cell > batch.cells.length ||
+        cells.has(cell.cell)
+      ) {
+        throw new Error(`Неверный номер ячейки в ${batch.batch}`);
+      }
+      cells.add(cell.cell);
+    }
+  }
   const batches = selectBatches(options.manifest, options.batchIds);
   if (options.acceptDir) {
     assertOutputsSeparate({ inputDir: options.dir, outDir: options.acceptDir, outputNames: [] });
@@ -104,17 +120,22 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
   const rowsByBatch = new Map<string, CellRow[]>();
   const errorByBatch = new Map<string, string>();
   const pictures: Picture[] = [];
-  const filesByBatch = new Map<string, BatchFiles>();
+  const snapshotsByBatch = new Map<string, Map<string, Buffer>>();
 
   // Pass 1: slice and normalise exactly as the import does, then check each picture's pixels.
   for (const batch of batches) {
     const files = findBatchFiles(options.dir, batch.batch);
-    filesByBatch.set(batch.batch, files);
+    const snapshots = new Map<string, Buffer>();
+    snapshotsByBatch.set(batch.batch, snapshots);
     const rows: CellRow[] = [];
     rowsByBatch.set(batch.batch, rows);
     let images;
     try {
-      images = await readBatchImages(batch, files, (path) => readFileSync(path));
+      images = await readBatchImages(batch, files, (path) => {
+        const bytes = readFileSync(path);
+        snapshots.set(path, bytes);
+        return bytes;
+      });
     } catch (error) {
       errorByBatch.set(batch.batch, (error as Error).message);
       for (const cell of batch.cells) {
@@ -238,16 +259,11 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
     }
     mkdirSync(options.acceptDir, { recursive: true });
     for (const id of report.accepted) {
-      const files = filesByBatch.get(id);
-      if (!files) continue;
-      for (const path of [
-        files.sheet,
-        files.sheetEn,
-        ...[...files.cells.values()].flatMap((e) => [e.ru, e.en]),
-      ]) {
-        if (!path) continue;
+      const snapshots = snapshotsByBatch.get(id);
+      if (!snapshots) continue;
+      for (const [path, bytes] of snapshots) {
         const target = join(options.acceptDir, basename(path));
-        copyFileSync(path, target);
+        writeFileSync(target, bytes, { flag: 'wx' });
         report.copied.push(target);
       }
     }
@@ -326,7 +342,7 @@ export function reviewHtml(report: AcceptanceReport): string {
           const reasons = row.reasons.length
             ? row.reasons.map((reason) => escapeHtml(REASON_TEXT[reason])).join('; ')
             : 'ok';
-          return `<tr class="${row.ok ? 'ok' : 'bad'}"><td>${row.cell}</td><td>${row.locale}</td><td>${escapeHtml(row.name)}</td><td>${picture}</td><td>${row.bytes ?? ''}</td><td>${reasons}</td></tr>`;
+          return `<tr class="${row.ok ? 'ok' : 'bad'}"><td>${escapeHtml(String(row.cell))}</td><td>${row.locale}</td><td>${escapeHtml(row.name)}</td><td>${picture}</td><td>${row.bytes ?? ''}</td><td>${reasons}</td></tr>`;
         })
         .join('\n');
       const error = batch.error ? `<p class="bad">${escapeHtml(batch.error)}</p>` : '';
