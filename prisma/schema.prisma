@@ -362,3 +362,18 @@ model FunnelEvent {
   @@index([guestId, createdAt])
   @@map("funnel_events")
 }
+
+// Writers serialize with deletion claims on this row. Keep pending and deleted rows so
+// a stale URL cannot become a live reference, even after a crash or a successful delete.
+model StoredImageFile {
+  key   String               @id
+  state StoredImageFileState @default(active)
+
+  @@map("stored_image_files")
+}
+
+enum StoredImageFileState {
+  active
+  pending
+  deleted
+}
