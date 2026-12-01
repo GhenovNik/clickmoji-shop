@@ -36,6 +36,8 @@
 
 @layer base {
   :root {
+    --font-body: 'Nunito';
+    --font-heading: 'Rubik';
     --z-mobile-nav: 50;
     --z-modal: 60;
     --background: 48 100% 98%;
