@@ -3,7 +3,6 @@ import { apiText } from '@/lib/api-messages';
 import { requireAdmin } from '@/lib/auth-guards';
 import { UTApi } from 'uploadthing/server';
 import { prisma } from '@/lib/prisma';
-import { isUploadthingPictureUrl } from '@/lib/services/catalog-inventory';
 import { deleteUnreferencedStoredImages } from '@/lib/services/stored-image-deletion';
 import {
   canonicalStoredImageKey,
@@ -12,17 +11,11 @@ import {
 
 const utapi = new UTApi();
 
-// Only a picture on the UploadThing hosts the catalogue uses (`isUploadthingPictureUrl`) names a key
-// that may be claimed, so an external URL never chooses a file. That check rejects a non-default port
-// and a non-empty query (so a signed URL is refused as a request); the default port `:443` and a bare
-// `?` normalize to the same URL and pass. Reference matching is wider: a signed stored URL of the file
-// still names it (canonicalStoredImageKey ignores its query and fragment), so it keeps the file.
-// The key is the URL's canonical key, the same one the database reads for that URL, and it must pass
-// the claim boundary (isClaimableStoredFileKey).
+// Stored signed URLs protect their files, while the admin command accepts unsigned URLs only.
 function uploadThingFileKey(url: unknown) {
-  if (typeof url !== 'string' || !isUploadthingPictureUrl(url)) return null;
+  if (typeof url !== 'string') return null;
   const key = canonicalStoredImageKey(url);
-  return key && isClaimableStoredFileKey(key) ? key : null;
+  return key && isClaimableStoredFileKey(key) && !new URL(url).search ? key : null;
 }
 
 export async function DELETE(request: Request) {
