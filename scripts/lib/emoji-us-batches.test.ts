@@ -72,7 +72,7 @@ function fixtureFile(overrides: Partial<UsCandidatesFile> = {}): UsCandidatesFil
 describe('parseUsCandidates', () => {
   it('accepts the committed candidates file shape', () => {
     const parsed = parseUsCandidates(JSON.parse(readRepo('candidates-us.json')));
-    expect(parsed.batches.universal).toEqual(['batch-015', 'batch-016', 'batch-017']);
+    expect(parsed.batches.universal).toEqual(['batch-015', 'batch-016', 'batch-017', 'batch-018']);
     expect(parsed.batches.text).toEqual(['text-010', 'text-011']);
   });
 
@@ -137,6 +137,23 @@ describe('snapshotFromInput', () => {
 });
 
 describe('planUsBatches', () => {
+  it('preserves a partial issued batch and rejects an invalid partition', () => {
+    const file = fixtureFile({
+      universalBatchSizes: [5, 9, 4],
+      batches: { universal: ['batch-015', 'batch-016', 'batch-017'], text: ['text-010'] },
+    });
+    expect(
+      planUsBatches(file, SNAPSHOT)
+        .filter((b) => b.kind === 'universal')
+        .map((b) => b.items.length)
+    ).toEqual([5, 9, 4]);
+    expect(() => planUsBatches({ ...file, universalBatchSizes: [5, 9, 3] }, SNAPSHOT)).toThrow(
+      /partition/
+    );
+    expect(() => parseUsCandidates({ ...file, universalBatchSizes: [5, 9, 0] })).toThrow(
+      /universalBatchSizes/
+    );
+  });
   it('plans nine cells per batch with the ledger IDs and one create per new product', () => {
     const batches = planUsBatches(fixtureFile(), SNAPSHOT);
     expect(batches.map((b) => [b.id, b.kind, b.items.length])).toEqual([
@@ -351,10 +368,11 @@ describe('committed US plan', () => {
       'batch-015',
       'batch-016',
       'batch-017',
+      'batch-018',
       'text-010',
       'text-011',
     ]);
-    expect(batches.flatMap((b) => b.items)).toHaveLength(36);
+    expect(batches.flatMap((b) => b.items)).toHaveLength(45);
   });
 });
 

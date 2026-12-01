@@ -179,6 +179,10 @@
       {
         "batch": "text-011",
         "fingerprint": "7a59447a7e4e1feb3fb4967c6e00ba73feebcacbcca5075b613148b8d75dfdbf"
+      },
+      {
+        "batch": "batch-018",
+        "fingerprint": "b56548181a9a8c7e40bad9d8ef3741f3e47da934d4994dc2ad8bacfe6b43923a"
       }
     ]
   }

@@ -1934,6 +1934,85 @@
     ]
   },
   {
+    "batch": "batch-018",
+    "kind": "universal",
+    "file": "batch-018.png",
+    "cells": [
+      {
+        "cell": 1,
+        "name": "Хикама",
+        "nameEn": "Jicama",
+        "hint": "a whole round brown jicama root and one cut piece with white flesh",
+        "category": "Овощи",
+        "action": "create"
+      },
+      {
+        "cell": 2,
+        "name": "Томатильо",
+        "nameEn": "Tomatillo",
+        "hint": "two green tomatillos, one partly enclosed in a papery husk",
+        "category": "Овощи",
+        "action": "create"
+      },
+      {
+        "cell": 3,
+        "name": "Чайот",
+        "nameEn": "Chayote",
+        "hint": "a pale green pear-shaped chayote squash with a ridged skin",
+        "category": "Овощи",
+        "action": "create"
+      },
+      {
+        "cell": 4,
+        "name": "Картофельные шкурки с начинкой",
+        "nameEn": "Loaded potato skins",
+        "hint": "two baked potato skin halves filled with melted cheese and bacon",
+        "category": "Замороженные продукты",
+        "action": "create"
+      },
+      {
+        "cell": 5,
+        "name": "Краб рангун",
+        "nameEn": "Crab rangoon",
+        "hint": "two golden fried crab rangoon wontons with pointed folded corners",
+        "category": "Замороженные продукты",
+        "action": "create"
+      },
+      {
+        "cell": 6,
+        "name": "Вонтоны со сливочным сыром",
+        "nameEn": "Cream cheese wontons",
+        "hint": "two golden fried cream cheese wontons, one cut open showing white filling",
+        "category": "Замороженные продукты",
+        "action": "create"
+      },
+      {
+        "cell": 7,
+        "name": "Соус аррабиата",
+        "nameEn": "Arrabbiata sauce",
+        "hint": "a small bowl of red tomato and chili pasta sauce beside a red chili",
+        "category": "Масла и соусы",
+        "action": "create"
+      },
+      {
+        "cell": 8,
+        "name": "Бобы люпина",
+        "nameEn": "Lupini beans",
+        "hint": "a small bowl of flat pale yellow lupini beans",
+        "category": "Консервы и готовая еда",
+        "action": "create"
+      },
+      {
+        "cell": 9,
+        "name": "Вяленые томаты",
+        "nameEn": "Sun-dried tomatoes",
+        "hint": "a small bowl of dark red sun-dried tomato pieces",
+        "category": "Консервы и готовая еда",
+        "action": "create"
+      }
+    ]
+  },
+  {
     "batch": "text-010",
     "kind": "text",
     "file": "text-010.png",
