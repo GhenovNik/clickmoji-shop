@@ -1,15 +1,15 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 
-// Every picture URL the database still points at, from one place for every cleanup command:
-// the main picture and every dictionary entry (whatever its language) of a product, of a variant
-// and of a history snapshot (a snapshot outlives its product and still shows its file), a category
-// picture whatever its isCustom flag says (the stored URL may be shown again), and every library
-// picture. A file key is the last path segment of an UploadThing URL.
-//
-// Nothing here reads the legacy English column (AGE-1667 Ya6 drops it). A cleanup command that must
-// still honour a row written before the dictionary was filled passes its own reader as
-// `extraReferences` (see scripts/lib/legacy-picture-references.ts).
+// The picture references of the UploadThing cleanup (AGE-1472). The reference set itself lives in
+// PostgreSQL (`stored_image_reference_sources`, migration 20261130000000): every picture URL of a
+// product, a variant, a history snapshot, a category and a library item, the legacy English columns
+// included, and every dictionary entry whatever its language. Matching happens there too, so no URL
+// leaves the database to be judged in Node. This module holds the matching rules that both sides
+// must agree on, and the queries that use them.
 
+type SqlClient = Pick<PrismaClient, '$queryRaw'>;
+
+// A file key is the last path segment of an UploadThing storage URL, with unreserved escapes decoded.
 export function storedFileKey(url: string | null | undefined): string | null {
   if (!url) return null;
   try {
@@ -34,99 +34,50 @@ export function storedImageUrlText(url: string): string {
   });
 }
 
-// Every filled string of a picture dictionary, read as the guard trigger reads it: each own
-// property, whatever its name. localizedImagesOf() copies the entries into a plain object, and that
-// drops a `__proto__` entry, so the claim would miss a file the trigger still protects.
-export function storedPictureUrls(raw: unknown): string[] {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
-  return Object.entries(raw).flatMap(([, value]) =>
-    typeof value === 'string' && value.length > 0 ? [value] : []
-  );
+// The canonical storage URL: https on one of the two UploadThing picture hosts (the documented
+// aliases, in lower case), the default port `:443` or none, a `/f/<key>` path whose key starts with a
+// letter or digit, and an optional empty query `?`. The key is then literal in the URL text. Any other
+// URL is opaque. Must stay identical to stored_image_canonical_key() in the guard migration.
+const CANONICAL_STORAGE_URL =
+  /^https:\/\/(?:utfs\.io|3kv5vvupx6\.ufs\.sh)(?::443)?\/f\/([A-Za-z0-9][A-Za-z0-9._~-]*)\??$/;
+
+export function canonicalStoredImageKey(url: string): string | null {
+  return CANONICAL_STORAGE_URL.exec(url)?.[1] ?? null;
 }
 
-// Only keys of this shape can be claimed: a deleted key must not be a path fragment or a dot segment.
-export function isDeletableStoredFileKey(key: string): boolean {
-  return /^(?=.*[A-Za-z0-9])[A-Za-z0-9._~-]+$/.test(key);
+// The shortest key a claim may delete. A tombstone matches its key as a substring of every stored URL,
+// so a short key (such as `webp`) would refuse unrelated future pictures. UploadThing keys are long.
+export const MIN_STORED_FILE_KEY_LENGTH = 16;
+
+// The claim boundary: only a key of the storage alphabet and at least the minimum length can be claimed.
+// Every entry point (the admin route, the cleanup listing) passes its keys through here.
+export function isClaimableStoredFileKey(key: string): boolean {
+  return key.length >= MIN_STORED_FILE_KEY_LENGTH && /^[A-Za-z0-9][A-Za-z0-9._~-]*$/.test(key);
 }
 
-type ReferenceReader = Pick<
-  PrismaClient,
-  'product' | 'productVariant' | 'listHistoryItem' | 'category' | 'emojiLibraryItem'
->;
+// The stored URLs that the claim cannot resolve to a file key: the record, the column and the source
+// (`localizedImages.ru`, `localizedImages.unrecognized`, ...). The URL text is never part of it.
+export type OpaqueReference = { table: string; rowId: string; column: string };
 
-// URLs the caller knows about besides the ones above. A failed read must throw: the cleanup stops
-// instead of deleting a file it could not prove unused.
-export type ExtraReferences = (
-  prisma: ReferenceReader
-) => Promise<Array<string | null | undefined>>;
+// The candidate keys that some stored URL names. A named key is in use; no other key is judged.
+export async function namedStoredFileKeys(db: SqlClient, keys: string[]): Promise<Set<string>> {
+  if (keys.length === 0) return new Set();
+  const rows = await db.$queryRaw<Array<{ key: string }>>`
+    SELECT key FROM stored_image_named_keys(ARRAY[${Prisma.join(keys)}]::text[]) AS key
+  `;
+  return new Set(rows.map((row) => row.key));
+}
 
-export async function collectReferencedFileKeys(
-  prisma: ReferenceReader,
-  extraReferences?: ExtraReferences
-) {
-  const [products, variants, history, categories, libraryItems] = await Promise.all([
-    prisma.product.findMany({
-      where: {
-        OR: [{ imageUrl: { not: null } }, { localizedImages: { not: Prisma.DbNull } }],
-      },
-      select: { imageUrl: true, localizedImages: true },
-    }),
-    prisma.productVariant.findMany({
-      where: {
-        OR: [{ imageUrl: { not: null } }, { localizedImages: { not: Prisma.DbNull } }],
-      },
-      select: { imageUrl: true, localizedImages: true },
-    }),
-    prisma.listHistoryItem.findMany({
-      where: {
-        OR: [{ productImageUrl: { not: null } }, { localizedImages: { not: Prisma.DbNull } }],
-      },
-      select: { productImageUrl: true, localizedImages: true },
-    }),
-    prisma.category.findMany({
-      where: { imageUrl: { not: null } },
-      select: { imageUrl: true },
-    }),
-    prisma.emojiLibraryItem.findMany({ select: { imageUrl: true } }),
-  ]);
-
-  const extra = extraReferences ? await extraReferences(prisma) : [];
-
-  const urls = [
-    ...products.flatMap((product) => [
-      product.imageUrl,
-      ...storedPictureUrls(product.localizedImages),
-    ]),
-    ...variants.flatMap((variant) => [
-      variant.imageUrl,
-      ...storedPictureUrls(variant.localizedImages),
-    ]),
-    ...history.flatMap((item) => [
-      item.productImageUrl,
-      ...storedPictureUrls(item.localizedImages),
-    ]),
-    ...extra,
-    ...categories.map((category) => category.imageUrl),
-    ...libraryItems.map((item) => item.imageUrl),
-  ];
-  const keys = new Set(urls.map(storedFileKey).filter((key): key is string => Boolean(key)));
-  // A file is referenced when its key appears anywhere in a reference's text, whatever the URL's
-  // scheme, host, dot segments or escapes. Matching the same way as the guard trigger means the
-  // claim never frees a file that some URL spelling still names.
-  const haystack = urls
-    .filter((url): url is string => typeof url === 'string' && url.length > 0)
-    .map(storedImageUrlText)
-    .join('\n');
-
-  return {
-    keys,
-    referencesFile: (key: string) => haystack.includes(key),
-    counts: {
-      products: products.length,
-      variants: variants.length,
-      history: history.length,
-      categories: categories.length,
-      library: libraryItems.length,
-    },
-  };
+// Every record that stores an opaque picture URL, by table, record id and column.
+export async function opaqueStoredImageReferences(db: SqlClient): Promise<OpaqueReference[]> {
+  const rows = await db.$queryRaw<
+    Array<{ source_table: string; row_id: string; column_name: string }>
+  >`
+    SELECT source_table, row_id, column_name FROM stored_image_opaque_references()
+  `;
+  return rows.map((row) => ({
+    table: row.source_table,
+    rowId: row.row_id,
+    column: row.column_name,
+  }));
 }

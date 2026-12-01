@@ -4,7 +4,6 @@ import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanupStoredImages } from '../../../../../scripts/db-files';
 import { createPrismaPgAdapter } from '@/lib/prisma-adapter';
-import { deleteUnreferencedStoredImages } from '@/lib/services/stored-image-deletion';
 import { storedImageUrlText } from '@/lib/services/stored-image-references';
 import { DELETE } from './route';
 
@@ -90,8 +89,10 @@ describe.skipIf(!databaseUrl)('stored image deletion on disposable PostgreSQL', 
     db = new PrismaClient({ adapter: createPrismaPgAdapter(databaseUrl) });
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     deleteFiles.mockReset();
+    // A tombstone refuses a stored URL that names its file, so each test starts with none.
+    await db.$executeRaw`DELETE FROM stored_image_files WHERE key <> ''`;
   });
   afterAll(async () => db?.$disconnect());
 
@@ -122,7 +123,7 @@ describe.skipIf(!databaseUrl)('stored image deletion on disposable PostgreSQL', 
     }
   });
 
-  it('refuses an alias whose SQL and JS file keys differ while the file is being deleted', async () => {
+  it('refuses an opaque alias that names the file, written while the file is being deleted', async () => {
     const { key, imageUrl, files, remove } = fixture();
     const alias = `custom:${key}`;
     let refused = false;
@@ -164,18 +165,31 @@ describe.skipIf(!databaseUrl)('stored image deletion on disposable PostgreSQL', 
     }
   });
 
+  it('accepts the explicit default port as the same file, and deletes it', async () => {
+    const { key, imageUrl, files } = fixture();
+    const withPort = imageUrl.replace('https://utfs.io/', 'https://utfs.io:443/');
+    expect(withPort).not.toBe(imageUrl);
+
+    const response = await requestDelete(withPort);
+
+    expect(response.status).toBe(200);
+    expect(deleteFiles).toHaveBeenCalledExactlyOnceWith([key]);
+    expect(files.has(key)).toBe(false);
+  });
+
   it('rejects a key that is not a plain storage key without calling storage', async () => {
     const response = await requestDelete('https://utfs.io/f/a%20b');
     expect(response.status).toBe(400);
     expect(deleteFiles).not.toHaveBeenCalled();
   });
 
-  it('keeps a file attached in an unlisted language between the cleanup preview and deletion', async () => {
+  it('keeps a file that an opaque stored URL names by its text, even when it is written after the preview', async () => {
     const { key, imageUrl, files, storage } = fixture();
     const marker = randomUUID();
     const category = await db.category.create({
       data: { name: marker, nameEn: marker, emoji: 'x', order: -1 },
     });
+    // The escape decodes to the key's own text, so this opaque URL names the file.
     const alias = `https://cdn.ufs.sh/f/${key.replace('-', '%2D')}?token=fixture#image`;
     const listFiles = storage.listFiles.getMockImplementation()!;
     storage.listFiles.mockImplementationOnce(async () => {
@@ -196,6 +210,35 @@ describe.skipIf(!databaseUrl)('stored image deletion on disposable PostgreSQL', 
       expect(files.has(key)).toBe(true);
       expect(deleteFiles).not.toHaveBeenCalled();
       expect((await requestDelete(imageUrl)).status).toBe(409);
+      expect(deleteFiles).not.toHaveBeenCalled();
+    } finally {
+      await db.product.deleteMany({ where: { categoryId: category.id } });
+      await db.category.delete({ where: { id: category.id } });
+    }
+  });
+
+  it('deletes a file that no stored URL names, while an opaque URL that names no file stays stored', async () => {
+    const { key, imageUrl, files, storage } = fixture();
+    const marker = randomUUID();
+    const category = await db.category.create({
+      data: { name: marker, nameEn: marker, emoji: 'x', order: -1 },
+    });
+    await db.product.create({
+      data: {
+        categoryId: category.id,
+        name: marker,
+        nameEn: marker,
+        emoji: 'x',
+        imageUrlEn: `https://short.example.test/${randomUUID()}`,
+      },
+    });
+
+    try {
+      const response = await requestDelete(imageUrl);
+      expect(response.status).toBe(200);
+      expect(deleteFiles).toHaveBeenCalledExactlyOnceWith([key]);
+      expect(files.has(key)).toBe(false);
+      expect(await db.product.count({ where: { categoryId: category.id } })).toBe(1);
     } finally {
       await db.product.deleteMany({ where: { categoryId: category.id } });
       await db.category.delete({ where: { id: category.id } });
@@ -217,9 +260,15 @@ describe.skipIf(!databaseUrl)('stored image deletion on disposable PostgreSQL', 
     expect((await requestDelete(imageUrl)).status).toBe(200);
     expect(deleteFiles).toHaveBeenCalledExactlyOnceWith([key]);
     expect(files.has(key)).toBe(false);
+    // A signed alias names the removed file by its text, so it is refused like the canonical URL.
     await expect(
       db.emojiLibraryItem.create({
         data: { imageUrl: `${imageUrl}?signed=1`, name: key, source: 'upload' },
+      })
+    ).rejects.toThrow('stored image is unavailable');
+    await expect(
+      db.emojiLibraryItem.create({
+        data: { imageUrl, name: key, source: 'upload' },
       })
     ).rejects.toThrow('stored image is unavailable');
   });
@@ -239,20 +288,6 @@ describe.skipIf(!databaseUrl)('stored image deletion on disposable PostgreSQL', 
     ).rejects.toThrow(/serializ|write conflict/i);
     expect(files.has(key)).toBe(false);
     expect(await db.emojiLibraryItem.count({ where: { imageUrl } })).toBe(0);
-  });
-
-  it('rolls back the claim when a reference source cannot be read', async () => {
-    const { key, files, storage } = fixture();
-    const read = async () => {
-      throw new Error('reference read failed');
-    };
-
-    await expect(deleteUnreferencedStoredImages(db, storage, [key], read)).rejects.toThrow(
-      'reference read failed'
-    );
-    expect(files.has(key)).toBe(true);
-    expect(deleteFiles).not.toHaveBeenCalled();
-    expect(await db.storedImageFile.findUnique({ where: { key } })).toBeNull();
   });
 
   it('retries a pending key even when the first storage response is lost after removal', async () => {
