@@ -153,7 +153,13 @@ describe('account-bound mounted consumers', () => {
     async (nextId) => {
       session.status = 'authenticated';
       session.id = 'A';
-      const keys = [queryKeys.list('x'), ['lists'], ['history'], ['favorites'], ['products', 'x']];
+      const keys = [
+        queryKeys.list('x'),
+        queryKeys.lists(),
+        queryKeys.history(),
+        queryKeys.favorites(),
+        queryKeys.categoryProducts('x'),
+      ];
       const read = vi.fn(async () => 'network');
       let client!: QueryClient;
       function Consumer() {
@@ -258,7 +264,7 @@ describe('account-bound mounted consumers', () => {
     function PublicContent() {
       client = useQueryClient();
       const { data } = useQuery({
-        queryKey: ['categories'],
+        queryKey: queryKeys.categories(),
         queryFn: () => Promise.resolve('catalog'),
       });
       return <div>{data}</div>;
