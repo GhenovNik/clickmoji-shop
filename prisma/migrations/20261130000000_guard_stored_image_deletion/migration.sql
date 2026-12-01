@@ -17,10 +17,9 @@ CREATE TABLE "stored_image_files" (
 
 INSERT INTO "stored_image_files" ("key", "state") VALUES ('', 'active');
 
--- The text a browser or CDN may resolve a URL to, so a file key is found wherever it is spelled:
--- tab and line breaks are dropped and ASCII %XX escapes (0x21-0x7E) are decoded. The application
--- computes the same text (src/lib/services/stored-image-references.ts) and both sides use plain
--- substring matching, so no URL parser can disagree about which file a URL names.
+-- The text a browser or CDN may resolve a URL to: tab and line breaks are dropped and ASCII %XX
+-- escapes (0x21-0x7E) are decoded. The application computes the same text (storedImageUrlText in
+-- src/lib/services/stored-image-references.ts), so both sides normalize a URL identically.
 CREATE FUNCTION stored_image_url_text(url text) RETURNS text
 LANGUAGE sql IMMUTABLE STRICT AS $$
     SELECT string_agg(
@@ -31,6 +30,18 @@ LANGUAGE sql IMMUTABLE STRICT AS $$
         END, '' ORDER BY parts.position)
     FROM regexp_matches(translate(url, E'\t\n\r', ''), '(%[0-9A-Fa-f]{2}|.)', 'g')
         WITH ORDINALITY AS parts(token, position);
+$$;
+
+-- The one extractor of a file key from a picture URL, shared by the guard, the reference set, the
+-- claim and the report. It reads the normalized URL text (stored_image_url_text), then accepts only the
+-- canonical storage URL: https on one of the two UploadThing picture hosts (the documented aliases, in
+-- lower case), the default port `:443` or none, a `/f/<key>` path whose key starts with a letter or
+-- digit, and an optional empty query `?`. Any other URL is opaque (NULL). A key is compared by equality
+-- only, never searched for in a URL. Must stay identical to canonicalStoredImageKey() in
+-- stored-image-references.ts.
+CREATE FUNCTION stored_image_canonical_key(url text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT AS $$
+    SELECT (regexp_match(stored_image_url_text(url), '^https://(?:utfs\.io|3kv5vvupx6\.ufs\.sh)(?::443)?/f/([A-Za-z0-9][A-Za-z0-9._~-]*)\??$'))[1];
 $$;
 
 CREATE FUNCTION stored_image_reference_urls(row_data jsonb) RETURNS SETOF text
@@ -50,9 +61,9 @@ LANGUAGE sql IMMUTABLE STRICT AS $$
     WHERE url IS NOT NULL;
 $$;
 
--- An ordinary write is refused only when the URL it adds names a file that is pending or deleted.
--- An opaque URL (any spelling that is not canonical) is accepted: it cannot be proven to name a file,
--- so it is neither refused nor used to decide a deletion (see stored_image_opaque_references).
+-- An ordinary write is refused only when the URL it adds is canonical and names a file that is pending or
+-- deleted. An opaque URL is accepted in every case: it cannot be proven to name a file, so it neither
+-- refuses a write nor decides a deletion (see stored_image_opaque_references).
 CREATE FUNCTION guard_stored_image_references() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -83,10 +94,12 @@ BEGIN
         EXCEPT SELECT stored_image_reference_urls(old_row)
         ORDER BY 1
     LOOP
+        -- Equality on the canonical key: an opaque URL has no key and matches nothing, and a canonical
+        -- URL of a longer key never matches a shorter tombstone.
         SELECT key INTO tombstone_key
         FROM stored_image_files
         WHERE state <> 'active' AND key <> ''
-          AND position(key IN stored_image_url_text(new_url)) > 0
+          AND key = stored_image_canonical_key(new_url)
         ORDER BY key
         LIMIT 1;
         IF FOUND THEN
@@ -116,15 +129,6 @@ FOR EACH ROW EXECUTE FUNCTION guard_stored_image_references();
 CREATE TRIGGER guard_stored_image_references
 AFTER INSERT OR UPDATE OF "imageUrl" ON emoji_library_items
 FOR EACH ROW EXECUTE FUNCTION guard_stored_image_references();
-
--- The canonical storage URL: https on one of the two UploadThing picture hosts (the documented
--- aliases, lower case), the default port `:443` or none, a `/f/<key>` path whose key starts with a
--- letter or digit, and an optional empty query `?`. Its key is then literal in the URL text. Any
--- other URL is opaque. Must stay identical to canonicalStoredImageKey() in stored-image-references.ts.
-CREATE FUNCTION stored_image_canonical_key(url text) RETURNS text
-LANGUAGE sql IMMUTABLE STRICT AS $$
-    SELECT (regexp_match(url, '^https://(?:utfs\.io|3kv5vvupx6\.ufs\.sh)(?::443)?/f/([A-Za-z0-9][A-Za-z0-9._~-]*)\??$'))[1];
-$$;
 
 -- Every picture URL of one row with its column. A picture dictionary entry is named by its language
 -- (`localizedImages.ru`, `localizedImages.en`) or `localizedImages.unrecognized`, so a key that holds a
@@ -172,23 +176,23 @@ LANGUAGE sql STABLE AS $$
     FROM emoji_library_items AS r CROSS JOIN LATERAL stored_image_row_references(to_jsonb(r)) AS refs;
 $$;
 
--- The candidate keys that some stored URL names by its text (the same substring rule as the trigger).
--- A key that is named is in use. The text of every reference is computed once, not once per key.
+-- The candidate keys that some stored URL names as a canonical storage URL (equality on the shared
+-- extractor, the same rule as the trigger). A key that is named is in use. Opaque URLs name no key here.
+-- The key of every reference is computed once, not once per candidate.
 CREATE FUNCTION stored_image_named_keys(candidates text[]) RETURNS SETOF text
 LANGUAGE sql STABLE AS $$
-    WITH texts AS MATERIALIZED (
-        SELECT stored_image_url_text(s.url) AS text
+    WITH named AS MATERIALIZED (
+        SELECT DISTINCT stored_image_canonical_key(s.url) AS key
         FROM stored_image_reference_sources() AS s
-        WHERE s.url IS NOT NULL
     )
-    SELECT candidate
-    FROM unnest(candidates) AS c(candidate)
-    WHERE EXISTS (SELECT 1 FROM texts WHERE position(c.candidate IN texts.text) > 0);
+    SELECT named.key
+    FROM named
+    WHERE named.key = ANY (candidates);
 $$;
 
 -- The records that store an opaque picture URL, by table, record and column only (never the URL). An
--- opaque URL is reported and skipped: it never decides a deletion and never blocks the deletion of
--- another file. It can still protect a file whose key it literally names (stored_image_named_keys).
+-- opaque URL is reported and skipped: it never decides a deletion, never blocks the deletion of any file
+-- (not even a key it contains), and is accepted on write, before and after a removal.
 CREATE FUNCTION stored_image_opaque_references()
 RETURNS TABLE (source_table text, row_id text, column_name text)
 LANGUAGE sql STABLE AS $$
