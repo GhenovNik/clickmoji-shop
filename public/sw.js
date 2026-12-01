@@ -5,9 +5,13 @@
 // v2: v1 also cached server-rendered responses (React Server Component payloads, `?_rsc=`), so a
 // page refresh after a language switch or a data change could replay a stale copy forever.
 // Activating v2 deletes the v1 cache.
-const CACHE_NAME = 'clickmoji-cache-v3';
+// v4 isolates installation from an already controlling v3 worker. A successful
+// reload fetch obtains the current network response even if HTTP cache is fresh;
+// addAll commits the precache only on success, and activation removes older caches.
+const CACHE_NAME = 'clickmoji-cache-v4';
 const OFFLINE_URL = '/offline.html';
-const STATIC_ASSETS = ['/manifest.json', '/icon.svg', OFFLINE_URL];
+const MANIFEST_URL = '/manifest.json';
+const STATIC_ASSETS = [MANIFEST_URL, '/icon.svg', OFFLINE_URL];
 
 // Only immutable, content-hashed build output and the precached files are served from the cache;
 // every page and every server-rendered payload depends on the cookies and goes to the network.
@@ -22,7 +26,13 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(STATIC_ASSETS))
+      .then((cache) =>
+        cache.addAll(
+          STATIC_ASSETS.map((url) =>
+            url === MANIFEST_URL ? new Request(url, { cache: 'reload' }) : url
+          )
+        )
+      )
       .then(() => self.skipWaiting())
   );
 });
