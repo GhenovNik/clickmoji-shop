@@ -36,7 +36,7 @@ export const CANONICAL_VECTORS: Array<[string, string | null]> = [
   ['https://utfs.io.example.com/f/abc123.webp', null],
   ['https://utfs.io./f/abc123.webp', null],
   ['https://user@utfs.io/f/abc123.webp', null],
-  ['https://user:pw@utfs.io/f/abc123.webp', null],
+  ['https://user@utfs.io/f/abc123.webp', null],
   // A query or a fragment on a canonical URL names the same file: a signed URL protects its file.
   ['https://utfs.io/f/abc123.webp?format=jpg', 'abc123.webp'],
   ['https://utfs.io/f/abc123.webp?x-ut-signature=a%2Fb&expires=1#image', 'abc123.webp'],

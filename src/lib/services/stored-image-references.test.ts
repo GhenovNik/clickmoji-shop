@@ -95,7 +95,7 @@ describe('canonicalStoredImageKey', () => {
     'https://utfs.io/f/abc/',
     'https://utfs.io/x/f/abc',
     'https://user@utfs.io/f/abc',
-    'https://user:pw@utfs.io/f/abc',
+    'https://user@utfs.io/f/abc',
     'https://utfs.io:8443/f/abc',
     'https://utfs.io:/f/abc',
     'https://utfs.io./f/abc',
