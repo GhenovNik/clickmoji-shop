@@ -469,7 +469,7 @@ test.describe('Compact touch and keyboard behavior', () => {
   }
 
   for (const outcome of ['success', '503'] as const) {
-    test(`grid keyboard focus follows optimistic purchase and ${outcome === 'success' ? 'success' : 'rollback'} @smoke`, async ({
+    test(`grid keyboard focus follows optimistic purchase and ${outcome === 'success' ? 'success' : 'exhaustion'} @smoke`, async ({
       page,
     }) => {
       const state = await openCompactList(page);
@@ -497,7 +497,8 @@ test.describe('Compact touch and keyboard behavior', () => {
         }
       });
       const toggle = page.getByRole('button', { name: 'Куплено: Говядина', exact: true });
-      await page.getByRole('button', { name: 'Удалить товар: Говядина', exact: true }).focus();
+      const remove = page.getByRole('button', { name: 'Удалить товар: Говядина', exact: true });
+      await remove.focus();
       await page.keyboard.press('Tab');
       await expect(toggle).toBeFocused();
       await page.keyboard.press('Enter');
@@ -505,7 +506,8 @@ test.describe('Compact touch and keyboard behavior', () => {
       expect(put.request().method()).toBe('PUT');
       expect(put.request().postDataJSON()).toEqual({ isPurchased: true });
       await expect(toggle).toHaveAttribute('aria-pressed', 'true');
-      await expect(toggle).toBeDisabled();
+      await expect(toggle).toBeEnabled();
+      await expect(remove).toBeDisabled();
       const beef = state.items.find((entry) => entry.id === 'compact-beef')!;
       expect(beef.isPurchased).toBe(false);
       const readsBeforeResponse = state.listRequests;
@@ -518,13 +520,15 @@ test.describe('Compact touch and keyboard behavior', () => {
       await expect
         .poll(() => state.listRequests, { timeout: 12000 })
         .toBeGreaterThan(readsBeforeResponse);
-      await expect(toggle).toHaveAttribute('aria-pressed', String(outcome === 'success'));
-      await expect(toggle).toBeEnabled();
+      await expect(remove).toBeEnabled();
+      expect(putCount).toBe(outcome === 'success' ? 1 : 4);
+      await expect(toggle).toHaveAttribute('aria-pressed', 'true');
       await expect(toggle).toBeFocused();
       // No focus repair: Space must work on the same item after its DOM move.
       await page.keyboard.press('Space');
-      await expect(toggle).toHaveAttribute('aria-pressed', String(outcome !== 'success'));
-      await expect.poll(() => beef.isPurchased).toBe(outcome !== 'success');
+      await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+      await expect.poll(() => putCount).toBe(outcome === 'success' ? 2 : 5);
+      await expect.poll(() => beef.isPurchased).toBe(false);
       await expect(toggle).toBeFocused();
       await expectOnlyItems(page);
       expect(pageErrors).toEqual([]);

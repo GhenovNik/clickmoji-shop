@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import {
   notifyManager,
   QueryObserver,
@@ -14,6 +14,7 @@ import { useTranslations } from 'next-intl';
 import { queryKeys } from '@/lib/query-keys';
 import { getInFlightListPromises } from '@/lib/refresh-query-cache';
 import { useCompleteList } from '@/hooks/useListMutations';
+import { purchaseIntentStore } from '@/hooks/purchaseIntent';
 
 export type Item = {
   id: string;
@@ -49,68 +50,24 @@ export type ListData = {
   items: Item[];
 };
 
-// Typed PUT delivery outcome: status === null means the fetch rejected before
-// a response arrived (transport); a number is the HTTP status received.
-class TogglePurchasedError extends Error {
-  readonly status: number | null;
-
-  constructor(status: number | null, options?: { cause?: unknown }) {
-    super(
-      status === null ? 'Network request failed' : `Request failed with status ${status}`,
-      options
-    );
-    this.name = 'TogglePurchasedError';
-    this.status = status;
-  }
-}
-
-const isRetryablePutStatus = (status: number) =>
-  status === 408 || status === 429 || (status >= 500 && status <= 599);
-
-const isTogglePurchasedError = (error: unknown): error is TogglePurchasedError =>
-  error instanceof TogglePurchasedError;
-
 // API functions
 const fetchListAPI = async (listId: string): Promise<ListData> => {
   const response = await fetch(`/api/lists/${listId}`);
   if (!response.ok) throw new Error('Failed to fetch list');
-  const data: unknown = await response.json();
-  // Reject malformed 2xx payloads before TanStack Query writes them into the list cache.
+  const data = (await response.json()) as Partial<ListData> | null;
+  // A full list snapshot can prove row absence only for the requested list, with valid row IDs.
   if (
-    typeof data !== 'object' ||
-    data === null ||
-    Array.isArray(data) ||
-    !Array.isArray((data as { items?: unknown }).items)
+    data?.id !== listId ||
+    typeof data.name !== 'string' ||
+    !Array.isArray(data.items) ||
+    data.items.some(
+      (row) => typeof row?.id !== 'string' || !row.id || typeof row.isPurchased !== 'boolean'
+    ) ||
+    new Set(data.items.map((row) => row.id)).size !== data.items.length
   ) {
     throw new Error('Invalid list response');
   }
   return data as ListData;
-};
-
-const togglePurchasedAPI = async ({
-  listId,
-  itemId,
-  isPurchased,
-}: {
-  listId: string;
-  itemId: string;
-  isPurchased: boolean;
-}) => {
-  let response: Response;
-  try {
-    response = await fetch(`/api/lists/${listId}/items/${itemId}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ isPurchased }),
-    });
-  } catch (error) {
-    throw new TogglePurchasedError(null, { cause: error });
-  }
-  // Any 2xx acknowledges delivery; the body is not required to parse.
-  if (response.status >= 200 && response.status < 300) {
-    return { success: true };
-  }
-  throw new TogglePurchasedError(response.status);
 };
 
 const updateNoteAPI = async ({
@@ -146,11 +103,13 @@ const removeItemAPI = async ({ listId, itemId }: { listId: string; itemId: strin
 
 type ListLockSnapshot = {
   busyIds: ReadonlySet<string>;
+  purchaseIds: ReadonlySet<string>;
   isCompleting: boolean;
 };
 
 type ListLockState = {
   lockedIds: Set<string>;
+  purchaseCounts: Map<string, number>;
   completing: boolean;
   snapshot: ListLockSnapshot;
   listeners: Set<() => void>;
@@ -158,6 +117,7 @@ type ListLockState = {
 
 const EMPTY_LOCK_SNAPSHOT: ListLockSnapshot = {
   busyIds: new Set(),
+  purchaseIds: new Set(),
   isCompleting: false,
 };
 
@@ -175,6 +135,7 @@ function getListLockState(queryClient: QueryClient, listId: string): ListLockSta
   if (!state) {
     state = {
       lockedIds: new Set(),
+      purchaseCounts: new Map(),
       completing: false,
       snapshot: EMPTY_LOCK_SNAPSHOT,
       listeners: new Set(),
@@ -189,6 +150,7 @@ function getListLockState(queryClient: QueryClient, listId: string): ListLockSta
 function publishListLock(state: ListLockState) {
   state.snapshot = {
     busyIds: new Set(state.lockedIds),
+    purchaseIds: new Set(state.purchaseCounts.keys()),
     isCompleting: state.completing,
   };
   notifyManager.schedule(() => {
@@ -216,11 +178,21 @@ function unlockRows(state: ListLockState, itemIds: readonly string[]) {
   publishListLock(state);
 }
 
-export function useShoppingListItems(listId: string) {
+export function useShoppingListItems(listId: string, enabled = true) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const t = useTranslations('lists');
   const queryKey = queryKeys.list(listId);
+  const intentStore = purchaseIntentStore(queryClient);
+  const ownsSession = intentStore.sessionOwner();
+  useEffect(() => {
+    intentStore.activate();
+  }, [intentStore]);
+  const fetchWithIntent = async () => {
+    if (!ownsSession() || !intentStore.sessionVerified) throw new Error('Session is not verified');
+    const read = intentStore.beginRead(listId);
+    return intentStore.tagRead(await fetchListAPI(listId), read);
+  };
 
   // Query for fetching list
   const {
@@ -229,8 +201,10 @@ export function useShoppingListItems(listId: string) {
     refetch: fetchListItems,
   } = useQuery({
     queryKey,
-    queryFn: () => fetchListAPI(listId),
-    enabled: !!listId,
+    queryFn: fetchWithIntent,
+    structuralSharing: (old, data) =>
+      intentStore.applyRead(old as ListData | undefined, data as ListData),
+    enabled: enabled && !!listId,
   });
 
   const items = list?.items || [];
@@ -247,7 +221,7 @@ export function useShoppingListItems(listId: string) {
     [lockState]
   );
   const getLockSnapshot = useCallback(() => lockState.snapshot, [lockState]);
-  const { busyIds, isCompleting } = useSyncExternalStore(
+  const { busyIds, purchaseIds, isCompleting } = useSyncExternalStore(
     subscribeLock,
     getLockSnapshot,
     () => EMPTY_LOCK_SNAPSHOT
@@ -262,31 +236,44 @@ export function useShoppingListItems(listId: string) {
   // Settle any live list read (fetching or paused) without cancelling it, then patch any
   // server-ACKed changes onto the current cache before the follow-up GET runs — even if an older
   // read already finished and went idle before entry.
-  const prepareFollowUpRead = async (applyConfirmed?: () => void) => {
+  const settleExistingRead = async () => {
     const inFlight = getInFlightListPromises(queryClient, queryKey, true);
     if (inFlight.length > 0) {
       await Promise.allSettled(inFlight);
     }
-    applyConfirmed?.();
   };
 
   // Required server read after a failed cycle.
   const readListRequired = async (
-    applyConfirmed?: () => void
+    applyConfirmed?: () => void,
+    owns: () => boolean = ownsSession
   ): Promise<{ ok: true } | { ok: false; error: unknown }> => {
-    await prepareFollowUpRead(applyConfirmed);
+    const canRead = () => owns() && intentStore.sessionVerified;
+    if (!canRead()) await intentStore.waitForSession(owns);
+    if (!canRead()) return { ok: true };
     // Keep a disabled observer subscribed for the duration of the required read so unmounting the
     // page cannot drop observer count to zero and cancel TanStack Query retries.
     const observer = new QueryObserver(queryClient, {
       queryKey,
-      queryFn: () => fetchListAPI(listId),
+      queryFn: fetchWithIntent,
+      structuralSharing: (old, data) =>
+        intentStore.applyRead(old as ListData | undefined, data as ListData),
       enabled: false,
     });
     const unsubscribe = observer.subscribe(() => undefined);
     try {
+      await settleExistingRead();
+      if (!canRead()) await intentStore.waitForSession(owns);
+      if (!canRead()) return { ok: true };
+      applyConfirmed?.();
+      await queryClient.invalidateQueries({ queryKey, refetchType: 'none' });
+      if (!canRead()) await intentStore.waitForSession(owns);
+      if (!canRead()) return { ok: true };
       await queryClient.fetchQuery({
         queryKey,
-        queryFn: () => fetchListAPI(listId),
+        queryFn: fetchWithIntent,
+        structuralSharing: (old, data) =>
+          intentStore.applyRead(old as ListData | undefined, data as ListData),
         staleTime: 0,
       });
       return { ok: true };
@@ -299,13 +286,18 @@ export function useShoppingListItems(listId: string) {
 
   // Ordinary refresh after a committed write. Never cancels a running read.
   const refreshAfterWrite = async (applyConfirmed?: () => void) => {
-    await prepareFollowUpRead(applyConfirmed);
+    if (!ownsSession()) return;
+    await settleExistingRead();
+    if (!intentStore.sessionVerified) await intentStore.waitForSession(ownsSession);
+    if (!ownsSession() || !intentStore.sessionVerified) return;
+    applyConfirmed?.();
     await queryClient.invalidateQueries({ queryKey }, { cancelRefetch: false });
   };
 
   // One message and one log per failed cycle; the message names what the user now sees.
   const reportFailedCycle = async (cause: unknown, applyConfirmed?: () => void) => {
     const reload = await readListRequired(applyConfirmed);
+    if (!ownsSession() || !intentStore.sessionVerified) return;
     console.error('List item action failed:', {
       cause,
       reloadError: reload.ok ? null : reload.error,
@@ -326,38 +318,72 @@ export function useShoppingListItems(listId: string) {
   };
 
   // Mutation for toggling purchased status with optimistic updates. No snapshot is kept:
-  // a failed cycle is replaced by the server read, never rolled back.
+  // Permanent failures roll back; exhausted retryable intents remain optimistic.
   const toggleMutation = useMutation({
-    mutationFn: togglePurchasedAPI,
-    retry: (failureCount, error) =>
-      failureCount < 3 &&
-      isTogglePurchasedError(error) &&
-      (error.status === null || isRetryablePutStatus(error.status)),
-    retryDelay: (failureCount) => [1000, 2000, 4000][Math.min(failureCount, 2)],
-    onMutate: ({ itemId, isPurchased }) => {
-      updateCachedItems((prev) => prev.map((i) => (i.id === itemId ? { ...i, isPurchased } : i)));
-    },
+    mutationFn: ({ dispatch }: { dispatch: () => Promise<Response> }) => dispatch(),
+    // The intent store gates dispatch on connectivity inside the mutation, so cancellation can
+    // settle the mutation even while offline. TanStack's own paused mutations cannot be cancelled.
+    networkMode: 'always',
+    retry: false,
   });
 
   // Wrapper functions to maintain API compatibility. They settle after the row's cycle and
   // never reject: a failed cycle is reported here, once.
   const togglePurchased = async (itemId: string) => {
-    const item = items.find((i) => i.id === itemId);
-    if (!item) return;
-    const nextPurchased = !item.isPurchased;
-
-    await runRowAction([itemId], async () => {
-      await toggleMutation.mutateAsync({
+    const count = lockState.purchaseCounts.get(itemId) ?? 0;
+    if (lockState.completing || (!count && !lockRows(lockState, [itemId]))) return;
+    lockState.purchaseCounts.set(itemId, count + 1);
+    publishListLock(lockState);
+    try {
+      const settlement = await intentStore.toggle(
         listId,
         itemId,
-        isPurchased: nextPurchased,
-      });
-      await refreshAfterWrite(() =>
-        updateCachedItems((prev) =>
-          prev.map((i) => (i.id === itemId ? { ...i, isPurchased: nextPurchased } : i))
-        )
+        (dispatch) => toggleMutation.mutateAsync({ dispatch }),
+        async (error, owns) => {
+          const reload = await readListRequired(undefined, owns);
+          if (!owns() || !intentStore.sessionVerified) return;
+          console.error('List item action failed:', {
+            cause: error,
+            reloadError: reload.ok ? null : reload.error,
+          });
+          alert(t(reload.ok ? 'listItems.rowFailed' : 'listItems.reloadFailed'));
+        },
+        async (owns) => {
+          await readListRequired(undefined, owns);
+        },
+        () => {
+          if (!lockRows(lockState, [itemId])) return undefined;
+          lockState.purchaseCounts.set(itemId, 1);
+          publishListLock(lockState);
+          return () => {
+            const remaining = (lockState.purchaseCounts.get(itemId) ?? 1) - 1;
+            if (remaining) lockState.purchaseCounts.set(itemId, remaining);
+            else {
+              lockState.purchaseCounts.delete(itemId);
+              unlockRows(lockState, [itemId]);
+            }
+          };
+        },
+        (callback) => {
+          lockState.listeners.add(callback);
+          return () => lockState.listeners.delete(callback);
+        }
       );
-    });
+      if (settlement === 'ack') {
+        await refreshAfterWrite(() => {
+          updateCachedItems((items) => items.map((item) => intentStore.overlay(listId, item)));
+        });
+      }
+    } catch (error) {
+      if (!(error as { reported?: boolean })?.reported) await reportFailedCycle(error);
+    } finally {
+      const remaining = (lockState.purchaseCounts.get(itemId) ?? 1) - 1;
+      if (remaining) lockState.purchaseCounts.set(itemId, remaining);
+      else {
+        lockState.purchaseCounts.delete(itemId);
+        unlockRows(lockState, [itemId]);
+      }
+    }
   };
 
   const removeItem = async (itemId: string) => {
@@ -411,7 +437,14 @@ export function useShoppingListItems(listId: string) {
     // Whole-cycle guard: keeps the empty-list guard, blocks row/batch/repeat Complete (including
     // rows arriving mid-flight) and refuses to start while any row or batch lock is held.
     const lock = lockState;
-    if (items.length === 0 || lock.completing || lock.lockedIds.size > 0) return;
+    const currentItems = queryClient.getQueryData<ListData>(queryKey)?.items ?? [];
+    if (
+      currentItems.length === 0 ||
+      lock.completing ||
+      lock.lockedIds.size > 0 ||
+      intentStore.hasUnacknowledgedIntents(listId)
+    )
+      return;
     lock.completing = true;
     publishListLock(lock);
 
@@ -437,6 +470,10 @@ export function useShoppingListItems(listId: string) {
     clearAll,
     completeList,
     isItemBusy: (itemId: string) => isCompleting || busyIds.has(itemId),
+    isPurchaseDisabled: (itemId: string) =>
+      isCompleting || (busyIds.has(itemId) && !purchaseIds.has(itemId)),
     isListBusy: isCompleting || busyIds.size > 0,
+    isCompleteDisabled:
+      isCompleting || busyIds.size > 0 || intentStore.hasUnacknowledgedIntents(listId),
   };
 }

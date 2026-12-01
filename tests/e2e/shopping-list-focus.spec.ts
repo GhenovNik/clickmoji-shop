@@ -19,10 +19,9 @@ test.describe('Purchase focus across held network requests', () => {
           const heldPut = new Promise<Route>((resolve) => {
             capturePut = resolve;
           });
-          let firstPutHeld = false;
+          let putCount = 0;
           await page.route(`**/api/lists/${E2E_LIST_ID}/items/${item.id}`, (route) => {
-            if (!firstPutHeld) {
-              firstPutHeld = true;
+            if (++putCount === 1) {
               capturePut(route);
               return;
             }
@@ -41,18 +40,18 @@ test.describe('Purchase focus across held network requests', () => {
           });
           await page.goto(`/lists/${E2E_LIST_ID}`);
           const toggle = page.getByRole('button', { name: 'Куплено: Молоко', exact: true });
+          const remove = page.getByRole('button', { name: 'Удалить товар: Молоко' });
           await expect(toggle).toHaveAttribute('aria-pressed', String(initiallyPurchased));
-          await page.getByRole('button', { name: 'Удалить товар: Молоко' }).focus();
+          await remove.focus();
           await page.keyboard.press('Tab');
           await expect(toggle).toBeFocused();
           await page.keyboard.press('Enter');
           const put = await heldPut;
           expect(put.request().postDataJSON()).toEqual({ isPurchased: !initiallyPurchased });
           await expect(toggle).toHaveAttribute('aria-pressed', String(!initiallyPurchased));
-          // No response yet: the busy toggle is disabled (AGE-1649). A disabled control cannot
-          // hold focus, so focus is not expected on it here; it returns to the toggle once the
-          // row unlocks, which the final assertion below checks.
-          await expect(toggle).toBeDisabled();
+          await expect(toggle).toBeEnabled();
+          await expect(toggle).toBeFocused();
+          await expect(remove).toBeDisabled();
           expect(state.items[0].isPurchased).toBe(initiallyPurchased);
           const neighbour = page.getByRole('button', { name: /Импорт из текста/ });
           if (moveFocus) {
@@ -71,8 +70,12 @@ test.describe('Purchase focus across held network requests', () => {
           await expect
             .poll(() => state.listRequests, { timeout: 12_000 })
             .toBeGreaterThan(readsBeforeResponse);
-          const expected = outcome === 'success' ? !initiallyPurchased : initiallyPurchased;
-          await expect(toggle).toHaveAttribute('aria-pressed', String(expected));
+          await expect(remove).toBeEnabled();
+          expect(putCount).toBe(outcome === 'success' ? 1 : 4);
+          expect(state.items[0].isPurchased).toBe(
+            outcome === 'success' ? !initiallyPurchased : initiallyPurchased
+          );
+          await expect(toggle).toHaveAttribute('aria-pressed', String(!initiallyPurchased));
           await expect(moveFocus ? neighbour : toggle).toBeFocused();
           expect(pageErrors).toEqual([]);
         });

@@ -130,7 +130,7 @@ describe('public/sw.js update from an installed v2 worker', () => {
         if (!named.has(name)) named.set(name, new Map());
         const entries = named.get(name)!;
         return {
-          addAll: async (paths: string[]) => {
+          addAll: async (paths: Array<string | { url: string }>) => {
             for (const path of paths) {
               const response = await network({ url: keyOf(path) });
               if (!response.ok) throw new TypeError(`addAll failed for ${path}`);
@@ -154,6 +154,12 @@ describe('public/sw.js update from an installed v2 worker', () => {
 
     vm.runInNewContext(readFileSync(path.join(process.cwd(), 'public/sw.js'), 'utf8'), {
       URL,
+      Request: class {
+        url: string;
+        constructor(url: string) {
+          this.url = new URL(url, ORIGIN).href;
+        }
+      },
       self: {
         location: { origin: ORIGIN },
         skipWaiting: async () => undefined,

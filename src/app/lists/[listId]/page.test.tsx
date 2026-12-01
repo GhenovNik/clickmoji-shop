@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/query-keys';
+import { PurchaseIntentStore } from '@/hooks/purchaseIntent';
 import { renderWithIntl } from '@/test/intl';
 
 // The page decides what an empty list offers. Import must be reachable there too, and a finished
@@ -76,6 +77,7 @@ function renderPage(
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -265,7 +267,7 @@ describe.each(['list', 'grid'])('collapsed destination focus in %s view', (view)
           String(!initiallyPurchased)
         )
       );
-      expect(screen.getByRole('button', { name: 'Куплено: Молоко' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Куплено: Молоко' })).toBeEnabled();
       await act(async () => {
         resolvePut(Response.json({}, { status: 401 }));
         await heldPut;
@@ -322,11 +324,12 @@ describe.each(['list', 'grid'])('purchase focus in %s view', (view) => {
             // The real page and hook have committed the optimistic move, but PUT is still held.
             expect(queryClient.isMutating()).toBe(1);
             expect(getToggle()).not.toBe(original);
-            expect(getToggle()).toBeDisabled();
-            expect(getToggle()).not.toHaveFocus();
+            expect(getToggle()).toBeEnabled();
+            expect(getToggle()).toHaveFocus();
             const neighbour = screen.getByRole('button', { name: /Импорт из текста/ });
             if (moveFocus) neighbour.focus();
             const readsBeforeResponse = listRequests;
+            if (outcome !== 'success') vi.useFakeTimers();
             await act(async () => {
               if (outcome === 'success') {
                 serverItems = [{ ...milk, isPurchased: !initiallyPurchased }];
@@ -338,9 +341,19 @@ describe.each(['list', 'grid'])('purchase focus in %s view', (view) => {
               }
               await heldPut.catch(() => undefined);
             });
+            if (outcome !== 'success') {
+              for (const delay of [1000, 2000, 4000])
+                await act(async () => {
+                  await vi.advanceTimersByTimeAsync(delay);
+                });
+              vi.useRealTimers();
+            }
             await waitFor(() => expect(queryClient.isMutating()).toBe(0), { timeout: 10000 });
             await waitFor(() => expect(listRequests).toBeGreaterThan(readsBeforeResponse));
-            const expected = outcome === 'success' ? !initiallyPurchased : initiallyPurchased;
+            expect(
+              vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PUT')
+            ).toHaveLength(outcome === 'success' ? 1 : 4);
+            const expected = !initiallyPurchased;
             await waitFor(() =>
               expect(getToggle()).toHaveAttribute('aria-pressed', String(expected))
             );
@@ -394,13 +407,12 @@ for (const initiallyPurchased of [false, true]) {
           // The real page and hook have committed the optimistic move, but PUT is still held.
           expect(queryClient.isMutating()).toBe(1);
           expect(getToggle()).not.toBe(original);
-          // AGE-1649: a disabled control cannot hold focus, so the busy row's toggle is not
-          // focused. Focus is not stolen; it returns to the toggle when the row unlocks (below).
-          expect(getToggle()).toBeDisabled();
-          expect(getToggle()).not.toHaveFocus();
+          expect(getToggle()).toBeEnabled();
+          expect(getToggle()).toHaveFocus();
           const neighbour = screen.getByRole('button', { name: /Импорт из текста/ });
           if (moveFocus) neighbour.focus();
           const readsBeforeResponse = listRequests;
+          if (outcome !== 'success') vi.useFakeTimers();
           await act(async () => {
             if (outcome === 'success') {
               serverItems = [{ ...milk, isPurchased: !initiallyPurchased }];
@@ -412,19 +424,25 @@ for (const initiallyPurchased of [false, true]) {
             }
             await heldPut.catch(() => undefined);
           });
-          // N1 contract: a retryable PUT failure is retried at 1s/2s/4s before the terminal
-          // rollback; waitFor polls the predicate, so the timeout is an upper bound.
+          if (outcome !== 'success') {
+            for (const delay of [1000, 2000, 4000])
+              await act(async () => {
+                await vi.advanceTimersByTimeAsync(delay);
+              });
+            vi.useRealTimers();
+          }
           await waitFor(() => expect(queryClient.isMutating()).toBe(0), { timeout: 10000 });
           await waitFor(() => expect(listRequests).toBeGreaterThan(readsBeforeResponse));
-          const expected = outcome === 'success' ? !initiallyPurchased : initiallyPurchased;
+          expect(
+            vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PUT')
+          ).toHaveLength(outcome === 'success' ? 1 : 4);
+          const expected = !initiallyPurchased;
           await waitFor(() =>
             expect(getToggle()).toHaveAttribute('aria-pressed', String(expected))
           );
           expect(moveFocus ? neighbour : getToggle()).toHaveFocus();
           if (outcome !== 'success') expect(consoleError).toHaveBeenCalled();
           queryClient.clear();
-          // The terminal rollback lands after the full retry budget;
-          // the test timeout stays above it.
         },
         12000
       );
@@ -511,7 +529,7 @@ describe('row lock while a request is in flight (AGE-1649)', () => {
 
     const busyRow = screen.getByRole('button', { name: 'Куплено: Молоко' }).closest('.group');
     expect.soft(busyRow?.getAttribute('aria-busy')).toBe('true');
-    expect.soft(screen.getByRole('button', { name: 'Куплено: Молоко' })).toBeDisabled();
+    expect.soft(screen.getByRole('button', { name: 'Куплено: Молоко' })).not.toBeDisabled();
     expect.soft(screen.getByRole('button', { name: 'Удалить товар: Молоко' })).toBeDisabled();
     expect.soft(screen.getByRole('button', { name: 'Очистить всё' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Куплено: Хлеб' })).toBeEnabled();
@@ -658,14 +676,16 @@ describe('F3/F5 page regressions (AGE-1649)', () => {
     },
   };
 
-  it('F3 page: remounting during held toggle PUT preserves aria-busy and disabled controls, keeps neighbour enabled, then unlocks', async () => {
+  it('F3 page: remounting during held toggle PUT preserves busy controls, keeps purchase and neighbour enabled, then unlocks', async () => {
     serverItems = [milk, bread];
     const control = stubRowFetch();
     const firstView = renderPage();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Куплено: Молоко' }));
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Куплено: Молоко' })).toBeDisabled()
+      expect(
+        screen.getByRole('button', { name: 'Куплено: Молоко' }).closest('.group')
+      ).toHaveAttribute('aria-busy', 'true')
     );
 
     firstView.unmount();
@@ -674,7 +694,7 @@ describe('F3/F5 page regressions (AGE-1649)', () => {
     const milkToggle = await screen.findByRole('button', { name: 'Куплено: Молоко' });
     const milkRow = milkToggle.closest('.group');
     expect(milkRow?.getAttribute('aria-busy')).toBe('true');
-    expect(milkToggle).toBeDisabled();
+    expect(milkToggle).not.toBeDisabled();
     expect(screen.getByRole('button', { name: 'Удалить товар: Молоко' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Очистить всё' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Куплено: Хлеб' })).toBeEnabled();
@@ -684,8 +704,8 @@ describe('F3/F5 page regressions (AGE-1649)', () => {
       control.releasePut(new Response('{"isPurchased":true}', { status: 200 }))
     );
 
-    await waitFor(() => expect(milkToggle).toBeEnabled());
-    expect(milkRow?.getAttribute('aria-busy')).toBeNull();
+    await waitFor(() => expect(milkRow?.getAttribute('aria-busy')).toBeNull());
+    expect(milkToggle).toBeEnabled();
   });
 
   it('F3 page: remounting during held Complete POST keeps Complete, Clear all and rows disabled until Complete settles', async () => {
@@ -982,7 +1002,9 @@ describe('F5/F6 page regressions (AGE-1649)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Куплено: Молоко' }));
     await waitFor(() => expect(control.puts).toHaveLength(1));
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Куплено: Молоко' })).toBeDisabled()
+      expect(
+        screen.getByRole('button', { name: 'Куплено: Молоко' }).closest('.group')
+      ).toHaveAttribute('aria-busy', 'true')
     );
 
     await act(async () => {
@@ -1038,7 +1060,7 @@ describe('F5/F6 page regressions (AGE-1649)', () => {
       releasePut(new Response(null, { status: 204 }));
     });
     expect(listRequests).toBe(2);
-    expect(screen.getByRole('button', { name: 'Куплено: Молоко' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Куплено: Молоко' })).not.toBeDisabled();
 
     control.setGetMode('fail');
     await act(async () => {
@@ -1242,7 +1264,7 @@ describe('F7 malformed list GET page regressions (AGE-1649)', () => {
       })
     );
     expect(toggle()).toHaveAttribute('aria-pressed', 'true');
-    expect(toggle()).toBeDisabled();
+    expect(toggle()).not.toBeDisabled();
 
     // Old GET attempt 1 returns 200 {items:null}; must be rejected before cache and trigger retry:1 while PUT is still held.
     await act(async () => {
@@ -1251,7 +1273,7 @@ describe('F7 malformed list GET page regressions (AGE-1649)', () => {
     await waitFor(() => expect(control.hits.filter((hit) => hit.method === 'GET')).toHaveLength(3));
     expect(cached()).toEqual([['item-1', true]]);
     expect(toggle()).toHaveAttribute('aria-pressed', 'true');
-    expect(toggle()).toBeDisabled();
+    expect(toggle()).not.toBeDisabled();
 
     // Finish old GET retry before PUT 204 ACK arrives so the old cycle settles idle prior to ACK.
     await act(async () => {
@@ -1260,20 +1282,20 @@ describe('F7 malformed list GET page regressions (AGE-1649)', () => {
     await waitFor(() => expect(query()?.state.fetchStatus).toBe('idle'));
     expect(cached()).toEqual([['item-1', true]]);
     expect(toggle()).toHaveAttribute('aria-pressed', 'true');
-    expect(toggle()).toBeDisabled();
+    expect(toggle()).not.toBeDisabled();
 
     // Now PUT 204 arrives and triggers the distinct final GET cycle (two 500 attempts).
     await act(async () => {
       releasePut(new Response(null, { status: 204 }));
     });
     await waitFor(() => expect(control.hits.filter((hit) => hit.method === 'GET')).toHaveLength(4));
-    expect(toggle()).toBeDisabled();
+    expect(toggle()).not.toBeDisabled();
 
     await act(async () => {
       releaseFinal1(Response.json({ error: 'boom' }, { status: 500 }));
     });
     await waitFor(() => expect(control.hits.filter((hit) => hit.method === 'GET')).toHaveLength(5));
-    expect(toggle()).toBeDisabled();
+    expect(toggle()).not.toBeDisabled();
 
     await act(async () => {
       releaseFinal2(Response.json({ error: 'boom' }, { status: 500 }));
@@ -1375,7 +1397,7 @@ describe('F7 malformed list GET page regressions (AGE-1649)', () => {
       releaseOldGetRetry(Response.json({ id: 'list-1', name: 'Покупки', items: [milk] }));
     });
     await waitFor(() => expect(query()?.state.fetchStatus).toBe('idle'));
-    expect(toggle()).toBeDisabled();
+    expect(toggle()).not.toBeDisabled();
 
     await act(async () => {
       releasePut(new Response(null, { status: 204 }));
@@ -1485,14 +1507,14 @@ describe('F8 required GET retry survives unmount and remount (AGE-1649)', () => 
     expect(await screen.findByText('Молоко')).toBeTruthy();
     expect(getHits(control.hits)).toHaveLength(2);
     expect(toggleBtn()?.closest('.group')).toHaveAttribute('aria-busy', 'true');
-    expect(toggleBtn()).toBeDisabled();
+    expect(toggleBtn()).not.toBeDisabled();
 
     await act(async () => {
       releaseRequired1(Response.json({ error: 'boom' }, { status: 500 }));
     });
     await waitFor(() => expect(getHits(control.hits)).toHaveLength(3), { timeout: 2500 });
     expect(toggleBtn()?.closest('.group')).toHaveAttribute('aria-busy', 'true');
-    expect(toggleBtn()).toBeDisabled();
+    expect(toggleBtn()).not.toBeDisabled();
 
     await act(async () => {
       releaseRequired2(
@@ -1560,22 +1582,23 @@ describe('F8 required GET retry survives unmount and remount (AGE-1649)', () => 
     });
     await waitFor(() => expect(getHits(control.hits)).toHaveLength(3), { timeout: 2500 });
     expect(toggleBtn()?.closest('.group')).toHaveAttribute('aria-busy', 'true');
-    expect(toggleBtn()).toBeDisabled();
+    expect(toggleBtn()).not.toBeDisabled();
 
     await act(async () => {
       releaseRequired2(Response.json({ error: 'boom' }, { status: 500 }));
     });
 
     await waitFor(() => expect(queryOf(sharedClient)?.state.fetchStatus).toBe('idle'));
-    await waitFor(() => expect(toggleBtn()).toBeEnabled());
+    await waitFor(() => expect(toggleBtn()?.closest('.group')).not.toHaveAttribute('aria-busy'));
+    expect(toggleBtn()).toBeEnabled();
 
     expect(putHits(control.hits)).toHaveLength(1);
     expect(getHits(control.hits)).toHaveLength(3);
-    expect(toggleBtn()).toHaveAttribute('aria-pressed', 'true');
+    expect(toggleBtn()).toHaveAttribute('aria-pressed', 'false');
     expect(toggleBtn()?.closest('.group')).not.toHaveAttribute('aria-busy');
     expect(
       sharedClient.getQueryData<{ items: Item[] }>(queryKeys.list('list-1'))?.items[0]
-    ).toMatchObject({ isPurchased: true });
+    ).toMatchObject({ isPurchased: false });
     expect(
       errorSpy.mock.calls.filter(([message]) => message === 'List item action failed:')
     ).toHaveLength(1);
@@ -1626,7 +1649,7 @@ describe('F8 required GET retry survives unmount and remount (AGE-1649)', () => 
     expect(await screen.findByText('Молоко')).toBeTruthy();
     expect(getHits(control.hits)).toHaveLength(3);
     expect(toggleBtn()?.closest('.group')).toHaveAttribute('aria-busy', 'true');
-    expect(toggleBtn()).toBeDisabled();
+    expect(toggleBtn()).not.toBeDisabled();
 
     await act(async () => {
       releaseRequired2(
@@ -1659,4 +1682,23 @@ describe('F8 required GET retry survives unmount and remount (AGE-1649)', () => 
 
     sharedClient.clear();
   });
+});
+
+it('disables Complete while a displayed purchase is unacknowledged', async () => {
+  serverItems = [{ ...milk, isPurchased: true }];
+  const probe = vi
+    .spyOn(PurchaseIntentStore.prototype, 'hasUnacknowledgedIntents')
+    .mockReturnValue(true);
+  const view = renderPage();
+  expect(await screen.findByRole('button', { name: /Завершить покупку/ })).toBeDisabled();
+  expect(probe).toHaveBeenCalledWith('list-1');
+  probe.mockReturnValue(false);
+  view.rerender(
+    <QueryClientProvider client={view.queryClient}>
+      <Suspense fallback={<p>loading</p>}>
+        <ShoppingListPage params={params} />
+      </Suspense>
+    </QueryClientProvider>
+  );
+  expect(screen.getByRole('button', { name: /Завершить покупку/ })).toBeEnabled();
 });
