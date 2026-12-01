@@ -6,6 +6,7 @@ import { NextIntlClientProvider } from 'next-intl';
 import { messages } from '@/i18n/messages';
 import { useProductSelection, type Product } from './useProductSelection';
 import { queryKeys } from '@/lib/query-keys';
+import Providers from '@/components/Providers';
 
 // AGE-1618 AC-4..AC-7: a guest's marks are saved before the trip to /login and restored
 // once afterwards, only for products that are in the loaded catalogue.
@@ -15,9 +16,12 @@ const nav = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => nav }));
 const auth = vi.hoisted(() => ({
   data: null as { user: { id: string } } | null,
-  status: 'unauthenticated' as 'authenticated' | 'unauthenticated',
+  status: 'unauthenticated' as 'authenticated' | 'unauthenticated' | 'loading',
 }));
-vi.mock('next-auth/react', () => ({ useSession: () => auth }));
+vi.mock('next-auth/react', () => ({
+  SessionProvider: ({ children }: { children: ReactNode }) => children,
+  useSession: () => auth,
+}));
 
 const storageKey = 'product-selection:c1';
 const category = {
@@ -95,6 +99,24 @@ afterEach(() => {
 });
 
 describe('guest selection saved before sign-in', () => {
+  it('waits for identity before fetching the scoped catalog or consuming saved selection', async () => {
+    auth.status = 'loading';
+    const saved = JSON.stringify({ products: ['p1'], variants: { p1: 'v1' } });
+    window.sessionStorage.setItem(storageKey, saved);
+    const view = renderHook(() => useProductSelection('c1'), {
+      wrapper: ({ children }) => wrapper({ children: <Providers>{children}</Providers> }),
+    });
+    expect(view.result.current.loading).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(window.sessionStorage.getItem(storageKey)).toBe(saved);
+
+    auth.status = 'unauthenticated';
+    view.rerender();
+    await waitFor(() => expect(view.result.current.selectedProducts).toEqual(new Set(['p1'])));
+    expect(view.result.current.selectedVariants).toEqual({ p1: 'v1' });
+    expect(window.sessionStorage.getItem(storageKey)).toBeNull();
+  });
+
   it('restores the saved products and variants once, then removes the key (AC-4, INV-1)', async () => {
     const first = mount();
     await waitFor(() => expect(first.result.current.products).toHaveLength(2));

@@ -22,6 +22,7 @@ interface ShoppingListItemProps {
   item: Item;
   // A row with a request in flight (its writes, retries and the server read after them).
   busy?: boolean;
+  purchaseDisabled?: boolean;
   onToggle: (itemId: string) => void | Promise<void>;
   onRemove: (itemId: string) => void | Promise<void>;
   onUpdateNote?: (itemId: string, note: string) => void | Promise<void>;
@@ -33,6 +34,7 @@ interface ShoppingListItemProps {
 export default function ShoppingListItem({
   item,
   busy = false,
+  purchaseDisabled = busy,
   onToggle,
   onRemove,
   onUpdateNote,
@@ -220,7 +222,7 @@ export default function ShoppingListItem({
         <button
           type="button"
           ref={toggleButtonRef}
-          disabled={busy}
+          disabled={purchaseDisabled}
           onFocus={onToggleFocus}
           aria-label={t('item.purchased', { name: productName })}
           aria-pressed={item.isPurchased}
