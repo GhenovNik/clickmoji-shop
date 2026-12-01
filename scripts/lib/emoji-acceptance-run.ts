@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, join } from 'node:path';
 import {
   cellRef,
@@ -6,7 +14,7 @@ import {
   readBatchImages,
   type ManifestBatch,
 } from '../../src/lib/services/emoji-batch-import';
-import { assertOutputsSeparate } from '../../src/lib/services/safe-paths';
+import { assertOutputsSeparate, canonicalPath } from '../../src/lib/services/safe-paths';
 import {
   MAX_ATTEMPTS,
   OcrUnavailableError,
@@ -28,6 +36,7 @@ import {
 export type AcceptanceOptions = {
   dir: string;
   manifest: ManifestBatch[];
+  manifestPath?: string;
   // Batch IDs to check; all manifest batches when omitted.
   batchIds?: string[];
   attempt: number;
@@ -114,6 +123,57 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
   const batches = selectBatches(options.manifest, options.batchIds);
   if (options.acceptDir) {
     assertOutputsSeparate({ inputDir: options.dir, outDir: options.acceptDir, outputNames: [] });
+  }
+  // Resolve the entire write set before creating any output, including OCR evidence.
+  const outputs = [options.reportPath, join(options.reviewDir, 'index.html')];
+  let ocrCount = 0;
+  for (const batch of batches) {
+    for (const cell of batch.cells) {
+      for (const locale of localesOf(batch)) {
+        outputs.push(
+          join(options.reviewDir, `${batch.batch}-${cell.cell}${locale === 'en' ? '-en' : ''}.webp`)
+        );
+      }
+      if (batch.kind !== 'text') ocrCount++;
+    }
+    if (options.acceptDir) {
+      const files = findBatchFiles(options.dir, batch.batch);
+      const sources = [
+        files.sheet,
+        files.sheetEn,
+        ...Array.from(files.cells.values()).flatMap((cell) => [cell.ru, cell.en]),
+      ];
+      for (const source of sources)
+        if (source) outputs.push(join(options.acceptDir, basename(source)));
+    }
+  }
+  for (let i = 1; i <= ocrCount; i++)
+    outputs.push(join(options.reviewDir, 'ocr', `ocr-${String(i).padStart(4, '0')}.png`));
+  const inputs = existsSync(options.dir)
+    ? readdirSync(options.dir).map((name) => join(options.dir, name))
+    : [];
+  if (options.manifestPath) inputs.push(options.manifestPath);
+  const paths = new Set(inputs.map(canonicalPath));
+  const identities = new Set<string>();
+  for (const input of inputs) {
+    try {
+      const stat = statSync(input);
+      if (stat.isFile()) identities.add(`${stat.dev}:${stat.ino}`);
+    } catch {
+      /* absent input */
+    }
+  }
+  for (const output of outputs) {
+    const canonical = canonicalPath(output);
+    if (paths.has(canonical)) throw new Error(`Конфликт выходного пути: ${output}`);
+    paths.add(canonical);
+    const entry = lstatSync(output, { throwIfNoEntry: false });
+    if (entry?.isSymbolicLink()) throw new Error(`Выходной путь — ссылка: ${output}`);
+    if (entry?.isFile()) {
+      const identity = `${entry.dev}:${entry.ino}`;
+      if (identities.has(identity)) throw new Error(`Конфликт файлов: ${output}`);
+      identities.add(identity);
+    }
   }
   mkdirSync(options.reviewDir, { recursive: true });
 
@@ -257,20 +317,24 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
         );
       }
     }
-    mkdirSync(options.acceptDir, { recursive: true });
     for (const id of report.accepted) {
-      const snapshots = snapshotsByBatch.get(id);
-      if (!snapshots) continue;
-      for (const [path, bytes] of snapshots) {
-        const target = join(options.acceptDir, basename(path));
-        writeFileSync(target, bytes, { flag: 'wx' });
-        report.copied.push(target);
+      for (const path of snapshotsByBatch.get(id)?.keys() ?? []) {
+        report.copied.push(join(options.acceptDir, basename(path)));
       }
     }
   }
 
+  // Both reports must be writable before accepted sheets become visible.
   writeFileSync(options.reportPath, JSON.stringify(report, null, 2) + '\n');
   writeFileSync(join(options.reviewDir, 'index.html'), reviewHtml(report));
+  if (options.acceptDir && report.copied.length > 0) {
+    mkdirSync(options.acceptDir, { recursive: true });
+    for (const id of report.accepted) {
+      for (const [path, bytes] of snapshotsByBatch.get(id) ?? []) {
+        writeFileSync(join(options.acceptDir, basename(path)), bytes, { flag: 'wx' });
+      }
+    }
+  }
   return report;
 }
 

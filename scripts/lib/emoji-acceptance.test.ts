@@ -6,6 +6,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -285,6 +286,52 @@ describe('runAcceptance: сквозная приёмка папки попытк
 
   afterAll(() => {
     rmSync(root, { recursive: true, force: true });
+  });
+
+  it('отклоняет конфликты выходов и ссылок до записи', async () => {
+    const source = join(attempt, 'batch-901.png');
+    const original = readFileSync(source);
+    const review = join(root, 'collision-review');
+    mkdirSync(join(review, 'ocr'), { recursive: true });
+    const options = {
+      dir: attempt,
+      manifest,
+      batchIds: ['batch-901'],
+      attempt: 1,
+      reviewDir: review,
+      reportPath: join(root, 'collision.json'),
+      ocrName: 'fake',
+      ocr: fakeOcr({}),
+    };
+    await expect(runAcceptance({ ...options, reportPath: source })).rejects.toThrow();
+    await expect(
+      runAcceptance({ ...options, reportPath: join(review, 'batch-901-1.webp') })
+    ).rejects.toThrow();
+    await expect(
+      runAcceptance({ ...options, reportPath: join(review, 'ocr', 'ocr-0001.png') })
+    ).rejects.toThrow();
+    const link = join(review, 'batch-901-1.webp');
+    symlinkSync(source, link);
+    await expect(runAcceptance(options)).rejects.toThrow();
+    expect(readFileSync(source)).toEqual(original);
+  });
+
+  it('не публикует листы при ошибке записи отчёта', async () => {
+    const destination = join(root, 'unwritable-accept');
+    await expect(
+      runAcceptance({
+        dir: attempt,
+        manifest,
+        batchIds: ['batch-901'],
+        attempt: 2,
+        acceptDir: destination,
+        reviewDir: join(root, 'unwritable-review'),
+        reportPath: join(root, 'missing-parent', 'report.json'),
+        ocrName: 'fake',
+        ocr: fakeOcr({}),
+      })
+    ).rejects.toThrow();
+    expect(existsSync(destination)).toBe(false);
   });
 
   it('публикует снимок исходника, прочитанный до OCR', async () => {

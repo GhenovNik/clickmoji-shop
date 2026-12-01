@@ -71,6 +71,7 @@ async function main(): Promise<number> {
   const report = await runAcceptance({
     dir,
     manifest,
+    manifestPath,
     batchIds: only ? batchIds(only) : undefined,
     attempt,
     acceptDir,
