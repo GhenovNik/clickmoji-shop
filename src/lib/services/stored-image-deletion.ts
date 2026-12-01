@@ -23,13 +23,14 @@ export type DeletionOptions = {
 export type DeletionResult = {
   // Files that storage confirmed as removed by this call.
   deleted: number;
-  // Requested keys that a stored URL names. They are kept, and nothing about them is deleted.
+  // Requested keys that a stored canonical URL names. They are kept, and nothing about them is deleted.
+  // An opaque stored URL never keeps a key, even one it contains.
   inUse: string[];
   // Requested keys that are not claimable (see isClaimableStoredFileKey). They are never claimed or
   // sent to storage.
   ineligible: string[];
-  // Stored URLs that the claim cannot resolve, by record. They are skipped: they never decide a
-  // deletion and never block the deletion of another file.
+  // Stored URLs that the claim cannot resolve to a canonical key, by record. They are skipped: they
+  // never decide a deletion and never block the deletion of any file.
   opaqueReferences: OpaqueReference[];
   // Keys that were claimed but not confirmed by storage (the failed batch and the batches after it).
   // They stay pending, and a later call retries them.

@@ -5,17 +5,21 @@ import { UTApi } from 'uploadthing/server';
 import { prisma } from '@/lib/prisma';
 import { isUploadthingPictureUrl } from '@/lib/services/catalog-inventory';
 import { deleteUnreferencedStoredImages } from '@/lib/services/stored-image-deletion';
-import { isClaimableStoredFileKey, storedFileKey } from '@/lib/services/stored-image-references';
+import {
+  canonicalStoredImageKey,
+  isClaimableStoredFileKey,
+} from '@/lib/services/stored-image-references';
 
 const utapi = new UTApi();
 
 // Only a picture on the UploadThing hosts the catalogue uses (`isUploadthingPictureUrl`) names a key
 // that may be claimed, so an external URL never chooses a file. That check rejects a non-default port
 // and a non-empty query; the default port `:443` and a bare `?` normalize to the same URL and pass.
-// The key itself must pass the claim boundary (isClaimableStoredFileKey).
+// The key is the URL's canonical key, the same one the database reads for that URL, and it must pass
+// the claim boundary (isClaimableStoredFileKey).
 function uploadThingFileKey(url: unknown) {
   if (typeof url !== 'string' || !isUploadthingPictureUrl(url)) return null;
-  const key = storedFileKey(url);
+  const key = canonicalStoredImageKey(url);
   return key && isClaimableStoredFileKey(key) ? key : null;
 }
 
@@ -41,7 +45,7 @@ export async function DELETE(request: Request) {
       );
     }
 
-    // Opaque stored URLs do not block this deletion: a stored URL decides it only by naming the key.
+    // Only a canonical stored URL of this key keeps the file. An opaque stored URL never blocks it.
     const result = await deleteUnreferencedStoredImages(prisma, utapi, [fileKey]);
     if (result.inUse.length > 0) {
       return NextResponse.json({ error: await apiText(request, 'imageInUse') }, { status: 409 });

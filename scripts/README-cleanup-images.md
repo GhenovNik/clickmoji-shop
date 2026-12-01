@@ -7,17 +7,18 @@ app for catalog writes and deletion commands.
 Before calling storage, deletion takes the exclusive guard row (the `stored_image_files` row with
 the empty key), then rechecks references in PostgreSQL. A stored URL that commits first keeps its
 file. Writers hold the guard while they commit, so the recheck sees every committed reference.
-Once the claim commits, database triggers reject a new URL that names a pending or deleted key, in
-any spelling (scheme, host, dot segments, escapes), while the deletion is pending and after it
-succeeds. A stale `REPEATABLE READ` writer fails on the guard. This also covers imports and other
-direct writes to the catalog tables.
+Once the claim commits, database triggers reject a new URL whose canonical key is a pending or deleted
+key, while the deletion is pending and after it succeeds. A canonical URL names its file in every
+supported spelling (see below). An opaque URL is accepted. A stale `REPEATABLE READ` writer fails on
+the guard. This also covers imports and other direct writes to the catalog tables.
 
 The reference set is read in PostgreSQL (`stored_image_reference_sources`): every product, variant,
 history snapshot, category and library picture, including all entries in `localizedImages` (whatever
 the language), and the legacy English columns (`imageUrlEn`, `productImageUrlEn`). Category pictures
-count regardless of `isCustom`. The matching is by key text, so a CDN alias or a query string refers
-to the same file when it contains the same key. Unicode emoji and user avatars are outside this
-cleanup.
+count regardless of `isCustom`. A file is named only when a stored canonical URL has exactly its key
+(equality, never a search inside a URL), so a CDN alias on a picture host, or a bare `?`, refers to
+the same file, while a longer key that contains the file's key does not. Unicode emoji and user
+avatars are outside this cleanup.
 
 ## Preview
 
@@ -64,24 +65,27 @@ Deletion is permanent. Pending and completed rows prevent stale URLs from being 
 picture again, upload it as a new file.
 
 The admin delete accepts only a picture on the catalogue UploadThing hosts (`utfs.io` and
-`3kv5vvupx6.ufs.sh`), with a key that passes the same claim check, and refuses any other URL before
-a claim. It answers 409 only when a stored URL names the file.
+`3kv5vvupx6.ufs.sh`) whose canonical key passes the same claim check, and refuses any other URL before
+a claim. It answers 409 only when a stored canonical URL names the file.
 
 ## Opaque picture URLs (AGE-1472)
 
-A picture URL is canonical when it is `https://utfs.io/f/<key>` or `https://3kv5vvupx6.ufs.sh/f/<key>`,
-with the default port `:443` or none, an empty query (a bare `?` or none), and a key that starts with a
-letter or digit. Every other non-empty picture URL is opaque. The canonical rule is the same in the
-database (`stored_image_canonical_key`) and in the application (`canonicalStoredImageKey`).
+The URL text is normalized first, as a browser resolves it: tab and line breaks are dropped and ASCII
+`%XX` escapes (0x21-0x7E) are decoded. A picture URL is then canonical when it is
+`https://utfs.io/f/<key>` or `https://3kv5vvupx6.ufs.sh/f/<key>`, with the default port `:443` or none,
+an empty query (a bare `?` or none), and a key that starts with a letter or digit. Its key is the
+canonical key. Every other non-empty picture URL is opaque. The rule is the same in the database
+(`stored_image_canonical_key`, with `stored_image_url_text`) and in the application
+(`canonicalStoredImageKey`, with `storedImageUrlText`). A storage key is claimable only when its own
+canonical URL reads back as that key (`isClaimableStoredFileKey`).
 
 What an opaque URL does:
 
-- It is **accepted** on write, before and after a file is removed. The guard refuses only a URL that
-  names a pending or deleted key.
+- It is **accepted** on write, before and after a file is removed, whatever key its text contains.
 - It is **never used to choose a file** for deletion. Files are only chosen from the UploadThing
   listing or from the admin request, and the admin request must be a catalogue URL.
-- It **does not block** the deletion of another file.
-- It **protects** a file only when its text literally contains that file's key.
+- It **does not block** the deletion of any file, and it **protects** none: not even a file whose key
+  its query or path contains.
 - It is **reported, not resolved**. Both the preview and a real run list each skipped record by table,
   record id and column (for example `products <id> localizedImages.unrecognized`). The URL text is
   never printed. A dictionary entry under a language other than `ru` or `en` is reported as
@@ -89,8 +93,9 @@ What an opaque URL does:
 
 ### Deliberate boundary
 
-A redirect behind an opaque URL is not followed, and no network request is made to resolve it. A
-stored opaque URL that redirects to a file whose key it does not contain does not protect that file.
-Deleting such a file is therefore possible. This is accepted: the catalogue import (AGE-1465) stores
-external picture URLs as given, and the cleanup must not depend on network resolution. To make a file
-safe from this, store its canonical URL, or remove the opaque record before the cleanup.
+Only a canonical URL proves a reference. A file that is stored under a non-canonical spelling (for
+example an upper-case host, a non-default port, or a path that is not `/f/<key>`) is not protected by
+that spelling, and deleting it is possible. This is accepted: the catalogue import (AGE-1465) stores
+external picture URLs as given, and the cleanup must not depend on network resolution or on searching
+URL text. To keep a file safe from this, store its canonical URL, or remove the opaque record before the
+cleanup.

@@ -123,9 +123,9 @@ describe.skipIf(!databaseUrl)('stored image deletion on disposable PostgreSQL', 
     }
   });
 
-  it('refuses an opaque alias that names the file, written while the file is being deleted', async () => {
+  it('refuses a canonical alias of the file, written while the file is being deleted', async () => {
     const { key, imageUrl, files, remove } = fixture();
-    const alias = `custom:${key}`;
+    const alias = `https://3kv5vvupx6.ufs.sh/f/${key}`;
     let refused = false;
     deleteFiles.mockImplementationOnce(async (keys: string | string[]) => {
       try {
@@ -183,13 +183,13 @@ describe.skipIf(!databaseUrl)('stored image deletion on disposable PostgreSQL', 
     expect(deleteFiles).not.toHaveBeenCalled();
   });
 
-  it('keeps a file that an opaque stored URL names by its text, even when it is written after the preview', async () => {
+  it('does not keep a file that only an opaque stored URL names by its text, written after the listing', async () => {
     const { key, imageUrl, files, storage } = fixture();
     const marker = randomUUID();
     const category = await db.category.create({
       data: { name: marker, nameEn: marker, emoji: 'x', order: -1 },
     });
-    // The escape decodes to the key's own text, so this opaque URL names the file.
+    // Not a canonical storage URL (its host is not a picture host), so it names no file and keeps none.
     const alias = `https://cdn.ufs.sh/f/${key.replace('-', '%2D')}?token=fixture#image`;
     const listFiles = storage.listFiles.getMockImplementation()!;
     storage.listFiles.mockImplementationOnce(async () => {
@@ -207,10 +207,10 @@ describe.skipIf(!databaseUrl)('stored image deletion on disposable PostgreSQL', 
 
     try {
       await cleanupStoredImages(db, storage);
-      expect(files.has(key)).toBe(true);
-      expect(deleteFiles).not.toHaveBeenCalled();
-      expect((await requestDelete(imageUrl)).status).toBe(409);
-      expect(deleteFiles).not.toHaveBeenCalled();
+      expect(files.has(key)).toBe(false);
+      expect(deleteFiles).toHaveBeenCalledExactlyOnceWith([key]);
+      expect((await requestDelete(imageUrl)).status).toBe(200);
+      expect(deleteFiles).toHaveBeenCalledExactlyOnceWith([key]);
     } finally {
       await db.product.deleteMany({ where: { categoryId: category.id } });
       await db.category.delete({ where: { id: category.id } });
@@ -260,12 +260,13 @@ describe.skipIf(!databaseUrl)('stored image deletion on disposable PostgreSQL', 
     expect((await requestDelete(imageUrl)).status).toBe(200);
     expect(deleteFiles).toHaveBeenCalledExactlyOnceWith([key]);
     expect(files.has(key)).toBe(false);
-    // A signed alias names the removed file by its text, so it is refused like the canonical URL.
+    // A query other than a bare `?` is not canonical, so this alias is opaque: it is accepted and names no file.
     await expect(
       db.emojiLibraryItem.create({
         data: { imageUrl: `${imageUrl}?signed=1`, name: key, source: 'upload' },
       })
-    ).rejects.toThrow('stored image is unavailable');
+    ).resolves.toBeDefined();
+    await db.emojiLibraryItem.deleteMany({ where: { imageUrl: `${imageUrl}?signed=1` } });
     await expect(
       db.emojiLibraryItem.create({
         data: { imageUrl, name: key, source: 'upload' },

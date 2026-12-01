@@ -31,11 +31,16 @@ export const CANONICAL_VECTORS: Array<[string, string | null]> = [
   ['https://utfs.io:8443/f/abc123.webp', null],
   ['https://utfs.io.example.com/f/abc123.webp', null],
   ['https://utfs.io/f/abc123.webp?format=jpg', null],
-  ['https://utfs.io/f/%61bc123.webp', null],
+  // Escapes of printable ASCII are decoded first, as a browser resolves them: this is the same file.
+  ['https://utfs.io/f/%61bc123.webp', 'abc123.webp'],
+  ['https://utfs.io/f/abc%3F123.webp', null],
+  ['https://utfs.io/f/abc%2F123.webp', null],
   ['https://utfs.io/f/.hidden', null],
   ['https://utfs.io/f/a/b', null],
   ['https://utfs.io/f/', null],
-  ['https://utfs.io/f/abc123.webp\n', null],
+  // Tab and line breaks are dropped first, as a browser drops them.
+  ['https://utfs.io/f/abc123.webp\n', 'abc123.webp'],
+  ['https://utfs.io/f/abc1\t23.webp', 'abc123.webp'],
   ['/f/abc123.webp', null],
   ['https://example.com/f/abc123.webp', null],
   ['', null],
@@ -283,25 +288,73 @@ describe.skipIf(!databaseUrl)('stored image guard on disposable PostgreSQL', () 
       }
     });
 
-    it('an opaque URL that names the key by its text protects the file', async () => {
+    it('an opaque URL that contains the exact key in its query or path does not protect that key', async () => {
       const key = newKey();
-      await product(`https://cdn.example.test/proxy?file=https://utfs.io/f/${key}`);
+      await product(`https://cdn.example.test/proxy?file=${key}`);
+      await product(`https://short.example.test/files/${key}`);
+      const s = storage();
+
+      expect(await deleteUnreferencedStoredImages(db, s, [key])).toMatchObject({
+        deleted: 1,
+        inUse: [],
+      });
+      expect(s.deleteFiles).toHaveBeenCalledTimes(1);
+      expect(await stateOf(key)).toBe('deleted');
+    });
+
+    it('an opaque URL that contains a removed key is still accepted on write, and an unrelated file is deleted', async () => {
+      const removed = newKey();
+      const unrelated = newKey();
+      await product(`https://cdn.example.test/proxy?file=${removed}`);
+      const s = storage();
+
+      expect(await deleteUnreferencedStoredImages(db, s, [unrelated])).toMatchObject({
+        deleted: 1,
+        inUse: [],
+      });
+      expect(await deleteUnreferencedStoredImages(db, s, [removed])).toMatchObject({ deleted: 1 });
+      expect(await stateOf(removed)).toBe('deleted');
+
+      await expect(
+        product(`https://cdn.example.test/proxy?file=${removed}`)
+      ).resolves.toBeDefined();
+      await expect(product(`https://short.example.test/${removed}`)).resolves.toBeDefined();
+    });
+
+    it('a canonical URL of a longer key that contains the requested key does not protect it', async () => {
+      const key = newKey();
+      const longer = `${key}-copy`;
+      await product(canonicalUrl(longer));
+      const s = storage();
+
+      expect(await deleteUnreferencedStoredImages(db, s, [key])).toMatchObject({
+        deleted: 1,
+        inUse: [],
+      });
+      expect(await stateOf(key)).toBe('deleted');
+      expect(await stateOf(longer)).toBeNull();
+      await expect(product(canonicalUrl(longer))).resolves.toBeDefined();
+    });
+
+    it('a canonical alias of the same key protects it, in every supported spelling', async () => {
+      const key = newKey();
+      await product(`https://3kv5vvupx6.ufs.sh:443/f/${key}?`);
       const s = storage();
 
       expect(await deleteUnreferencedStoredImages(db, s, [key])).toMatchObject({ inUse: [key] });
       expect(s.deleteFiles).not.toHaveBeenCalled();
+      expect(await stateOf(key)).toBeNull();
     });
 
-    it('after a removal an opaque URL is accepted, but a canonical or named URL of the removed file is refused', async () => {
+    it('after a removal an opaque URL is accepted, but a canonical URL of the removed file is refused', async () => {
       const key = newKey();
       await deleteUnreferencedStoredImages(db, storage(), [key]);
       expect(await stateOf(key)).toBe('deleted');
 
       await expect(product(opaqueUrl())).resolves.toBeDefined();
       await expect(product(canonicalUrl(key))).rejects.toThrow(UNAVAILABLE);
-      await expect(product(`https://cdn.example.test/proxy?file=${key}`)).rejects.toThrow(
-        UNAVAILABLE
-      );
+      // `%72` is `r`, the first character of every key here: the same file, spelled with an escape.
+      await expect(product(`https://utfs.io/f/%72${key.slice(1)}`)).rejects.toThrow(UNAVAILABLE);
     });
 
     it('a raw SQL writer may add an opaque URL while a file is pending, and not a URL that names it', async () => {
