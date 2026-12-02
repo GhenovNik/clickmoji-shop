@@ -6,6 +6,7 @@ import {
   existsSync,
   fchmodSync,
   fstatSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -1210,7 +1211,12 @@ async function ensureReviewWebps(params: {
           `Файл предпросмотра (${targetPath}) не совпадает с ожидаемым изображением; восстановление отменено, чтобы не перезаписать чужой или повреждённый файл`
         );
       }
-      writeFileAtomic(targetPath, source);
+      const tmpPath = writeAtomicTemp(targetPath, source);
+      try {
+        linkSync(tmpPath, targetPath);
+      } finally {
+        cleanupTempFile(tmpPath);
+      }
     }
   }
 }
