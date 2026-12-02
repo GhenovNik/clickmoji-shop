@@ -1,10 +1,11 @@
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   closeSync,
   constants,
   existsSync,
   fchmodSync,
-  linkSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -16,9 +17,9 @@ import {
   statSync,
   unlinkSync,
   writeFileSync,
-  writeSync,
 } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import {
   ACCEPT_COMMIT_PREFIX,
   ACCEPT_REPORT_PREFIX,
@@ -126,6 +127,9 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
   validateAttempt(options.attempt);
   const ids = new Set<string>();
   for (const batch of options.manifest) {
+    if (!/^[a-z0-9][a-z0-9_-]*$/.test(batch.batch)) {
+      throw new Error(`Некорректный идентификатор пачки: ${batch.batch}`);
+    }
     if (ids.has(batch.batch)) throw new Error(`Повтор пачки: ${batch.batch}`);
     ids.add(batch.batch);
     const cells = new Set<number>();
@@ -264,45 +268,39 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
 
   const runId = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   const canonicalReportPath = canonicalPath(options.reportPath);
-  const reportLockPath = join(
-    dirname(canonicalReportPath),
-    `.${basename(canonicalReportPath)}.lock`
-  );
-  const reviewLockPath = join(canonicalReviewDir, '.acceptance.lock');
-  activeRunIds.add(runId);
-  let reportLock: LockHandle | undefined;
-  let reviewLock: LockHandle | undefined;
+  const ocrDir = join(canonicalReviewDir, 'ocr');
+  const outputDirs = [dirname(canonicalReportPath), canonicalReviewDir];
+  if (ocrCount) outputDirs.push(ocrDir);
+  const canonicalAcceptDir = options.acceptDir ? canonicalPath(options.acceptDir) : undefined;
+  for (const output of [canonicalReportPath, ...outputDirs, canonicalAcceptDir]) {
+    if (output?.split(sep).some(isAcceptanceInternalName)) {
+      throw new Error(`Выходной путь зарезервирован приёмкой: ${output}`);
+    }
+  }
+  const outputLocks = new Map<string, number>();
 
   try {
-    if (dirname(canonicalReportPath) === canonicalReviewDir) {
-      mkdirSync(options.reviewDir, { recursive: true });
-      reportLock = acquireExclusiveLock(reportLockPath, runId, `Отчёт ${options.reportPath}`);
-      reviewLock = acquireExclusiveLock(
-        reviewLockPath,
-        runId,
-        `Папка просмотра ${options.reviewDir}`
-      );
-    } else {
-      reportLock = acquireExclusiveLock(reportLockPath, runId, `Отчёт ${options.reportPath}`);
-      mkdirSync(options.reviewDir, { recursive: true });
-      reviewLock = acquireExclusiveLock(
-        reviewLockPath,
-        runId,
-        `Папка просмотра ${options.reviewDir}`
-      );
+    // Creating the review tree also creates a shared report parent when both use a new directory.
+    mkdirSync(ocrCount ? ocrDir : canonicalReviewDir, { recursive: true });
+    for (const dir of [...new Set(outputDirs)].sort()) {
+      outputLocks.set(dir, acquireDirectoryLock(dir));
     }
 
     const htmlPath = join(options.reviewDir, 'index.html');
-    if (options.acceptDir && existsSync(options.acceptDir)) {
-      const recovered = await tryRecoverCommittedReport({
-        options,
-        batches,
-        discoveredByBatch,
-        runId,
-        htmlPath,
-      });
-      if (recovered) {
-        return recovered;
+    if (canonicalAcceptDir && existsSync(canonicalAcceptDir)) {
+      const recoveryLock = outputLocks.has(canonicalAcceptDir)
+        ? undefined
+        : acquireDirectoryLock(canonicalAcceptDir);
+      try {
+        const recovered = await tryRecoverCommittedReport({
+          options,
+          batches,
+          discoveredByBatch,
+          htmlPath,
+        });
+        if (recovered) return recovered;
+      } finally {
+        releaseDirectoryLock(recoveryLock);
       }
     }
 
@@ -440,7 +438,12 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
     // per-run `.accept-run` marker, persist the immutable pre-commit report payload, atomically commit
     // `.accept-commit-<runId>` as an irreversible boundary (never rolled back once observable to
     // import), and only then publish HTML & JSON reports.
-    if (options.acceptDir && report.status === 'ok' && report.accepted.length > 0) {
+    if (
+      options.acceptDir &&
+      canonicalAcceptDir &&
+      report.status === 'ok' &&
+      report.accepted.length > 0
+    ) {
       const acceptDir = options.acceptDir;
       const batchesToPublish: {
         id: string;
@@ -474,7 +477,7 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
       const priorReport = readFileState(options.reportPath);
       // Stage report & HTML temp files (and HTML backup) before touching --accept-dir.
       const stagedReports = stageReports(htmlPath, htmlContent, options.reportPath, reportContent);
-      const inputFingerprint = computeAcceptanceInputFingerprint({
+      const { fingerprint: inputFingerprint } = readAcceptanceInputs({
         options,
         batches,
         discoveredByBatch,
@@ -485,31 +488,19 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
       const pendingReportPath = join(acceptDir, `${ACCEPT_REPORT_PREFIX}${runId}.json`);
       const ownStagingDirs: string[] = [];
       const publishedBatchDirs: string[] = [];
-      const batchLocks: LockHandle[] = [];
-      let runLock: LockHandle | undefined;
+      let publicationLock: number | undefined;
       let commitMarkerTmp: string | undefined;
       let pendingReportTmp: string | undefined;
       let committed = false;
       let reportsCommitted = false;
       try {
         mkdirSync(acceptDir, { recursive: true });
-        for (const id of [...report.accepted].sort()) {
-          batchLocks.push(
-            acquireExclusiveLock(
-              join(acceptDir, `${ACCEPT_BATCH_LOCK_PREFIX}${id}`),
-              runId,
-              `Пачка ${id} в ${acceptDir}`
-            )
-          );
+        if (!outputLocks.has(canonicalAcceptDir)) {
+          publicationLock = acquireDirectoryLock(canonicalAcceptDir);
         }
         for (const id of report.accepted) {
-          prepareBatchTargetOrRecoverOrphan(acceptDir, id, runId);
+          prepareBatchTargetOrRecoverOrphan(acceptDir, id);
         }
-        runLock = acquireExclusiveLock(
-          join(acceptDir, `${ACCEPT_RUN_LOCK_PREFIX}${runId}`),
-          runId,
-          `Публикация ${runId}`
-        );
 
         commitMarkerTmp = writeAtomicTemp(commitMarkerPath, `${runId}\n`, 0o600);
         for (const batchPlan of batchesToPublish) {
@@ -575,14 +566,12 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
           version: 1,
           runId,
           inputFingerprint,
-          canonicalAcceptDir: canonicalPath(acceptDir),
+          canonicalAcceptDir,
           canonicalReviewDir,
           canonicalReportPath,
           canonicalHtmlPath: canonicalPath(htmlPath),
           priorHtml,
           priorReport,
-          htmlContent,
-          reportContent,
           report,
         };
         pendingReportTmp = writeAtomicTemp(
@@ -640,10 +629,7 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
             cleanupTempFile(join(batchPlan.targetDir, ACCEPT_RUN_MARKER_FILE));
           }
         }
-        releaseExclusiveLock(runLock);
-        while (batchLocks.length) {
-          releaseExclusiveLock(batchLocks.pop());
-        }
+        releaseDirectoryLock(publicationLock);
       }
 
       return report;
@@ -658,9 +644,7 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
     commitStagedReports(stagedReports);
     return report;
   } finally {
-    activeRunIds.delete(runId);
-    releaseExclusiveLock(reviewLock);
-    releaseExclusiveLock(reportLock);
+    for (const fd of outputLocks.values()) releaseDirectoryLock(fd);
   }
 }
 
@@ -739,117 +723,69 @@ function addReason(row: CellRow, reason: CellReason) {
   if (!row.reasons.includes(reason)) row.reasons.push(reason);
 }
 
-const ACCEPT_RUN_LOCK_PREFIX = '.accept-run-lock-';
-const ACCEPT_BATCH_LOCK_PREFIX = '.accept-batch-lock-';
-const activeRunIds = new Set<string>();
+const LEGACY_RUN_LOCK_PREFIX = '.accept-run-lock-';
 
-type LockPayload = { pid: number; runId: string };
-type LockHandle = { lockPath: string; runId: string };
+function isAcceptanceInternalName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return (
+    (lower.startsWith('.') && lower.endsWith('.lock')) ||
+    lower.startsWith('.accept-') ||
+    lower.startsWith('..accept-')
+  );
+}
 
-function isPidAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
+// The child flocks an inherited descriptor for the same open file description. Node keeps
+// that descriptor open until the critical section ends, so exit or SIGKILL releases the lock.
+const LOCK_DIRECTORY = `
+use Fcntl qw(:flock);
+use Errno qw(EAGAIN EWOULDBLOCK);
+open(my $fh, '<&=3') or die "open inherited descriptor: $!";
+exit 0 if flock($fh, LOCK_EX | LOCK_NB);
+exit 75 if $! == EAGAIN || $! == EWOULDBLOCK;
+die "flock: $!";
+`;
+
+function acquireDirectoryLock(path: string): number {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
   try {
-    process.kill(pid, 0);
-    return true;
+    const result = spawnSync('/usr/bin/perl', ['-e', LOCK_DIRECTORY], {
+      stdio: ['ignore', 'ignore', 'pipe', fd],
+      encoding: 'utf8',
+    });
+    if (result.status === 75) {
+      throw new Error(`Каталог ${path} уже используется другим запуском приёмки`);
+    }
+    if (result.error || result.status !== 0) {
+      throw new Error(
+        `Не удалось заблокировать каталог ${path}: ${result.error?.message ?? result.stderr}`
+      );
+    }
+    return fd;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
+    closeSync(fd);
+    throw error;
   }
 }
 
-function readLockPayload(lockPath: string): LockPayload | undefined {
+function releaseDirectoryLock(fd: number | undefined): void {
+  if (fd !== undefined) closeSync(fd);
+}
+
+// Retain the liveness check for uncommitted transactions written by the old CLI.
+function hasLiveLegacyOwner(acceptDir: string, runId: string): boolean {
+  const lockPath = join(acceptDir, `${LEGACY_RUN_LOCK_PREFIX}${runId}`);
   const stat = lstatSync(lockPath, { throwIfNoEntry: false });
-  if (!stat) return undefined;
-  if (stat.isSymbolicLink() || !stat.isFile()) {
+  if (!stat) return false;
+  if (!stat.isFile() || stat.isSymbolicLink()) {
     throw new Error(`Некорректный файл блокировки: ${lockPath}`);
   }
   try {
-    const parsed = JSON.parse(readFileSync(lockPath, 'utf8')) as Partial<LockPayload>;
-    if (
-      typeof parsed.pid === 'number' &&
-      Number.isInteger(parsed.pid) &&
-      parsed.pid > 0 &&
-      typeof parsed.runId === 'string' &&
-      VALID_ACCEPT_RUN_ID.test(parsed.runId)
-    ) {
-      return { pid: parsed.pid, runId: parsed.runId };
-    }
-  } catch {
-    /* unreadable or invalid lock payload */
-  }
-  return undefined;
-}
-
-function isLockPayloadAlive(payload: LockPayload | undefined): boolean {
-  if (!payload) return false;
-  return activeRunIds.has(payload.runId) || isPidAlive(payload.pid);
-}
-
-// Acquires a fail-fast exclusive lock via atomic temp write + linkSync, automatically recovering
-// stale locks whose owning PID is no longer alive (e.g. after SIGKILL).
-function acquireExclusiveLock(lockPath: string, runId: string, description: string): LockHandle {
-  const existingStat = lstatSync(lockPath, { throwIfNoEntry: false });
-  if (existingStat?.isSymbolicLink()) {
-    throw new Error(`Файл блокировки не должен быть символьной ссылкой: ${lockPath}`);
-  }
-  const tmpPath = `${lockPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  let fd: number | undefined;
-  let created = false;
-  try {
-    fd = openSync(tmpPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
-    created = true;
-    const payload = JSON.stringify({ pid: process.pid, runId }) + '\n';
-    writeSync(fd, payload, 0, 'utf8');
-    closeSync(fd);
-    fd = undefined;
-
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        linkSync(tmpPath, lockPath);
-        return { lockPath, runId };
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-        const holder = readLockPayload(lockPath);
-        if (!holder) {
-          throw new Error(`${description} заблокирован неизвестным файлом блокировки: ${lockPath}`);
-        }
-        if (isLockPayloadAlive(holder)) {
-          throw new Error(
-            `${description} уже используется другим запуском приёмки (PID ${holder.pid})`
-          );
-        }
-        // Only clear a stale lock if it still belongs to the same dead holder we inspected.
-        const current = readLockPayload(lockPath);
-        if (current && current.runId === holder.runId && current.pid === holder.pid) {
-          try {
-            unlinkSync(lockPath);
-          } catch (unlinkError) {
-            if ((unlinkError as NodeJS.ErrnoException).code !== 'ENOENT') throw unlinkError;
-          }
-        }
-      }
-    }
-    throw new Error(`${description} уже используется другим запуском приёмки`);
-  } finally {
-    if (fd !== undefined) {
-      try {
-        closeSync(fd);
-      } catch {
-        /* ignore close error */
-      }
-    }
-    if (created) cleanupTempFile(tmpPath);
-  }
-}
-
-function releaseExclusiveLock(handle: LockHandle | undefined): void {
-  if (!handle) return;
-  try {
-    const holder = readLockPayload(handle.lockPath);
-    if (holder && holder.runId === handle.runId) {
-      unlinkSync(handle.lockPath);
-    }
-  } catch {
-    /* ignore release error */
+    const owner = JSON.parse(readFileSync(lockPath, 'utf8'));
+    if (owner?.runId !== runId || !Number.isInteger(owner.pid) || owner.pid <= 0) return false;
+    process.kill(owner.pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
 
@@ -872,67 +808,30 @@ function isCommitMarkerPresent(acceptDir: string, runId: string): boolean {
   return Boolean(commitStat && !commitStat.isSymbolicLink() && commitStat.isFile());
 }
 
-// Removes only uncommitted directories and temp artifacts belonging to one dead runId; never
-// touches committed batches or sibling directories belonging to other runs.
-function cleanupDeadUncommittedRun(
-  acceptDir: string,
-  deadRunId: string,
-  targetBatchId: string,
-  currentRunId?: string
-): void {
-  if (isCommitMarkerPresent(acceptDir, deadRunId)) return;
-  rmSync(join(acceptDir, targetBatchId), { recursive: true, force: true });
-
+// The accept-directory lock serializes publishers and orphan cleanup for this entire directory.
+function cleanupDeadUncommittedRun(acceptDir: string, deadRunId: string): void {
   for (const entry of readdirSync(acceptDir, { withFileTypes: true })) {
     const entryPath = join(acceptDir, entry.name);
     if (
-      !entry.isDirectory() &&
-      (entry.name.startsWith(`${ACCEPT_COMMIT_PREFIX}${deadRunId}.tmp-`) ||
-        entry.name.startsWith(`${ACCEPT_REPORT_PREFIX}${deadRunId}.json.tmp-`) ||
+      entry.isFile() &&
+      (entry.name.startsWith(`.${ACCEPT_COMMIT_PREFIX}${deadRunId}.tmp-`) ||
+        entry.name.startsWith(`.${ACCEPT_REPORT_PREFIX}${deadRunId}.json.tmp-`) ||
         entry.name === `${ACCEPT_REPORT_PREFIX}${deadRunId}.json`)
     ) {
       cleanupTempFile(entryPath);
-      continue;
     }
-    if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
-    const isStaging = entry.name.startsWith(ACCEPT_STAGING_PREFIX);
-    if (entry.name.startsWith('.') && !isStaging) continue;
-    if (readValidRunMarker(entryPath) !== deadRunId) continue;
-    if (isCommitMarkerPresent(acceptDir, deadRunId)) return;
-
-    if (isStaging) {
+    if (
+      entry.isDirectory() &&
+      (!entry.name.startsWith('.') || entry.name.startsWith(ACCEPT_STAGING_PREFIX)) &&
+      readValidRunMarker(entryPath) === deadRunId
+    ) {
       rmSync(entryPath, { recursive: true, force: true });
-      continue;
-    }
-    // Sibling batch directory from the same dead uncommitted transaction: guard with its batch lock.
-    let siblingLock: LockHandle | undefined;
-    try {
-      siblingLock = acquireExclusiveLock(
-        join(acceptDir, `${ACCEPT_BATCH_LOCK_PREFIX}${entry.name}`),
-        currentRunId ?? `cleanup-${process.pid}`,
-        `Пачка ${entry.name}`
-      );
-      if (
-        readValidRunMarker(entryPath) === deadRunId &&
-        !isCommitMarkerPresent(acceptDir, deadRunId)
-      ) {
-        rmSync(entryPath, { recursive: true, force: true });
-      }
-    } catch {
-      /* leave sibling untouched if another process currently holds its batch lock */
-    } finally {
-      releaseExclusiveLock(siblingLock);
     }
   }
-
-  cleanupTempFile(join(acceptDir, `${ACCEPT_RUN_LOCK_PREFIX}${deadRunId}`));
+  cleanupTempFile(join(acceptDir, `${LEGACY_RUN_LOCK_PREFIX}${deadRunId}`));
 }
 
-function prepareBatchTargetOrRecoverOrphan(
-  acceptDir: string,
-  batch: string,
-  currentRunId: string
-): void {
+function prepareBatchTargetOrRecoverOrphan(acceptDir: string, batch: string): void {
   const alreadyError = () =>
     new Error(
       `${batch} уже есть в --accept-dir: одна пачка берётся из одной попытки, сначала уберите старую`
@@ -948,11 +847,10 @@ function prepareBatchTargetOrRecoverOrphan(
     if (!orphanRunId || isCommitMarkerPresent(acceptDir, orphanRunId)) {
       throw alreadyError();
     }
-    const runLock = readLockPayload(join(acceptDir, `${ACCEPT_RUN_LOCK_PREFIX}${orphanRunId}`));
-    if (activeRunIds.has(orphanRunId) || isLockPayloadAlive(runLock)) {
+    if (hasLiveLegacyOwner(acceptDir, orphanRunId)) {
       throw new Error(`Публикация пачки ${batch} уже выполняется другим процессом`);
     }
-    cleanupDeadUncommittedRun(acceptDir, orphanRunId, batch, currentRunId);
+    cleanupDeadUncommittedRun(acceptDir, orphanRunId);
   }
 
   const files = findBatchFiles(acceptDir, batch);
@@ -976,8 +874,6 @@ type PendingCommittedReport = {
   canonicalHtmlPath: string;
   priorHtml: FileState;
   priorReport: FileState;
-  htmlContent: string;
-  reportContent: string;
   report: AcceptanceReport;
 };
 
@@ -1017,41 +913,196 @@ function isFileStateShape(value: unknown): value is FileState {
   const candidate = value as Partial<FileState>;
   if (typeof candidate.existed !== 'boolean') return false;
   return candidate.existed
-    ? typeof candidate.sha256 === 'string' && candidate.sha256.length > 0
+    ? typeof candidate.sha256 === 'string' && /^[a-f0-9]{64}$/.test(candidate.sha256)
     : candidate.sha256 === undefined;
 }
 
-function isPendingCommittedReport(value: unknown): value is PendingCommittedReport {
-  if (!value || typeof value !== 'object') return false;
-  const candidate = value as Partial<PendingCommittedReport>;
-  return (
-    candidate.version === 1 &&
-    typeof candidate.runId === 'string' &&
-    VALID_ACCEPT_RUN_ID.test(candidate.runId) &&
-    typeof candidate.inputFingerprint === 'string' &&
-    typeof candidate.canonicalAcceptDir === 'string' &&
-    typeof candidate.canonicalReviewDir === 'string' &&
-    typeof candidate.canonicalReportPath === 'string' &&
-    typeof candidate.canonicalHtmlPath === 'string' &&
-    isFileStateShape(candidate.priorHtml) &&
-    isFileStateShape(candidate.priorReport) &&
-    typeof candidate.htmlContent === 'string' &&
-    typeof candidate.reportContent === 'string' &&
-    Boolean(candidate.report) &&
-    typeof candidate.report === 'object' &&
-    Array.isArray(candidate.report.accepted) &&
-    Array.isArray(candidate.report.copied) &&
-    Array.isArray(candidate.report.batches)
-  );
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
 }
 
-function computeAcceptanceInputFingerprint(params: {
+function parseRecoveryRow(
+  value: unknown,
+  batch: ManifestBatch,
+  cell: ManifestBatch['cells'][number],
+  locale: CellRow['locale']
+): CellRow | undefined {
+  const row = asRecord(value);
+  const kind = batch.kind ?? 'universal';
+  if (
+    !row ||
+    row.batch !== batch.batch ||
+    row.kind !== kind ||
+    row.cell !== cell.cell ||
+    row.name !== cell.name ||
+    row.locale !== locale ||
+    !Array.isArray(row.reasons) ||
+    !row.reasons.every(
+      (reason): reason is CellReason =>
+        typeof reason === 'string' && Object.hasOwn(REASON_TEXT, reason)
+    ) ||
+    new Set(row.reasons).size !== row.reasons.length ||
+    row.ok !== (row.reasons.length === 0)
+  ) {
+    return undefined;
+  }
+  const result = rowFor(batch, cell, locale, row.reasons);
+  const { bytes, edgeMaxAlpha, whiteFillShare, ocrTexts } = row;
+  if (bytes !== undefined) {
+    if (typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 0) return undefined;
+    result.bytes = bytes;
+  }
+  if (edgeMaxAlpha !== undefined) {
+    if (
+      typeof edgeMaxAlpha !== 'number' ||
+      !Number.isInteger(edgeMaxAlpha) ||
+      edgeMaxAlpha < 0 ||
+      edgeMaxAlpha > 255
+    )
+      return undefined;
+    result.edgeMaxAlpha = edgeMaxAlpha;
+  }
+  if (whiteFillShare !== undefined) {
+    if (
+      typeof whiteFillShare !== 'number' ||
+      whiteFillShare < 0 ||
+      whiteFillShare > 1 ||
+      !Number.isFinite(whiteFillShare)
+    )
+      return undefined;
+    result.whiteFillShare = whiteFillShare;
+  }
+  if (ocrTexts !== undefined) {
+    if (
+      kind !== 'universal' ||
+      !Array.isArray(ocrTexts) ||
+      !ocrTexts.every((text) => typeof text === 'string')
+    )
+      return undefined;
+    result.ocrTexts = ocrTexts;
+  }
+  return result;
+}
+
+// Mirror the order in which readBatchImages reads the sheets and single-cell overrides.
+// Every accepted row has a picture, so both text locales and all selected overrides were read.
+function acceptedSources(batch: ManifestBatch, files: BatchFiles): string[] {
+  const sources = new Set<string>();
+  const add = (path: string | undefined) => {
+    if (path) sources.add(path);
+  };
+  add(files.sheet);
+  if (batch.kind === 'text') add(files.sheetEn);
+  for (const cell of batch.cells) {
+    const single = files.cells.get(cell.cell);
+    add(single?.ru);
+    if (batch.kind === 'text') add(single?.en);
+  }
+  return [...sources];
+}
+
+type RecoveryFile = { batch: string; source: string; destination: string };
+
+function parseRecoveryReport(
+  value: unknown,
+  options: AcceptanceOptions,
+  acceptDir: string,
+  batches: ManifestBatch[],
+  discoveredByBatch: Map<string, BatchFiles>
+): { report: AcceptanceReport; files: RecoveryFile[] } | undefined {
+  const raw = asRecord(value);
+  if (
+    !raw ||
+    raw.attempt !== options.attempt ||
+    raw.dir !== options.dir ||
+    raw.ocr !== options.ocrName ||
+    raw.status !== 'ok' ||
+    (raw.ocrError !== undefined && typeof raw.ocrError !== 'string') ||
+    !Array.isArray(raw.batches) ||
+    raw.batches.length !== batches.length
+  ) {
+    return undefined;
+  }
+  const report: AcceptanceReport = {
+    attempt: options.attempt,
+    dir: options.dir,
+    ocr: options.ocrName,
+    status: 'ok',
+    batches: [],
+    accepted: [],
+    retry: [],
+    manual: [],
+    failures: [],
+    copied: [],
+  };
+  if (raw.ocrError !== undefined) report.ocrError = raw.ocrError;
+  const files: RecoveryFile[] = [];
+  for (const [index, batch] of batches.entries()) {
+    const entry = asRecord(raw.batches[index]);
+    const kind = batch.kind ?? 'universal';
+    if (
+      !entry ||
+      entry.batch !== batch.batch ||
+      entry.kind !== kind ||
+      (entry.error !== undefined && typeof entry.error !== 'string') ||
+      !Array.isArray(entry.rows)
+    )
+      return undefined;
+
+    const rows: CellRow[] = [];
+    for (const cell of batch.cells) {
+      for (const locale of localesOf(batch)) {
+        const row = parseRecoveryRow(entry.rows[rows.length], batch, cell, locale);
+        if (!row) return undefined;
+        rows.push(row);
+        for (const reason of row.reasons) {
+          report.failures.push({ batch: batch.batch, cell: cell.cell, locale, reason });
+        }
+      }
+    }
+    if (entry.rows.length !== rows.length) return undefined;
+    const decision = decideBatch(rows, options.attempt);
+    if (entry.decision !== decision) return undefined;
+    report.batches.push({ batch: batch.batch, kind, decision, error: entry.error, rows });
+    report[decision].push(batch.batch);
+    if (decision !== 'accepted') continue;
+    const discovered = discoveredByBatch.get(batch.batch);
+    if (!discovered) return undefined;
+    const sources = acceptedSources(batch, discovered);
+    if (
+      sources.length === 0 ||
+      new Set(sources.map((source) => basename(source))).size !== sources.length
+    ) {
+      return undefined;
+    }
+    for (const source of sources) {
+      files.push({
+        batch: batch.batch,
+        source,
+        destination: join(acceptDir, batch.batch, basename(source)),
+      });
+    }
+  }
+  report.copied = files.map(({ destination }) => destination);
+  const derivedKeys = ['accepted', 'retry', 'manual', 'failures', 'copied'] as const;
+  if (
+    !report.accepted.length ||
+    derivedKeys.some((key) => !isDeepStrictEqual(raw[key], report[key]))
+  ) {
+    return undefined;
+  }
+  return { report, files };
+}
+
+function readAcceptanceInputs(params: {
   options: AcceptanceOptions;
   batches: ManifestBatch[];
   discoveredByBatch: Map<string, BatchFiles>;
   existingSnapshots?: Map<string, Map<string, Buffer>>;
-}): string {
+}): { fingerprint: string; digests: Map<string, string> } {
   const { options, batches, discoveredByBatch, existingSnapshots } = params;
+  const digests = new Map<string, string>();
   const sourceEntries = batches.map((batch) => {
     const files = discoveredByBatch.get(batch.batch);
     const snapshotMap = existingSnapshots?.get(batch.batch);
@@ -1065,7 +1116,9 @@ function computeAcceptanceInputFingerprint(params: {
               return { name: basename(filePath), sha256: null };
             }
           }
-          return { name: basename(filePath), sha256: sha256Hex(bytes) };
+          const sha256 = sha256Hex(bytes);
+          digests.set(filePath, sha256);
+          return { name: basename(filePath), sha256 };
         })
       : [];
     return {
@@ -1075,7 +1128,7 @@ function computeAcceptanceInputFingerprint(params: {
       files: fileDigests,
     };
   });
-  return sha256Hex(
+  const fingerprint = sha256Hex(
     JSON.stringify({
       attempt: options.attempt,
       dir: canonicalPath(options.dir),
@@ -1086,6 +1139,7 @@ function computeAcceptanceInputFingerprint(params: {
       batches: sourceEntries,
     })
   );
+  return { fingerprint, digests };
 }
 
 // Returns true when targetPath is safe to overwrite (matches pre-commit state), false when it
@@ -1114,8 +1168,9 @@ async function ensureMissingReviewWebps(params: {
   batches: ManifestBatch[];
   discoveredByBatch: Map<string, BatchFiles>;
   report: AcceptanceReport;
+  digests: Map<string, string>;
 }): Promise<void> {
-  const { options, batches, discoveredByBatch, report } = params;
+  const { options, batches, discoveredByBatch, report, digests } = params;
   const batchMap = new Map(batches.map((b) => [b.batch, b]));
   for (const batchReport of report.batches) {
     const missingCells = batchReport.rows.filter(
@@ -1133,39 +1188,52 @@ async function ensureMissingReviewWebps(params: {
     const batch = batchMap.get(batchReport.batch);
     const files = batch ? discoveredByBatch.get(batch.batch) : undefined;
     if (!batch || !files) continue;
-    const images = await readBatchImages(batch, files, (path) => readFileSync(path));
+    const images = await readBatchImages(batch, files, (path) => {
+      const bytes = readFileSync(path);
+      if (sha256Hex(bytes) !== digests.get(path)) {
+        throw new Error(`Входной файл изменён во время восстановления: ${path}`);
+      }
+      return bytes;
+    });
     for (const row of missingCells) {
       const pic = images.get(row.cell);
       const source = row.locale === 'ru' ? pic?.ru : pic?.en;
       if (!source) continue;
       const name = `${batch.batch}-${row.cell}${row.locale === 'en' ? '-en' : ''}.webp`;
-      writeFileSync(join(options.reviewDir, name), source);
+      writeFileSync(join(options.reviewDir, name), source, { flag: 'wx' });
     }
   }
 }
 
-function verifyCommittedBatchesIntact(acceptDir: string, record: PendingCommittedReport): void {
-  for (const batchId of record.report.accepted) {
-    const batchDir = join(acceptDir, batchId);
+function verifyCommittedBatchesIntact(
+  acceptDir: string,
+  runId: string,
+  accepted: string[],
+  files: RecoveryFile[],
+  digests: Map<string, string>
+): void {
+  const canonicalAcceptDir = canonicalPath(acceptDir);
+  for (const batchId of accepted) {
+    const batchDir = join(canonicalAcceptDir, batchId);
     const dirStat = lstatSync(batchDir, { throwIfNoEntry: false });
     if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
       throw new Error(`Зафиксированный каталог пачки отсутствует или повреждён: ${batchDir}`);
     }
     const markerStat = lstatSync(join(batchDir, ACCEPT_RUN_MARKER_FILE), { throwIfNoEntry: false });
-    if (markerStat) {
-      if (readValidRunMarker(batchDir) !== record.runId) {
-        throw new Error(`Каталог пачки ${batchId} принадлежит другому запуску`);
-      }
+    if (markerStat && readValidRunMarker(batchDir) !== runId) {
+      throw new Error(`Каталог пачки ${batchId} принадлежит другому запуску`);
     }
-    const expectedFiles = record.report.copied.filter(
-      (destPath) => basename(dirname(destPath)) === batchId
-    );
-    for (const destPath of expectedFiles) {
-      const filePath = join(batchDir, basename(destPath));
-      const stat = lstatSync(filePath, { throwIfNoEntry: false });
-      if (!stat || stat.isSymbolicLink() || !stat.isFile()) {
-        throw new Error(`Файл зафиксированной пачки отсутствует: ${filePath}`);
-      }
+  }
+  for (const { batch, source, destination } of files) {
+    const filePath = join(canonicalAcceptDir, batch, basename(destination));
+    const stat = lstatSync(filePath, { throwIfNoEntry: false });
+    if (
+      !stat ||
+      !stat.isFile() ||
+      canonicalPath(filePath) !== filePath ||
+      sha256Hex(readFileSync(filePath)) !== digests.get(source)
+    ) {
+      throw new Error(`Файл зафиксированной пачки отсутствует или изменён: ${filePath}`);
     }
   }
 }
@@ -1174,138 +1242,110 @@ async function tryRecoverCommittedReport(params: {
   options: AcceptanceOptions;
   batches: ManifestBatch[];
   discoveredByBatch: Map<string, BatchFiles>;
-  runId: string;
   htmlPath: string;
 }): Promise<AcceptanceReport | undefined> {
-  const { options, batches, discoveredByBatch, runId, htmlPath } = params;
+  const { options, batches, discoveredByBatch, htmlPath } = params;
   const acceptDir = options.acceptDir;
-  if (!acceptDir || !existsSync(acceptDir)) return undefined;
+  if (!acceptDir) return undefined;
 
   const canonicalAcceptDir = canonicalPath(acceptDir);
   const canonicalReviewDir = canonicalPath(options.reviewDir);
   const canonicalReportPath = canonicalPath(options.reportPath);
-  const canonicalHtmlPath = canonicalPath(htmlPath);
+  const canonicalHtmlPath = join(canonicalReviewDir, 'index.html');
+  let inputs: ReturnType<typeof readAcceptanceInputs> | undefined;
 
-  const candidates: { path: string; record: PendingCommittedReport }[] = [];
   for (const entry of readdirSync(acceptDir, { withFileTypes: true })) {
     if (
+      !entry.isFile() ||
       !entry.name.startsWith(ACCEPT_REPORT_PREFIX) ||
-      !entry.name.endsWith('.json') ||
-      entry.name.includes('.tmp-')
+      !entry.name.endsWith('.json')
     ) {
       continue;
     }
-    const pendingPath = join(acceptDir, entry.name);
-    const stat = lstatSync(pendingPath, { throwIfNoEntry: false });
-    if (!stat || stat.isSymbolicLink() || !stat.isFile()) continue;
-    let parsed: unknown;
+    const runId = entry.name.slice(ACCEPT_REPORT_PREFIX.length, -'.json'.length);
+    if (!VALID_ACCEPT_RUN_ID.test(runId) || !isCommitMarkerPresent(acceptDir, runId)) continue;
+    const pendingPath = join(canonicalAcceptDir, entry.name);
+    let record: Record<string, unknown> | undefined;
     try {
-      parsed = JSON.parse(readFileSync(pendingPath, 'utf8'));
+      const fd = openSync(
+        pendingPath,
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+      );
+      try {
+        if (!fstatSync(fd).isFile()) continue;
+        record = asRecord(JSON.parse(readFileSync(fd, 'utf8')));
+      } finally {
+        closeSync(fd);
+      }
     } catch {
       continue;
     }
-    if (!isPendingCommittedReport(parsed)) continue;
+    if (!record || typeof record.inputFingerprint !== 'string') continue;
+    inputs ??= readAcceptanceInputs({ options, batches, discoveredByBatch });
+    if (record.inputFingerprint !== inputs.fingerprint) continue;
+
+    const invalidRecord = () => new Error(`Некорректная запись восстановления: ${pendingPath}`);
     if (
-      parsed.canonicalAcceptDir !== canonicalAcceptDir ||
-      parsed.canonicalReviewDir !== canonicalReviewDir ||
-      parsed.canonicalReportPath !== canonicalReportPath ||
-      parsed.canonicalHtmlPath !== canonicalHtmlPath
+      record.version !== 1 ||
+      record.runId !== runId ||
+      record.canonicalAcceptDir !== canonicalAcceptDir ||
+      record.canonicalReviewDir !== canonicalReviewDir ||
+      record.canonicalReportPath !== canonicalReportPath ||
+      record.canonicalHtmlPath !== canonicalHtmlPath ||
+      !isFileStateShape(record.priorHtml) ||
+      !isFileStateShape(record.priorReport)
     ) {
-      continue;
+      throw invalidRecord();
     }
-    if (!isCommitMarkerPresent(acceptDir, parsed.runId)) continue;
-    const ownerLock = readLockPayload(join(acceptDir, `${ACCEPT_RUN_LOCK_PREFIX}${parsed.runId}`));
-    if (activeRunIds.has(parsed.runId) || isLockPayloadAlive(ownerLock)) continue;
-    candidates.push({ path: pendingPath, record: parsed });
-  }
-
-  if (candidates.length === 0) return undefined;
-
-  const currentFingerprint = computeAcceptanceInputFingerprint({
-    options,
-    batches,
-    discoveredByBatch,
-  });
-  const match = candidates.find(
-    (candidate) => candidate.record.inputFingerprint === currentFingerprint
-  );
-  if (!match) return undefined;
-
-  const { path: pendingPath, record } = match;
-  const batchLocks: LockHandle[] = [];
-  let runLock: LockHandle | undefined;
-  try {
-    for (const id of [...record.report.accepted].sort()) {
-      batchLocks.push(
-        acquireExclusiveLock(
-          join(acceptDir, `${ACCEPT_BATCH_LOCK_PREFIX}${id}`),
-          runId,
-          `Пачка ${id} в ${acceptDir}`
-        )
-      );
-    }
-    runLock = acquireExclusiveLock(
-      join(acceptDir, `${ACCEPT_RUN_LOCK_PREFIX}${runId}`),
-      runId,
-      `Восстановление отчёта ${runId}`
+    const recovery = parseRecoveryReport(
+      record.report,
+      options,
+      acceptDir,
+      batches,
+      discoveredByBatch
     );
+    if (!recovery) throw invalidRecord();
+    if (hasLiveLegacyOwner(acceptDir, runId)) continue;
 
-    if (
-      !lstatSync(pendingPath, { throwIfNoEntry: false }) ||
-      !isCommitMarkerPresent(acceptDir, record.runId)
-    ) {
-      return undefined;
-    }
-
-    verifyCommittedBatchesIntact(acceptDir, record);
-
-    const writeHtml = assertCanSafelyRestoreTarget(
-      htmlPath,
-      record.priorHtml,
-      record.htmlContent,
-      'HTML-отчёт'
-    );
-    const writeReport = assertCanSafelyRestoreTarget(
-      options.reportPath,
-      record.priorReport,
-      record.reportContent,
-      'JSON-отчёт'
-    );
+    const { report, files } = recovery;
+    verifyCommittedBatchesIntact(acceptDir, runId, report.accepted, files, inputs.digests);
+    const htmlContent = reviewHtml(report);
+    const reportContent = JSON.stringify(report, null, 2) + '\n';
+    const { priorHtml, priorReport } = record;
+    const checkTargets = () => ({
+      writeHtml: assertCanSafelyRestoreTarget(htmlPath, priorHtml, htmlContent, 'HTML-отчёт'),
+      writeReport: assertCanSafelyRestoreTarget(
+        options.reportPath,
+        priorReport,
+        reportContent,
+        'JSON-отчёт'
+      ),
+    });
+    checkTargets();
 
     await ensureMissingReviewWebps({
       options,
       batches,
       discoveredByBatch,
-      report: record.report,
+      report,
+      digests: inputs.digests,
     });
 
-    if (writeHtml || writeReport) {
-      const staged = stageReports(
-        htmlPath,
-        record.htmlContent,
-        options.reportPath,
-        record.reportContent,
-        { writeHtml, writeReport }
+    verifyCommittedBatchesIntact(acceptDir, runId, report.accepted, files, inputs.digests);
+    const targets = checkTargets();
+    if (targets.writeHtml || targets.writeReport) {
+      commitStagedReports(
+        stageReports(htmlPath, htmlContent, options.reportPath, reportContent, targets)
       );
-      commitStagedReports(staged);
     }
-
     cleanupTempFile(pendingPath);
-    for (const batchId of record.report.accepted) {
+    for (const batchId of report.accepted) {
       cleanupTempFile(join(acceptDir, batchId, ACCEPT_RUN_MARKER_FILE));
     }
-    const deadRunLockPath = join(acceptDir, `${ACCEPT_RUN_LOCK_PREFIX}${record.runId}`);
-    if (!isLockPayloadAlive(readLockPayload(deadRunLockPath))) {
-      cleanupTempFile(deadRunLockPath);
-    }
-
-    return record.report;
-  } finally {
-    releaseExclusiveLock(runLock);
-    while (batchLocks.length) {
-      releaseExclusiveLock(batchLocks.pop());
-    }
+    cleanupTempFile(join(acceptDir, `${LEGACY_RUN_LOCK_PREFIX}${runId}`));
+    return report;
   }
+  return undefined;
 }
 
 function fileIdentity(targetPath: string): string | undefined {

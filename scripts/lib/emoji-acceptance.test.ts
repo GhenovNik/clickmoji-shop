@@ -19,6 +19,7 @@ import sharp from 'sharp';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   ACCEPT_COMMIT_PREFIX,
+  ACCEPT_REPORT_PREFIX,
   ACCEPT_RUN_MARKER_FILE,
   type ManifestBatch,
 } from '../../src/lib/services/emoji-batch-import';
@@ -86,7 +87,7 @@ import {
   type OcrRecognizer,
 } from './emoji-acceptance';
 import { visionOcrRecognizer } from './emoji-acceptance-ocr';
-import { runAcceptance } from './emoji-acceptance-run';
+import { runAcceptance, type AcceptanceReport } from './emoji-acceptance-run';
 
 const SIZE = 256;
 
@@ -1832,7 +1833,7 @@ require('node:module').syncBuiltinESMExports();
     expect(existsSync(join(acceptDir, `.accept-run-lock-${liveRunId}`))).toBe(true);
   }, 60_000);
 
-  it('восстанавливает stale-блокировку после SIGKILL и не перезаписывает чужой HTML при откате', async () => {
+  it('игнорирует старые lock-файлы и не перезаписывает чужой HTML при откате', async () => {
     const root = makeDir('emoji-stale-lock-nonclobber-');
     const attempt = join(root, 'attempt');
     const acceptDir = join(root, 'accept');
@@ -1847,7 +1848,7 @@ require('node:module').syncBuiltinESMExports();
     writeFileSync(join(attempt, 'text-011.png'), text011RuPng);
     writeFileSync(join(attempt, 'text-011-en.png'), text011EnPng);
 
-    // 1. Stale report/review locks from a dead PID must be cleared automatically.
+    // Legacy PID files do not participate in directory locking.
     writeFileSync(
       join(root, '.report.json.lock'),
       JSON.stringify({ pid: 99999999, runId: '99999999-1-stale' }) + '\n'
@@ -1885,8 +1886,217 @@ require('node:module').syncBuiltinESMExports();
     fsHooks.onRenameSync = null;
 
     expect(readFileSync(htmlPath, 'utf8')).toBe('external-winner-html');
-    expect(existsSync(join(root, '.report.json.lock'))).toBe(false);
-    expect(existsSync(join(reviewDir, '.acceptance.lock'))).toBe(false);
+    expect(existsSync(join(root, '.report.json.lock'))).toBe(true);
+    expect(existsSync(join(reviewDir, '.acceptance.lock'))).toBe(true);
+  }, 60_000);
+
+  it('после SIGKILL только один из двух процессов получает общий каталог вывода', async () => {
+    const root = makeDir('emoji-atomic-directory-lock-');
+    const attempt = join(root, 'input');
+    const output = join(root, 'new-output');
+    const reviewDir = join(output, 'review');
+    const reportPath = join(output, 'report.json');
+    const htmlPath = join(reviewDir, 'index.html');
+    const preload = join(root, 'pause-before-html.cjs');
+    const release = join(root, 'release');
+    mkdirSync(attempt);
+    const sheet = await sheet3x3([30, 90, 200]);
+    writeFileSync(join(attempt, 'text-011.png'), sheet);
+    writeFileSync(join(attempt, 'text-011-en.png'), sheet);
+    writeFileSync(
+      preload,
+      `const fs = require('node:fs');
+const original = fs.renameSync;
+fs.renameSync = function(from, to) {
+  if (to === ${JSON.stringify(htmlPath)}) {
+    fs.writeFileSync(process.env.ACCEPTANCE_TEST_READY, '');
+    const wait = new Int32Array(new SharedArrayBuffer(4));
+    const deadline = Date.now() + 20000;
+    while (!fs.existsSync(${JSON.stringify(release)}) && Date.now() < deadline) {
+      Atomics.wait(wait, 0, 0, 25);
+    }
+    if (!fs.existsSync(${JSON.stringify(release)})) throw Error('test gate timed out');
+  }
+  return original.apply(this, arguments);
+};
+require('node:module').syncBuiltinESMExports();
+`
+    );
+
+    const baseArgs = ['--dir', attempt, '--batch', 'text-011'];
+    const outputArgs = ['--review-dir', reviewDir, '--report', reportPath];
+    const children: ReturnType<typeof spawn>[] = [];
+    const start = (id: string) => {
+      const ready = join(root, `ready-${id}`);
+      const child = spawn(
+        process.execPath,
+        ['--require', preload, '--import', 'tsx', ACCEPTANCE_CLI, ...baseArgs, ...outputArgs],
+        {
+          cwd: TOOL_REPO_ROOT,
+          env: { ...process.env, ACCEPTANCE_TEST_READY: ready },
+          stdio: ['ignore', 'ignore', 'pipe'],
+        }
+      );
+      children.push(child);
+      let stderr = '';
+      child.stderr!.on('data', (chunk) => {
+        stderr += String(chunk);
+      });
+      const exited = new Promise<{
+        id: string;
+        code: number | null;
+        signal: string | null;
+        stderr: string;
+      }>((resolveExit, reject) => {
+        child.once('error', reject);
+        child.once('close', (code, signal) => resolveExit({ id, code, signal, stderr }));
+      });
+      return { ready, child, exited };
+    };
+    const waitUntilReady = async (path: string) => {
+      const deadline = Date.now() + 10000;
+      while (!existsSync(path) && Date.now() < deadline) {
+        await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+      }
+      expect(existsSync(path)).toBe(true);
+    };
+
+    try {
+      const original = start('original');
+      await waitUntilReady(original.ready);
+      original.child.kill('SIGKILL');
+      expect((await original.exited).signal).toBe('SIGKILL');
+
+      const first = start('first');
+      const second = start('second');
+      const loser = await Promise.race([first.exited, second.exited]);
+      expect(loser.code, loser.stderr).toBe(1);
+      expect(loser.stderr).toContain('уже используется другим запуском приёмки');
+      const winner = loser.id === 'first' ? second : first;
+      await waitUntilReady(winner.ready);
+      expect(existsSync(loser.id === 'first' ? first.ready : second.ready)).toBe(false);
+
+      // The other invocation uses the live HTML target as its JSON report.
+      const crossRole = runAcceptanceCli([
+        ...baseArgs,
+        '--review-dir',
+        join(root, 'other-review'),
+        '--report',
+        htmlPath,
+      ]);
+      expect(crossRole.status).toBe(1);
+      expect(crossRole.stderr).toContain('уже используется другим запуском приёмки');
+
+      writeFileSync(release, '');
+      const completed = await winner.exited;
+      expect(completed.code, completed.stderr).toBe(0);
+      expect(readFileSync(htmlPath, 'utf8')).toContain('text-011 — принято');
+      expect(JSON.parse(readFileSync(reportPath, 'utf8')).accepted).toEqual(['text-011']);
+    } finally {
+      for (const child of children) child.kill('SIGKILL');
+    }
+  }, 60_000);
+
+  it('отклоняет поддельные поля восстановления и строит отчёты из проверенных строк', async () => {
+    const root = makeDir('emoji-untrusted-pending-report-');
+    const dir = join(root, 'input');
+    const acceptDir = join(root, 'accept');
+    const reviewDir = join(root, 'review');
+    const reportPath = join(root, 'report.json');
+    const htmlPath = join(reviewDir, 'index.html');
+    const outside = join(root, 'outside');
+    mkdirSync(dir);
+    mkdirSync(outside);
+    const sheet = await sheet3x3([30, 90, 200]);
+    writeFileSync(join(dir, 'text-011.png'), sheet);
+    writeFileSync(join(dir, 'text-011-en.png'), sheet);
+    const outsideMarker = join(outside, ACCEPT_RUN_MARKER_FILE);
+    writeFileSync(outsideMarker, 'foreign-marker');
+
+    const options = {
+      dir,
+      acceptDir,
+      reviewDir,
+      reportPath,
+      attempt: 1,
+      manifest: [text011],
+      ocrName: 'fake',
+      ocr: fakeOkOcr,
+    };
+    fsHooks.onRenameSync = (_from, to) => {
+      if (to === reportPath) throw new Error('test: interrupted report publication');
+    };
+    await expect(runAcceptance(options)).rejects.toThrow('interrupted report publication');
+    fsHooks.onRenameSync = null;
+
+    const entries = readdirSync(acceptDir).filter((name) => name.startsWith(ACCEPT_REPORT_PREFIX));
+    expect(entries).toHaveLength(1);
+    const pendingPath = join(acceptDir, entries[0]);
+    const original = readFileSync(pendingPath, 'utf8');
+    const readRecord = () =>
+      JSON.parse(original) as {
+        runId: string;
+        canonicalHtmlPath: string;
+        htmlContent?: string;
+        reportContent?: string;
+        report: AcceptanceReport;
+      };
+    const mutations: ((record: ReturnType<typeof readRecord>) => void)[] = [
+      (record) => {
+        record.runId = 'other-run';
+      },
+      (record) => {
+        record.canonicalHtmlPath = join(outside, 'index.html');
+      },
+      (record) => {
+        record.report.accepted.push('../outside');
+      },
+      (record) => {
+        record.report.copied[0] = join(outside, 'text-011.png');
+      },
+      (record) => {
+        record.report.batches[0].rows[0].cell = 9999;
+      },
+      (record) => {
+        record.report.batches[0].rows[0].bytes = '<script>injected()</script>' as unknown as number;
+      },
+      (record) => {
+        record.report.batches[0].rows[0].reasons = ['constructor' as CellRow['reasons'][number]];
+      },
+    ];
+    for (const mutate of mutations) {
+      const forged = readRecord();
+      mutate(forged);
+      writeFileSync(pendingPath, JSON.stringify(forged));
+      await expect(runAcceptance(options)).rejects.toThrow(/некорректная запись восстановления/i);
+      expect(readFileSync(outsideMarker, 'utf8')).toBe('foreign-marker');
+      expect(existsSync(join(outside, 'index.html'))).toBe(false);
+      expect(existsSync(reportPath)).toBe(false);
+      expect(existsSync(htmlPath)).toBe(false);
+    }
+
+    const record = readRecord();
+    record.htmlContent = '<script>injected()</script>';
+    record.reportContent = '{"injected":true}';
+    writeFileSync(pendingPath, JSON.stringify(record));
+
+    const acceptedSheet = join(acceptDir, 'text-011', 'text-011.png');
+    rmSync(acceptedSheet);
+    symlinkSync(join(dir, 'text-011.png'), acceptedSheet);
+    await expect(runAcceptance(options)).rejects.toThrow(/конфликт выходного пути/i);
+    rmSync(acceptedSheet);
+    writeFileSync(acceptedSheet, Buffer.from('replaced sheet'));
+    await expect(runAcceptance(options)).rejects.toThrow(/файл зафиксированной пачки.*изменён/i);
+    expect(existsSync(reportPath)).toBe(false);
+    expect(existsSync(htmlPath)).toBe(false);
+    writeFileSync(acceptedSheet, sheet);
+
+    expect(await runAcceptance(options)).toEqual(record.report);
+    expect(JSON.parse(readFileSync(reportPath, 'utf8'))).toEqual(record.report);
+    const html = readFileSync(htmlPath, 'utf8');
+    expect(html).toContain('text-011 — принято');
+    expect(html).not.toContain('injected');
+    expect(existsSync(pendingPath)).toBe(false);
   }, 60_000);
 
   it('регрессия: при EIO после .accept-commit настоящий CLI import preview во время сбоя видит пачку, fault не удаляет marker/пачку, а повтор восстанавливает JSON/HTML', async () => {
