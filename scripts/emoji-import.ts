@@ -12,7 +12,7 @@ import {
   parseDetailThreshold,
   type StyleRefSample,
 } from '../src/lib/services/emoji-detail';
-import { assertOutputsSeparate } from '../src/lib/services/safe-paths';
+import { assertOutputsSeparate, canonicalPath, isPathInside } from '../src/lib/services/safe-paths';
 import {
   applyCell,
   boundToId,
@@ -325,9 +325,13 @@ export async function main() {
 
   // Before any read of a picture and before any write: the sources and every planned output stay apart.
   const batchFilesById = new Map(
-    batches.map((batch) => [batch.batch, findBatchFiles(dir, batch.batch)] as const)
+    manifest.map((batch) => [batch.batch, findBatchFiles(dir, batch.batch)] as const)
   );
-  const batchInputFiles = batches.flatMap((batch) => {
+  const canonicalOut = canonicalPath(out);
+  if (manifest.some((batch) => isPathInside(canonicalPath(join(dir, batch.batch)), canonicalOut))) {
+    throw new Error('--out не может находиться внутри каталога исходной пачки');
+  }
+  const batchInputFiles = manifest.flatMap((batch) => {
     const files = batchFilesById.get(batch.batch)!;
     return [
       ...(files.sheet ? [files.sheet] : []),
@@ -396,7 +400,7 @@ export async function main() {
         targets.push({ cell, product: index ? planProduct(cell, index) : null });
       }
       if (!hasCompleteBatchFiles(batch, files)) {
-        if (only) missing.push(batch.batch);
+        if (only || files.sheet || files.sheetEn || files.cells.size > 0) missing.push(batch.batch);
         continue;
       }
       const images = await readBatchImages(batch, files, (path) => readFileSync(path));
