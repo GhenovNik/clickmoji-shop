@@ -8,6 +8,7 @@ import {
   MAX_HEAD_CONCURRENCY,
   DEFAULT_SIZE_THRESHOLD_BYTES,
   MAX_DB_TIMEOUT_MS,
+  InventoryDatabaseReadError,
   buildCatalogInventory,
   formatInventorySummary,
   inventoryExitCode,
@@ -183,7 +184,11 @@ if (process.argv[1]?.endsWith('catalog-inventory.ts')) {
       if (error instanceof UsageError || error instanceof ExportRefused) {
         console.error(`catalog-inventory: ${error.message}`);
       } else {
-        console.error(`catalog-inventory failed: ${safeErrorTag(error)}`);
+        const details =
+          error instanceof InventoryDatabaseReadError
+            ? ` ${error.phase}${error.diagnostic ? ` ${error.diagnostic}` : ''}`
+            : '';
+        console.error(`catalog-inventory failed: ${safeErrorTag(error)}${details}`);
       }
       process.exitCode = 1;
     }

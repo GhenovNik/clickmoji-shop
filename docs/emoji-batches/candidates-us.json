@@ -1,9 +1,10 @@
 {
   "note": "US grocery and household expansion (AGE-1465). Chosen from the category trees of Open Food Facts (https://world.openfoodfacts.org) and USDA FoodData Central (https://fdc.nal.usda.gov) and the shelves of large US grocery and drugstore chains. NOT cross-checked against the live trees in this revision: UNKNOWN until the curator runs the check in US-EXPANSION.md. Every name is absent from catalog-snapshot-2026-11-25.json, candidates.json and queue-candidates.json (scripts/emoji-us-batches.ts fails otherwise), and no name is a rejected synonym (knownSynonyms). Every entry is a new product: action create. `batches` is the ID ledger owned by scripts/emoji-us-batches.ts: only these IDs are rewritten. `text: true` marks a product shown with a label on the packaging (text batch, Russian and English labels). Russian and English only: the app supports the locales ru and en (src/i18n/config.ts).",
   "batches": {
-    "universal": ["batch-015", "batch-016"],
-    "text": ["text-010"]
+    "universal": ["batch-015", "batch-016", "batch-017", "batch-018"],
+    "text": ["text-010", "text-011"]
   },
+  "universalBatchSizes": [9, 9, 5, 9],
   "redo": [],
   "categories": [
     {
@@ -195,6 +196,150 @@
           "nameEn": "Drain cleaner",
           "hint": "a plastic bottle of drain cleaner",
           "text": true
+        }
+      ]
+    },
+    {
+      "category": "Хлеб и выпечка",
+      "products": [
+        {
+          "name": "Тостерные пирожные",
+          "nameEn": "Toaster pastries",
+          "hint": "two rectangular frosted filled toaster pastries, one broken to show fruit filling"
+        },
+        {
+          "name": "Булочки с корицей",
+          "nameEn": "Cinnamon rolls",
+          "hint": "two spiral cinnamon rolls with white icing on a plate"
+        }
+      ]
+    },
+    {
+      "category": "Масла и соусы",
+      "products": [
+        {
+          "name": "Сладкий релиш",
+          "nameEn": "Sweet relish",
+          "hint": "a jar of sweet pickle relish with chopped green pickles",
+          "text": true
+        },
+        {
+          "name": "Бальзамическая глазурь",
+          "nameEn": "Balsamic glaze",
+          "hint": "a squeeze bottle of thick dark balsamic glaze",
+          "text": true
+        }
+      ]
+    },
+    {
+      "category": "Замороженные продукты",
+      "products": [
+        {
+          "name": "Корн-дог",
+          "nameEn": "Corn dog",
+          "hint": "a golden corn battered sausage on a wooden stick"
+        }
+      ]
+    },
+    {
+      "category": "Бытовая химия",
+      "products": [
+        {
+          "name": "Салфетки для сушильной машины",
+          "nameEn": "Dryer sheets",
+          "hint": "a box of dryer sheets with a white sheet protruding",
+          "text": true
+        }
+      ]
+    },
+    {
+      "category": "Аптека",
+      "products": [
+        {
+          "name": "Таблетки для чистки протезов",
+          "nameEn": "Denture cleanser tablets",
+          "hint": "a box of denture cleanser tablets beside a glass of water",
+          "text": true
+        }
+      ]
+    },
+    {
+      "category": "Молочные продукты",
+      "products": [
+        {
+          "name": "Манчего",
+          "nameEn": "Manchego",
+          "hint": "a wedge of manchego cheese with distinctive patterned rind"
+        },
+        {
+          "name": "Конте",
+          "nameEn": "Comté",
+          "hint": "a wedge of comté cheese with a firm pale yellow cut face and natural rind"
+        }
+      ]
+    },
+    {
+      "category": "Овощи",
+      "products": [
+        {
+          "name": "Хикама",
+          "nameEn": "Jicama",
+          "hint": "a whole round brown jicama root and one cut piece with white flesh"
+        },
+        {
+          "name": "Томатильо",
+          "nameEn": "Tomatillo",
+          "hint": "two green tomatillos, one partly enclosed in a papery husk"
+        },
+        {
+          "name": "Чайот",
+          "nameEn": "Chayote",
+          "hint": "a pale green pear-shaped chayote squash with a ridged skin"
+        }
+      ]
+    },
+    {
+      "category": "Замороженные продукты",
+      "products": [
+        {
+          "name": "Картофельные шкурки с начинкой",
+          "nameEn": "Loaded potato skins",
+          "hint": "two baked potato skin halves filled with melted cheese and bacon"
+        },
+        {
+          "name": "Краб рангун",
+          "nameEn": "Crab rangoon",
+          "hint": "two golden fried crab rangoon wontons with pointed folded corners"
+        },
+        {
+          "name": "Вонтоны со сливочным сыром",
+          "nameEn": "Cream cheese wontons",
+          "hint": "two golden fried cream cheese wontons, one cut open showing white filling"
+        }
+      ]
+    },
+    {
+      "category": "Масла и соусы",
+      "products": [
+        {
+          "name": "Соус аррабиата",
+          "nameEn": "Arrabbiata sauce",
+          "hint": "a small bowl of red tomato and chili pasta sauce beside a red chili"
+        }
+      ]
+    },
+    {
+      "category": "Консервы и готовая еда",
+      "products": [
+        {
+          "name": "Бобы люпина",
+          "nameEn": "Lupini beans",
+          "hint": "a small bowl of flat pale yellow lupini beans"
+        },
+        {
+          "name": "Вяленые томаты",
+          "nameEn": "Sun-dried tomatoes",
+          "hint": "a small bowl of dark red sun-dried tomato pieces"
         }
       ]
     }

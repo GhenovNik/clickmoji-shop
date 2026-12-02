@@ -37,7 +37,7 @@ export function canonicalPath(target: string): string {
   throw new Error(`Слишком много переходов по символьным ссылкам: ${resolve(target)}`);
 }
 
-function isInside(root: string, path: string): boolean {
+export function isPathInside(root: string, path: string): boolean {
   const rel = relative(root, path);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
@@ -48,7 +48,7 @@ function isInside(root: string, path: string): boolean {
 export function assertPathOutsideRepo(targetPath: string, repoRoot = TOOL_REPO_ROOT): void {
   const canonicalTarget = canonicalPath(targetPath);
   const canonicalRepo = canonicalPath(repoRoot);
-  if (isInside(canonicalRepo, canonicalTarget)) {
+  if (isPathInside(canonicalRepo, canonicalTarget)) {
     throw new Error(
       `Refusing path inside repository "${resolve(targetPath)}" (канонический путь ${canonicalTarget}): downloaded catalog images and audit outputs must live outside the repo`
     );

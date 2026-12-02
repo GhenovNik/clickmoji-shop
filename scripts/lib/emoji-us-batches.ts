@@ -157,6 +157,7 @@ export type Snapshot = {
 export type UsCandidatesFile = {
   note?: string;
   batches: { universal: string[]; text: string[] };
+  universalBatchSizes?: number[];
   redo: Omit<Candidate, 'action'>[];
   categories: { category: string; products: Omit<Candidate, 'action' | 'category'>[] }[];
   knownSynonyms?: [string, string][];
@@ -257,7 +258,21 @@ export function parseUsCandidates(raw: unknown): UsCandidatesFile {
     adoptProductIds = requireIds(raw.adoptProductIds, /^.+$/, 'adoptProductIds');
   }
 
+  let universalBatchSizes: number[] | undefined;
+  if (raw.universalBatchSizes !== undefined) {
+    if (
+      !Array.isArray(raw.universalBatchSizes) ||
+      raw.universalBatchSizes.length !== universal.length ||
+      raw.universalBatchSizes.some((n) => !Number.isInteger(n) || n < 1 || n > US_BATCH_SIZE)
+    ) {
+      throw new UsPlanError(
+        'universalBatchSizes must contain one integer from 1 to 9 per universal ID'
+      );
+    }
+    universalBatchSizes = raw.universalBatchSizes as number[];
+  }
   return {
+    ...(universalBatchSizes && { universalBatchSizes }),
     ...(typeof raw.note === 'string' && { note: raw.note }),
     batches: { universal, text },
     redo: raw.redo as UsCandidatesFile['redo'],
@@ -542,10 +557,27 @@ export function planUsBatches(
     }
   }
 
-  const universal = chunk(
-    candidates.filter((item) => !item.text),
-    US_BATCH_SIZE
-  );
+  const universalItems = candidates.filter((item) => !item.text);
+  let universal: UsCandidate[][];
+  if (file.universalBatchSizes) {
+    if (
+      file.universalBatchSizes.length !== file.batches.universal.length ||
+      file.universalBatchSizes.some((n) => !Number.isInteger(n) || n < 1 || n > US_BATCH_SIZE) ||
+      file.universalBatchSizes.reduce((a, b) => a + b, 0) !== universalItems.length
+    ) {
+      throw new UsPlanError(
+        'universalBatchSizes must partition all universal candidates into batches of 1 to 9'
+      );
+    }
+    let offset = 0;
+    universal = file.universalBatchSizes.map((size) => {
+      const items = universalItems.slice(offset, offset + size);
+      offset += size;
+      return items;
+    });
+  } else {
+    universal = chunk(universalItems, US_BATCH_SIZE);
+  }
   const text = chunk(
     candidates.filter((item) => item.text),
     US_BATCH_SIZE

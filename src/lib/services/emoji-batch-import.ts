@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Prisma, type EmojiLibraryItem, type PrismaClient } from '@prisma/client';
 import sharp from 'sharp';
@@ -115,11 +115,14 @@ export function normalizeCatalogName(value: string) {
   return value.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
 }
 
-export function findBatchFiles(dir: string, batch: string): BatchFiles {
+function scanFlatBatchDir(dir: string, batch: string, regularFilesOnly: boolean): BatchFiles {
   const files: BatchFiles = { cells: new Map() };
   if (!existsSync(dir)) return files;
 
-  for (const name of readdirSync(dir)) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name.startsWith('.')) continue;
+    if (regularFilesOnly ? !entry.isFile() : entry.isDirectory()) continue;
+    const name = entry.name;
     const lower = name.toLowerCase();
     const extension = IMAGE_EXTENSIONS.find((ext) => lower.endsWith(ext));
     if (!extension || !lower.startsWith(`${batch}`)) continue;
@@ -132,13 +135,81 @@ export function findBatchFiles(dir: string, batch: string): BatchFiles {
       const match = stem.slice(batch.length).match(/^-(\d+)(-en)?$/);
       if (!match) continue;
       const cell = Number(match[1]);
-      const entry = files.cells.get(cell) ?? {};
-      if (match[2]) entry.en = path;
-      else entry.ru = path;
-      files.cells.set(cell, entry);
+      const entryCell = files.cells.get(cell) ?? {};
+      if (match[2]) entryCell.en = path;
+      else entryCell.ru = path;
+      files.cells.set(cell, entryCell);
     }
   }
   return files;
+}
+
+export const ACCEPT_STAGING_PREFIX = '.accept-staging-';
+export const ACCEPT_RUN_MARKER_FILE = '.accept-run';
+export const ACCEPT_COMMIT_PREFIX = '.accept-commit-';
+export const ACCEPT_REPORT_PREFIX = '.accept-report-';
+
+export const VALID_ACCEPT_RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+// A per-batch directory created by an acceptance run contains `.accept-run` with its run ID and is
+// hidden from import until that run's atomic commit marker `.accept-commit-<runId>` exists in `dir`.
+// Directories without `.accept-run` (manual or legacy test folders) remain directly readable.
+function isBatchDirCommitted(dir: string, batchDir: string): boolean {
+  const runMarkerPath = join(batchDir, ACCEPT_RUN_MARKER_FILE);
+  const runMarkerStat = lstatSync(runMarkerPath, { throwIfNoEntry: false });
+  if (!runMarkerStat) return true;
+  if (runMarkerStat.isSymbolicLink() || !runMarkerStat.isFile()) return false;
+  let runId: string;
+  try {
+    runId = readFileSync(runMarkerPath, 'utf8').trim();
+  } catch {
+    return false;
+  }
+  if (!VALID_ACCEPT_RUN_ID.test(runId)) return false;
+  const commitPath = join(dir, `${ACCEPT_COMMIT_PREFIX}${runId}`);
+  const commitStat = lstatSync(commitPath, { throwIfNoEntry: false });
+  return Boolean(commitStat && !commitStat.isSymbolicLink() && commitStat.isFile());
+}
+
+// Discovers batch files in either the completed per-batch directory (`<dir>/<batch>/...`,
+// published atomically by acceptance) or the legacy flat-dir layout (`<dir>/<batch>*.png`).
+export function findBatchFiles(dir: string, batch: string): BatchFiles {
+  if (!batch || batch === '.' || batch === '..' || batch.includes('/') || batch.includes('\\')) {
+    throw new Error(`Некорректный идентификатор пачки: ${batch}`);
+  }
+  if (!existsSync(dir)) return { cells: new Map() };
+
+  const batchDir = join(dir, batch);
+  const batchDirStat = lstatSync(batchDir, { throwIfNoEntry: false });
+  if (batchDirStat) {
+    if (batchDirStat.isSymbolicLink()) {
+      throw new Error(`Папка пачки не должна быть символьной ссылкой: ${batchDir}`);
+    }
+    if (batchDirStat.isDirectory()) {
+      if (!isBatchDirCommitted(dir, batchDir)) {
+        return { cells: new Map() };
+      }
+      return scanFlatBatchDir(batchDir, batch, true);
+    }
+  }
+
+  return scanFlatBatchDir(dir, batch, false);
+}
+
+// Text batches require both RU and EN for every present cell so a partial RU-only remnant is never imported.
+export function hasCompleteBatchFiles(batch: ManifestBatch, files: BatchFiles): boolean {
+  if (!files.sheet && files.cells.size === 0) return false;
+  if (batch.kind !== 'text') return true;
+  let hasAnyRu = false;
+  for (const cell of batch.cells) {
+    const single = files.cells.get(cell.cell);
+    const hasRu = Boolean(single?.ru || files.sheet);
+    if (!hasRu) continue;
+    hasAnyRu = true;
+    const hasEn = Boolean(single?.en || files.sheetEn);
+    if (!hasEn) return false;
+  }
+  return hasAnyRu;
 }
 
 // Cuts a sheet into `count` cells: three columns of square cells, left to right, top to bottom.

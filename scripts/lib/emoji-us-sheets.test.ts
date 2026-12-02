@@ -74,13 +74,13 @@ describe('changed US sheets are refused (AGE-1465 #30)', () => {
     expect(changedUsBatches(manifest, plan(changed))).toEqual(['batch-015']);
   });
 
-  it('a changed composition (an extra product in the batch) is detected', () => {
+  it('removing the first universal product detects each shifted universal sheet', () => {
     const changed = structuredClone(us);
     // Drop the first product of the first universal batch: that batch's cells move.
     changed.categories[0]!.products.shift();
+    changed.universalBatchSizes![3] = 8;
     const ids = changedUsBatches(manifest, plan(changed));
-    expect(ids.length).toBeGreaterThan(0);
-    expect(ids.every((id) => /^(batch|text)-01[0-6]$/.test(id))).toBe(true);
+    expect(ids).toEqual(['batch-015', 'batch-016', 'batch-017', 'batch-018']);
   });
 
   it('the CLI refuses a write and a dry run alike, and leaves manifest.json unchanged', async () => {

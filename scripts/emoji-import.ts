@@ -12,12 +12,13 @@ import {
   parseDetailThreshold,
   type StyleRefSample,
 } from '../src/lib/services/emoji-detail';
-import { assertOutputsSeparate } from '../src/lib/services/safe-paths';
+import { assertOutputsSeparate, canonicalPath, isPathInside } from '../src/lib/services/safe-paths';
 import {
   applyCell,
   boundToId,
   cellRef,
   findBatchFiles,
+  hasCompleteBatchFiles,
   loadCatalogIndex,
   normalizeCatalogName,
   ownsLibraryItem,
@@ -323,12 +324,31 @@ export async function main() {
   }
 
   // Before any read of a picture and before any write: the sources and every planned output stay apart.
+  const batchFilesById = new Map(
+    manifest.map((batch) => [batch.batch, findBatchFiles(dir, batch.batch)] as const)
+  );
+  const canonicalOut = canonicalPath(out);
+  if (manifest.some((batch) => isPathInside(canonicalPath(join(dir, batch.batch)), canonicalOut))) {
+    throw new Error('--out не может находиться внутри каталога исходной пачки');
+  }
+  const batchInputFiles = manifest.flatMap((batch) => {
+    const files = batchFilesById.get(batch.batch)!;
+    return [
+      ...(files.sheet ? [files.sheet] : []),
+      ...(files.sheetEn ? [files.sheetEn] : []),
+      ...Array.from(files.cells.values()).flatMap((cell) => [
+        ...(cell.ru ? [cell.ru] : []),
+        ...(cell.en ? [cell.en] : []),
+      ]),
+    ];
+  });
   assertOutputsSeparate({
     inputDir: dir,
     outDir: out,
-    inputFiles: STYLE_REF_SPECS.map((spec) =>
-      join(resolve(expandHome(styleRefsDir)), spec.filename)
-    ),
+    inputFiles: [
+      ...STYLE_REF_SPECS.map((spec) => join(resolve(expandHome(styleRefsDir)), spec.filename)),
+      ...batchInputFiles,
+    ],
     outputNames: plannedOutputNames(batches),
   });
 
@@ -373,14 +393,14 @@ export async function main() {
     const targets: { cell: ManifestCell; product: ProductPlan | null }[] = [];
 
     for (const batch of batches) {
-      const files = findBatchFiles(dir, batch.batch);
+      const files = batchFilesById.get(batch.batch)!;
       const refs = batch.cells.map((cell) => cellRef(batch.batch, cell.cell));
       // Every cell is a target, whether or not its picture is on disk yet.
       for (const cell of batch.cells) {
         targets.push({ cell, product: index ? planProduct(cell, index) : null });
       }
-      if (!files.sheet && files.cells.size === 0) {
-        if (only) missing.push(batch.batch);
+      if (!hasCompleteBatchFiles(batch, files)) {
+        if (only || files.sheet || files.sheetEn || files.cells.size > 0) missing.push(batch.batch);
         continue;
       }
       const images = await readBatchImages(batch, files, (path) => readFileSync(path));

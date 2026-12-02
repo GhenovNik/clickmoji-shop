@@ -171,6 +171,18 @@
       {
         "batch": "text-010",
         "fingerprint": "b23a8b406f10258cfb71d46e7e4b39b423c13f17fb7fa8f5b0f1cafe13cc7d6e"
+      },
+      {
+        "batch": "batch-017",
+        "fingerprint": "77803a10d89bdfea6ac31c20c7fa9bc58ce9a3f782efb8dddf26c80088e7c717"
+      },
+      {
+        "batch": "text-011",
+        "fingerprint": "7a59447a7e4e1feb3fb4967c6e00ba73feebcacbcca5075b613148b8d75dfdbf"
+      },
+      {
+        "batch": "batch-018",
+        "fingerprint": "b56548181a9a8c7e40bad9d8ef3741f3e47da934d4994dc2ad8bacfe6b43923a"
       }
     ]
   }
