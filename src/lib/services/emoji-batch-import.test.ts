@@ -105,6 +105,20 @@ describe('findBatchFiles', () => {
     expect(stagedOnly.sheet).toBeUndefined();
     expect(stagedOnly.cells.size).toBe(0);
   });
+
+  it('hides per-batch directories with an uncommitted .accept-run marker until .accept-commit-<runId> exists', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'emoji-batches-commit-'));
+    dirs.push(dir);
+    const batchDir = join(dir, 'batch-007');
+    mkdirSync(batchDir);
+    writeFileSync(join(batchDir, 'batch-007.png'), '');
+    writeFileSync(join(batchDir, '.accept-run'), 'run-123\n');
+
+    expect(findBatchFiles(dir, 'batch-007').sheet).toBeUndefined();
+
+    writeFileSync(join(dir, '.accept-commit-run-123'), 'run-123\n');
+    expect(findBatchFiles(dir, 'batch-007').sheet).toBe(join(batchDir, 'batch-007.png'));
+  });
 });
 
 describe('readBatchImages gap clearing', { timeout: 30_000 }, () => {

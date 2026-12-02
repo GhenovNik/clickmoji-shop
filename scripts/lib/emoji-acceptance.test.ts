@@ -1,12 +1,15 @@
 // @vitest-environment node
 import { spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -14,24 +17,50 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import sharp from 'sharp';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { ManifestBatch } from '../../src/lib/services/emoji-batch-import';
+import {
+  ACCEPT_COMMIT_PREFIX,
+  ACCEPT_RUN_MARKER_FILE,
+  type ManifestBatch,
+} from '../../src/lib/services/emoji-batch-import';
 import { TOOL_REPO_ROOT } from '../../src/lib/services/safe-paths';
 
 const fsHooks = vi.hoisted(() => ({
+  onOpenSync: null as ((path: string) => void) | null,
   onWriteFileSync: null as ((path: string) => void) | null,
   onRenameSync: null as ((oldPath: string, newPath: string) => void) | null,
+  fdPaths: new Map<number, string>(),
 }));
 
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
   return {
     ...actual,
+    openSync(
+      path: Parameters<typeof actual.openSync>[0],
+      flags: Parameters<typeof actual.openSync>[1],
+      mode?: Parameters<typeof actual.openSync>[2]
+    ) {
+      if (typeof path === 'string') fsHooks.onOpenSync?.(path);
+      const fd = actual.openSync(path, flags, mode);
+      if (typeof path === 'string') fsHooks.fdPaths.set(fd, path);
+      return fd;
+    },
+    closeSync(fd: Parameters<typeof actual.closeSync>[0]) {
+      fsHooks.fdPaths.delete(fd);
+      return actual.closeSync(fd);
+    },
     writeFileSync(
       file: Parameters<typeof actual.writeFileSync>[0],
       data: Parameters<typeof actual.writeFileSync>[1],
       options?: Parameters<typeof actual.writeFileSync>[2]
     ) {
-      if (typeof file === 'string') fsHooks.onWriteFileSync?.(file);
+      const targetPath =
+        typeof file === 'string'
+          ? file
+          : typeof file === 'number'
+            ? fsHooks.fdPaths.get(file)
+            : undefined;
+      if (targetPath) fsHooks.onWriteFileSync?.(targetPath);
       return actual.writeFileSync(file, data, options);
     },
     renameSync(
@@ -452,7 +481,8 @@ describe('runAcceptance: сквозная приёмка папки попытк
       batchIds: ['text-901'],
     });
     expect(first.accepted).toEqual(['text-901']);
-    expect(readdirSync(accept)).toEqual(['text-901']);
+    expect(readdirSync(accept).filter((name) => !name.startsWith('.'))).toEqual(['text-901']);
+    expect(readdirSync(accept).some((name) => name.startsWith(ACCEPT_COMMIT_PREFIX))).toBe(true);
     expect(readdirSync(join(accept, 'text-901')).sort()).toEqual([
       'text-901-en.png',
       'text-901.png',
@@ -541,6 +571,7 @@ describe('runAcceptance: сквозная приёмка папки попытк
 
 describe('атомарная публикация пачек, откат при сбое, гонки и совместимость flat-dir', () => {
   const TSX_CLI = resolve(TOOL_REPO_ROOT, 'node_modules/tsx/dist/cli.mjs');
+  const ACCEPTANCE_CLI = resolve(TOOL_REPO_ROOT, 'scripts/emoji-acceptance.ts');
   const IMPORT_CLI = resolve(TOOL_REPO_ROOT, 'scripts/emoji-import.ts');
   const repoManifest = JSON.parse(
     readFileSync(join(TOOL_REPO_ROOT, 'docs/emoji-batches/manifest.json'), 'utf8')
@@ -551,10 +582,16 @@ describe('атомарная публикация пачек, откат при 
 
   const tempDirs: string[] = [];
   afterEach(() => {
+    fsHooks.onOpenSync = null;
     fsHooks.onWriteFileSync = null;
     fsHooks.onRenameSync = null;
     while (tempDirs.length) rmSync(tempDirs.pop()!, { recursive: true, force: true });
   });
+
+  const visibleEntries = (dir: string) =>
+    readdirSync(dir)
+      .filter((name) => !name.startsWith('.'))
+      .sort();
 
   function makeDir(prefix: string): string {
     const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -585,6 +622,16 @@ describe('атомарная публикация пачек, откат при 
       cwd: TOOL_REPO_ROOT,
       encoding: 'utf8',
       env: { ...process.env, DATABASE_URL: '' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 120_000,
+    });
+  }
+
+  function runAcceptanceCli(args: string[]) {
+    return spawnSync(process.execPath, [TSX_CLI, ACCEPTANCE_CLI, ...args], {
+      cwd: TOOL_REPO_ROOT,
+      encoding: 'utf8',
+      env: { ...process.env },
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 120_000,
     });
@@ -624,7 +671,10 @@ describe('атомарная публикация пачек, откат при 
         ocr: fakeOkOcr,
       });
       expect(firstReport.accepted).toEqual(['batch-014']);
-      expect(readdirSync(acceptDir)).toEqual(['batch-014']);
+      expect(visibleEntries(acceptDir)).toEqual(['batch-014']);
+      expect(readdirSync(acceptDir).filter((n) => n.startsWith(ACCEPT_COMMIT_PREFIX))).toHaveLength(
+        1
+      );
 
       // Inject ENOSPC on the 2nd image write in staging or 2nd batch directory rename inside acceptDir.
       let seenImageWrites = 0;
@@ -668,7 +718,10 @@ describe('атомарная публикация пачек, откат при 
 
       // No false copied report, no partial batch, no leftover staging, previous batch intact.
       expect(existsSync(failedReportPath)).toBe(false);
-      expect(readdirSync(acceptDir)).toEqual(['batch-014']);
+      expect(visibleEntries(acceptDir)).toEqual(['batch-014']);
+      expect(readdirSync(acceptDir).filter((n) => n.startsWith(ACCEPT_COMMIT_PREFIX))).toHaveLength(
+        1
+      );
       expect(readFileSync(join(acceptDir, 'batch-014', 'batch-014.png'))).toEqual(batch014Png);
 
       // Actual emoji-import.ts read path must NOT see text-011, while batch-014 stays importable.
@@ -711,7 +764,10 @@ describe('атомарная публикация пачек, откат при 
       ]);
       const diskReport = JSON.parse(readFileSync(retryReportPath, 'utf8'));
       expect(diskReport.copied.sort()).toEqual(retryReport.copied.sort());
-      expect(readdirSync(acceptDir).sort()).toEqual(['batch-014', 'text-011']);
+      expect(visibleEntries(acceptDir)).toEqual(['batch-014', 'text-011']);
+      expect(readdirSync(acceptDir).filter((n) => n.startsWith(ACCEPT_COMMIT_PREFIX))).toHaveLength(
+        2
+      );
       expect(readFileSync(join(acceptDir, 'text-011', 'text-011.png'))).toEqual(text011RuPng);
       expect(readFileSync(join(acceptDir, 'text-011', 'text-011-en.png'))).toEqual(text011EnPng);
 
@@ -960,5 +1016,395 @@ describe('атомарная публикация пачек, откат при 
     expect(orphanHtml).toContain('Нет файлов: text-011.');
     expect(orphanHtml).not.toContain('<td>text-011#1</td>');
     expect(orphanHtml).not.toContain('text-011-1.webp');
+  }, 120_000);
+
+  it('отклоняет перезапись nested batch source и outputs внутри source/готовых/резервных batch dirs в каждом режиме', async () => {
+    const root = makeDir('emoji-nested-collision-');
+    const attempt = join(root, 'attempt');
+    const acceptDir = join(root, 'accept');
+    const nestedSourceDir = join(attempt, 'batch-901');
+    const unselectedSourceDir = join(attempt, 'batch-902');
+    mkdirSync(nestedSourceDir, { recursive: true });
+    mkdirSync(unselectedSourceDir, { recursive: true });
+
+    const miniManifest: ManifestBatch[] = [
+      {
+        batch: 'batch-901',
+        kind: 'universal',
+        file: 'batch-901.png',
+        cells: [
+          {
+            cell: 1,
+            category: 'Овощи',
+            name: 'Тест один',
+            nameEn: 'Test one',
+            hint: 'x',
+            action: 'update-image',
+          },
+        ],
+      },
+      {
+        batch: 'batch-902',
+        kind: 'universal',
+        file: 'batch-902.png',
+        cells: [
+          {
+            cell: 1,
+            category: 'Овощи',
+            name: 'Тест два',
+            nameEn: 'Test two',
+            hint: 'x',
+            action: 'update-image',
+          },
+        ],
+      },
+    ];
+
+    const sourceBytes = await toWebp(await colouredObject());
+    const nestedCell = join(nestedSourceDir, 'batch-901-1.webp');
+    const unselectedCell = join(unselectedSourceDir, 'batch-902-1.webp');
+    writeFileSync(nestedCell, sourceBytes);
+    writeFileSync(unselectedCell, sourceBytes);
+
+    // 1. Without --accept-dir: reviewDir === source batch dir (direct, parent symlink, and nested) must fail.
+    const symlinkReview = join(root, 'review-symlink');
+    symlinkSync(nestedSourceDir, symlinkReview);
+    await expect(
+      runAcceptance({
+        dir: attempt,
+        manifest: miniManifest,
+        batchIds: ['batch-901'],
+        attempt: 1,
+        reviewDir: symlinkReview,
+        reportPath: join(root, 'report.json'),
+        ocrName: 'fake',
+        ocr: fakeOkOcr,
+      })
+    ).rejects.toThrow(/ссылка/);
+    for (const reviewDir of [
+      nestedSourceDir,
+      join(nestedSourceDir, 'sub'),
+      join(symlinkReview, 'sub'),
+    ]) {
+      await expect(
+        runAcceptance({
+          dir: attempt,
+          manifest: miniManifest,
+          batchIds: ['batch-901'],
+          attempt: 1,
+          reviewDir,
+          reportPath: join(root, 'report.json'),
+          ocrName: 'fake',
+          ocr: fakeOkOcr,
+        })
+      ).rejects.toThrow(/каталога пачки/);
+    }
+
+    // 2. Hard link in another reviewDir pointing to nested source (without and with --accept-dir) must fail by inode.
+    const hardlinkReview = join(root, 'hardlink-review');
+    mkdirSync(hardlinkReview, { recursive: true });
+    linkSync(nestedCell, join(hardlinkReview, 'batch-901-1.webp'));
+    await expect(
+      runAcceptance({
+        dir: attempt,
+        manifest: miniManifest,
+        batchIds: ['batch-901'],
+        attempt: 1,
+        reviewDir: hardlinkReview,
+        reportPath: join(root, 'report-hl.json'),
+        ocrName: 'fake',
+        ocr: fakeOkOcr,
+      })
+    ).rejects.toThrow(/Конфликт файлов/);
+    await expect(
+      runAcceptance({
+        dir: attempt,
+        manifest: miniManifest,
+        batchIds: ['batch-901'],
+        attempt: 1,
+        acceptDir,
+        reviewDir: hardlinkReview,
+        reportPath: join(root, 'report-hl-accept.json'),
+        ocrName: 'fake',
+        ocr: fakeOkOcr,
+      })
+    ).rejects.toThrow(/Конфликт файлов/);
+
+    // 3. Report or review inside an unselected source batch dir or a reserved/ready accept batch dir must fail BEFORE creating anything.
+    await expect(
+      runAcceptance({
+        dir: attempt,
+        manifest: miniManifest,
+        batchIds: ['batch-901'],
+        attempt: 1,
+        reviewDir: join(root, 'ok-review-1'),
+        reportPath: join(unselectedSourceDir, 'report.json'),
+        ocrName: 'fake',
+        ocr: fakeOkOcr,
+      })
+    ).rejects.toThrow(/каталога пачки/);
+
+    await expect(
+      runAcceptance({
+        dir: attempt,
+        manifest: miniManifest,
+        batchIds: ['batch-901'],
+        attempt: 1,
+        acceptDir,
+        reviewDir: join(acceptDir, 'batch-901', 'review'),
+        reportPath: join(root, 'report-nested-accept.json'),
+        ocrName: 'fake',
+        ocr: fakeOkOcr,
+      })
+    ).rejects.toThrow(/каталога пачки/);
+    expect(existsSync(join(acceptDir, 'batch-901'))).toBe(false);
+
+    // Retry with valid reviewDir & reportPath succeeds and keeps nested sources intact; subsequent review inside ready accept batch dir is also rejected.
+    const okReport = await runAcceptance({
+      dir: attempt,
+      manifest: miniManifest,
+      batchIds: ['batch-901'],
+      attempt: 1,
+      acceptDir,
+      reviewDir: join(root, 'ok-review-2'),
+      reportPath: join(root, 'report-ok.json'),
+      ocrName: 'fake',
+      ocr: fakeOkOcr,
+    });
+    expect(okReport.accepted).toEqual(['batch-901']);
+    expect(readFileSync(nestedCell)).toEqual(sourceBytes);
+    expect(readFileSync(unselectedCell)).toEqual(sourceBytes);
+
+    await expect(
+      runAcceptance({
+        dir: attempt,
+        manifest: miniManifest,
+        batchIds: ['batch-902'],
+        attempt: 1,
+        acceptDir,
+        reviewDir: join(acceptDir, 'batch-901'),
+        reportPath: join(root, 'report-ready-collision.json'),
+        ocrName: 'fake',
+        ocr: fakeOkOcr,
+      })
+    ).rejects.toThrow(/каталога пачки/);
+  }, 60_000);
+
+  it('сбой второго rename отчёта восстанавливает прежний HTML и права 0600, откатывает невидимые пачки и чистит битый tmp', async () => {
+    const root = makeDir('emoji-report-restore-');
+    const attempt = join(root, 'attempt');
+    const acceptDir = join(root, 'accept');
+    const reviewDir = join(root, 'review');
+    const reportPath = join(root, 'report.json');
+    const htmlPath = join(reviewDir, 'index.html');
+    mkdirSync(attempt, { recursive: true });
+    mkdirSync(reviewDir, { recursive: true });
+
+    const text011RuPng = await sheet3x3([30, 90, 200]);
+    const text011EnPng = await sheet3x3([30, 160, 60]);
+    writeFileSync(join(attempt, 'text-011.png'), text011RuPng);
+    writeFileSync(join(attempt, 'text-011-en.png'), text011EnPng);
+
+    // Pre-existing v1 reports with restrictive 0600 permissions.
+    const prevHtml = '<!doctype html><html><body>v1-html</body></html>\n';
+    const prevReport = '{"version":1,"accepted":[]}\n';
+    writeFileSync(htmlPath, prevHtml, { mode: 0o600 });
+    writeFileSync(reportPath, prevReport, { mode: 0o600 });
+    chmodSync(htmlPath, 0o600);
+    chmodSync(reportPath, 0o600);
+
+    // 1. Fail 2nd rename (reportPath) in publish mode while BOTH reports already exist.
+    fsHooks.onRenameSync = (_oldPath, newPath) => {
+      if (newPath === reportPath) {
+        throw Object.assign(new Error('ENOSPC: report rename failed'), { code: 'ENOSPC' });
+      }
+    };
+    await expect(
+      runAcceptance({
+        dir: attempt,
+        manifest: [text011],
+        batchIds: ['text-011'],
+        attempt: 1,
+        acceptDir,
+        reviewDir,
+        reportPath,
+        ocrName: 'fake',
+        ocr: fakeOkOcr,
+      })
+    ).rejects.toThrow('ENOSPC');
+    fsHooks.onRenameSync = null;
+
+    expect(readFileSync(htmlPath, 'utf8')).toBe(prevHtml);
+    expect(readFileSync(reportPath, 'utf8')).toBe(prevReport);
+    expect(statSync(htmlPath).mode & 0o777).toBe(0o600);
+    expect(statSync(reportPath).mode & 0o777).toBe(0o600);
+    expect(visibleEntries(acceptDir)).toEqual([]);
+    expect(readdirSync(acceptDir).filter((n) => n.startsWith(ACCEPT_COMMIT_PREFIX))).toEqual([]);
+
+    // 2. Report-only mode: fail 2nd rename when --report points to an existing directory (EISDIR).
+    const dirReportPath = join(root, 'report-as-dir');
+    mkdirSync(dirReportPath);
+    await expect(
+      runAcceptance({
+        dir: attempt,
+        manifest: [text011],
+        batchIds: ['text-011'],
+        attempt: 1,
+        reviewDir,
+        reportPath: dirReportPath,
+        ocrName: 'fake',
+        ocr: fakeOkOcr,
+      })
+    ).rejects.toThrow();
+    expect(readFileSync(htmlPath, 'utf8')).toBe(prevHtml);
+    expect(statSync(htmlPath).mode & 0o777).toBe(0o600);
+
+    // 3. Post-creation write failure in writeAtomicTemp must unlink its partial temp file.
+    fsHooks.onWriteFileSync = (filePath) => {
+      if (filePath.includes('.report.json.tmp-')) {
+        throw Object.assign(new Error('ENOSPC: partial write failed'), { code: 'ENOSPC' });
+      }
+    };
+    await expect(
+      runAcceptance({
+        dir: attempt,
+        manifest: [text011],
+        batchIds: ['text-011'],
+        attempt: 1,
+        reviewDir,
+        reportPath,
+        ocrName: 'fake',
+        ocr: fakeOkOcr,
+      })
+    ).rejects.toThrow('ENOSPC');
+    fsHooks.onWriteFileSync = null;
+    expect(readdirSync(root).filter((name) => name.startsWith('.report.json.tmp-'))).toEqual([]);
+
+    // 4. Retry succeeds and preserves 0600 permissions on replaced reports.
+    const okReport = await runAcceptance({
+      dir: attempt,
+      manifest: [text011],
+      batchIds: ['text-011'],
+      attempt: 1,
+      acceptDir,
+      reviewDir,
+      reportPath,
+      ocrName: 'fake',
+      ocr: fakeOkOcr,
+    });
+    expect(okReport.accepted).toEqual(['text-011']);
+    expect(statSync(htmlPath).mode & 0o777).toBe(0o600);
+    expect(statSync(reportPath).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(readFileSync(reportPath, 'utf8')).accepted).toEqual(['text-011']);
+    expect(readFileSync(htmlPath, 'utf8')).toContain('text-011 — принято');
+  }, 60_000);
+
+  it('импорт не видит опубликованную пачку до commit marker; сбой commit marker откатывает пачки и отчёты; actual CLI acceptance/import', async () => {
+    const root = makeDir('emoji-commit-marker-cli-');
+    const attempt = join(root, 'attempt');
+    const acceptDir = join(root, 'accept');
+    const reviewDir = join(root, 'review');
+    const reportPath = join(root, 'report.json');
+    mkdirSync(attempt, { recursive: true });
+
+    const batch015Png = await sheet3x3([180, 110, 30]);
+    const text011RuPng = await sheet3x3([30, 90, 200]);
+    const text011EnPng = await sheet3x3([30, 160, 60]);
+    writeFileSync(join(attempt, 'batch-015.png'), batch015Png);
+    writeFileSync(join(attempt, 'text-011.png'), text011RuPng);
+    writeFileSync(join(attempt, 'text-011-en.png'), text011EnPng);
+
+    // 1. Mid-publish window: batch-015 has been renamed into acceptDir with `.accept-run`, BEFORE
+    // `.accept-commit-<runId>` exists. Real emoji-import.ts CLI must NOT see batch-015, and when
+    // commit marker rename fails, both batch-015/text-011 and the reports are rolled back cleanly.
+    let importPreviewDuringUncommitted: ReturnType<typeof runImportCli> | undefined;
+    fsHooks.onRenameSync = (_oldPath, newPath) => {
+      if (newPath === join(acceptDir, 'text-011')) {
+        importPreviewDuringUncommitted = runImportCli([
+          '--dir',
+          acceptDir,
+          '--batch',
+          'batch-015,text-011',
+          '--out',
+          join(root, 'import-uncommitted'),
+        ]);
+      }
+      if (newPath.startsWith(join(acceptDir, ACCEPT_COMMIT_PREFIX))) {
+        throw Object.assign(new Error('EIO: commit marker failed'), { code: 'EIO' });
+      }
+    };
+    await expect(
+      runAcceptance({
+        dir: attempt,
+        manifest: [batch015, text011],
+        batchIds: ['batch-015', 'text-011'],
+        attempt: 1,
+        acceptDir,
+        reviewDir,
+        reportPath,
+        ocrName: 'fake',
+        ocr: fakeOkOcr,
+      })
+    ).rejects.toThrow('EIO');
+    fsHooks.onRenameSync = null;
+
+    expect(importPreviewDuringUncommitted?.status).toBe(0);
+    expect(importPreviewDuringUncommitted?.stdout).toContain('Missing: batch-015, text-011');
+    expect(existsSync(reportPath)).toBe(false);
+    expect(existsSync(join(reviewDir, 'index.html'))).toBe(false);
+    expect(visibleEntries(acceptDir)).toEqual([]);
+
+    // 2. Actual CLI acceptance (`scripts/emoji-acceptance.ts`) rejects nested review dir before writing,
+    // then succeeds for text-011 and actual CLI import (`scripts/emoji-import.ts`) reads it cleanly.
+    const cliRejected = runAcceptanceCli([
+      '--dir',
+      attempt,
+      '--attempt',
+      '1',
+      '--batch',
+      'text-011',
+      '--accept-dir',
+      acceptDir,
+      '--review-dir',
+      join(acceptDir, 'text-011', 'review'),
+      '--report',
+      reportPath,
+    ]);
+    expect(cliRejected.status).toBe(1);
+    expect(existsSync(join(acceptDir, 'text-011'))).toBe(false);
+
+    const cliOk = runAcceptanceCli([
+      '--dir',
+      attempt,
+      '--attempt',
+      '1',
+      '--batch',
+      'text-011',
+      '--accept-dir',
+      acceptDir,
+      '--review-dir',
+      reviewDir,
+      '--report',
+      reportPath,
+    ]);
+    expect(cliOk.status, cliOk.stderr).toBe(0);
+    expect(existsSync(join(acceptDir, 'text-011', ACCEPT_RUN_MARKER_FILE))).toBe(false);
+    expect(readdirSync(acceptDir).filter((n) => n.startsWith(ACCEPT_COMMIT_PREFIX))).toHaveLength(
+      1
+    );
+
+    const cliImport = runImportCli([
+      '--dir',
+      acceptDir,
+      '--batch',
+      'text-011',
+      '--out',
+      join(root, 'import-after-cli'),
+    ]);
+    expect(cliImport.status, cliImport.stderr).toBe(0);
+    expect(cliImport.stdout).not.toContain('Missing:');
+    const cliHtml = readFileSync(join(root, 'import-after-cli', 'preview.html'), 'utf8');
+    expect(cliHtml).toContain('<td>text-011#1</td>');
+    expect(cliHtml).toContain('text-011-1-en.webp');
   }, 120_000);
 });

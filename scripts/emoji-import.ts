@@ -324,8 +324,11 @@ export async function main() {
   }
 
   // Before any read of a picture and before any write: the sources and every planned output stay apart.
+  const batchFilesById = new Map(
+    batches.map((batch) => [batch.batch, findBatchFiles(dir, batch.batch)] as const)
+  );
   const batchInputFiles = batches.flatMap((batch) => {
-    const files = findBatchFiles(dir, batch.batch);
+    const files = batchFilesById.get(batch.batch)!;
     return [
       ...(files.sheet ? [files.sheet] : []),
       ...(files.sheetEn ? [files.sheetEn] : []),
@@ -386,7 +389,7 @@ export async function main() {
     const targets: { cell: ManifestCell; product: ProductPlan | null }[] = [];
 
     for (const batch of batches) {
-      const files = findBatchFiles(dir, batch.batch);
+      const files = batchFilesById.get(batch.batch)!;
       const refs = batch.cells.map((cell) => cellRef(batch.batch, cell.cell));
       // Every cell is a target, whether or not its picture is on disk yet.
       for (const cell of batch.cells) {

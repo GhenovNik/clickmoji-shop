@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Prisma, type EmojiLibraryItem, type PrismaClient } from '@prisma/client';
 import sharp from 'sharp';
@@ -144,6 +144,32 @@ function scanFlatBatchDir(dir: string, batch: string, regularFilesOnly: boolean)
   return files;
 }
 
+export const ACCEPT_STAGING_PREFIX = '.accept-staging-';
+export const ACCEPT_RUN_MARKER_FILE = '.accept-run';
+export const ACCEPT_COMMIT_PREFIX = '.accept-commit-';
+
+const VALID_ACCEPT_RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+// A per-batch directory created by an acceptance run contains `.accept-run` with its run ID and is
+// hidden from import until that run's atomic commit marker `.accept-commit-<runId>` exists in `dir`.
+// Directories without `.accept-run` (manual or legacy test folders) remain directly readable.
+function isBatchDirCommitted(dir: string, batchDir: string): boolean {
+  const runMarkerPath = join(batchDir, ACCEPT_RUN_MARKER_FILE);
+  const runMarkerStat = lstatSync(runMarkerPath, { throwIfNoEntry: false });
+  if (!runMarkerStat) return true;
+  if (runMarkerStat.isSymbolicLink() || !runMarkerStat.isFile()) return false;
+  let runId: string;
+  try {
+    runId = readFileSync(runMarkerPath, 'utf8').trim();
+  } catch {
+    return false;
+  }
+  if (!VALID_ACCEPT_RUN_ID.test(runId)) return false;
+  const commitPath = join(dir, `${ACCEPT_COMMIT_PREFIX}${runId}`);
+  const commitStat = lstatSync(commitPath, { throwIfNoEntry: false });
+  return Boolean(commitStat && !commitStat.isSymbolicLink() && commitStat.isFile());
+}
+
 // Discovers batch files in either the completed per-batch directory (`<dir>/<batch>/...`,
 // published atomically by acceptance) or the legacy flat-dir layout (`<dir>/<batch>*.png`).
 export function findBatchFiles(dir: string, batch: string): BatchFiles {
@@ -159,14 +185,15 @@ export function findBatchFiles(dir: string, batch: string): BatchFiles {
       throw new Error(`Папка пачки не должна быть символьной ссылкой: ${batchDir}`);
     }
     if (batchDirStat.isDirectory()) {
+      if (!isBatchDirCommitted(dir, batchDir)) {
+        return { cells: new Map() };
+      }
       return scanFlatBatchDir(batchDir, batch, true);
     }
   }
 
   return scanFlatBatchDir(dir, batch, false);
 }
-
-export const ACCEPT_STAGING_PREFIX = '.accept-staging-';
 
 // Text batches require both RU and EN for every present cell so a partial RU-only remnant is never imported.
 export function hasCompleteBatchFiles(batch: ManifestBatch, files: BatchFiles): boolean {
