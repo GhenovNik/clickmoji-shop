@@ -1,10 +1,10 @@
 {
   "note": "US grocery and household expansion (AGE-1465). Chosen from the category trees of Open Food Facts (https://world.openfoodfacts.org) and USDA FoodData Central (https://fdc.nal.usda.gov) and the shelves of large US grocery and drugstore chains. NOT cross-checked against the live trees in this revision: UNKNOWN until the curator runs the check in US-EXPANSION.md. Every name is absent from catalog-snapshot-2026-11-25.json, candidates.json and queue-candidates.json (scripts/emoji-us-batches.ts fails otherwise), and no name is a rejected synonym (knownSynonyms). Every entry is a new product: action create. `batches` is the ID ledger owned by scripts/emoji-us-batches.ts: only these IDs are rewritten. `text: true` marks a product shown with a label on the packaging (text batch, Russian and English labels). Russian and English only: the app supports the locales ru and en (src/i18n/config.ts).",
   "batches": {
-    "universal": ["batch-015", "batch-016", "batch-017", "batch-018"],
+    "universal": ["batch-015", "batch-016", "batch-017", "batch-018", "batch-019"],
     "text": ["text-010", "text-011"]
   },
-  "universalBatchSizes": [9, 9, 5, 9],
+  "universalBatchSizes": [9, 9, 5, 9, 9],
   "redo": [],
   "categories": [
     {
@@ -340,6 +340,81 @@
           "name": "Вяленые томаты",
           "nameEn": "Sun-dried tomatoes",
           "hint": "a small bowl of dark red sun-dried tomato pieces"
+        }
+      ]
+    },
+    {
+      "category": "Замороженные продукты",
+      "products": [
+        {
+          "name": "Халапеньо попперс",
+          "nameEn": "Jalapeño poppers",
+          "hint": "golden breaded jalapeño halves with white cream cheese filling, one cut open"
+        },
+        {
+          "name": "Такитос",
+          "nameEn": "Taquitos",
+          "hint": "thin crispy rolled corn tortilla taquitos, one cut open showing meat filling"
+        }
+      ]
+    },
+    {
+      "category": "Хлеб и выпечка",
+      "products": [
+        {
+          "name": "Суповые крекеры",
+          "nameEn": "Oyster crackers",
+          "hint": "a small pile of tiny light golden hexagonal oyster crackers"
+        },
+        {
+          "name": "Английский маффин",
+          "nameEn": "English muffin",
+          "hint": "a round flat English muffin split in half showing porous toasted crumb"
+        }
+      ]
+    },
+    {
+      "category": "Овощи",
+      "products": [
+        {
+          "name": "Маниок",
+          "nameEn": "Cassava",
+          "hint": "a long brown cassava root with rough skin and a white cut slice"
+        }
+      ]
+    },
+    {
+      "category": "Крупы и макароны",
+      "products": [
+        {
+          "name": "Ньокки",
+          "nameEn": "Gnocchi",
+          "hint": "a few pale ridged potato gnocchi"
+        }
+      ]
+    },
+    {
+      "category": "Хлеб и выпечка",
+      "products": [
+        {
+          "name": "Штоллен",
+          "nameEn": "Stollen",
+          "hint": "an oblong fruit stollen loaf thickly dusted with powdered sugar beside a slice with raisins"
+        }
+      ]
+    },
+    {
+      "category": "Сладости",
+      "products": [
+        {
+          "name": "Нуга",
+          "nameEn": "Nougat",
+          "hint": "a pale rectangular piece of soft nougat with visible whole almonds"
+        },
+        {
+          "name": "Лимонный курд",
+          "nameEn": "Lemon curd",
+          "hint": "an open plain glass jar of thick smooth yellow lemon curd with a spoon and a lemon slice"
         }
       ]
     }
