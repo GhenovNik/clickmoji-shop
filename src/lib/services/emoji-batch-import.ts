@@ -148,7 +148,7 @@ export const ACCEPT_STAGING_PREFIX = '.accept-staging-';
 export const ACCEPT_RUN_MARKER_FILE = '.accept-run';
 export const ACCEPT_COMMIT_PREFIX = '.accept-commit-';
 
-const VALID_ACCEPT_RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+export const VALID_ACCEPT_RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 // A per-batch directory created by an acceptance run contains `.accept-run` with its run ID and is
 // hidden from import until that run's atomic commit marker `.accept-commit-<runId>` exists in `dir`.

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -1407,4 +1407,473 @@ describe('атомарная публикация пачек, откат при 
     expect(cliHtml).toContain('<td>text-011#1</td>');
     expect(cliHtml).toContain('text-011-1-en.webp');
   }, 120_000);
+
+  it('B1: SIGKILL до и после commit marker оставляет согласованные отчёт/импорт и безопасный повтор без порчи чужих пачек', async () => {
+    const root = makeDir('emoji-b1-sigkill-cli-');
+    const attempt = join(root, 'attempt');
+    const acceptDir = join(root, 'accept');
+    const reviewDir = join(root, 'review');
+    const reportPath = join(root, 'report.json');
+    mkdirSync(attempt, { recursive: true });
+    mkdirSync(acceptDir, { recursive: true });
+
+    const batch014Png = await sheet3x3([200, 40, 30]);
+    const batch015Png = await sheet3x3([180, 110, 30]);
+    const text011RuPng = await sheet3x3([30, 90, 200]);
+    const text011EnPng = await sheet3x3([30, 160, 60]);
+    writeFileSync(join(attempt, 'batch-014.png'), batch014Png);
+    writeFileSync(join(attempt, 'batch-015.png'), batch015Png);
+    writeFileSync(join(attempt, 'text-011.png'), text011RuPng);
+    writeFileSync(join(attempt, 'text-011-en.png'), text011EnPng);
+
+    // 1. Seed already-committed batch-014 and an active sibling staging dir for batch-015.
+    const committedReport = runAcceptanceCli([
+      '--dir',
+      attempt,
+      '--attempt',
+      '1',
+      '--batch',
+      'batch-014',
+      '--accept-dir',
+      acceptDir,
+      '--review-dir',
+      reviewDir,
+      '--report',
+      reportPath,
+    ]);
+    expect(committedReport.status, committedReport.stderr).toBe(0);
+    const priorReportContent = readFileSync(reportPath, 'utf8');
+
+    const siblingStage = join(acceptDir, '.accept-staging-batch-015-active');
+    mkdirSync(siblingStage, { recursive: true });
+    writeFileSync(join(siblingStage, 'batch-015.png'), batch015Png);
+
+    // 2. Kill CLI with SIGKILL right before `.accept-commit-*` rename (pre-commit window).
+    const killBeforePreload = join(root, 'kill-before-marker.cjs');
+    writeFileSync(
+      killBeforePreload,
+      `const fs = require('node:fs');
+const { basename } = require('node:path');
+const origRename = fs.renameSync;
+fs.renameSync = function(from, to) {
+  if (basename(to).startsWith('.accept-commit-')) process.kill(process.pid, 'SIGKILL');
+  return origRename.apply(this, arguments);
+};
+require('node:module').syncBuiltinESMExports();
+`
+    );
+    const textArgs = [
+      '--dir',
+      attempt,
+      '--attempt',
+      '1',
+      '--batch',
+      'text-011',
+      '--accept-dir',
+      acceptDir,
+      '--review-dir',
+      reviewDir,
+      '--report',
+      reportPath,
+    ];
+    const crashBefore = spawnSync(
+      process.execPath,
+      ['--require', killBeforePreload, '--import', 'tsx', ACCEPTANCE_CLI, ...textArgs],
+      { cwd: TOOL_REPO_ROOT, encoding: 'utf8', env: { ...process.env }, timeout: 30_000 }
+    );
+    expect(crashBefore.signal, crashBefore.stderr).toBe('SIGKILL');
+
+    // Before commit marker: report must NOT declare text-011 copied/ready; prior report stays intact.
+    expect(readFileSync(reportPath, 'utf8')).toBe(priorReportContent);
+    expect(readdirSync(acceptDir).filter((n) => n.startsWith(ACCEPT_COMMIT_PREFIX))).toHaveLength(
+      1
+    );
+
+    // Import preview must NOT see uncommitted text-011, while committed batch-014 stays readable.
+    const importDuringCrash = runImportCli([
+      '--dir',
+      acceptDir,
+      '--batch',
+      'batch-014,text-011',
+      '--out',
+      join(root, 'import-after-precommit-kill'),
+    ]);
+    expect(importDuringCrash.status, importDuringCrash.stderr).toBe(0);
+    expect(importDuringCrash.stdout).toContain('Missing: text-011');
+    const crashPreviewHtml = readFileSync(
+      join(root, 'import-after-precommit-kill', 'preview.html'),
+      'utf8'
+    );
+    expect(crashPreviewHtml).toContain('<td>batch-014#1</td>');
+    expect(crashPreviewHtml).not.toContain('<td>text-011#1</td>');
+
+    // Retrying the EXACT same CLI command recovers the incomplete attempt and succeeds cleanly.
+    const retryOk = runAcceptanceCli(textArgs);
+    expect(retryOk.status, retryOk.stderr).toBe(0);
+    const afterRetryReport = JSON.parse(readFileSync(reportPath, 'utf8'));
+    expect(afterRetryReport.accepted).toEqual(['text-011']);
+    expect(afterRetryReport.copied.sort()).toEqual([
+      join(acceptDir, 'text-011', 'text-011-en.png'),
+      join(acceptDir, 'text-011', 'text-011.png'),
+    ]);
+    expect(readFileSync(join(acceptDir, 'batch-014', 'batch-014.png'))).toEqual(batch014Png);
+    expect(readFileSync(join(siblingStage, 'batch-015.png'))).toEqual(batch015Png);
+
+    const importAfterRetry = runImportCli([
+      '--dir',
+      acceptDir,
+      '--batch',
+      'batch-014,text-011',
+      '--out',
+      join(root, 'import-after-retry'),
+    ]);
+    expect(importAfterRetry.status, importAfterRetry.stderr).toBe(0);
+    expect(importAfterRetry.stdout).not.toContain('Missing:');
+    const okHtml = readFileSync(join(root, 'import-after-retry', 'preview.html'), 'utf8');
+    expect(okHtml).toContain('<td>batch-014#1</td>');
+    expect(okHtml).toContain('<td>text-011#1</td>');
+
+    // 3. Kill CLI with SIGKILL AFTER `.accept-commit-*` rename succeeds (on batch-015).
+    const killAfterPreload = join(root, 'kill-after-marker.cjs');
+    writeFileSync(
+      killAfterPreload,
+      `const fs = require('node:fs');
+const { basename } = require('node:path');
+const origRename = fs.renameSync;
+fs.renameSync = function(from, to) {
+  const res = origRename.apply(this, arguments);
+  if (basename(to).startsWith('.accept-commit-')) process.kill(process.pid, 'SIGKILL');
+  return res;
+};
+require('node:module').syncBuiltinESMExports();
+`
+    );
+    const batch015Args = [
+      '--dir',
+      attempt,
+      '--attempt',
+      '1',
+      '--batch',
+      'batch-015',
+      '--accept-dir',
+      acceptDir,
+      '--review-dir',
+      reviewDir,
+      '--report',
+      reportPath,
+    ];
+    const crashAfter = spawnSync(
+      process.execPath,
+      ['--require', killAfterPreload, '--import', 'tsx', ACCEPTANCE_CLI, ...batch015Args],
+      { cwd: TOOL_REPO_ROOT, encoding: 'utf8', env: { ...process.env }, timeout: 30_000 }
+    );
+    expect(crashAfter.signal, crashAfter.stderr).toBe('SIGKILL');
+
+    // Post-commit marker exists -> import sees batch-015, and retry MUST NOT overwrite committed batch-015.
+    const importAfterPostCommitKill = runImportCli([
+      '--dir',
+      acceptDir,
+      '--batch',
+      'batch-015',
+      '--out',
+      join(root, 'import-after-postcommit-kill'),
+    ]);
+    expect(importAfterPostCommitKill.status, importAfterPostCommitKill.stderr).toBe(0);
+    expect(importAfterPostCommitKill.stdout).not.toContain('Missing:');
+    expect(
+      readFileSync(join(root, 'import-after-postcommit-kill', 'preview.html'), 'utf8')
+    ).toContain('<td>batch-015#1</td>');
+
+    const retryCommitted = runAcceptanceCli(batch015Args);
+    expect(retryCommitted.status).toBe(1);
+    expect(retryCommitted.stderr).toMatch(/уже есть в --accept-dir/);
+    expect(readFileSync(join(acceptDir, 'batch-015', 'batch-015.png'))).toEqual(batch015Png);
+  }, 120_000);
+
+  it('B2: конкурентный запуск с общими report/HTML и EIO rollback не затирает чужие отчёты и отпускает блокировку', async () => {
+    const root = makeDir('emoji-b2-concurrent-eio-cli-');
+    const attempt = join(root, 'attempt');
+    const acceptDir = join(root, 'accept');
+    const reviewDir = join(root, 'review');
+    const reportPath = join(root, 'report.json');
+    const htmlPath = join(reviewDir, 'index.html');
+    mkdirSync(attempt, { recursive: true });
+    mkdirSync(reviewDir, { recursive: true });
+
+    writeFileSync(reportPath, '{"generation":"before"}\n');
+    writeFileSync(htmlPath, '<!doctype html><html><body>before</body></html>\n');
+    const batch015Png = await sheet3x3([180, 110, 30]);
+    const text011RuPng = await sheet3x3([30, 90, 200]);
+    const text011EnPng = await sheet3x3([30, 160, 60]);
+    writeFileSync(join(attempt, 'batch-015.png'), batch015Png);
+    writeFileSync(join(attempt, 'text-011.png'), text011RuPng);
+    writeFileSync(join(attempt, 'text-011-en.png'), text011EnPng);
+
+    // 1. Real CLI A pauses right before commit marker, while real CLI B attempts to share report/reviewDir,
+    // then A receives EIO and rolls back.
+    const readyFile = join(root, 'a-ready');
+    const goFile = join(root, 'a-go');
+    const faultPreload = join(root, 'pause-and-eio.cjs');
+    writeFileSync(
+      faultPreload,
+      `const fs = require('node:fs');
+const { basename } = require('node:path');
+const origRename = fs.renameSync;
+const sab = new SharedArrayBuffer(4);
+const view = new Int32Array(sab);
+fs.renameSync = function(from, to) {
+  if (basename(to).startsWith('.accept-commit-')) {
+    fs.writeFileSync(${JSON.stringify(readyFile)}, 'ready');
+    const deadline = Date.now() + 15000;
+    while (!fs.existsSync(${JSON.stringify(goFile)}) && Date.now() < deadline) {
+      Atomics.wait(view, 0, 0, 25);
+    }
+    throw Object.assign(new Error('EIO: synthetic commit marker error'), { code: 'EIO' });
+  }
+  return origRename.apply(this, arguments);
+};
+require('node:module').syncBuiltinESMExports();
+`
+    );
+
+    const procA = spawn(
+      process.execPath,
+      [
+        '--require',
+        faultPreload,
+        '--import',
+        'tsx',
+        ACCEPTANCE_CLI,
+        '--dir',
+        attempt,
+        '--attempt',
+        '1',
+        '--batch',
+        'batch-015',
+        '--accept-dir',
+        acceptDir,
+        '--review-dir',
+        reviewDir,
+        '--report',
+        reportPath,
+      ],
+      { cwd: TOOL_REPO_ROOT, env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] }
+    );
+    let stderrA = '';
+    procA.stderr.on('data', (chunk) => {
+      stderrA += String(chunk);
+    });
+    const exitA = new Promise<number | null>((resolveExit) => {
+      procA.once('exit', (code) => resolveExit(code));
+    });
+
+    // Wait until Process A reaches commit marker stage (holding locks / mid-publish).
+    const waitDeadline = Date.now() + 20_000;
+    while (!existsSync(readyFile) && Date.now() < waitDeadline) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(existsSync(readyFile), stderrA).toBe(true);
+
+    // Concurrent CLI B using the same report/reviewDir/acceptDir runs while A is paused.
+    const concurrentB = runAcceptanceCli([
+      '--dir',
+      attempt,
+      '--attempt',
+      '1',
+      '--batch',
+      'text-011',
+      '--accept-dir',
+      acceptDir,
+      '--review-dir',
+      reviewDir,
+      '--report',
+      reportPath,
+    ]);
+
+    // Release A to throw EIO and wait for exit.
+    writeFileSync(goFile, 'go');
+    const codeA = await exitA;
+    expect(codeA).toBe(1);
+    expect(stderrA).toContain('EIO');
+
+    // Invariant: either B was refused before writing (exit 1) and reports stay at "before",
+    // OR B succeeded (exit 0) and A's EIO rollback did NOT erase B's report/HTML/accepted batch.
+    if (concurrentB.status === 0) {
+      const reportAfter = JSON.parse(readFileSync(reportPath, 'utf8'));
+      expect(reportAfter.accepted).toEqual(['text-011']);
+      expect(readFileSync(htmlPath, 'utf8')).toContain('text-011 — принято');
+      expect(visibleEntries(acceptDir)).toEqual(['text-011']);
+    } else {
+      expect(concurrentB.status).toBe(1);
+      expect(readFileSync(reportPath, 'utf8')).toBe('{"generation":"before"}\n');
+      expect(readFileSync(htmlPath, 'utf8')).toBe(
+        '<!doctype html><html><body>before</body></html>\n'
+      );
+      expect(visibleEntries(acceptDir)).toEqual([]);
+      // After A exits with EIO, retrying B must succeed cleanly (no leaked lock).
+      const retryB = runAcceptanceCli([
+        '--dir',
+        attempt,
+        '--attempt',
+        '1',
+        '--batch',
+        'text-011',
+        '--accept-dir',
+        acceptDir,
+        '--review-dir',
+        reviewDir,
+        '--report',
+        reportPath,
+      ]);
+      expect(retryB.status, retryB.stderr).toBe(0);
+      expect(JSON.parse(readFileSync(reportPath, 'utf8')).accepted).toEqual(['text-011']);
+      expect(visibleEntries(acceptDir)).toEqual(['text-011']);
+    }
+
+    const importB = runImportCli([
+      '--dir',
+      acceptDir,
+      '--batch',
+      'batch-015,text-011',
+      '--out',
+      join(root, 'import-b2'),
+    ]);
+    expect(importB.status, importB.stderr).toBe(0);
+    expect(importB.stdout).toContain('Missing: batch-015');
+    expect(importB.stdout).not.toContain('text-011');
+    expect(readFileSync(join(root, 'import-b2', 'preview.html'), 'utf8')).toContain(
+      '<td>text-011#1</td>'
+    );
+  }, 120_000);
+
+  it('защищает активную чужую незафиксированную пачку и чистит все пачки упавшей multi-batch транзакции', async () => {
+    const root = makeDir('emoji-orphan-scope-');
+    const attempt = join(root, 'attempt');
+    const acceptDir = join(root, 'accept');
+    mkdirSync(attempt, { recursive: true });
+    mkdirSync(acceptDir, { recursive: true });
+
+    const batch014Png = await sheet3x3([200, 40, 30]);
+    const batch015Png = await sheet3x3([180, 110, 30]);
+    const text011RuPng = await sheet3x3([30, 90, 200]);
+    const text011EnPng = await sheet3x3([30, 160, 60]);
+    writeFileSync(join(attempt, 'batch-014.png'), batch014Png);
+    writeFileSync(join(attempt, 'batch-015.png'), batch015Png);
+    writeFileSync(join(attempt, 'text-011.png'), text011RuPng);
+    writeFileSync(join(attempt, 'text-011-en.png'), text011EnPng);
+
+    // 1. Live sibling uncommitted batch-014 (with live PID lock) must NOT be deleted or overwritten.
+    const liveRunId = `${process.pid}-999999999-live`;
+    mkdirSync(join(acceptDir, 'batch-014'), { recursive: true });
+    writeFileSync(join(acceptDir, 'batch-014', 'batch-014.png'), batch014Png);
+    writeFileSync(join(acceptDir, 'batch-014', ACCEPT_RUN_MARKER_FILE), `${liveRunId}\n`);
+    writeFileSync(
+      join(acceptDir, `.accept-run-lock-${liveRunId}`),
+      JSON.stringify({ pid: process.pid, runId: liveRunId }) + '\n'
+    );
+
+    await expect(
+      runAcceptance({
+        dir: attempt,
+        manifest: [batch014, batch015, text011],
+        batchIds: ['batch-014'],
+        attempt: 1,
+        acceptDir,
+        reviewDir: join(root, 'review-live'),
+        reportPath: join(root, 'report-live.json'),
+        ocrName: 'fake',
+        ocr: fakeOkOcr,
+      })
+    ).rejects.toThrow(/выполняется другим процессом/);
+    expect(readFileSync(join(acceptDir, 'batch-014', 'batch-014.png'))).toEqual(batch014Png);
+    expect(existsSync(join(acceptDir, `.accept-run-lock-${liveRunId}`))).toBe(true);
+
+    // 2. Dead multi-batch crash (batch-015 + text-011 with dead PID lock) is cleaned up cleanly when retrying batch-015.
+    const deadRunId = '99999999-111111111-dead';
+    mkdirSync(join(acceptDir, 'batch-015'), { recursive: true });
+    writeFileSync(join(acceptDir, 'batch-015', 'batch-015.png'), batch015Png);
+    writeFileSync(join(acceptDir, 'batch-015', ACCEPT_RUN_MARKER_FILE), `${deadRunId}\n`);
+    mkdirSync(join(acceptDir, 'text-011'), { recursive: true });
+    writeFileSync(join(acceptDir, 'text-011', 'text-011.png'), text011RuPng);
+    writeFileSync(join(acceptDir, 'text-011', ACCEPT_RUN_MARKER_FILE), `${deadRunId}\n`);
+    writeFileSync(
+      join(acceptDir, `.accept-run-lock-${deadRunId}`),
+      JSON.stringify({ pid: 99999999, runId: deadRunId }) + '\n'
+    );
+
+    const retry015 = await runAcceptance({
+      dir: attempt,
+      manifest: [batch014, batch015, text011],
+      batchIds: ['batch-015'],
+      attempt: 1,
+      acceptDir,
+      reviewDir: join(root, 'review-015'),
+      reportPath: join(root, 'report-015.json'),
+      ocrName: 'fake',
+      ocr: fakeOkOcr,
+    });
+    expect(retry015.accepted).toEqual(['batch-015']);
+    expect(existsSync(join(acceptDir, 'text-011'))).toBe(false);
+    expect(existsSync(join(acceptDir, `.accept-run-lock-${deadRunId}`))).toBe(false);
+    // Live sibling batch-014 remained untouched.
+    expect(existsSync(join(acceptDir, 'batch-014', 'batch-014.png'))).toBe(true);
+    expect(existsSync(join(acceptDir, `.accept-run-lock-${liveRunId}`))).toBe(true);
+  }, 60_000);
+
+  it('восстанавливает stale-блокировку после SIGKILL и не перезаписывает чужой HTML при откате', async () => {
+    const root = makeDir('emoji-stale-lock-nonclobber-');
+    const attempt = join(root, 'attempt');
+    const acceptDir = join(root, 'accept');
+    const reviewDir = join(root, 'review');
+    const reportPath = join(root, 'report.json');
+    const htmlPath = join(reviewDir, 'index.html');
+    mkdirSync(attempt, { recursive: true });
+    mkdirSync(reviewDir, { recursive: true });
+
+    const text011RuPng = await sheet3x3([30, 90, 200]);
+    const text011EnPng = await sheet3x3([30, 160, 60]);
+    writeFileSync(join(attempt, 'text-011.png'), text011RuPng);
+    writeFileSync(join(attempt, 'text-011-en.png'), text011EnPng);
+
+    // 1. Stale report/review locks from a dead PID must be cleared automatically.
+    writeFileSync(
+      join(root, '.report.json.lock'),
+      JSON.stringify({ pid: 99999999, runId: '99999999-1-stale' }) + '\n'
+    );
+    writeFileSync(
+      join(reviewDir, '.acceptance.lock'),
+      JSON.stringify({ pid: 99999999, runId: '99999999-1-stale' }) + '\n'
+    );
+    writeFileSync(htmlPath, 'initial-html');
+
+    // 2. If another writer replaces htmlPath right before reportPath rename fails, rollback must NOT clobber it.
+    let replacedHtml = false;
+    fsHooks.onRenameSync = (_from, to) => {
+      if (to === reportPath && !replacedHtml) {
+        replacedHtml = true;
+        fsHooks.onRenameSync = null;
+        rmSync(htmlPath);
+        writeFileSync(htmlPath, 'external-winner-html');
+        throw Object.assign(new Error('EIO: report rename failed'), { code: 'EIO' });
+      }
+    };
+    await expect(
+      runAcceptance({
+        dir: attempt,
+        manifest: [text011],
+        batchIds: ['text-011'],
+        attempt: 1,
+        acceptDir,
+        reviewDir,
+        reportPath,
+        ocrName: 'fake',
+        ocr: fakeOkOcr,
+      })
+    ).rejects.toThrow('EIO');
+    fsHooks.onRenameSync = null;
+
+    expect(readFileSync(htmlPath, 'utf8')).toBe('external-winner-html');
+    expect(existsSync(join(root, '.report.json.lock'))).toBe(false);
+    expect(existsSync(join(reviewDir, '.acceptance.lock'))).toBe(false);
+  }, 60_000);
 });
