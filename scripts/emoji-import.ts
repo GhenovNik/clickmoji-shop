@@ -25,7 +25,6 @@ import {
   parseReplacementAuthorization,
   planProduct,
   readBatchImages,
-  readInterruptedAcceptBatches,
   requiresLink,
   storedPictures,
   type CellPlan,
@@ -325,12 +324,24 @@ export async function main() {
   }
 
   // Before any read of a picture and before any write: the sources and every planned output stay apart.
+  const batchInputFiles = batches.flatMap((batch) => {
+    const files = findBatchFiles(dir, batch.batch);
+    return [
+      ...(files.sheet ? [files.sheet] : []),
+      ...(files.sheetEn ? [files.sheetEn] : []),
+      ...Array.from(files.cells.values()).flatMap((cell) => [
+        ...(cell.ru ? [cell.ru] : []),
+        ...(cell.en ? [cell.en] : []),
+      ]),
+    ];
+  });
   assertOutputsSeparate({
     inputDir: dir,
     outDir: out,
-    inputFiles: STYLE_REF_SPECS.map((spec) =>
-      join(resolve(expandHome(styleRefsDir)), spec.filename)
-    ),
+    inputFiles: [
+      ...STYLE_REF_SPECS.map((spec) => join(resolve(expandHome(styleRefsDir)), spec.filename)),
+      ...batchInputFiles,
+    ],
     outputNames: plannedOutputNames(batches),
   });
 
@@ -374,7 +385,6 @@ export async function main() {
     const missing: string[] = [];
     const targets: { cell: ManifestCell; product: ProductPlan | null }[] = [];
 
-    const interruptedBatches = readInterruptedAcceptBatches(dir);
     for (const batch of batches) {
       const files = findBatchFiles(dir, batch.batch);
       const refs = batch.cells.map((cell) => cellRef(batch.batch, cell.cell));
@@ -382,7 +392,7 @@ export async function main() {
       for (const cell of batch.cells) {
         targets.push({ cell, product: index ? planProduct(cell, index) : null });
       }
-      if (interruptedBatches.has(batch.batch) || !hasCompleteBatchFiles(batch, files)) {
+      if (!hasCompleteBatchFiles(batch, files)) {
         if (only) missing.push(batch.batch);
         continue;
       }

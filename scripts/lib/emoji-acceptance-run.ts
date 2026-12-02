@@ -15,11 +15,9 @@ import {
 import { basename, dirname, join } from 'node:path';
 import {
   ACCEPT_STAGING_PREFIX,
-  ACCEPT_TX_FILE,
   cellRef,
   findBatchFiles,
   readBatchImages,
-  type AcceptStagingTx,
   type ManifestBatch,
 } from '../../src/lib/services/emoji-batch-import';
 import { assertOutputsSeparate, canonicalPath } from '../../src/lib/services/safe-paths';
@@ -145,6 +143,7 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
       if (batch.kind !== 'text') ocrCount++;
     }
     if (options.acceptDir) {
+      outputs.push(join(options.acceptDir, batch.batch));
       const files = findBatchFiles(options.dir, batch.batch);
       const sources = [
         files.sheet,
@@ -152,7 +151,7 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
         ...Array.from(files.cells.values()).flatMap((cell) => [cell.ru, cell.en]),
       ];
       for (const source of sources)
-        if (source) outputs.push(join(options.acceptDir, basename(source)));
+        if (source) outputs.push(join(options.acceptDir, batch.batch, basename(source)));
     }
   }
   for (let i = 1; i <= ocrCount; i++)
@@ -315,110 +314,149 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
     }
   }
 
-  // Publish accepted batches atomically into --accept-dir first (staging + tx journal + rename),
-  // and form the readiness report with `copied` only after all files are confirmed on disk.
+  // Publish each accepted batch as an isolated staging directory inside --accept-dir, prepare
+  // the report/HTML temp files before exposing any batch, then atomically rename each batch's
+  // populated directory to `<acceptDir>/<batchId>`.
   const htmlPath = join(options.reviewDir, 'index.html');
   if (options.acceptDir && report.status === 'ok' && report.accepted.length > 0) {
-    recoverInterruptedAcceptPublications(options.acceptDir);
+    const acceptDir = options.acceptDir;
     for (const id of report.accepted) {
-      if (hasAnyFile(options.acceptDir, id)) {
+      if (hasAnyBatchEntry(acceptDir, id)) {
         throw new Error(
           `${id} уже есть в --accept-dir: одна пачка берётся из одной попытки, сначала уберите старую`
         );
       }
     }
-    const acceptDir = options.acceptDir;
-    const filesToPublish: { destName: string; bytes: Buffer }[] = [];
-    const seenNames = new Set<string>();
+    const batchesToPublish: {
+      id: string;
+      files: { destName: string; bytes: Buffer; destPath: string }[];
+      stageDir?: string;
+      targetDir: string;
+    }[] = [];
     for (const id of report.accepted) {
+      const files: { destName: string; bytes: Buffer; destPath: string }[] = [];
+      const seenNames = new Set<string>();
+      const targetDir = join(acceptDir, id);
       for (const [path, bytes] of snapshotsByBatch.get(id) ?? []) {
         const destName = basename(path);
         if (seenNames.has(destName)) {
           throw new Error(`Конфликт имени файла при публикации: ${destName}`);
         }
         seenNames.add(destName);
-        filesToPublish.push({ destName, bytes });
+        files.push({ destName, bytes, destPath: join(targetDir, destName) });
       }
-    }
-    if (filesToPublish.length > 0) {
-      const acceptDirExisted = existsSync(acceptDir);
-      let stagingDir: string | undefined;
-      const publishedPaths: string[] = [];
-      let reportTmp: string | undefined;
-      let htmlTmp: string | undefined;
-      let reportsCommitted = false;
-      try {
-        mkdirSync(acceptDir, { recursive: true });
-        stagingDir = mkdtempSync(join(acceptDir, ACCEPT_STAGING_PREFIX));
-        for (const { destName, bytes } of filesToPublish) {
-          writeFileSync(join(stagingDir, destName), bytes, { flag: 'wx' });
-        }
-        const tx: AcceptStagingTx = {
-          batches: [...report.accepted],
-          files: filesToPublish.map((file) => file.destName),
-        };
-        const txTmp = join(stagingDir, `${ACCEPT_TX_FILE}.tmp`);
-        writeFileSync(txTmp, JSON.stringify(tx) + '\n', { flag: 'wx' });
-        renameSync(txTmp, join(stagingDir, ACCEPT_TX_FILE));
-
-        for (const { destName } of filesToPublish) {
-          const srcPath = join(stagingDir, destName);
-          const destPath = join(acceptDir, destName);
-          if (lstatSync(destPath, { throwIfNoEntry: false })) {
-            throw new Error(`Выходной файл уже существует в --accept-dir: ${destPath}`);
-          }
-          renameSync(srcPath, destPath);
-          publishedPaths.push(destPath);
-        }
-        rmSync(stagingDir, { recursive: true, force: true });
-        stagingDir = undefined;
-
-        const copied = publishedPaths.filter((path) => {
-          const stat = lstatSync(path, { throwIfNoEntry: false });
-          return Boolean(stat && !stat.isSymbolicLink() && stat.isFile());
-        });
-        if (copied.length !== filesToPublish.length) {
-          throw new Error('Не все принятые файлы подтверждены после публикации');
-        }
-        report.copied = copied;
-        htmlTmp = writeAtomicTemp(htmlPath, reviewHtml(report));
-        reportTmp = writeAtomicTemp(options.reportPath, JSON.stringify(report, null, 2) + '\n');
-        commitAtomicTemp(htmlTmp, htmlPath);
-        htmlTmp = undefined;
-        commitAtomicTemp(reportTmp, options.reportPath);
-        reportTmp = undefined;
-        reportsCommitted = true;
-      } catch (error) {
-        if (!reportsCommitted) {
-          report.copied = [];
-          for (const path of publishedPaths) {
-            try {
-              unlinkSync(path);
-            } catch {
-              /* best-effort rollback */
-            }
-          }
-        }
-        cleanupTempFile(reportTmp);
-        cleanupTempFile(htmlTmp);
-        if (stagingDir) {
-          try {
-            rmSync(stagingDir, { recursive: true, force: true });
-          } catch {
-            /* ignore cleanup error */
-          }
-        }
-        if (!acceptDirExisted && existsSync(acceptDir)) {
-          try {
-            if (readdirSync(acceptDir).length === 0) rmdirSync(acceptDir);
-          } catch {
-            /* ignore cleanup error */
-          }
-        }
-        throw error;
+      if (files.length === 0) {
+        throw new Error(`Нет файлов для публикации принятой пачки: ${id}`);
       }
-      return report;
+      batchesToPublish.push({ id, files, targetDir });
     }
+
+    const acceptDirExisted = existsSync(acceptDir);
+    const ownStagingDirs: string[] = [];
+    const publishedBatchDirs: string[] = [];
+    let reportTmp: string | undefined;
+    let htmlTmp: string | undefined;
+    let reportsCommitted = false;
+    try {
+      mkdirSync(acceptDir, { recursive: true });
+      for (const batchPlan of batchesToPublish) {
+        const stageDir = mkdtempSync(join(acceptDir, `${ACCEPT_STAGING_PREFIX}${batchPlan.id}-`));
+        ownStagingDirs.push(stageDir);
+        batchPlan.stageDir = stageDir;
+        for (const { destName, bytes } of batchPlan.files) {
+          writeFileSync(join(stageDir, destName), bytes, { flag: 'wx' });
+        }
+        for (const { destName } of batchPlan.files) {
+          const stat = lstatSync(join(stageDir, destName), { throwIfNoEntry: false });
+          if (!stat || stat.isSymbolicLink() || !stat.isFile()) {
+            throw new Error(`Не подтверждён файл в staging при публикации: ${destName}`);
+          }
+        }
+      }
+
+      // Stage report & HTML temp files before exposing any batch directory in --accept-dir so an
+      // error writing report bytes (e.g. ENOSPC) fails before any batch becomes visible.
+      const plannedCopied = batchesToPublish.flatMap((b) => b.files.map((f) => f.destPath));
+      report.copied = plannedCopied;
+      htmlTmp = writeAtomicTemp(htmlPath, reviewHtml(report));
+      reportTmp = writeAtomicTemp(options.reportPath, JSON.stringify(report, null, 2) + '\n');
+
+      for (const batchPlan of batchesToPublish) {
+        if (lstatSync(batchPlan.targetDir, { throwIfNoEntry: false })) {
+          throw new Error(
+            `${batchPlan.id} уже есть в --accept-dir: одна пачка берётся из одной попытки, сначала уберите старую`
+          );
+        }
+        try {
+          renameSync(batchPlan.stageDir!, batchPlan.targetDir);
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code === 'EEXIST' || code === 'ENOTEMPTY') {
+            throw new Error(
+              `${batchPlan.id} уже есть в --accept-dir: одна пачка берётся из одной попытки, сначала уберите старую`,
+              { cause: error }
+            );
+          }
+          throw error;
+        }
+        publishedBatchDirs.push(batchPlan.targetDir);
+        const idx = ownStagingDirs.indexOf(batchPlan.stageDir!);
+        if (idx >= 0) ownStagingDirs.splice(idx, 1);
+      }
+
+      const confirmedCopied: string[] = [];
+      for (const batchPlan of batchesToPublish) {
+        const dirStat = lstatSync(batchPlan.targetDir, { throwIfNoEntry: false });
+        if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+          throw new Error(`Не подтверждён каталог пачки после публикации: ${batchPlan.targetDir}`);
+        }
+        for (const { destPath } of batchPlan.files) {
+          const stat = lstatSync(destPath, { throwIfNoEntry: false });
+          if (stat && !stat.isSymbolicLink() && stat.isFile()) {
+            confirmedCopied.push(destPath);
+          }
+        }
+      }
+      if (confirmedCopied.length !== plannedCopied.length) {
+        throw new Error('Не все принятые файлы подтверждены после публикации');
+      }
+      report.copied = confirmedCopied;
+
+      commitAtomicTemp(htmlTmp, htmlPath);
+      htmlTmp = undefined;
+      commitAtomicTemp(reportTmp, options.reportPath);
+      reportTmp = undefined;
+      reportsCommitted = true;
+    } catch (error) {
+      if (!reportsCommitted) {
+        report.copied = [];
+        for (const dir of publishedBatchDirs) {
+          try {
+            rmSync(dir, { recursive: true, force: true });
+          } catch {
+            /* best-effort rollback of this run's own published batches */
+          }
+        }
+      }
+      cleanupTempFile(reportTmp);
+      cleanupTempFile(htmlTmp);
+      for (const stageDir of ownStagingDirs) {
+        try {
+          rmSync(stageDir, { recursive: true, force: true });
+        } catch {
+          /* ignore cleanup error */
+        }
+      }
+      if (!acceptDirExisted && existsSync(acceptDir)) {
+        try {
+          if (readdirSync(acceptDir).length === 0) rmdirSync(acceptDir);
+        } catch {
+          /* ignore cleanup error */
+        }
+      }
+      throw error;
+    }
+    return report;
   }
 
   let reportTmp: string | undefined;
@@ -472,51 +510,11 @@ function addReason(row: CellRow, reason: CellReason) {
   if (!row.reasons.includes(reason)) row.reasons.push(reason);
 }
 
-function hasAnyFile(folder: string, batch: string): boolean {
+function hasAnyBatchEntry(folder: string, batch: string): boolean {
   if (!existsSync(folder)) return false;
+  if (lstatSync(join(folder, batch), { throwIfNoEntry: false })) return true;
   const files = findBatchFiles(folder, batch);
   return Boolean(files.sheet || files.sheetEn || files.cells.size > 0);
-}
-
-// Rolls back only files recorded in an interrupted staging transaction before removing its staging dir.
-function recoverInterruptedAcceptPublications(acceptDir: string): void {
-  if (!existsSync(acceptDir)) return;
-  for (const entry of readdirSync(acceptDir, { withFileTypes: true })) {
-    if (
-      !entry.isDirectory() ||
-      entry.isSymbolicLink() ||
-      !entry.name.startsWith(ACCEPT_STAGING_PREFIX)
-    ) {
-      continue;
-    }
-    const stageDir = join(acceptDir, entry.name);
-    const txPath = join(stageDir, ACCEPT_TX_FILE);
-    const txStat = lstatSync(txPath, { throwIfNoEntry: false });
-    if (txStat && !txStat.isSymbolicLink() && txStat.isFile()) {
-      let tx: Partial<AcceptStagingTx>;
-      try {
-        tx = JSON.parse(readFileSync(txPath, 'utf8')) as Partial<AcceptStagingTx>;
-      } catch (error) {
-        throw new Error(
-          `Нечитаемый журнал незавершённой публикации ${txPath}: ${(error as Error).message}`
-        );
-      }
-      if (!Array.isArray(tx.files) || !tx.files.every((f) => typeof f === 'string')) {
-        throw new Error(`Некорректный журнал незавершённой публикации: ${txPath}`);
-      }
-      for (const name of tx.files) {
-        if (!name || basename(name) !== name || name === '.' || name === '..') {
-          throw new Error(`Некорректное имя файла в журнале публикации: ${name}`);
-        }
-        const target = join(acceptDir, name);
-        const stat = lstatSync(target, { throwIfNoEntry: false });
-        if (stat && !stat.isSymbolicLink() && stat.isFile()) {
-          unlinkSync(target);
-        }
-      }
-    }
-    rmSync(stageDir, { recursive: true, force: true });
-  }
 }
 
 function writeAtomicTemp(targetPath: string, content: string): string {

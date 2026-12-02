@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Prisma, type EmojiLibraryItem, type PrismaClient } from '@prisma/client';
 import sharp from 'sharp';
@@ -115,11 +115,14 @@ export function normalizeCatalogName(value: string) {
   return value.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
 }
 
-export function findBatchFiles(dir: string, batch: string): BatchFiles {
+function scanFlatBatchDir(dir: string, batch: string, regularFilesOnly: boolean): BatchFiles {
   const files: BatchFiles = { cells: new Map() };
   if (!existsSync(dir)) return files;
 
-  for (const name of readdirSync(dir)) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name.startsWith('.')) continue;
+    if (regularFilesOnly ? !entry.isFile() : entry.isDirectory()) continue;
+    const name = entry.name;
     const lower = name.toLowerCase();
     const extension = IMAGE_EXTENSIONS.find((ext) => lower.endsWith(ext));
     if (!extension || !lower.startsWith(`${batch}`)) continue;
@@ -132,54 +135,38 @@ export function findBatchFiles(dir: string, batch: string): BatchFiles {
       const match = stem.slice(batch.length).match(/^-(\d+)(-en)?$/);
       if (!match) continue;
       const cell = Number(match[1]);
-      const entry = files.cells.get(cell) ?? {};
-      if (match[2]) entry.en = path;
-      else entry.ru = path;
-      files.cells.set(cell, entry);
+      const entryCell = files.cells.get(cell) ?? {};
+      if (match[2]) entryCell.en = path;
+      else entryCell.ru = path;
+      files.cells.set(cell, entryCell);
     }
   }
   return files;
 }
 
-export const ACCEPT_STAGING_PREFIX = '.accept-staging-';
-export const ACCEPT_TX_FILE = 'tx.json';
-
-export type AcceptStagingTx = {
-  batches: string[];
-  files: string[];
-};
-
-// Reads any unfinished acceptance-publication transaction journals in `dir`. If a prior acceptance
-// run was interrupted mid-publish, its batches are treated as incomplete so import never sees half a batch.
-export function readInterruptedAcceptBatches(dir: string): Set<string> {
-  const interrupted = new Set<string>();
-  if (!existsSync(dir)) return interrupted;
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (
-      !entry.isDirectory() ||
-      entry.isSymbolicLink() ||
-      !entry.name.startsWith(ACCEPT_STAGING_PREFIX)
-    ) {
-      continue;
-    }
-    const txPath = join(dir, entry.name, ACCEPT_TX_FILE);
-    const txStat = lstatSync(txPath, { throwIfNoEntry: false });
-    if (!txStat || txStat.isSymbolicLink() || !txStat.isFile()) continue;
-    let parsed: Partial<AcceptStagingTx>;
-    try {
-      parsed = JSON.parse(readFileSync(txPath, 'utf8')) as Partial<AcceptStagingTx>;
-    } catch (error) {
-      throw new Error(
-        `Нечитаемый журнал незавершённой публикации ${txPath}: ${(error as Error).message}`
-      );
-    }
-    if (!Array.isArray(parsed.batches) || !parsed.batches.every((b) => typeof b === 'string')) {
-      throw new Error(`Некорректный журнал незавершённой публикации: ${txPath}`);
-    }
-    for (const batch of parsed.batches) interrupted.add(batch);
+// Discovers batch files in either the completed per-batch directory (`<dir>/<batch>/...`,
+// published atomically by acceptance) or the legacy flat-dir layout (`<dir>/<batch>*.png`).
+export function findBatchFiles(dir: string, batch: string): BatchFiles {
+  if (!batch || batch === '.' || batch === '..' || batch.includes('/') || batch.includes('\\')) {
+    throw new Error(`Некорректный идентификатор пачки: ${batch}`);
   }
-  return interrupted;
+  if (!existsSync(dir)) return { cells: new Map() };
+
+  const batchDir = join(dir, batch);
+  const batchDirStat = lstatSync(batchDir, { throwIfNoEntry: false });
+  if (batchDirStat) {
+    if (batchDirStat.isSymbolicLink()) {
+      throw new Error(`Папка пачки не должна быть символьной ссылкой: ${batchDir}`);
+    }
+    if (batchDirStat.isDirectory()) {
+      return scanFlatBatchDir(batchDir, batch, true);
+    }
+  }
+
+  return scanFlatBatchDir(dir, batch, false);
 }
+
+export const ACCEPT_STAGING_PREFIX = '.accept-staging-';
 
 // Text batches require both RU and EN for every present cell so a partial RU-only remnant is never imported.
 export function hasCompleteBatchFiles(batch: ManifestBatch, files: BatchFiles): boolean {

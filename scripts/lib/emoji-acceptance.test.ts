@@ -386,7 +386,7 @@ describe('runAcceptance: сквозная приёмка папки попытк
         },
       });
       expect(report.accepted).toEqual(['batch-901']);
-      expect(readFileSync(join(destination, 'batch-901.png'))).toEqual(original);
+      expect(readFileSync(join(destination, 'batch-901', 'batch-901.png'))).toEqual(original);
     } finally {
       writeFileSync(source, original);
     }
@@ -452,7 +452,11 @@ describe('runAcceptance: сквозная приёмка папки попытк
       batchIds: ['text-901'],
     });
     expect(first.accepted).toEqual(['text-901']);
-    expect(readdirSync(accept).sort()).toEqual(['text-901-en.png', 'text-901.png']);
+    expect(readdirSync(accept)).toEqual(['text-901']);
+    expect(readdirSync(join(accept, 'text-901')).sort()).toEqual([
+      'text-901-en.png',
+      'text-901.png',
+    ]);
 
     await expect(
       runAcceptance({ ...options, reportPath: join(root, 'a2.json'), batchIds: ['text-901'] })
@@ -535,13 +539,14 @@ describe('runAcceptance: сквозная приёмка папки попытк
   }, 60_000);
 });
 
-describe('атомарная публикация RU+EN, откат при сбое и изоляция от импорта', () => {
+describe('атомарная публикация пачек, откат при сбое, гонки и совместимость flat-dir', () => {
   const TSX_CLI = resolve(TOOL_REPO_ROOT, 'node_modules/tsx/dist/cli.mjs');
   const IMPORT_CLI = resolve(TOOL_REPO_ROOT, 'scripts/emoji-import.ts');
   const repoManifest = JSON.parse(
     readFileSync(join(TOOL_REPO_ROOT, 'docs/emoji-batches/manifest.json'), 'utf8')
   ) as ManifestBatch[];
   const batch014 = repoManifest.find((b) => b.batch === 'batch-014')!;
+  const batch015 = repoManifest.find((b) => b.batch === 'batch-015')!;
   const text011 = repoManifest.find((b) => b.batch === 'text-011')!;
 
   const tempDirs: string[] = [];
@@ -588,7 +593,7 @@ describe('атомарная публикация RU+EN, откат при сб�
   const fakeOkOcr: OcrRecognizer = async (items) => new Map(items.map((item) => [item.ref, []]));
 
   it.each(['write', 'rename'] as const)(
-    'отказ %s второй записи RU+EN (ENOSPC) не оставляет частичной пачки и ложного copied; повтор успешен',
+    'отказ %s второй записи (ENOSPC) не оставляет частичной пачки и ложного copied; повтор успешен',
     async (faultPhase) => {
       const root = makeDir('emoji-atomic-enospc-');
       const attempt1 = join(root, 'attempt1');
@@ -598,16 +603,18 @@ describe('атомарная публикация RU+EN, откат при сб�
       mkdirSync(attempt2, { recursive: true });
 
       const batch014Png = await sheet3x3([200, 40, 30]);
+      const batch015Png = await sheet3x3([180, 110, 30]);
       const text011RuPng = await sheet3x3([30, 90, 200]);
       const text011EnPng = await sheet3x3([30, 160, 60]);
       writeFileSync(join(attempt1, 'batch-014.png'), batch014Png);
+      writeFileSync(join(attempt2, 'batch-015.png'), batch015Png);
       writeFileSync(join(attempt2, 'text-011.png'), text011RuPng);
       writeFileSync(join(attempt2, 'text-011-en.png'), text011EnPng);
 
-      // Previously accepted batch must survive a failed publication of text-011.
+      // Previously accepted batch must survive a failed publication of subsequent batches.
       const firstReport = await runAcceptance({
         dir: attempt1,
-        manifest: [batch014, text011],
+        manifest: [batch014, batch015, text011],
         batchIds: ['batch-014'],
         attempt: 1,
         acceptDir,
@@ -617,11 +624,11 @@ describe('атомарная публикация RU+EN, откат при сб�
         ocr: fakeOkOcr,
       });
       expect(firstReport.accepted).toEqual(['batch-014']);
-      expect(readdirSync(acceptDir)).toEqual(['batch-014.png']);
+      expect(readdirSync(acceptDir)).toEqual(['batch-014']);
 
-      // Inject ENOSPC on the 2nd image write or 2nd rename inside acceptDir.
+      // Inject ENOSPC on the 2nd image write in staging or 2nd batch directory rename inside acceptDir.
       let seenImageWrites = 0;
-      let seenRenames = 0;
+      let seenDirRenames = 0;
       const enospc = Object.assign(new Error('ENOSPC: no space left on device'), {
         code: 'ENOSPC',
       });
@@ -634,9 +641,9 @@ describe('атомарная публикация RU+EN, откат при сб�
         };
       } else {
         fsHooks.onRenameSync = (_oldPath, newPath) => {
-          if (newPath.startsWith(acceptDir) && /\.(png|jpg|jpeg|webp)$/i.test(newPath)) {
-            seenRenames++;
-            if (seenRenames === 2) throw enospc;
+          if (newPath === join(acceptDir, 'batch-015') || newPath === join(acceptDir, 'text-011')) {
+            seenDirRenames++;
+            if (seenDirRenames === 2) throw enospc;
           }
         };
       }
@@ -645,8 +652,8 @@ describe('атомарная публикация RU+EN, откат при сб�
       await expect(
         runAcceptance({
           dir: attempt2,
-          manifest: [batch014, text011],
-          batchIds: ['text-011'],
+          manifest: [batch014, batch015, text011],
+          batchIds: faultPhase === 'write' ? ['text-011'] : ['batch-015', 'text-011'],
           attempt: 2,
           acceptDir,
           reviewDir: join(root, 'review2'),
@@ -659,10 +666,10 @@ describe('атомарная публикация RU+EN, откат при сб�
       fsHooks.onWriteFileSync = null;
       fsHooks.onRenameSync = null;
 
-      // No false copied report, no partial RU-only file, no leftover staging, previous batch intact.
+      // No false copied report, no partial batch, no leftover staging, previous batch intact.
       expect(existsSync(failedReportPath)).toBe(false);
-      expect(readdirSync(acceptDir)).toEqual(['batch-014.png']);
-      expect(readFileSync(join(acceptDir, 'batch-014.png'))).toEqual(batch014Png);
+      expect(readdirSync(acceptDir)).toEqual(['batch-014']);
+      expect(readFileSync(join(acceptDir, 'batch-014', 'batch-014.png'))).toEqual(batch014Png);
 
       // Actual emoji-import.ts read path must NOT see text-011, while batch-014 stays importable.
       const importDuringFailure = runImportCli([
@@ -684,11 +691,11 @@ describe('атомарная публикация RU+EN, откат при сб�
       expect(failedPreviewHtml).not.toContain('<td>text-011#1</td>');
       expect(failedPreviewHtml).not.toContain('text-011-1.webp');
 
-      // Retry succeeds and publishes both RU and EN cleanly.
+      // Retry succeeds and publishes both RU and EN cleanly inside <acceptDir>/text-011/.
       const retryReportPath = join(root, 'report2-retry.json');
       const retryReport = await runAcceptance({
         dir: attempt2,
-        manifest: [batch014, text011],
+        manifest: [batch014, batch015, text011],
         batchIds: ['text-011'],
         attempt: 2,
         acceptDir,
@@ -699,18 +706,14 @@ describe('атомарная публикация RU+EN, откат при сб�
       });
       expect(retryReport.accepted).toEqual(['text-011']);
       expect(retryReport.copied.sort()).toEqual([
-        join(acceptDir, 'text-011-en.png'),
-        join(acceptDir, 'text-011.png'),
+        join(acceptDir, 'text-011', 'text-011-en.png'),
+        join(acceptDir, 'text-011', 'text-011.png'),
       ]);
       const diskReport = JSON.parse(readFileSync(retryReportPath, 'utf8'));
       expect(diskReport.copied.sort()).toEqual(retryReport.copied.sort());
-      expect(readdirSync(acceptDir).sort()).toEqual([
-        'batch-014.png',
-        'text-011-en.png',
-        'text-011.png',
-      ]);
-      expect(readFileSync(join(acceptDir, 'text-011.png'))).toEqual(text011RuPng);
-      expect(readFileSync(join(acceptDir, 'text-011-en.png'))).toEqual(text011EnPng);
+      expect(readdirSync(acceptDir).sort()).toEqual(['batch-014', 'text-011']);
+      expect(readFileSync(join(acceptDir, 'text-011', 'text-011.png'))).toEqual(text011RuPng);
+      expect(readFileSync(join(acceptDir, 'text-011', 'text-011-en.png'))).toEqual(text011EnPng);
 
       const importAfterRetry = runImportCli([
         '--dir',
@@ -731,8 +734,8 @@ describe('атомарная публикация RU+EN, откат при сб�
     120_000
   );
 
-  it('при внешнем прерывании (SIGKILL) импорт не видит неполную пачку, а повтор откатывает только её и публикует заново', async () => {
-    const root = makeDir('emoji-atomic-sigkill-');
+  it('импорт не видит пачку во время публикации (staging, async-обход и сбой записи отчёта)', async () => {
+    const root = makeDir('emoji-import-isolation-');
     const attempt = join(root, 'attempt');
     const acceptDir = join(root, 'accept');
     mkdirSync(attempt, { recursive: true });
@@ -744,36 +747,204 @@ describe('атомарная публикация RU+EN, откат при сб�
     writeFileSync(join(attempt, 'text-011.png'), text011RuPng);
     writeFileSync(join(attempt, 'text-011-en.png'), text011EnPng);
 
-    // Previously completed batch + simulated mid-publish interruption of text-011 (RU moved, EN still in staging).
-    writeFileSync(join(acceptDir, 'batch-014.png'), batch014Png);
-    writeFileSync(join(acceptDir, 'text-011.png'), text011RuPng);
-    const interruptedStage = join(acceptDir, '.accept-staging-interrupted');
-    mkdirSync(interruptedStage, { recursive: true });
-    writeFileSync(join(interruptedStage, 'text-011-en.png'), text011EnPng);
-    writeFileSync(
-      join(interruptedStage, 'tx.json'),
-      JSON.stringify({ batches: ['text-011'], files: ['text-011.png', 'text-011-en.png'] })
-    );
+    // Completed batch-014 dir + active staging dir for text-011 (RU written, EN not yet finished).
+    mkdirSync(join(acceptDir, 'batch-014'));
+    writeFileSync(join(acceptDir, 'batch-014', 'batch-014.png'), batch014Png);
+    const activeStage = join(acceptDir, '.accept-staging-text-011-inflight');
+    mkdirSync(activeStage, { recursive: true });
+    writeFileSync(join(activeStage, 'text-011.png'), text011RuPng);
 
-    // Actual emoji-import.ts read path must ignore the incomplete text-011 and preserve batch-014.
-    const importInterrupted = runImportCli([
+    // Real CLI import must ignore staging dirs even when scanning asynchronously across batches.
+    const importDuringStaging = runImportCli([
       '--dir',
       acceptDir,
       '--batch',
       'batch-014,text-011',
       '--out',
-      join(root, 'import-interrupted'),
+      join(root, 'import-staging'),
     ]);
-    expect(importInterrupted.status, importInterrupted.stderr).toBe(0);
-    expect(importInterrupted.stdout).toContain('Missing: text-011');
-    const interruptedHtml = readFileSync(join(root, 'import-interrupted', 'preview.html'), 'utf8');
-    expect(interruptedHtml).toContain('<td>batch-014#1</td>');
-    expect(interruptedHtml).toContain('Нет файлов: text-011.');
-    expect(interruptedHtml).not.toContain('<td>text-011#1</td>');
-    expect(interruptedHtml).not.toContain('text-011-1.webp');
+    expect(importDuringStaging.status, importDuringStaging.stderr).toBe(0);
+    expect(importDuringStaging.stdout).toContain('Missing: text-011');
+    const stagingHtml = readFileSync(join(root, 'import-staging', 'preview.html'), 'utf8');
+    expect(stagingHtml).toContain('<td>batch-014#1</td>');
+    expect(stagingHtml).toContain('Нет файлов: text-011.');
+    expect(stagingHtml).not.toContain('<td>text-011#1</td>');
 
-    // Even without tx.json, emoji-import.ts must not import a text batch that has RU without EN.
-    const orphanDir = makeDir('emoji-orphan-ru-');
+    // A failure while writing the report temp file must fail BEFORE renaming text-011 into place,
+    // so text-011 never becomes transiently visible before rollback.
+    let sawTargetDirDuringReportWrite = false;
+    const reportPath = join(root, 'report-fail.json');
+    fsHooks.onWriteFileSync = (filePath) => {
+      if (filePath.includes('.report-fail.json.tmp-')) {
+        sawTargetDirDuringReportWrite = existsSync(join(acceptDir, 'text-011'));
+        throw Object.assign(new Error('ENOSPC: report write failed'), { code: 'ENOSPC' });
+      }
+    };
+    await expect(
+      runAcceptance({
+        dir: attempt,
+        manifest: [batch014, text011],
+        batchIds: ['text-011'],
+        attempt: 2,
+        acceptDir,
+        reviewDir: join(root, 'review-report-fail'),
+        reportPath,
+        ocrName: 'fake',
+        ocr: fakeOkOcr,
+      })
+    ).rejects.toThrow('ENOSPC');
+    fsHooks.onWriteFileSync = null;
+
+    expect(sawTargetDirDuringReportWrite).toBe(false);
+    expect(existsSync(join(acceptDir, 'text-011'))).toBe(false);
+    // Sibling staging dir from another process must remain untouched by this rollback.
+    expect(existsSync(join(activeStage, 'text-011.png'))).toBe(true);
+  }, 120_000);
+
+  it('параллельный publisher не уничтожает данные предшественника (ни активный staging, ни готовую пачку)', async () => {
+    const root = makeDir('emoji-parallel-publishers-');
+    const attemptA = join(root, 'attempt-a');
+    const attemptB = join(root, 'attempt-b');
+    const acceptDir = join(root, 'accept');
+    mkdirSync(attemptA, { recursive: true });
+    mkdirSync(attemptB, { recursive: true });
+    mkdirSync(acceptDir, { recursive: true });
+
+    const batch014PngA = await sheet3x3([200, 40, 30]);
+    const batch014PngB = await sheet3x3([190, 60, 40]);
+    const text011RuPng = await sheet3x3([30, 90, 200]);
+    const text011EnPng = await sheet3x3([30, 160, 60]);
+    writeFileSync(join(attemptA, 'batch-014.png'), batch014PngA);
+    writeFileSync(join(attemptB, 'batch-014.png'), batch014PngB);
+    writeFileSync(join(attemptB, 'text-011.png'), text011RuPng);
+    writeFileSync(join(attemptB, 'text-011-en.png'), text011EnPng);
+
+    // 1. Simulate Publisher A actively staging batch-015 while Publisher B fails on text-011:
+    // Publisher B must NOT roll back or delete Publisher A's staging dir or completed batch-014.
+    const siblingStage = join(acceptDir, '.accept-staging-batch-015-pubA');
+    mkdirSync(siblingStage, { recursive: true });
+    writeFileSync(join(siblingStage, 'batch-015.png'), batch014PngA);
+
+    let writesB = 0;
+    fsHooks.onWriteFileSync = (filePath) => {
+      if (filePath.startsWith(acceptDir) && filePath.includes('text-011')) {
+        writesB++;
+        if (writesB === 2) {
+          throw Object.assign(new Error('ENOSPC: publisher B write failed'), { code: 'ENOSPC' });
+        }
+      }
+    };
+    await expect(
+      runAcceptance({
+        dir: attemptB,
+        manifest: [batch014, text011],
+        batchIds: ['text-011'],
+        attempt: 1,
+        acceptDir,
+        reviewDir: join(root, 'review-b-fail'),
+        reportPath: join(root, 'report-b-fail.json'),
+        ocrName: 'fake',
+        ocr: fakeOkOcr,
+      })
+    ).rejects.toThrow('ENOSPC');
+    fsHooks.onWriteFileSync = null;
+
+    expect(existsSync(join(siblingStage, 'batch-015.png'))).toBe(true);
+    expect(readdirSync(acceptDir)).toEqual(['.accept-staging-batch-015-pubA']);
+
+    // 2. Simulate two publishers racing on the SAME batch-014:
+    // Publisher B passes the pre-check, and while Publisher B is staging batch-014, Publisher A
+    // finishes publishing acceptDir/batch-014/batch-014.png first. Publisher B must fail without
+    // overwriting or deleting Publisher A's batch-014 directory.
+    let publisherAPublished = false;
+    fsHooks.onWriteFileSync = (filePath) => {
+      if (
+        !publisherAPublished &&
+        filePath.startsWith(join(acceptDir, '.accept-staging-batch-014-')) &&
+        filePath.endsWith('batch-014.png')
+      ) {
+        publisherAPublished = true;
+        mkdirSync(join(acceptDir, 'batch-014'));
+        writeFileSync(join(acceptDir, 'batch-014', 'batch-014.png'), batch014PngA);
+      }
+    };
+    await expect(
+      runAcceptance({
+        dir: attemptB,
+        manifest: [batch014, text011],
+        batchIds: ['batch-014'],
+        attempt: 1,
+        acceptDir,
+        reviewDir: join(root, 'review-race-same'),
+        reportPath: join(root, 'report-race-same.json'),
+        ocrName: 'fake',
+        ocr: fakeOkOcr,
+      })
+    ).rejects.toThrow(/уже есть в --accept-dir/);
+    fsHooks.onWriteFileSync = null;
+
+    expect(readFileSync(join(acceptDir, 'batch-014', 'batch-014.png'))).toEqual(batch014PngA);
+    expect(existsSync(join(siblingStage, 'batch-015.png'))).toBe(true);
+    // Publisher B cleaned up only its own staging dir, leaving no batch-014 staging remnants.
+    expect(
+      readdirSync(acceptDir).filter((name) => name.startsWith('.accept-staging-batch-014-'))
+    ).toEqual([]);
+  }, 60_000);
+
+  it('старые плоские пачки читаются, а неполная плоская text-пачка без EN отклоняется', async () => {
+    const root = makeDir('emoji-legacy-flat-');
+    const legacyDir = join(root, 'legacy-flat');
+    const mixedDir = join(root, 'mixed');
+    const orphanDir = join(root, 'orphan-ru');
+    mkdirSync(legacyDir, { recursive: true });
+    mkdirSync(join(mixedDir, 'text-011'), { recursive: true });
+    mkdirSync(orphanDir, { recursive: true });
+
+    const batch014Png = await sheet3x3([200, 40, 30]);
+    const text011RuPng = await sheet3x3([30, 90, 200]);
+    const text011EnPng = await sheet3x3([30, 160, 60]);
+
+    // Pure legacy flat-dir layout.
+    writeFileSync(join(legacyDir, 'batch-014.png'), batch014Png);
+    writeFileSync(join(legacyDir, 'text-011.png'), text011RuPng);
+    writeFileSync(join(legacyDir, 'text-011-en.png'), text011EnPng);
+
+    const importFlat = runImportCli([
+      '--dir',
+      legacyDir,
+      '--batch',
+      'batch-014,text-011',
+      '--out',
+      join(root, 'import-flat'),
+    ]);
+    expect(importFlat.status, importFlat.stderr).toBe(0);
+    expect(importFlat.stdout).not.toContain('Missing:');
+    const flatHtml = readFileSync(join(root, 'import-flat', 'preview.html'), 'utf8');
+    expect(flatHtml).toContain('<td>batch-014#1</td>');
+    expect(flatHtml).toContain('<td>text-011#1</td>');
+    expect(flatHtml).toContain('text-011-1.webp');
+    expect(flatHtml).toContain('text-011-1-en.webp');
+
+    // Mixed layout: old flat batch-014 alongside new per-batch subdir text-011.
+    writeFileSync(join(mixedDir, 'batch-014.png'), batch014Png);
+    writeFileSync(join(mixedDir, 'text-011', 'text-011.png'), text011RuPng);
+    writeFileSync(join(mixedDir, 'text-011', 'text-011-en.png'), text011EnPng);
+
+    const importMixed = runImportCli([
+      '--dir',
+      mixedDir,
+      '--batch',
+      'batch-014,text-011',
+      '--out',
+      join(root, 'import-mixed'),
+    ]);
+    expect(importMixed.status, importMixed.stderr).toBe(0);
+    expect(importMixed.stdout).not.toContain('Missing:');
+    const mixedHtml = readFileSync(join(root, 'import-mixed', 'preview.html'), 'utf8');
+    expect(mixedHtml).toContain('<td>batch-014#1</td>');
+    expect(mixedHtml).toContain('<td>text-011#1</td>');
+
+    // Legacy flat RU-only orphan must still be rejected by hasCompleteBatchFiles.
     writeFileSync(join(orphanDir, 'text-011.png'), text011RuPng);
     const importOrphanRu = runImportCli([
       '--dir',
@@ -789,30 +960,5 @@ describe('атомарная публикация RU+EN, откат при сб�
     expect(orphanHtml).toContain('Нет файлов: text-011.');
     expect(orphanHtml).not.toContain('<td>text-011#1</td>');
     expect(orphanHtml).not.toContain('text-011-1.webp');
-
-    // Retry rolls back only the interrupted transaction's partial write and republishes cleanly.
-    const reportPath = join(root, 'retry-report.json');
-    const retry = await runAcceptance({
-      dir: attempt,
-      manifest: [batch014, text011],
-      batchIds: ['text-011'],
-      attempt: 2,
-      acceptDir,
-      reviewDir: join(root, 'review-retry'),
-      reportPath,
-      ocrName: 'fake',
-      ocr: fakeOkOcr,
-    });
-    expect(retry.accepted).toEqual(['text-011']);
-    expect(retry.copied.sort()).toEqual([
-      join(acceptDir, 'text-011-en.png'),
-      join(acceptDir, 'text-011.png'),
-    ]);
-    expect(readdirSync(acceptDir).sort()).toEqual([
-      'batch-014.png',
-      'text-011-en.png',
-      'text-011.png',
-    ]);
-    expect(readFileSync(join(acceptDir, 'batch-014.png'))).toEqual(batch014Png);
   }, 120_000);
 });
