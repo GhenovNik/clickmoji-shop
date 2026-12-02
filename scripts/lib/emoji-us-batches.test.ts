@@ -78,6 +78,7 @@ describe('parseUsCandidates', () => {
       'batch-017',
       'batch-018',
       'batch-019',
+      'batch-020',
     ]);
     expect(parsed.batches.text).toEqual(['text-010', 'text-011']);
   });
@@ -376,10 +377,11 @@ describe('committed US plan', () => {
       'batch-017',
       'batch-018',
       'batch-019',
+      'batch-020',
       'text-010',
       'text-011',
     ]);
-    expect(batches.flatMap((b) => b.items)).toHaveLength(54);
+    expect(batches.flatMap((b) => b.items)).toHaveLength(63);
   });
 });
 
