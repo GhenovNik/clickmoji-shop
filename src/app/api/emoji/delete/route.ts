@@ -2,12 +2,21 @@ import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
 import { requireAdmin } from '@/lib/auth-guards';
 import { UTApi } from 'uploadthing/server';
-import { isStoredImageInUse } from '@/lib/services/emoji-library';
+import { prisma } from '@/lib/prisma';
+import { deleteUnreferencedStoredImages } from '@/lib/services/stored-image-deletion';
+import {
+  canonicalStoredImageKey,
+  isClaimableStoredFileKey,
+} from '@/lib/services/stored-image-references';
 
 const utapi = new UTApi();
 
-// An explicit admin delete, refused while anything shows the file. The check and the delete are
-// not atomic: a request attaching the same URL in between can still race it (Linear AGE-1472).
+// Stored signed URLs protect their files, while the admin command accepts unsigned URLs only.
+function uploadThingFileKey(url: unknown) {
+  if (typeof url !== 'string') return null;
+  const key = canonicalStoredImageKey(url);
+  return key && isClaimableStoredFileKey(key) && !new URL(url).search ? key : null;
+}
 
 export async function DELETE(request: Request) {
   try {
@@ -23,23 +32,20 @@ export async function DELETE(request: Request) {
       );
     }
 
-    if (await isStoredImageInUse(imageUrl)) {
-      return NextResponse.json({ error: await apiText(request, 'imageInUse') }, { status: 409 });
-    }
-
-    // Extract file key from UploadThing URL
-    // Format: https://utfs.io/f/{fileKey}
-    const fileKey = imageUrl.split('/f/')[1];
-
+    const fileKey = uploadThingFileKey(imageUrl);
     if (!fileKey) {
-      console.warn('Could not extract file key from URL:', imageUrl);
       return NextResponse.json(
         { error: await apiText(request, 'invalidImageUrl') },
         { status: 400 }
       );
     }
 
-    await utapi.deleteFiles(fileKey);
+    // Only a canonical stored URL of this key keeps the file. An opaque stored URL never blocks it.
+    const result = await deleteUnreferencedStoredImages(prisma, utapi, [fileKey]);
+    if (result.inUse.length > 0) {
+      return NextResponse.json({ error: await apiText(request, 'imageInUse') }, { status: 409 });
+    }
+    if (result.unconfirmed.length > 0) throw result.error ?? new Error('deletion not confirmed');
 
     return NextResponse.json({ message: await apiText(request, 'imageDeleted') });
   } catch (error) {
