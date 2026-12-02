@@ -348,7 +348,7 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
           });
           rows.push(row);
           const name = `${batch.batch}-${cell.cell}${locale === 'en' ? '-en' : ''}.webp`;
-          writeFileSync(join(options.reviewDir, name), source);
+          writeFileAtomic(join(options.reviewDir, name), source);
           if (batch.kind !== 'text' && locale === 'ru') {
             pictures.push({
               batch,
@@ -1163,7 +1163,9 @@ function assertCanSafelyRestoreTarget(
   );
 }
 
-async function ensureMissingReviewWebps(params: {
+// Verifies existing review WebPs byte-for-byte against the expected normalized output and publishes
+// missing ones atomically from a temp file without overwriting foreign or damaged files.
+async function ensureReviewWebps(params: {
   options: AcceptanceOptions;
   batches: ManifestBatch[];
   discoveredByBatch: Map<string, BatchFiles>;
@@ -1173,21 +1175,17 @@ async function ensureMissingReviewWebps(params: {
   const { options, batches, discoveredByBatch, report, digests } = params;
   const batchMap = new Map(batches.map((b) => [b.batch, b]));
   for (const batchReport of report.batches) {
-    const missingCells = batchReport.rows.filter(
-      (row) =>
-        !row.reasons.includes('missing') &&
-        !row.reasons.includes('normalize-error') &&
-        !existsSync(
-          join(
-            options.reviewDir,
-            `${batchReport.batch}-${row.cell}${row.locale === 'en' ? '-en' : ''}.webp`
-          )
-        )
+    const expectedRows = batchReport.rows.filter(
+      (row) => !row.reasons.includes('missing') && !row.reasons.includes('normalize-error')
     );
-    if (missingCells.length === 0) continue;
+    if (expectedRows.length === 0) continue;
     const batch = batchMap.get(batchReport.batch);
     const files = batch ? discoveredByBatch.get(batch.batch) : undefined;
-    if (!batch || !files) continue;
+    if (!batch || !files) {
+      throw new Error(
+        `Не найдены исходные файлы пачки ${batchReport.batch} для проверки предпросмотра`
+      );
+    }
     const images = await readBatchImages(batch, files, (path) => {
       const bytes = readFileSync(path);
       if (sha256Hex(bytes) !== digests.get(path)) {
@@ -1195,12 +1193,24 @@ async function ensureMissingReviewWebps(params: {
       }
       return bytes;
     });
-    for (const row of missingCells) {
+    for (const row of expectedRows) {
       const pic = images.get(row.cell);
       const source = row.locale === 'ru' ? pic?.ru : pic?.en;
-      if (!source) continue;
+      if (!source) {
+        throw new Error(
+          `Не удалось восстановить предпросмотр для ${batch.batch} #${row.cell} (${row.locale})`
+        );
+      }
       const name = `${batch.batch}-${row.cell}${row.locale === 'en' ? '-en' : ''}.webp`;
-      writeFileSync(join(options.reviewDir, name), source, { flag: 'wx' });
+      const targetPath = join(options.reviewDir, name);
+      const existingBytes = readRegularFileIfPresent(targetPath);
+      if (existingBytes !== undefined) {
+        if (existingBytes.equals(source)) continue;
+        throw new Error(
+          `Файл предпросмотра (${targetPath}) не совпадает с ожидаемым изображением; восстановление отменено, чтобы не перезаписать чужой или повреждённый файл`
+        );
+      }
+      writeFileAtomic(targetPath, source);
     }
   }
 }
@@ -1323,7 +1333,7 @@ async function tryRecoverCommittedReport(params: {
     });
     checkTargets();
 
-    await ensureMissingReviewWebps({
+    await ensureReviewWebps({
       options,
       batches,
       discoveredByBatch,
@@ -1487,6 +1497,36 @@ function writeAtomicTemp(targetPath: string, content: string | Buffer, mode = 0o
     if (created) {
       cleanupTempFile(tmpPath);
     }
+    throw error;
+  }
+}
+
+function readRegularFileIfPresent(targetPath: string): Buffer | undefined {
+  assertRegularOrMissingTarget(targetPath);
+  const existing = lstatSync(targetPath, { throwIfNoEntry: false });
+  if (!existing) return undefined;
+  const fd = openSync(targetPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (!fstatSync(fd).isFile()) {
+      throw new Error(`Выходной путь не является файлом: ${targetPath}`);
+    }
+    return readFileSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function writeFileAtomic(
+  targetPath: string,
+  content: string | Buffer,
+  mode = resolveReportMode(targetPath)
+): void {
+  assertRegularOrMissingTarget(targetPath);
+  const tmpPath = writeAtomicTemp(targetPath, content, mode);
+  try {
+    commitAtomicTemp(tmpPath, targetPath);
+  } catch (error) {
+    cleanupTempFile(tmpPath);
     throw error;
   }
 }

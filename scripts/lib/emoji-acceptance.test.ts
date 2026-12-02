@@ -2417,4 +2417,240 @@ require('node:module').syncBuiltinESMExports();
     expect(readFileSync(join(acceptDir, 'batch-014', 'batch-014.png'))).toEqual(batch014Png);
     expect(readFileSync(join(acceptDir, 'batch-015', 'batch-015.png'))).toEqual(batch015Png);
   }, 180_000);
+
+  it('CLI-регрессия: атомарное восстановление WebP (text-011 RU/EN) после EIO с 7-байтовым префиксом и защита от перезаписи чужих/битых файлов', async () => {
+    const root = makeDir('emoji-webp-recovery-cli-');
+    const attempt = join(root, 'attempt');
+    const acceptDir = join(root, 'accept');
+    const reviewDir = join(root, 'review');
+    const reportPath = join(root, 'report.json');
+    const htmlPath = join(reviewDir, 'index.html');
+    const targetWebp = join(reviewDir, 'text-011-1.webp');
+    const targetWebpEn = join(reviewDir, 'text-011-1-en.webp');
+    mkdirSync(attempt, { recursive: true });
+
+    const text011RuPng = await sheet3x3([30, 90, 200]);
+    const text011EnPng = await sheet3x3([30, 160, 60]);
+    writeFileSync(join(attempt, 'text-011.png'), text011RuPng);
+    writeFileSync(join(attempt, 'text-011-en.png'), text011EnPng);
+
+    // 1. Run 1: commit text-011 RU/EN and inject EIO on report.json rename so recovery record remains.
+    const reportEioPreload = join(root, 'report-eio.cjs');
+    writeFileSync(
+      reportEioPreload,
+      `const fs = require('node:fs');
+const origRename = fs.renameSync;
+let triggered = false;
+fs.renameSync = function(from, to) {
+  if (!triggered && to === ${JSON.stringify(reportPath)}) {
+    triggered = true;
+    throw Object.assign(new Error('EIO: report rename failed'), { code: 'EIO' });
+  }
+  return origRename.apply(this, arguments);
+};
+require('node:module').syncBuiltinESMExports();
+`
+    );
+
+    const cliArgs = [
+      '--dir',
+      attempt,
+      '--attempt',
+      '1',
+      '--batch',
+      'text-011',
+      '--accept-dir',
+      acceptDir,
+      '--review-dir',
+      reviewDir,
+      '--report',
+      reportPath,
+    ];
+    const run1 = spawnSync(
+      process.execPath,
+      ['--require', reportEioPreload, '--import', 'tsx', ACCEPTANCE_CLI, ...cliArgs],
+      { cwd: TOOL_REPO_ROOT, encoding: 'utf8', env: { ...process.env }, timeout: 120_000 }
+    );
+    expect(run1.status, run1.stderr).toBe(1);
+    expect(run1.stderr).toContain('EIO: report rename failed');
+    expect(existsSync(reportPath)).toBe(false);
+    expect(existsSync(htmlPath)).toBe(false);
+    expect(readdirSync(acceptDir).filter((n) => n.startsWith(ACCEPT_REPORT_PREFIX))).toHaveLength(
+      1
+    );
+
+    // Save the expected normalized WebP bytes and remove the preview file to trigger WebP recovery.
+    const expectedWebp = readFileSync(targetWebp);
+    const expectedWebpEn = readFileSync(targetWebpEn);
+    expect((await checkPicture(expectedWebp)).reasons).toEqual([]);
+    expect((await checkPicture(expectedWebpEn)).reasons).toEqual([]);
+    rmSync(targetWebp);
+
+    // 2. Run 2: during recovery, write a 7-byte prefix to the temp WebP file and fail with EIO.
+    const webpPartialEioPreload = join(root, 'webp-partial-eio.cjs');
+    writeFileSync(
+      webpPartialEioPreload,
+      `const fs = require('node:fs');
+const path = require('node:path');
+const origOpen = fs.openSync;
+const origClose = fs.closeSync;
+const origWrite = fs.writeFileSync;
+const fdPaths = new Map();
+let triggered = false;
+fs.openSync = function(filePath, flags, mode) {
+  const fd = origOpen.apply(this, arguments);
+  if (typeof filePath === 'string') fdPaths.set(fd, filePath);
+  return fd;
+};
+fs.closeSync = function(fd) {
+  fdPaths.delete(fd);
+  return origClose.apply(this, arguments);
+};
+fs.writeFileSync = function(file, data, options) {
+  const target = typeof file === 'string' ? file : typeof file === 'number' ? fdPaths.get(file) : undefined;
+  if (!triggered && target && path.basename(target).startsWith('.text-011-1.webp.tmp-')) {
+    triggered = true;
+    const prefix = Buffer.isBuffer(data) ? data.subarray(0, 7) : Buffer.from(String(data)).subarray(0, 7);
+    origWrite.call(this, file, prefix, options);
+    throw Object.assign(new Error('EIO: partial webp write'), { code: 'EIO' });
+  }
+  return origWrite.apply(this, arguments);
+};
+require('node:module').syncBuiltinESMExports();
+`
+    );
+
+    const run2 = spawnSync(
+      process.execPath,
+      ['--require', webpPartialEioPreload, '--import', 'tsx', ACCEPTANCE_CLI, ...cliArgs],
+      { cwd: TOOL_REPO_ROOT, encoding: 'utf8', env: { ...process.env }, timeout: 120_000 }
+    );
+    expect(run2.status, run2.stderr).toBe(1);
+    expect(run2.stderr).toContain('EIO: partial webp write');
+    // Atomic temp publication must leave neither a 7-byte target file nor leftover temp files.
+    expect(existsSync(targetWebp)).toBe(false);
+    expect(readdirSync(reviewDir).filter((n) => n.startsWith('.text-011-1.webp.tmp-'))).toEqual([]);
+    expect(existsSync(reportPath)).toBe(false);
+    expect(existsSync(htmlPath)).toBe(false);
+    expect(readdirSync(acceptDir).filter((n) => n.startsWith(ACCEPT_REPORT_PREFIX))).toHaveLength(
+      1
+    );
+
+    // 3. Run 3: retrying after the second failure recovers valid decodable WebP and consistent reports.
+    const run3 = runAcceptanceCli(cliArgs);
+    expect(run3.status, run3.stderr).toBe(0);
+    const recoveredWebp = readFileSync(targetWebp);
+    expect(recoveredWebp).toEqual(expectedWebp);
+    expect((await checkPicture(recoveredWebp)).reasons).toEqual([]);
+    expect(readFileSync(targetWebpEn)).toEqual(expectedWebpEn);
+    const recoveredReport = JSON.parse(readFileSync(reportPath, 'utf8')) as AcceptanceReport;
+    expect(recoveredReport.accepted).toEqual(['text-011']);
+    expect(readFileSync(htmlPath, 'utf8')).toContain('text-011-1.webp');
+    expect(readFileSync(htmlPath, 'utf8')).toContain('text-011-1-en.webp');
+    expect(readdirSync(acceptDir).filter((n) => n.startsWith(ACCEPT_REPORT_PREFIX))).toHaveLength(
+      0
+    );
+
+    // 4. Separate run: if a 7-byte prefix or foreign file already exists at the preview path,
+    // recovery must fail explicitly without clobbering it and preserve the recovery record.
+    const root2 = makeDir('emoji-webp-foreign-guard-cli-');
+    const attempt2 = join(root2, 'attempt');
+    const acceptDir2 = join(root2, 'accept');
+    const reviewDir2 = join(root2, 'review');
+    const reportPath2 = join(root2, 'report.json');
+    const htmlPath2 = join(reviewDir2, 'index.html');
+    const targetWebp2 = join(reviewDir2, 'text-011-1.webp');
+    mkdirSync(attempt2, { recursive: true });
+    writeFileSync(join(attempt2, 'text-011.png'), text011RuPng);
+    writeFileSync(join(attempt2, 'text-011-en.png'), text011EnPng);
+
+    const reportEioPreload2 = join(root2, 'report-eio.cjs');
+    writeFileSync(
+      reportEioPreload2,
+      `const fs = require('node:fs');
+const origRename = fs.renameSync;
+let triggered = false;
+fs.renameSync = function(from, to) {
+  if (!triggered && to === ${JSON.stringify(reportPath2)}) {
+    triggered = true;
+    throw Object.assign(new Error('EIO: report rename failed'), { code: 'EIO' });
+  }
+  return origRename.apply(this, arguments);
+};
+require('node:module').syncBuiltinESMExports();
+`
+    );
+    const cliArgs2 = [
+      '--dir',
+      attempt2,
+      '--attempt',
+      '1',
+      '--batch',
+      'text-011',
+      '--accept-dir',
+      acceptDir2,
+      '--review-dir',
+      reviewDir2,
+      '--report',
+      reportPath2,
+    ];
+    const seedFault = spawnSync(
+      process.execPath,
+      ['--require', reportEioPreload2, '--import', 'tsx', ACCEPTANCE_CLI, ...cliArgs2],
+      { cwd: TOOL_REPO_ROOT, encoding: 'utf8', env: { ...process.env }, timeout: 120_000 }
+    );
+    expect(seedFault.status, seedFault.stderr).toBe(1);
+
+    // 4a. Pre-existing 7-byte truncated prefix on disk must be rejected, keeping recovery record intact.
+    const sevenBytes = expectedWebp.subarray(0, 7);
+    writeFileSync(targetWebp2, sevenBytes);
+    const rejectTruncated = runAcceptanceCli(cliArgs2);
+    expect(rejectTruncated.status).toBe(1);
+    expect(rejectTruncated.stderr).toMatch(/не совпадает с ожидаемым/i);
+    expect(readFileSync(targetWebp2)).toEqual(sevenBytes);
+    expect(existsSync(reportPath2)).toBe(false);
+    expect(existsSync(htmlPath2)).toBe(false);
+    expect(readdirSync(acceptDir2).filter((n) => n.startsWith(ACCEPT_REPORT_PREFIX))).toHaveLength(
+      1
+    );
+
+    // 4b. Foreign file at preview path must not be overwritten, keeping recovery record intact.
+    const foreignBytes = Buffer.from('foreign-preview-payload');
+    writeFileSync(targetWebp2, foreignBytes);
+    const rejectForeign = runAcceptanceCli(cliArgs2);
+    expect(rejectForeign.status).toBe(1);
+    expect(rejectForeign.stderr).toMatch(/не совпадает с ожидаемым/i);
+    expect(readFileSync(targetWebp2)).toEqual(foreignBytes);
+    expect(existsSync(reportPath2)).toBe(false);
+    expect(existsSync(htmlPath2)).toBe(false);
+    expect(readdirSync(acceptDir2).filter((n) => n.startsWith(ACCEPT_REPORT_PREFIX))).toHaveLength(
+      1
+    );
+
+    // 4c. Removing the foreign/corrupt file allows recovery and real import preview to succeed cleanly.
+    rmSync(targetWebp2);
+    const recoverFinal = runAcceptanceCli(cliArgs2);
+    expect(recoverFinal.status, recoverFinal.stderr).toBe(0);
+    expect(readFileSync(targetWebp2)).toEqual(expectedWebp);
+    expect((await checkPicture(readFileSync(targetWebp2))).reasons).toEqual([]);
+    expect(JSON.parse(readFileSync(reportPath2, 'utf8')).accepted).toEqual(['text-011']);
+    expect(readFileSync(htmlPath2, 'utf8')).toContain('text-011 — принято');
+    expect(readdirSync(acceptDir2).filter((n) => n.startsWith(ACCEPT_REPORT_PREFIX))).toHaveLength(
+      0
+    );
+
+    const importOk = runImportCli([
+      '--dir',
+      acceptDir2,
+      '--batch',
+      'text-011',
+      '--out',
+      join(root2, 'import-preview'),
+    ]);
+    expect(importOk.status, importOk.stderr).toBe(0);
+    expect(importOk.stdout).not.toContain('Missing:');
+    expect(readFileSync(join(root2, 'import-preview', 'preview.html'), 'utf8')).toContain(
+      '<td>text-011#1</td>'
+    );
+  }, 180_000);
 });
