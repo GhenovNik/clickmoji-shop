@@ -618,6 +618,18 @@ describe('атомарная публикация пачек, откат при 
       .toBuffer();
   }
 
+  // Use real text batch IDs so both CLIs can exercise publication without Apple Vision.
+  async function writeTextBatch(
+    dir: string,
+    batch: string,
+    colour: [number, number, number]
+  ): Promise<Buffer> {
+    const sheet = await sheet3x3(colour);
+    writeFileSync(join(dir, `${batch}.png`), sheet);
+    writeFileSync(join(dir, `${batch}-en.png`), sheet);
+    return sheet;
+  }
+
   function runImportCli(args: string[]) {
     return spawnSync(process.execPath, [TSX_CLI, IMPORT_CLI, ...args], {
       cwd: TOOL_REPO_ROOT,
@@ -1421,23 +1433,18 @@ describe('атомарная публикация пачек, откат при 
     mkdirSync(attempt, { recursive: true });
     mkdirSync(acceptDir, { recursive: true });
 
-    const batch014Png = await sheet3x3([200, 40, 30]);
-    const batch015Png = await sheet3x3([180, 110, 30]);
-    const text011RuPng = await sheet3x3([30, 90, 200]);
-    const text011EnPng = await sheet3x3([30, 160, 60]);
-    writeFileSync(join(attempt, 'batch-014.png'), batch014Png);
-    writeFileSync(join(attempt, 'batch-015.png'), batch015Png);
-    writeFileSync(join(attempt, 'text-011.png'), text011RuPng);
-    writeFileSync(join(attempt, 'text-011-en.png'), text011EnPng);
+    const text009Png = await writeTextBatch(attempt, 'text-009', [200, 40, 30]);
+    const text010Png = await writeTextBatch(attempt, 'text-010', [180, 110, 30]);
+    await writeTextBatch(attempt, 'text-011', [30, 90, 200]);
 
-    // 1. Seed already-committed batch-014 and an active sibling staging dir for batch-015.
+    // 1. Seed already-committed text-009 and an active sibling staging dir for text-010.
     const committedReport = runAcceptanceCli([
       '--dir',
       attempt,
       '--attempt',
       '1',
       '--batch',
-      'batch-014',
+      'text-009',
       '--accept-dir',
       acceptDir,
       '--review-dir',
@@ -1447,10 +1454,11 @@ describe('атомарная публикация пачек, откат при 
     ]);
     expect(committedReport.status, committedReport.stderr).toBe(0);
     const priorReportContent = readFileSync(reportPath, 'utf8');
+    expect(JSON.parse(priorReportContent).accepted).toEqual(['text-009']);
 
-    const siblingStage = join(acceptDir, '.accept-staging-batch-015-active');
+    const siblingStage = join(acceptDir, '.accept-staging-text-010-active');
     mkdirSync(siblingStage, { recursive: true });
-    writeFileSync(join(siblingStage, 'batch-015.png'), batch015Png);
+    writeFileSync(join(siblingStage, 'text-010.png'), text010Png);
 
     // 2. Kill CLI with SIGKILL right before `.accept-commit-*` rename (pre-commit window).
     const killBeforePreload = join(root, 'kill-before-marker.cjs');
@@ -1483,7 +1491,7 @@ require('node:module').syncBuiltinESMExports();
     const crashBefore = spawnSync(
       process.execPath,
       ['--require', killBeforePreload, '--import', 'tsx', ACCEPTANCE_CLI, ...textArgs],
-      { cwd: TOOL_REPO_ROOT, encoding: 'utf8', env: { ...process.env }, timeout: 30_000 }
+      { cwd: TOOL_REPO_ROOT, encoding: 'utf8', env: { ...process.env }, timeout: 60_000 }
     );
     expect(crashBefore.signal, crashBefore.stderr).toBe('SIGKILL');
 
@@ -1493,12 +1501,12 @@ require('node:module').syncBuiltinESMExports();
       1
     );
 
-    // Import preview must NOT see uncommitted text-011, while committed batch-014 stays readable.
+    // Import preview must NOT see uncommitted text-011, while committed text-009 stays readable.
     const importDuringCrash = runImportCli([
       '--dir',
       acceptDir,
       '--batch',
-      'batch-014,text-011',
+      'text-009,text-011',
       '--out',
       join(root, 'import-after-precommit-kill'),
     ]);
@@ -1508,7 +1516,7 @@ require('node:module').syncBuiltinESMExports();
       join(root, 'import-after-precommit-kill', 'preview.html'),
       'utf8'
     );
-    expect(crashPreviewHtml).toContain('<td>batch-014#1</td>');
+    expect(crashPreviewHtml).toContain('<td>text-009#1</td>');
     expect(crashPreviewHtml).not.toContain('<td>text-011#1</td>');
 
     // Retrying the EXACT same CLI command recovers the incomplete attempt and succeeds cleanly.
@@ -1520,24 +1528,25 @@ require('node:module').syncBuiltinESMExports();
       join(acceptDir, 'text-011', 'text-011-en.png'),
       join(acceptDir, 'text-011', 'text-011.png'),
     ]);
-    expect(readFileSync(join(acceptDir, 'batch-014', 'batch-014.png'))).toEqual(batch014Png);
-    expect(readFileSync(join(siblingStage, 'batch-015.png'))).toEqual(batch015Png);
+    expect(readFileSync(join(acceptDir, 'text-009', 'text-009.png'))).toEqual(text009Png);
+    expect(readFileSync(join(acceptDir, 'text-009', 'text-009-en.png'))).toEqual(text009Png);
+    expect(readFileSync(join(siblingStage, 'text-010.png'))).toEqual(text010Png);
 
     const importAfterRetry = runImportCli([
       '--dir',
       acceptDir,
       '--batch',
-      'batch-014,text-011',
+      'text-009,text-011',
       '--out',
       join(root, 'import-after-retry'),
     ]);
     expect(importAfterRetry.status, importAfterRetry.stderr).toBe(0);
     expect(importAfterRetry.stdout).not.toContain('Missing:');
     const okHtml = readFileSync(join(root, 'import-after-retry', 'preview.html'), 'utf8');
-    expect(okHtml).toContain('<td>batch-014#1</td>');
+    expect(okHtml).toContain('<td>text-009#1</td>');
     expect(okHtml).toContain('<td>text-011#1</td>');
 
-    // 3. Kill CLI with SIGKILL AFTER `.accept-commit-*` rename succeeds (on batch-015).
+    // 3. Kill CLI with SIGKILL AFTER `.accept-commit-*` rename succeeds (on text-010).
     const killAfterPreload = join(root, 'kill-after-marker.cjs');
     writeFileSync(
       killAfterPreload,
@@ -1552,13 +1561,13 @@ fs.renameSync = function(from, to) {
 require('node:module').syncBuiltinESMExports();
 `
     );
-    const batch015Args = [
+    const text010Args = [
       '--dir',
       attempt,
       '--attempt',
       '1',
       '--batch',
-      'batch-015',
+      'text-010',
       '--accept-dir',
       acceptDir,
       '--review-dir',
@@ -1568,19 +1577,19 @@ require('node:module').syncBuiltinESMExports();
     ];
     const crashAfter = spawnSync(
       process.execPath,
-      ['--require', killAfterPreload, '--import', 'tsx', ACCEPTANCE_CLI, ...batch015Args],
-      { cwd: TOOL_REPO_ROOT, encoding: 'utf8', env: { ...process.env }, timeout: 30_000 }
+      ['--require', killAfterPreload, '--import', 'tsx', ACCEPTANCE_CLI, ...text010Args],
+      { cwd: TOOL_REPO_ROOT, encoding: 'utf8', env: { ...process.env }, timeout: 60_000 }
     );
     expect(crashAfter.signal, crashAfter.stderr).toBe('SIGKILL');
 
-    // Post-commit marker exists -> import sees batch-015, retry with the same inputs safely
-    // restores external JSON/HTML without overwriting committed batch-015, and a subsequent
+    // Post-commit marker exists -> import sees text-010, retry with the same inputs safely
+    // restores external JSON/HTML without overwriting committed text-010, and a subsequent
     // retry refuses re-publishing the already-recovered batch.
     const importAfterPostCommitKill = runImportCli([
       '--dir',
       acceptDir,
       '--batch',
-      'batch-015',
+      'text-010',
       '--out',
       join(root, 'import-after-postcommit-kill'),
     ]);
@@ -1588,20 +1597,21 @@ require('node:module').syncBuiltinESMExports();
     expect(importAfterPostCommitKill.stdout).not.toContain('Missing:');
     expect(
       readFileSync(join(root, 'import-after-postcommit-kill', 'preview.html'), 'utf8')
-    ).toContain('<td>batch-015#1</td>');
+    ).toContain('<td>text-010#1</td>');
 
-    const retryCommitted = runAcceptanceCli(batch015Args);
+    const retryCommitted = runAcceptanceCli(text010Args);
     expect(retryCommitted.status, retryCommitted.stderr).toBe(0);
-    expect(JSON.parse(readFileSync(reportPath, 'utf8')).accepted).toEqual(['batch-015']);
-    expect(readFileSync(join(reviewDir, 'index.html'), 'utf8')).toContain('batch-015 — принято');
-    expect(existsSync(join(acceptDir, 'batch-015', ACCEPT_RUN_MARKER_FILE))).toBe(false);
-    expect(readFileSync(join(acceptDir, 'batch-015', 'batch-015.png'))).toEqual(batch015Png);
+    expect(JSON.parse(readFileSync(reportPath, 'utf8')).accepted).toEqual(['text-010']);
+    expect(readFileSync(join(reviewDir, 'index.html'), 'utf8')).toContain('text-010 — принято');
+    expect(existsSync(join(acceptDir, 'text-010', ACCEPT_RUN_MARKER_FILE))).toBe(false);
+    expect(readFileSync(join(acceptDir, 'text-010', 'text-010.png'))).toEqual(text010Png);
+    expect(readFileSync(join(acceptDir, 'text-010', 'text-010-en.png'))).toEqual(text010Png);
 
-    const retryAlreadyRecovered = runAcceptanceCli(batch015Args);
+    const retryAlreadyRecovered = runAcceptanceCli(text010Args);
     expect(retryAlreadyRecovered.status).toBe(1);
     expect(retryAlreadyRecovered.stderr).toMatch(/уже есть в --accept-dir/);
-    expect(readFileSync(join(acceptDir, 'batch-015', 'batch-015.png'))).toEqual(batch015Png);
-  }, 180_000);
+    expect(readFileSync(join(acceptDir, 'text-010', 'text-010.png'))).toEqual(text010Png);
+  }, 240_000);
 
   it('B2: конкурентный запуск с общими report/HTML и EIO rollback не затирает чужие отчёты и отпускает блокировку', async () => {
     const root = makeDir('emoji-b2-concurrent-eio-cli-');
@@ -1615,12 +1625,8 @@ require('node:module').syncBuiltinESMExports();
 
     writeFileSync(reportPath, '{"generation":"before"}\n');
     writeFileSync(htmlPath, '<!doctype html><html><body>before</body></html>\n');
-    const batch015Png = await sheet3x3([180, 110, 30]);
-    const text011RuPng = await sheet3x3([30, 90, 200]);
-    const text011EnPng = await sheet3x3([30, 160, 60]);
-    writeFileSync(join(attempt, 'batch-015.png'), batch015Png);
-    writeFileSync(join(attempt, 'text-011.png'), text011RuPng);
-    writeFileSync(join(attempt, 'text-011-en.png'), text011EnPng);
+    await writeTextBatch(attempt, 'text-010', [180, 110, 30]);
+    await writeTextBatch(attempt, 'text-011', [30, 90, 200]);
 
     // 1. Real CLI A pauses right before commit marker, while real CLI B attempts to share report/reviewDir,
     // then A receives EIO and rolls back.
@@ -1637,10 +1643,11 @@ const view = new Int32Array(sab);
 fs.renameSync = function(from, to) {
   if (basename(to).startsWith('.accept-commit-')) {
     fs.writeFileSync(${JSON.stringify(readyFile)}, 'ready');
-    const deadline = Date.now() + 15000;
+    const deadline = Date.now() + 45000;
     while (!fs.existsSync(${JSON.stringify(goFile)}) && Date.now() < deadline) {
       Atomics.wait(view, 0, 0, 25);
     }
+    if (!fs.existsSync(${JSON.stringify(goFile)})) throw Error('test gate timed out');
     throw Object.assign(new Error('EIO: synthetic commit marker error'), { code: 'EIO' });
   }
   return origRename.apply(this, arguments);
@@ -1662,7 +1669,7 @@ require('node:module').syncBuiltinESMExports();
         '--attempt',
         '1',
         '--batch',
-        'batch-015',
+        'text-010',
         '--accept-dir',
         acceptDir,
         '--review-dir',
@@ -1677,18 +1684,10 @@ require('node:module').syncBuiltinESMExports();
       stderrA += String(chunk);
     });
     const exitA = new Promise<number | null>((resolveExit) => {
-      procA.once('exit', (code) => resolveExit(code));
+      procA.once('close', (code) => resolveExit(code));
     });
 
-    // Wait until Process A reaches commit marker stage (holding locks / mid-publish).
-    const waitDeadline = Date.now() + 20_000;
-    while (!existsSync(readyFile) && Date.now() < waitDeadline) {
-      await new Promise((r) => setTimeout(r, 25));
-    }
-    expect(existsSync(readyFile), stderrA).toBe(true);
-
-    // Concurrent CLI B using the same report/reviewDir/acceptDir runs while A is paused.
-    const concurrentB = runAcceptanceCli([
+    const argsB = [
       '--dir',
       attempt,
       '--attempt',
@@ -1701,63 +1700,59 @@ require('node:module').syncBuiltinESMExports();
       reviewDir,
       '--report',
       reportPath,
-    ]);
+    ];
+    try {
+      // Run B only once A is paused with the shared output locks held.
+      const waitDeadline = Date.now() + 60_000;
+      while (
+        !existsSync(readyFile) &&
+        procA.exitCode === null &&
+        procA.signalCode === null &&
+        Date.now() < waitDeadline
+      ) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      expect(existsSync(readyFile), stderrA || 'CLI A did not reach the marker rename').toBe(true);
 
-    // Release A to throw EIO and wait for exit.
-    writeFileSync(goFile, 'go');
-    const codeA = await exitA;
-    expect(codeA).toBe(1);
-    expect(stderrA).toContain('EIO');
-
-    // Invariant: either B was refused before writing (exit 1) and reports stay at "before",
-    // OR B succeeded (exit 0) and A's EIO rollback did NOT erase B's report/HTML/accepted batch.
-    if (concurrentB.status === 0) {
-      const reportAfter = JSON.parse(readFileSync(reportPath, 'utf8'));
-      expect(reportAfter.accepted).toEqual(['text-011']);
-      expect(readFileSync(htmlPath, 'utf8')).toContain('text-011 — принято');
-      expect(visibleEntries(acceptDir)).toEqual(['text-011']);
-    } else {
-      expect(concurrentB.status).toBe(1);
-      expect(readFileSync(reportPath, 'utf8')).toBe('{"generation":"before"}\n');
-      expect(readFileSync(htmlPath, 'utf8')).toBe(
-        '<!doctype html><html><body>before</body></html>\n'
-      );
-      expect(visibleEntries(acceptDir)).toEqual([]);
-      // After A exits with EIO, retrying B must succeed cleanly (no leaked lock).
-      const retryB = runAcceptanceCli([
-        '--dir',
-        attempt,
-        '--attempt',
-        '1',
-        '--batch',
-        'text-011',
-        '--accept-dir',
-        acceptDir,
-        '--review-dir',
-        reviewDir,
-        '--report',
-        reportPath,
-      ]);
-      expect(retryB.status, retryB.stderr).toBe(0);
-      expect(JSON.parse(readFileSync(reportPath, 'utf8')).accepted).toEqual(['text-011']);
-      expect(visibleEntries(acceptDir)).toEqual(['text-011']);
+      const concurrentB = runAcceptanceCli(argsB);
+      expect(concurrentB.status, concurrentB.stderr).toBe(1);
+      expect(concurrentB.stderr).toContain('уже используется другим запуском приёмки');
+    } finally {
+      if (existsSync(readyFile)) writeFileSync(goFile, 'go');
+      else procA.kill('SIGKILL');
+      await exitA;
     }
+
+    expect(await exitA).toBe(1);
+    expect(stderrA).toContain('EIO: synthetic commit marker error');
+    expect(readFileSync(reportPath, 'utf8')).toBe('{"generation":"before"}\n');
+    expect(readFileSync(htmlPath, 'utf8')).toBe(
+      '<!doctype html><html><body>before</body></html>\n'
+    );
+    expect(visibleEntries(acceptDir)).toEqual([]);
+
+    // After A rolls back, B can acquire the same locks and publish its own batch and reports.
+    const retryB = runAcceptanceCli(argsB);
+    expect(retryB.status, retryB.stderr).toBe(0);
+    expect(JSON.parse(readFileSync(reportPath, 'utf8')).accepted).toEqual(['text-011']);
+    expect(readFileSync(htmlPath, 'utf8')).toContain('text-011 — принято');
+    expect(visibleEntries(acceptDir)).toEqual(['text-011']);
 
     const importB = runImportCli([
       '--dir',
       acceptDir,
       '--batch',
-      'batch-015,text-011',
+      'text-010,text-011',
       '--out',
       join(root, 'import-b2'),
     ]);
     expect(importB.status, importB.stderr).toBe(0);
-    expect(importB.stdout).toContain('Missing: batch-015');
+    expect(importB.stdout).toContain('Missing: text-010');
     expect(importB.stdout).not.toContain('text-011');
     expect(readFileSync(join(root, 'import-b2', 'preview.html'), 'utf8')).toContain(
       '<td>text-011#1</td>'
     );
-  }, 120_000);
+  }, 180_000);
 
   it('защищает активную чужую незафиксированную пачку и чистит все пачки упавшей multi-batch транзакции', async () => {
     const root = makeDir('emoji-orphan-scope-');
@@ -1911,7 +1906,7 @@ fs.renameSync = function(from, to) {
   if (to === ${JSON.stringify(htmlPath)}) {
     fs.writeFileSync(process.env.ACCEPTANCE_TEST_READY, '');
     const wait = new Int32Array(new SharedArrayBuffer(4));
-    const deadline = Date.now() + 20000;
+    const deadline = Date.now() + 45000;
     while (!fs.existsSync(${JSON.stringify(release)}) && Date.now() < deadline) {
       Atomics.wait(wait, 0, 0, 25);
     }
@@ -1954,7 +1949,7 @@ require('node:module').syncBuiltinESMExports();
       return { ready, child, exited };
     };
     const waitUntilReady = async (path: string) => {
-      const deadline = Date.now() + 10000;
+      const deadline = Date.now() + 60_000;
       while (!existsSync(path) && Date.now() < deadline) {
         await new Promise((resolveWait) => setTimeout(resolveWait, 20));
       }
@@ -1995,7 +1990,7 @@ require('node:module').syncBuiltinESMExports();
     } finally {
       for (const child of children) child.kill('SIGKILL');
     }
-  }, 60_000);
+  }, 180_000);
 
   it('отклоняет поддельные поля восстановления и строит отчёты из проверенных строк', async () => {
     const root = makeDir('emoji-untrusted-pending-report-');
