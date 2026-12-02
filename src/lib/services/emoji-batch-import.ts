@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Prisma, type EmojiLibraryItem, type PrismaClient } from '@prisma/client';
 import sharp from 'sharp';
@@ -139,6 +139,62 @@ export function findBatchFiles(dir: string, batch: string): BatchFiles {
     }
   }
   return files;
+}
+
+export const ACCEPT_STAGING_PREFIX = '.accept-staging-';
+export const ACCEPT_TX_FILE = 'tx.json';
+
+export type AcceptStagingTx = {
+  batches: string[];
+  files: string[];
+};
+
+// Reads any unfinished acceptance-publication transaction journals in `dir`. If a prior acceptance
+// run was interrupted mid-publish, its batches are treated as incomplete so import never sees half a batch.
+export function readInterruptedAcceptBatches(dir: string): Set<string> {
+  const interrupted = new Set<string>();
+  if (!existsSync(dir)) return interrupted;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (
+      !entry.isDirectory() ||
+      entry.isSymbolicLink() ||
+      !entry.name.startsWith(ACCEPT_STAGING_PREFIX)
+    ) {
+      continue;
+    }
+    const txPath = join(dir, entry.name, ACCEPT_TX_FILE);
+    const txStat = lstatSync(txPath, { throwIfNoEntry: false });
+    if (!txStat || txStat.isSymbolicLink() || !txStat.isFile()) continue;
+    let parsed: Partial<AcceptStagingTx>;
+    try {
+      parsed = JSON.parse(readFileSync(txPath, 'utf8')) as Partial<AcceptStagingTx>;
+    } catch (error) {
+      throw new Error(
+        `Нечитаемый журнал незавершённой публикации ${txPath}: ${(error as Error).message}`
+      );
+    }
+    if (!Array.isArray(parsed.batches) || !parsed.batches.every((b) => typeof b === 'string')) {
+      throw new Error(`Некорректный журнал незавершённой публикации: ${txPath}`);
+    }
+    for (const batch of parsed.batches) interrupted.add(batch);
+  }
+  return interrupted;
+}
+
+// Text batches require both RU and EN for every present cell so a partial RU-only remnant is never imported.
+export function hasCompleteBatchFiles(batch: ManifestBatch, files: BatchFiles): boolean {
+  if (!files.sheet && files.cells.size === 0) return false;
+  if (batch.kind !== 'text') return true;
+  let hasAnyRu = false;
+  for (const cell of batch.cells) {
+    const single = files.cells.get(cell.cell);
+    const hasRu = Boolean(single?.ru || files.sheet);
+    if (!hasRu) continue;
+    hasAnyRu = true;
+    const hasEn = Boolean(single?.en || files.sheetEn);
+    if (!hasEn) return false;
+  }
+  return hasAnyRu;
 }
 
 // Cuts a sheet into `count` cells: three columns of square cells, left to right, top to bottom.

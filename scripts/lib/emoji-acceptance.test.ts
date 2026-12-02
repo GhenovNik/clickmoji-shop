@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -10,10 +11,41 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import sharp from 'sharp';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ManifestBatch } from '../../src/lib/services/emoji-batch-import';
+import { TOOL_REPO_ROOT } from '../../src/lib/services/safe-paths';
+
+const fsHooks = vi.hoisted(() => ({
+  onWriteFileSync: null as ((path: string) => void) | null,
+  onRenameSync: null as ((oldPath: string, newPath: string) => void) | null,
+}));
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  return {
+    ...actual,
+    writeFileSync(
+      file: Parameters<typeof actual.writeFileSync>[0],
+      data: Parameters<typeof actual.writeFileSync>[1],
+      options?: Parameters<typeof actual.writeFileSync>[2]
+    ) {
+      if (typeof file === 'string') fsHooks.onWriteFileSync?.(file);
+      return actual.writeFileSync(file, data, options);
+    },
+    renameSync(
+      oldPath: Parameters<typeof actual.renameSync>[0],
+      newPath: Parameters<typeof actual.renameSync>[1]
+    ) {
+      if (typeof oldPath === 'string' && typeof newPath === 'string') {
+        fsHooks.onRenameSync?.(oldPath, newPath);
+      }
+      return actual.renameSync(oldPath, newPath);
+    },
+  };
+});
+
 import {
   ACCEPTANCE_LIMITS,
   OcrUnavailableError,
@@ -501,4 +533,286 @@ describe('runAcceptance: сквозная приёмка папки попытк
     expect(absent.retry).toEqual(['text-901']);
     expect(absent.failures.every((failure) => failure.reason === 'missing')).toBe(true);
   }, 60_000);
+});
+
+describe('атомарная публикация RU+EN, откат при сбое и изоляция от импорта', () => {
+  const TSX_CLI = resolve(TOOL_REPO_ROOT, 'node_modules/tsx/dist/cli.mjs');
+  const IMPORT_CLI = resolve(TOOL_REPO_ROOT, 'scripts/emoji-import.ts');
+  const repoManifest = JSON.parse(
+    readFileSync(join(TOOL_REPO_ROOT, 'docs/emoji-batches/manifest.json'), 'utf8')
+  ) as ManifestBatch[];
+  const batch014 = repoManifest.find((b) => b.batch === 'batch-014')!;
+  const text011 = repoManifest.find((b) => b.batch === 'text-011')!;
+
+  const tempDirs: string[] = [];
+  afterEach(() => {
+    fsHooks.onWriteFileSync = null;
+    fsHooks.onRenameSync = null;
+    while (tempDirs.length) rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  });
+
+  function makeDir(prefix: string): string {
+    const dir = mkdtempSync(join(tmpdir(), prefix));
+    tempDirs.push(dir);
+    return dir;
+  }
+
+  async function sheet3x3(colour: [number, number, number]): Promise<Buffer> {
+    const data = Buffer.alloc(300 * 300 * 4);
+    for (let y = 0; y < 300; y++) {
+      for (let x = 0; x < 300; x++) {
+        const i = (y * 300 + x) * 4;
+        if (inCircle(x % 100, y % 100, 50, 50, 30)) {
+          data[i] = colour[0];
+          data[i + 1] = colour[1];
+          data[i + 2] = colour[2];
+          data[i + 3] = 255;
+        }
+      }
+    }
+    return sharp(data, { raw: { width: 300, height: 300, channels: 4 } })
+      .png()
+      .toBuffer();
+  }
+
+  function runImportCli(args: string[]) {
+    return spawnSync(process.execPath, [TSX_CLI, IMPORT_CLI, ...args], {
+      cwd: TOOL_REPO_ROOT,
+      encoding: 'utf8',
+      env: { ...process.env, DATABASE_URL: '' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 120_000,
+    });
+  }
+
+  const fakeOkOcr: OcrRecognizer = async (items) => new Map(items.map((item) => [item.ref, []]));
+
+  it.each(['write', 'rename'] as const)(
+    'отказ %s второй записи RU+EN (ENOSPC) не оставляет частичной пачки и ложного copied; повтор успешен',
+    async (faultPhase) => {
+      const root = makeDir('emoji-atomic-enospc-');
+      const attempt1 = join(root, 'attempt1');
+      const attempt2 = join(root, 'attempt2');
+      const acceptDir = join(root, 'accept');
+      mkdirSync(attempt1, { recursive: true });
+      mkdirSync(attempt2, { recursive: true });
+
+      const batch014Png = await sheet3x3([200, 40, 30]);
+      const text011RuPng = await sheet3x3([30, 90, 200]);
+      const text011EnPng = await sheet3x3([30, 160, 60]);
+      writeFileSync(join(attempt1, 'batch-014.png'), batch014Png);
+      writeFileSync(join(attempt2, 'text-011.png'), text011RuPng);
+      writeFileSync(join(attempt2, 'text-011-en.png'), text011EnPng);
+
+      // Previously accepted batch must survive a failed publication of text-011.
+      const firstReport = await runAcceptance({
+        dir: attempt1,
+        manifest: [batch014, text011],
+        batchIds: ['batch-014'],
+        attempt: 1,
+        acceptDir,
+        reviewDir: join(root, 'review1'),
+        reportPath: join(root, 'report1.json'),
+        ocrName: 'fake',
+        ocr: fakeOkOcr,
+      });
+      expect(firstReport.accepted).toEqual(['batch-014']);
+      expect(readdirSync(acceptDir)).toEqual(['batch-014.png']);
+
+      // Inject ENOSPC on the 2nd image write or 2nd rename inside acceptDir.
+      let seenImageWrites = 0;
+      let seenRenames = 0;
+      const enospc = Object.assign(new Error('ENOSPC: no space left on device'), {
+        code: 'ENOSPC',
+      });
+      if (faultPhase === 'write') {
+        fsHooks.onWriteFileSync = (filePath) => {
+          if (filePath.startsWith(acceptDir) && /\.(png|jpg|jpeg|webp)$/i.test(filePath)) {
+            seenImageWrites++;
+            if (seenImageWrites === 2) throw enospc;
+          }
+        };
+      } else {
+        fsHooks.onRenameSync = (_oldPath, newPath) => {
+          if (newPath.startsWith(acceptDir) && /\.(png|jpg|jpeg|webp)$/i.test(newPath)) {
+            seenRenames++;
+            if (seenRenames === 2) throw enospc;
+          }
+        };
+      }
+
+      const failedReportPath = join(root, 'report2.json');
+      await expect(
+        runAcceptance({
+          dir: attempt2,
+          manifest: [batch014, text011],
+          batchIds: ['text-011'],
+          attempt: 2,
+          acceptDir,
+          reviewDir: join(root, 'review2'),
+          reportPath: failedReportPath,
+          ocrName: 'fake',
+          ocr: fakeOkOcr,
+        })
+      ).rejects.toThrow('ENOSPC');
+
+      fsHooks.onWriteFileSync = null;
+      fsHooks.onRenameSync = null;
+
+      // No false copied report, no partial RU-only file, no leftover staging, previous batch intact.
+      expect(existsSync(failedReportPath)).toBe(false);
+      expect(readdirSync(acceptDir)).toEqual(['batch-014.png']);
+      expect(readFileSync(join(acceptDir, 'batch-014.png'))).toEqual(batch014Png);
+
+      // Actual emoji-import.ts read path must NOT see text-011, while batch-014 stays importable.
+      const importDuringFailure = runImportCli([
+        '--dir',
+        acceptDir,
+        '--batch',
+        'batch-014,text-011',
+        '--out',
+        join(root, 'import-preview-failed'),
+      ]);
+      expect(importDuringFailure.status, importDuringFailure.stderr).toBe(0);
+      expect(importDuringFailure.stdout).toContain('Missing: text-011');
+      const failedPreviewHtml = readFileSync(
+        join(root, 'import-preview-failed', 'preview.html'),
+        'utf8'
+      );
+      expect(failedPreviewHtml).toContain('<td>batch-014#1</td>');
+      expect(failedPreviewHtml).toContain('Нет файлов: text-011.');
+      expect(failedPreviewHtml).not.toContain('<td>text-011#1</td>');
+      expect(failedPreviewHtml).not.toContain('text-011-1.webp');
+
+      // Retry succeeds and publishes both RU and EN cleanly.
+      const retryReportPath = join(root, 'report2-retry.json');
+      const retryReport = await runAcceptance({
+        dir: attempt2,
+        manifest: [batch014, text011],
+        batchIds: ['text-011'],
+        attempt: 2,
+        acceptDir,
+        reviewDir: join(root, 'review2-retry'),
+        reportPath: retryReportPath,
+        ocrName: 'fake',
+        ocr: fakeOkOcr,
+      });
+      expect(retryReport.accepted).toEqual(['text-011']);
+      expect(retryReport.copied.sort()).toEqual([
+        join(acceptDir, 'text-011-en.png'),
+        join(acceptDir, 'text-011.png'),
+      ]);
+      const diskReport = JSON.parse(readFileSync(retryReportPath, 'utf8'));
+      expect(diskReport.copied.sort()).toEqual(retryReport.copied.sort());
+      expect(readdirSync(acceptDir).sort()).toEqual([
+        'batch-014.png',
+        'text-011-en.png',
+        'text-011.png',
+      ]);
+      expect(readFileSync(join(acceptDir, 'text-011.png'))).toEqual(text011RuPng);
+      expect(readFileSync(join(acceptDir, 'text-011-en.png'))).toEqual(text011EnPng);
+
+      const importAfterRetry = runImportCli([
+        '--dir',
+        acceptDir,
+        '--batch',
+        'batch-014,text-011',
+        '--out',
+        join(root, 'import-preview-ok'),
+      ]);
+      expect(importAfterRetry.status, importAfterRetry.stderr).toBe(0);
+      expect(importAfterRetry.stdout).not.toContain('Missing:');
+      const okPreviewHtml = readFileSync(join(root, 'import-preview-ok', 'preview.html'), 'utf8');
+      expect(okPreviewHtml).toContain('<td>batch-014#1</td>');
+      expect(okPreviewHtml).toContain('<td>text-011#1</td>');
+      expect(okPreviewHtml).toContain('text-011-1.webp');
+      expect(okPreviewHtml).toContain('text-011-1-en.webp');
+    },
+    120_000
+  );
+
+  it('при внешнем прерывании (SIGKILL) импорт не видит неполную пачку, а повтор откатывает только её и публикует заново', async () => {
+    const root = makeDir('emoji-atomic-sigkill-');
+    const attempt = join(root, 'attempt');
+    const acceptDir = join(root, 'accept');
+    mkdirSync(attempt, { recursive: true });
+    mkdirSync(acceptDir, { recursive: true });
+
+    const batch014Png = await sheet3x3([200, 40, 30]);
+    const text011RuPng = await sheet3x3([30, 90, 200]);
+    const text011EnPng = await sheet3x3([30, 160, 60]);
+    writeFileSync(join(attempt, 'text-011.png'), text011RuPng);
+    writeFileSync(join(attempt, 'text-011-en.png'), text011EnPng);
+
+    // Previously completed batch + simulated mid-publish interruption of text-011 (RU moved, EN still in staging).
+    writeFileSync(join(acceptDir, 'batch-014.png'), batch014Png);
+    writeFileSync(join(acceptDir, 'text-011.png'), text011RuPng);
+    const interruptedStage = join(acceptDir, '.accept-staging-interrupted');
+    mkdirSync(interruptedStage, { recursive: true });
+    writeFileSync(join(interruptedStage, 'text-011-en.png'), text011EnPng);
+    writeFileSync(
+      join(interruptedStage, 'tx.json'),
+      JSON.stringify({ batches: ['text-011'], files: ['text-011.png', 'text-011-en.png'] })
+    );
+
+    // Actual emoji-import.ts read path must ignore the incomplete text-011 and preserve batch-014.
+    const importInterrupted = runImportCli([
+      '--dir',
+      acceptDir,
+      '--batch',
+      'batch-014,text-011',
+      '--out',
+      join(root, 'import-interrupted'),
+    ]);
+    expect(importInterrupted.status, importInterrupted.stderr).toBe(0);
+    expect(importInterrupted.stdout).toContain('Missing: text-011');
+    const interruptedHtml = readFileSync(join(root, 'import-interrupted', 'preview.html'), 'utf8');
+    expect(interruptedHtml).toContain('<td>batch-014#1</td>');
+    expect(interruptedHtml).toContain('Нет файлов: text-011.');
+    expect(interruptedHtml).not.toContain('<td>text-011#1</td>');
+    expect(interruptedHtml).not.toContain('text-011-1.webp');
+
+    // Even without tx.json, emoji-import.ts must not import a text batch that has RU without EN.
+    const orphanDir = makeDir('emoji-orphan-ru-');
+    writeFileSync(join(orphanDir, 'text-011.png'), text011RuPng);
+    const importOrphanRu = runImportCli([
+      '--dir',
+      orphanDir,
+      '--batch',
+      'text-011',
+      '--out',
+      join(root, 'import-orphan'),
+    ]);
+    expect(importOrphanRu.status, importOrphanRu.stderr).toBe(0);
+    expect(importOrphanRu.stdout).toContain('Missing: text-011');
+    const orphanHtml = readFileSync(join(root, 'import-orphan', 'preview.html'), 'utf8');
+    expect(orphanHtml).toContain('Нет файлов: text-011.');
+    expect(orphanHtml).not.toContain('<td>text-011#1</td>');
+    expect(orphanHtml).not.toContain('text-011-1.webp');
+
+    // Retry rolls back only the interrupted transaction's partial write and republishes cleanly.
+    const reportPath = join(root, 'retry-report.json');
+    const retry = await runAcceptance({
+      dir: attempt,
+      manifest: [batch014, text011],
+      batchIds: ['text-011'],
+      attempt: 2,
+      acceptDir,
+      reviewDir: join(root, 'review-retry'),
+      reportPath,
+      ocrName: 'fake',
+      ocr: fakeOkOcr,
+    });
+    expect(retry.accepted).toEqual(['text-011']);
+    expect(retry.copied.sort()).toEqual([
+      join(acceptDir, 'text-011-en.png'),
+      join(acceptDir, 'text-011.png'),
+    ]);
+    expect(readdirSync(acceptDir).sort()).toEqual([
+      'batch-014.png',
+      'text-011-en.png',
+      'text-011.png',
+    ]);
+    expect(readFileSync(join(acceptDir, 'batch-014.png'))).toEqual(batch014Png);
+  }, 120_000);
 });

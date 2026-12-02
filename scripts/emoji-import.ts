@@ -18,12 +18,14 @@ import {
   boundToId,
   cellRef,
   findBatchFiles,
+  hasCompleteBatchFiles,
   loadCatalogIndex,
   normalizeCatalogName,
   ownsLibraryItem,
   parseReplacementAuthorization,
   planProduct,
   readBatchImages,
+  readInterruptedAcceptBatches,
   requiresLink,
   storedPictures,
   type CellPlan,
@@ -372,6 +374,7 @@ export async function main() {
     const missing: string[] = [];
     const targets: { cell: ManifestCell; product: ProductPlan | null }[] = [];
 
+    const interruptedBatches = readInterruptedAcceptBatches(dir);
     for (const batch of batches) {
       const files = findBatchFiles(dir, batch.batch);
       const refs = batch.cells.map((cell) => cellRef(batch.batch, cell.cell));
@@ -379,7 +382,7 @@ export async function main() {
       for (const cell of batch.cells) {
         targets.push({ cell, product: index ? planProduct(cell, index) : null });
       }
-      if (!files.sheet && files.cells.size === 0) {
+      if (interruptedBatches.has(batch.batch) || !hasCompleteBatchFiles(batch, files)) {
         if (only) missing.push(batch.batch);
         continue;
       }
