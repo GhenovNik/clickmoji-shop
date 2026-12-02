@@ -147,6 +147,7 @@ function scanFlatBatchDir(dir: string, batch: string, regularFilesOnly: boolean)
 export const ACCEPT_STAGING_PREFIX = '.accept-staging-';
 export const ACCEPT_RUN_MARKER_FILE = '.accept-run';
 export const ACCEPT_COMMIT_PREFIX = '.accept-commit-';
+export const ACCEPT_REPORT_PREFIX = '.accept-report-';
 
 export const VALID_ACCEPT_RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
