@@ -2133,7 +2133,7 @@ require('node:module').syncBuiltinESMExports();
     expect(readFileSync(defaultHtmlPath, 'utf8')).toContain('text-011 — принято');
 
     // 2. Post-commit EIO on batch-015 with shared external report:
-    // - Retry with different inputs (`attempt: 2`) MUST refuse (`уже есть в --accept-dir`).
+    // - Retry with different inputs (`attempt: 2`) must reject the existing batch.
     // - If another run (`batch-014`) meanwhile updates the shared report/HTML, retrying batch-015
     //   with the original inputs MUST NOT clobber `batch-014`'s report/HTML.
     const sharedReviewDir = join(root, 'shared-review');
