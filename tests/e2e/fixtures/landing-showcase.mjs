@@ -382,7 +382,15 @@ export async function setupLandingShowcaseMocks(page, locale, { authenticated = 
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify(catalogProducts),
+        body: JSON.stringify([catalogProducts[0], ...[
+          ['cucumber', 'Огурец', 'Cucumber', '🥒'],
+          ['carrot', 'Морковь', 'Carrot', '🥕'],
+          ['onion', 'Лук', 'Onion', '🧅'],
+          ['garlic', 'Чеснок', 'Garlic', '🧄'],
+          ['potato', 'Картофель', 'Potato', '🥔'],
+        ].map(([id, name, nameEn, emoji]) => ({
+          id: `demo-${id}`, name, nameEn, emoji, isCustom: false, imageUrl: null, variants: [], category: categories[0],
+        }))]),
       });
     }
     if (pathname === '/api/lists') {
