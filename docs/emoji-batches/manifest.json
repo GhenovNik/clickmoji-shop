@@ -2067,9 +2067,9 @@
     ]
   },
   {
-    "batch": "batch-101",
+    "batch": "batch-136",
     "kind": "universal",
-    "file": "batch-101.png",
+    "file": "batch-136.png",
     "cells": [
       {
         "cell": 1,
@@ -2077,7 +2077,8 @@
         "name": "Авокадо",
         "nameEn": "Avocado",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yewl000ui0dwgw72idrf"
       },
       {
         "cell": 2,
@@ -2085,7 +2086,8 @@
         "name": "Артишок",
         "nameEn": "Artichoke",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9xw91000hr10d8qkdvvy4"
       },
       {
         "cell": 3,
@@ -2093,7 +2095,8 @@
         "name": "Базилик",
         "nameEn": "Basil",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yexl0010i0dwybq71i9r"
       },
       {
         "cell": 4,
@@ -2101,7 +2104,8 @@
         "name": "Баклажан",
         "nameEn": "Eggplant",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yevy000qi0dwo6d0mkrf"
       },
       {
         "cell": 5,
@@ -2109,7 +2113,8 @@
         "name": "Бобы",
         "nameEn": "Beans",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yeyl0016i0dw2pblsopk"
       },
       {
         "cell": 6,
@@ -2117,7 +2122,8 @@
         "name": "Болгарский перец",
         "nameEn": "Bell Pepper",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yeua000gi0dweul6y2of"
       },
       {
         "cell": 7,
@@ -2125,7 +2131,8 @@
         "name": "Брокколи",
         "nameEn": "Broccoli",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yeum000ii0dwb0vvni3z"
       },
       {
         "cell": 8,
@@ -2133,7 +2140,8 @@
         "name": "Брюква",
         "nameEn": "Rutabaga",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yf8a002qi0dw13rekl78"
       },
       {
         "cell": 9,
@@ -2141,14 +2149,15 @@
         "name": "Брюссельская капуста",
         "nameEn": "Brussels sprouts",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yezw001ei0dwgngp6ky8"
       }
     ]
   },
   {
-    "batch": "batch-102",
+    "batch": "batch-137",
     "kind": "universal",
-    "file": "batch-102.png",
+    "file": "batch-137.png",
     "cells": [
       {
         "cell": 1,
@@ -2156,7 +2165,8 @@
         "name": "Горох",
         "nameEn": "Peas",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yewa000si0dw0lkp9c11"
       },
       {
         "cell": 2,
@@ -2164,7 +2174,8 @@
         "name": "Грибы",
         "nameEn": "Mushrooms",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yf400020i0dwc493r8ab"
       },
       {
         "cell": 3,
@@ -2173,7 +2184,8 @@
         "nameEn": "Daikon radish",
         "action": "update-image",
         "refresh": true,
-        "hint": "a long white daikon radish"
+        "hint": "a long white daikon radish",
+        "productId": "cmwv9xyc3000pr10dwp7fvhzp"
       },
       {
         "cell": 4,
@@ -2181,7 +2193,8 @@
         "name": "Зеленый лук",
         "nameEn": "Green onion",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yf2k001si0dwi51b1jfq"
       },
       {
         "cell": 5,
@@ -2189,7 +2202,8 @@
         "name": "Имбирь",
         "nameEn": "Ginger",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yex9000yi0dwp1bgiaxr"
       },
       {
         "cell": 6,
@@ -2198,7 +2212,8 @@
         "nameEn": "Squash",
         "action": "update-image",
         "refresh": true,
-        "hint": "a light-green zucchini, not a cucumber"
+        "hint": "a light-green zucchini, not a cucumber",
+        "productId": "cmji3yf6o002gi0dwap3v5veq"
       },
       {
         "cell": 7,
@@ -2206,7 +2221,8 @@
         "name": "Капуста",
         "nameEn": "Cabbage",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yeuy000ki0dwcc81lxpu"
       },
       {
         "cell": 8,
@@ -2214,7 +2230,8 @@
         "name": "Капуста Кале",
         "nameEn": "Kale",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yf2x001ui0dw0bujkzs6"
       },
       {
         "cell": 9,
@@ -2222,14 +2239,15 @@
         "name": "Картофель",
         "nameEn": "Potato",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yetm000ci0dwihp3gs0h"
       }
     ]
   },
   {
-    "batch": "batch-103",
+    "batch": "batch-138",
     "kind": "universal",
-    "file": "batch-103.png",
+    "file": "batch-138.png",
     "cells": [
       {
         "cell": 1,
@@ -2238,7 +2256,8 @@
         "nameEn": "Cilantro",
         "action": "update-image",
         "refresh": true,
-        "hint": "a bunch of cilantro"
+        "hint": "a bunch of cilantro",
+        "productId": "cmwv9xurd000br10dt1hvosik"
       },
       {
         "cell": 2,
@@ -2246,7 +2265,8 @@
         "name": "Краснокочанная капуста",
         "nameEn": "Red cabbage",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9xxuu000nr10d67glt02c"
       },
       {
         "cell": 3,
@@ -2254,7 +2274,8 @@
         "name": "Кукуруза",
         "nameEn": "Corn",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yevl000oi0dwvj6hjfxb"
       },
       {
         "cell": 4,
@@ -2262,7 +2283,8 @@
         "name": "Лук",
         "nameEn": "Onion",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yesx0008i0dwh6bmbn0y"
       },
       {
         "cell": 5,
@@ -2270,7 +2292,8 @@
         "name": "Лук-порей",
         "nameEn": "Leeks",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yf3a001wi0dwupkly1e5"
       },
       {
         "cell": 6,
@@ -2278,7 +2301,8 @@
         "name": "Лук-шалот",
         "nameEn": "Shallots",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yf61002ci0dwr65bju3l"
       },
       {
         "cell": 7,
@@ -2286,7 +2310,8 @@
         "name": "Морковь",
         "nameEn": "Carrot",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yesl0006i0dw7jbpnd57"
       },
       {
         "cell": 8,
@@ -2295,7 +2320,8 @@
         "nameEn": "Mint",
         "action": "update-image",
         "refresh": true,
-        "hint": "a sprig of fresh mint"
+        "hint": "a sprig of fresh mint",
+        "productId": "cmwv9xv9l000dr10d3jjp5brj"
       },
       {
         "cell": 9,
@@ -2303,14 +2329,15 @@
         "name": "Нут (турецкий горох)",
         "nameEn": "Chickpeas (garbanzo beans)",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yf1i001mi0dw1oadf6zz"
       }
     ]
   },
   {
-    "batch": "batch-104",
+    "batch": "batch-139",
     "kind": "universal",
-    "file": "batch-104.png",
+    "file": "batch-139.png",
     "cells": [
       {
         "cell": 1,
@@ -2318,7 +2345,8 @@
         "name": "Огурец",
         "nameEn": "Cucumber",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yes90004i0dw2vtsonlc"
       },
       {
         "cell": 2,
@@ -2326,7 +2354,8 @@
         "name": "Окра",
         "nameEn": "Okra",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9xyth000rr10d5ceqjx0v"
       },
       {
         "cell": 3,
@@ -2334,7 +2363,8 @@
         "name": "Оливки",
         "nameEn": "Olives",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yf4c0022i0dwfx0cn0nj"
       },
       {
         "cell": 4,
@@ -2342,7 +2372,8 @@
         "name": "Пастернак",
         "nameEn": "Parsnip",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9y1e60011r10d4pbwcwtx"
       },
       {
         "cell": 5,
@@ -2350,7 +2381,8 @@
         "name": "Пекинская капуста",
         "nameEn": "Napa cabbage",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9xxcp000lr10dkiiyauef"
       },
       {
         "cell": 6,
@@ -2358,7 +2390,8 @@
         "name": "Перец",
         "nameEn": "Peppers",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yf510026i0dwn9rtjob7"
       },
       {
         "cell": 7,
@@ -2366,7 +2399,8 @@
         "name": "Перец чили",
         "nameEn": "Chili Pepper",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yety000ei0dw1w5vgykd"
       },
       {
         "cell": 8,
@@ -2375,7 +2409,8 @@
         "nameEn": "Parsley",
         "action": "update-image",
         "refresh": true,
-        "hint": "a bunch of flat-leaf parsley"
+        "hint": "a bunch of flat-leaf parsley",
+        "productId": "cmwv9xtna0007r10dzw5wzpmv"
       },
       {
         "cell": 9,
@@ -2383,14 +2418,15 @@
         "name": "Помидор",
         "nameEn": "Tomato",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yerm0002i0dw35pnajwc"
       }
     ]
   },
   {
-    "batch": "batch-105",
+    "batch": "batch-140",
     "kind": "universal",
-    "file": "batch-105.png",
+    "file": "batch-140.png",
     "cells": [
       {
         "cell": 1,
@@ -2399,7 +2435,8 @@
         "nameEn": "Cherry tomatoes",
         "action": "update-image",
         "refresh": true,
-        "hint": "a sprig of cherry tomatoes"
+        "hint": "a sprig of cherry tomatoes",
+        "productId": "cmwv9xzve000vr10dr7rcpdp8"
       },
       {
         "cell": 2,
@@ -2407,7 +2444,8 @@
         "name": "Редис",
         "nameEn": "Radishes",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yf5o002ai0dwi2xkvpq8"
       },
       {
         "cell": 3,
@@ -2415,7 +2453,8 @@
         "name": "Репа",
         "nameEn": "Turnips",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yf7y002oi0dwpij1j858"
       },
       {
         "cell": 4,
@@ -2424,7 +2463,8 @@
         "nameEn": "Rosemary",
         "action": "update-image",
         "refresh": true,
-        "hint": "two sprigs of rosemary"
+        "hint": "two sprigs of rosemary",
+        "productId": "cmwv9xvrz000fr10dnkkpjwyu"
       },
       {
         "cell": 5,
@@ -2432,7 +2472,8 @@
         "name": "Ростки маша",
         "nameEn": "Bean sprouts",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9y0fp000xr10dqrzauxlw"
       },
       {
         "cell": 6,
@@ -2440,7 +2481,8 @@
         "name": "Руккола",
         "nameEn": "Arugula",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yexx0012i0dwh5sdu3v4"
       },
       {
         "cell": 7,
@@ -2448,7 +2490,8 @@
         "name": "Салат",
         "nameEn": "Lettuce",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yev9000mi0dwauj1k55k"
       },
       {
         "cell": 8,
@@ -2456,7 +2499,8 @@
         "name": "Свекла",
         "nameEn": "Beets",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yez9001ai0dwd35d9co9"
       },
       {
         "cell": 9,
@@ -2464,14 +2508,15 @@
         "name": "Сельдерей",
         "nameEn": "Celery",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yf0m001ii0dwnui9l1ki"
       }
     ]
   },
   {
-    "batch": "batch-106",
+    "batch": "batch-141",
     "kind": "universal",
-    "file": "batch-106.png",
+    "file": "batch-141.png",
     "cells": [
       {
         "cell": 1,
@@ -2479,7 +2524,8 @@
         "name": "Сладкий картофель",
         "nameEn": "Sweet potatoes",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yf70002ii0dwisfaszp3"
       },
       {
         "cell": 2,
@@ -2487,7 +2533,8 @@
         "name": "Спаржа",
         "nameEn": "Asparagus",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yey90014i0dw8kc6z0k5"
       },
       {
         "cell": 3,
@@ -2495,7 +2542,8 @@
         "name": "Стручковая фасоль",
         "nameEn": "Green beans",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9xwsk000jr10dql17j6ry"
       },
       {
         "cell": 4,
@@ -2503,7 +2551,8 @@
         "name": "Тыква",
         "nameEn": "Pumpkin",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9xt460005r10dxayu290c"
       },
       {
         "cell": 5,
@@ -2512,7 +2561,8 @@
         "nameEn": "Dill",
         "action": "update-image",
         "refresh": true,
-        "hint": "a bunch of feathery dill"
+        "hint": "a bunch of feathery dill",
+        "productId": "cmwv9xu850009r10d0xlxkjwk"
       },
       {
         "cell": 6,
@@ -2520,7 +2570,8 @@
         "name": "Фенхель",
         "nameEn": "Fennel",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yf27001qi0dwyypq9r42"
       },
       {
         "cell": 7,
@@ -2528,7 +2579,8 @@
         "name": "Халапеньо",
         "nameEn": "Jalapeño",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9y0vw000zr10dhya53nnp"
       },
       {
         "cell": 8,
@@ -2537,7 +2589,8 @@
         "nameEn": "Horseradish",
         "action": "update-image",
         "refresh": true,
-        "hint": "a horseradish root"
+        "hint": "a horseradish root",
+        "productId": "cmwv9xzbj000tr10dq1wmb8im"
       },
       {
         "cell": 9,
@@ -2545,14 +2598,15 @@
         "name": "Цветная капуста",
         "nameEn": "Cauliflower",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yf09001gi0dwssr0luck"
       }
     ]
   },
   {
-    "batch": "batch-107",
+    "batch": "batch-142",
     "kind": "universal",
-    "file": "batch-107.png",
+    "file": "batch-142.png",
     "cells": [
       {
         "cell": 1,
@@ -2560,7 +2614,8 @@
         "name": "Чеснок",
         "nameEn": "Garlic",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yeta000ai0dwukemohf3"
       },
       {
         "cell": 2,
@@ -2569,7 +2624,8 @@
         "nameEn": "Lentils",
         "action": "update-image",
         "refresh": true,
-        "hint": "a small pile of orange lentils"
+        "hint": "a small pile of orange lentils",
+        "productId": "cmji3yf3n001yi0dwh03cz5py"
       },
       {
         "cell": 3,
@@ -2577,7 +2633,8 @@
         "name": "Шпинат",
         "nameEn": "Spinach",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yf6d002ei0dw5y7152qp"
       },
       {
         "cell": 4,
@@ -2585,7 +2642,8 @@
         "name": "Абрикос",
         "nameEn": "Apricot",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfe4003ni0dwlzdlzpfz"
       },
       {
         "cell": 5,
@@ -2593,7 +2651,8 @@
         "name": "Айва",
         "nameEn": "Quince",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9y8gs001tr10d64olnkc5"
       },
       {
         "cell": 6,
@@ -2601,7 +2660,8 @@
         "name": "Ананас",
         "nameEn": "Pineapple",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfc3003bi0dwcx5qh1r4"
       },
       {
         "cell": 7,
@@ -2609,7 +2669,8 @@
         "name": "Апельсин",
         "nameEn": "Orange",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yf9n002xi0dw7hklo3sv"
       },
       {
         "cell": 8,
@@ -2617,7 +2678,8 @@
         "name": "Арбуз",
         "nameEn": "Watermelon",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfbr0039i0dwg0dioy6j"
       },
       {
         "cell": 9,
@@ -2625,14 +2687,15 @@
         "name": "Банан",
         "nameEn": "Banana",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yf9b002vi0dwxlzsw7j7"
       }
     ]
   },
   {
-    "batch": "batch-108",
+    "batch": "batch-143",
     "kind": "universal",
-    "file": "batch-108.png",
+    "file": "batch-143.png",
     "cells": [
       {
         "cell": 1,
@@ -2640,7 +2703,8 @@
         "name": "Брусника",
         "nameEn": "Lingonberries",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9y6y0001nr10drqu69gjg"
       },
       {
         "cell": 2,
@@ -2648,7 +2712,8 @@
         "name": "Виноград",
         "nameEn": "Grapes",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfad0031i0dw2asyhd14"
       },
       {
         "cell": 3,
@@ -2656,7 +2721,8 @@
         "name": "Вишня",
         "nameEn": "Cherry",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfbe0037i0dweytju2wm"
       },
       {
         "cell": 4,
@@ -2664,7 +2730,8 @@
         "name": "Гранат",
         "nameEn": "Pomegranate",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9y2ux0017r10dfo5vl4og"
       },
       {
         "cell": 5,
@@ -2672,7 +2739,8 @@
         "name": "Грейпфрут",
         "nameEn": "Grapefruit",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9y1wd0013r10dlj8bnbrx"
       },
       {
         "cell": 6,
@@ -2680,7 +2748,8 @@
         "name": "Груша",
         "nameEn": "Pear",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfd3003hi0dw0kst24uo"
       },
       {
         "cell": 7,
@@ -2688,7 +2757,8 @@
         "name": "Дыни",
         "nameEn": "Melons",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yffh003vi0dwoo4npcd2"
       },
       {
         "cell": 8,
@@ -2696,7 +2766,8 @@
         "name": "Ежевика",
         "nameEn": "Blackberries",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfeg003pi0dw87czam14"
       },
       {
         "cell": 9,
@@ -2704,14 +2775,15 @@
         "name": "Инжир",
         "nameEn": "Figs",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfet003ri0dwo8haz090"
       }
     ]
   },
   {
-    "batch": "batch-109",
+    "batch": "batch-144",
     "kind": "universal",
-    "file": "batch-109.png",
+    "file": "batch-144.png",
     "cells": [
       {
         "cell": 1,
@@ -2719,7 +2791,8 @@
         "name": "Киви",
         "nameEn": "Kiwi",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfcg003di0dwed63p1n7"
       },
       {
         "cell": 2,
@@ -2727,7 +2800,8 @@
         "name": "Клубника",
         "nameEn": "Strawberry",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfaq0033i0dw913fczl5"
       },
       {
         "cell": 3,
@@ -2735,7 +2809,8 @@
         "name": "Клюква",
         "nameEn": "Cranberries",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9y6gj001lr10d74b9hqsn"
       },
       {
         "cell": 4,
@@ -2743,7 +2818,8 @@
         "name": "Кокос",
         "nameEn": "Coconut",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9y3cn0019r10dr3nndq76"
       },
       {
         "cell": 5,
@@ -2751,7 +2827,8 @@
         "name": "Крыжовник",
         "nameEn": "Gooseberries",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9y5y3001jr10dovgici1t"
       },
       {
         "cell": 6,
@@ -2759,7 +2836,8 @@
         "name": "Лайм",
         "nameEn": "Lime",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9y2cz0015r10duugyfa1d"
       },
       {
         "cell": 7,
@@ -2767,7 +2845,8 @@
         "name": "Лимон",
         "nameEn": "Lemon",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfa0002zi0dwk965680d"
       },
       {
         "cell": 8,
@@ -2775,7 +2854,8 @@
         "name": "Личи",
         "nameEn": "Lychee",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9y8yt001vr10do7zdrp8u"
       },
       {
         "cell": 9,
@@ -2783,14 +2863,15 @@
         "name": "Малина",
         "nameEn": "Raspberries",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfh80045i0dwtjy805id"
       }
     ]
   },
   {
-    "batch": "batch-110",
+    "batch": "batch-145",
     "kind": "universal",
-    "file": "batch-110.png",
+    "file": "batch-145.png",
     "cells": [
       {
         "cell": 1,
@@ -2798,7 +2879,8 @@
         "name": "Манго",
         "nameEn": "Mango",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfcr003fi0dwljkn552n"
       },
       {
         "cell": 2,
@@ -2806,7 +2888,8 @@
         "name": "Мандарин",
         "nameEn": "Mandarin",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yff5003ti0dwcugourup"
       },
       {
         "cell": 3,
@@ -2814,7 +2897,8 @@
         "name": "Маракуйя",
         "nameEn": "Passion fruit",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9y4wj001fr10dai4ni7zn"
       },
       {
         "cell": 4,
@@ -2822,7 +2906,8 @@
         "name": "Нектарины",
         "nameEn": "Nectarines",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yffv003xi0dw1ns00r15"
       },
       {
         "cell": 5,
@@ -2831,7 +2916,8 @@
         "nameEn": "Sea buckthorn",
         "action": "update-image",
         "refresh": true,
-        "hint": "a branch of orange sea buckthorn berries"
+        "hint": "a branch of orange sea buckthorn berries",
+        "productId": "cmwv9y7g3001pr10d1ukam8nx"
       },
       {
         "cell": 6,
@@ -2839,7 +2925,8 @@
         "name": "Папайя",
         "nameEn": "Papaya",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9y4f5001dr10d8ky9qyzt"
       },
       {
         "cell": 7,
@@ -2847,7 +2934,8 @@
         "name": "Персик",
         "nameEn": "Peach",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfb30035i0dwt7b1x3u3"
       },
       {
         "cell": 8,
@@ -2855,7 +2943,8 @@
         "name": "Питахайя",
         "nameEn": "Dragon fruit",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9y9hm001xr10d3q7b2fui"
       },
       {
         "cell": 9,
@@ -2863,14 +2952,15 @@
         "name": "Помело",
         "nameEn": "Pomelo",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9y7yi001rr10dcg527w80"
       }
     ]
   },
   {
-    "batch": "batch-111",
+    "batch": "batch-146",
     "kind": "universal",
-    "file": "batch-111.png",
+    "file": "batch-146.png",
     "cells": [
       {
         "cell": 1,
@@ -2878,7 +2968,8 @@
         "name": "Слива",
         "nameEn": "Plum",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfgw0043i0dw78m183pd"
       },
       {
         "cell": 2,
@@ -2887,7 +2978,8 @@
         "nameEn": "Currants",
         "action": "update-image",
         "refresh": true,
-        "hint": "a cluster of blackcurrants"
+        "hint": "a cluster of blackcurrants",
+        "productId": "cmwv9y5fe001hr10ddkw9dbo6"
       },
       {
         "cell": 3,
@@ -2895,7 +2987,8 @@
         "name": "Фейхоа",
         "nameEn": "Feijoa",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9ya2k001zr10dqq7909ng"
       },
       {
         "cell": 4,
@@ -2903,7 +2996,8 @@
         "name": "Хурма",
         "nameEn": "Persimmon",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9y3vb001br10dsn1asqj2"
       },
       {
         "cell": 5,
@@ -2911,7 +3005,8 @@
         "name": "Черника",
         "nameEn": "Blueberry",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfdf003ji0dwv9v7u6be"
       },
       {
         "cell": 6,
@@ -2919,7 +3014,8 @@
         "name": "Яблоко",
         "nameEn": "Apple",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yf8z002ti0dwapr0m3c9"
       },
       {
         "cell": 7,
@@ -2928,7 +3024,8 @@
         "nameEn": "Feta cheese",
         "action": "update-image",
         "refresh": true,
-        "hint": "a white block of feta"
+        "hint": "a white block of feta",
+        "productId": "cmwv9ye3a002cr10dd2xacspq"
       },
       {
         "cell": 8,
@@ -2937,7 +3034,8 @@
         "nameEn": "Glazed curd snack",
         "action": "update-image",
         "refresh": true,
-        "hint": "a small chocolate-glazed curd bar"
+        "hint": "a small chocolate-glazed curd bar",
+        "productId": "cmwv9ydj8002ar10duy9q14d6"
       },
       {
         "cell": 9,
@@ -2945,14 +3043,15 @@
         "name": "Йогурт",
         "nameEn": "Yogurt",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfjo004ii0dwjhrk47c6"
       }
     ]
   },
   {
-    "batch": "batch-112",
+    "batch": "batch-147",
     "kind": "universal",
-    "file": "batch-112.png",
+    "file": "batch-147.png",
     "cells": [
       {
         "cell": 1,
@@ -2960,7 +3059,8 @@
         "name": "Масло сливочное",
         "nameEn": "Butter",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfia004ai0dwgofcwqc0"
       },
       {
         "cell": 2,
@@ -2968,7 +3068,8 @@
         "name": "Молоко",
         "nameEn": "Milk",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfhy0048i0dwqpzbs80s"
       },
       {
         "cell": 3,
@@ -2976,7 +3077,8 @@
         "name": "Мороженое",
         "nameEn": "Ice Cream",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfjc004gi0dwsyyqw2vl"
       },
       {
         "cell": 4,
@@ -2985,7 +3087,8 @@
         "nameEn": "Mozzarella",
         "action": "update-image",
         "refresh": true,
-        "hint": "white mozzarella balls"
+        "hint": "white mozzarella balls",
+        "productId": "cmwv9ybxn0024r10dnt4afypy"
       },
       {
         "cell": 5,
@@ -2994,7 +3097,8 @@
         "nameEn": "Parmesan",
         "action": "update-image",
         "refresh": true,
-        "hint": "a wedge of hard parmesan"
+        "hint": "a wedge of hard parmesan",
+        "productId": "cmwv9ych00026r10demiu82nb"
       },
       {
         "cell": 6,
@@ -3003,7 +3107,8 @@
         "nameEn": "Processed cheese",
         "action": "update-image",
         "refresh": true,
-        "hint": "a round box of cheese wedges"
+        "hint": "a round box of cheese wedges",
+        "productId": "cmwv9yd2c0028r10dqmrq3l9v"
       },
       {
         "cell": 7,
@@ -3011,7 +3116,8 @@
         "name": "Сметана",
         "nameEn": "Sour Cream",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfk1004ki0dw6xp8glem"
       },
       {
         "cell": 8,
@@ -3019,7 +3125,8 @@
         "name": "Сыр",
         "nameEn": "Cheese",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfin004ci0dwwd95d4sc"
       },
       {
         "cell": 9,
@@ -3027,14 +3134,15 @@
         "name": "Творог",
         "nameEn": "Cottage Cheese",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfke004mi0dwntwcxhkb"
       }
     ]
   },
   {
-    "batch": "batch-113",
+    "batch": "batch-148",
     "kind": "universal",
-    "file": "batch-113.png",
+    "file": "batch-148.png",
     "cells": [
       {
         "cell": 1,
@@ -3043,7 +3151,8 @@
         "nameEn": "Ghee",
         "action": "update-image",
         "refresh": true,
-        "hint": "a glass jar of golden ghee"
+        "hint": "a glass jar of golden ghee",
+        "productId": "cmwv9ygo8002ir10dzu4bgggy"
       },
       {
         "cell": 2,
@@ -3051,7 +3160,8 @@
         "name": "Яйца",
         "nameEn": "Eggs",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfj0004ei0dweg1dn5q5"
       },
       {
         "cell": 3,
@@ -3059,7 +3169,8 @@
         "name": "Багет",
         "nameEn": "Baguette",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yflf004ri0dwr8xwxtty"
       },
       {
         "cell": 4,
@@ -3068,7 +3179,8 @@
         "nameEn": "White loaf",
         "action": "update-image",
         "refresh": true,
-        "hint": "an oval Russian white loaf with diagonal cuts"
+        "hint": "an oval Russian white loaf with diagonal cuts",
+        "productId": "cmwv9yh7t002kr10d0mtpwadb"
       },
       {
         "cell": 5,
@@ -3076,7 +3188,8 @@
         "name": "Блины",
         "nameEn": "Pancakes",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfnk0053i0dwmpcb0lt9"
       },
       {
         "cell": 6,
@@ -3084,7 +3197,8 @@
         "name": "Бублик",
         "nameEn": "Bagel",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfls004ti0dwyixahx7h"
       },
       {
         "cell": 7,
@@ -3092,7 +3206,8 @@
         "name": "Вафли",
         "nameEn": "Waffles",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfnx0055i0dwkceeon4l"
       },
       {
         "cell": 8,
@@ -3100,7 +3215,8 @@
         "name": "Кекс",
         "nameEn": "Cupcake",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfmt004zi0dwa3djz1d1"
       },
       {
         "cell": 9,
@@ -3108,14 +3224,15 @@
         "name": "Крендель",
         "nameEn": "Pretzel",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfmh004xi0dwsdc9pdos"
       }
     ]
   },
   {
-    "batch": "batch-114",
+    "batch": "batch-149",
     "kind": "universal",
-    "file": "batch-114.png",
+    "file": "batch-149.png",
     "cells": [
       {
         "cell": 1,
@@ -3123,7 +3240,8 @@
         "name": "Круассан",
         "nameEn": "Croissant",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfm4004vi0dwzq7gnsc2"
       },
       {
         "cell": 2,
@@ -3132,7 +3250,8 @@
         "nameEn": "Lavash",
         "action": "update-image",
         "refresh": true,
-        "hint": "a folded thin flatbread"
+        "hint": "a folded thin flatbread",
+        "productId": "cmwv9yhpa002mr10diw90yuvt"
       },
       {
         "cell": 3,
@@ -3140,7 +3259,8 @@
         "name": "Маффин",
         "nameEn": "Muffin",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9yl1f002vr10d9x2xoweh"
       },
       {
         "cell": 4,
@@ -3148,7 +3268,8 @@
         "name": "Печенье",
         "nameEn": "Cookies",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfoy005bi0dwlhg9lnw6"
       },
       {
         "cell": 5,
@@ -3156,7 +3277,8 @@
         "name": "Пирог",
         "nameEn": "Pie",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9ym5n002zr10d41rap4yv"
       },
       {
         "cell": 6,
@@ -3164,7 +3286,8 @@
         "name": "Пита",
         "nameEn": "Pita bread",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9yi8t002or10dsl39o86x"
       },
       {
         "cell": 7,
@@ -3172,7 +3295,8 @@
         "name": "Пончик",
         "nameEn": "Donut",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9ykj5002tr10dr80uh15s"
       },
       {
         "cell": 8,
@@ -3180,7 +3304,8 @@
         "name": "Сухарики",
         "nameEn": "Croutons",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmjsve3xo0009l504n8gbauch"
       },
       {
         "cell": 9,
@@ -3189,14 +3314,15 @@
         "nameEn": "Sushki",
         "action": "update-image",
         "refresh": true,
-        "hint": "a few small crunchy bread rings"
+        "hint": "a few small crunchy bread rings",
+        "productId": "cmwv9ylls002xr10dud5lx20u"
       }
     ]
   },
   {
-    "batch": "batch-115",
+    "batch": "batch-150",
     "kind": "universal",
-    "file": "batch-115.png",
+    "file": "batch-150.png",
     "cells": [
       {
         "cell": 1,
@@ -3204,7 +3330,8 @@
         "name": "Торт",
         "nameEn": "Cake",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfn50051i0dwlubq0wa8"
       },
       {
         "cell": 2,
@@ -3212,7 +3339,8 @@
         "name": "Хлеб",
         "nameEn": "Bread",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmvvpm7zh000208l2kmnz3sza"
       },
       {
         "cell": 3,
@@ -3220,7 +3348,8 @@
         "name": "Баранина",
         "nameEn": "Lamb",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9ynrs0035r10dmqrsvlx3"
       },
       {
         "cell": 4,
@@ -3228,7 +3357,8 @@
         "name": "Бекон",
         "nameEn": "Bacon",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfqa005ii0dw5zs4mkp9"
       },
       {
         "cell": 5,
@@ -3237,7 +3367,8 @@
         "nameEn": "Bologna",
         "action": "update-image",
         "refresh": true,
-        "hint": "a pink boiled sausage with a slice cut"
+        "hint": "a pink boiled sausage with a slice cut",
+        "productId": "cmwv9yqzg003hr10dgjfkerkv"
       },
       {
         "cell": 6,
@@ -3245,7 +3376,8 @@
         "name": "Ветчина",
         "nameEn": "Ham",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9ypzd003dr10d2wcpmjkc"
       },
       {
         "cell": 7,
@@ -3253,7 +3385,8 @@
         "name": "Говядина",
         "nameEn": "Beef",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmvsi9qwp000506jh2k4s14be"
       },
       {
         "cell": 8,
@@ -3261,7 +3394,8 @@
         "name": "Индейка",
         "nameEn": "Turkey",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9yn6v0033r10dta47vkgf"
       },
       {
         "cell": 9,
@@ -3269,14 +3403,15 @@
         "name": "Куриное филе",
         "nameEn": "Chicken breast",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9ypf8003br10dho2k2366"
       }
     ]
   },
   {
-    "batch": "batch-116",
+    "batch": "batch-151",
     "kind": "universal",
-    "file": "batch-116.png",
+    "file": "batch-151.png",
     "cells": [
       {
         "cell": 1,
@@ -3284,7 +3419,8 @@
         "name": "Куриные крылья",
         "nameEn": "Chicken wings",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9yovx0039r10d4bos8ypx"
       },
       {
         "cell": 2,
@@ -3292,7 +3428,8 @@
         "name": "Курица",
         "nameEn": "Chicken",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfpy005gi0dw054na4ok"
       },
       {
         "cell": 3,
@@ -3300,7 +3437,8 @@
         "name": "Мясо на кости",
         "nameEn": "Meat on Bone",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfqz005mi0dwkududkin"
       },
       {
         "cell": 4,
@@ -3308,7 +3446,8 @@
         "name": "Мясо осла",
         "nameEn": "Donkey meat",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmlre08r2000804k1z3t8a8rr"
       },
       {
         "cell": 5,
@@ -3316,7 +3455,8 @@
         "name": "Печень",
         "nameEn": "Liver",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9yrit003jr10dwn48l9cy"
       },
       {
         "cell": 6,
@@ -3324,7 +3464,8 @@
         "name": "Салями",
         "nameEn": "Salami",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9yqhl003fr10db4ut9loc"
       },
       {
         "cell": 7,
@@ -3332,7 +3473,8 @@
         "name": "Свинина",
         "nameEn": "Pork",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmvsi9qro000306jhraeynamt"
       },
       {
         "cell": 8,
@@ -3340,7 +3482,8 @@
         "name": "Сосиски",
         "nameEn": "Sausages",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfqn005ki0dwtcpybtk9"
       },
       {
         "cell": 9,
@@ -3348,14 +3491,15 @@
         "name": "Стейк",
         "nameEn": "Steak",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfpm005ei0dw09sccv2g"
       }
     ]
   },
   {
-    "batch": "batch-117",
+    "batch": "batch-152",
     "kind": "universal",
-    "file": "batch-117.png",
+    "file": "batch-152.png",
     "cells": [
       {
         "cell": 1,
@@ -3363,7 +3507,8 @@
         "name": "Утка",
         "nameEn": "Duck",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9yob00037r10d1ajnzn47"
       },
       {
         "cell": 2,
@@ -3371,7 +3516,8 @@
         "name": "Фарш",
         "nameEn": "Ground meat",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9ymoi0031r10d3b70i43z"
       },
       {
         "cell": 3,
@@ -3379,7 +3525,8 @@
         "name": "Бургер",
         "nameEn": "Burger",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfud0065i0dwc7shy6lg"
       },
       {
         "cell": 4,
@@ -3387,7 +3534,8 @@
         "name": "Буррито",
         "nameEn": "Burrito",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfv20069i0dwbn2mrxdb"
       },
       {
         "cell": 5,
@@ -3395,7 +3543,8 @@
         "name": "Консервы",
         "nameEn": "Canned Food",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yftd005zi0dw2t8tx4c7"
       },
       {
         "cell": 6,
@@ -3403,7 +3552,8 @@
         "name": "Лапша",
         "nameEn": "Noodles",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfvs006di0dwh75m822n"
       },
       {
         "cell": 7,
@@ -3411,7 +3561,8 @@
         "name": "Паста",
         "nameEn": "Pasta",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yftp0061i0dwlv2ikg4i"
       },
       {
         "cell": 8,
@@ -3419,7 +3570,8 @@
         "name": "Пицца",
         "nameEn": "Pizza",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfu20063i0dwpzhbpu3y"
       },
       {
         "cell": 9,
@@ -3427,14 +3579,15 @@
         "name": "Салат готовый",
         "nameEn": "Ready Salad",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfwi006hi0dwwoz5cgxn"
       }
     ]
   },
   {
-    "batch": "batch-118",
+    "batch": "batch-153",
     "kind": "universal",
-    "file": "batch-118.png",
+    "file": "batch-153.png",
     "cells": [
       {
         "cell": 1,
@@ -3442,7 +3595,8 @@
         "name": "Соевый соус",
         "nameEn": "Soy Sauce",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfy7006ri0dw1te5uzv8"
       },
       {
         "cell": 2,
@@ -3450,7 +3604,8 @@
         "name": "Соленые огурцы",
         "nameEn": "Pickles",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfzk006zi0dw2u3m234a"
       },
       {
         "cell": 3,
@@ -3458,7 +3613,8 @@
         "name": "Суп",
         "nameEn": "Soup",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfw4006fi0dwv8ct43zw"
       },
       {
         "cell": 4,
@@ -3466,7 +3622,8 @@
         "name": "Суши",
         "nameEn": "Sushi",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9z068004fr10dcbhulskm"
       },
       {
         "cell": 5,
@@ -3474,7 +3631,8 @@
         "name": "Сэндвич",
         "nameEn": "Sandwich",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9z0q4004hr10div6omz9s"
       },
       {
         "cell": 6,
@@ -3482,7 +3640,8 @@
         "name": "Тако",
         "nameEn": "Taco",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfuq0067i0dw8t6db8bz"
       },
       {
         "cell": 7,
@@ -3490,7 +3649,8 @@
         "name": "Тофу",
         "nameEn": "Tofu",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfxi006ni0dwonpbco33"
       },
       {
         "cell": 8,
@@ -3498,7 +3658,8 @@
         "name": "Хумус",
         "nameEn": "Hummus",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfx6006li0dwbni9pq24"
       },
       {
         "cell": 9,
@@ -3506,14 +3667,15 @@
         "name": "Шаурма",
         "nameEn": "Shawarma",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfvf006bi0dwzirk2sx1"
       }
     ]
   },
   {
-    "batch": "batch-119",
+    "batch": "batch-154",
     "kind": "universal",
-    "file": "batch-119.png",
+    "file": "batch-154.png",
     "cells": [
       {
         "cell": 1,
@@ -3521,7 +3683,8 @@
         "name": "Яблочное пюре",
         "nameEn": "Applesauce",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfz8006xi0dw11kq5s7q"
       },
       {
         "cell": 2,
@@ -3529,7 +3692,8 @@
         "name": "Вино",
         "nameEn": "Wine",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yg0l0074i0dwke5q0dv5"
       },
       {
         "cell": 3,
@@ -3537,7 +3701,8 @@
         "name": "Виски",
         "nameEn": "Whiskey",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yg1l007ai0dwl553sfae"
       },
       {
         "cell": 4,
@@ -3545,7 +3710,8 @@
         "name": "Вода",
         "nameEn": "Water",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yg29007ei0dw1i0y4r2m"
       },
       {
         "cell": 5,
@@ -3553,7 +3719,8 @@
         "name": "Газировка",
         "nameEn": "Soda",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yg3m007mi0dws8etqsa8"
       },
       {
         "cell": 6,
@@ -3561,7 +3728,8 @@
         "name": "Клюквенный сок",
         "nameEn": "Cranberry juice",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yg4n007si0dw1go4pc5v"
       },
       {
         "cell": 7,
@@ -3569,7 +3737,8 @@
         "name": "Коктейль",
         "nameEn": "Cocktail",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yg1x007ci0dw70etuxc5"
       },
       {
         "cell": 8,
@@ -3577,7 +3746,8 @@
         "name": "Кофе",
         "nameEn": "Coffee",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yg2m007gi0dwlvvxqt4a"
       },
       {
         "cell": 9,
@@ -3585,14 +3755,15 @@
         "name": "Миндальное молоко",
         "nameEn": "Almond milk",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yg3z007oi0dwxo1gq2fl"
       }
     ]
   },
   {
-    "batch": "batch-120",
+    "batch": "batch-155",
     "kind": "universal",
-    "file": "batch-120.png",
+    "file": "batch-155.png",
     "cells": [
       {
         "cell": 1,
@@ -3600,7 +3771,8 @@
         "name": "Пиво",
         "nameEn": "Beer",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yg0w0076i0dwux86743j"
       },
       {
         "cell": 2,
@@ -3608,7 +3780,8 @@
         "name": "Сок",
         "nameEn": "Juice",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yg39007ki0dw9nbj4d2e"
       },
       {
         "cell": 3,
@@ -3616,7 +3789,8 @@
         "name": "Томатный сок",
         "nameEn": "Tomato juice",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yg610080i0dwpna778m8"
       },
       {
         "cell": 4,
@@ -3624,7 +3798,8 @@
         "name": "Чай",
         "nameEn": "Tea",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yg2x007ii0dwx08l7gpe"
       },
       {
         "cell": 5,
@@ -3632,7 +3807,8 @@
         "name": "Шампанское",
         "nameEn": "Champagne",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yg180078i0dwh31zuji8"
       },
       {
         "cell": 6,
@@ -3640,7 +3816,8 @@
         "name": "Яблочный сок",
         "nameEn": "Apple juice",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yg4b007qi0dwxgplsp6s"
       },
       {
         "cell": 7,
@@ -3648,7 +3825,8 @@
         "name": "Ведро",
         "nameEn": "Bucket",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yg82008bi0dwzdp11448"
       },
       {
         "cell": 8,
@@ -3656,7 +3834,8 @@
         "name": "Веник",
         "nameEn": "Broom",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yg7d0087i0dwsz6ixev8"
       },
       {
         "cell": 9,
@@ -3664,14 +3843,15 @@
         "name": "Губка",
         "nameEn": "Sponge",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yg710085i0dwk0mxzqpu"
       }
     ]
   },
   {
-    "batch": "batch-121",
+    "batch": "batch-156",
     "kind": "universal",
-    "file": "batch-121.png",
+    "file": "batch-156.png",
     "cells": [
       {
         "cell": 1,
@@ -3679,7 +3859,8 @@
         "name": "Корзина для белья",
         "nameEn": "Laundry Basket",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yg7q0089i0dw3k0nq31m"
       },
       {
         "cell": 2,
@@ -3687,7 +3868,8 @@
         "name": "Мешки для мусора",
         "nameEn": "Trash bags",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9z4d9004vr10d0jg8e791"
       },
       {
         "cell": 3,
@@ -3695,7 +3877,8 @@
         "name": "Моющее средство",
         "nameEn": "Detergent",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yg6p0083i0dw158ufutg"
       },
       {
         "cell": 4,
@@ -3703,7 +3886,8 @@
         "name": "Мыло",
         "nameEn": "Soap",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yg8f008di0dwohb0x5us"
       },
       {
         "cell": 5,
@@ -3711,7 +3895,8 @@
         "name": "Пена для ванны",
         "nameEn": "Bubble Bath",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yg8r008fi0dw1apcsp1y"
       },
       {
         "cell": 6,
@@ -3719,7 +3904,8 @@
         "name": "Резиновые перчатки",
         "nameEn": "Rubber gloves",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9z3ul004tr10dc46vwl4f"
       },
       {
         "cell": 7,
@@ -3727,7 +3913,8 @@
         "name": "Туалетная бумага",
         "nameEn": "Toilet Paper",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yg93008hi0dwcm5bh447"
       },
       {
         "cell": 8,
@@ -3735,7 +3922,8 @@
         "name": "Чистящее средство",
         "nameEn": "Cleaning Agent",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yg9f008ji0dwxympy1jt"
       },
       {
         "cell": 9,
@@ -3743,14 +3931,15 @@
         "name": "Батарейки",
         "nameEn": "Batteries",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygar008qi0dwcgu8kt1y"
       }
     ]
   },
   {
-    "batch": "batch-122",
+    "batch": "batch-157",
     "kind": "universal",
-    "file": "batch-122.png",
+    "file": "batch-157.png",
     "cells": [
       {
         "cell": 1,
@@ -3758,7 +3947,8 @@
         "name": "Бритва",
         "nameEn": "Razor",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygce0090i0dwuve8l7ye"
       },
       {
         "cell": 2,
@@ -3766,7 +3956,8 @@
         "name": "Бумажные полотенца",
         "nameEn": "Paper towels",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9z4wz004xr10df5km9dw5"
       },
       {
         "cell": 3,
@@ -3774,7 +3965,8 @@
         "name": "Игрушка",
         "nameEn": "Toy",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygbr008wi0dwvwteno5a"
       },
       {
         "cell": 4,
@@ -3782,7 +3974,8 @@
         "name": "Коробка",
         "nameEn": "Box",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygb3008si0dwmrxp2pyv"
       },
       {
         "cell": 5,
@@ -3790,7 +3983,8 @@
         "name": "Лампочка",
         "nameEn": "Light Bulb",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygaf008oi0dwa9wd16vz"
       },
       {
         "cell": 6,
@@ -3798,7 +3992,8 @@
         "name": "Одноразовая посуда",
         "nameEn": "Disposable plates",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9z8wh005br10dhtawq8ks"
       },
       {
         "cell": 7,
@@ -3806,7 +4001,8 @@
         "name": "Пакеты для запекания",
         "nameEn": "Oven bags",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmjugkr780001jx04obydq397"
       },
       {
         "cell": 8,
@@ -3814,7 +4010,8 @@
         "name": "Пакеты с застёжкой",
         "nameEn": "Zip bags",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9z7d70055r10dwhdkib4g"
       },
       {
         "cell": 9,
@@ -3822,14 +4019,15 @@
         "name": "Пергамент",
         "nameEn": "Baking paper",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9z7v80057r10dgh7c7bv0"
       }
     ]
   },
   {
-    "batch": "batch-123",
+    "batch": "batch-158",
     "kind": "universal",
-    "file": "batch-123.png",
+    "file": "batch-158.png",
     "cells": [
       {
         "cell": 1,
@@ -3837,7 +4035,8 @@
         "name": "Пищевая плёнка",
         "nameEn": "Plastic wrap",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9z6g50053r10d65101u3s"
       },
       {
         "cell": 2,
@@ -3845,7 +4044,8 @@
         "name": "Подарочная упаковка",
         "nameEn": "Gift Wrap",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygbf008ui0dwj7cxqnvg"
       },
       {
         "cell": 3,
@@ -3853,7 +4053,8 @@
         "name": "Растение",
         "nameEn": "Plant",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygc3008yi0dwmmt8e3d2"
       },
       {
         "cell": 4,
@@ -3861,7 +4062,8 @@
         "name": "Салфетки",
         "nameEn": "Napkins",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9z5f6004zr10dta1lucqx"
       },
       {
         "cell": 5,
@@ -3869,7 +4071,8 @@
         "name": "Свечи",
         "nameEn": "Candles",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yga3008mi0dwvm0oiwix"
       },
       {
         "cell": 6,
@@ -3877,7 +4080,8 @@
         "name": "Спички",
         "nameEn": "Matches",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9z8d70059r10dqbfcrway"
       },
       {
         "cell": 7,
@@ -3885,7 +4089,8 @@
         "name": "Фольга",
         "nameEn": "Aluminum foil",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9z5wx0051r10dltgvulii"
       },
       {
         "cell": 8,
@@ -3893,7 +4098,8 @@
         "name": "Бинт",
         "nameEn": "Gauze roll",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9z9f8005dr10dzel3hvd5"
       },
       {
         "cell": 9,
@@ -3901,14 +4107,15 @@
         "name": "Витамины",
         "nameEn": "Vitamins",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygft009ji0dwv6u5ssf1"
       }
     ]
   },
   {
-    "batch": "batch-124",
+    "batch": "batch-159",
     "kind": "universal",
-    "file": "batch-124.png",
+    "file": "batch-159.png",
     "cells": [
       {
         "cell": 1,
@@ -3916,7 +4123,8 @@
         "name": "Зубная нить",
         "nameEn": "Dental floss",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9zagy005hr10dxbvtsks1"
       },
       {
         "cell": 2,
@@ -3924,7 +4132,8 @@
         "name": "Зубная паста",
         "nameEn": "Toothpaste",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygf5009fi0dwdj67rtum"
       },
       {
         "cell": 3,
@@ -3932,7 +4141,8 @@
         "name": "Зубная щетка",
         "nameEn": "Toothbrush",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yges009di0dwh6xk62iz"
       },
       {
         "cell": 4,
@@ -3940,7 +4150,8 @@
         "name": "Крем",
         "nameEn": "Cream",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygeg009bi0dwzrl7zjph"
       },
       {
         "cell": 5,
@@ -3948,7 +4159,8 @@
         "name": "Крем для лица",
         "nameEn": "Face cream",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygfg009hi0dw9pxzysob"
       },
       {
         "cell": 6,
@@ -3956,7 +4168,8 @@
         "name": "Медицинские маски",
         "nameEn": "Face masks",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9z9z1005fr10d63yyy5z9"
       },
       {
         "cell": 7,
@@ -3964,7 +4177,8 @@
         "name": "Пластырь",
         "nameEn": "Bandage",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygds0097i0dwxizr4m1b"
       },
       {
         "cell": 8,
@@ -3972,7 +4186,8 @@
         "name": "Таблетки",
         "nameEn": "Pills",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygd30093i0dwklekk872"
       },
       {
         "cell": 9,
@@ -3980,14 +4195,15 @@
         "name": "Термометр",
         "nameEn": "Thermometer",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yge40099i0dw6rtrbwgp"
       }
     ]
   },
   {
-    "batch": "batch-125",
+    "batch": "batch-160",
     "kind": "universal",
-    "file": "batch-125.png",
+    "file": "batch-160.png",
     "cells": [
       {
         "cell": 1,
@@ -3995,7 +4211,8 @@
         "name": "Шприц",
         "nameEn": "Syringe",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygdf0095i0dwyclsvf0r"
       },
       {
         "cell": 2,
@@ -4003,7 +4220,8 @@
         "name": "Ватные диски",
         "nameEn": "Cotton pads",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9zc4n005nr10d88qgecql"
       },
       {
         "cell": 3,
@@ -4011,7 +4229,8 @@
         "name": "Ватные палочки",
         "nameEn": "Cotton swabs",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9zclx005pr10da8b1cudd"
       },
       {
         "cell": 4,
@@ -4019,7 +4238,8 @@
         "name": "Лак для ногтей",
         "nameEn": "Nail polish",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9zd3x005rr10dyejgzfxy"
       },
       {
         "cell": 5,
@@ -4027,7 +4247,8 @@
         "name": "Помада",
         "nameEn": "Lipstick",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9zb0k005jr10dzwrw5cot"
       },
       {
         "cell": 6,
@@ -4035,7 +4256,8 @@
         "name": "Тушь для ресниц",
         "nameEn": "Mascara",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9zbkv005lr10dwl3nl1iq"
       },
       {
         "cell": 7,
@@ -4044,7 +4266,8 @@
         "nameEn": "Zefir",
         "action": "update-image",
         "refresh": true,
-        "hint": "two pastel zefir marshmallows"
+        "hint": "two pastel zefir marshmallows",
+        "productId": "cmwv9yxdy0045r10drzzvwoob"
       },
       {
         "cell": 8,
@@ -4053,7 +4276,8 @@
         "nameEn": "Candies",
         "action": "update-image",
         "refresh": true,
-        "hint": "wrapped bonbons"
+        "hint": "wrapped bonbons",
+        "productId": "cmwv9ywbq0041r10dir1c1slc"
       },
       {
         "cell": 9,
@@ -4061,14 +4285,15 @@
         "name": "Леденец",
         "nameEn": "Lollipop",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9yyi20049r10d6yoa4uyy"
       }
     ]
   },
   {
-    "batch": "batch-126",
+    "batch": "batch-161",
     "kind": "universal",
-    "file": "batch-126.png",
+    "file": "batch-161.png",
     "cells": [
       {
         "cell": 1,
@@ -4076,7 +4301,8 @@
         "name": "Мармелад",
         "nameEn": "Gummy candy",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9ywuc0043r10dphp0opwg"
       },
       {
         "cell": 2,
@@ -4084,7 +4310,8 @@
         "name": "Мёд",
         "nameEn": "Honey",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9yz1w004br10dizg8rh74"
       },
       {
         "cell": 3,
@@ -4092,7 +4319,8 @@
         "name": "Попкорн",
         "nameEn": "Popcorn",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9yzjz004dr10dlepbrkwu"
       },
       {
         "cell": 4,
@@ -4101,7 +4329,8 @@
         "nameEn": "Pryaniki",
         "action": "update-image",
         "refresh": true,
-        "hint": "glazed round gingerbread cookies"
+        "hint": "glazed round gingerbread cookies",
+        "productId": "cmwv9yxx50047r10d7kxza8p7"
       },
       {
         "cell": 5,
@@ -4109,7 +4338,8 @@
         "name": "Гречка",
         "nameEn": "Buckwheat",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygh4009oi0dwpwsksv6x"
       },
       {
         "cell": 6,
@@ -4117,7 +4347,8 @@
         "name": "Гритс",
         "nameEn": "Grits",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmjt9ohzh0001l70449y3mr7p"
       },
       {
         "cell": 7,
@@ -4125,7 +4356,8 @@
         "name": "Мамалыга",
         "nameEn": "Corn grits",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmjt9qmdc0003l704i21y8z7e"
       },
       {
         "cell": 8,
@@ -4133,7 +4365,8 @@
         "name": "Мука",
         "nameEn": "Flour",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygif009wi0dw34b8otpf"
       },
       {
         "cell": 9,
@@ -4141,14 +4374,15 @@
         "name": "Овсянка",
         "nameEn": "Oatmeal",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yghs009si0dwo2xceeew"
       }
     ]
   },
   {
-    "batch": "batch-127",
+    "batch": "batch-162",
     "kind": "universal",
-    "file": "batch-127.png",
+    "file": "batch-162.png",
     "cells": [
       {
         "cell": 1,
@@ -4156,7 +4390,8 @@
         "name": "Паста ангельские волосы",
         "nameEn": "Angel hair pasta",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmvvpij4v000008l3dktm771t"
       },
       {
         "cell": 2,
@@ -4164,7 +4399,8 @@
         "name": "Перловка",
         "nameEn": "Pearl Barley",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygir009yi0dwftr3gbrx"
       },
       {
         "cell": 3,
@@ -4172,7 +4408,8 @@
         "name": "Пшено",
         "nameEn": "Millet",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygj300a0i0dw1055670c"
       },
       {
         "cell": 4,
@@ -4180,7 +4417,8 @@
         "name": "Рис",
         "nameEn": "Rice",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yghg009qi0dw1yk1ion0"
       },
       {
         "cell": 5,
@@ -4188,7 +4426,8 @@
         "name": "Спагетти",
         "nameEn": "Spaghetti",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygi4009ui0dwqvbek3vg"
       },
       {
         "cell": 6,
@@ -4196,7 +4435,8 @@
         "name": "Арахис",
         "nameEn": "Peanuts",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygjs00a3i0dwhfv7xjs3"
       },
       {
         "cell": 7,
@@ -4204,7 +4444,8 @@
         "name": "Арахисовое масло",
         "nameEn": "Peanut butter",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygo900ati0dw64h0zkku"
       },
       {
         "cell": 8,
@@ -4212,7 +4453,8 @@
         "name": "Грецкий орех",
         "nameEn": "Walnuts",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygmi00aji0dw1ria6x4b"
       },
       {
         "cell": 9,
@@ -4220,14 +4462,15 @@
         "name": "Изюм",
         "nameEn": "Raisins",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygkt00a9i0dwdxthylg4"
       }
     ]
   },
   {
-    "batch": "batch-128",
+    "batch": "batch-163",
     "kind": "universal",
-    "file": "batch-128.png",
+    "file": "batch-163.png",
     "cells": [
       {
         "cell": 1,
@@ -4235,7 +4478,8 @@
         "name": "Кедровые орехи",
         "nameEn": "Pine nuts",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9zepv005xr10deu7ngppu"
       },
       {
         "cell": 2,
@@ -4243,7 +4487,8 @@
         "name": "Кешью",
         "nameEn": "Cashews",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygkh00a7i0dw2atyi6oa"
       },
       {
         "cell": 3,
@@ -4251,7 +4496,8 @@
         "name": "Кокосовая стружка",
         "nameEn": "Coconut flakes",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9zhxg0069r10djwoy1u0f"
       },
       {
         "cell": 4,
@@ -4259,7 +4505,8 @@
         "name": "Кунжут",
         "nameEn": "Sesame seeds",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9zght0063r10d3sb1ak1n"
       },
       {
         "cell": 5,
@@ -4267,7 +4514,8 @@
         "name": "Курага",
         "nameEn": "Dried Apricots",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygl500abi0dwnyfhmx3m"
       },
       {
         "cell": 6,
@@ -4276,7 +4524,8 @@
         "nameEn": "Flaxseed",
         "action": "update-image",
         "refresh": true,
-        "hint": "a small pile of shiny brown flax seeds"
+        "hint": "a small pile of shiny brown flax seeds",
+        "productId": "cmji3ygn700ani0dwk25vlwow"
       },
       {
         "cell": 7,
@@ -4284,7 +4533,8 @@
         "name": "Миндаль",
         "nameEn": "Almonds",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygk400a5i0dwcyms1doi"
       },
       {
         "cell": 8,
@@ -4292,7 +4542,8 @@
         "name": "Орехи",
         "nameEn": "Nuts",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygnk00api0dw5exr7zja"
       },
       {
         "cell": 9,
@@ -4300,14 +4551,15 @@
         "name": "Пекан",
         "nameEn": "Pecans",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9zgzm0065r10dqqhuhu4t"
       }
     ]
   },
   {
-    "batch": "batch-129",
+    "batch": "batch-164",
     "kind": "universal",
-    "file": "batch-129.png",
+    "file": "batch-164.png",
     "cells": [
       {
         "cell": 1,
@@ -4315,7 +4567,8 @@
         "name": "Семена чиа",
         "nameEn": "Chia seeds",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygmv00ali0dwx31cjpxu"
       },
       {
         "cell": 2,
@@ -4323,7 +4576,8 @@
         "name": "Семечки",
         "nameEn": "Sunflower seeds",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9zfaq005zr10dtfzr5dhj"
       },
       {
         "cell": 3,
@@ -4331,7 +4585,8 @@
         "name": "Сушёная клюква",
         "nameEn": "Dried cranberries",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9zhgc0067r10d2pqxsg70"
       },
       {
         "cell": 4,
@@ -4339,7 +4594,8 @@
         "name": "Тыквенные семечки",
         "nameEn": "Pumpkin seeds",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9zft90061r10drzp29v4r"
       },
       {
         "cell": 5,
@@ -4347,7 +4603,8 @@
         "name": "Финики",
         "nameEn": "Dates",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yglu00afi0dwcax6phtb"
       },
       {
         "cell": 6,
@@ -4355,7 +4612,8 @@
         "name": "Фисташки",
         "nameEn": "Pistachios",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9ze59005vr10du8nhf4n9"
       },
       {
         "cell": 7,
@@ -4363,7 +4621,8 @@
         "name": "Фундук",
         "nameEn": "Hazelnuts",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9zdkz005tr10dpa0x0h5f"
       },
       {
         "cell": 8,
@@ -4371,7 +4630,8 @@
         "name": "Чернослив",
         "nameEn": "Prunes",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygli00adi0dwd9oqs6ez"
       },
       {
         "cell": 9,
@@ -4379,14 +4639,15 @@
         "name": "Горчица",
         "nameEn": "Mustard",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygqn00b6i0dwec2oumjp"
       }
     ]
   },
   {
-    "batch": "batch-130",
+    "batch": "batch-165",
     "kind": "universal",
-    "file": "batch-130.png",
+    "file": "batch-165.png",
     "cells": [
       {
         "cell": 1,
@@ -4394,7 +4655,8 @@
         "name": "Кетчуп",
         "nameEn": "Ketchup",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygpa00ayi0dwa2t4yr9b"
       },
       {
         "cell": 2,
@@ -4402,7 +4664,8 @@
         "name": "Корица",
         "nameEn": "Cinnamon",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9yvut003zr10dn67ckaz4"
       },
       {
         "cell": 3,
@@ -4410,7 +4673,8 @@
         "name": "Куркума",
         "nameEn": "Turmeric",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfyv006vi0dwyjstwqvr"
       },
       {
         "cell": 4,
@@ -4418,7 +4682,8 @@
         "name": "Майонез",
         "nameEn": "Mayonnaise",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygpm00b0i0dwpjh3jj6q"
       },
       {
         "cell": 5,
@@ -4426,7 +4691,8 @@
         "name": "Оливковое масло",
         "nameEn": "Olive Oil",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfxv006pi0dw8yvv93ek"
       },
       {
         "cell": 6,
@@ -4434,7 +4700,8 @@
         "name": "Подсолнечное масло",
         "nameEn": "Sunflower Oil",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygox00awi0dw63ufywoh"
       },
       {
         "cell": 7,
@@ -4442,7 +4709,8 @@
         "name": "Томатная паста",
         "nameEn": "Tomato Paste",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygqa00b4i0dwy5eixqf5"
       },
       {
         "cell": 8,
@@ -4450,7 +4718,8 @@
         "name": "Уксус",
         "nameEn": "Vinegar",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygpy00b2i0dwtes5uxvr"
       },
       {
         "cell": 9,
@@ -4459,14 +4728,15 @@
         "nameEn": "Black pepper",
         "action": "update-image",
         "refresh": true,
-        "hint": "a pepper mill"
+        "hint": "a pepper mill",
+        "productId": "cmwv9yv95003xr10dgd582lnd"
       }
     ]
   },
   {
-    "batch": "batch-131",
+    "batch": "batch-166",
     "kind": "universal",
-    "file": "batch-131.png",
+    "file": "batch-166.png",
     "cells": [
       {
         "cell": 1,
@@ -4474,7 +4744,8 @@
         "name": "Вареники",
         "nameEn": "Vareniki",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygro00bbi0dwoi3piqhd"
       },
       {
         "cell": 2,
@@ -4482,7 +4753,8 @@
         "name": "Замороженные овощи",
         "nameEn": "Frozen Vegetables",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygs100bdi0dwwj2qzli4"
       },
       {
         "cell": 3,
@@ -4490,7 +4762,8 @@
         "name": "Замороженные ягоды",
         "nameEn": "Packed Frozen Berries",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygse00bfi0dwux5lqr19"
       },
       {
         "cell": 4,
@@ -4498,7 +4771,8 @@
         "name": "Картофель фри",
         "nameEn": "French fries",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9z1qd004lr10d0mgx622v"
       },
       {
         "cell": 5,
@@ -4506,7 +4780,8 @@
         "name": "Котлеты",
         "nameEn": "Cutlets",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9z2ax004nr10dtc6kfb9q"
       },
       {
         "cell": 6,
@@ -4515,7 +4790,8 @@
         "nameEn": "Ice",
         "action": "update-image",
         "refresh": true,
-        "hint": "a bag of ice cubes"
+        "hint": "a bag of ice cubes",
+        "productId": "cmwv9z3b5004rr10dspixresi"
       },
       {
         "cell": 7,
@@ -4523,7 +4799,8 @@
         "name": "Наггетсы",
         "nameEn": "Chicken nuggets",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9z18v004jr10dvslcde7z"
       },
       {
         "cell": 8,
@@ -4531,7 +4808,8 @@
         "name": "Пельмени",
         "nameEn": "Dumplings",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygrb00b9i0dwap4fyk9b"
       },
       {
         "cell": 9,
@@ -4539,14 +4817,15 @@
         "name": "Пицца замороженная",
         "nameEn": "Frozen Pizza",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygsr00bhi0dwqlx3mjcx"
       }
     ]
   },
   {
-    "batch": "batch-132",
+    "batch": "batch-167",
     "kind": "universal",
-    "file": "batch-132.png",
+    "file": "batch-167.png",
     "cells": [
       {
         "cell": 1,
@@ -4554,7 +4833,8 @@
         "name": "Рыбные палочки",
         "nameEn": "Fish sticks",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9z2sv004pr10dsp8am747"
       },
       {
         "cell": 2,
@@ -4562,7 +4842,8 @@
         "name": "Анчоусы",
         "nameEn": "Anchovies",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygvj00bwi0dwcx8lia37"
       },
       {
         "cell": 3,
@@ -4570,7 +4851,8 @@
         "name": "Икра",
         "nameEn": "Caviar",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygv700bui0dwx8dg0pva"
       },
       {
         "cell": 4,
@@ -4578,7 +4860,8 @@
         "name": "Кальмар",
         "nameEn": "Squid",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygui00bqi0dwqlr6thjk"
       },
       {
         "cell": 5,
@@ -4586,7 +4869,8 @@
         "name": "Карп",
         "nameEn": "Carp",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmk6eyg500001i0cwe5zh3ii8"
       },
       {
         "cell": 6,
@@ -4594,7 +4878,8 @@
         "name": "Краб",
         "nameEn": "Crab",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfsc005ui0dwj4ul09r2"
       },
       {
         "cell": 7,
@@ -4602,7 +4887,8 @@
         "name": "Креветки",
         "nameEn": "Shrimp",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfro005qi0dwj1lsf0jh"
       },
       {
         "cell": 8,
@@ -4610,7 +4896,8 @@
         "name": "Лобстер",
         "nameEn": "Lobster",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfs0005si0dwxbgqz4bw"
       },
       {
         "cell": 9,
@@ -4618,14 +4905,15 @@
         "name": "Лосось",
         "nameEn": "Salmon",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygtf00bki0dwl5id2tpx"
       }
     ]
   },
   {
-    "batch": "batch-133",
+    "batch": "batch-168",
     "kind": "universal",
-    "file": "batch-133.png",
+    "file": "batch-168.png",
     "cells": [
       {
         "cell": 1,
@@ -4633,7 +4921,8 @@
         "name": "Мидии",
         "nameEn": "Mussels",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yguu00bsi0dwc9zwgfhm"
       },
       {
         "cell": 2,
@@ -4641,7 +4930,8 @@
         "name": "Минтай",
         "nameEn": "Pollock",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9ytok003rr10daie85420"
       },
       {
         "cell": 3,
@@ -4649,7 +4939,8 @@
         "name": "Морские гребешки",
         "nameEn": "Scallops",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygx600c6i0dwihh5s829"
       },
       {
         "cell": 4,
@@ -4657,7 +4948,8 @@
         "name": "Морской окунь",
         "nameEn": "Sea bass",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygxi00c8i0dwmkknr2w8"
       },
       {
         "cell": 5,
@@ -4665,7 +4957,8 @@
         "name": "Осьминог",
         "nameEn": "Octopus",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfso005wi0dw16ogg7ci"
       },
       {
         "cell": 6,
@@ -4673,7 +4966,8 @@
         "name": "Палтус",
         "nameEn": "Halibut",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygwj00c2i0dwom84mj41"
       },
       {
         "cell": 7,
@@ -4681,7 +4975,8 @@
         "name": "Рыба",
         "nameEn": "Fish",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yfrc005oi0dwjxd41wyt"
       },
       {
         "cell": 8,
@@ -4689,7 +4984,8 @@
         "name": "Сардины",
         "nameEn": "Sardines",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9yt6s003pr10d4jlybdj5"
       },
       {
         "cell": 9,
@@ -4697,14 +4993,15 @@
         "name": "Сельдь",
         "nameEn": "Herring",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygu500boi0dwp1t61n5t"
       }
     ]
   },
   {
-    "batch": "batch-134",
+    "batch": "batch-169",
     "kind": "universal",
-    "file": "batch-134.png",
+    "file": "batch-169.png",
     "cells": [
       {
         "cell": 1,
@@ -4712,7 +5009,8 @@
         "name": "Скумбрия",
         "nameEn": "Mackerel",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9ysma003nr10dl7ktc52p"
       },
       {
         "cell": 2,
@@ -4720,7 +5018,8 @@
         "name": "Тилапия",
         "nameEn": "Tilapia",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9yu99003tr10ds25dt12k"
       },
       {
         "cell": 3,
@@ -4728,7 +5027,8 @@
         "name": "Треска",
         "nameEn": "Cod",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygvw00byi0dwyidcphjh"
       },
       {
         "cell": 4,
@@ -4736,7 +5036,8 @@
         "name": "Тунец",
         "nameEn": "Tuna",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygtt00bmi0dwea17ir4y"
       },
       {
         "cell": 5,
@@ -4744,7 +5045,8 @@
         "name": "Устрицы",
         "nameEn": "Oysters",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9yure003vr10deiqhlkyq"
       },
       {
         "cell": 6,
@@ -4752,7 +5054,8 @@
         "name": "Форель",
         "nameEn": "Trout",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmwv9ys2k003lr10ds7dc5r20"
       },
       {
         "cell": 7,
@@ -4760,7 +5063,8 @@
         "name": "Детская каша",
         "nameEn": "Baby Cereal",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygzs00cli0dwqzhp2gux"
       },
       {
         "cell": 8,
@@ -4768,7 +5072,8 @@
         "name": "Детская смесь",
         "nameEn": "Baby Formula",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygz500chi0dw22kufzn3"
       },
       {
         "cell": 9,
@@ -4776,14 +5081,15 @@
         "name": "Детский йогурт",
         "nameEn": "Yogurt for kids",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmjs1t9kx000fjm04d32yb8p0"
       }
     ]
   },
   {
-    "batch": "batch-135",
+    "batch": "batch-170",
     "kind": "universal",
-    "file": "batch-135.png",
+    "file": "batch-170.png",
     "cells": [
       {
         "cell": 1,
@@ -4791,7 +5097,8 @@
         "name": "Детский сок",
         "nameEn": "Juice for kids",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yh0g00cpi0dwigkc3lr0"
       },
       {
         "cell": 2,
@@ -4799,7 +5106,8 @@
         "name": "Детское печенье",
         "nameEn": "Baby Cookies",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yh0400cni0dw4sw9buoq"
       },
       {
         "cell": 3,
@@ -4807,7 +5115,8 @@
         "name": "Детское пюре",
         "nameEn": "Baby Puree",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3ygzh00cji0dwva4cep3c"
       },
       {
         "cell": 4,
@@ -4815,7 +5124,8 @@
         "name": "Корм для кошек",
         "nameEn": "Cat Food",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yh1400csi0dwsm95ef4a"
       },
       {
         "cell": 5,
@@ -4823,7 +5133,8 @@
         "name": "Корм для собак",
         "nameEn": "Dog Food",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yh1g00cui0dwzf3r13id"
       },
       {
         "cell": 6,
@@ -4831,7 +5142,8 @@
         "name": "Лакомства для кошек",
         "nameEn": "Cat Treats",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yh1t00cwi0dwkhm8wxij"
       },
       {
         "cell": 7,
@@ -4839,7 +5151,8 @@
         "name": "Лакомства для собак",
         "nameEn": "Dog Treats",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yh2500cyi0dwy2p3oqxv"
       },
       {
         "cell": 8,
@@ -4847,15 +5160,16 @@
         "name": "Наполнитель для туалета",
         "nameEn": "Cat Litter",
         "action": "update-image",
-        "refresh": true
+        "refresh": true,
+        "productId": "cmji3yh2h00d0i0dwpxjxe4t6"
       }
     ]
   },
   {
-    "batch": "text-101",
+    "batch": "text-105",
     "kind": "text",
-    "file": "text-101.png",
-    "fileEn": "text-101-en.png",
+    "file": "text-105.png",
+    "fileEn": "text-105-en.png",
     "cells": [
       {
         "cell": 1,
@@ -4864,7 +5178,8 @@
         "nameEn": "Greek yogurt",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwv9zpaa006tr10dl9319zkx"
       },
       {
         "cell": 2,
@@ -4874,7 +5189,8 @@
         "action": "update-image",
         "refresh": true,
         "hint": "a white carton of kefir",
-        "text": true
+        "text": true,
+        "productId": "cmwv9zk2e006er10ds50frusp"
       },
       {
         "cell": 3,
@@ -4884,7 +5200,8 @@
         "action": "update-image",
         "refresh": true,
         "hint": "a carton of oat milk",
-        "text": true
+        "text": true,
+        "productId": "cmwv9zqbi006wr10dmomc7jfe"
       },
       {
         "cell": 4,
@@ -4894,7 +5211,8 @@
         "action": "update-image",
         "refresh": true,
         "hint": "a glass bottle of creamy beige baked milk",
-        "text": true
+        "text": true,
+        "productId": "cmwv9zlam006hr10dpw78it1d"
       },
       {
         "cell": 5,
@@ -4904,7 +5222,8 @@
         "action": "update-image",
         "refresh": true,
         "hint": "a tin of condensed milk",
-        "text": true
+        "text": true,
+        "productId": "cmwv9zo9a006qr10dmx76k1yr"
       },
       {
         "cell": 6,
@@ -4914,7 +5233,8 @@
         "action": "update-image",
         "refresh": true,
         "hint": "a small carton of cream",
-        "text": true
+        "text": true,
+        "productId": "cmwv9zm71006kr10dykezirse"
       },
       {
         "cell": 7,
@@ -4924,7 +5244,8 @@
         "action": "update-image",
         "refresh": true,
         "hint": "a tub of cream cheese",
-        "text": true
+        "text": true,
+        "productId": "cmwv9zn9x006nr10djn1rwflr"
       },
       {
         "cell": 8,
@@ -4933,7 +5254,8 @@
         "nameEn": "Burger buns",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwv9zsf00072r10db7yz9abo"
       },
       {
         "cell": 9,
@@ -4942,15 +5264,16 @@
         "nameEn": "Tortillas",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwv9zred006zr10dqj1f049j"
       }
     ]
   },
   {
-    "batch": "text-102",
+    "batch": "text-106",
     "kind": "text",
-    "file": "text-102.png",
-    "fileEn": "text-102-en.png",
+    "file": "text-106.png",
+    "fileEn": "text-106-en.png",
     "cells": [
       {
         "cell": 1,
@@ -4959,7 +5282,8 @@
         "nameEn": "Crispbread",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwv9zttn0075r10d4f8j3ybe"
       },
       {
         "cell": 2,
@@ -4968,7 +5292,8 @@
         "nameEn": "Jam",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwva0lne0098r10dbprth8mq"
       },
       {
         "cell": 3,
@@ -4977,7 +5302,8 @@
         "nameEn": "Halva",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwva0kmp0095r10dczvvpgi5"
       },
       {
         "cell": 4,
@@ -4986,7 +5312,8 @@
         "nameEn": "Chocolate bar",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwva0jla0092r10dzqgoopjx"
       },
       {
         "cell": 5,
@@ -4995,7 +5322,8 @@
         "nameEn": "Bulgur",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwv9zx1r007er10dvnqnju7b"
       },
       {
         "cell": 6,
@@ -5004,7 +5332,8 @@
         "nameEn": "Yeast",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwva075x0082r10da489sszq"
       },
       {
         "cell": 7,
@@ -5013,7 +5342,8 @@
         "nameEn": "Quinoa",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwv9zyzz007kr10dousroljy"
       },
       {
         "cell": 8,
@@ -5022,7 +5352,8 @@
         "nameEn": "Starch",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwva05p3007zr10dq6bwwtqy"
       },
       {
         "cell": 9,
@@ -5031,15 +5362,16 @@
         "nameEn": "Corn flakes",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwva02oq007qr10dtymkrk3p"
       }
     ]
   },
   {
-    "batch": "text-103",
+    "batch": "text-107",
     "kind": "text",
-    "file": "text-103.png",
-    "fileEn": "text-103-en.png",
+    "file": "text-107.png",
+    "fileEn": "text-107-en.png",
     "cells": [
       {
         "cell": 1,
@@ -5048,7 +5380,8 @@
         "nameEn": "Couscous",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwv9zxzy007hr10dxvkpf54v"
       },
       {
         "cell": 2,
@@ -5058,7 +5391,8 @@
         "action": "update-image",
         "refresh": true,
         "hint": "a pack of fine semolina",
-        "text": true
+        "text": true,
+        "productId": "cmwva0039007nr10d7jccbgc6"
       },
       {
         "cell": 3,
@@ -5067,7 +5401,8 @@
         "nameEn": "Granola",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwva03od007tr10dwtqignr0"
       },
       {
         "cell": 4,
@@ -5076,7 +5411,8 @@
         "nameEn": "Baking powder",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwva08970085r10dqd7vuvor"
       },
       {
         "cell": 5,
@@ -5085,7 +5421,8 @@
         "nameEn": "Sugar",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwva04ni007wr10d2t4m4s2t"
       },
       {
         "cell": 6,
@@ -5095,7 +5432,8 @@
         "action": "update-image",
         "refresh": true,
         "hint": "an open jar of almond butter with an almond beside it",
-        "text": true
+        "text": true,
+        "productId": "cmji3ygm600ahi0dwz5siya0l"
       },
       {
         "cell": 7,
@@ -5104,7 +5442,8 @@
         "nameEn": "Sesame oil",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwva0hgn008wr10d6x73wasb"
       },
       {
         "cell": 8,
@@ -5113,7 +5452,8 @@
         "nameEn": "Hot sauce",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwva0c60008hr10dl27mtemt"
       },
       {
         "cell": 9,
@@ -5122,15 +5462,16 @@
         "nameEn": "Paprika",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwva0a9e008br10d68osmkts"
       }
     ]
   },
   {
-    "batch": "text-104",
+    "batch": "text-108",
     "kind": "text",
-    "file": "text-104.png",
-    "fileEn": "text-104-en.png",
+    "file": "text-108.png",
+    "fileEn": "text-108-en.png",
     "cells": [
       {
         "cell": 1,
@@ -5139,7 +5480,8 @@
         "nameEn": "Pesto",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwva0d83008kr10dfjv16xh8"
       },
       {
         "cell": 2,
@@ -5148,7 +5490,8 @@
         "nameEn": "Salsa",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwva0ff3008qr10dsdn3hdel"
       },
       {
         "cell": 3,
@@ -5157,7 +5500,8 @@
         "nameEn": "Salt",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwva096z0088r10dhxxr9u8d"
       },
       {
         "cell": 4,
@@ -5166,7 +5510,8 @@
         "nameEn": "BBQ sauce",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwva0b7x008er10dkqsevnjm"
       },
       {
         "cell": 5,
@@ -5176,7 +5521,8 @@
         "action": "update-image",
         "refresh": true,
         "hint": "a jar of red marinara sauce",
-        "text": true
+        "text": true,
+        "productId": "cmwva0eec008nr10dzuvfxixf"
       },
       {
         "cell": 6,
@@ -5185,7 +5531,8 @@
         "nameEn": "Ranch dressing",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwva0ikm008zr10dojj3tpw7"
       },
       {
         "cell": 7,
@@ -5194,7 +5541,8 @@
         "nameEn": "Tahini",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwva0gf8008tr10d04y5sfne"
       },
       {
         "cell": 8,
@@ -5203,7 +5551,8 @@
         "nameEn": "Crab sticks",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwv9zux40078r10d3xceokde"
       },
       {
         "cell": 9,
@@ -5212,7 +5561,8 @@
         "nameEn": "Seaweed salad",
         "action": "update-image",
         "refresh": true,
-        "text": true
+        "text": true,
+        "productId": "cmwv9zvz1007br10dcv5f9zp2"
       }
     ]
   }
