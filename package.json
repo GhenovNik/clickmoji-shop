@@ -74,7 +74,7 @@
     "seed": "tsx prisma/seed.ts"
   },
   "overrides": {
-    "cross-spawn": "7.1.0",
+    "cross-spawn": "7.1.1",
     "minimatch@<11.0.7": "11.0.7",
     "ws@>=8.0.0 <8.23.0": "8.23.0",
     "ws@>=7.0.0 <7.5.14": "7.5.14",
