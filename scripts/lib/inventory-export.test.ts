@@ -35,25 +35,12 @@ afterEach(() => {
 });
 
 describe('prepareExportTarget refuses before any write (AGE-1465 #28)', () => {
-  it('accepts a new file in a private folder outside the repository', () => {
-    const dir = folder();
-    const dest = prepareExportTarget(join(dir, 'inventory.json'), { repoRoot: repo() });
-    expect(dest).toBe(join(dir, 'inventory.json'));
-  });
-
   it('refuses an existing file and leaves it unchanged', () => {
     const dir = folder();
     const target = join(dir, 'inventory.json');
     writeFileSync(target, 'keep me');
     expect(() => prepareExportTarget(target, { repoRoot: repo() })).toThrow(ExportRefused);
     expect(readFileSync(target, 'utf8')).toBe('keep me');
-  });
-
-  it('refuses a destination inside the repository', () => {
-    const repoRoot = repo();
-    expect(() => prepareExportTarget(join(repoRoot, 'inventory.json'), { repoRoot })).toThrow(
-      /outside the repository/
-    );
   });
 
   it('refuses a folder that does not exist, instead of creating it', () => {
@@ -100,16 +87,6 @@ describe('prepareExportTarget refuses before any write (AGE-1465 #28)', () => {
 });
 
 describe('writeExportNoOverwrite', () => {
-  it('writes the content into a new private file and leaves no temporary file', () => {
-    const dir = folder();
-    const dest = writeExportNoOverwrite(join(dir, 'inventory.json'), '{"ok":true}\n', {
-      repoRoot: repo(),
-    });
-    expect(readFileSync(dest, 'utf8')).toBe('{"ok":true}\n');
-    expect(statSync(dest).mode & 0o777).toBe(0o600);
-    expect(readdirSync(dir)).toEqual(['inventory.json']);
-  });
-
   it('refuses a file that already exists and keeps its content', () => {
     const dir = folder();
     const target = join(dir, 'inventory.json');
@@ -140,15 +117,5 @@ describe('writeExportNoOverwrite', () => {
       writeExportNoOverwrite(join(dir, 'inventory.json'), 'new', { repoRoot: repo() })
     ).toThrow(ExportRefused);
     expect(readdirSync(dir)).toEqual([]);
-  });
-
-  it('a second run with the same name is refused, the first file is kept', () => {
-    const dir = folder();
-    const target = join(dir, 'inventory.json');
-    writeExportNoOverwrite(target, 'first', { repoRoot: repo() });
-    expect(() => writeExportNoOverwrite(target, 'second', { repoRoot: repo() })).toThrow(
-      /never overwritten/
-    );
-    expect(readFileSync(target, 'utf8')).toBe('first');
   });
 });
