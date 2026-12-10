@@ -35,16 +35,18 @@ export async function getAccountProfile(userId: string) {
       createdAt: true,
       updatedAt: true,
       password: true,
+      googleSubject: true,
       isGuest: true,
     },
   });
 
   if (!user) return null;
 
-  const { password, ...profile } = user;
+  const { password, googleSubject, ...profile } = user;
   return {
     ...profile,
     hasPassword: Boolean(password),
+    hasGoogle: Boolean(googleSubject),
   };
 }
 

@@ -1,7 +1,19 @@
 import NextAuth, { type NextAuthOptions } from 'next-auth';
 import { decode } from 'next-auth/jwt';
 import type { NextRequest } from 'next/server';
-import { authOptions, guestUpgradeAuthOptions } from '@/lib/auth';
+import { getAppBaseUrl } from '@/lib/app-url';
+import {
+  authOptions,
+  googleLinkAuthOptions,
+  googleLinkOAuthCookies,
+  guestUpgradeAuthOptions,
+} from '@/lib/auth';
+import {
+  consumeGoogleLinkRequest,
+  readGoogleLinkSession,
+  storeGoogleLinkRequest,
+} from '@/lib/google-account';
+import { GOOGLE_LINK_START_FIELD, GOOGLE_LINK_START_VALUE } from '@/lib/google-link-intent';
 import { shouldUseSecureSessionCookies } from '@/lib/guest';
 import {
   mintGuestUpgradeArm,
@@ -23,6 +35,7 @@ import {
   guestUpgradeOAuthCookieNames,
   guestUpgradeStateCookieName,
   intentCookieHeader,
+  oauthRoundTripCookieNames,
 } from '@/lib/guest-upgrade-oauth';
 
 /**
@@ -91,15 +104,11 @@ async function authorizationState(response: Response): Promise<string | null> {
 }
 
 /**
- * The OAuth state held by the upgrade instance's own round-trip cookie, read from the request. It
+ * The OAuth state held by an explicit flow’s round-trip cookie, read from the request. It
  * is a NextAuth JWE of `{ value: state, provider }` salted with the cookie name. Null when absent,
  * malformed or not verifiable with this secret.
  */
-async function upgradeRoundTripState(
-  request: NextRequest,
-  secure: boolean
-): Promise<string | null> {
-  const name = guestUpgradeStateCookieName(secure);
+async function roundTripState(request: NextRequest, name: string): Promise<string | null> {
   const token = request.cookies.get(name)?.value;
   const secret = process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET;
   if (!token || !secret) return null;
@@ -109,18 +118,6 @@ async function upgradeRoundTripState(
   } catch {
     return null;
   }
-}
-
-/**
- * Whether the POST body names the explicit start. The body is read from a clone, so the request that
- * NextAuth receives is left intact. An unreadable body is an ordinary start.
- */
-async function requestsExplicitStart(request: NextRequest): Promise<boolean> {
-  const form = await request
-    .clone()
-    .text()
-    .catch(() => '');
-  return new URLSearchParams(form).get(GUEST_UPGRADE_START_FIELD) === GUEST_UPGRADE_START_VALUE;
 }
 
 /**
@@ -188,23 +185,87 @@ async function finishGoogleUpgrade(
   return withCookies(response, cleared);
 }
 
+const LINK_EXPIRED_PATH = '/account?google=expired';
+const LINK_FAILED_PATH = '/account?google=failed';
+
+async function startGoogleLink(request: NextRequest, context: RouteContext, secure: boolean) {
+  const respond = (path: string) =>
+    Response.json({ url: new URL(path, getAppBaseUrl()).toString() });
+  try {
+    const options = googleLinkAuthOptions(secure);
+    const session = options && (await readGoogleLinkSession(request, secure));
+    if (!options || !session) return respond(LINK_EXPIRED_PATH);
+
+    // NextAuth validates CSRF before emitting the authorization URL and its state.
+    const response = await NextAuth(options)(request, context);
+    const state = response.ok ? await authorizationState(response) : null;
+    if (!state) return respond(LINK_FAILED_PATH);
+    await storeGoogleLinkRequest(session, state);
+    return response;
+  } catch {
+    return respond(LINK_FAILED_PATH);
+  }
+}
+
+async function finishGoogleLink(
+  request: NextRequest,
+  context: RouteContext,
+  secure: boolean,
+  state: string
+) {
+  const clear = oauthRoundTripCookieNames(googleLinkOAuthCookies(secure)).map((name) =>
+    expiredCookieHeader(name, secure)
+  );
+  const respond = (path: string) =>
+    withCookies(Response.redirect(new URL(path, getAppBaseUrl()), 302), clear);
+  try {
+    const session = await readGoogleLinkSession(request, secure);
+    const options = session && googleLinkAuthOptions(secure, session);
+    // Consume before the OAuth exchange so cancellation, provider failure and concurrent
+    // callbacks cannot reuse this request.
+    if (!session || !options || !(await consumeGoogleLinkRequest(session, state))) {
+      return respond(LINK_EXPIRED_PATH);
+    }
+    const response = await NextAuth(options)(request, context);
+    const location = response.headers.get('location');
+    return respond(location?.startsWith('/account?google=') ? location : LINK_FAILED_PATH);
+  } catch {
+    return respond(LINK_FAILED_PATH);
+  }
+}
+
 async function dispatch(request: NextRequest, context: RouteContext): Promise<Response> {
   const segments = (await context.params).nextauth ?? [];
   const isGoogle = segments[1] === GOOGLE_PROVIDER_ID;
   const secure = shouldUseSecureSessionCookies(request);
 
   if (isGoogle && segments[0] === 'signin' && request.method === 'POST') {
-    // Ordinary unless the body names the explicit start. An armed cookie alone changes nothing here.
-    if (!(await requestsExplicitStart(request))) return ordinaryHandler(request, context);
-    return startGoogleUpgrade(request, context, secure);
+    const fields = new URLSearchParams(
+      await request
+        .clone()
+        .text()
+        .catch(() => '')
+    );
+    if (fields.get(GOOGLE_LINK_START_FIELD) === GOOGLE_LINK_START_VALUE) {
+      return startGoogleLink(request, context, secure);
+    }
+    if (fields.get(GUEST_UPGRADE_START_FIELD) === GUEST_UPGRADE_START_VALUE) {
+      return startGoogleUpgrade(request, context, secure);
+    }
+    return ordinaryHandler(request, context);
   }
 
   if (isGoogle && segments[0] === 'callback' && request.method === 'GET') {
     const requestState = new URL(request.url).searchParams.get('state');
+    const linkState =
+      requestState && (await roundTripState(request, googleLinkOAuthCookies(secure).state.name));
+    if (linkState && linkState === requestState) {
+      return finishGoogleLink(request, context, secure, linkState);
+    }
     const intent = await readGuestUpgradeIntent();
-    const roundTripState = await upgradeRoundTripState(request, secure);
+    const upgradeState = await roundTripState(request, guestUpgradeStateCookieName(secure));
     const explicit =
-      Boolean(requestState) && (intent?.state === requestState || roundTripState === requestState);
+      Boolean(requestState) && (intent?.state === requestState || upgradeState === requestState);
     if (!explicit) return ordinaryHandler(request, context);
 
     // Never the ordinary instance: without the upgrade instance, the explicit round trip is refused.

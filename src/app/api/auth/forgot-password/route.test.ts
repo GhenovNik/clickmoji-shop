@@ -5,12 +5,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // Accept-Language).
 
 const doubles = vi.hoisted(() => ({
-  findUser: vi.fn(),
   sendPasswordResetEmail: vi.fn(),
+  createPasswordResetToken: vi.fn(),
 }));
 
-vi.mock('@/lib/prisma', () => ({ prisma: { user: { findUnique: doubles.findUser } } }));
-vi.mock('@/lib/auth-tokens', () => ({ createPasswordResetToken: async () => 'reset-token' }));
+vi.mock('@/lib/auth-tokens', () => ({
+  createPasswordResetToken: doubles.createPasswordResetToken,
+}));
 vi.mock('@/lib/email', () => ({ sendPasswordResetEmail: doubles.sendPasswordResetEmail }));
 vi.mock('@/lib/auth-security', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/auth-security')>();
@@ -31,8 +32,11 @@ function forgot(email: string, headers: Record<string, string>) {
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
-  doubles.findUser.mockReset();
   doubles.sendPasswordResetEmail.mockReset();
+  doubles.createPasswordResetToken.mockReset().mockResolvedValue({
+    email: 'User@example.com',
+    token: 'reset-token',
+  });
 });
 
 describe('POST /api/auth/forgot-password', () => {
@@ -51,23 +55,33 @@ describe('POST /api/auth/forgot-password', () => {
   });
 
   it('sends the reset email in the language of the request', async () => {
-    doubles.findUser.mockResolvedValue({ id: 'user-1', email: 'user@example.com' });
-
     const response = await forgot('User@Example.com', { cookie: 'NEXT_LOCALE=en' });
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
       message: 'If the address exists, the email has been sent',
     });
+    expect(doubles.createPasswordResetToken).toHaveBeenCalledWith('user@example.com');
     expect(doubles.sendPasswordResetEmail).toHaveBeenCalledWith({
-      email: 'user@example.com',
+      email: 'User@example.com',
       token: 'reset-token',
       locale: 'en',
     });
   });
 
+  it('preserves the generic answer when issuance cannot confirm the account', async () => {
+    doubles.createPasswordResetToken.mockResolvedValue(null);
+
+    const response = await forgot('user@example.com', { cookie: 'NEXT_LOCALE=en' });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      message: 'If the address exists, the email has been sent',
+    });
+    expect(doubles.sendPasswordResetEmail).not.toHaveBeenCalled();
+  });
+
   it('reports a failed send in English', async () => {
-    doubles.findUser.mockResolvedValue({ id: 'user-1', email: 'user@example.com' });
     doubles.sendPasswordResetEmail.mockRejectedValue(new Error('smtp down'));
 
     const response = await forgot('user@example.com', { cookie: 'NEXT_LOCALE=en' });

@@ -1,5 +1,4 @@
 import { NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
 import { createPasswordResetToken } from '@/lib/auth-tokens';
 import { sendPasswordResetEmail } from '@/lib/email';
 import { isGuestEmail } from '@/lib/guest';
@@ -47,14 +46,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ message: t('api.auth.emailSentIfExists') });
     }
 
-    const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-
-    if (!user || user.isGuest) {
-      return NextResponse.json({ message: t('api.auth.emailSentIfExists') });
+    const delivery = await createPasswordResetToken(normalizedEmail);
+    if (delivery) {
+      await sendPasswordResetEmail({ ...delivery, locale });
     }
-
-    const token = await createPasswordResetToken(normalizedEmail);
-    await sendPasswordResetEmail({ email: normalizedEmail, token, locale });
 
     return NextResponse.json({ message: t('api.auth.emailSentIfExists') });
   } catch (error) {

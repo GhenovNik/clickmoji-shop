@@ -81,17 +81,14 @@ describe('auth jwt callback', () => {
   });
 
   it('gives a Google sign-in the DB id that signIn resolved, not the Google subject', async () => {
-    prismaUser.findUnique
-      .mockResolvedValueOnce(null)
-      .mockResolvedValue(dbUser({ id: 'user_google' }));
-    prismaUser.create.mockResolvedValue(dbUser({ id: 'user_google' }));
+    prismaUser.findUnique.mockResolvedValue(dbUser({ id: 'user_google' }));
 
     const user = { id: 'google-sub-123', email: 'ada@example.com', name: 'Ada', image: null };
     await expect(
       callbacks.signIn({
         user,
-        account: { provider: 'google' } as never,
-        profile: {} as never,
+        account: { provider: 'google', providerAccountId: 'google-sub-123' } as never,
+        profile: { email: user.email, email_verified: true } as never,
       } as never)
     ).resolves.toBe(true);
 

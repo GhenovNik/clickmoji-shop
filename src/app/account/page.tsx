@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { signOut, useSession } from 'next-auth/react';
+import { getProviders, signIn, signOut, useSession } from 'next-auth/react';
+import { GOOGLE_LINK_START_FIELD, GOOGLE_LINK_START_VALUE } from '@/lib/google-link-intent';
 import { useFormatter, useTranslations } from 'next-intl';
 import { Eye, EyeOff, KeyRound, ShieldAlert, Trash2, UserCheck } from 'lucide-react';
 import {
@@ -19,6 +20,7 @@ type AccountProfile = {
   role: 'USER' | 'ADMIN';
   createdAt: string;
   hasPassword: boolean;
+  hasGoogle: boolean;
   isGuest: boolean;
 };
 
@@ -33,6 +35,9 @@ export default function AccountPage() {
   const [profile, setProfile] = useState<AccountProfile | null>(null);
   const [loadingProfile, setLoadingProfile] = useState(true);
   const [profileError, setProfileError] = useState('');
+  const [googleEnabled, setGoogleEnabled] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [googleResult, setGoogleResult] = useState<string | null>(null);
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -76,6 +81,38 @@ export default function AccountPage() {
       setLoadingProfile(false);
     }
   }, []);
+
+  useEffect(() => {
+    setGoogleResult(new URLSearchParams(window.location.search).get('google'));
+    let active = true;
+    async function loadProviders() {
+      try {
+        const providers = await getProviders();
+        if (active) setGoogleEnabled(Boolean(providers?.google));
+      } catch {
+        if (active) setGoogleEnabled(false);
+      }
+    }
+    void loadProviders();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleGoogleLink() {
+    setGoogleResult(null);
+    setGoogleLoading(true);
+    try {
+      await signIn('google', {
+        callbackUrl: '/account',
+        [GOOGLE_LINK_START_FIELD]: GOOGLE_LINK_START_VALUE,
+      });
+    } catch {
+      setGoogleResult('failed');
+    } finally {
+      setGoogleLoading(false);
+    }
+  }
 
   useEffect(() => {
     if (accountDeleted) return;
@@ -295,6 +332,27 @@ export default function AccountPage() {
               <dd className="font-medium text-foreground mt-0.5">{createdDate}</dd>
             </div>
           </dl>
+          {!profile.isGuest && (profile.hasGoogle || googleEnabled) && (
+            <div className="space-y-2">
+              {profile.hasGoogle ? (
+                <p className="text-sm text-muted-foreground">{t('google.linked')}</p>
+              ) : (
+                <button
+                  type="button"
+                  disabled={googleLoading}
+                  onClick={handleGoogleLink}
+                  className="px-4 py-2 rounded-xl border border-border text-sm font-semibold hover:bg-muted disabled:opacity-50"
+                >
+                  {t('google.link')}
+                </button>
+              )}
+              {googleResult === 'expired' && <p role="alert">{t('google.expired')}</p>}
+              {googleResult === 'unverified' && <p role="alert">{t('google.unverified')}</p>}
+              {googleResult === 'email-mismatch' && <p role="alert">{t('google.emailMismatch')}</p>}
+              {googleResult === 'conflict' && <p role="alert">{t('google.conflict')}</p>}
+              {googleResult === 'failed' && <p role="alert">{t('google.failed')}</p>}
+            </div>
+          )}
         </section>
 
         {profile.isGuest && (

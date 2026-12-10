@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
-import { consumePasswordResetToken } from '@/lib/auth-tokens';
+import { consumePasswordResetToken, lockRecoveryAccount } from '@/lib/auth-tokens';
 import { getPasswordValidationError } from '@/lib/validation/password';
 import { isGuestEmail } from '@/lib/guest';
 import {
@@ -48,18 +48,12 @@ export async function POST(request: Request) {
     const outcome = await prisma.$transaction(async (tx) => {
       // Lock the user row before consuming reset tokens so reset, password change, and account
       // deletion always lock `users` before `password_reset_tokens` and cannot deadlock.
-      const lockedUsers = await tx.$queryRaw<
-        Array<{ id: string; emailVerified: Date | null; isGuest: boolean }>
-      >`
-        SELECT id, "emailVerified", "isGuest" FROM users WHERE email = ${normalizedEmail} FOR UPDATE
-      `;
-      const user = lockedUsers[0];
-      // A guest row has no reset path: the DB label decides, not the placeholder address alone.
-      if (!user || user.isGuest) {
+      const user = await lockRecoveryAccount(tx, normalizedEmail);
+      if (!user) {
         return { ok: false as const, reason: t('api.auth.resetLinkInvalid') };
       }
 
-      const result = await consumePasswordResetToken(normalizedEmail, token, tx);
+      const result = await consumePasswordResetToken(normalizedEmail, token, user.id, tx);
       if (!result.success) {
         return { ok: false as const, reason: result.reason };
       }
