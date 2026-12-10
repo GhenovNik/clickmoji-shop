@@ -1,212 +1,345 @@
-import { PrismaClient } from '@prisma/client';
-import { readFileSync, existsSync, writeFileSync } from 'fs';
-import { join } from 'path';
+import { Prisma, PrismaClient } from '@prisma/client';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { legacyEnglishOf } from '../src/lib/picture-storage';
 import { createPrismaPgAdapter } from '../src/lib/prisma-adapter';
-import { readTransferUrls } from './db-transfer-config';
+import { LocalTargetError, withLocalTarget } from './db-target';
+import { readTransferSource, TransferConfigError } from './db-transfer-config';
 
-let sharedPrisma: PrismaClient | undefined;
+const productFields = {
+  id: true,
+  name: true,
+  nameEn: true,
+  emoji: true,
+  isCustom: true,
+  imageUrl: true,
+  imageTextLocale: true,
+  localizedImages: true,
+  imageUrlEn: true,
+  isGlobal: true,
+  createdById: true,
+} as const satisfies Prisma.ProductSelect;
+const categoryFields = {
+  id: true,
+  name: true,
+  nameEn: true,
+  emoji: true,
+  order: true,
+  isCustom: true,
+  imageUrl: true,
+  products: { select: productFields },
+} as const satisfies Prisma.CategorySelect;
 
-function getPrisma(): PrismaClient {
-  if (!sharedPrisma) {
-    sharedPrisma = new PrismaClient({
-      adapter: createPrismaPgAdapter(),
-    });
-  }
-  return sharedPrisma;
+type SourceCategory = Prisma.CategoryGetPayload<{ select: typeof categoryFields }>;
+type Product = Omit<SourceCategory['products'][number], 'localizedImages'> & {
+  localizedImages: Record<string, string> | null;
+};
+type Catalogue = (Omit<SourceCategory, 'products'> & { products: Product[] })[];
+
+class TransferError extends Error {}
+
+const commands = ['export-neon', 'import-to-local', 'migrate-data'];
+const exportPath = () => join(process.cwd(), 'neon-export.json');
+
+function readCatalogue(source: PrismaClient): Promise<SourceCategory[]> {
+  return source.category.findMany({ select: categoryFields, orderBy: { order: 'asc' } });
 }
 
-type Command = 'export-neon' | 'import-to-local' | 'migrate-data';
+function exportRow(value: unknown): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new TransferError('Invalid catalogue export');
+  }
+  return value as Record<string, unknown>;
+}
 
-const commands: Command[] = ['export-neon', 'import-to-local', 'migrate-data'];
+function catalogueFields(row: Record<string, unknown>) {
+  const { id, name, nameEn, emoji, imageUrl, isCustom } = row;
+  if (
+    typeof id !== 'string' ||
+    !id ||
+    typeof name !== 'string' ||
+    typeof nameEn !== 'string' ||
+    typeof emoji !== 'string' ||
+    (imageUrl !== null && typeof imageUrl !== 'string') ||
+    typeof isCustom !== 'boolean'
+  ) {
+    throw new TransferError('Invalid catalogue fields in export');
+  }
+  return { id, name, nameEn, emoji, imageUrl, isCustom };
+}
 
-const usage = () => {
-  console.log('Usage:');
-  console.log('  npx tsx scripts/db-transfer.ts <command>');
-  console.log('');
-  console.log('Available commands:');
-  commands.forEach((command) => console.log(`  - ${command}`));
-};
+function isLocalizedImageMap(value: unknown): value is Record<string, string> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.entries(value).every(
+      ([locale, url]) => locale !== '__proto__' && typeof url === 'string' && !!url.trim()
+    )
+  );
+}
+
+function imageMetadata(product: Record<string, unknown>) {
+  const { imageTextLocale, localizedImages, imageUrlEn } = product;
+  if (
+    (imageTextLocale !== null && typeof imageTextLocale !== 'string') ||
+    (localizedImages !== null && !isLocalizedImageMap(localizedImages)) ||
+    (imageUrlEn !== null && typeof imageUrlEn !== 'string')
+  ) {
+    throw new TransferError('Invalid or missing product image metadata. Export again.');
+  }
+  if (imageUrlEn !== legacyEnglishOf(localizedImages ?? {})) {
+    throw new TransferError('Product legacy English image does not match the localized image');
+  }
+  return { imageTextLocale, localizedImages, imageUrlEn };
+}
+
+function decodeCatalogue(value: unknown): Catalogue {
+  const { categories } = exportRow(value);
+  if (!Array.isArray(categories)) throw new TransferError('Invalid catalogue export');
+  return categories.map((entry) => {
+    const row = exportRow(entry);
+    const { order, products } = row;
+    if (typeof order !== 'number' || !Number.isInteger(order) || !Array.isArray(products)) {
+      throw new TransferError('Invalid category in export');
+    }
+    return {
+      ...catalogueFields(row),
+      order,
+      products: products.map((entry): Product => {
+        const product = exportRow(entry);
+        const { isGlobal, createdById } = product;
+        if (
+          typeof isGlobal !== 'boolean' ||
+          (createdById !== null && (typeof createdById !== 'string' || !createdById))
+        ) {
+          throw new TransferError(
+            'Export lacks explicit product visibility or ownership. Export again.'
+          );
+        }
+        return { ...catalogueFields(product), ...imageMetadata(product), isGlobal, createdById };
+      }),
+    };
+  });
+}
 
 async function exportNeon() {
-  const prisma = getPrisma();
-  console.log('📦 Exporting data from Neon database...');
-
-  const categories = await prisma.category.findMany({
-    include: { products: true },
-    orderBy: { order: 'asc' },
-  });
-
-  const exportData = {
-    categories: categories.map((cat) => ({
-      id: cat.id,
-      name: cat.name,
-      nameEn: cat.nameEn,
-      emoji: cat.emoji,
-      order: cat.order,
-      isCustom: cat.isCustom,
-      imageUrl: cat.imageUrl,
-      products: cat.products.map((prod) => ({
-        id: prod.id,
-        name: prod.name,
-        nameEn: prod.nameEn,
-        emoji: prod.emoji,
-        isCustom: prod.isCustom,
-        imageUrl: prod.imageUrl,
-      })),
-    })),
-  };
-
-  const exportPath = join(process.cwd(), 'neon-export.json');
-  writeFileSync(exportPath, JSON.stringify(exportData, null, 2));
-
-  console.log(`✅ Exported ${categories.length} categories`);
-  console.log(
-    `✅ Exported ${categories.reduce((sum, cat) => sum + cat.products.length, 0)} products`
-  );
-  console.log(`📁 Saved to: ${exportPath}`);
-}
-
-async function importToLocal() {
-  const prisma = getPrisma();
-  console.log('📦 Importing data to local database...');
-
-  const exportPath = join(process.cwd(), 'neon-export.json');
-
-  if (!existsSync(exportPath)) {
-    console.error('❌ Export file not found: neon-export.json');
-    console.log('💡 Run: npx tsx scripts/db-transfer.ts export-neon first');
-    process.exit(1);
-  }
-
-  const exportData = JSON.parse(readFileSync(exportPath, 'utf-8'));
-
-  console.log(`📋 Found ${exportData.categories.length} categories to import`);
-
-  console.log('🧹 Cleaning existing data...');
-  await prisma.product.deleteMany({});
-  await prisma.category.deleteMany({});
-
-  for (const categoryData of exportData.categories) {
-    const { products, ...categoryInfo } = categoryData;
-
-    console.log(`📁 Importing category: ${categoryInfo.emoji} ${categoryInfo.name}`);
-
-    await prisma.category.create({
-      data: {
-        ...categoryInfo,
-        products: { create: products },
-      },
-    });
-
-    console.log(`  ✅ Imported ${products.length} products`);
-  }
-
-  const totalCategories = await prisma.category.count();
-  const totalProducts = await prisma.product.count();
-
-  console.log('\n🎉 Import completed!');
-  console.log(`📊 Total categories: ${totalCategories}`);
-  console.log(`📊 Total products: ${totalProducts}`);
-}
-
-async function migrateData() {
-  const urls = readTransferUrls(process.env);
-  const localDb = new PrismaClient({
-    adapter: createPrismaPgAdapter(urls.source),
-  });
-
-  const productionDb = new PrismaClient({
-    adapter: createPrismaPgAdapter(urls.target),
-  });
-
+  const source = new PrismaClient({ adapter: createPrismaPgAdapter() });
   try {
-    console.log('🚀 Starting data migration...\n');
-    console.log('⚠️  WARNING: This will REPLACE all data in production!\n');
-
-    console.log('📦 Fetching categories from local DB...');
-    const localCategories = await localDb.category.findMany({
-      include: { products: true },
-      orderBy: { order: 'asc' },
-    });
-    console.log(`   Found ${localCategories.length} categories\n`);
-
-    console.log('🗑️  Cleaning production DB...');
-    await productionDb.product.deleteMany({});
-    await productionDb.category.deleteMany({});
-    console.log('   Cleaned!\n');
-
-    console.log('📤 Migrating data to production...\n');
-
-    for (const category of localCategories) {
-      console.log(`   📁 Category: ${category.emoji} ${category.name}`);
-
-      const newCategory = await productionDb.category.create({
-        data: {
-          name: category.name,
-          nameEn: category.nameEn,
-          emoji: category.emoji,
-          isCustom: category.isCustom,
-          imageUrl: category.imageUrl,
-          order: category.order,
-        },
-      });
-
-      if (category.products.length > 0) {
-        for (const product of category.products) {
-          await productionDb.product.create({
-            data: {
-              name: product.name,
-              nameEn: product.nameEn,
-              emoji: product.emoji,
-              isCustom: product.isCustom,
-              imageUrl: product.imageUrl,
-              categoryId: newCategory.id,
-            },
-          });
-        }
-        console.log(`      ✅ Migrated ${category.products.length} products`);
-      }
+    const categories = await readCatalogue(source);
+    const path = exportPath();
+    const partial = `${path}.${randomUUID()}.partial`;
+    try {
+      writeFileSync(partial, JSON.stringify({ categories }, null, 2), { mode: 0o600, flag: 'wx' });
+      renameSync(partial, path);
+    } finally {
+      rmSync(partial, { force: true });
     }
-
-    console.log('\n📊 Migration complete!\n');
-    const categoriesCount = await productionDb.category.count();
-    const productsCount = await productionDb.product.count();
-    console.log(`   Categories: ${categoriesCount}`);
-    console.log(`   Products: ${productsCount}\n`);
-
-    console.log('✅ Success! Data migrated to production.\n');
-    console.log('⚠️  Remember: This is a ONE-TIME operation!');
-    console.log('   In the future, manage production data through the admin panel.\n');
+    console.log(`Exported ${categories.length} categories to neon-export.json`);
   } finally {
-    await localDb.$disconnect();
-    await productionDb.$disconnect();
+    await source.$disconnect();
+  }
+}
+
+async function replaceCatalogue(target: PrismaClient, categories: Catalogue) {
+  const products = categories.flatMap(({ products }) => products);
+  const categoryIds = categories.map(({ id }) => id);
+  const productIds = products.map(({ id }) => id);
+  if (
+    new Set(categoryIds).size !== categoryIds.length ||
+    new Set(productIds).size !== productIds.length
+  ) {
+    throw new TransferError('Catalogue has duplicate category or product IDs');
+  }
+  if (products.some(({ isGlobal, createdById }) => !isGlobal && !createdById)) {
+    throw new TransferError('A private product has no stable owner ID');
+  }
+  const ownerIds = [
+    ...new Set(products.flatMap(({ createdById }) => (createdById ? [createdById] : []))),
+  ];
+  const incomingById = new Map(products.map((product) => [product.id, product]));
+
+  await target.$transaction(
+    async (tx) => {
+      // Keep the reference check and the following replacement consistent with concurrent writes.
+      await tx.$executeRaw`LOCK TABLE categories, products, product_variants, items, favorites,
+      variant_favorites, list_history_items IN SHARE ROW EXCLUSIVE MODE`;
+      if ((await tx.user.count({ where: { id: { in: ownerIds } } })) !== ownerIds.length) {
+        throw new TransferError('A catalogue owner ID does not exist in the local target');
+      }
+      // Equal-ID variants stay attached to the product and inherit its visibility.
+      const privateVariantImages = await tx.product.findMany({
+        where: {
+          id: { in: productIds },
+          isGlobal: false,
+          variants: {
+            some: {
+              OR: [
+                { imageUrl: { not: null } },
+                { imageUrlEn: { not: null } },
+                { localizedImages: { not: Prisma.AnyNull } },
+              ],
+            },
+          },
+        },
+        select: { id: true, createdById: true },
+      });
+      if (
+        privateVariantImages.some(({ id, createdById }) => {
+          const incoming = incomingById.get(id)!;
+          return incoming.isGlobal || incoming.createdById !== createdById;
+        })
+      ) {
+        throw new TransferError('Replacement would expose retained private variant images');
+      }
+      const omitted = { id: { notIn: productIds } };
+      const referenced = await tx.product.findFirst({
+        where: {
+          ...omitted,
+          OR: [
+            { items: { some: {} } },
+            { favorites: { some: {} } },
+            { historyItems: { some: {} } },
+            {
+              variants: {
+                some: {
+                  OR: [
+                    { items: { some: {} } },
+                    { favorites: { some: {} } },
+                    { historyItems: { some: {} } },
+                  ],
+                },
+              },
+            },
+          ],
+        },
+        select: { id: true },
+      });
+      if (referenced)
+        throw new TransferError(
+          'Replacement would remove products referenced by local lists, history or favorites'
+        );
+
+      await tx.product.deleteMany({ where: omitted });
+      const obsolete = { id: { notIn: categoryIds } };
+      await tx.category.deleteMany({ where: { ...obsolete, products: { none: {} } } });
+      const existing = await tx.category.findMany({
+        select: { id: true, name: true, order: true },
+      });
+      const finalNameOwners = new Map(categories.map(({ name, id }) => [name, id]));
+      const finalOrderOwners = new Map(categories.map(({ order, id }) => [order, id]));
+      const usedNames = new Set([...finalNameOwners.keys(), ...existing.map(({ name }) => name)]);
+      const usedOrders = new Set([
+        ...finalOrderOwners.keys(),
+        ...existing.map(({ order }) => order),
+      ]);
+      let temporaryNameIndex = 0;
+      let temporaryOrder = -2_147_483_648; // PostgreSQL integer minimum.
+
+      // Vacate conflicting unique keys before assigning any final ones. An obsolete category
+      // can still hold products that must keep their IDs and move to a different category.
+      for (const { id, name, order } of existing) {
+        const nameOwner = finalNameOwners.get(name);
+        const orderOwner = finalOrderOwners.get(order);
+        if (
+          (nameOwner === undefined || nameOwner === id) &&
+          (orderOwner === undefined || orderOwner === id)
+        )
+          continue;
+
+        let temporaryName: string;
+        do {
+          temporaryName = `__clickmoji_transfer_${temporaryNameIndex++}`;
+        } while (usedNames.has(temporaryName));
+        while (usedOrders.has(temporaryOrder)) temporaryOrder++;
+        await tx.category.update({
+          where: { id },
+          data: { name: temporaryName, order: temporaryOrder++ },
+        });
+      }
+      for (const { products: _products, ...category } of categories) {
+        await tx.category.upsert({
+          where: { id: category.id },
+          create: category,
+          update: category,
+        });
+      }
+      for (const { id: categoryId, products } of categories) {
+        for (const product of products) {
+          const data = {
+            ...product,
+            categoryId,
+            localizedImages: product.localizedImages ?? Prisma.DbNull,
+          };
+          await tx.product.upsert({ where: { id: product.id }, create: data, update: data });
+        }
+      }
+      await tx.category.deleteMany({ where: obsolete });
+    },
+    { timeout: 120_000 }
+  );
+}
+
+async function readMigrationCatalogue() {
+  const source = new PrismaClient({
+    adapter: createPrismaPgAdapter(readTransferSource(process.env)),
+  });
+  try {
+    return decodeCatalogue({ categories: await readCatalogue(source) });
+  } finally {
+    await source.$disconnect();
   }
 }
 
 async function main() {
-  const command = process.argv[2] as Command | undefined;
-
-  if (!command || !commands.includes(command)) {
-    usage();
-    process.exit(command ? 1 : 0);
+  const command = process.argv[2];
+  if (!command || command === '--help' || !commands.includes(command)) {
+    console.log(`Usage: tsx scripts/db-transfer.ts <${commands.join('|')}>`);
+    process.exitCode = command && command !== '--help' ? 1 : 0;
+    return;
   }
-
   if (command === 'export-neon') {
     await exportNeon();
-  } else if (command === 'import-to-local') {
-    await importToLocal();
-  } else if (command === 'migrate-data') {
-    await migrateData();
+    return;
   }
+
+  let committed = false;
+  try {
+    await withLocalTarget(process.env.CLICKMOJI_LOCAL_TARGET, async (connection) => {
+      const categories =
+        command === 'import-to-local'
+          ? decodeCatalogue(JSON.parse(readFileSync(exportPath(), 'utf8')))
+          : await readMigrationCatalogue();
+      const target = new PrismaClient({ adapter: new PrismaPg(connection) });
+      try {
+        await replaceCatalogue(target, categories);
+        committed = true;
+      } finally {
+        await target.$disconnect();
+      }
+    });
+  } catch (error) {
+    if (committed) {
+      throw new TransferError(
+        'Catalogue replacement committed; local cleanup failed. Check the target before retrying.'
+      );
+    }
+    throw error;
+  }
+  console.log('Catalogue replacement completed');
 }
 
-main()
-  .catch((error) => {
-    console.error('DB transfer error:', error);
-    process.exit(1);
-  })
-  .finally(async () => {
-    if (sharedPrisma) {
-      await sharedPrisma.$disconnect();
-    }
-  });
+main().catch((error) => {
+  console.error(
+    error instanceof TransferError ||
+      error instanceof LocalTargetError ||
+      error instanceof TransferConfigError
+      ? error.message
+      : error instanceof Prisma.PrismaClientKnownRequestError && /^P\d{4}$/.test(error.code)
+        ? `Database transfer failed (${error.code})`
+        : 'Database transfer failed'
+  );
+  process.exitCode = 1;
+});

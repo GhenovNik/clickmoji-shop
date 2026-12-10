@@ -5,6 +5,8 @@ import { prisma } from '@/lib/prisma';
 import { requireAdmin } from '@/lib/auth-guards';
 import { canonicalStoredImageKey } from '@/lib/services/stored-image-references';
 import { PRODUCT_OMIT, VARIANT_OMIT } from '@/lib/catalog-omit';
+import { getRequestLocale } from '@/lib/auth-security';
+import { isMainImage, isMainImageVersion } from '@/lib/product-main-image-version';
 import {
   editsEnglish,
   legacyEnglishOf,
@@ -36,41 +38,93 @@ export async function PUT(
       isCustom,
       imageUrl,
       imageTextLocale,
+      mainImageBaseline: baseline,
       localizedImages,
       variants,
     } = body;
+    const versionedImage = baseline !== undefined;
+    const ru = getRequestLocale(request) === 'ru';
+    if (versionedImage && (!isMainImageVersion(baseline) || !isMainImage(body))) {
+      return NextResponse.json(
+        {
+          error: ru
+            ? 'Неверные данные или версия основной картинки.'
+            : 'Invalid main image or image version.',
+        },
+        { status: 400 }
+      );
+    }
+    // Old forms send a copy of the label even when only the name changes.
+    const legacySnapshot = !versionedImage && imageTextLocale !== undefined;
+    const legacyImage = !versionedImage && (imageUrl !== undefined || isCustom !== undefined);
 
     // `localizedImages` is an edit of the languages the admin touched (see `PictureEdit`), not the
     // whole dictionary. A body without a readable edit leaves every picture language alone.
     const pictureEdit = pictureEditOf(localizedImages);
-    const savesImage =
-      isCustom !== false &&
-      [imageUrl, ...Object.values(pictureEdit ?? {})].some(
-        (url) => typeof url === 'string' && canonicalStoredImageKey(url)
-      );
+    const editsDictionary = pictureEdit !== null && Object.keys(pictureEdit).length > 0;
 
     // One transaction: the picture languages, the mirror and the variants are saved together or
-    // not at all, and a retry of the same request ends in the same state.
+    // not at all. Check the main image version under the same row lock as the dictionary.
     const product = await prisma.$transaction(async (tx) => {
       let pictureData: Prisma.ProductUpdateInput = {};
-      if (pictureEdit && Object.keys(pictureEdit).length > 0) {
-        // The dictionary is read, changed and written back: hold the row so a concurrent edit of
-        // another language cannot be overwritten by this one's stale copy.
+      let mainImageData: Prisma.ProductUpdateInput = {};
+      if (versionedImage || legacyImage || editsDictionary) {
         await tx.$queryRaw`SELECT id FROM products WHERE id = ${productId} FOR UPDATE`;
         const stored = await tx.product.findUnique({
           where: { id: productId },
-          select: { localizedImages: true },
+          select: {
+            localizedImages: true,
+            updatedAt: true,
+            imageUrl: true,
+            imageTextLocale: true,
+            isCustom: true,
+          },
         });
-        const pictures = mergeLocalizedImages(stored?.localizedImages, pictureEdit);
-        pictureData = {
-          localizedImages: localizedImagesForStorage(pictures),
-          // The legacy English column is a rollback mirror of the English entry. It follows an
-          // edit of English (a new picture, or an explicit removal) and is left as stored when
-          // English is not in the edit: a row written by the previous release may keep its only
-          // English address there until the backfill copies it into the dictionary.
-          ...(editsEnglish(pictureEdit) && { imageUrlEn: legacyEnglishOf(pictures) }),
-        };
+        if (versionedImage) {
+          if (
+            !stored ||
+            stored.updatedAt.getTime() !== Date.parse(baseline.updatedAt) ||
+            (stored.imageUrl || null) !== baseline.imageUrl ||
+            (stored.imageTextLocale || null) !== baseline.imageTextLocale ||
+            stored.isCustom !== baseline.isCustom
+          )
+            return null;
+          mainImageData = {
+            isCustom,
+            imageUrl,
+            imageTextLocale: imageUrl ? imageTextLocale || null : null,
+            // A second editor with the same version must lose even in the same millisecond.
+            updatedAt: new Date(Math.max(Date.now(), stored.updatedAt.getTime() + 1)),
+          };
+        } else if (legacyImage) {
+          const changesImage =
+            (imageUrl !== undefined &&
+              (imageUrl === '' ? null : imageUrl) !== (stored?.imageUrl || null)) ||
+            (isCustom !== undefined && isCustom !== stored?.isCustom);
+          // A changed full snapshot is an image edit and needs a version. Address-only
+          // clients can still change an unlabelled picture.
+          if (changesImage && (legacySnapshot || stored?.imageTextLocale)) return null;
+          if (changesImage) {
+            mainImageData = {
+              ...(isCustom !== undefined && { isCustom }),
+              ...(imageUrl !== undefined && { imageUrl }),
+            };
+          }
+        }
+        if (editsDictionary) {
+          const pictures = mergeLocalizedImages(stored?.localizedImages, pictureEdit);
+          pictureData = {
+            localizedImages: localizedImagesForStorage(pictures),
+            // The rollback mirror follows an English edit only. An untouched legacy English
+            // address may still exist before the dictionary backfill.
+            ...(editsEnglish(pictureEdit) && { imageUrlEn: legacyEnglishOf(pictures) }),
+          };
+        }
       }
+      const savesImage =
+        [mainImageData.imageUrl, ...Object.values(pictureEdit ?? {})].some(
+          (url) => typeof url === 'string' && canonicalStoredImageKey(url)
+        ) && isCustom !== false;
       const updatedProduct = await tx.product.update({
         where: { id: productId },
         omit: PRODUCT_OMIT,
@@ -79,9 +133,7 @@ export async function PUT(
           ...(nameEn && { nameEn }),
           ...(emoji && { emoji }),
           ...(categoryId && { categoryId }),
-          ...(isCustom !== undefined && { isCustom }),
-          ...(imageUrl !== undefined && { imageUrl }),
-          ...(imageTextLocale !== undefined && { imageTextLocale: imageTextLocale || null }),
+          ...mainImageData,
           ...pictureData,
           ...(savesImage && { emojiPending: false }),
         },
@@ -144,6 +196,17 @@ export async function PUT(
       return updatedWithRelations ?? updatedProduct;
     });
 
+    if (product === null) {
+      return NextResponse.json(
+        {
+          code: 'MAIN_IMAGE_CONFLICT',
+          error: ru
+            ? 'Товар или его картинка изменились. Обновите форму и повторите правку картинки.'
+            : 'The product or its image changed. Reload the form and try editing the image again.',
+        },
+        { status: 409 }
+      );
+    }
     return NextResponse.json(product);
   } catch (error) {
     console.error('Error updating product:', error);

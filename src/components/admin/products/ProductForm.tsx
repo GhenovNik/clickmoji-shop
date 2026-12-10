@@ -7,6 +7,7 @@ import { localizedName } from '@/lib/catalog-name';
 import { IMAGE_LANGUAGES } from '@/lib/image-languages';
 import { imageLanguageLabel } from '@/lib/image-language-label';
 import { localizedImagesOf, type LocalizedImages } from '@/lib/product-image';
+import type { MainImageVersion } from '@/lib/product-main-image-version';
 import type { PictureEdit as LocalizedImageEdit } from '@/lib/picture-storage';
 import EmojiPicker from '../shared/EmojiPicker';
 import ImagePreviewButton from '../shared/ImagePreviewButton';
@@ -19,6 +20,7 @@ interface Product {
   isCustom: boolean;
   imageUrl: string | null;
   imageTextLocale?: string | null;
+  updatedAt?: string;
   localizedImages?: unknown;
   categoryId: string;
   variants?: ProductVariant[];
@@ -69,6 +71,7 @@ type FormState = {
 // invisible to it: submitting "everything I can see" would erase that address.
 export type FormData = Omit<FormState, 'localizedImages'> & {
   localizedImages: LocalizedImageEdit;
+  mainImageBaseline?: MainImageVersion | null;
 };
 
 // The wording of one picture-language field.
@@ -118,6 +121,8 @@ export default function ProductForm({ product, categories, onSubmit, onCancel }:
   const [savedImage] = useState(() => ({
     imageUrl: product?.imageUrl ?? '',
     imageTextLocale: product?.imageTextLocale ?? (null as string | null),
+    isCustom: product?.isCustom ?? false,
+    updatedAt: product?.updatedAt ?? '',
     localizedImages: localizedImagesOf(product?.localizedImages, IMAGE_LANGUAGES),
   }));
   // INV-1: every selection action bumps the sequence; an AI answer applies only while the
@@ -251,14 +256,35 @@ export default function ProductForm({ product, categories, onSubmit, onCancel }:
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const mainImageChanged =
+      mainPictureChanged ||
+      formData.isCustom !== savedImage.isCustom ||
+      (formData.imageTextLocale || null) !== (savedImage.imageTextLocale || null);
+    const mainImageBaseline =
+      product && mainImageChanged
+        ? {
+            updatedAt: savedImage.updatedAt,
+            isCustom: savedImage.isCustom,
+            imageUrl: savedImage.imageUrl || null,
+            imageTextLocale: savedImage.imageTextLocale || null,
+          }
+        : null;
 
     // FR-2: an unchecked custom-image box saves no picture; the stored file is not deleted. The
     // pictures the form showed are removed explicitly; nothing else is touched.
     if (!formData.isCustom) {
       const removed: LocalizedImageEdit = {};
-      for (const language of Object.keys(savedImage.localizedImages)) removed[language] = null;
+      if (mainImageChanged) {
+        for (const language of Object.keys(savedImage.localizedImages)) removed[language] = null;
+      }
       await onSubmit(
-        { ...formData, imageUrl: '', imageTextLocale: null, localizedImages: removed },
+        {
+          ...formData,
+          imageUrl: '',
+          imageTextLocale: null,
+          localizedImages: removed,
+          mainImageBaseline,
+        },
         ''
       );
       return;
@@ -295,7 +321,10 @@ export default function ProductForm({ product, categories, onSubmit, onCancel }:
       setUploading(false);
     }
 
-    await onSubmit({ ...formData, imageUrl, localizedImages: pictureEdit() }, imageUrl);
+    await onSubmit(
+      { ...formData, imageUrl, localizedImages: pictureEdit(), mainImageBaseline },
+      imageUrl
+    );
   };
 
   const updateVariant = (index: number, key: keyof ProductVariant, value: string) => {

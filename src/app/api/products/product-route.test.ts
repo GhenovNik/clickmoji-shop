@@ -182,14 +182,14 @@ describe('product picture files', () => {
     state.products.set('a', {
       imageUrl: X,
       imageUrlEn: null,
-      localizedImages: { es: 'https://utfs.io/f/x-es' },
+      localizedImages: { de: 'https://utfs.io/f/x-de' },
     });
 
     await put('a', {
-      localizedImages: { es: 'https://utfs.io/f/replaced', fr: 'https://utfs.io/f/x-fr' },
+      localizedImages: { de: 'https://utfs.io/f/replaced', fr: 'https://utfs.io/f/x-fr' },
     });
 
-    expect(state.products.get('a')?.localizedImages).toEqual({ es: 'https://utfs.io/f/x-es' });
+    expect(state.products.get('a')?.localizedImages).toEqual({ de: 'https://utfs.io/f/x-de' });
   });
 
   it('leaves the dictionary alone when the request does not mention it', async () => {
