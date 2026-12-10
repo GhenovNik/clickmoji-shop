@@ -166,14 +166,41 @@ async function replaceCatalogue(target: PrismaClient, categories: Catalogue) {
       await tx.product.deleteMany({ where: omitted });
       const obsolete = { id: { notIn: categoryIds } };
       await tx.category.deleteMany({ where: { ...obsolete, products: { none: {} } } });
-      const existing = new Set(
-        (await tx.category.findMany({ select: { id: true } })).map(({ id }) => id)
-      );
-      // Move existing categories first so their old order slots can be reused by new categories.
-      const ordered = [...categories].sort(
-        (a, b) => Number(existing.has(b.id)) - Number(existing.has(a.id))
-      );
-      for (const { products: _products, ...category } of ordered) {
+      const existing = await tx.category.findMany({
+        select: { id: true, name: true, order: true },
+      });
+      const finalNameOwners = new Map(categories.map(({ name, id }) => [name, id]));
+      const finalOrderOwners = new Map(categories.map(({ order, id }) => [order, id]));
+      const usedNames = new Set([...finalNameOwners.keys(), ...existing.map(({ name }) => name)]);
+      const usedOrders = new Set([
+        ...finalOrderOwners.keys(),
+        ...existing.map(({ order }) => order),
+      ]);
+      let temporaryNameIndex = 0;
+      let temporaryOrder = -2_147_483_648; // PostgreSQL integer minimum.
+
+      // Vacate conflicting unique keys before assigning any final ones. An obsolete category
+      // can still hold products that must keep their IDs and move to a different category.
+      for (const { id, name, order } of existing) {
+        const nameOwner = finalNameOwners.get(name);
+        const orderOwner = finalOrderOwners.get(order);
+        if (
+          (nameOwner === undefined || nameOwner === id) &&
+          (orderOwner === undefined || orderOwner === id)
+        )
+          continue;
+
+        let temporaryName: string;
+        do {
+          temporaryName = `__clickmoji_transfer_${temporaryNameIndex++}`;
+        } while (usedNames.has(temporaryName));
+        while (usedOrders.has(temporaryOrder)) temporaryOrder++;
+        await tx.category.update({
+          where: { id },
+          data: { name: temporaryName, order: temporaryOrder++ },
+        });
+      }
+      for (const { products: _products, ...category } of categories) {
         await tx.category.upsert({
           where: { id: category.id },
           create: category,
@@ -237,7 +264,9 @@ main().catch((error) => {
       error instanceof LocalTargetError ||
       error instanceof TransferConfigError
       ? error.message
-      : 'Database transfer failed'
+      : error instanceof Prisma.PrismaClientKnownRequestError && /^P\d{4}$/.test(error.code)
+        ? `Database transfer failed (${error.code})`
+        : 'Database transfer failed'
   );
   process.exitCode = 1;
 });

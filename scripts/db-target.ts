@@ -31,20 +31,21 @@ export interface LocalTarget {
   connectionTimeoutMillis: number;
 }
 
-export function postgresEnv() {
+export function postgresEnv(socketDirectory?: string) {
   // A local PostgreSQL tool must not inherit libpq service, host-address or connection settings.
   return {
     PATH: process.env.PATH,
     NODE_ENV: process.env.NODE_ENV,
     LC_ALL: 'C',
-    PGPASSFILE: '/dev/null',
+    // The fresh private socket directory prevents libpq from reading the user's password file.
+    PGPASSFILE: socketDirectory ? join(socketDirectory, 'pgpass') : undefined,
     PGCONNECT_TIMEOUT: '5',
   };
 }
 
-function tool(command: string, args: string[]): string {
+function tool(command: string, args: string[], socketDirectory?: string): string {
   const result = spawnSync(command, args, {
-    env: postgresEnv(),
+    env: postgresEnv(socketDirectory),
     stdio: ['ignore', 'pipe', 'pipe'],
     encoding: 'utf8',
   });
@@ -77,14 +78,18 @@ function systemIdentifier(data: string): string {
 }
 
 function databaseOid(target: LocalTarget): string {
-  const oid = tool('psql', [
-    ...targetArgs({ ...target, database: 'postgres' }),
-    '-XAt',
-    '-v',
-    'ON_ERROR_STOP=1',
-    '-c',
-    `SELECT oid FROM pg_database WHERE datname = '${database}'`,
-  ]);
+  const oid = tool(
+    'psql',
+    [
+      ...targetArgs({ ...target, database: 'postgres' }),
+      '-XAt',
+      '-v',
+      'ON_ERROR_STOP=1',
+      '-c',
+      `SELECT oid FROM pg_database WHERE datname = '${database}'`,
+    ],
+    target.host
+  );
   if (!/^\d+$/.test(oid))
     throw new LocalTargetError('Could not verify the local database identity');
   return oid;
@@ -99,7 +104,16 @@ async function launch<T>(
   requirePrivate(directory, 'directory');
   requirePrivate(data, 'directory');
   const lock = join(directory, 'operation');
-  mkdirSync(lock, { mode: 0o700 });
+  try {
+    mkdirSync(lock, { mode: 0o700 });
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'EEXIST') {
+      throw new LocalTargetError(
+        'Local target is already in use or needs recovery. See docs/ops.md.'
+      );
+    }
+    throw error;
+  }
   try {
     if (existsSync(join(data, 'postmaster.pid'))) {
       throw new LocalTargetError('Local target is already running or needs recovery');
@@ -198,16 +212,20 @@ async function initialize() {
     directory,
     async (target) => {
       const admin = { ...target, user: bootstrapUser, database: 'postgres' };
-      tool('psql', [
-        ...targetArgs(admin),
-        '-X',
-        '-v',
-        'ON_ERROR_STOP=1',
-        '-c',
-        `CREATE ROLE ${user} LOGIN`,
-        '-c',
-        `CREATE DATABASE ${database} OWNER ${user}`,
-      ]);
+      tool(
+        'psql',
+        [
+          ...targetArgs(admin),
+          '-X',
+          '-v',
+          'ON_ERROR_STOP=1',
+          '-c',
+          `CREATE ROLE ${user} LOGIN`,
+          '-c',
+          `CREATE DATABASE ${database} OWNER ${user}`,
+        ],
+        target.host
+      );
       writeFileSync(
         join(directory, 'identity'),
         `${system} ${databaseOid({ ...target, user: bootstrapUser })}\n`,
@@ -230,7 +248,7 @@ async function main() {
     await withLocalTarget(process.env.CLICKMOJI_LOCAL_TARGET, async (target) => {
       // psql is an operator tool. Its switches and SQL are trusted in the same way as the operator.
       const result = spawnSync('psql', ['-X', ...targetArgs(target), ...args], {
-        env: postgresEnv(),
+        env: postgresEnv(target.host),
         stdio: 'inherit',
       });
       if (result.status !== 0) throw new LocalTargetError('Local psql failed');

@@ -32,7 +32,11 @@ function runBackup(args: string[], env: NodeJS.ProcessEnv) {
 
 async function main() {
   const databaseUrl = process.env.DATABASE_URL?.trim();
-  if (!databaseUrl) throw new Error('DATABASE_URL is not set');
+  if (!databaseUrl) {
+    console.error('DATABASE_URL is not set. Set it to the backup source connection URL.');
+    process.exitCode = 1;
+    return;
+  }
   const postgres = libpqEnv(databaseUrl);
   const customName = process.argv[2]?.trim();
   const backupDir = resolve(process.cwd(), 'backups');
