@@ -6,12 +6,14 @@ export type CatalogPicture = ProductPicture & {
   id: string;
   name: string;
   localizedImages: Prisma.JsonValue;
+  imageUrlEn: string | null;
 };
 
 const CATALOG_PICTURE = {
   id: true,
   name: true,
   imageUrl: true,
+  imageUrlEn: true,
   imageTextLocale: true,
   localizedImages: true,
 } as const;

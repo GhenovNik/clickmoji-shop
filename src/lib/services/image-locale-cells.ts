@@ -104,6 +104,25 @@ export async function importImageLocaleCell(db: PrismaClient, input: unknown) {
         return true;
       });
 
+      const canReplace = (value: Prisma.JsonValue | undefined) =>
+        value == null ||
+        (typeof value === 'string' &&
+          (!value.trim() || value === cell.imageUrl || value === current?.imageUrl));
+      const updates = linked.flatMap((picture) => {
+        const original = picture.localizedImages;
+        const dictionary =
+          original && typeof original === 'object' && !Array.isArray(original) ? original : {};
+        const address = dictionary[cell.locale];
+        // English is also written to the rollback column. Preserve an independent URL there.
+        if (!canReplace(address) || (cell.locale === 'en' && !canReplace(picture.imageUrlEn))) {
+          throw new ImageLocaleConflict(
+            `${picture.kind} ${picture.id}: независимая картинка для языка ${cell.locale}`
+          );
+        }
+        if (address === cell.imageUrl) return [];
+        return [{ kind: picture.kind, id: picture.id, dictionary }];
+      });
+
       const libraryChanged = current?.imageUrl !== cell.imageUrl;
       if (!current) {
         await tx.emojiLibraryItem.create({
@@ -123,20 +142,15 @@ export async function importImageLocaleCell(db: PrismaClient, input: unknown) {
       }
 
       const changed = { product: 0, variant: 0 };
-      for (const picture of linked) {
-        const original = picture.localizedImages;
-        const dictionary =
-          original && typeof original === 'object' && !Array.isArray(original) ? original : {};
-        if (dictionary[cell.locale] === cell.imageUrl) continue;
-
+      for (const { kind, id, dictionary } of updates) {
         const data = {
           localizedImages: { ...dictionary, [cell.locale]: cell.imageUrl },
           ...(cell.locale === 'en' ? { imageUrlEn: cell.imageUrl } : {}),
         };
-        const where = { id: picture.id };
-        if (picture.kind === 'product') await tx.product.update({ where, data });
+        const where = { id };
+        if (kind === 'product') await tx.product.update({ where, data });
         else await tx.productVariant.update({ where, data });
-        changed[picture.kind]++;
+        changed[kind]++;
       }
       return { libraryChanged, changed };
     },

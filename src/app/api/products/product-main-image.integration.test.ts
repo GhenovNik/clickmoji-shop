@@ -76,8 +76,10 @@ describe.skipIf(!fixtureUrl)('PUT main image on local PostgreSQL', () => {
   });
 
   it('keeps a report label when an old editor sends its full snapshot or a client saves only metadata', async () => {
-    const { updatedAt: _updatedAt, ...oldImage } = version(await getProduct());
-    expect(await labelMainImage(db, id, original, 'none')).toEqual({ count: 1 });
+    const { updatedAt, ...oldImage } = version(await getProduct());
+    expect(await labelMainImage(db, id, original, new Date(updatedAt), 'none')).toEqual({
+      count: 1,
+    });
 
     expect((await put({ ...oldImage, name: 'Старая вкладка' })).status).toBe(200);
     expect((await put({ nameEn: 'Updated pear' })).status).toBe(200);
@@ -140,6 +142,35 @@ describe.skipIf(!fixtureUrl)('PUT main image on local PostgreSQL', () => {
       localizedImages: body.localizedImages,
     });
   });
+
+  it.each([{ isCustom: false }, { imageUrl: '/replacement.svg' }])(
+    'rejects an old snapshot changing %j before any metadata, image or variant writes',
+    async (change) => {
+      await db.product.update({
+        where: { id },
+        data: { localizedImages: { en: '/en.svg' }, imageUrlEn: '/en.svg' },
+      });
+      const variant = await db.productVariant.create({
+        data: { productId: id, name: 'Долька', nameEn: 'Slice', emoji: '🍐' },
+      });
+      const { updatedAt, ...snapshot } = version(await getProduct());
+      expect(await labelMainImage(db, id, original, new Date(updatedAt), 'none')).toEqual({
+        count: 1,
+      });
+      const before = await getProduct();
+      const response = await put({
+        ...snapshot,
+        ...change,
+        name: 'Черновик',
+        localizedImages: { en: null, es: '/es.svg' },
+        variants: [{ ...variant, name: 'Новое имя варианта' }],
+      });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: 'MAIN_IMAGE_CONFLICT' });
+      expect(await getProduct()).toEqual(before);
+      expect(await db.productVariant.findUnique({ where: { id: variant.id } })).toEqual(variant);
+    }
+  );
 
   it('accepts only one of two explicit requests with the same baseline under a database row lock', async () => {
     const before = await getProduct();

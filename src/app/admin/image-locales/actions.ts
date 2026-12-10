@@ -11,12 +11,14 @@ type MarkError = 'unavailable' | 'forbidden' | 'invalid' | 'stale';
 export async function markMainImage(
   id: string,
   imageUrl: string,
+  version: string,
   _previous: MarkError | null,
   form: FormData
 ): Promise<MarkError | null> {
   const guard = await requireAdmin();
   if (guard instanceof Response) return guard.status === 503 ? 'unavailable' : 'forbidden';
 
+  const timestamp = typeof version === 'string' ? Date.parse(version) : NaN;
   const label = form.get('label');
   const validated = MAIN_IMAGE_LABELS.find((value) => value === label);
   if (
@@ -24,12 +26,13 @@ export async function markMainImage(
     typeof id !== 'string' ||
     !id ||
     typeof imageUrl !== 'string' ||
+    !Number.isFinite(timestamp) ||
     !isCatalogPreviewUrl(imageUrl)
   )
     return 'invalid';
 
   try {
-    const { count } = await labelMainImage(prisma, id, imageUrl, validated);
+    const { count } = await labelMainImage(prisma, id, imageUrl, new Date(timestamp), validated);
     if (count !== 1) return 'stale';
   } catch {
     return 'unavailable';

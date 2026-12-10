@@ -11,10 +11,11 @@ vi.mock('next/cache', () => ({ revalidatePath }));
 
 import { markMainImage } from './actions';
 
-const mark = (label = 'none', address = '/icons/icon-192.png') => {
+const currentVersion = '2026-12-10T04:00:00.000Z';
+const mark = (label = 'none', address = '/icons/icon-192.png', version = currentVersion) => {
   const form = new FormData();
   form.set('label', label);
-  return markMainImage('almond', address, null, form);
+  return markMainImage('almond', address, version, null, form);
 };
 
 beforeEach(() => {
@@ -47,13 +48,20 @@ it.each([
   expect(updateMany).not.toHaveBeenCalled();
 });
 
-it('matches the shown address and unlabelled state in the same write', async () => {
+it('rejects a malformed version before a write', async () => {
+  expect(await mark('en', '/icons/icon-192.png', 'invalid')).toBe('invalid');
+  expect(updateMany).not.toHaveBeenCalled();
+});
+
+it('matches the shown address, version and active unlabelled state in the same write', async () => {
   expect(await mark('en')).toBeNull();
   expect(updateMany).toHaveBeenCalledWith({
     where: {
       id: 'almond',
       imageUrl: '/icons/icon-192.png',
       isGlobal: true,
+      isCustom: true,
+      updatedAt: new Date(currentVersion),
       OR: [{ imageTextLocale: null }, { imageTextLocale: '' }],
     },
     data: { imageTextLocale: 'en' },

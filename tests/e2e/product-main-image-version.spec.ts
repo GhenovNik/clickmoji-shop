@@ -10,6 +10,7 @@ import {
 const id = 'age1908-stale-browser-tab';
 const name = 'Груша для проверки вкладок';
 const imageUrl = 'https://utfs.io/f/age1908-browser-pear.webp';
+const englishUrl = 'https://utfs.io/f/age1908-browser-pear-en.webp';
 
 test('an open product form preserves a label saved in another tab', async ({ page }) => {
   test.setTimeout(60_000);
@@ -28,6 +29,8 @@ test('an open product form preserves a label saved in another tab', async ({ pag
         isGlobal: true,
         isCustom: true,
         imageUrl,
+        localizedImages: { en: englishUrl },
+        imageUrlEn: englishUrl,
       },
     });
     await mockModalAdmin(page);
@@ -73,10 +76,33 @@ test('an open product form preserves a label saved in another tab', async ({ pag
     page.on('dialog', (dialog) => dialog.accept());
     await nameField.fill(`${name} обновлена`);
     await customImage.uncheck();
+    // Replay the wire format emitted by an editor loaded before the version field shipped.
+    await page.route(
+      `**/api/products/${id}`,
+      async (route) => {
+        const { mainImageBaseline, ...snapshot } = route.request().postDataJSON();
+        expect(mainImageBaseline).toBeDefined();
+        await route.continue({ postData: { ...snapshot, localizedImages: { en: null } } });
+      },
+      { times: 1 }
+    );
     const stale = await submit();
     expect(stale.status()).toBe(409);
     expect(await stale.json()).toMatchObject({ code: 'MAIN_IMAGE_CONFLICT' });
-    expect(await read()).toMatchObject({ name, imageUrl, imageTextLocale: 'none', isCustom: true });
+    expect(await read()).toMatchObject({
+      name,
+      imageUrl,
+      imageTextLocale: 'none',
+      isCustom: true,
+      localizedImages: { en: englishUrl },
+      imageUrlEn: englishUrl,
+    });
+    await expect(nameField).toHaveValue(`${name} обновлена`);
+    await expect(customImage).not.toBeChecked();
+
+    const versioned = await submit();
+    expect(versioned.status()).toBe(409);
+    expect(await versioned.json()).toMatchObject({ code: 'MAIN_IMAGE_CONFLICT' });
 
     await customImage.check();
     const ordinary = await submit();

@@ -231,6 +231,40 @@ describe.skipIf(!fixtureUrl)('Ya5 on local PostgreSQL', () => {
     );
   });
 
+  it.each(['product', 'variant'] as const)(
+    'preserves all records when a linked %s has an independent target-language URL',
+    async (kind) => {
+      const where = { id: kind === 'product' ? productId : variantId };
+      const data = { localizedImages: { ...originalDictionary, es: moved } };
+      if (kind === 'product') await db.product.update({ where, data });
+      else await db.productVariant.update({ where, data });
+
+      const beforeInsert = await getRows();
+      await expect(importImageLocaleCell(db, input)).rejects.toThrow(
+        new ImageLocaleConflict(`${kind} ${where.id}: независимая картинка для языка es`)
+      );
+      expect(await getRows()).toEqual(beforeInsert);
+
+      // An existing cell authorises replacement of its own address, not the manual URL.
+      await db.emojiLibraryItem.create({
+        data: { ...input, imageUrl: old, source: 'batch', name: 'Кефир' },
+      });
+      const beforeReplacement = await getRows();
+      await expect(importImageLocaleCell(db, input)).rejects.toThrow(ImageLocaleConflict);
+      expect(await getRows()).toEqual(beforeReplacement);
+    }
+  );
+
+  it('preserves an independent English address still stored only in the rollback column', async () => {
+    await db.productVariant.update({ where: { id: variantId }, data: { imageUrlEn: moved } });
+    const before = await getRows();
+    await expect(importImageLocaleCell(db, enInput)).rejects.toThrow(ImageLocaleConflict);
+    expect(await getRows()).toEqual(before);
+    expect(
+      await db.emojiLibraryItem.findUnique({ where: { sourceRef: enInput.sourceRef } })
+    ).toBeNull();
+  });
+
   it('does not accept a primary address whose text language disagrees with the library', async () => {
     await db.product.update({ where: { id: productId }, data: { imageTextLocale: 'none' } });
     expect((await auditImageLocaleCells(db)).findings).toEqual([

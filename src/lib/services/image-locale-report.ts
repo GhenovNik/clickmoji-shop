@@ -7,6 +7,7 @@ type ReportProduct = ProductPicture & {
   name: string;
   nameEn: string;
   isCustom: boolean;
+  updatedAt: Date;
 };
 type GapReason = 'foreign-text' | 'missing-image' | 'unlabelled';
 export type MainImageLabel = 'none' | 'ru' | 'en';
@@ -38,8 +39,11 @@ export function imageLocaleReport(products: ReportProduct[]) {
   return {
     totals,
     rows,
-    unlabelled: products.flatMap(({ id, name, nameEn, imageUrl, imageTextLocale }) =>
-      imageUrl?.trim() && !imageTextLocale ? [{ id, name, nameEn, imageUrl }] : []
+    unlabelled: products.flatMap(
+      ({ id, name, nameEn, isCustom, imageUrl, imageTextLocale, updatedAt }) =>
+        isCustom && imageUrl?.trim() && !imageTextLocale
+          ? [{ id, name, nameEn, imageUrl, version: updatedAt.toISOString() }]
+          : []
     ),
   };
 }
@@ -56,6 +60,7 @@ export async function readImageLocaleReport(db: PrismaClient) {
       imageUrl: true,
       imageTextLocale: true,
       localizedImages: true,
+      updatedAt: true,
     },
   });
   return imageLocaleReport(products);
@@ -65,13 +70,16 @@ export function labelMainImage(
   db: PrismaClient,
   id: string,
   imageUrl: string,
+  updatedAt: Date,
   label: MainImageLabel
 ) {
   return db.product.updateMany({
     where: {
       id,
       isGlobal: true,
+      isCustom: true,
       imageUrl,
+      updatedAt,
       OR: [{ imageTextLocale: null }, { imageTextLocale: '' }],
     },
     data: { imageTextLocale: label },

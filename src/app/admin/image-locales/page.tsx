@@ -65,16 +65,17 @@ export default async function AdminImageLocalesPage() {
           {copy.labelling}
         </h2>
         {!unlabelled.length && <p>{copy.emptyLabelling}</p>}
-        {unlabelled.map(({ id, name, nameEn, imageUrl }) => (
+        {unlabelled.map(({ id, name, nameEn, imageUrl, version }) => (
           <details className="rounded border p-3" key={id}>
             <summary className="cursor-pointer font-medium">
               {locale === 'en' ? nameEn || name : name}
             </summary>
             {isCatalogPreviewUrl(imageUrl) ? (
               <MarkMainImagePreview
-                key={imageUrl}
+                key={`${imageUrl}:${version}`}
                 id={id}
                 imageUrl={imageUrl}
+                version={version}
                 name={locale === 'en' ? nameEn || name : name}
                 locale={locale}
               />

@@ -53,13 +53,9 @@ export async function PUT(
         { status: 400 }
       );
     }
-    // An old editor always sent its copy of the label, including null, even on a name-only
-    // save. Only the versioned editor can express a change to the whole main image.
-    // Older address-only clients may still edit an unlabelled picture.
-    const legacyImage =
-      !versionedImage &&
-      imageTextLocale === undefined &&
-      (imageUrl !== undefined || isCustom !== undefined);
+    // Old forms send a copy of the label even when only the name changes.
+    const legacySnapshot = !versionedImage && imageTextLocale !== undefined;
+    const legacyImage = !versionedImage && (imageUrl !== undefined || isCustom !== undefined);
 
     // `localizedImages` is an edit of the languages the admin touched (see `PictureEdit`), not the
     // whole dictionary. A body without a readable edit leaves every picture language alone.
@@ -101,9 +97,12 @@ export async function PUT(
           };
         } else if (legacyImage) {
           const changesImage =
-            (imageUrl !== undefined && imageUrl !== stored?.imageUrl) ||
+            (imageUrl !== undefined &&
+              (imageUrl === '' ? null : imageUrl) !== (stored?.imageUrl || null)) ||
             (isCustom !== undefined && isCustom !== stored?.isCustom);
-          if (changesImage && stored?.imageTextLocale) return null;
+          // A changed full snapshot is an image edit and needs a version. Address-only
+          // clients can still change an unlabelled picture.
+          if (changesImage && (legacySnapshot || stored?.imageTextLocale)) return null;
           if (changesImage) {
             mainImageData = {
               ...(isCustom !== undefined && { isCustom }),

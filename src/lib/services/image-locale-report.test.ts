@@ -1,21 +1,25 @@
 import { expect, it } from 'vitest';
 import { imageLocaleReport } from './image-locale-report';
 
+const updatedAt = new Date('2026-12-10T04:00:00.000Z');
+
 it('counts the picture actually selected, including dictionary keys that share a primary URL', () => {
   const report = imageLocaleReport([
     {
       id: 'almond',
       name: 'Миндальное молоко',
       nameEn: 'Almond milk',
+      updatedAt,
       isCustom: true,
       imageUrl: '/almond.webp',
       imageTextLocale: 'en',
     },
-    { id: 'missing', name: 'Чай', nameEn: 'Tea', isCustom: false, imageUrl: null },
+    { id: 'missing', name: 'Чай', nameEn: 'Tea', updatedAt, isCustom: false, imageUrl: null },
     {
       id: 'unknown',
       name: 'Кофе',
       nameEn: 'Coffee',
+      updatedAt,
       isCustom: true,
       imageUrl: '/coffee.webp',
       imageTextLocale: '',
@@ -24,6 +28,7 @@ it('counts the picture actually selected, including dictionary keys that share a
       id: 'none',
       name: 'Груша',
       nameEn: 'Pear',
+      updatedAt,
       isCustom: true,
       imageUrl: '/pear.webp',
       imageTextLocale: 'none',
@@ -32,6 +37,7 @@ it('counts the picture actually selected, including dictionary keys that share a
       id: 'translated',
       name: 'Кефир',
       nameEn: 'Kefir',
+      updatedAt,
       isCustom: true,
       imageUrl: '/kefir.webp',
       imageTextLocale: null,
@@ -62,9 +68,10 @@ it('reports an emoji-only product according to how the storefront renders it', (
       id: 'emoji',
       name: 'Чай',
       nameEn: 'Tea',
+      updatedAt,
       isCustom: false,
       imageUrl: '/stored.webp',
-      imageTextLocale: 'none',
+      imageTextLocale: null,
     },
   ]);
   expect(report.rows.map(({ reason }) => reason)).toEqual([
@@ -72,4 +79,5 @@ it('reports an emoji-only product according to how the storefront renders it', (
     'missing-image',
     'missing-image',
   ]);
+  expect(report.unlabelled).toEqual([]);
 });

@@ -38,11 +38,13 @@ export function DownloadImageLocaleReport({
 export function MarkMainImagePreview({
   id,
   imageUrl,
+  version,
   name,
   locale,
 }: {
   id: string;
   imageUrl: string;
+  version: string;
   name: string;
   locale: string;
 }) {
@@ -63,7 +65,9 @@ export function MarkMainImagePreview({
         }
         onError={() => setPreview('failed')}
       />
-      {preview === 'ready' && <MarkMainImageForm id={id} imageUrl={imageUrl} locale={locale} />}
+      {preview === 'ready' && (
+        <MarkMainImageForm id={id} imageUrl={imageUrl} version={version} locale={locale} />
+      )}
     </>
   );
 }
@@ -71,13 +75,18 @@ export function MarkMainImagePreview({
 function MarkMainImageForm({
   id,
   imageUrl,
+  version,
   locale,
 }: {
   id: string;
   imageUrl: string;
+  version: string;
   locale: string;
 }) {
-  const [error, action, pending] = useActionState(markMainImage.bind(null, id, imageUrl), null);
+  const [error, action, pending] = useActionState(
+    markMainImage.bind(null, id, imageUrl, version),
+    null
+  );
   const copy = getImageLocaleCopy(locale);
   const errorMessage = error && copy.errors[error];
 

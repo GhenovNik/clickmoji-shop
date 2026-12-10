@@ -263,6 +263,20 @@ test('admin report, real cell import and shopper image languages on loopback fix
     await page.reload();
     await page.locator('summary').getByText('Кофе').click();
     await expect(page.getByRole('img', { name: 'Кофе' })).toHaveAttribute('src', newMark);
+    await expect(coffee.getByRole('button', { name: 'Без текста' })).toBeVisible();
+    const shown = await db.product.findUniqueOrThrow({ where: { id: 'age1667-mark' } });
+    await db.product.update({
+      where: { id: shown.id },
+      data: { imageUrl: newMark, updatedAt: new Date(shown.updatedAt.getTime() + 1) },
+    });
+    await coffee.getByRole('button', { name: 'Без текста' }).click();
+    await expect(coffee.getByRole('alert')).toContainText('Картинка или её метка изменилась');
+    expect(
+      (await db.product.findUniqueOrThrow({ where: { id: shown.id } })).imageTextLocale
+    ).toBeNull();
+
+    await page.reload();
+    await coffee.locator('summary').click();
     await page.getByRole('button', { name: 'Без текста' }).click();
     await expect(page.getByText('Все основные картинки размечены.')).toBeVisible();
     const after = await downloadReport(page);
@@ -303,6 +317,24 @@ test('admin report, real cell import and shopper image languages on loopback fix
       expect(result.status, result.stderr).toBe(0);
       return JSON.parse(result.stdout);
     };
+    const where = { id: 'age1667-browser-variant' };
+    const manual = await db.productVariant.update({
+      where,
+      data: { localizedImages: { en: english, es: legacy } },
+    });
+    const translatedBefore = await db.product.findUniqueOrThrow({ where: { id: products[0]!.id } });
+    const conflict = run(url, 'import', path);
+    expect(conflict.status, conflict.stderr).toBe(1);
+    expect(conflict.stderr).toContain(`variant ${where.id}: независимая картинка для языка es`);
+    expect(
+      await db.emojiLibraryItem.findUnique({ where: { sourceRef: `${group}:es` } })
+    ).toBeNull();
+    expect(await db.product.findUnique({ where: { id: translatedBefore.id } })).toEqual(
+      translatedBefore
+    );
+    expect(await db.productVariant.findUnique({ where })).toEqual(manual);
+    await db.productVariant.update({ where, data: { localizedImages: { en: english } } });
+
     expect(cli('import', path)).toEqual({
       libraryChanged: true,
       changed: { product: 1, variant: 1 },
