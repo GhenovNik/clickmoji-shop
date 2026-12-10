@@ -7,8 +7,11 @@ const QUANTITY_PATTERN = new RegExp(
   'giu'
 );
 
+const BATCH_QUANTITY_UNITS =
+  /(?:milli)?lit(?:er|re)s?|(?:kilo)?grams?|lbs|pounds?|ounces?|cans?|bottles?|packs?|банк(?:а|и|е|у|ой|ою|ам|ами|ах)|банок/
+    .source;
 const BATCH_QUANTITY_PATTERN = new RegExp(
-  String.raw`(?<![\p{L}\p{M}\p{N}.,])${QUANTITY_NUMBER}(%|${QUANTITY_UNITS}|packs?)(?![\p{L}\p{M}\p{N}])`,
+  String.raw`(?<![\p{L}\p{M}\p{N}.,])${QUANTITY_NUMBER}(%|${QUANTITY_UNITS}|${BATCH_QUANTITY_UNITS})(?![\p{L}\p{M}\p{N}])`,
   'giu'
 );
 const FORMAL_IDENTIFIER_PATTERN =
@@ -77,7 +80,7 @@ export function batchProductKey(
   const enQualifiers = batchQualifiers(nameEn);
   if (ruQualifiers === null || enQualifiers === null) return null;
   return JSON.stringify([
-    normalizeBatchNameBase(cleanedNameRu),
+    normalizeBatchNameBase(cleanedNameRu.replace(BATCH_QUANTITY_PATTERN, ' ')),
     normalizeBatchNameBase(
       nameEn.replace(PARENTHETICAL_PATTERN, ' ').replace(BATCH_QUANTITY_PATTERN, ' ')
     ),
