@@ -3,6 +3,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { legacyEnglishOf } from '../src/lib/picture-storage';
 import { createPrismaPgAdapter } from '../src/lib/prisma-adapter';
 import { LocalTargetError, withLocalTarget } from './db-target';
 import { readTransferSource, TransferConfigError } from './db-transfer-config';
@@ -14,6 +15,9 @@ const productFields = {
   emoji: true,
   isCustom: true,
   imageUrl: true,
+  imageTextLocale: true,
+  localizedImages: true,
+  imageUrlEn: true,
   isGlobal: true,
   createdById: true,
 } as const satisfies Prisma.ProductSelect;
@@ -28,15 +32,18 @@ const categoryFields = {
   products: { select: productFields },
 } as const satisfies Prisma.CategorySelect;
 
-type Catalogue = Prisma.CategoryGetPayload<{ select: typeof categoryFields }>[];
-type Product = Catalogue[number]['products'][number];
+type SourceCategory = Prisma.CategoryGetPayload<{ select: typeof categoryFields }>;
+type Product = Omit<SourceCategory['products'][number], 'localizedImages'> & {
+  localizedImages: Record<string, string> | null;
+};
+type Catalogue = (Omit<SourceCategory, 'products'> & { products: Product[] })[];
 
 class TransferError extends Error {}
 
 const commands = ['export-neon', 'import-to-local', 'migrate-data'];
 const exportPath = () => join(process.cwd(), 'neon-export.json');
 
-function readCatalogue(source: PrismaClient): Promise<Catalogue> {
+function readCatalogue(source: PrismaClient): Promise<SourceCategory[]> {
   return source.category.findMany({ select: categoryFields, orderBy: { order: 'asc' } });
 }
 
@@ -63,6 +70,32 @@ function catalogueFields(row: Record<string, unknown>) {
   return { id, name, nameEn, emoji, imageUrl, isCustom };
 }
 
+function isLocalizedImageMap(value: unknown): value is Record<string, string> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.entries(value).every(
+      ([locale, url]) => locale !== '__proto__' && typeof url === 'string' && !!url.trim()
+    )
+  );
+}
+
+function imageMetadata(product: Record<string, unknown>) {
+  const { imageTextLocale, localizedImages, imageUrlEn } = product;
+  if (
+    (imageTextLocale !== null && typeof imageTextLocale !== 'string') ||
+    (localizedImages !== null && !isLocalizedImageMap(localizedImages)) ||
+    (imageUrlEn !== null && typeof imageUrlEn !== 'string')
+  ) {
+    throw new TransferError('Invalid or missing product image metadata. Export again.');
+  }
+  if (imageUrlEn !== legacyEnglishOf(localizedImages ?? {})) {
+    throw new TransferError('Product legacy English image does not match the localized image');
+  }
+  return { imageTextLocale, localizedImages, imageUrlEn };
+}
+
 function decodeCatalogue(value: unknown): Catalogue {
   const { categories } = exportRow(value);
   if (!Array.isArray(categories)) throw new TransferError('Invalid catalogue export');
@@ -86,7 +119,7 @@ function decodeCatalogue(value: unknown): Catalogue {
             'Export lacks explicit product visibility or ownership. Export again.'
           );
         }
-        return { ...catalogueFields(product), isGlobal, createdById };
+        return { ...catalogueFields(product), ...imageMetadata(product), isGlobal, createdById };
       }),
     };
   });
@@ -126,6 +159,7 @@ async function replaceCatalogue(target: PrismaClient, categories: Catalogue) {
   const ownerIds = [
     ...new Set(products.flatMap(({ createdById }) => (createdById ? [createdById] : []))),
   ];
+  const incomingById = new Map(products.map((product) => [product.id, product]));
 
   await target.$transaction(
     async (tx) => {
@@ -134,6 +168,31 @@ async function replaceCatalogue(target: PrismaClient, categories: Catalogue) {
       variant_favorites, list_history_items IN SHARE ROW EXCLUSIVE MODE`;
       if ((await tx.user.count({ where: { id: { in: ownerIds } } })) !== ownerIds.length) {
         throw new TransferError('A catalogue owner ID does not exist in the local target');
+      }
+      // Equal-ID variants stay attached to the product and inherit its visibility.
+      const privateVariantImages = await tx.product.findMany({
+        where: {
+          id: { in: productIds },
+          isGlobal: false,
+          variants: {
+            some: {
+              OR: [
+                { imageUrl: { not: null } },
+                { imageUrlEn: { not: null } },
+                { localizedImages: { not: Prisma.AnyNull } },
+              ],
+            },
+          },
+        },
+        select: { id: true, createdById: true },
+      });
+      if (
+        privateVariantImages.some(({ id, createdById }) => {
+          const incoming = incomingById.get(id)!;
+          return incoming.isGlobal || incoming.createdById !== createdById;
+        })
+      ) {
+        throw new TransferError('Replacement would expose retained private variant images');
       }
       const omitted = { id: { notIn: productIds } };
       const referenced = await tx.product.findFirst({
@@ -209,7 +268,11 @@ async function replaceCatalogue(target: PrismaClient, categories: Catalogue) {
       }
       for (const { id: categoryId, products } of categories) {
         for (const product of products) {
-          const data = { ...product, categoryId };
+          const data = {
+            ...product,
+            categoryId,
+            localizedImages: product.localizedImages ?? Prisma.DbNull,
+          };
           await tx.product.upsert({ where: { id: product.id }, create: data, update: data });
         }
       }
@@ -219,17 +282,12 @@ async function replaceCatalogue(target: PrismaClient, categories: Catalogue) {
   );
 }
 
-async function importToLocal(target: PrismaClient) {
-  const categories = decodeCatalogue(JSON.parse(readFileSync(exportPath(), 'utf8')));
-  await replaceCatalogue(target, categories);
-}
-
-async function migrateData(target: PrismaClient) {
+async function readMigrationCatalogue() {
   const source = new PrismaClient({
     adapter: createPrismaPgAdapter(readTransferSource(process.env)),
   });
   try {
-    await replaceCatalogue(target, await readCatalogue(source));
+    return decodeCatalogue({ categories: await readCatalogue(source) });
   } finally {
     await source.$disconnect();
   }
@@ -247,14 +305,29 @@ async function main() {
     return;
   }
 
-  await withLocalTarget(process.env.CLICKMOJI_LOCAL_TARGET, async (connection) => {
-    const target = new PrismaClient({ adapter: new PrismaPg(connection) });
-    try {
-      await (command === 'import-to-local' ? importToLocal(target) : migrateData(target));
-    } finally {
-      await target.$disconnect();
+  let committed = false;
+  try {
+    await withLocalTarget(process.env.CLICKMOJI_LOCAL_TARGET, async (connection) => {
+      const categories =
+        command === 'import-to-local'
+          ? decodeCatalogue(JSON.parse(readFileSync(exportPath(), 'utf8')))
+          : await readMigrationCatalogue();
+      const target = new PrismaClient({ adapter: new PrismaPg(connection) });
+      try {
+        await replaceCatalogue(target, categories);
+        committed = true;
+      } finally {
+        await target.$disconnect();
+      }
+    });
+  } catch (error) {
+    if (committed) {
+      throw new TransferError(
+        'Catalogue replacement committed; local cleanup failed. Check the target before retrying.'
+      );
     }
-  });
+    throw error;
+  }
   console.log('Catalogue replacement completed');
 }
 

@@ -153,6 +153,19 @@ const targetState = `SELECT (SELECT string_agg(name,',' ORDER BY name) FROM prod
   (SELECT value FROM restore_sentinel);`;
 const pictureState = `SELECT id, "imageUrl", "imageTextLocale", "localizedImages", "imageUrlEn",
   "isGlobal", "createdById" FROM products ORDER BY id`;
+const catalogueWriteWitness = `
+  CREATE SEQUENCE catalogue_write_witness;
+  CREATE FUNCTION witness_catalogue_write() RETURNS trigger LANGUAGE plpgsql AS $$
+  BEGIN
+    PERFORM nextval('catalogue_write_witness');
+    RETURN NULL;
+  END; $$;
+  CREATE TRIGGER witness_category_write BEFORE INSERT OR UPDATE OR DELETE ON categories
+    FOR EACH STATEMENT EXECUTE FUNCTION witness_catalogue_write();
+  CREATE TRIGGER witness_product_write BEFORE INSERT OR UPDATE OR DELETE ON products
+    FOR EACH STATEMENT EXECUTE FUNCTION witness_catalogue_write();
+`;
+const attemptedCatalogueWrite = `SELECT is_called FROM catalogue_write_witness`;
 
 async function anonymousProducts() {
   const { GET } = await import('@/app/api/products/route');
@@ -220,7 +233,9 @@ describeLocal('AGE-1896 local maintenance', { timeout: 25_000 }, () => {
       env,
       sql,
       read: async <T>(fn: () => Promise<T>) => {
-        const { withLocalTarget } = await import(pathToFileURL(launcher).href);
+        const { withLocalTarget }: typeof import('../../scripts/db-target') = await import(
+          pathToFileURL(launcher).href
+        );
         return withLocalTarget(
           id,
           async (connection: ConstructorParameters<typeof PrismaPg>[0]) => {
@@ -642,7 +657,8 @@ exit 95
           "imageUrl"='/retained-main.webp', "imageTextLocale"='ru',
           "localizedImages"='{"en":"/retained-en.webp"}',
           "imageUrlEn"='/retained-en.webp' WHERE id='public';
-      `
+      ` +
+          catalogueWriteWitness
       );
       const before = db.sql(pictureState);
       source.sql(`UPDATE products SET "imageUrlEn"='/unverified-legacy.webp' WHERE id='public'`);
@@ -651,6 +667,7 @@ exit 95
         expect.soft(result.status).toBe(1);
         expect.soft(result.stderr).toContain('Product legacy English image does not match');
         expect.soft(db.sql(pictureState)).toBe(before);
+        expect.soft(db.sql(attemptedCatalogueWrite)).toBe('f');
         expect((await db.read(anonymousProducts)).map(({ id }) => id)).toEqual([]);
       } finally {
         source.sql(`UPDATE products SET "imageUrlEn"=NULL WHERE id='public'`);
@@ -665,7 +682,8 @@ exit 95
         UPDATE products SET "isGlobal"=false, "createdById"='owner' WHERE id='public';
         INSERT INTO product_variants (id, name, "nameEn", emoji, "productId", "localizedImages", "updatedAt")
           VALUES ('local-variant','Variant','Variant','v','public','{"en":"/target-variant.webp"}',now());
-      `
+      ` +
+          catalogueWriteWitness
       );
       const before = db.sql(pictureState);
       const result = transferPictures(command, db.env);
@@ -674,6 +692,7 @@ exit 95
         .soft(result.stderr)
         .toContain('Replacement would expose retained private variant images');
       expect.soft(db.sql(pictureState)).toBe(before);
+      expect.soft(db.sql(attemptedCatalogueWrite)).toBe('f');
       expect(db.sql(`SELECT "localizedImages"->>'en' FROM product_variants`)).toBe(
         '/target-variant.webp'
       );
@@ -685,7 +704,7 @@ exit 95
     'B1 import refuses a file with %s before any catalogue write',
     (kind) => {
       const db = target();
-      db.sql(sourceData);
+      db.sql(sourceData + catalogueWriteWitness);
       const before = db.sql(pictureState);
       ok(transfer(work, 'export-neon', { DATABASE_URL: source.url }));
       const path = join(work, 'neon-export.json');
@@ -698,6 +717,7 @@ exit 95
       expect.soft(result.status).toBe(1);
       expect.soft(result.stderr).toContain('Invalid or missing product image metadata');
       expect(db.sql(pictureState)).toBe(before);
+      expect(db.sql(attemptedCatalogueWrite)).toBe('f');
     }
   );
 
@@ -708,7 +728,7 @@ exit 95
     try {
       const result = transferPictures('migrate-data', { ...db.env, PATH: dockerPath });
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain('Catalogue replacement committed; local cleanup failed');
+      expect.soft(result.stderr).toContain('Catalogue replacement committed; local cleanup failed');
       const lock = join('/tmp', db.env.CLICKMOJI_LOCAL_TARGET!, 'operation');
       if (existsSync(lock)) rmSync(lock, { recursive: true });
       expect(db.sql(pictureState)).toBe(source.sql(pictureState));
