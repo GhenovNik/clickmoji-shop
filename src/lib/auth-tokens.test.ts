@@ -1,5 +1,4 @@
 // @vitest-environment node
-import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const db = vi.hoisted(() => {
@@ -20,7 +19,18 @@ import { consumePasswordResetToken, createPasswordResetToken } from './auth-toke
 const email = 'shopper@example.test';
 const userId = 'shopper-1';
 
-const hash = (data: string) => createHash('sha256').update(data).digest('hex');
+const fixtureToken = 'a1'.repeat(32);
+const fixtureDigest = '35296d9548eebe8ebc49c0c8665eba21123bca347ccb821d009fc1cb5f6a1702';
+const otherAccountDigest = 'c7ffa5a8dc149f3d70f34600e3d1630d2d9ea73b8e4166b0f69361fa8389fb82';
+const legacyDigest = '3490f80401886d12f3861ec190f5c16419b26345497a92bc4530e22f5d8b4295';
+
+vi.mock('node:crypto', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:crypto')>();
+  return {
+    ...actual,
+    default: { ...actual.default, randomBytes: () => Buffer.from(fixtureToken, 'hex') },
+  };
+});
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -31,11 +41,11 @@ describe('password reset token storage contract', () => {
   it('locks the issuing account before storing its bound digest', async () => {
     const token = await createPasswordResetToken(email, userId);
 
-    expect(token).toMatch(/^[0-9a-f]{64}$/);
+    expect(token).toBe(fixtureToken);
     expect(db.passwordResetToken.create).toHaveBeenCalledWith({
       data: {
         email,
-        token: hash(JSON.stringify(['password-reset', userId, token])),
+        token: fixtureDigest,
         expiresAt: expect.any(Date),
       },
     });
@@ -68,11 +78,8 @@ describe('password reset token storage contract', () => {
     const requestedDigests = db.passwordResetToken.findFirst.mock.calls.map(
       ([args]) => args.where.token
     );
-    expect(requestedDigests).toEqual([
-      storedDigest,
-      hash(JSON.stringify(['password-reset', 'another-account', token])),
-    ]);
-    expect(requestedDigests).not.toContain(hash(token));
+    expect(requestedDigests).toEqual([storedDigest, otherAccountDigest]);
+    expect(requestedDigests).not.toContain(legacyDigest);
     expect(db.passwordResetToken.deleteMany).toHaveBeenCalledTimes(1);
   });
 
