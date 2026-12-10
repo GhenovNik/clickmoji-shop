@@ -3,8 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const db = vi.hoisted(() => {
   const passwordResetToken = { create: vi.fn(), deleteMany: vi.fn(), findFirst: vi.fn() };
-  const tx = { $queryRaw: vi.fn(), passwordResetToken };
-  return { tx, passwordResetToken };
+  const emailVerificationToken = { create: vi.fn(), deleteMany: vi.fn(), findFirst: vi.fn() };
+  const user = { update: vi.fn() };
+  const tx = { $queryRaw: vi.fn(), user, passwordResetToken, emailVerificationToken };
+  return { tx, passwordResetToken, emailVerificationToken, user };
 });
 
 vi.mock('./prisma', () => ({
@@ -14,9 +16,15 @@ vi.mock('./prisma', () => ({
   },
 }));
 
-import { consumePasswordResetToken, createPasswordResetToken } from './auth-tokens';
+import {
+  consumeEmailVerificationToken,
+  consumePasswordResetToken,
+  createPasswordResetToken,
+  createRecoveryVerificationToken,
+} from './auth-tokens';
 
 const email = 'shopper@example.test';
+const storedEmail = 'Shopper@example.test';
 const userId = 'shopper-1';
 
 const fixtureToken = 'a1'.repeat(32);
@@ -28,20 +36,20 @@ vi.mock('node:crypto', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:crypto')>();
   return {
     ...actual,
-    default: { ...actual.default, randomBytes: () => Buffer.from(fixtureToken, 'hex') },
+    default: { ...actual, randomBytes: () => Buffer.from(fixtureToken, 'hex') },
   };
 });
 
 beforeEach(() => {
   vi.resetAllMocks();
-  db.tx.$queryRaw.mockResolvedValue([{ id: userId }]);
+  db.tx.$queryRaw.mockResolvedValue([{ id: userId, email: storedEmail, emailVerified: null }]);
 });
 
 describe('password reset token storage contract', () => {
   it('locks the issuing account before storing its bound digest', async () => {
-    const token = await createPasswordResetToken(email, userId);
+    const delivery = await createPasswordResetToken(email);
 
-    expect(token).toBe(fixtureToken);
+    expect(delivery).toEqual({ email: storedEmail, token: fixtureToken });
     expect(db.passwordResetToken.create).toHaveBeenCalledWith({
       data: {
         email,
@@ -51,7 +59,7 @@ describe('password reset token storage contract', () => {
     });
     expect(db.tx.$queryRaw).toHaveBeenCalledWith(
       expect.arrayContaining([expect.stringContaining('FOR UPDATE')]),
-      userId,
+      email,
       email
     );
     expect(db.tx.$queryRaw).toHaveBeenCalledBefore(db.passwordResetToken.deleteMany);
@@ -61,19 +69,18 @@ describe('password reset token storage contract', () => {
   it('skips token storage when the issuing account no longer matches', async () => {
     db.tx.$queryRaw.mockResolvedValue([]);
 
-    expect(await createPasswordResetToken(email, userId)).toBeNull();
+    expect(await createPasswordResetToken(email)).toBeNull();
     expect(db.passwordResetToken.deleteMany).not.toHaveBeenCalled();
     expect(db.passwordResetToken.create).not.toHaveBeenCalled();
   });
 
   it('requires a different bound digest for each account id and never queries the legacy digest', async () => {
-    const token = await createPasswordResetToken(email, userId);
-    if (token === null) throw new Error('Expected a freshly issued token');
+    await createPasswordResetToken(email);
     const storedDigest = db.passwordResetToken.create.mock.calls[0][0].data.token;
 
     db.passwordResetToken.findFirst.mockResolvedValue(null);
-    await consumePasswordResetToken(email, token, userId, db.tx);
-    await consumePasswordResetToken(email, token, 'another-account', db.tx);
+    await consumePasswordResetToken(email, fixtureToken, userId, db.tx);
+    await consumePasswordResetToken(email, fixtureToken, 'another-account', db.tx);
 
     const requestedDigests = db.passwordResetToken.findFirst.mock.calls.map(
       ([args]) => args.where.token
@@ -93,6 +100,46 @@ describe('password reset token storage contract', () => {
     expect(await consumePasswordResetToken(email, 'test-token', userId, db.tx)).toEqual({
       success: false,
       reason: 'invalid',
+    });
+  });
+});
+
+describe('email verification recovery contract', () => {
+  it('uses an account-bound digest to confirm a historical mixed-case address', async () => {
+    expect(await createRecoveryVerificationToken(email)).toEqual({
+      email: storedEmail,
+      token: fixtureToken,
+    });
+    const storedDigest = db.emailVerificationToken.create.mock.calls[0][0].data.token;
+    expect(storedDigest).not.toBe(legacyDigest);
+
+    db.emailVerificationToken.findFirst.mockResolvedValue({
+      id: 'verification-row',
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    db.emailVerificationToken.deleteMany.mockResolvedValue({ count: 1 });
+    expect(await consumeEmailVerificationToken(email, fixtureToken)).toEqual({ success: true });
+    expect(db.emailVerificationToken.findFirst).toHaveBeenCalledWith({
+      where: { email, token: storedDigest },
+    });
+    expect(db.user.update).toHaveBeenCalledWith({
+      where: { id: userId },
+      data: { emailVerified: expect.any(Date) },
+    });
+    expect(db.tx.$queryRaw).toHaveBeenCalledBefore(db.user.update);
+  });
+
+  it('still accepts an unexpired legacy digest for a canonical address', async () => {
+    db.tx.$queryRaw.mockResolvedValue([{ id: userId, email, emailVerified: null }]);
+    db.emailVerificationToken.findFirst.mockResolvedValue({
+      id: 'verification-row',
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    db.emailVerificationToken.deleteMany.mockResolvedValue({ count: 1 });
+
+    expect(await consumeEmailVerificationToken(email, fixtureToken)).toEqual({ success: true });
+    expect(db.emailVerificationToken.findFirst).toHaveBeenCalledWith({
+      where: { email, token: { in: expect.arrayContaining([legacyDigest]) } },
     });
   });
 });

@@ -760,14 +760,18 @@ vi.mock('@/lib/prisma', () => {
           const user = db.users.find((u) => u.id === userId);
           return user ? [{ id: user.id, email: user.email, password: user.password }] : [];
         }
-        if (/FROM\s+users\s+WHERE\s+email\s*=\s*\?\s+FOR\s+UPDATE/i.test(sql)) {
-          recordOp('users', 'forUpdate');
+        if (/FROM\s+users\s+WHERE\s+lower\(email\)\s*=\s*\?[\s\S]+FOR\s+UPDATE/i.test(sql)) {
           const email = String(values[0]);
-          const candidate = db.users.find((u) => u.email === email);
-          await acquireUserLock(candidate?.id ?? `email:${email}`, txId, txReleases);
+          const candidates = db.users.filter((u) => u.email.toLowerCase() === email);
+          if (candidates.length !== 1) return [];
+          const [candidate] = candidates;
+          recordOp('users', 'forUpdate');
+          await acquireUserLock(candidate.id, txId, txReleases);
           await doubles.onAfterResetLock();
-          const user = db.users.find((u) => u.email === email);
-          return user ? [{ id: user.id, emailVerified: user.emailVerified }] : [];
+          const user = db.users.find(
+            (u) => u.id === candidate.id && u.email.toLowerCase() === email
+          );
+          return user ? [user] : [];
         }
         // Row locks are not simulated here; the fake only mirrors which rows the SQL selects.
         // Every product the account created, global ones included, with the state the lock read.

@@ -3,13 +3,14 @@ import { createServer } from 'node:http';
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { expect, test, type BrowserContext } from '@playwright/test';
+import bcrypt from 'bcryptjs';
 
 const issuer = 'http://127.0.0.1:4139';
 const app = 'http://127.0.0.1:4138';
 const clientId = 'local-google-link-client';
 
 function localProvider(email: string, subject: string) {
-  const captured: { resetUrl?: string } = {};
+  const captured: { resetUrl?: string; verifyUrl?: string } = {};
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const pending = new Map<string, string>();
   const server = createServer(async (request, response) => {
@@ -79,7 +80,7 @@ function localProvider(email: string, subject: string) {
           sub: subject,
           iat: now,
           exp: now + 300,
-          email,
+          email: email.toLowerCase(),
           email_verified: true,
           name: 'Fixture Shopper',
         })}`;
@@ -92,10 +93,13 @@ function localProvider(email: string, subject: string) {
       if (url.pathname === '/emails') {
         const sent = JSON.parse(await body()) as { to: string | string[]; text: string };
         const recipients = [sent.to].flat();
-        const link = sent.text.match(/http:\/\/127\.0\.0\.1:4138\/reset-password\?[^\s]+/)?.[0];
+        const link = sent.text.match(
+          /http:\/\/127\.0\.0\.1:4138\/(?:reset-password|api\/auth\/verify)\?[^\s]+/
+        )?.[0];
         if (recipients.length !== 1 || recipients[0] !== email || !link)
           throw new Error('Unexpected fixture email');
-        captured.resetUrl = link;
+        if (new URL(link).pathname === '/reset-password') captured.resetUrl = link;
+        else captured.verifyUrl = link;
         return json({ id: 'local-email-fixture' });
       }
       response.writeHead(404).end();
@@ -113,11 +117,11 @@ async function blockOffsiteRequests(context: BrowserContext) {
   });
 }
 
-test('recovers a passwordless account, links Google and signs in again', async ({
+test('recovers a mixed-case passwordless account, links Google and signs in again', async ({
   page,
   browser,
 }) => {
-  const email = `historical-${randomUUID()}@example.test`;
+  const email = `Historical-${randomUUID()}@example.test`;
   const subject = `google-fixture-${randomUUID()}`;
   const password = 'Fixture-password-2026!';
   const database = process.env.GOOGLE_LINK_FIXTURE_DATABASE_URL!;
@@ -139,7 +143,7 @@ test('recovers a passwordless account, links Google and signs in again', async (
     await page.getByRole('link', { name: 'Забыли пароль?' }).click();
     await page.waitForURL('**/forgot-password');
     await page.waitForLoadState('networkidle');
-    await page.locator('#email').fill(email);
+    await page.locator('#email').fill(email.toLowerCase());
     const forgot = page.waitForResponse(
       (response) =>
         response.url() === `${app}/api/auth/forgot-password` &&
@@ -156,7 +160,7 @@ test('recovers a passwordless account, links Google and signs in again', async (
     await page.getByRole('button', { name: 'Сменить пароль' }).click();
     await expect(page).toHaveURL(/\/login\?reset=success/);
 
-    await page.locator('#email').fill(email);
+    await page.locator('#email').fill(email.toLowerCase());
     await page.locator('#password').fill(password);
     await page.getByRole('button', { name: 'Войти', exact: true }).click();
     await expect(page).not.toHaveURL(/\/login/);
@@ -188,6 +192,48 @@ test('recovers a passwordless account, links Google and signs in again', async (
     } finally {
       await fresh.close();
     }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await prisma.user.delete({ where: { id: fixture.id } });
+    await prisma.$disconnect();
+  }
+});
+
+test('resends and confirms verification for a mixed-case account', async ({ page }) => {
+  const email = `Unverified-${randomUUID()}@example.test`;
+  const password = 'Fixture-password-2026!';
+  const database = process.env.GOOGLE_LINK_FIXTURE_DATABASE_URL!;
+  const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: database }) });
+  const { captured, server } = localProvider(email, 'unused-fixture-subject');
+  const fixture = await prisma.user.create({
+    data: { email, password: await bcrypt.hash(password, 12) },
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject).listen(4139, '127.0.0.1', resolve);
+    });
+    await blockOffsiteRequests(page.context());
+    await page.goto('/login');
+    await expect(page.getByRole('button', { name: 'Войти через Google' })).toBeEnabled();
+    await page.locator('#email').fill(email.toLowerCase());
+    await page.locator('#password').fill(password);
+    await page.getByRole('button', { name: 'Войти', exact: true }).click();
+    await page.getByRole('button', { name: 'Отправить письмо еще раз' }).click();
+    await expect.poll(() => captured.verifyUrl).toBeTruthy();
+    await page.goto(captured.verifyUrl!);
+    await expect(page).toHaveURL(/\/login\?verified=true/);
+    await expect(page.getByText(/Электронная почта подтверждена/)).toBeVisible();
+    expect(
+      (await prisma.user.findUniqueOrThrow({ where: { id: fixture.id } })).emailVerified
+    ).toBeTruthy();
+
+    await page.goto('/login');
+    await expect(page.getByRole('button', { name: 'Войти через Google' })).toBeEnabled();
+    await page.locator('#email').fill(email.toLowerCase());
+    await page.locator('#password').fill(password);
+    await page.getByRole('button', { name: 'Войти', exact: true }).click();
+    await expect(page).not.toHaveURL(/\/login/);
+    expect((await (await page.request.get('/api/account')).json()).user.id).toBe(fixture.id);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await prisma.user.delete({ where: { id: fixture.id } });
