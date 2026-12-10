@@ -86,6 +86,14 @@ export async function POST(request: Request) {
       clearSessionCookie(response, request);
       return response;
     }
+
+    const conflicts = await prisma.$queryRaw<Array<{ found: number }>>`
+      SELECT 1 AS found FROM users WHERE lower(email) = ${normalizedEmail} LIMIT 1
+    `;
+    if (conflicts.length > 0) {
+      return NextResponse.json({ error: t('api.auth.userExists') }, { status: 400 });
+    }
+
     if (guest.kind === 'guest') {
       return promoteGuestRegistration({
         request,
@@ -97,15 +105,6 @@ export async function POST(request: Request) {
         password,
         name: trimmedName,
       });
-    }
-
-    // Reject duplicate accounts before hashing the password.
-    const existingUser = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
-    });
-
-    if (existingUser) {
-      return NextResponse.json({ error: t('api.auth.userExists') }, { status: 400 });
     }
 
     // Hash the password before persistence.
@@ -195,7 +194,7 @@ type PromoteArgs = {
 
 /**
  * Promotes a live guest in place (AGE-1667). Nothing is created: the guest row keeps its id, lists
- * and history. Order: protect the guest from cleanup, check the email, hash, then promote in one
+ * and history. After the email check, protect the guest from cleanup, hash, then promote in one
  * transaction. With verification required, the verification token is created and its email sent
  * inside that same transaction, before commit. Any failure rolls back the promotion and the token, so
  * the guest stays a guest and no unsuccessful request leaves a usable verification proof behind.
@@ -227,11 +226,6 @@ async function promoteGuestRegistration({
     );
     clearSessionCookie(response, request);
     return response;
-  }
-
-  const existingUser = await prisma.user.findUnique({ where: { email } });
-  if (existingUser) {
-    return NextResponse.json({ error: t('api.auth.userExists') }, { status: 400 });
   }
 
   const passwordHash = await bcrypt.hash(password, 12);

@@ -51,6 +51,8 @@ vi.mock('@/lib/auth-security', async (importOriginal) => {
   return { ...actual, checkRateLimit: async () => ({ allowed: true, remaining: 99, resetAt: 0 }) };
 });
 
+vi.mock('@/lib/auth-guards', () => ({ requireAdmin: async () => ({}) }));
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SESSION_COOKIE = 'next-auth.session-token';
 const FUNNEL_COOKIE = 'clickmoji_funnel_guest';
@@ -67,6 +69,7 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
   const emails: string[] = [];
   let prisma: import('@prisma/client').PrismaClient;
   let POST: (request: Request) => Promise<Response>;
+  let PUT: typeof import('@/app/api/users/[userId]/route').PUT;
   let encode: typeof import('next-auth/jwt').encode;
   let authOptions: typeof import('./auth').authOptions;
   let guestUpgradeAuthOptions: typeof import('./auth').guestUpgradeAuthOptions;
@@ -107,6 +110,23 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
       })),
     });
     return row;
+  }
+
+  async function insertAccount(email: string) {
+    const row = await prisma.user.create({ data: { email, password: 'hashed:fixture' } });
+    createdIds.push(row.id);
+    return row;
+  }
+
+  function editEmail(userId: string, email: string) {
+    return PUT(
+      new Request(`http://localhost/api/users/${userId}`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email }),
+      }),
+      { params: Promise.resolve({ userId }) }
+    );
   }
 
   async function sessionToken(userId: string, issuedAt: number) {
@@ -188,6 +208,7 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
     const { createPrismaPgAdapter } = await import('./prisma-adapter');
     prisma = new PrismaClient({ adapter: createPrismaPgAdapter(url!) });
     ({ POST } = await import('@/app/api/auth/register/route'));
+    ({ PUT } = await import('@/app/api/users/[userId]/route'));
     ({ encode } = await import('next-auth/jwt'));
     ({ authOptions, guestUpgradeAuthOptions } = await import('./auth'));
     signInCallback = authOptions.callbacks!.signIn as unknown as typeof signInCallback;
@@ -216,6 +237,76 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
       });
       await prisma.$disconnect();
     }
+  });
+
+  describe('case-insensitive email write conflicts', () => {
+    it.each([1, 2])(
+      'refuses standalone registration when %i historical rows match',
+      async (count) => {
+        const email = uniqueEmail('standalone');
+        const owners = [await insertAccount(`S${email.slice(1)}`)];
+        if (count === 2) owners.push(await insertAccount(email.toUpperCase()));
+        mail.verificationRequired = true;
+
+        const response = await register(email);
+
+        expect(response.status).toBe(400);
+        expect((await response.json()).error).toBe('This email is already registered — sign in');
+        expect(mail.sent).toBe(0);
+        expect(await prisma.user.findUnique({ where: { email } })).toBeNull();
+        expect(await prisma.emailVerificationToken.count({ where: { email } })).toBe(0);
+        for (const owner of owners) {
+          expect(await prisma.user.findUnique({ where: { id: owner.id } })).toEqual(owner);
+        }
+      }
+    );
+
+    it('refuses email promotion for a mixed-case owner and leaves the guest unchanged', async () => {
+      const guest = await insertGuest('case-conflict');
+      const before = await prisma.user.findUniqueOrThrow({ where: { id: guest.id } });
+      const email = uniqueEmail('case-conflict');
+      const owner = await insertAccount(`C${email.slice(1)}`);
+      mail.verificationRequired = true;
+      await holdGuest(guest.id, guest.createdAt);
+
+      const response = await register(email);
+
+      expect(response.status).toBe(400);
+      expect((await response.json()).error).toBe('This email is already registered — sign in');
+      expect(response.headers.get('set-cookie')).toBeNull();
+      expect(mail.sent).toBe(0);
+      expect(await prisma.user.findUnique({ where: { id: guest.id } })).toEqual(before);
+      expect(await prisma.user.findUnique({ where: { id: owner.id } })).toEqual(owner);
+      expect(await prisma.emailVerificationToken.count({ where: { email } })).toBe(0);
+      expect(await prisma.funnelEvent.count({ where: { userId: guest.id } })).toBe(0);
+      expect(await prisma.list.count({ where: { userId: guest.id } })).toBe(5);
+    });
+
+    it('refuses an administrative email change to a mixed-case owner', async () => {
+      const email = uniqueEmail('admin-conflict');
+      const owner = await insertAccount(`A${email.slice(1)}`);
+      const target = await insertAccount(uniqueEmail('admin-target'));
+
+      const response = await editEmail(target.id, email);
+
+      expect(response.status).toBe(400);
+      expect((await response.json()).error).toBe('Email is already taken by another user');
+      expect(await prisma.user.findUnique({ where: { id: target.id } })).toEqual(target);
+      expect(await prisma.user.findUnique({ where: { id: owner.id } })).toEqual(owner);
+    });
+
+    it('normalizes an administrative edit of the same account address', async () => {
+      const email = uniqueEmail('admin-self');
+      const account = await insertAccount(`A${email.slice(1)}`);
+
+      const response = await editEmail(account.id, ` ${email.toUpperCase()} `);
+
+      expect(response.status).toBe(200);
+      expect((await response.json()).email).toBe(email);
+      expect(await prisma.user.findUniqueOrThrow({ where: { id: account.id } })).toMatchObject({
+        email,
+      });
+    });
   });
 
   describe('Google sign-in from a guest session', () => {
