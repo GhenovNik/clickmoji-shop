@@ -2092,6 +2092,85 @@
     ]
   },
   {
+    "batch": "batch-020",
+    "kind": "universal",
+    "file": "batch-020.png",
+    "cells": [
+      {
+        "cell": 1,
+        "name": "Закуска со шпинатом и артишоком",
+        "nameEn": "Spinach and artichoke bites",
+        "hint": "two golden breaded spinach and artichoke bites, one cut open to show pale creamy filling with green spinach and a piece of artichoke",
+        "category": "Замороженные продукты",
+        "action": "create"
+      },
+      {
+        "cell": 2,
+        "name": "Плантан",
+        "nameEn": "Plantain",
+        "hint": "one large sturdy green cooking plantain with a thick angular peel, beside a thick cross-section showing ivory starchy flesh",
+        "category": "Фрукты",
+        "action": "create"
+      },
+      {
+        "cell": 3,
+        "name": "Яичные роллы",
+        "nameEn": "Egg rolls",
+        "hint": "two plump golden fried egg rolls with a bubbly wrapper, one sliced diagonally to show cabbage, carrot and pork filling",
+        "category": "Замороженные продукты",
+        "action": "create"
+      },
+      {
+        "cell": 4,
+        "name": "Хашбраун",
+        "nameEn": "Hash brown patty",
+        "hint": "one flat oval golden potato patty with clearly visible short shreds of crisp potato",
+        "category": "Замороженные продукты",
+        "action": "create"
+      },
+      {
+        "cell": 5,
+        "name": "Стропвафли",
+        "nameEn": "Stroopwafels",
+        "hint": "two very thin round Dutch grid-patterned wafer sandwiches, one broken to show its thin dark caramel layer",
+        "category": "Хлеб и выпечка",
+        "action": "create"
+      },
+      {
+        "cell": 6,
+        "name": "Шпецле",
+        "nameEn": "Spätzle",
+        "hint": "a small pile of pale golden short irregular knobbly egg noodles, without sauce or garnish",
+        "category": "Крупы и макароны",
+        "action": "create"
+      },
+      {
+        "cell": 7,
+        "name": "Мембрильо",
+        "nameEn": "Quince paste",
+        "hint": "a firm brick-red block of quince paste with two thick clean-cut slices, beside a small yellow quince wedge",
+        "category": "Сладости",
+        "action": "create"
+      },
+      {
+        "cell": 8,
+        "name": "Листовая капуста коллард",
+        "nameEn": "Collard greens",
+        "hint": "a small bunch of broad smooth dark-green collard leaves with long pale stems and gently wavy edges",
+        "category": "Овощи",
+        "action": "create"
+      },
+      {
+        "cell": 9,
+        "name": "Сердцевины пальмы",
+        "nameEn": "Hearts of palm",
+        "hint": "two ivory hearts of palm cylinders and two round slices showing concentric layers",
+        "category": "Консервы и готовая еда",
+        "action": "create"
+      }
+    ]
+  },
+  {
     "batch": "text-010",
     "kind": "text",
     "file": "text-010.png",
