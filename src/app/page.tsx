@@ -3,6 +3,7 @@ import ProductShowcase, {
   type ScreenId,
   type ShowcaseScreen,
 } from '@/components/landing/ProductShowcase';
+import CategoryShowcase from '@/components/landing/CategoryShowcase';
 import StartButton from '@/components/landing/StartButton';
 
 const SCREEN_IDS: readonly ScreenId[] = ['cards', 'list', 'grid'];
@@ -37,6 +38,7 @@ export default async function Home() {
       </section>
 
       <ProductShowcase locale={imageLocale} heading={t('showcase.heading')} screens={screens} />
+      <CategoryShowcase />
     </div>
   );
 }

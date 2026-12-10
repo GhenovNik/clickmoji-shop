@@ -46,7 +46,11 @@ import {
 // DATABASE_URL is read from the environment only, never from .env. The replacement file is never
 // committed: it lists the picture URL the operator saw on each replaced category, see the README.
 
-const MANIFESTS = ['docs/emoji-batches/manifest.json', 'docs/emoji-batches/queue-manifest.json'];
+const MANIFESTS = [
+  'docs/emoji-batches/manifest.json',
+  'docs/emoji-batches/queue-manifest.json',
+  'docs/emoji-batches/age-1919/manifest.json',
+];
 
 // A rebuild that was killed, or a recovery that has not finished, leaves .emoji-rebuild.lock behind. The
 // manifest it leaves may mix two generations, so nothing is read from it until the recovery has run
