@@ -26,16 +26,19 @@ import {
   type ParsedShoppingListProduct,
 } from '@/lib/services/ai-products';
 import {
+  batchProductKey,
   isValidEmoji,
   mergeNotes,
   normalizeProductName,
   selectCatalogForPrompt,
   splitProductNameAndNote,
 } from '@/lib/product-name';
+import { offerPendingEmoji } from '@/lib/services/pending-emoji';
 
 export const maxDuration = 60;
 
 type CatalogProduct = CatalogProductPromptEntry & { categoryId: string };
+type ImportedProduct = Pick<CatalogProduct, 'id' | 'name' | 'nameEn' | 'categoryId'>;
 
 // Every error this handler returns (guard, body limits, rate limit, AI quota, its own checks) is
 // marked, so the import window can tell them from a gateway's JSON error.
@@ -175,9 +178,15 @@ async function importListText(request: Request) {
     }
 
     // Process each product
+    const createdIds: string[] = [];
     const results = {
       added: [] as Array<{ name: string; category: string; note?: string }>,
-      created: [] as Array<{ name: string; category: string; note?: string }>,
+      created: [] as Array<{
+        name: string;
+        category: string;
+        note?: string;
+        possibleDuplicate?: true;
+      }>,
       skipped: [] as Array<{ name: string; reason: string }>,
       failed: [] as FailedEntry[],
     };
@@ -210,14 +219,18 @@ async function importListText(request: Request) {
       return null;
     };
 
+    const createdByName = new Map<string, ImportedProduct>();
+
     for (const product of parsedProducts) {
       try {
         const { name: cleanedName, note: nameNote } = splitProductNameAndNote(product.nameRu);
         const note = mergeNotes(product.note, nameNote);
         const nameRu = cleanedName || product.nameRu.trim();
         const nameEn = product.nameEn.trim();
-        let dbProduct: { id: string; name: string; nameEn: string; categoryId: string } | null =
-          findCatalogMatch(product);
+        const batchKey = batchProductKey(nameRu, product.nameRu, nameEn);
+        let dbProduct =
+          findCatalogMatch(product) ??
+          (batchKey === null ? undefined : createdByName.get(batchKey));
 
         // A category is needed only to create a missing product.
         if (!dbProduct) {
@@ -256,15 +269,20 @@ async function importListText(request: Request) {
               categoryId: category.id,
               isCustom: false,
               imageUrl: null,
+              emojiPending: true,
               isGlobal: session.user.role === 'ADMIN',
               createdById: session.user.id,
             },
           });
 
+          createdIds.push(dbProduct.id);
+          if (batchKey !== null) createdByName.set(batchKey, dbProduct);
+
           results.created.push({
             name: localizedName(dbProduct, locale),
             category: localizedName(category, locale),
             note,
+            ...(batchKey === null && { possibleDuplicate: true }),
           });
         }
 
@@ -311,7 +329,13 @@ async function importListText(request: Request) {
       }),
       promptVersion,
       model,
-      results,
+      results: {
+        ...results,
+        ...(session.user.role === 'ADMIN' &&
+          createdIds.length > 0 && {
+            emojiOffer: await offerPendingEmoji(session.user.id, createdIds, listId),
+          }),
+      },
     });
   } catch (error) {
     if (error instanceof AiInputTooLargeError) {

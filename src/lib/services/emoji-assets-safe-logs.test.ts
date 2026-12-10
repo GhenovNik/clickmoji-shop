@@ -203,31 +203,6 @@ describe('AC-17 server logs of a provider failure carry allowlisted fields only'
     expect(bodyText).not.toContain(KEY_MARKER);
   });
 
-  it('logs class, reason, provider and model for an unavailable provider in smart-create', async () => {
-    doubles.sdkFailure = () => {
-      throw Object.assign(new Error(`403 ${BODY_MARKER}`), {
-        status: 403,
-        cause: { detail: BODY_MARKER },
-      });
-    };
-    const records = captureLoggers();
-
-    const response = await smartCreate(smartCreateRequest());
-    const body = await response.json();
-
-    expect(response.status).toBe(200);
-    expect(body.customEmojiGenerated).toBe(false);
-    expect(doubles.uploads).toHaveLength(0);
-    expect(records.filter((record) => record.level === 'error')).not.toHaveLength(0);
-    const logged = records.map((record) => record.text).join('\n');
-    expect(logged).toContain("errorClass: 'EmojiProviderUnavailableError'");
-    expect(logged).toContain("reason: 'auth'");
-    expect(logged).toContain("provider: 'gemini'");
-    expect(logged).toContain("model: 'gemini-3.1-flash-image'");
-    expect(logged).not.toContain(BODY_MARKER);
-    expect(logged).not.toContain(KEY_MARKER);
-  });
-
   it('keeps the previous 500 and logs no raw SDK text for a network failure', async () => {
     doubles.sdkFailure = () => {
       throw Object.assign(new TypeError(`fetch failed for ${BODY_MARKER}`), {
@@ -279,11 +254,8 @@ describe('AC-17 server logs of a provider failure carry allowlisted fields only'
     };
     const records = captureLoggers();
 
-    const response = await smartCreate(smartCreateRequest());
-    const body = await response.json();
-
-    expect(response.status).toBe(200);
-    expect(body.customEmojiGenerated).toBe(false);
+    const response = await emojiGenerate(emojiGenerateRequest());
+    expect(response.status).toBe(500);
     expect(doubles.uploads).toHaveLength(0);
     expect(records.filter((record) => record.level === 'error')).not.toHaveLength(0);
     const logged = records.map((record) => record.text).join('\n');

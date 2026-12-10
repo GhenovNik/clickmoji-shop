@@ -4,6 +4,7 @@ import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-q
 import { useTranslations } from 'next-intl';
 import { LOCALIZED_API_ERROR_HEADER, LOCALIZED_API_ERROR_VALUE } from '@/lib/api-error-source';
 import { changedBy } from '@/lib/query-keys';
+import type { PendingEmojiOffer } from '@/lib/pending-emoji-offer';
 import { refreshQueryCache } from '@/lib/refresh-query-cache';
 
 // Mutations that change more than one cached entity. Each invalidates the keys listed for it in
@@ -11,8 +12,9 @@ import { refreshQueryCache } from '@/lib/refresh-query-cache';
 // the five-minute staleTime.
 
 export type ImportResults = {
+  emojiOffer?: PendingEmojiOffer;
   added: Array<{ name: string; category: string; note?: string }>;
-  created: Array<{ name: string; category: string; note?: string }>;
+  created: Array<{ name: string; category: string; note?: string; possibleDuplicate?: true }>;
   skipped: Array<{ name: string; reason: string }>;
   // Strings-only DTO from the route (fallback names for unusable AI entries).
   failed: Array<{ product?: { nameRu?: string; nameEn?: string }; reason: string }>;
@@ -57,15 +59,24 @@ function normalizeImportResults(
     Array.isArray(value)
       ? value.filter((item): item is Record<string, unknown> => isRecord(item))
       : [];
-  const added = (value: unknown) =>
-    entries(value).map((item) => ({
-      name: textOf(item.name),
-      category: textOf(item.category),
-      ...(typeof item.note === 'string' ? { note: item.note } : {}),
-    }));
+  const product = (item: Record<string, unknown>) => ({
+    name: textOf(item.name),
+    category: textOf(item.category),
+    ...(typeof item.note === 'string' ? { note: item.note } : {}),
+  });
+  const offer = report.emojiOffer;
   return {
-    added: added(report.added),
-    created: added(report.created),
+    ...(isRecord(offer) &&
+      (typeof offer.scope === 'string' || offer.scope === null) &&
+      typeof offer.available === 'boolean' &&
+      (offer.reason === 'scope' || offer.reason === 'provider' || offer.reason === null) && {
+        emojiOffer: { scope: offer.scope, available: offer.available, reason: offer.reason },
+      }),
+    added: entries(report.added).map(product),
+    created: entries(report.created).map((item) => ({
+      ...product(item),
+      ...(item.possibleDuplicate === true && { possibleDuplicate: true }),
+    })),
     skipped: entries(report.skipped).map((item) => ({
       name: textOf(item.name),
       reason: textOf(item.reason),

@@ -94,7 +94,6 @@ vi.mock('@/lib/auth-security', async (importOriginal) => {
 });
 
 const { POST } = await import('@/app/api/products/smart-create/route');
-const { EmojiProviderUnavailableError } = await import('@/lib/services/emoji-errors');
 
 const CATEGORY = { id: 'cat-1', name: 'Молочное', nameEn: 'Dairy', order: 1 };
 
@@ -162,7 +161,7 @@ afterEach(() => {
   delete process.env.GOOGLE_GENAI_API_KEY;
 });
 
-describe('AC-7 POST /api/products/smart-create generation failure contract', () => {
+describe('POST /api/products/smart-create Unicode creation contract', () => {
   it('creates the product with a Unicode emoji and no custom image', async () => {
     const response = await POST(smartCreateRequest());
     const body = await response.json();
@@ -181,6 +180,7 @@ describe('AC-7 POST /api/products/smart-create generation failure contract', () 
       categoryId: 'cat-1',
       isCustom: false,
       imageUrl: null,
+      emojiPending: true,
       isGlobal: false,
       createdById: 'user-1',
     });
@@ -206,33 +206,6 @@ describe('AGE-1667 Ya3 the legacy English column stays out of the product it ret
       include: { category: true },
     });
   });
-});
-
-describe('AC-16 an unavailable provider degrades to the Unicode emoji', () => {
-  for (const reason of ['missing-key', 'quota', 'auth'] as const) {
-    it(`creates the product with a Unicode emoji and no upload for reason ${reason}`, async () => {
-      doubles.generateAndUploadEmojiAsset.mockRejectedValue(
-        new EmojiProviderUnavailableError({
-          reason,
-          provider: 'gemini',
-          model: 'gemini-3.1-flash-lite-image',
-        })
-      );
-
-      const response = await POST(smartCreateRequest());
-      const body = await response.json();
-
-      expect(response.status).toBe(200);
-      expect(body.customEmojiGenerated).toBe(false);
-      const createArgs = doubles.createProduct.mock.calls[0]?.[0] as {
-        data: Record<string, unknown>;
-      };
-      expect(createArgs.data).toMatchObject({ emoji: '🥛', isCustom: false, imageUrl: null });
-      expect(doubles.uploadEmojiImage).not.toHaveBeenCalled();
-      expect(doubles.uploadEmojiBase64Image).not.toHaveBeenCalled();
-      expect(doubles.sdkCalls).toHaveLength(0);
-    });
-  }
 });
 
 describe('smart-create messages follow the request language', () => {
@@ -272,7 +245,7 @@ describe('smart-create messages follow the request language', () => {
 });
 
 describe('visibility and generation limits', () => {
-  it('queries only global and user B products and creates a private product with the generated image', async () => {
+  it('queries only global and user B products and creates a private pending product', async () => {
     doubles.findUnique.mockResolvedValue({ id: 'user-b', role: 'USER', createdProductsCount: 0 });
     doubles.requireUser.mockResolvedValue({ session: { user: { id: 'user-b' } } });
     doubles.findProduct.mockImplementation(async ({ where }) => {
@@ -284,21 +257,23 @@ describe('visibility and generation limits', () => {
     });
     const response = await POST(smartCreateRequest());
     expect(response.status).toBe(200);
-    expect(doubles.generateAndUploadEmojiAsset).toHaveBeenCalledOnce();
+    expect(doubles.generateAndUploadEmojiAsset).not.toHaveBeenCalled();
+    expect(await response.json()).not.toHaveProperty('emojiOffer');
     expect(doubles.createProduct).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           createdById: 'user-b',
           isGlobal: false,
-          isCustom: true,
-          imageUrl: 'https://example.test/image.png',
+          isCustom: false,
+          imageUrl: null,
+          emojiPending: true,
         }),
       })
     );
     expect(doubles.updateUser).toHaveBeenCalledOnce();
   });
 
-  it('keeps the Unicode emoji when the image call exceeds the AI quota', async () => {
+  it('only consumes the quota for text analysis', async () => {
     doubles.enforceAiQuota
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(new Response(null, { status: 429 }));
@@ -306,7 +281,7 @@ describe('visibility and generation limits', () => {
     const response = await POST(smartCreateRequest());
 
     expect(response.status).toBe(200);
-    expect(doubles.enforceAiQuota).toHaveBeenCalledTimes(2);
+    expect(doubles.enforceAiQuota).toHaveBeenCalledTimes(1);
     expect(doubles.generateAndUploadEmojiAsset).not.toHaveBeenCalled();
     expect(doubles.createProduct).toHaveBeenCalledWith(
       expect.objectContaining({

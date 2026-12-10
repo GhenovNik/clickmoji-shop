@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
 import { prisma } from '@/lib/prisma';
 import { requireAdmin } from '@/lib/auth-guards';
+import { canonicalStoredImageKey } from '@/lib/services/stored-image-references';
 import { PRODUCT_OMIT, VARIANT_OMIT } from '@/lib/catalog-omit';
 import { getRequestLocale } from '@/lib/auth-security';
 import { isMainImage, isMainImageVersion } from '@/lib/product-main-image-version';
@@ -120,6 +121,10 @@ export async function PUT(
           };
         }
       }
+      const savesImage =
+        [mainImageData.imageUrl, ...Object.values(pictureEdit ?? {})].some(
+          (url) => typeof url === 'string' && canonicalStoredImageKey(url)
+        ) && isCustom !== false;
       const updatedProduct = await tx.product.update({
         where: { id: productId },
         omit: PRODUCT_OMIT,
@@ -130,6 +135,7 @@ export async function PUT(
           ...(categoryId && { categoryId }),
           ...mainImageData,
           ...pictureData,
+          ...(savesImage && { emojiPending: false }),
         },
       });
 

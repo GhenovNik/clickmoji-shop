@@ -591,12 +591,13 @@ function readTrimmedEnv(name: string): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-export function activeImageModelSelection(): {
+export function activeImageModelSelection(providerOverride?: EmojiProvider): {
   provider: EmojiProvider;
   model: string;
   env: string;
 } {
-  const provider: EmojiProvider = process.env.AI_PROVIDER === 'gpt-image' ? 'gpt-image' : 'gemini';
+  const provider =
+    providerOverride ?? (process.env.AI_PROVIDER === 'gpt-image' ? 'gpt-image' : 'gemini');
   if (provider === 'gpt-image') {
     const model = readTrimmedEnv('OPENAI_IMAGE_MODEL') ?? DEFAULT_OPENAI_IMAGE_MODEL;
     return { provider, model, env: 'OPENAI_IMAGE_MODEL' };

@@ -1,5 +1,21 @@
-const QUANTITY_PATTERN =
-  /(\d+(?:[.,]\d+)?)\s*(%|шт|штук[а-яё]*|литр[а-яё]*|л|мл|миллилитр[а-яё]*|кг|килограмм[а-яё]*|гр|грамм[а-яё]*|г|уп|упаков[а-яё]*|пачк[а-яё]*|бут[а-яё]*|бутыл[а-яё]*|стакан[а-яё]*|ложк[а-яё]*|pcs|pieces?|l|ml|kg|g|oz|lb)(?![а-яёa-z])/giu;
+const QUANTITY_NUMBER = /(\d+(?:[.,]\d+)?)\s*/.source;
+const QUANTITY_UNITS =
+  /шт|штук[а-яё]*|литр[а-яё]*|л|мл|миллилитр[а-яё]*|кг|килограмм[а-яё]*|гр|грамм[а-яё]*|г|уп|упаков[а-яё]*|пачк[а-яё]*|бут[а-яё]*|бутыл[а-яё]*|стакан[а-яё]*|ложк[а-яё]*|pcs|pieces?|l|ml|kg|g|oz|lb/
+    .source;
+const QUANTITY_PATTERN = new RegExp(
+  QUANTITY_NUMBER + '(%|' + QUANTITY_UNITS + ')(?![а-яёa-z])',
+  'giu'
+);
+
+const BATCH_QUANTITY_UNITS =
+  /(?:milli)?lit(?:er|re)s?|(?:kilo)?grams?|lbs|pounds?|ounces?|cans?|bottles?|packs?|банк(?:а|и|е|у|ой|ою|ам|ами|ах)|банок/
+    .source;
+const BATCH_QUANTITY_PATTERN = new RegExp(
+  String.raw`(?<![\p{L}\p{M}\p{N}.,])${QUANTITY_NUMBER}(%|${QUANTITY_UNITS}|${BATCH_QUANTITY_UNITS})(?![\p{L}\p{M}\p{N}])`,
+  'giu'
+);
+const FORMAL_IDENTIFIER_PATTERN =
+  /(?<![\p{L}\p{M}\p{N}])([\p{L}\p{M}]+)-?(\d+)(?![\p{L}\p{M}\p{N}])/gu;
 
 const PARENTHETICAL_PATTERN = /[([{]([^)\]}]+)[)\]}]/g;
 
@@ -25,6 +41,52 @@ export function normalizeProductName(value: string): string {
       .replace(/\d+(?:[.,]\d+)?/g, ' ')
       .replace(/[^\p{L}\p{N}\s]/gu, ' ')
   );
+}
+
+function normalizeBatchNameBase(value: string): string {
+  return collapse(
+    value
+      .normalize('NFC')
+      .toLocaleLowerCase('ru')
+      .replace(/ё/g, 'е')
+      .replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ')
+  );
+}
+
+function batchQualifiers(value: string): string[] | null {
+  const qualifiers = new Set<string>();
+  for (const [, group] of value.matchAll(PARENTHETICAL_PATTERN)) {
+    const remainder = group
+      .replace(BATCH_QUANTITY_PATTERN, (_, amount: string, unit: string) => {
+        if (unit === '%') qualifiers.add(amount.replace(',', '.') + '%');
+        return ' ';
+      })
+      .replace(FORMAL_IDENTIFIER_PATTERN, (_, letters: string, digits: string) => {
+        qualifiers.add(normalizeBatchNameBase(letters) + digits);
+        return ' ';
+      });
+    if (/\p{N}/u.test(remainder)) return null;
+  }
+  return [...qualifiers].sort();
+}
+
+/** A null key prevents reuse within this batch when a numeric qualifier is ambiguous. */
+export function batchProductKey(
+  cleanedNameRu: string,
+  rawNameRu: string,
+  nameEn: string
+): string | null {
+  const ruQualifiers = batchQualifiers(rawNameRu);
+  const enQualifiers = batchQualifiers(nameEn);
+  if (ruQualifiers === null || enQualifiers === null) return null;
+  return JSON.stringify([
+    normalizeBatchNameBase(cleanedNameRu.replace(BATCH_QUANTITY_PATTERN, ' ')),
+    normalizeBatchNameBase(
+      nameEn.replace(PARENTHETICAL_PATTERN, ' ').replace(BATCH_QUANTITY_PATTERN, ' ')
+    ),
+    ruQualifiers,
+    enQualifiers,
+  ]);
 }
 
 /** The quantities and attributes of a line, kept in the order they were written. */
