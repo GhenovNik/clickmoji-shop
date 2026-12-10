@@ -81,12 +81,17 @@ ORDER BY "sourceRef";
 ### Проверка целевого проекта и окружения
 
 Используй отдельный чистый checkout точного SHA, принятого куратором. Возьми SHA из гейта,
-а ID проекта и команды из настроек Production-проекта ClickMoji Shop, открытых через плагин
-Vercel. Привяжи этот checkout командой
-`vercel link --project "$AGE1919_PROJECT_ID" --scope "$AGE1919_TEAM_SLUG" --yes`.
-В этом же shell задай `AGE1919_APPROVED_SHA`, `AGE1919_PROJECT_ID` и
-`AGE1919_TEAM_ID` по проверенным значениям. У идентификаторов проекта и команды нет доступа
-к секретам. Используй функцию ниже для каждой команды с Production. Она сверяет
+а ID проекта, ID команды и её slug из настроек Production-проекта ClickMoji Shop в Vercel.
+Задай их как `AGE1919_PROJECT_ID`, `AGE1919_TEAM_ID` и `AGE1919_TEAM_SLUG`, а принятый SHA
+как `AGE1919_APPROVED_SHA`. Перед привязкой убери из shell переменные
+`VERCEL_PROJECT_ID`, `VERCEL_ORG_ID`, `NOW_PROJECT_ID` и `NOW_ORG_ID`.
+Привяжи этот checkout без интерактивной загрузки файлов окружения.
+
+```bash
+vercel link --project "${AGE1919_PROJECT_ID:?}" --scope "${AGE1919_TEAM_SLUG:?}" --yes </dev/null
+```
+
+Используй функцию ниже для каждой команды с Production. Она сверяет
 `.vercel/project.json` с обоими ID, отвергает локальные файлы окружения и одноимённые
 переменные shell, не читая их содержимого. В репозитории остаётся штатный шаблон
 `.env.example`.
@@ -95,9 +100,12 @@ Vercel. Привяжи этот checkout командой
 age1919_production() (
   set -eu
   : "${AGE1919_APPROVED_SHA:?Укажи принятый SHA}"     "${AGE1919_PROJECT_ID:?Укажи ID Production-проекта}"     "${AGE1919_TEAM_ID:?Укажи ID команды проекта}"
-  if [ "$(pwd -P)" != "$(git rev-parse --show-toplevel)" ] ||
-    [ "$(git rev-parse HEAD)" != "$AGE1919_APPROVED_SHA" ] ||
-    [ -n "$(git status --porcelain --untracked-files=normal)" ]; then
+  checkout_root=$(git rev-parse --show-toplevel) || exit 1
+  checkout_head=$(git rev-parse HEAD) || exit 1
+  checkout_status=$(git status --porcelain --untracked-files=normal) || exit 1
+  if [ "$(pwd -P)" != "$checkout_root" ] ||
+    [ "$checkout_head" != "$AGE1919_APPROVED_SHA" ] ||
+    [ -n "$checkout_status" ]; then
     echo 'Остановка: требуется чистый корень checkout принятого SHA.' >&2
     exit 1
   fi
@@ -105,7 +113,11 @@ age1919_production() (
     echo 'Остановка: в shell заданы переменные базы или хранилища.' >&2
     exit 1
   fi
-  node - "$AGE1919_PROJECT_ID" "$AGE1919_TEAM_ID" <<'NODE'
+  if [ "${VERCEL_PROJECT_ID+x}${VERCEL_ORG_ID+x}${NOW_PROJECT_ID+x}${NOW_ORG_ID+x}" != "" ]; then
+    echo 'Остановка: в shell заданы переменные привязки Vercel.' >&2
+    exit 1
+  fi
+  node - "$AGE1919_PROJECT_ID" "$AGE1919_TEAM_ID" <<'NODE' || exit 1
 const fs = require('node:fs');
 
 try {
@@ -144,13 +156,17 @@ age1919_production npx --no-install tsx scripts/emoji-import.ts \
   --replace-auth "$AGE1919_AUTH" --check-catalog
 ```
 
-Подтверди, что Production передаёт прямой URL базы без пула для резервной копии. Установи параметры Production из [руководства по проверенным копиям](../../ops.md#verified-production-backups-and-retention-age-1669). `BACKUP_DIR` указывает на абсолютный путь игнорируемого `backups/` в основном checkout, `BACKUP_STATUS_FILE` — на отдельный абсолютный путь вне репозитория и каталога копий.
+Для проверенной резервной копии используй [действующий путь Mac mini](../../ops.md#включение-копий-на-mac-mini).
+Куратор запускает штатный сценарий в основной копии репозитория. Он использует настроенный
+прямой адрес роли резервного копирования из связки ключей. Перед запуском куратор сверяет по настройкам
+Neon, что сохранённая роль и Production-проект относятся к одной базе. Значения адресов не выводятся.
 
 ```bash
-: "${BACKUP_DIR:?Укажи штатный каталог копий}" "${BACKUP_STATUS_FILE:?Укажи штатный файл статуса}" &&
-export BACKUP_DIR BACKUP_STATUS_FILE &&
-age1919_production npm run db:backup:verified
+cd "$HOME/Projects/clickmoji-shop" && bash scripts/backup/run-scheduled.sh
 ```
+
+Перед первой записью получи от куратора свежую отметку `ok` с `verify=ok` и именем копии
+из `~/Library/Logs/clickmoji-backup/status.tsv`. Если штатная копия недоступна, остановись у куратора.
 
 ### Первая запись и повтор
 
