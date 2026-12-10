@@ -68,7 +68,7 @@ const batches = manifest.map(({ batch }) => batch);
 const cells = manifest.flatMap(({ batch, cells: items }) =>
   items.map((cell) => ({ cell, ref: `${batch}#${cell.cell}` }))
 );
-const dsn = 'postgresql://fixture:fixture@ep-fixture-pooler.region.aws.neon.tech/fixture';
+const dsn = 'postgresql://ep-fixture-pooler.region.aws.neon.tech/fixture';
 const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
 const image = (key: string) => `https://utfs.io/f/${key}`;
 const tag = 'age-1919-retained';
