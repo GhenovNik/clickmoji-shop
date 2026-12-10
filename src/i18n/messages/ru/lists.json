@@ -68,6 +68,7 @@
     "skippedLabel": "Пропущено (уже в списке):",
     "failedLabel": "Ошибок:",
     "createdTitle": "Созданные товары:",
+    "possibleDuplicate": "Возможный дубликат",
     "skippedTitle": "Уже в списке:",
     "failedTitle": "Ошибки:",
     "unrecognizedEntry": "Нераспознанная позиция",

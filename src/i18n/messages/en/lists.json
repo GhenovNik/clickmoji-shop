@@ -68,6 +68,7 @@
     "skippedLabel": "Skipped (already in the list):",
     "failedLabel": "Errors:",
     "createdTitle": "Created items:",
+    "possibleDuplicate": "Possible duplicate",
     "skippedTitle": "Already in the list:",
     "failedTitle": "Errors:",
     "unrecognizedEntry": "Unrecognized entry",

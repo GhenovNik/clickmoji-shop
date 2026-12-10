@@ -14,7 +14,7 @@ import { refreshQueryCache } from '@/lib/refresh-query-cache';
 export type ImportResults = {
   emojiOffer?: PendingEmojiOffer;
   added: Array<{ name: string; category: string; note?: string }>;
-  created: Array<{ name: string; category: string; note?: string }>;
+  created: Array<{ name: string; category: string; note?: string; possibleDuplicate?: true }>;
   skipped: Array<{ name: string; reason: string }>;
   // Strings-only DTO from the route (fallback names for unusable AI entries).
   failed: Array<{ product?: { nameRu?: string; nameEn?: string }; reason: string }>;
@@ -59,12 +59,11 @@ function normalizeImportResults(
     Array.isArray(value)
       ? value.filter((item): item is Record<string, unknown> => isRecord(item))
       : [];
-  const added = (value: unknown) =>
-    entries(value).map((item) => ({
-      name: textOf(item.name),
-      category: textOf(item.category),
-      ...(typeof item.note === 'string' ? { note: item.note } : {}),
-    }));
+  const product = (item: Record<string, unknown>) => ({
+    name: textOf(item.name),
+    category: textOf(item.category),
+    ...(typeof item.note === 'string' ? { note: item.note } : {}),
+  });
   const offer = report.emojiOffer;
   return {
     ...(isRecord(offer) &&
@@ -73,8 +72,11 @@ function normalizeImportResults(
       (offer.reason === 'scope' || offer.reason === 'provider' || offer.reason === null) && {
         emojiOffer: { scope: offer.scope, available: offer.available, reason: offer.reason },
       }),
-    added: added(report.added),
-    created: added(report.created),
+    added: entries(report.added).map(product),
+    created: entries(report.created).map((item) => ({
+      ...product(item),
+      ...(item.possibleDuplicate === true && { possibleDuplicate: true }),
+    })),
     skipped: entries(report.skipped).map((item) => ({
       name: textOf(item.name),
       reason: textOf(item.reason),

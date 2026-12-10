@@ -252,6 +252,11 @@ export default function ImportListModal({
                   {result.created.map((item, i) => (
                     <p key={i}>
                       • {item.name} ({item.category}){item.note && ` - ${item.note}`}
+                      {item.possibleDuplicate && (
+                        <span className="ml-2 font-medium text-amber-800">
+                          {t('importModal.possibleDuplicate')}
+                        </span>
+                      )}
                     </p>
                   ))}
                 </div>
