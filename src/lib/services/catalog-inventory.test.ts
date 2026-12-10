@@ -66,16 +66,16 @@ describe('effectivePictures', () => {
       effectivePictures({
         imageUrl: 'https://utfs.io/f/main.webp',
         imageUrlEn: 'https://utfs.io/f/legacy.webp',
-        localizedImages: { en: 'https://utfs.io/f/en.webp', es: 'https://utfs.io/f/es.webp' },
+        localizedImages: { en: 'https://utfs.io/f/en.webp', de: 'https://utfs.io/f/de.webp' },
       })
     ).toEqual([
       { slot: 'primary', locale: null, url: 'https://utfs.io/f/main.webp', storefront: true },
       { slot: 'localized', locale: 'en', url: 'https://utfs.io/f/en.webp', storefront: true },
-      // `es` is not a supported language: the entry stays in the audit, with no locale and no storefront.
+      // `de` is not a supported language: the entry stays in the audit, with no locale and no storefront.
       {
         slot: 'unrecognizedLocale',
         locale: null,
-        url: 'https://utfs.io/f/es.webp',
+        url: 'https://utfs.io/f/de.webp',
         storefront: false,
       },
     ]);
@@ -92,7 +92,7 @@ describe('effectivePictures', () => {
       imageUrl: null,
       localizedImages: {
         ru: 'https://utfs.io/f/ru.webp',
-        es: 'https://utfs.io/f/es.webp',
+        de: 'https://utfs.io/f/de.webp',
         'https://evil.example/?token=SECRET': 'https://utfs.io/f/odd.webp',
       },
     });
@@ -231,7 +231,7 @@ describe('buildCatalogInventory', () => {
         imageUrlEn: null,
         localizedImages: {
           en: 'https://utfs.io/f/carrot-en.webp',
-          es: 'https://utfs.io/f/carrot-es.webp',
+          de: 'https://utfs.io/f/carrot-de.webp',
         },
         categoryId: 'cat-1',
         category: { name: 'Овощи' },
@@ -275,7 +275,7 @@ describe('buildCatalogInventory', () => {
         headResponse(200, { 'content-type': IMAGE, 'content-length': '50000' }),
       'https://utfs.io/f/carrot-en.webp': () =>
         headResponse(200, { 'content-type': IMAGE, 'content-length': '20000' }),
-      'https://utfs.io/f/carrot-es.webp': () => headResponse(404),
+      'https://utfs.io/f/carrot-de.webp': () => headResponse(404),
       'https://utfs.io/f/onion-legacy.webp': () =>
         headResponse(200, { 'content-type': IMAGE, 'content-length': '30000' }),
       'https://utfs.io/f/variant-en.webp': () => headResponse(200, { 'content-type': IMAGE }),
@@ -299,7 +299,7 @@ describe('buildCatalogInventory', () => {
       pictureSlots: 5,
       legacyEnSlots: 1,
       primarySlots: 2,
-      // `en` twice (Carrot, the variant). Carrot's `es` entry is not a supported language: it is audited
+      // `en` twice (Carrot, the variant). Carrot's `de` entry is not a supported language: it is audited
       // (and its 404 counted below) but kept out of the per-language counts and reported as a number only.
       localizedSlots: 2,
       localizedByLocale: { en: 2 },
@@ -735,7 +735,7 @@ describe('locale keys and storefront availability (AGE-1465 #14, #15)', () => {
     expect(inventory.counts.unrecognizedLocaleSlots).toBe(0);
   });
 
-  it('a product with only an es picture that answers 200 has no storefront picture', async () => {
+  it('a product with only an es picture that answers 200 has a storefront picture', async () => {
     const db = makeDb({
       categories: [category],
       products: [
@@ -752,14 +752,18 @@ describe('locale keys and storefront availability (AGE-1465 #14, #15)', () => {
 
     const inventory = await buildCatalogInventory(db, { fetchImpl });
 
-    // The es entry is audited (probed, counted as a slot) but it does not make a picture.
+    // An es entry is recognised even when it is the product's only address.
     expect(inventory.counts.pictureSlots).toBe(3);
     expect(inventory.counts.okSlots).toBe(3);
-    expect(inventory.counts.productsWithoutPicture).toBe(1);
+    expect(inventory.counts.productsWithoutPicture).toBe(0);
     expect(inventory.counts.productsPictureUnknown).toBe(0);
     const [onlyEs] = inventory.categories[0]!.products;
     expect(onlyEs!.id).toBe('only-es');
-    expect(onlyEs!.pictures[0]).toMatchObject({ slot: 'unrecognizedLocale', storefront: false });
+    expect(onlyEs!.pictures[0]).toMatchObject({
+      slot: 'localized',
+      locale: 'es',
+      storefront: true,
+    });
   });
 
   it('an unsupported-language entry with an error is not what makes a product unknown', async () => {
@@ -768,15 +772,15 @@ describe('locale keys and storefront availability (AGE-1465 #14, #15)', () => {
       products: [
         product('p-1', {
           imageUrl: 'https://utfs.io/f/main.webp',
-          localizedImages: { es: 'https://utfs.io/f/es.webp' },
+          localizedImages: { de: 'https://utfs.io/f/de.webp' },
         }),
-        product('p-2', { localizedImages: { es: 'https://utfs.io/f/es2.webp' } }),
+        product('p-2', { localizedImages: { de: 'https://utfs.io/f/de2.webp' } }),
       ],
     });
     const fetchImpl = fetchByUrl({
       'https://utfs.io/f/main.webp': ok,
-      'https://utfs.io/f/es.webp': () => headResponse(503),
-      'https://utfs.io/f/es2.webp': () => headResponse(503),
+      'https://utfs.io/f/de.webp': () => headResponse(503),
+      'https://utfs.io/f/de2.webp': () => headResponse(503),
     });
 
     const inventory = await buildCatalogInventory(db, { fetchImpl });
@@ -836,6 +840,11 @@ describe('UploadThing-only hosts for the inventory probe (AGE-1465 #27)', () => 
     'https://utfs.io/start.webp',
     'https://utfs.io/f/a/b.webp',
     'https://utfs.io/f/start.webp?next=https://evil.example',
+    'https://utfs.io/f/start.webp#',
+    'https://utfs.io/f/start.webp?',
+    'https://utfs.io/wrong/../f/start.webp',
+    'https://utfs.io/f/%2e%2e/f/start.webp',
+    'https://utfs.io/f/key%2Falias.webp',
     'https://169.254.169.254/f/start.webp',
     'https://[::1]/f/start.webp',
   ];

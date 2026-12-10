@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import type { PictureEdit } from '@/lib/picture-storage';
+import type { MainImageVersion } from '@/lib/product-main-image-version';
 
 export interface Product {
   id: string;
@@ -10,6 +11,7 @@ export interface Product {
   isCustom: boolean;
   imageUrl: string | null;
   imageTextLocale?: string | null;
+  updatedAt?: string;
   localizedImages?: unknown;
   categoryId: string;
   variants?: ProductVariant[];
@@ -37,6 +39,7 @@ interface ProductInput {
   isCustom: boolean;
   imageUrl: string;
   imageTextLocale?: string | null;
+  mainImageBaseline?: MainImageVersion | null;
   // An edit of the picture languages the admin touched (`null` removes one); see `PictureEdit`.
   localizedImages?: PictureEdit;
   variants?: Array<Partial<ProductVariant>>;
@@ -66,11 +69,12 @@ const fetchProductsAPI = async (): Promise<Product[]> => {
 };
 
 const createProductAPI = async (data: ProductInput, imageUrl?: string) => {
+  const { mainImageBaseline: _mainImageBaseline, ...fields } = data;
   const res = await fetch('/api/products', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      ...data,
+      ...fields,
       ...pictureFields(data, imageUrl),
       variants: data.variants || [],
     }),
@@ -80,12 +84,27 @@ const createProductAPI = async (data: ProductInput, imageUrl?: string) => {
 };
 
 const updateProductAPI = async (id: string, data: ProductInput, imageUrl?: string) => {
+  const {
+    mainImageBaseline,
+    isCustom: _isCustom,
+    imageUrl: _imageUrl,
+    imageTextLocale,
+    ...fields
+  } = data;
+  const mainImage =
+    mainImageBaseline === null
+      ? {}
+      : {
+          imageTextLocale: mainImageBaseline ? (imageTextLocale ?? null) : imageTextLocale,
+          ...pictureFields(data, imageUrl),
+          mainImageBaseline,
+        };
   const res = await fetch(`/api/products/${id}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      ...data,
-      ...pictureFields(data, imageUrl),
+      ...fields,
+      ...mainImage,
       variants: data.variants || [],
     }),
   });

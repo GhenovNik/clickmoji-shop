@@ -1,9 +1,10 @@
 import { IMAGE_LANGUAGES } from '../image-languages';
+import { isUploadthingPictureUrl, parseSafeHttpUrl } from '../http-url';
+export { isUploadthingPictureUrl, UPLOADTHING_PICTURE_HOSTS } from '../http-url';
 import { productPictureCandidates } from '../product-image';
 import {
   DEFAULT_HTTP_TIMEOUT_MS,
   mapWithConcurrency,
-  parseSafeHttpUrl,
   SafeOperationalError,
 } from './catalog-image-http';
 
@@ -21,27 +22,6 @@ export const DEFAULT_SIZE_THRESHOLD_BYTES = 100_000;
 export const DEFAULT_HEAD_CONCURRENCY = 8;
 export const MAX_HEAD_CONCURRENCY = 16;
 export const MAX_HEAD_REDIRECTS = 5;
-
-// The UploadThing hosts that serve catalogue pictures: the legacy `utfs.io` and the app host
-// `3kv5vvupx6.ufs.sh`. Verified against the real URL formats: `file.ufsUrl` of the uploader
-// (src/app/api/uploadthing/core.ts) and the `/f/<key>` paths of docs/api.md and the delete route.
-// The storefront allows the same two hosts (next.config.ts). The residual risk that DNS resolves
-// these trusted CDN names to a private address is accepted (AGE-1465 #27): the hosts are the
-// project's own UploadThing CDN and the connection is not pinned to an IP.
-export const UPLOADTHING_PICTURE_HOSTS: readonly string[] = ['utfs.io', '3kv5vvupx6.ufs.sh'];
-
-/**
- * True only for an https URL on one of the fixed UploadThing hosts, with no port other than the
- * default, no credentials, no query, and a `/f/<key>` path. A look-alike (`utfs.io.example.com`,
- * `x.utfs.io`, a trailing dot, an IP literal) is refused before any request.
- */
-export function isUploadthingPictureUrl(rawUrl: string): boolean {
-  const parsed = parseSafeHttpUrl(rawUrl, true);
-  if (!parsed) return false;
-  if (!UPLOADTHING_PICTURE_HOSTS.includes(parsed.hostname)) return false;
-  if (parsed.port !== '' || parsed.search !== '') return false;
-  return /^\/f\/[^/]+$/.test(parsed.pathname);
-}
 
 export type InventoryRecordKind = 'category' | 'product' | 'variant';
 
@@ -345,7 +325,7 @@ export async function probeHeadPicture(
   const parsed = parseSafeHttpUrl(rawUrl, requireHttps);
   if (!parsed) return { kind: 'error', code: 'INVALID_URL', httpStatus: null, redirected: false };
   // The UploadThing picture hosts only. A URL elsewhere (a private or unknown host) is never requested.
-  if (!isUploadthingPictureUrl(parsed.toString())) {
+  if (!isUploadthingPictureUrl(rawUrl)) {
     return { kind: 'error', code: 'HOST_NOT_APPROVED', httpStatus: null, redirected: false };
   }
 
