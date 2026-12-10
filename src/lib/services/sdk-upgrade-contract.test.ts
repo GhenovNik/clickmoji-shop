@@ -19,20 +19,23 @@ describe('upgraded SDK integration contracts', () => {
     vi.stubEnv('GOOGLE_IMAGE_MODEL', undefined);
     vi.stubEnv('IMAGEN_MODEL', undefined);
     const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01]);
-    const fetch = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          candidates: [
-            {
-              finishReason: 'STOP',
-              content: {
-                parts: [{ inlineData: { mimeType: 'image/png', data: bytes.toString('base64') } }],
+    const fetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                finishReason: 'STOP',
+                content: {
+                  parts: [
+                    { inlineData: { mimeType: 'image/png', data: bytes.toString('base64') } },
+                  ],
+                },
               },
-            },
-          ],
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } }
-      )
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
     );
     vi.stubGlobal('fetch', fetch);
     const image = await generateWithGoogleImage({ productName: 'Milk', apiKey: 'synthetic-key' });
