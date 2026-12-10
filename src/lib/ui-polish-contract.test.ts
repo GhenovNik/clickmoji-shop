@@ -81,8 +81,19 @@ describe('UI polish contract', () => {
   });
 
   it('uses next/image on user-facing custom image surfaces', () => {
+    const categoriesPage = read('src/app/categories/page.tsx');
+    expect(categoriesPage).toContain(
+      "import { CategoryIcon } from '@/components/catalog/CategoryIcon'"
+    );
+    expect(categoriesPage).toMatch(/<CategoryIcon\b/);
+    expect(categoriesPage).not.toContain('<img');
+
+    const categoryIcon = read('src/components/catalog/CategoryIcon.tsx');
+    expect(categoryIcon).toContain("import Image from 'next/image'");
+    expect(categoryIcon).toMatch(/<Image\b\s+src=\{category\.imageUrl\}/);
+    expect(categoryIcon).not.toContain('<img');
+
     const imageFiles = [
-      'src/app/categories/page.tsx',
       'src/app/categories/[categoryId]/products/page.tsx',
       'src/app/history/page.tsx',
       'src/components/FavoritesSection.tsx',
