@@ -22,6 +22,7 @@ const spanish = pictureUrl('spanish');
 const almond = pictureUrl('almond');
 const oldMark = pictureUrl('stale');
 const newMark = pictureUrl('mark');
+const brokenPreview = pictureUrl('broken-preview');
 const label = pictureUrl('neutral');
 const legacy = pictureUrl('legacy');
 const ungroupedUpload = pictureUrl('ungrouped-upload');
@@ -225,7 +226,30 @@ test('admin report, real cell import and shopper image languages on loopback fix
       );
     }
 
-    await page.locator('summary').getByText('Кофе').click();
+    const coffee = page.locator('details').filter({ hasText: 'Кофе' });
+    const foreignPreview = 'https://unapproved.invalid/f/preview.webp';
+    const foreignRequests: string[] = [];
+    await page.route(foreignPreview, (route) => {
+      foreignRequests.push(route.request().url());
+      return route.abort();
+    });
+    await page.route(brokenPreview, (route) => route.fulfill({ status: 404 }));
+    for (const imageUrl of [foreignPreview, brokenPreview]) {
+      await db.product.update({ where: { id: 'age1667-mark' }, data: { imageUrl } });
+      await page.reload();
+      await coffee.locator('summary').click();
+      await expect(coffee.getByText('Предпросмотр этого адреса недоступен.')).toBeVisible();
+      await expect(coffee.getByRole('img')).toHaveCount(0);
+      await expect(coffee.getByRole('button', { name: 'Без текста' })).toHaveCount(0);
+      expect(
+        (await db.product.findUniqueOrThrow({ where: { id: 'age1667-mark' } })).imageTextLocale
+      ).toBeNull();
+    }
+    expect(foreignRequests).toEqual([]);
+
+    await db.product.update({ where: { id: 'age1667-mark' }, data: { imageUrl: oldMark } });
+    await page.reload();
+    await coffee.locator('summary').click();
     await expect(page.getByRole('img', { name: 'Кофе' })).toHaveAttribute('src', oldMark);
     await db.product.update({ where: { id: 'age1667-mark' }, data: { imageUrl: newMark } });
     await page.getByRole('button', { name: 'Без текста' }).click();

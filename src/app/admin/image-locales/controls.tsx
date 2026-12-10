@@ -1,6 +1,7 @@
 'use client';
 
-import { useActionState } from 'react';
+import Image from 'next/image';
+import { useActionState, useState } from 'react';
 import type { readImageLocaleReport } from '@/lib/services/image-locale-report';
 import { markMainImage } from './actions';
 import { getImageLocaleCopy } from './copy';
@@ -34,7 +35,40 @@ export function DownloadImageLocaleReport({
   );
 }
 
-export function MarkMainImageForm({
+export function MarkMainImagePreview({
+  id,
+  imageUrl,
+  name,
+  locale,
+}: {
+  id: string;
+  imageUrl: string;
+  name: string;
+  locale: string;
+}) {
+  const [preview, setPreview] = useState<'loading' | 'ready' | 'failed'>('loading');
+  if (preview === 'failed') return <p>{getImageLocaleCopy(locale).previewUnavailable}</p>;
+
+  return (
+    <>
+      <Image
+        unoptimized
+        src={imageUrl}
+        alt={name}
+        width={256}
+        height={256}
+        className="my-3 h-64 w-64 max-w-full object-contain"
+        onLoad={({ currentTarget }) =>
+          setPreview(currentTarget.naturalWidth > 0 ? 'ready' : 'failed')
+        }
+        onError={() => setPreview('failed')}
+      />
+      {preview === 'ready' && <MarkMainImageForm id={id} imageUrl={imageUrl} locale={locale} />}
+    </>
+  );
+}
+
+function MarkMainImageForm({
   id,
   imageUrl,
   locale,

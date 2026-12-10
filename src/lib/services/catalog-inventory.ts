@@ -325,7 +325,7 @@ export async function probeHeadPicture(
   const parsed = parseSafeHttpUrl(rawUrl, requireHttps);
   if (!parsed) return { kind: 'error', code: 'INVALID_URL', httpStatus: null, redirected: false };
   // The UploadThing picture hosts only. A URL elsewhere (a private or unknown host) is never requested.
-  if (!isUploadthingPictureUrl(parsed.toString())) {
+  if (!isUploadthingPictureUrl(rawUrl)) {
     return { kind: 'error', code: 'HOST_NOT_APPROVED', httpStatus: null, redirected: false };
   }
 

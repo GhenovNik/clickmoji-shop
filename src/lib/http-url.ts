@@ -1,3 +1,5 @@
+import { canonicalStoredImageKey } from './services/stored-image-references';
+
 /**
  * Parses an HTTP(S) URL without whitespace or embedded credentials; returns null if malformed or
  * disallowed.
@@ -31,13 +33,25 @@ export const UPLOADTHING_PICTURE_HOSTS: readonly string[] = ['utfs.io', '3kv5vvu
 
 /**
  * True only for an https URL on one of the fixed UploadThing hosts, with no port other than the
- * default, no credentials, no query, and a `/f/<key>` path. A look-alike (`utfs.io.example.com`,
- * `x.utfs.io`, a trailing dot, an IP literal) is refused before any request.
+ * default and a plain `/f/<key>` path. The raw reference and the browser URL must
+ * name the same file as cleanup. In particular, never accept a normalized traversal.
  */
 export function isUploadthingPictureUrl(rawUrl: string): boolean {
   const parsed = parseSafeHttpUrl(rawUrl, true);
   if (!parsed) return false;
   if (!UPLOADTHING_PICTURE_HOSTS.includes(parsed.hostname)) return false;
-  if (parsed.port !== '' || parsed.search !== '') return false;
-  return /^\/f\/[^/]+$/.test(parsed.pathname);
+  const key = canonicalStoredImageKey(rawUrl);
+  return key !== null && parsed.href === `https://${parsed.hostname}/f/${key}`;
+}
+
+// Only shipped static images may be opened as local previews.
+const STATIC_CATALOG_PREVIEWS = new Set([
+  '/apple-touch-icon.png',
+  '/icon.svg',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+]);
+
+export function isCatalogPreviewUrl(rawUrl: string): boolean {
+  return STATIC_CATALOG_PREVIEWS.has(rawUrl) || isUploadthingPictureUrl(rawUrl);
 }

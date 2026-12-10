@@ -78,8 +78,13 @@ export async function importImageLocaleCell(db: PrismaClient, input: unknown) {
         throw new ImageLocaleConflict('Эта ячейка принадлежит другому источнику, группе или языку');
       }
       const group = library.filter((row) => row.groupKey === cell.groupKey);
-      const base = group.find((row) => row.sourceRef === cell.groupKey) ?? group[0];
-      if (!base) throw new ImageLocaleConflict('Связь с группой не подтверждена');
+      // Batch import stores the original row under its own group key. Only that row
+      // can prove the batch and row encoded by a new language cell's sourceRef.
+      const base =
+        current ?? group.find((row) => row.source === 'batch' && row.sourceRef === cell.groupKey);
+      if (!base || (!current && cell.sourceRef !== `${cell.groupKey}:${cell.locale}`)) {
+        throw new ImageLocaleConflict('Связь ячейки с группой не подтверждена');
+      }
       if (group.some((row) => row.locale === cell.locale && row.id !== current?.id)) {
         throw new ImageLocaleConflict('Для пары группа/язык уже существует другая ячейка');
       }

@@ -11,10 +11,10 @@ vi.mock('next/cache', () => ({ revalidatePath }));
 
 import { markMainImage } from './actions';
 
-const mark = (label = 'none') => {
+const mark = (label = 'none', address = '/icons/icon-192.png') => {
   const form = new FormData();
   form.set('label', label);
-  return markMainImage('almond', '/seen.webp', null, form);
+  return markMainImage('almond', address, null, form);
 };
 
 beforeEach(() => {
@@ -37,12 +37,22 @@ it('allows only marking labels requested by the report', async () => {
   expect(updateMany).not.toHaveBeenCalled();
 });
 
+it.each([
+  'https://other.example/f/picture.webp',
+  'https://utfs.io/wrong/../f/picture.webp',
+  '/api/products',
+  '//utfs.io/f/picture.webp',
+])('rejects marking the unpreviewable address %s before a write', async (address) => {
+  expect(await mark('en', address)).toBe('invalid');
+  expect(updateMany).not.toHaveBeenCalled();
+});
+
 it('matches the shown address and unlabelled state in the same write', async () => {
   expect(await mark('en')).toBeNull();
   expect(updateMany).toHaveBeenCalledWith({
     where: {
       id: 'almond',
-      imageUrl: '/seen.webp',
+      imageUrl: '/icons/icon-192.png',
       isGlobal: true,
       OR: [{ imageTextLocale: null }, { imageTextLocale: '' }],
     },

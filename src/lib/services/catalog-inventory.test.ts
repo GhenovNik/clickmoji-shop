@@ -840,6 +840,11 @@ describe('UploadThing-only hosts for the inventory probe (AGE-1465 #27)', () => 
     'https://utfs.io/start.webp',
     'https://utfs.io/f/a/b.webp',
     'https://utfs.io/f/start.webp?next=https://evil.example',
+    'https://utfs.io/f/start.webp#',
+    'https://utfs.io/f/start.webp?',
+    'https://utfs.io/wrong/../f/start.webp',
+    'https://utfs.io/f/%2e%2e/f/start.webp',
+    'https://utfs.io/f/key%2Falias.webp',
     'https://169.254.169.254/f/start.webp',
     'https://[::1]/f/start.webp',
   ];

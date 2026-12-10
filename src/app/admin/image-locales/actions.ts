@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { requireAdmin } from '@/lib/auth-guards';
+import { isCatalogPreviewUrl } from '@/lib/http-url';
 import { prisma } from '@/lib/prisma';
 import { labelMainImage, MAIN_IMAGE_LABELS } from '@/lib/services/image-locale-report';
 
@@ -23,7 +24,7 @@ export async function markMainImage(
     typeof id !== 'string' ||
     !id ||
     typeof imageUrl !== 'string' ||
-    !imageUrl.trim()
+    !isCatalogPreviewUrl(imageUrl)
   )
     return 'invalid';
 

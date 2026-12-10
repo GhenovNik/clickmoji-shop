@@ -1,12 +1,11 @@
-import Image from 'next/image';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { getLocale } from 'next-intl/server';
 import { requireAdmin } from '@/lib/auth-guards';
 import { prisma } from '@/lib/prisma';
-import { parseSafeHttpUrl } from '@/lib/http-url';
+import { isCatalogPreviewUrl } from '@/lib/http-url';
 import { readImageLocaleReport } from '@/lib/services/image-locale-report';
-import { DownloadImageLocaleReport, MarkMainImageForm } from './controls';
+import { DownloadImageLocaleReport, MarkMainImagePreview } from './controls';
 import { getImageLocaleCopy } from './copy';
 
 export const dynamic = 'force-dynamic';
@@ -71,19 +70,17 @@ export default async function AdminImageLocalesPage() {
             <summary className="cursor-pointer font-medium">
               {locale === 'en' ? nameEn || name : name}
             </summary>
-            {/^\/(?![/\\])/.test(imageUrl) || parseSafeHttpUrl(imageUrl) ? (
-              <Image
-                unoptimized
-                src={imageUrl}
-                alt={locale === 'en' ? nameEn || name : name}
-                width={256}
-                height={256}
-                className="my-3 h-64 w-64 max-w-full object-contain"
+            {isCatalogPreviewUrl(imageUrl) ? (
+              <MarkMainImagePreview
+                key={imageUrl}
+                id={id}
+                imageUrl={imageUrl}
+                name={locale === 'en' ? nameEn || name : name}
+                locale={locale}
               />
             ) : (
               <p>{copy.previewUnavailable}</p>
             )}
-            <MarkMainImageForm key={imageUrl} id={id} imageUrl={imageUrl} locale={locale} />
           </details>
         ))}
       </section>

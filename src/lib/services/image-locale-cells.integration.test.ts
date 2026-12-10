@@ -288,6 +288,33 @@ describe.skipIf(!fixtureUrl)('Ya5 on local PostgreSQL', () => {
     ).rejects.toBeInstanceOf(ImageLocaleConflict);
   });
 
+  it('rejects a new cell from another batch row without changing either group', async () => {
+    const before = await getRows();
+    const libraryBefore = await db.emojiLibraryItem.findMany({ orderBy: { id: 'asc' } });
+    await expect(
+      importImageLocaleCell(db, { ...input, sourceRef: 'batch-1670#1:es' })
+    ).rejects.toThrow(/Связь ячейки с группой не подтверждена/);
+    expect(await getRows()).toEqual(before);
+    expect(await db.emojiLibraryItem.findMany({ orderBy: { id: 'asc' } })).toEqual(libraryBefore);
+  });
+
+  it('requires the original batch row and rejects URLs whose stored reference differs from the preview', async () => {
+    const before = await getRows();
+    await expect(
+      importImageLocaleCell(db, { ...input, imageUrl: 'https://utfs.io/wrong/../f/age1667.webp' })
+    ).rejects.toThrow(/Некорректные/);
+    await db.emojiLibraryItem.update({
+      where: { sourceRef: base },
+      data: { sourceRef: `${base}:ru` },
+    });
+    const libraryBefore = await db.emojiLibraryItem.findMany({ orderBy: { id: 'asc' } });
+    await expect(importImageLocaleCell(db, input)).rejects.toThrow(
+      /Связь ячейки с группой не подтверждена/
+    );
+    expect(await getRows()).toEqual(before);
+    expect(await db.emojiLibraryItem.findMany({ orderBy: { id: 'asc' } })).toEqual(libraryBefore);
+  });
+
   it('rolls back library and product writes when the variant write fails', async () => {
     await db.$executeRaw`CREATE FUNCTION age1667_test_fail_variant() RETURNS trigger
       LANGUAGE plpgsql AS $$ BEGIN
