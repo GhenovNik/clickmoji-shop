@@ -68,14 +68,32 @@ export function assertNoPendingRebuild(root: string = process.cwd()) {
   }
 }
 
-function argument(name: string) {
-  const index = process.argv.indexOf(name);
-  if (index < 0) return undefined;
-  const value = process.argv[index + 1];
-  if (!value || value.startsWith('--')) {
-    throw new Error(`Флаг ${name} требует значение`);
+function parseImportArgs(args: string[]) {
+  const switches = new Set(['--apply', '--check-catalog', '--age-1919-replay']);
+  const valueFlags = new Set([
+    '--dir',
+    '--out',
+    '--batch',
+    '--detail-threshold',
+    '--style-refs',
+    '--replace-auth',
+    '--age-1919-approval',
+    '--age-1919-receipt',
+  ]);
+  const options = new Map<string, string>();
+  for (let index = 0; index < args.length; index++) {
+    const flag = args[index];
+    if (!switches.has(flag) && !valueFlags.has(flag)) {
+      throw new Error('Неизвестный аргумент. Используй форму --флаг значение');
+    }
+    if (options.has(flag)) throw new Error(`Флаг ${flag} допускается только один раз`);
+    const value = switches.has(flag) ? 'true' : args[++index];
+    if (!value?.trim() || value.startsWith('--')) {
+      throw new Error(`Флаг ${flag} требует значение`);
+    }
+    options.set(flag, value);
   }
-  return value;
+  return options;
 }
 
 function expandHome(path: string) {
@@ -294,21 +312,23 @@ function plannedOutputNames(batches: ManifestBatch[]) {
 }
 
 // Opens the catalogue only when the operator asked for it (C6 reconciliation or --apply).
-async function openCatalog(): Promise<PrismaClient> {
+async function openCatalog(dsn?: string): Promise<PrismaClient> {
   const prismaModule = await import('@prisma/client');
   const { createPrismaPgAdapter } = await import('../src/lib/prisma-adapter');
-  return new prismaModule.PrismaClient({ adapter: createPrismaPgAdapter() });
+  return new prismaModule.PrismaClient({ adapter: createPrismaPgAdapter(dsn) });
 }
 
 export async function main() {
-  const dir = resolve(expandHome(argument('--dir') ?? '~/Downloads/clickmoji-batches'));
-  const out = resolve(expandHome(argument('--out') ?? join(dir, 'preview')));
-  const batchArgument = argument('--batch');
+  const options = parseImportArgs(process.argv.slice(2));
+  const dir = resolve(expandHome(options.get('--dir') ?? '~/Downloads/clickmoji-batches'));
+  const out = resolve(expandHome(options.get('--out') ?? join(dir, 'preview')));
+  const batchArgument = options.get('--batch');
   const only = batchArgument ? argumentBatches(batchArgument) : undefined;
-  const apply = process.argv.includes('--apply');
-  const checkCatalog = apply || process.argv.includes('--check-catalog');
-  const threshold = parseDetailThreshold(argument('--detail-threshold'));
-  const styleRefsDir = argument('--style-refs') ?? DEFAULT_STYLE_REFS_DIR;
+  const apply = options.has('--apply');
+  const checkCatalog = apply || options.has('--check-catalog');
+  const threshold = parseDetailThreshold(options.get('--detail-threshold'));
+  const styleRefsDir = options.get('--style-refs') ?? DEFAULT_STYLE_REFS_DIR;
+  const authPath = options.get('--replace-auth');
 
   if (apply && (!process.env.DATABASE_URL || !process.env.UPLOADTHING_TOKEN)) {
     throw new Error('--apply needs DATABASE_URL and UPLOADTHING_TOKEN in the environment');
@@ -337,12 +357,9 @@ export async function main() {
     manifest.map((batch) => [batch.batch, findBatchFiles(dir, batch.batch)] as const)
   );
   const age1919Flags = ['--age-1919-approval', '--age-1919-receipt', '--age-1919-replay'];
-  const age1919Requested = process.argv.some(
-    (arg, index) =>
-      age1919Flags.includes(arg) ||
-      (arg === '--batch' &&
-        argumentBatches(process.argv[index + 1] ?? '').some((id) => AGE1919_BATCHES.includes(id)))
-  );
+  const age1919Requested =
+    age1919Flags.some((flag) => options.has(flag)) ||
+    only?.some((id) => AGE1919_BATCHES.includes(id));
   const implicitAge1919 =
     !only &&
     AGE1919_BATCHES.some((id) => {
@@ -350,16 +367,11 @@ export async function main() {
       return files && (files.sheet || files.sheetEn || files.cells.size > 0);
     });
   if (apply && (age1919Requested || implicitAge1919)) {
-    if (
-      only?.length !== 3 ||
-      !AGE1919_BATCHES.every((id) => only.includes(id)) ||
-      process.argv.filter((arg) => arg === '--batch').length !== 1
-    ) {
+    if (only?.length !== 3 || !AGE1919_BATCHES.every((id) => only.includes(id))) {
       stopAge1919('Укажи явно все три пачки AGE-1919 одним --batch');
     }
-    const approvalPath = argument('--age-1919-approval');
-    const receiptPath = argument('--age-1919-receipt');
-    const authPath = argument('--replace-auth');
+    const approvalPath = options.get('--age-1919-approval');
+    const receiptPath = options.get('--age-1919-receipt');
     if (!approvalPath || !receiptPath || !authPath) {
       stopAge1919('AGE-1919 требует --age-1919-approval, --age-1919-receipt и --replace-auth');
     }
@@ -369,7 +381,7 @@ export async function main() {
         receiptPath: expandHome(receiptPath),
         authPath: expandHome(authPath),
         files: batchFilesById,
-        replay: process.argv.includes('--age-1919-replay'),
+        replay: options.has('--age-1919-replay'),
         openCatalog,
       });
     } catch (error) {
@@ -407,7 +419,6 @@ export async function main() {
   });
 
   // Checked before any file is read or uploaded: a replacement without an exact authorisation stops here.
-  const authPath = argument('--replace-auth');
   let authorization: ReturnType<typeof parseReplacementAuthorization> | undefined;
   if (authPath) {
     const file = resolve(expandHome(authPath));

@@ -17,7 +17,7 @@ import { main as apply } from '../emoji-import';
 import { main as retain } from '../age-1919-retain-category-images';
 import { libraryTags, type ManifestBatch } from '../../src/lib/services/emoji-batch-import';
 
-const { db, upload, probe } = vi.hoisted(() => ({
+const { db, upload } = vi.hoisted(() => ({
   db: {
     product: { findMany: vi.fn() },
     productVariant: { findMany: vi.fn() },
@@ -34,7 +34,6 @@ const { db, upload, probe } = vi.hoisted(() => ({
     $disconnect: vi.fn(),
   },
   upload: vi.fn(),
-  probe: vi.fn(),
 }));
 
 vi.mock('@prisma/client', async (importOriginal) => ({
@@ -63,31 +62,48 @@ vi.mock('../../src/lib/services/emoji-batch-import', async (importOriginal) => (
       ])
     ),
 }));
-vi.mock('../../src/lib/services/catalog-image-http', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../src/lib/services/catalog-image-http')>()),
-  probeImageUrl: probe,
-}));
-
 const kit = resolve('docs/emoji-batches/age-1919');
 const manifest: ManifestBatch[] = JSON.parse(readFileSync(join(kit, 'manifest.json'), 'utf8'));
 const batches = manifest.map(({ batch }) => batch);
 const cells = manifest.flatMap(({ batch, cells: items }) =>
   items.map((cell) => ({ cell, ref: `${batch}#${cell.cell}` }))
 );
-const dsn = 'postgresql://fixture:fixture@127.0.0.1:1/fixture';
+const dsn = 'postgresql://fixture:fixture@ep-fixture-pooler.region.aws.neon.tech/fixture';
 const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
 const image = (key: string) => `https://utfs.io/f/${key}`;
 const tag = 'age-1919-retained';
+const databaseSha256 = sha256(
+  JSON.stringify([
+    'clickmoji-db-v1',
+    'ep-fixture.region.aws.neon.tech',
+    '5432',
+    'fixture',
+    'public',
+  ])
+);
+const backupName = 'clickmoji-20261210T120000Z.dump.age';
+const backupContent = 'synthetic backup bytes';
+const webps = cells.map(({ ref }) =>
+  readFileSync(join(kit, 'normalized', `${ref.replace('#', '-')}.webp`))
+);
 const oldArgv = process.argv;
 let temp: string;
 let authPath: string;
 let approvalPath: string;
 let receiptPath: string;
+let backupDir: string;
 let rows: ReturnType<typeof categoryRows>;
 let library: ReturnType<typeof appliedLibrary>;
 let pins: ReturnType<typeof archiveRows>;
 let archiveEvidence: typeof pins;
 let wrongImage: string | undefined;
+const http = vi.fn<typeof fetch>();
+
+function imageResponse(body: Buffer, method: string | undefined) {
+  return new Response(method === 'HEAD' ? null : new Uint8Array(body), {
+    headers: { 'content-type': 'image/webp' },
+  });
+}
 
 function categoryRows() {
   return cells.map(({ cell }, i) => ({
@@ -133,6 +149,23 @@ beforeEach(() => {
   authPath = join(temp, 'authorization.json');
   approvalPath = join(temp, 'approval.json');
   receiptPath = join(temp, 'retained.json');
+  backupDir = join(temp, 'backups');
+  vi.stubEnv('AGE1919_BACKUP_DIR', backupDir);
+  mkdirSync(join(backupDir, 'meta'), { recursive: true });
+  writeFileSync(join(backupDir, backupName), backupContent);
+  writeFileSync(
+    join(backupDir, 'meta', `${backupName}.json`),
+    JSON.stringify({
+      name: backupName,
+      encrypted: true,
+      sizeBytes: backupContent.length,
+      sha256: sha256(backupContent),
+      verify: 'ok',
+      verifyScope: 'plaintext',
+      counts: { 'public.categories': 19 },
+      databaseSha256,
+    })
+  );
   rows = categoryRows();
   library = [];
   pins = archiveRows();
@@ -152,7 +185,9 @@ beforeEach(() => {
     issue: 'AGE-1919',
     decision: 'accepted',
     operatorDecision: 'Synthetic decision fixture',
-    verifiedBackup: 'fixture-verified-backup',
+    verifiedBackup: backupName,
+    backupSha256: sha256(backupContent),
+    databaseSha256,
     kitSha256,
     authSha256: sha256(auth),
   });
@@ -164,8 +199,8 @@ beforeEach(() => {
       libraryId: pins[i].id,
       sourceRef: pins[i].sourceRef,
       status: 200,
-      contentType: 'image/png',
-      sha256: sha256(''),
+      contentType: 'image/webp',
+      sha256: sha256(webps[0]),
     }));
   writeFileSync(authPath, auth);
   writeFileSync(approvalPath, approval);
@@ -176,7 +211,7 @@ beforeEach(() => {
         authSha256: sha256(auth),
         kitSha256,
         approvalSha256: sha256(approval),
-        databaseSha256: sha256('127.0.0.1:1/fixture'),
+        databaseSha256,
         categoryIds: rows.map(({ id }) => id),
         retained,
       },
@@ -187,6 +222,8 @@ beforeEach(() => {
   db.$transaction.mockImplementation(async (work) => work(db));
   db.$queryRaw.mockImplementation(async (strings: TemplateStringsArray) => {
     const query = strings.join(' ');
+    if (query.includes('current_database'))
+      return [{ database: 'fixture', schema: 'public', publicRelations: true }];
     if (query.includes('stored_image_named_keys'))
       return archiveEvidence.map(({ key }) => ({ key }));
     if (query.includes('stored_image_reference_sources')) return archiveEvidence;
@@ -217,12 +254,21 @@ beforeEach(() => {
   upload.mockImplementation(async ({ productName }) => ({
     imageUrl: appliedLibrary().find(({ name }) => name === productName)?.imageUrl,
   }));
-  probe.mockResolvedValue({ ok: true, status: 200, contentType: 'image/png' });
+  http.mockImplementation(async (input, init) => {
+    const url = String(input);
+    const index = appliedLibrary().findIndex(({ imageUrl }) => imageUrl === url);
+    if (index !== -1) return imageResponse(webps[index], init?.method);
+    if (pins.some(({ url: archived }) => archived.split('#')[0] === url))
+      return imageResponse(webps[0], init?.method);
+    return new Response(null, { status: 404 });
+  });
+  vi.stubGlobal('fetch', http);
 });
 
 afterEach(() => {
   process.argv = oldArgv;
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   rmSync(temp, { recursive: true, force: true });
 });
 
@@ -326,7 +372,8 @@ it('rejects an operator file without a verified backup reference', async () => {
 });
 
 it('rejects a receipt from a different database before opening the catalogue', async () => {
-  vi.stubEnv('DATABASE_URL', 'postgresql://fixture:fixture@127.0.0.1:1/other-fixture');
+  const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
+  writeFileSync(receiptPath, JSON.stringify({ ...receipt, databaseSha256: '0'.repeat(64) }));
   await expect(runApply()).rejects.toThrow(/квитанция.*базой/i);
   expect(db.$transaction).not.toHaveBeenCalled();
   expectNoEffects();
@@ -375,6 +422,7 @@ it('applies the 19 approved cells with stubs and verifies the complete result', 
   expect(upload).toHaveBeenCalledTimes(19);
   expect(db.category.updateMany).toHaveBeenCalledTimes(19);
   await expect(runVerify()).resolves.toBeUndefined();
+  expect(http.mock.calls.filter(([, init]) => init?.method === 'GET')).toHaveLength(24);
 });
 
 it('an explicitly requested replay checks all bindings and performs no upload or database write', async () => {
@@ -385,7 +433,7 @@ it('an explicitly requested replay checks all bindings and performs no upload or
 
 it('pin requires the operator file before HTTP or database effects', async () => {
   await expect(runPin(false)).rejects.toThrow(/approval.json/);
-  expect(probe).not.toHaveBeenCalled();
+  expect(http).not.toHaveBeenCalled();
   expect(db.$transaction).not.toHaveBeenCalled();
   expectNoEffects();
 });
@@ -430,9 +478,13 @@ it.each(['database', 'schema'] as const)(
     );
     const savedReceipt = readFileSync(receiptPath);
     rmSync(receiptPath);
-    const pin = await runPin().then(() => 'success', (error: Error) => error.message);
+    const pin = await runPin().then(
+      () => 'success',
+      (error: Error) => error.message
+    );
     expect(existsSync(receiptPath), pin).toBe(false);
     expect(pin).toMatch(/фактическая БД или схема/);
+    expect(http).not.toHaveBeenCalled();
     writeFileSync(receiptPath, savedReceipt);
     await expect(runApply()).rejects.toThrow(/фактическая БД или схема/);
     expectNoEffects();
@@ -441,15 +493,21 @@ it.each(['database', 'schema'] as const)(
 
 it('rejects a named backup of another database before fresh pin writes', async () => {
   const approval = JSON.parse(readFileSync(approvalPath, 'utf8'));
-  const backupDir = join(temp, 'backups');
   const metadata = join(backupDir, 'meta', `${approval.verifiedBackup}.json`);
-  mkdirSync(join(backupDir, 'meta'), { recursive: true });
-  writeFileSync(metadata, JSON.stringify({ databaseSha256: '0'.repeat(64) }));
-  vi.stubEnv('AGE1919_BACKUP_DIR', backupDir);
+  const validMetadata = JSON.parse(readFileSync(metadata, 'utf8'));
+  writeFileSync(metadata, JSON.stringify({ ...validMetadata, databaseSha256: '0'.repeat(64) }));
+  const savedReceipt = readFileSync(receiptPath);
   rmSync(receiptPath);
-  const pin = await runPin().then(() => 'success', (error: Error) => error.message);
+  const pin = await runPin().then(
+    () => 'success',
+    (error: Error) => error.message
+  );
   expect(existsSync(receiptPath), pin).toBe(false);
-  expect(pin).toMatch(/verified backup/);
+  expect(pin).toMatch(/verified backup/i);
+  expect(http).not.toHaveBeenCalled();
+  expect(db.$queryRaw).not.toHaveBeenCalled();
+  writeFileSync(receiptPath, savedReceipt);
+  await expect(runApply()).rejects.toThrow(/verified backup/i);
   expectNoEffects();
 });
 
@@ -461,9 +519,54 @@ it.each(['coordinated drift', 'unavailable'] as const)(
     if (variant === 'coordinated drift') {
       rows[last].imageUrl = library[last].imageUrl = image('unrelated-image-key');
     }
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })));
-    await expect(runVerify()).rejects.toThrow(/новая картинка/);
-    await expect(runApply(batches, true, true)).rejects.toThrow(/новая картинка/);
+    const url = rows[last].imageUrl;
+    const fetchFixture = http.getMockImplementation()!;
+    http.mockImplementation(async (input, init) => {
+      if (String(input) !== url) return fetchFixture(input, init);
+      if (variant === 'unavailable') return new Response(null, { status: 404 });
+      return imageResponse(webps[0], init?.method);
+    });
+    const reason =
+      variant === 'unavailable' ? /новая картинка.*HTTP 404/ : /новая картинка.*принятым WebP/;
+    await expect(runVerify()).rejects.toThrow(reason);
+    await expect(runApply(batches, true, true)).rejects.toThrow(reason);
     expectNoEffects();
   }
 );
+
+it('never requests a redirect outside the allowed UploadThing origins', async () => {
+  installResult();
+  const url = rows[0].imageUrl;
+  const fetchFixture = http.getMockImplementation()!;
+  http.mockImplementation(async (input, init) =>
+    String(input) === url
+      ? new Response(null, {
+          status: 302,
+          headers: { location: 'https://example.org/f/new-image-key-for-0' },
+        })
+      : fetchFixture(input, init)
+  );
+  await expect(runVerify()).rejects.toThrow(/новая картинка.*NETWORK_ERROR/);
+  expect(
+    http.mock.calls.every(
+      ([input, init]) => String(input).startsWith('https://utfs.io/') && init?.redirect === 'manual'
+    )
+  ).toBe(true);
+});
+
+it('rejects unsupported batch syntax before touching the ordinary catalogue', async () => {
+  writeFileSync(join(temp, 'batch-001-1.png'), Buffer.from('only an ordinary batch'));
+  process.argv = [
+    'node',
+    'test',
+    '--dir',
+    temp,
+    '--out',
+    join(temp, 'out'),
+    '--apply',
+    '--batch=001',
+  ];
+  await expect(apply()).rejects.toThrow(/Неизвестный аргумент/);
+  expect(db.category.findMany).not.toHaveBeenCalled();
+  expectNoEffects();
+});

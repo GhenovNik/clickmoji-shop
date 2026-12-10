@@ -1,9 +1,13 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { Prisma } from '@prisma/client';
+import { BACKUP_NAME_PATTERN } from '../backup/constants.mjs';
+import { databaseTargetSha256 } from '../backup/database-target.mjs';
+import { inspectCompletedBackup } from '../backup/storage.mjs';
 import {
   isAllowedImageMime,
+  isStorefrontImageUrl,
   SafeOperationalError,
 } from '../../src/lib/services/catalog-image-http';
 import {
@@ -114,25 +118,59 @@ export function readAge1919Context(kit: Age1919Kit, authPath: string) {
     stopAge1919('Ожидаются 5 разных прежних ключей');
   }
 
-  const dsn = process.env.DATABASE_URL;
-  if (!dsn) stopAge1919('Для сверки AGE-1919 требуется DATABASE_URL');
-  let database: URL;
-  try {
-    database = new URL(dsn);
-  } catch {
-    stopAge1919('DATABASE_URL не определяет целевую базу');
-  }
   return {
     targets,
     pins,
     authSha256: sha256(authText),
     kitSha256: kit.kitSha256,
-    databaseSha256: sha256(database.host.toLowerCase() + database.pathname),
   };
 }
 
 export type Age1919Context = ReturnType<typeof readAge1919Context>;
-type ProofContext = Pick<Age1919Context, 'authSha256' | 'kitSha256' | 'databaseSha256'>;
+type ProofContext = Pick<Age1919Context, 'authSha256' | 'kitSha256'> & {
+  databaseSha256: string;
+};
+type Db = Prisma.TransactionClient;
+
+export function configuredAge1919Target() {
+  const dsn = process.env.DATABASE_URL;
+  let databaseSha256: string | null = null;
+  if (dsn && !process.env.PGOPTIONS?.trim()) {
+    try {
+      const name = decodeURIComponent(new URL(dsn).pathname.slice(1));
+      databaseSha256 = databaseTargetSha256(dsn, name, 'public');
+    } catch {
+      // Never include the connection string in diagnostics.
+    }
+  }
+  if (!dsn || !databaseSha256)
+    stopAge1919('DATABASE_URL не определяет поддерживаемую цель AGE-1919');
+  return { dsn, databaseSha256 };
+}
+
+export async function checkAge1919Target(
+  db: Db,
+  target: ReturnType<typeof configuredAge1919Target>
+) {
+  const rows = await db.$queryRaw<
+    { database: string; schema: string | null; publicRelations: boolean }[]
+  >`SELECT pg_catalog.current_database()::text AS database,
+           pg_catalog.current_schema()::text AS schema,
+           (pg_catalog.to_regclass('categories') = pg_catalog.to_regclass('public.categories') AND
+            pg_catalog.to_regclass('emoji_library_items') = pg_catalog.to_regclass('public.emoji_library_items') AND
+            pg_catalog.to_regclass('stored_image_files') = pg_catalog.to_regclass('public.stored_image_files') AND
+            pg_catalog.to_regprocedure('stored_image_named_keys(text[])') = pg_catalog.to_regprocedure('public.stored_image_named_keys(text[])') AND
+            pg_catalog.to_regprocedure('stored_image_canonical_key(text)') = pg_catalog.to_regprocedure('public.stored_image_canonical_key(text)') AND
+            pg_catalog.to_regprocedure('stored_image_reference_sources()') = pg_catalog.to_regprocedure('public.stored_image_reference_sources()')) AS "publicRelations"`;
+  const row = rows.length === 1 ? rows[0] : undefined;
+  if (
+    row?.schema !== 'public' ||
+    row.publicRelations !== true ||
+    databaseTargetSha256(target.dsn, row.database, row.schema) !== target.databaseSha256
+  ) {
+    stopAge1919('Цель не подтверждена: фактическая БД или схема расходится с ожидаемой');
+  }
+}
 
 export function readAge1919Approval(path: string, context: ProofContext) {
   const bytes = readFileSync(path);
@@ -147,9 +185,27 @@ export function readAge1919Approval(path: string, context: ProofContext) {
   ) {
     stopAge1919('Допуск оператора не подтверждает точный комплект и файл замен');
   }
-  if (typeof approval.verifiedBackup !== 'string' || !approval.verifiedBackup.trim()) {
-    stopAge1919('В допуске нет имени verified backup той же Production базы');
+  if (approval.databaseSha256 !== context.databaseSha256) {
+    stopAge1919('В допуске указана другая целевая БД или схема');
   }
+  const backupDir = process.env.AGE1919_BACKUP_DIR;
+  const name = approval.verifiedBackup;
+  const match = typeof name === 'string' ? BACKUP_NAME_PATTERN.exec(name) : null;
+  if (!backupDir || !isAbsolute(backupDir) || !match || !SHA256.test(approval.backupSha256 ?? '')) {
+    stopAge1919('Нет подтверждения verified backup. Остановись у куратора');
+  }
+  let backup;
+  try {
+    backup = inspectCompletedBackup(backupDir, name, match);
+  } catch {
+    stopAge1919('Verified backup недоступен или повреждён. Остановись у куратора');
+  }
+  if (
+    backup.status !== 'complete' ||
+    backup.entry?.sha256 !== approval.backupSha256 ||
+    backup.entry?.databaseSha256 !== context.databaseSha256
+  )
+    stopAge1919('Verified backup не подтверждает ту же БД и схему. Остановись у куратора');
   return sha256(bytes);
 }
 
@@ -166,7 +222,7 @@ export type RetentionReceipt = ProofContext & {
   })[];
 };
 
-export function readAge1919Receipt(path: string, context: Age1919Context, approvalSha256?: string) {
+export function readAge1919Receipt(path: string, context: ProofContext, approvalSha256?: string) {
   const receipt = JSON.parse(readFileSync(path, 'utf8')) as RetentionReceipt;
   if (
     receipt?.authSha256 !== context.authSha256 ||
@@ -194,8 +250,6 @@ export function readAge1919Receipt(path: string, context: Age1919Context, approv
   }
   return receipt;
 }
-
-type Db = Prisma.TransactionClient;
 
 export async function readAge1919Categories(db: Db, context: Age1919Context, lock = false) {
   const names = context.targets.map(({ cell }) => cell.name);
@@ -335,12 +389,14 @@ export async function checkAppliedCategories(
   const library = await readCellLibrary(db, context);
   if (library.length !== 19) stopAge1919('Ожидаются ровно 19 привязок библиотеки');
   const keys = new Set(context.pins.map(({ key }) => key));
-  for (const [i, { cell, ref }] of context.targets.entries()) {
+  return context.targets.map(({ cell, ref, imageSha256 }, i) => {
     const row = categories[i];
     const item = library.find(({ sourceRef }) => sourceRef === ref);
     const key = storageKey(row.imageUrl);
     if (
       !row.isCustom ||
+      !row.imageUrl ||
+      !isStorefrontImageUrl(row.imageUrl) ||
       !item ||
       item.imageUrl !== row.imageUrl ||
       !key ||
@@ -354,5 +410,6 @@ export async function checkAppliedCategories(
       stopAge1919(`${cell.name}: не подтверждена привязка к ${ref}`);
     }
     keys.add(key);
-  }
+    return { name: cell.name, url: row.imageUrl, key, imageSha256 };
+  });
 }

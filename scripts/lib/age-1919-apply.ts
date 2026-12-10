@@ -9,10 +9,12 @@ import {
   type CellPlan,
 } from '../../src/lib/services/emoji-batch-import';
 import {
+  checkAge1919Target,
   checkAppliedCategories,
   checkArchiveReceipt,
   checkCategoryIds,
   checkInitialCategories,
+  configuredAge1919Target,
   readAge1919Approval,
   readAge1919Categories,
   readAge1919Context,
@@ -22,6 +24,7 @@ import {
   sha256,
   stopAge1919,
 } from './age-1919-categories';
+import { checkNewImages, readOldImages } from './age-1919-image-proof';
 
 export async function applyAge1919(options: {
   authPath: string;
@@ -29,12 +32,14 @@ export async function applyAge1919(options: {
   receiptPath: string;
   files: Map<string, BatchFiles>;
   replay: boolean;
-  openCatalog: () => Promise<PrismaClient>;
+  openCatalog: (dsn: string) => Promise<PrismaClient>;
 }) {
   const kit = readAge1919Kit();
   const context = readAge1919Context(kit, options.authPath);
-  const approval = readAge1919Approval(options.approvalPath, context);
-  const receipt = readAge1919Receipt(options.receiptPath, context, approval);
+  const target = configuredAge1919Target();
+  const proof = { ...context, databaseSha256: target.databaseSha256 };
+  const approval = readAge1919Approval(options.approvalPath, proof);
+  const receipt = readAge1919Receipt(options.receiptPath, proof, approval);
   const imagesByBatch = new Map<string, Map<number, CellImages>>();
   for (const batch of kit.batches) {
     const files = options.files.get(batch.batch);
@@ -51,17 +56,21 @@ export async function applyAge1919(options: {
     return images;
   });
 
-  const prisma = await options.openCatalog();
+  const prisma = await options.openCatalog(target.dsn);
   try {
     const result = await prisma.$transaction(
       async (tx) => {
+        await checkAge1919Target(tx, target);
         const categories = await readAge1919Categories(tx, context, true);
         checkCategoryIds(categories, receipt.categoryIds);
         await checkArchiveReceipt(tx, context, categories, receipt);
 
         if (options.replay) {
-          await checkAppliedCategories(tx, context, categories);
-          return { uploaded: 0, changed: 0 };
+          return {
+            uploaded: 0,
+            changed: 0,
+            images: await checkAppliedCategories(tx, context, categories),
+          };
         }
 
         checkInitialCategories(context, categories);
@@ -103,6 +112,10 @@ export async function applyAge1919(options: {
       },
       { timeout: 120_000 }
     );
+    if (result.images) {
+      await readOldImages(context, receipt);
+      await checkNewImages(result.images);
+    }
     console.log(
       `Applied 19 cells, uploaded ${result.uploaded} files, changed ${result.changed}, conflicts 0.`
     );
