@@ -4,11 +4,6 @@ import { prisma } from './prisma';
 import { normalizeEmail } from './auth-security';
 import { isGuestEmail } from './guest';
 
-type TokenDbClient = Pick<
-  Prisma.TransactionClient,
-  'emailVerificationToken' | 'passwordResetToken' | 'user'
->;
-
 const EMAIL_TOKEN_TTL_HOURS = 24;
 const PASSWORD_RESET_TTL_HOURS = 1;
 
@@ -85,36 +80,52 @@ export async function consumeEmailVerificationToken(email: string, token: string
   return { success: true } as const;
 }
 
-export async function createPasswordResetToken(email: string) {
+// Reset digests bind the link to a User.id. Legacy digests of the raw token alone cannot match.
+const hashPasswordResetToken = (token: string, userId: string) =>
+  hashToken(JSON.stringify(['password-reset', userId, token]));
+
+export async function createPasswordResetToken(email: string, userId: string) {
   const normalizedEmail = normalizeEmail(email);
-  const token = crypto.randomBytes(32).toString('hex');
-  const hashedToken = hashToken(token);
-  const expiresAt = new Date(Date.now() + PASSWORD_RESET_TTL_HOURS * 60 * 60 * 1000);
 
-  await prisma.passwordResetToken.deleteMany({
-    where: {
-      OR: [{ email: normalizedEmail }, { expiresAt: { lt: new Date() } }],
-    },
+  return prisma.$transaction(async (tx) => {
+    // Share the users-first lock order with redemption, password change, and deletion.
+    const users = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM users WHERE id = ${userId} AND email = ${normalizedEmail}
+        AND "isGuest" = false FOR UPDATE
+    `;
+    if (users.length === 0) return null;
+
+    const token = crypto.randomBytes(32).toString('hex');
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + PASSWORD_RESET_TTL_HOURS * 60 * 60 * 1000);
+
+    await tx.passwordResetToken.deleteMany({
+      where: {
+        OR: [{ email: normalizedEmail }, { expiresAt: { lt: now } }],
+      },
+    });
+
+    await tx.passwordResetToken.create({
+      data: { email: normalizedEmail, token: hashPasswordResetToken(token, userId), expiresAt },
+    });
+
+    return token;
   });
-
-  await prisma.passwordResetToken.create({
-    data: {
-      email: normalizedEmail,
-      token: hashedToken,
-      expiresAt,
-    },
-  });
-
-  return token;
 }
 
 export async function consumePasswordResetToken(
   email: string,
   token: string,
-  db: TokenDbClient = prisma
+  userId: string,
+  db: {
+    passwordResetToken: Pick<
+      Prisma.TransactionClient['passwordResetToken'],
+      'findFirst' | 'deleteMany'
+    >;
+  }
 ) {
   const normalizedEmail = normalizeEmail(email);
-  const hashedToken = hashToken(token);
+  const hashedToken = hashPasswordResetToken(token, userId);
   const record = await db.passwordResetToken.findFirst({
     where: {
       email: normalizedEmail,

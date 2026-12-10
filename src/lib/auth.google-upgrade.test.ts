@@ -80,15 +80,17 @@ async function armUpgrade(guestUserId = GUEST_ID, issuedAt = NOW) {
  */
 async function callback(
   instance: 'ordinary' | 'upgrade',
-  { verified = true, email = EMAIL }: { verified?: boolean; email?: string | null } = {}
+  options: { verified?: unknown; email?: string | null } = {}
 ) {
-  const options = instance === 'upgrade' ? guestUpgradeAuthOptions(false)! : authOptions;
-  const signIn = options.callbacks!.signIn!;
+  const { email = EMAIL } = options;
+  const verified = 'verified' in options ? options.verified : true;
+  const auth = instance === 'upgrade' ? guestUpgradeAuthOptions(false)! : authOptions;
+  const signIn = auth.callbacks!.signIn!;
   const user = { id: 'google-subject', email, name: 'Shopper', image: null };
   const result = await signIn({
     user,
     account: { provider: 'google', type: 'oauth', providerAccountId: 'sub' },
-    profile: { email, email_verified: verified },
+    profile: verified === undefined ? { email } : { email, email_verified: verified },
   } as unknown as SignInParams);
   return { result, user };
 }
@@ -328,4 +330,19 @@ describe('Google sign-in: ordinary behaviour never reads the upgrade (AGE-1667)'
     expect(result).toBe(false);
     expect(doubles.createUser).not.toHaveBeenCalled();
   });
+});
+
+describe('ordinary Google email verification', () => {
+  it.each([false, undefined, null, 'true'])(
+    'rejects verification claim %j before account lookup',
+    async (verified) => {
+      const { result } = await callback('ordinary', { verified });
+
+      expect(result).toBe(false);
+      expect(doubles.findUniqueUser).not.toHaveBeenCalled();
+      expect(doubles.createUser).not.toHaveBeenCalled();
+      expect(doubles.updateUser).not.toHaveBeenCalled();
+      expect(doubles.recordFunnelEvent).not.toHaveBeenCalled();
+    }
+  );
 });

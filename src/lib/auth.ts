@@ -1,4 +1,5 @@
 import { getServerSession, type NextAuthOptions } from 'next-auth';
+import type { User } from '@prisma/client';
 import Credentials from 'next-auth/providers/credentials';
 import Google from 'next-auth/providers/google';
 import bcrypt from 'bcryptjs';
@@ -41,11 +42,17 @@ const providers: NextAuthOptions['providers'] = [
         return null;
       }
 
-      const user = await prisma.user.findUnique({
-        where: { email },
-      });
-
-      if (!user || user.isGuest || !user.password) {
+      const users = await prisma.$queryRaw<
+        Pick<
+          User,
+          'id' | 'email' | 'name' | 'image' | 'role' | 'isGuest' | 'password' | 'emailVerified'
+        >[]
+      >`
+        SELECT id, email, name, image, role, "isGuest", password, "emailVerified"
+        FROM users WHERE lower(email) = ${email} LIMIT 2
+      `;
+      const [user] = users;
+      if (users.length !== 1 || user.isGuest || !user.password) {
         return null;
       }
 
@@ -184,7 +191,16 @@ export const authOptions: NextAuthOptions = {
         return true;
       }
 
-      const email = normalizeEmail((user.email || profile?.email || '') as string);
+      if (
+        !profile ||
+        !('email_verified' in profile) ||
+        profile.email_verified !== true ||
+        typeof profile.email !== 'string'
+      ) {
+        return false;
+      }
+
+      const email = normalizeEmail(profile.email);
       if (!email || isGuestEmail(email)) {
         return false;
       }

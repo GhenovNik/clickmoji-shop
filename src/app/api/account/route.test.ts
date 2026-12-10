@@ -890,9 +890,11 @@ async function seedDatabase() {
     },
   ];
 
-  // SHA-256 of 'raw-reset-token-a'
   const crypto = await import('node:crypto');
-  const hashedResetA = crypto.createHash('sha256').update('raw-reset-token-a').digest('hex');
+  const hashedResetA = crypto
+    .createHash('sha256')
+    .update(JSON.stringify(['password-reset', 'user-a', 'raw-reset-token-a']))
+    .digest('hex');
   db.resetTokens = [
     {
       id: 'rt-a',

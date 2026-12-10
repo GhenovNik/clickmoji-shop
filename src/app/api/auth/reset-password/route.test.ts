@@ -67,6 +67,12 @@ describe('POST /api/auth/reset-password', () => {
 
     expect(res.status).toBe(200);
     expect(doubles.events).toEqual(['lock:users', 'consume:token']);
+    expect(doubles.consumePasswordResetToken).toHaveBeenCalledWith(
+      BODY.email,
+      BODY.token,
+      'user_current',
+      expect.objectContaining({ user: expect.any(Object) })
+    );
     expect(doubles.txUserUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: 'user_current' } })
     );

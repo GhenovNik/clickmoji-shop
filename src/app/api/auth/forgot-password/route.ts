@@ -53,8 +53,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ message: t('api.auth.emailSentIfExists') });
     }
 
-    const token = await createPasswordResetToken(normalizedEmail);
-    await sendPasswordResetEmail({ email: normalizedEmail, token, locale });
+    const token = await createPasswordResetToken(normalizedEmail, user.id);
+    if (token) {
+      await sendPasswordResetEmail({ email: normalizedEmail, token, locale });
+    }
 
     return NextResponse.json({ message: t('api.auth.emailSentIfExists') });
   } catch (error) {

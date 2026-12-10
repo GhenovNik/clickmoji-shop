@@ -59,7 +59,7 @@ export async function POST(request: Request) {
         return { ok: false as const, reason: t('api.auth.resetLinkInvalid') };
       }
 
-      const result = await consumePasswordResetToken(normalizedEmail, token, tx);
+      const result = await consumePasswordResetToken(normalizedEmail, token, user.id, tx);
       if (!result.success) {
         return { ok: false as const, reason: result.reason };
       }
