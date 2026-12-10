@@ -51,7 +51,7 @@ async function readOldImage(name: string, url: string) {
   return { status: result.status, contentType: result.contentType, sha256: digest.digest('hex') };
 }
 
-async function main() {
+export async function main() {
   const [mode, authPath, receiptPath, ...extra] = process.argv.slice(2);
   if ((mode !== 'pin' && mode !== 'verify') || !authPath || !receiptPath || extra.length) {
     stop(
@@ -170,7 +170,7 @@ async function main() {
   }
 }
 
-main().catch((error: unknown) => {
+if (process.argv[1]?.endsWith('age-1919-retain-category-images.ts')) main().catch((error: unknown) => {
   const reason = error instanceof SafeOperationalError ? error.message : safeErrorTag(error);
   console.error(`AGE-1919: остановка у куратора (${reason})`);
   process.exitCode = 1;
