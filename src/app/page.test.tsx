@@ -1,13 +1,15 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { createTranslator } from 'next-intl';
+import { createTranslator, NextIntlClientProvider } from 'next-intl';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { imageConfigDefault } from 'next/dist/shared/lib/image-config';
 import { ImageConfigContext } from 'next/dist/shared/lib/image-config-context.shared-runtime';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import nextConfig from '../../next.config';
 import { messages } from '@/i18n/messages';
-import type { Locale } from '@/i18n/config';
+import { queryKeys } from '@/lib/query-keys';
+import { resolveLocale, type Locale } from '@/i18n/config';
 
 const { getLocaleMock, pushMock, refreshMock, updateSessionMock, useSessionMock } = vi.hoisted(
   () => ({
@@ -55,12 +57,30 @@ vi.mock('next-intl/server', () => ({
 
 import Home from './page';
 
+async function renderHome(locale: Locale) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="UTC">
+      <QueryClientProvider client={queryClient}>
+        <ImageConfigContext.Provider value={{ ...imageConfigDefault, ...nextConfig.images }}>
+          {await Home()}
+        </ImageConfigContext.Provider>
+      </QueryClientProvider>
+    </NextIntlClientProvider>
+  );
+  return queryClient;
+}
+
 describe('Home landing page', () => {
   beforeEach(() => {
     getLocaleMock.mockReset();
     pushMock.mockReset();
     refreshMock.mockReset();
     requestSessionRefreshMock.mockReset();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json([]))
+    );
     updateSessionMock.mockReset().mockResolvedValue(null);
     useSessionMock.mockReset().mockReturnValue({
       data: null,
@@ -76,11 +96,7 @@ describe('Home landing page', () => {
   for (const locale of ['ru', 'en'] as const) {
     it(`renders single Start CTA and 3 localized product UI screenshots in ${locale}`, async () => {
       getLocaleMock.mockResolvedValue(locale);
-      render(
-        <ImageConfigContext.Provider value={{ ...imageConfigDefault, ...nextConfig.images }}>
-          {await Home()}
-        </ImageConfigContext.Provider>
-      );
+      await renderHome(locale);
 
       const startLabel = locale === 'ru' ? 'Начать' : 'Start';
       expect(screen.queryAllByRole('link')).toHaveLength(0);
@@ -116,23 +132,21 @@ describe('Home landing page', () => {
 
   it('creates a server guest session on Start click and navigates to categories', async () => {
     getLocaleMock.mockResolvedValue('en');
-    const fetchMock = vi.fn(async () =>
-      Response.json({ user: { id: 'guest-1', role: 'USER', isGuest: true } }, { status: 201 })
+    const fetchMock = vi.fn(async (url: string) =>
+      url === '/api/categories'
+        ? Response.json([])
+        : Response.json({ user: { id: 'guest-1', role: 'USER', isGuest: true } }, { status: 201 })
     );
     vi.stubGlobal('fetch', fetchMock);
 
-    render(
-      <ImageConfigContext.Provider value={{ ...imageConfigDefault, ...nextConfig.images }}>
-        {await Home()}
-      </ImageConfigContext.Provider>
-    );
+    await renderHome('en');
 
     const startButton = screen.getByRole('button', { name: 'Start' });
     fireEvent.click(startButton);
     fireEvent.click(startButton);
 
     await waitFor(() => expect(pushMock).toHaveBeenCalledWith('/categories'));
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.filter(([url]) => url === '/api/auth/guest')).toHaveLength(1);
     expect(fetchMock).toHaveBeenCalledWith('/api/auth/guest', { method: 'POST' });
     expect(requestSessionRefreshMock).toHaveBeenCalledTimes(1);
     expect(refreshMock).toHaveBeenCalledTimes(1);
@@ -145,35 +159,29 @@ describe('Home landing page', () => {
       status: 'authenticated',
       update: updateSessionMock,
     });
-    const fetchMock = vi.fn();
+    const fetchMock = vi.fn(async () => Response.json([]));
     vi.stubGlobal('fetch', fetchMock);
 
-    render(
-      <ImageConfigContext.Provider value={{ ...imageConfigDefault, ...nextConfig.images }}>
-        {await Home()}
-      </ImageConfigContext.Provider>
-    );
+    await renderHome('ru');
 
     fireEvent.click(screen.getByRole('button', { name: 'Начать' }));
 
     expect(pushMock).toHaveBeenCalledWith('/categories');
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/auth/guest', { method: 'POST' });
   });
 
   it('shows a localized alert and stays on / when guest session creation fails', async () => {
     getLocaleMock.mockResolvedValue('en');
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        Response.json({ error: 'Too many attempts. Please try again later.' }, { status: 429 })
+      vi.fn(async (url: string) =>
+        url === '/api/categories'
+          ? Response.json([])
+          : Response.json({ error: 'Too many attempts. Please try again later.' }, { status: 429 })
       )
     );
 
-    render(
-      <ImageConfigContext.Provider value={{ ...imageConfigDefault, ...nextConfig.images }}>
-        {await Home()}
-      </ImageConfigContext.Provider>
-    );
+    await renderHome('en');
 
     fireEvent.click(screen.getByRole('button', { name: 'Start' }));
 
@@ -181,6 +189,63 @@ describe('Home landing page', () => {
       'Too many attempts. Please try again later.'
     );
     expect(pushMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['ru', 'en', 'es-ES'])('shows live category pictures on / for %s', async (language) => {
+    const locale = resolveLocale(undefined, language);
+    const categories = Array.from({ length: 19 }, (_, index) => ({
+      id: `category-${index}`,
+      name: `Раздел ${index}`,
+      nameEn: `Category ${index}`,
+      emoji: '📦',
+      isCustom: true,
+      imageUrl: `https://utfs.io/f/image-${index}.webp`,
+    }));
+    getLocaleMock.mockResolvedValue(locale);
+    const fetchMock = vi.fn(async () =>
+      Response.json([
+        ...categories,
+        { ...categories[0], id: 'fallback', name: 'Символ', nameEn: 'Emoji', isCustom: false },
+      ])
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await renderHome(locale);
+
+    const links = await screen.findAllByRole('link');
+    expect(links).toHaveLength(20);
+    categories.forEach((category, index) => {
+      expect(links[index]).toHaveAccessibleName(locale === 'en' ? category.nameEn : category.name);
+      expect(links[index]).toHaveAttribute('href', `/categories/${category.id}/products`);
+      const image = links[index].querySelector('img');
+      expect(image).toHaveAttribute('loading', 'lazy');
+      const imageUrl = new URL(image!.src).searchParams.get('url');
+      expect(imageUrl).toBe(category.imageUrl);
+    });
+    expect(links[19]).toHaveTextContent('📦');
+    expect(links[19].querySelector('img')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith('/api/categories');
+    const lastScreenshot = screen.getByTestId('landing-screen-grid');
+    expect(
+      lastScreenshot.compareDocumentPosition(links[0]) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+
+  it('keeps the landing CTA and screenshots usable when the category API fails', async () => {
+    getLocaleMock.mockResolvedValue('en');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ error: 'offline' }, { status: 500 }))
+    );
+
+    const queryClient = await renderHome('en');
+
+    await waitFor(() =>
+      expect(queryClient.getQueryState(queryKeys.categories())?.status).toBe('error')
+    );
+    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled();
+    expect(screen.getAllByRole('img')).toHaveLength(3);
+    expect(screen.queryAllByRole('link')).toHaveLength(0);
   });
 
   it('ships all RU and EN landing screenshot assets and uses next/image without raw img tags', () => {

@@ -1,0 +1,175 @@
+[
+  {
+    "batch": "batch-age-1919-categories-001",
+    "kind": "universal",
+    "file": "batch-age-1919-categories-001.png",
+    "cells": [
+      {
+        "cell": 1,
+        "target": "category",
+        "category": "Овощи",
+        "name": "Овощи",
+        "nameEn": "Vegetables",
+        "action": "update-image"
+      },
+      {
+        "cell": 2,
+        "target": "category",
+        "category": "Фрукты",
+        "name": "Фрукты",
+        "nameEn": "Fruits",
+        "action": "update-image"
+      },
+      {
+        "cell": 3,
+        "target": "category",
+        "category": "Молочные продукты",
+        "name": "Молочные продукты",
+        "nameEn": "Dairy",
+        "action": "update-image"
+      },
+      {
+        "cell": 4,
+        "target": "category",
+        "category": "Хлеб и выпечка",
+        "name": "Хлеб и выпечка",
+        "nameEn": "Bread & Bakery",
+        "action": "update-image"
+      },
+      {
+        "cell": 5,
+        "target": "category",
+        "category": "Мясо и мясные продукты",
+        "name": "Мясо и мясные продукты",
+        "nameEn": "Meat",
+        "action": "update-image"
+      },
+      {
+        "cell": 6,
+        "target": "category",
+        "category": "Консервы и готовая еда",
+        "name": "Консервы и готовая еда",
+        "nameEn": "Canned & Ready Food",
+        "action": "update-image"
+      },
+      {
+        "cell": 7,
+        "target": "category",
+        "category": "Бытовая химия",
+        "name": "Бытовая химия",
+        "nameEn": "Household Chemicals",
+        "action": "update-image"
+      },
+      {
+        "cell": 8,
+        "target": "category",
+        "category": "Товары для дома",
+        "name": "Товары для дома",
+        "nameEn": "Home Goods",
+        "action": "update-image"
+      },
+      {
+        "cell": 9,
+        "target": "category",
+        "category": "Аптека",
+        "name": "Аптека",
+        "nameEn": "Pharmacy",
+        "action": "update-image"
+      }
+    ]
+  },
+  {
+    "batch": "batch-age-1919-categories-002",
+    "kind": "universal",
+    "file": "batch-age-1919-categories-002.png",
+    "cells": [
+      {
+        "cell": 1,
+        "target": "category",
+        "category": "Косметика",
+        "name": "Косметика",
+        "nameEn": "Cosmetics",
+        "action": "update-image"
+      },
+      {
+        "cell": 2,
+        "target": "category",
+        "category": "Сладости",
+        "name": "Сладости",
+        "nameEn": "Sweets",
+        "action": "update-image"
+      },
+      {
+        "cell": 3,
+        "target": "category",
+        "category": "Замороженные продукты",
+        "name": "Замороженные продукты",
+        "nameEn": "Frozen",
+        "action": "update-image"
+      },
+      {
+        "cell": 4,
+        "target": "category",
+        "category": "Детское питание",
+        "name": "Детское питание",
+        "nameEn": "Baby Food",
+        "action": "update-image"
+      },
+      {
+        "cell": 5,
+        "target": "category",
+        "category": "Корм для животных",
+        "name": "Корм для животных",
+        "nameEn": "Pet Food",
+        "action": "update-image"
+      },
+      {
+        "cell": 6,
+        "target": "category",
+        "category": "Напитки",
+        "name": "Напитки",
+        "nameEn": "Beverages",
+        "action": "replace"
+      },
+      {
+        "cell": 7,
+        "target": "category",
+        "category": "Крупы и макароны",
+        "name": "Крупы и макароны",
+        "nameEn": "Grains & Pasta",
+        "action": "replace"
+      },
+      {
+        "cell": 8,
+        "target": "category",
+        "category": "Орехи и Сухофрукты",
+        "name": "Орехи и Сухофрукты",
+        "nameEn": "Nuts & Dried Fruits",
+        "action": "replace"
+      },
+      {
+        "cell": 9,
+        "target": "category",
+        "category": "Масла и соусы",
+        "name": "Масла и соусы",
+        "nameEn": "Oils & Sauces",
+        "action": "replace"
+      }
+    ]
+  },
+  {
+    "batch": "batch-age-1919-categories-003",
+    "kind": "universal",
+    "file": "batch-age-1919-categories-003.png",
+    "cells": [
+      {
+        "cell": 1,
+        "target": "category",
+        "category": "Рыба и морепродукты",
+        "name": "Рыба и морепродукты",
+        "nameEn": "Fish & Seafood",
+        "action": "replace"
+      }
+    ]
+  }
+]

@@ -99,6 +99,28 @@ describe('C3 preview-only does not open the catalogue (AGE-1667 C3 B1)', () => {
   );
 });
 
+it('previews the 19 new category cells with their own batch IDs', { timeout: 120_000 }, () => {
+  const dir = resolve(TOOL_REPO_ROOT, 'docs/emoji-batches/age-1919');
+  const out = makeTempDir('age-1919-preview-');
+  const result = runImport(
+    [
+      '--dir',
+      dir,
+      '--batch',
+      'batch-age-1919-categories-001,batch-age-1919-categories-002,batch-age-1919-categories-003',
+      '--out',
+      out,
+    ],
+    envWithout(undefined, { DATABASE_URL: SYNTHETIC_DSN })
+  );
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout).toContain('Целей: 19; каталог не проверялся');
+  const html = readFileSync(join(out, 'preview.html'), 'utf8');
+  expect(html).toContain('batch-age-1919-categories-001#1');
+  expect(html).toContain('batch-age-1919-categories-003#1');
+  expect(html).not.toContain('queue-011#1');
+});
+
 describe('the output folder never overwrites its sources (AGE-1667 C3 B2)', () => {
   it('refuses an equal folder and keeps the source bytes', { timeout: 120_000 }, () => {
     const dir = makeTempDir('c3-b2-equal-');
