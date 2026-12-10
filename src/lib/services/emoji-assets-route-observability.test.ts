@@ -175,30 +175,6 @@ describe('AC-11 blocked Google image responses reach the routes as before', () =
     expect(lines.join('\n')).not.toContain(SYNTHETIC_GOOGLE_KEY);
   });
 
-  it('falls back to a Unicode emoji in smart-create and logs the error class', async () => {
-    const { lines } = captureConsoleError();
-
-    const response = await smartCreate(
-      new Request('http://localhost:3000/api/products/smart-create', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ productName: 'молоко' }),
-      })
-    );
-    const body = await response.json();
-
-    expect(doubles.generateContentCalls).toHaveLength(1);
-    expect(response.status).toBe(200);
-    expect(body.customEmojiGenerated).toBe(false);
-    const createArgs = doubles.createProduct.mock.calls[0]?.[0] as {
-      data: Record<string, unknown>;
-    };
-    expect(createArgs.data).toMatchObject({ emoji: '🥛', isCustom: false, imageUrl: null });
-    expect(doubles.uploadFilesCalls).toHaveLength(0);
-    expect(lines.join('\n')).toMatch(/blocked/);
-    expect(lines.join('\n')).not.toContain(SYNTHETIC_GOOGLE_KEY);
-  });
-
   // The more specific class name is the one an operator needs: a blocked prompt must not be
   // reported as the generic blocked class of the finishReason table.
   it('logs a blocked prompt as blocked-prompt, not as blocked', async () => {
@@ -219,4 +195,36 @@ describe('AC-11 blocked Google image responses reach the routes as before', () =
     expect(lines.join('\n')).toContain("errorClass: 'blocked-prompt'");
     expect(lines.join('\n')).not.toContain("errorClass: 'blocked'");
   });
+});
+
+it('persists a pending Unicode emoji in smart-create without generating an image', async () => {
+  const { lines } = captureConsoleError();
+
+  const response = await smartCreate(
+    new Request('http://localhost:3000/api/products/smart-create', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ productName: 'молоко' }),
+    })
+  );
+  const body = await response.json();
+
+  expect(response.status).toBe(200);
+  expect(body.customEmojiGenerated).toBe(false);
+  expect(doubles.createProduct).toHaveBeenCalledWith(
+    expect.objectContaining({
+      data: expect.objectContaining({
+        emoji: '🥛',
+        isCustom: false,
+        imageUrl: null,
+        emojiPending: true,
+      }),
+    })
+  );
+  expect(doubles.generateContentCalls).toHaveLength(0);
+  expect(doubles.generateImagesCalls).toHaveLength(0);
+  expect(doubles.imagesGenerateCalls).toHaveLength(0);
+  expect(doubles.uploadFilesCalls).toHaveLength(0);
+  expect(lines.join('\n')).not.toMatch(/blocked/);
+  expect(lines.join('\n')).not.toContain(SYNTHETIC_GOOGLE_KEY);
 });
