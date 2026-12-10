@@ -418,3 +418,52 @@ it('does not overwrite a receipt published by a competing process', async () => 
   expect(readFileSync(receiptPath, 'utf8')).toBe('competing evidence');
   expect(readdirSync(temp).some((entry) => entry.startsWith('.age-1919-receipt-'))).toBe(false);
 });
+
+it.each(['database', 'schema'] as const)(
+  'rejects a wrong effective %s before fresh pin or apply can write',
+  async (field) => {
+    const read = db.$queryRaw.getMockImplementation()!;
+    db.$queryRaw.mockImplementation(async (strings: TemplateStringsArray) =>
+      strings.join(' ').includes('current_database')
+        ? [{ database: 'fixture', schema: 'public', publicRelations: true, [field]: 'wrong' }]
+        : read(strings)
+    );
+    const savedReceipt = readFileSync(receiptPath);
+    rmSync(receiptPath);
+    const pin = await runPin().then(() => 'success', (error: Error) => error.message);
+    expect(existsSync(receiptPath), pin).toBe(false);
+    expect(pin).toMatch(/фактическая БД или схема/);
+    writeFileSync(receiptPath, savedReceipt);
+    await expect(runApply()).rejects.toThrow(/фактическая БД или схема/);
+    expectNoEffects();
+  }
+);
+
+it('rejects a named backup of another database before fresh pin writes', async () => {
+  const approval = JSON.parse(readFileSync(approvalPath, 'utf8'));
+  const backupDir = join(temp, 'backups');
+  const metadata = join(backupDir, 'meta', `${approval.verifiedBackup}.json`);
+  mkdirSync(join(backupDir, 'meta'), { recursive: true });
+  writeFileSync(metadata, JSON.stringify({ databaseSha256: '0'.repeat(64) }));
+  vi.stubEnv('AGE1919_BACKUP_DIR', backupDir);
+  rmSync(receiptPath);
+  const pin = await runPin().then(() => 'success', (error: Error) => error.message);
+  expect(existsSync(receiptPath), pin).toBe(false);
+  expect(pin).toMatch(/verified backup/);
+  expectNoEffects();
+});
+
+it.each(['coordinated drift', 'unavailable'] as const)(
+  'rejects %s of the last new object in standalone verify and replay',
+  async (variant) => {
+    installResult();
+    const last = rows.length - 1;
+    if (variant === 'coordinated drift') {
+      rows[last].imageUrl = library[last].imageUrl = image('unrelated-image-key');
+    }
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })));
+    await expect(runVerify()).rejects.toThrow(/новая картинка/);
+    await expect(runApply(batches, true, true)).rejects.toThrow(/новая картинка/);
+    expectNoEffects();
+  }
+);
