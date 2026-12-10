@@ -7,7 +7,9 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -52,10 +54,6 @@ const run = (
 function ok(result: ReturnType<typeof run>): string {
   if (result.error || result.status !== 0) throw new Error(result.stderr || String(result.error));
   return result.stdout.trim();
-}
-
-function shellQuote(value: string): string {
-  return "'" + value.replaceAll("'", "'\\''") + "'";
 }
 
 function cluster(root: string, port: number, tcp = false) {
@@ -131,6 +129,14 @@ const sourceData = `
     ('private','Private','Private','p','a',false,'owner',now()),
     ('public','Public','Public','p','z',true,NULL,now());
 `;
+const unreferencedData = `
+  INSERT INTO categories (id,name,"nameEn",emoji,"order","updatedAt") VALUES ('obsolete','Obsolete','Obsolete','o',9,now());
+  INSERT INTO products (id,name,"nameEn",emoji,"categoryId","updatedAt") VALUES ('obsolete-p','Obsolete product','Obsolete product','o','obsolete',now());
+`;
+const obsoleteState = `SELECT (SELECT count(*) FROM categories WHERE id='obsolete'),
+  (SELECT count(*) FROM products WHERE id='obsolete-p');`;
+const preservedReferences = `SELECT (SELECT "productId" FROM items WHERE id='item'),
+  (SELECT "productId" FROM favorites WHERE id='fav');`;
 const failureTrigger = `
   CREATE SEQUENCE write_witness;
   CREATE FUNCTION refuse_late() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -237,27 +243,59 @@ describe.runIf(process.env.AGE_1896_LOCAL_POSTGRES === '1')('AGE-1896 local main
     backupSource = source;
     source.sql(schema + owner + sourceData);
     ok(run(repo, 'pg_dump', ['-Fc', '-f', join(work, 'backups', archiveName)], source.env));
-    const shim = join(root, 'bin');
+    const shim = join(root, "bin with 'quotes'");
     mkdirSync(shim);
     dockerPath = `${shim}:${process.env.PATH}`;
-    const pgDump = execFileSync('which', ['pg_dump'], { encoding: 'utf8' }).trim();
-    const pgRestore = execFileSync('which', ['pg_restore'], { encoding: 'utf8' }).trim();
+    for (const tool of ['pg_dump', 'pg_restore', 'pg_ctl', 'pg_controldata', 'psql']) {
+      symlinkSync(
+        execFileSync('which', [tool], { encoding: 'utf8' }).trim(),
+        join(shim, `${tool}-real`)
+      );
+    }
+    expect(ok(run(repo, join(shim, 'pg_restore-real'), ['--version']))).toMatch(
+      /^pg_restore \(PostgreSQL\) 17\./
+    );
     writeFileSync(
       join(shim, 'pg_dump'),
       `#!/bin/bash
 printf 'pg_dump %s\\n' "$*" >> "$ARG_LOG"
-exec ${shellQuote(pgDump)} "$@"
+exec "\${0%/*}/pg_dump-real" "$@"
 `,
       { mode: 0o700 }
     );
     writeFileSync(
       join(shim, 'pg_restore'),
       `#!/bin/bash
-printf 'pg_restore %s\\n' "$*" >> ${shellQuote(join(work, 'argv.log'))}
-${shellQuote(pgRestore)} "$@" 2> ${shellQuote(join(work, 'restore-child.stderr'))}
+bin="\${0%/*}"
+printf 'pg_restore %s\\n' "$*" >> "$bin/../work/argv.log"
+"$bin/pg_restore-real" "$@" 2> "$bin/../work/restore-child.stderr"
 status=$?
-cat ${shellQuote(join(work, 'restore-child.stderr'))} >&2
+cat "$bin/../work/restore-child.stderr" >&2
 exit "$status"
+`,
+      { mode: 0o700 }
+    );
+    for (const tool of ['pg_controldata', 'psql']) {
+      writeFileSync(
+        join(shim, tool),
+        `#!/bin/bash
+bin="\${0%/*}"
+tool="\${0##*/}"
+printf '%s %s\\n' "$tool" "$*" >> "$bin/../work/admission.log"
+exec "$bin/$tool-real" "$@"
+`,
+        { mode: 0o700 }
+      );
+    }
+    writeFileSync(
+      join(shim, 'pg_ctl'),
+      `#!/bin/bash
+bin="\${0%/*}"
+printf 'pg_ctl %s\\n' "$*" >> "$bin/../work/admission.log"
+"$bin/pg_ctl-real" "$@" || exit "$?"
+if [[ "\${!#}" == start && -f "$bin/expose-socket" ]]; then
+  chmod 0777 "\${2%/data}"/operation/socket-*/.s.PGSQL.5432
+fi
 `,
       { mode: 0o700 }
     );
@@ -265,16 +303,40 @@ exit "$status"
       join(shim, 'docker'),
       `#!/bin/bash
 printf 'docker %s\\n' "$*" >> "$ARG_LOG"
+forward=()
+forwarded_host=false
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    -e) shift; case "$1" in *=*) export "$1";; esac ;;
+    -e)
+      shift
+      case "$1" in
+        *=*) forward+=("$1") ;;
+        PGHOST)
+          [[ "$PGHOST" == host.docker.internal ]] || exit 96
+          forward+=(PGHOST=127.0.0.1)
+          forwarded_host=true ;;
+        PG[A-Z]*) forward+=("$1=\${!1}") ;;
+      esac ;;
     --mount|-v) shift ;;
-    sh) shift; script="$2"; script="\${script//\\/backups\\//backups/}"
-        export PGHOST=127.0.0.1
-        export PGPORT="\${BASELINE_PGPORT:-$PGPORT}"
-        export DATABASE_URL="\${DATABASE_URL//host.docker.internal/127.0.0.1}"
-        exec /bin/sh -c "$script" ;;
-    pg_dump) export PGHOST=127.0.0.1; shift; exec pg_dump "\${@/#\\/backups\\//backups/}" ;;
+    sh)
+      # Interpret only the old fixture commands so master still exercises the red controls.
+      path="\${2##*/backups/}"
+      path="backups/\${path%%\\\"*}"
+      case "$2" in
+        pg_dump*) set -- pg_dump -Fc -f "$path" ;;
+        pg_restore*) set -- pg_restore --clean --if-exists --no-owner --no-privileges "$path" ;;
+        *) exit 95 ;;
+      esac
+      exec env -i PATH="$PATH" ARG_LOG="$ARG_LOG" "\${forward[@]}" /bin/bash -c '
+        url="\${DATABASE_URL//host.docker.internal/127.0.0.1}"
+        tool="$1"
+        shift
+        exec "$tool" "$@" -d "$url"
+      ' fixture "$@" ;;
+    pg_dump)
+      "$forwarded_host" || exit 96
+      shift
+      exec env -i PATH="$PATH" ARG_LOG="$ARG_LOG" "\${forward[@]}" pg_dump "\${@/#\\/backups\\//backups/}" ;;
   esac
   shift
 done
@@ -341,6 +403,142 @@ exit 95
     }
   });
 
+  it.skipIf(!managed).each([
+    ['cluster identifier', /cluster identity does not match/, false, false],
+    ['database OID', /database identity does not match/, true, true],
+    ['target directory permissions', /not private/, false, false],
+    ['identity file permissions', /not private/, false, false],
+    ['data directory permissions', /not private/, false, false],
+    ['socket permissions', /not private/, true, false],
+    ['target directory symlink', /not private/, false, false],
+    ['identity file symlink', /not private/, false, false],
+    ['operation lock', /already in use or needs recovery/, false, false],
+  ] as const)(
+    'rejects invalid %s before reading or writing a catalogue or restoring',
+    { timeout: 25_000 },
+    async (kind, message, startsServer, readsOid) => {
+      const db = target(true);
+      const directory = join('/tmp', db.env.CLICKMOJI_LOCAL_TARGET!);
+      const identity = join(directory, 'identity');
+      const stamp = readFileSync(identity, 'utf8');
+      const [system, oid] = stamp.trim().split(' ');
+      const socketMarker = join(root, "bin with 'quotes'", 'expose-socket');
+      const admissionLog = join(work, 'admission.log');
+      const restoreLog = join(work, 'argv.log');
+      const exportFile = join(work, 'neon-export.json');
+      writeFileSync(exportFile, '{"categories":[]}');
+      const deniedDirectory = `${directory}-renamed`;
+      const deniedIdentity = join(directory, 'identity-renamed');
+      const lock = join(directory, 'operation');
+      let opened = 0;
+      const inert = createServer((socket) => {
+        ++opened;
+        socket.destroy();
+      });
+      await new Promise<void>((resolve) => inert.listen(0, '127.0.0.1', resolve));
+      try {
+        const address = inert.address();
+        if (!address || typeof address === 'string') throw new Error('Missing fixture address');
+        const url = `postgresql://fixture@127.0.0.1:${address.port}/${dbName}`;
+        const env = {
+          ...db.env,
+          PATH: dockerPath,
+          DATABASE_URL: url,
+          DB_TRANSFER_SOURCE_URL: url,
+          DB_TRANSFER_TARGET_URL: url,
+        };
+        switch (kind) {
+          case 'cluster identifier':
+            writeFileSync(identity, `0 ${oid}\n`);
+            break;
+          case 'database OID':
+            writeFileSync(identity, `${system} 0\n`);
+            break;
+          case 'target directory permissions':
+            chmodSync(directory, 0o755);
+            break;
+          case 'identity file permissions':
+            chmodSync(identity, 0o644);
+            break;
+          case 'data directory permissions':
+            chmodSync(join(directory, 'data'), 0o755);
+            break;
+          case 'socket permissions':
+            writeFileSync(socketMarker, '');
+            break;
+          case 'target directory symlink':
+            renameSync(directory, deniedDirectory);
+            symlinkSync(deniedDirectory, directory);
+            break;
+          case 'identity file symlink':
+            renameSync(identity, deniedIdentity);
+            symlinkSync(deniedIdentity, identity);
+            break;
+          case 'operation lock':
+            mkdirSync(lock, { mode: 0o700 });
+            break;
+        }
+        for (const [script, arg] of [
+          ['db-transfer.ts', 'import-to-local'],
+          ['db-transfer.ts', 'migrate-data'],
+          ['db-restore.ts', archiveName],
+        ]) {
+          writeFileSync(admissionLog, '');
+          writeFileSync(restoreLog, '');
+          const result = await new Promise<{ status: number; stderr: string }>(
+            (resolve, reject) => {
+              execFile(
+                tsx,
+                [join(repo, 'scripts', script), arg],
+                {
+                  cwd: work,
+                  timeout: 10_000,
+                  env: { NODE_ENV: 'test', LC_ALL: 'C', ARG_LOG: restoreLog, ...env },
+                },
+                (error, _stdout, stderr) => {
+                  if (!error || typeof error.code === 'number')
+                    resolve({ status: error?.code ?? 0, stderr });
+                  else reject(error);
+                }
+              );
+            }
+          );
+          expect.soft(result.status, script).toBe(1);
+          expect.soft(result.stderr, script).toMatch(message);
+          const log = readFileSync(admissionLog, 'utf8');
+          expect.soft(/^pg_ctl .* start$/m.test(log), script).toBe(startsServer);
+          const connections = log.split('\n').filter((line) => line.startsWith('psql '));
+          expect.soft(connections, script).toHaveLength(readsOid ? 1 : 0);
+          for (const command of connections) {
+            expect.soft(command).toContain(`-h ${directory}/operation/socket-`);
+            expect.soft(command).toContain(' -d postgres ');
+            expect.soft(command).toContain('SELECT oid FROM pg_database');
+          }
+          expect.soft(readFileSync(restoreLog, 'utf8'), script).toBe('');
+        }
+        expect.soft(opened, 'connections to an unadmitted TCP endpoint').toBe(0);
+      } finally {
+        inert.close();
+        if (existsSync(deniedDirectory)) {
+          rmSync(directory);
+          renameSync(deniedDirectory, directory);
+        }
+        if (existsSync(deniedIdentity)) {
+          rmSync(identity);
+          renameSync(deniedIdentity, identity);
+        }
+        chmodSync(directory, 0o700);
+        chmodSync(join(directory, 'data'), 0o700);
+        chmodSync(identity, 0o600);
+        writeFileSync(identity, stamp);
+        rmSync(socketMarker, { force: true });
+        if (kind === 'operation lock') rmSync(lock, { recursive: true });
+      }
+      expect(db.sql(targetState)).toBe('Old product|1|1|preserved');
+      expect(db.sql(preservedReferences)).toBe('old-p|old-p');
+    }
+  );
+
   it.each(['export/import', 'direct transfer'])(
     '#2 keeps private ownership and anonymous visibility after %s',
     async (mode) => {
@@ -381,6 +579,7 @@ exit 95
 
   it('#2 refuses legacy visibility and unknown owners before replacing the catalogue', () => {
     const db = target(true);
+    db.sql('DELETE FROM items; DELETE FROM favorites');
     writeFileSync(
       join(work, 'neon-export.json'),
       JSON.stringify({
@@ -407,11 +606,10 @@ exit 95
         ],
       })
     );
-    expect(
-      transfer(work, 'import-to-local', db.env).status,
-      'legacy visibility must be rejected'
-    ).toBe(1);
-    expect(db.sql(targetState)).toBe('Old product|1|1|preserved');
+    const legacy = transfer(work, 'import-to-local', db.env);
+    expect(legacy.status, 'legacy visibility must be rejected').toBe(1);
+    expect(legacy.stderr).toContain('Export lacks explicit product visibility or ownership');
+    expect(db.sql(targetState)).toBe('Old product|0|0|preserved');
     const rejected = target();
     rejected.sql("UPDATE users SET id = 'different-id' WHERE id = 'owner'");
     ok(transfer(work, 'export-neon', { DATABASE_URL: source.url }));
@@ -435,12 +633,12 @@ exit 95
   it.each([
     ['#1', 'import-to-local'],
     ['#5', 'migrate-data'],
-  ])('%s rolls back %s after a write and retries safely', (_, command) => {
+  ])('%s rolls back %s after a write and retries safely', { timeout: 25_000 }, (_, command) => {
     const db = target(true);
     // A successful retry has compatible IDs once the referenced rows have been moved into the source.
     source.sql(oldData.split('INSERT INTO lists')[0].replace("'o',1", "'o',3"));
     try {
-      db.sql(failureTrigger);
+      db.sql(unreferencedData + failureTrigger);
       ok(transfer(work, 'export-neon', { DATABASE_URL: source.url }));
       const env = { ...db.env, DB_TRANSFER_SOURCE_URL: source.url };
       const result = transfer(work, command, env);
@@ -449,17 +647,87 @@ exit 95
         '2'
       );
       expect(db.sql(targetState), 'independent read after failure').toBe(
-        'Old product|1|1|preserved'
+        'Obsolete product,Old product|1|1|preserved'
       );
+      expect(db.sql(obsoleteState), 'deleted rows are restored by rollback').toBe('1|1');
+      expect(db.sql(preservedReferences)).toBe('old-p|old-p');
       db.sql('DROP TRIGGER refuse_late ON products');
       ok(transfer(work, command, env));
       expect(db.sql(targetState)).toBe('Old product,Private,Public|1|1|preserved');
+      expect(db.sql(obsoleteState), 'successful retry deletes both obsolete rows').toBe('0|0');
+      expect(db.sql(preservedReferences)).toBe('old-p|old-p');
       ok(transfer(work, command, env));
       expect(db.sql(targetState)).toBe('Old product,Private,Public|1|1|preserved');
     } finally {
       source.sql("DELETE FROM categories WHERE id = 'old'");
     }
   });
+
+  const rearrangements = [
+    {
+      name: 'swaps category names and orders',
+      sql: `UPDATE categories SET name='temporary', "order"=10 WHERE id='a';
+            UPDATE categories SET name='New', "order"=1 WHERE id='z';
+            UPDATE categories SET name='Late', "order"=2 WHERE id='a';`,
+      categories: 'z:New:1,a:Late:2,old:Old:3',
+      productCategory: 'old',
+    },
+    {
+      name: 'inserts a category in the middle',
+      sql: `UPDATE categories SET "order"=4 WHERE id='old';
+            UPDATE categories SET "order"=3 WHERE id='z';
+            INSERT INTO categories (id,name,"nameEn",emoji,"order","updatedAt")
+              VALUES ('middle','Middle','Middle','m',2,now());`,
+      categories: 'a:New:1,middle:Middle:2,z:Late:3,old:Old:4',
+      productCategory: 'old',
+    },
+    {
+      name: 'replaces a category in the same name and order slot',
+      sql: `UPDATE categories SET name='temporary', "order"=10 WHERE id='old';
+            INSERT INTO categories (id,name,"nameEn",emoji,"order","updatedAt")
+              VALUES ('replacement','Old','Old','o',3,now());
+            UPDATE products SET "categoryId"='replacement' WHERE id='old-p';
+            DELETE FROM categories WHERE id='old';`,
+      categories: 'a:New:1,z:Late:2,replacement:Old:3',
+      productCategory: 'replacement',
+    },
+  ];
+  for (const command of ['import-to-local', 'migrate-data']) {
+    it.each(rearrangements)(
+      `${command} $name with references and a safe rerun`,
+      { timeout: 25_000 },
+      (fixture) => {
+        const db = target(true);
+        db.sql(`UPDATE categories SET "order"=3 WHERE id='old';` + sourceData);
+        source.sql(oldData.split('INSERT INTO lists')[0].replace("'o',1", "'o',3"));
+        try {
+          source.sql(fixture.sql);
+          const env = { ...db.env, DB_TRANSFER_SOURCE_URL: source.url };
+          if (command === 'import-to-local') {
+            ok(transfer(work, 'export-neon', { DATABASE_URL: source.url }));
+          }
+          for (const attempt of ['replacement', 'rerun']) {
+            const result = transfer(work, command, env);
+            expect(result.status, `${attempt}: ${result.stderr}`).toBe(0);
+            expect(
+              db.sql(
+                `SELECT string_agg(id || ':' || name || ':' || "order", ',' ORDER BY "order") FROM categories`
+              )
+            ).toBe(fixture.categories);
+            expect(db.sql(`SELECT "categoryId" FROM products WHERE id='old-p'`)).toBe(
+              fixture.productCategory
+            );
+            expect(db.sql(preservedReferences)).toBe('old-p|old-p');
+          }
+        } finally {
+          source.sql(`DELETE FROM categories WHERE id NOT IN ('a','z');
+          UPDATE categories SET name='temporary', "order"=10 WHERE id='a';
+          UPDATE categories SET name='Late', "order"=2 WHERE id='z';
+          UPDATE categories SET name='New', "order"=1 WHERE id='a';`);
+        }
+      }
+    );
+  }
 
   it('#6 sends a production workflow backup through Docker and pg_dump without secret argv or logs', () => {
     const yaml = readFileSync(join(repo, '.github/workflows/migrate-production.yml'), 'utf8');
@@ -511,6 +779,8 @@ exit 95
 
   it('#7 restores atomically on a late schema failure, then restores a valid archive to the admitted DB', () => {
     const db = target(true);
+    db.sql("COMMENT ON TABLE products IS 'original products table'");
+    const productTableComment = "SELECT obj_description('products'::regclass)";
     // The late post-data failure occurs after table drops, recreation and COPY.
     source.sql(
       "CREATE FUNCTION abort_index(n text) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN IF current_setting('application_name')='pg_restore' THEN RAISE EXCEPTION 'fixture-secret-1896 late fixture failure'; END IF; RETURN n; END $$; CREATE INDEX fail_after_copy ON products (abort_index(name));"
@@ -542,8 +812,11 @@ exit 95
         'fixture-secret-1896 late fixture failure'
       );
       expect(db.sql(targetState)).toBe('Old product|1|1|preserved');
+      expect(db.sql(productTableComment)).toBe('original products table');
+      expect(db.sql(preservedReferences)).toBe('old-p|old-p');
       const success = restore(work, [archiveName], env);
       expect(success.status, success.stderr).toBe(0);
+      expect(db.sql(productTableComment)).toBe('');
       expect(db.sql('SELECT current_database(), count(*) FROM products')).toBe(
         'clickmoji_target|2'
       );
