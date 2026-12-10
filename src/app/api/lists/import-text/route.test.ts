@@ -255,34 +255,85 @@ describe('POST /api/lists/import-text with products that exist in the catalog', 
 });
 
 describe('POST /api/lists/import-text with unknown products', () => {
-  it('keeps numbered products distinct while reusing a genuine duplicate in the same batch', async () => {
-    state.role = 'ADMIN';
-    const b6 = { nameRu: 'Витамин B6', nameEn: 'Vitamin B6', categoryName: 'Dairy', emoji: '📦' };
-    const b12 = { ...b6, nameRu: 'Витамин B12', nameEn: 'Vitamin B12' };
+  it.each([
+    ['Свёкла', 'Beetroot', 'Свекла', 'Beetroot', [null, null]],
+    ['Кока-кола', 'Coca-Cola', 'Кока кола', 'coca  cola', [null, null]],
+    ['Свекла.', 'Beetroot.', 'Свекла', 'Beetroot', [null, null]],
+    ['Кефир 1 л', 'Kefir 1 L', 'Кефир 2 л', 'Kefir 2 L', ['1 л', '2 л']],
+    ['Кефир', 'Kefir (1.5 L)', 'Кефир', 'Kefir 2L', [null, null]],
+  ])(
+    'reuses the product for %s (%s) and %s (%s)',
+    async (nameRu, nameEn, otherRu, otherEn, notes) => {
+      state.role = 'ADMIN';
+      const first = { nameRu, nameEn, categoryName: 'Dairy', emoji: '📦' };
+      const result = await runImport(
+        [first, { ...first, nameRu: otherRu, nameEn: otherEn }],
+        `${nameRu}\n${otherRu}`
+      );
 
-    const result = await runImport(
-      [b6, b12, { ...b6, nameRu: 'витамин   b6', nameEn: 'VITAMIN b6', note: '2 pcs' }],
-      'Vitamin B6\nVitamin B12\nVitamin B6, 2 pcs'
-    );
+      expect(result.status).toBe(200);
+      expect(result.createdProducts).toBe(1);
+      const createdId = state.products.at(-1)?.id;
+      expect(result.addedProductIds).toEqual([createdId, createdId]);
+      expect(result.itemNotes).toEqual(notes);
+      expect(result.body.results).toEqual({
+        created: [{ name: nameEn, category: 'Dairy', note: notes[0] ?? undefined }],
+        added: notes.map((note) => ({ name: nameEn, category: 'Dairy', note: note ?? undefined })),
+        skipped: [],
+        failed: [],
+        emojiOffer: { scope: 'batch-scope', available: true, reason: null },
+      });
+      expect(state.offerPendingEmoji).toHaveBeenCalledExactlyOnceWith(
+        'user-b',
+        [createdId],
+        'list-b'
+      );
+    }
+  );
 
-    expect(result.status).toBe(200);
-    const [b6Id, b12Id, repeatedId] = result.addedProductIds;
-    expect(b12Id).not.toBe(b6Id);
-    expect(repeatedId).toBe(b6Id);
-    expect(result.createdProducts).toBe(2);
-    expect(result.itemNotes).toEqual([null, null, '2 pcs']);
-    expect(result.body.results).toMatchObject({
-      created: [{ name: 'Vitamin B6' }, { name: 'Vitamin B12' }],
-      added: [{ name: 'Vitamin B6' }, { name: 'Vitamin B12' }, { name: 'Vitamin B6' }],
-      failed: [],
-      emojiOffer: { scope: 'batch-scope', available: true, reason: null },
-    });
-    expect(state.offerPendingEmoji).toHaveBeenCalledExactlyOnceWith(
-      'user-b',
-      [b6Id, b12Id],
-      'list-b'
-    );
-  });
+  it.each([
+    ['Витамин B6', 'Vitamin B6', 'Витамин B12', 'Vitamin B12'],
+    ['Витамин (B6)', 'Vitamin (B6)', 'Витамин (B12)', 'Vitamin (B12)'],
+    ['Витамин B6G', 'Vitamin B6G', 'Витамин B12G', 'Vitamin B12G'],
+  ])(
+    'keeps %s (%s) distinct from %s (%s) and reuses the first product',
+    async (ru6, en6, ru12, en12) => {
+      state.role = 'ADMIN';
+      const b6 = { nameRu: ru6, nameEn: en6, categoryName: 'Dairy', emoji: '📦' };
+      const b12 = { ...b6, nameRu: ru12, nameEn: en12 };
+
+      const result = await runImport(
+        [
+          b6,
+          b12,
+          {
+            ...b6,
+            nameRu: ru6.toLowerCase().replace(' ', '   '),
+            nameEn: en6.toUpperCase(),
+            note: '2 pcs',
+          },
+        ],
+        `${en6}\n${en12}\n${en6}, 2 pcs`
+      );
+
+      expect(result.status).toBe(200);
+      expect(result.createdProducts).toBe(2);
+      const [b6Id, b12Id] = state.products.slice(-2).map(({ id }) => id);
+      expect(result.addedProductIds).toEqual([b6Id, b12Id, b6Id]);
+      expect(result.itemNotes[2]).toContain('2 pcs');
+      expect(result.body.results).toMatchObject({
+        created: [{ name: en6 }, { name: en12 }],
+        added: [{ name: en6 }, { name: en12 }, { name: en6 }],
+        failed: [],
+        emojiOffer: { scope: 'batch-scope', available: true, reason: null },
+      });
+      expect(state.offerPendingEmoji).toHaveBeenCalledExactlyOnceWith(
+        'user-b',
+        [b6Id, b12Id],
+        'list-b'
+      );
+    }
+  );
   it('creates only the unknown product, privately, and adds all of them', async () => {
     const result = await runImport([
       milk,

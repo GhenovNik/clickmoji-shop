@@ -28,6 +28,7 @@ import {
 import {
   isValidEmoji,
   mergeNotes,
+  normalizeBatchProductName,
   normalizeProductName,
   selectCatalogForPrompt,
   splitProductNameAndNote,
@@ -213,8 +214,7 @@ async function importListText(request: Request) {
       return null;
     };
 
-    // Products created by this request have both names. Compare the pair without stripping
-    // digits or punctuation, which can distinguish products such as Vitamin B6 and Vitamin B12.
+    // Compare both model-provided names, including identifiers that the note splitter can remove.
     const createdByName = new Map<string, ImportedProduct>();
 
     for (const product of parsedProducts) {
@@ -223,9 +223,7 @@ async function importListText(request: Request) {
         const note = mergeNotes(product.note, nameNote);
         const nameRu = cleanedName || product.nameRu.trim();
         const nameEn = product.nameEn.trim();
-        const batchKey = JSON.stringify(
-          [nameRu, nameEn].map((name) => normalized(name).replace(/\s+/g, ' '))
-        );
+        const batchKey = JSON.stringify([product.nameRu, nameEn].map(normalizeBatchProductName));
         let dbProduct = findCatalogMatch(product) ?? createdByName.get(batchKey);
 
         // A category is needed only to create a missing product.

@@ -1,6 +1,11 @@
 const QUANTITY_PATTERN =
   /(\d+(?:[.,]\d+)?)\s*(%|шт|штук[а-яё]*|литр[а-яё]*|л|мл|миллилитр[а-яё]*|кг|килограмм[а-яё]*|гр|грамм[а-яё]*|г|уп|упаков[а-яё]*|пачк[а-яё]*|бут[а-яё]*|бутыл[а-яё]*|стакан[а-яё]*|ложк[а-яё]*|pcs|pieces?|l|ml|kg|g|oz|lb)(?![а-яёa-z])/giu;
 
+const STANDALONE_QUANTITY_PATTERN = new RegExp(
+  `(?<![\\p{L}\\p{N}.,])${QUANTITY_PATTERN.source}(?![\\p{L}\\p{N}])`,
+  QUANTITY_PATTERN.flags
+);
+
 const PARENTHETICAL_PATTERN = /[([{]([^)\]}]+)[)\]}]/g;
 
 const EMOJI_PATTERN =
@@ -24,6 +29,18 @@ export function normalizeProductName(value: string): string {
       .replace(PARENTHETICAL_PATTERN, ' ')
       .replace(/\d+(?:[.,]\d+)?/g, ' ')
       .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+  );
+}
+
+/** Batch matching removes quantity qualifiers and preserves identifiers such as B6, even in parentheses. */
+export function normalizeBatchProductName(value: string): string {
+  return collapse(
+    value
+      .normalize('NFC')
+      .toLocaleLowerCase('ru')
+      .replace(/ё/g, 'е')
+      .replace(STANDALONE_QUANTITY_PATTERN, ' ')
+      .replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ')
   );
 }
 
