@@ -37,6 +37,7 @@ import { offerPendingEmoji } from '@/lib/services/pending-emoji';
 export const maxDuration = 60;
 
 type CatalogProduct = CatalogProductPromptEntry & { categoryId: string };
+type ImportedProduct = Pick<CatalogProduct, 'id' | 'name' | 'nameEn' | 'categoryId'>;
 
 // Every error this handler returns (guard, body limits, rate limit, AI quota, its own checks) is
 // marked, so the import window can tell them from a gateway's JSON error.
@@ -212,14 +213,20 @@ async function importListText(request: Request) {
       return null;
     };
 
+    // Products created by this request have both names. Compare the pair without stripping
+    // digits or punctuation, which can distinguish products such as Vitamin B6 and Vitamin B12.
+    const createdByName = new Map<string, ImportedProduct>();
+
     for (const product of parsedProducts) {
       try {
         const { name: cleanedName, note: nameNote } = splitProductNameAndNote(product.nameRu);
         const note = mergeNotes(product.note, nameNote);
         const nameRu = cleanedName || product.nameRu.trim();
         const nameEn = product.nameEn.trim();
-        let dbProduct: { id: string; name: string; nameEn: string; categoryId: string } | null =
-          findCatalogMatch(product);
+        const batchKey = JSON.stringify(
+          [nameRu, nameEn].map((name) => normalized(name).replace(/\s+/g, ' '))
+        );
+        let dbProduct = findCatalogMatch(product) ?? createdByName.get(batchKey);
 
         // A category is needed only to create a missing product.
         if (!dbProduct) {
@@ -265,11 +272,7 @@ async function importListText(request: Request) {
           });
 
           createdIds.push(dbProduct.id);
-          for (const value of [nameRu, nameEn, product.nameRu]) {
-            const key = normalizeProductName(value);
-            if (key && !catalogByName.has(key))
-              catalogByName.set(key, { ...dbProduct, categoryName: product.categoryName });
-          }
+          createdByName.set(batchKey, dbProduct);
 
           results.created.push({
             name: localizedName(dbProduct, locale),

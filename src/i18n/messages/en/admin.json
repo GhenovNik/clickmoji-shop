@@ -112,6 +112,7 @@
     "aiDescriptionPlaceholder": "For example: a non-alcoholic energy drink in a metal can, silver and blue colours",
     "aiDescriptionHint": "Only used in the prompt for the AI button and not saved to the database.",
     "customImage": "Custom image",
+    "confirmDiscard": "Discard unsaved product changes?",
     "uploadImage": "Upload image",
     "selectedFile": "Selected: {name}",
     "currentImage": "Current image:",

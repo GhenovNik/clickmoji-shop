@@ -6,7 +6,10 @@ import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { useSearchParams } from 'next/navigation';
 import { useProducts } from '@/hooks/admin/useProducts';
-import ProductForm, { FormData } from '@/components/admin/products/ProductForm';
+import ProductForm, {
+  type FormData,
+  type ProductFormHandle,
+} from '@/components/admin/products/ProductForm';
 import ProductsTable from '@/components/admin/products/ProductsTable';
 import BulkImportModal from '@/components/admin/products/BulkImportModal';
 import { openModalFromTrigger } from '@/components/ui/Modal';
@@ -126,6 +129,7 @@ function CatalogProducts() {
   const [showBulkImport, setShowBulkImport] = useState(false);
 
   const formRef = useRef<HTMLDivElement>(null);
+  const productFormRef = useRef<ProductFormHandle>(null);
   const { products, loading, createProduct, updateProduct, deleteProduct, fetchProducts } =
     useProducts();
 
@@ -173,8 +177,11 @@ function CatalogProducts() {
   };
 
   const handleEdit = (product: Product) => {
-    setEditingProduct(product);
-    setShowForm(true);
+    if (product.id !== editingProduct?.id) {
+      if (productFormRef.current?.canClose() === false) return;
+      setEditingProduct(product);
+      setShowForm(true);
+    }
 
     setTimeout(() => {
       formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -193,6 +200,10 @@ function CatalogProducts() {
   const resetForm = () => {
     setEditingProduct(null);
     setShowForm(false);
+  };
+
+  const closeForm = () => {
+    if (productFormRef.current?.canClose() !== false) resetForm();
   };
 
   return (
@@ -217,7 +228,7 @@ function CatalogProducts() {
                 {t('productsPage.bulkImport')}
               </button>
               <button
-                onClick={() => setShowForm(!showForm)}
+                onClick={showForm ? closeForm : () => setShowForm(true)}
                 className="flex-1 sm:flex-none bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded-lg font-semibold transition-colors whitespace-nowrap"
               >
                 {showForm ? t('shared.cancel') : t('shared.add')}
@@ -232,10 +243,12 @@ function CatalogProducts() {
               {editingProduct ? t('productsPage.editProduct') : t('productsPage.newProduct')}
             </h2>
             <ProductForm
+              key={editingProduct ? `product:${editingProduct.id}` : 'new-product'}
+              ref={productFormRef}
               product={editingProduct}
               categories={categories}
               onSubmit={handleSubmit}
-              onCancel={resetForm}
+              onCancel={closeForm}
             />
           </div>
         )}

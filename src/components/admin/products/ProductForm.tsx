@@ -1,7 +1,7 @@
 'use client';
 
 import Image from 'next/image';
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useImperativeHandle, type Ref } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { localizedName } from '@/lib/catalog-name';
 import { IMAGE_LANGUAGES } from '@/lib/image-languages';
@@ -43,10 +43,15 @@ interface Category {
 }
 
 interface ProductFormProps {
+  ref?: Ref<ProductFormHandle>;
   product: Product | null;
   categories: Category[];
   onSubmit: (data: FormData, imageUrl?: string) => Promise<void>;
   onCancel: () => void;
+}
+
+export interface ProductFormHandle {
+  canClose: () => boolean;
 }
 
 // What the form works on: the pictures of the listed languages as the admin sees them.
@@ -95,10 +100,16 @@ function readAsDataUrl(file: File, failureMessage: string) {
   });
 }
 
-export default function ProductForm({ product, categories, onSubmit, onCancel }: ProductFormProps) {
+export default function ProductForm({
+  ref,
+  product,
+  categories,
+  onSubmit,
+  onCancel,
+}: ProductFormProps) {
   const t = useTranslations('admin');
   const locale = useLocale();
-  const [formData, setFormData] = useState<FormState>({
+  const [initialData] = useState<FormState>(() => ({
     name: product?.name || '',
     nameEn: product?.nameEn || '',
     emoji: product?.emoji || '',
@@ -108,22 +119,24 @@ export default function ProductForm({ product, categories, onSubmit, onCancel }:
     imageTextLocale: product?.imageTextLocale ?? null,
     localizedImages: localizedImagesOf(product?.localizedImages, IMAGE_LANGUAGES),
     variants: product?.variants || [],
-  });
+  }));
+  const [formData, setFormData] = useState(initialData);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [generationDescription, setGenerationDescription] = useState('');
   const dropdownRef = useRef<HTMLDivElement>(null);
   // The saved picture is the baseline for FR-3: the revert action and an ignored late
   // AI answer both fall back to it.
   const [savedImage] = useState(() => ({
-    imageUrl: product?.imageUrl ?? '',
-    imageTextLocale: product?.imageTextLocale ?? (null as string | null),
-    isCustom: product?.isCustom ?? false,
+    imageUrl: initialData.imageUrl,
+    imageTextLocale: initialData.imageTextLocale,
+    isCustom: initialData.isCustom,
     updatedAt: product?.updatedAt ?? '',
-    localizedImages: localizedImagesOf(product?.localizedImages, IMAGE_LANGUAGES),
+    localizedImages: initialData.localizedImages,
   }));
   // INV-1: every selection action bumps the sequence; an AI answer applies only while the
   // sequence still equals the value recorded at the request.
@@ -135,6 +148,24 @@ export default function ProductForm({ product, categories, onSubmit, onCancel }:
     formData.localizedImages[language] !== savedImage.localizedImages[language];
   const hasNewPicture = mainPictureChanged || IMAGE_LANGUAGES.some(languageChanged);
   const newMainPreview = selectedFile ? filePreviewUrl : formData.imageUrl || null;
+
+  useImperativeHandle(ref, () => ({
+    canClose() {
+      if (saving) return false;
+      const dirty =
+        hasNewPicture ||
+        formData.name !== initialData.name ||
+        formData.nameEn !== initialData.nameEn ||
+        formData.emoji !== initialData.emoji ||
+        formData.categoryId !== initialData.categoryId ||
+        formData.isCustom !== initialData.isCustom ||
+        formData.imageTextLocale !== initialData.imageTextLocale ||
+        (formData.variants !== initialData.variants &&
+          JSON.stringify(formData.variants) !== JSON.stringify(initialData.variants)) ||
+        generationDescription !== '';
+      return !dirty || confirm(t('productForm.confirmDiscard'));
+    },
+  }));
 
   // Every language of the picture list gets a field. English keeps its own wording; any other
   // language (listed later, or only in a test) uses the generic wording with its name or code.
@@ -256,6 +287,16 @@ export default function ProductForm({ product, categories, onSubmit, onCancel }:
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    try {
+      await saveProduct();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const saveProduct = async () => {
     const mainImageChanged =
       mainPictureChanged ||
       formData.isCustom !== savedImage.isCustom ||
@@ -709,7 +750,7 @@ export default function ProductForm({ product, categories, onSubmit, onCancel }:
       <div className="flex flex-col sm:flex-row gap-4">
         <button
           type="submit"
-          disabled={uploading}
+          disabled={saving}
           className="bg-green-600 hover:bg-green-700 text-white px-6 py-2 rounded-lg font-semibold transition-colors disabled:opacity-50"
         >
           {uploading
@@ -722,6 +763,7 @@ export default function ProductForm({ product, categories, onSubmit, onCancel }:
           <button
             type="button"
             onClick={onCancel}
+            disabled={saving}
             className="bg-gray-500 hover:bg-gray-600 text-white px-6 py-2 rounded-lg font-semibold transition-colors"
           >
             {t('shared.cancel')}

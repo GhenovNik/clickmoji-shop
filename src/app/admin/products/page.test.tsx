@@ -30,14 +30,15 @@ const [apple, pear, plum] = products as [
 ];
 
 function renderPage() {
-  const edits = vi.fn();
+  const edits = vi.fn<(url: string, body: unknown) => Promise<Response>>(async (url) =>
+    Response.json({ id: url.split('/').at(-1) })
+  );
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method === 'PUT') {
-        edits(url, JSON.parse(String(init.body)));
-        return Response.json({ id: url.split('/').at(-1) });
+        return edits(url, JSON.parse(String(init.body)));
       }
       switch (url) {
         case '/api/products':
@@ -114,9 +115,9 @@ describe('switching product records on the admin catalog page', () => {
     fireEvent.change(screen.getByDisplayValue(plum.name), { target: { value: 'Черновик сливы' } });
     fireEvent.click(await pendingEdit(apple));
 
-    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm).toHaveBeenCalledExactlyOnceWith('Сбросить несохранённые изменения товара?');
     expect(screen.getByDisplayValue('Черновик сливы')).toBeInTheDocument();
-    expect(screen.getByDisplayValue(plum.variants[0].name)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Название (RU)')).toHaveValue(plum.variants[0].name);
     expect(edits).not.toHaveBeenCalled();
 
     confirm.mockReturnValue(true);
@@ -132,5 +133,30 @@ describe('switching product records on the admin catalog page', () => {
         variants: apple.variants,
       })
     );
+  });
+
+  it('keeps the active draft when a save is in flight and then fails', async () => {
+    const { edits, confirm } = renderPage();
+    const save = Promise.withResolvers<Response>();
+    edits.mockReturnValueOnce(save.promise);
+    const alert = vi.spyOn(window, 'alert').mockImplementation(() => undefined);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    fireEvent.click(await pendingEdit(apple));
+    fireEvent.change(screen.getByDisplayValue(apple.name), {
+      target: { value: 'Черновик яблока' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
+    await waitFor(() => expect(edits).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(await pendingEdit(pear));
+    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.getByDisplayValue('Черновик яблока')).toBeInTheDocument();
+
+    save.resolve(Response.json({}, { status: 409 }));
+    await waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
+    fireEvent.click(await pendingEdit(pear));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(screen.getByDisplayValue('Черновик яблока')).toBeInTheDocument();
+    expect(edits).toHaveBeenCalledTimes(1);
   });
 });
