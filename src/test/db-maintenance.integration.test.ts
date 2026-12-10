@@ -306,6 +306,7 @@ fi
 printf 'docker %s\\n' "$*" >> "$ARG_LOG"
 forward=()
 forwarded_host=false
+forwarded_port=false
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -e)
@@ -316,6 +317,10 @@ while [ "$#" -gt 0 ]; do
           [[ "$PGHOST" == host.docker.internal ]] || exit 96
           forward+=(PGHOST=127.0.0.1)
           forwarded_host=true ;;
+        PGPORT)
+          [[ "$PGPORT" == "$FIXTURE_SOURCE_PORT" ]] || exit 96
+          forward+=("PGPORT=$PGPORT")
+          forwarded_port=true ;;
         PG[A-Z]*) forward+=("$1=\${!1}") ;;
       esac ;;
     --mount|-v) shift ;;
@@ -335,7 +340,7 @@ while [ "$#" -gt 0 ]; do
         exec "$tool" "$@" -d "$url"
       ' fixture "$@" ;;
     pg_dump)
-      "$forwarded_host" || exit 96
+      "$forwarded_host" && "$forwarded_port" || exit 96
       shift
       exec env -i PATH="$PATH" ARG_LOG="$ARG_LOG" "\${forward[@]}" pg_dump "\${@/#\\/backups\\//backups/}" ;;
   esac
@@ -496,8 +501,8 @@ exit 95
                   env: { NODE_ENV: 'test', LC_ALL: 'C', ARG_LOG: restoreLog, ...env },
                 },
                 (error, _stdout, stderr) => {
-                  if (!error || typeof error.code === 'number')
-                    resolve({ status: error?.code ?? 0, stderr });
+                  if (!error) resolve({ status: 0, stderr });
+                  else if (typeof error.code === 'number') resolve({ status: error.code, stderr });
                   else reject(error);
                 }
               );
@@ -665,11 +670,19 @@ exit 95
 
   const rearrangements = [
     {
-      name: 'swaps category names and orders',
-      sql: `UPDATE categories SET name='temporary', "order"=10 WHERE id='a';
-            UPDATE categories SET name='New', "order"=1 WHERE id='z';
-            UPDATE categories SET name='Late', "order"=2 WHERE id='a';`,
-      categories: 'z:New:1,a:Late:2,old:Old:3',
+      name: 'swaps category names',
+      sql: `UPDATE categories SET name='temporary' WHERE id='a';
+            UPDATE categories SET name='New' WHERE id='z';
+            UPDATE categories SET name='Late' WHERE id='a';`,
+      categories: 'a:Late:1,z:New:2,old:Old:3',
+      productCategory: 'old',
+    },
+    {
+      name: 'swaps category orders',
+      sql: `UPDATE categories SET "order"=10 WHERE id='a';
+            UPDATE categories SET "order"=1 WHERE id='z';
+            UPDATE categories SET "order"=2 WHERE id='a';`,
+      categories: 'z:Late:1,a:New:2,old:Old:3',
       productCategory: 'old',
     },
     {
@@ -738,6 +751,7 @@ exit 95
     const env = {
       PATH: dockerPath,
       ARG_LOG: log,
+      FIXTURE_SOURCE_PORT: String(testPort),
       GITHUB_WORKSPACE: repo,
       PROD_DATABASE_URL: backupSource.url,
       DATABASE_URL: backupSource.url,
@@ -807,11 +821,16 @@ exit 95
       expect(readFileSync(join(work, 'restore-child.stderr'), 'utf8')).toContain(
         'fixture-secret-1896 late fixture failure'
       );
+      expect
+        .soft(db.sql(productTableComment), 'the dropped table retains its original comment')
+        .toBe('original products table');
       expect(db.sql(targetState)).toBe('Old product|1|1|preserved');
-      expect(db.sql(productTableComment)).toBe('original products table');
       expect(db.sql(preservedReferences)).toBe('old-p|old-p');
       const success = restore(work, [archiveName], env);
       expect(success.status, success.stderr).toBe(0);
+      expect(readFileSync(join(work, 'restore-child.stderr'), 'utf8')).not.toContain(
+        'password file'
+      );
       expect(db.sql(productTableComment)).toBe('');
       expect(db.sql('SELECT current_database(), count(*) FROM products')).toBe(
         'clickmoji_target|2'
