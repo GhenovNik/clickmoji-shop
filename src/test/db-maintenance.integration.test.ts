@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -37,12 +37,12 @@ const run = (
   cwd: string,
   file: string,
   args: string[],
-  extra: NodeJS.ProcessEnv = {},
+  extra: Record<string, string | undefined> = {},
   input?: string
 ) =>
   spawnSync(file, args, {
     cwd,
-    env: { PATH: process.env.PATH, LC_ALL: 'C', ...extra },
+    env: { NODE_ENV: 'test', PATH: process.env.PATH, LC_ALL: 'C', ...extra },
     encoding: 'utf8',
     timeout: 25_000,
     input,
@@ -132,8 +132,10 @@ const sourceData = `
     ('public','Public','Public','p','z',true,NULL,now());
 `;
 const failureTrigger = `
+  CREATE SEQUENCE write_witness;
   CREATE FUNCTION refuse_late() RETURNS trigger LANGUAGE plpgsql AS $$
   BEGIN
+    PERFORM nextval('write_witness');
     IF NEW.name = 'Public' THEN RAISE EXCEPTION 'late fixture failure'; END IF;
     RETURN NEW;
   END; $$;
@@ -153,11 +155,11 @@ describe.runIf(process.env.AGE_1896_LOCAL_POSTGRES === '1')('AGE-1896 local main
   let work: string;
   let dockerPath: string;
 
-  function transfer(cwd: string, command: string, extra: NodeJS.ProcessEnv) {
+  function transfer(cwd: string, command: string, extra: Record<string, string | undefined>) {
     return run(cwd, tsx, [join(repo, 'scripts/db-transfer.ts'), command], extra);
   }
 
-  function restore(cwd: string, file: string[], extra: NodeJS.ProcessEnv) {
+  function restore(cwd: string, file: string[], extra: Record<string, string | undefined>) {
     return run(cwd, tsx, [join(repo, 'scripts/db-restore.ts'), ...file], {
       PATH: dockerPath,
       ARG_LOG: join(cwd, 'argv.log'),
@@ -174,6 +176,7 @@ describe.runIf(process.env.AGE_1896_LOCAL_POSTGRES === '1')('AGE-1896 local main
       pg.sql(schema + owner + (old ? oldData : ''));
       return {
         env: {
+          CLICKMOJI_LOCAL_TARGET: undefined,
           DATABASE_URL: pg.url,
           DB_TRANSFER_TARGET_URL: pg.url,
           BASELINE_PGHOST: pg.env.PGHOST,
@@ -192,7 +195,7 @@ describe.runIf(process.env.AGE_1896_LOCAL_POSTGRES === '1')('AGE-1896 local main
     }
     const id = ok(run(repo, tsx, [launcher, 'init']));
     directories.push(join('/tmp', id));
-    const env = { CLICKMOJI_LOCAL_TARGET: id };
+    const env: Record<string, string> = { CLICKMOJI_LOCAL_TARGET: id };
     const sql = (query: string) =>
       ok(run(repo, tsx, [launcher, 'psql', '-XAt', '-v', 'ON_ERROR_STOP=1', '-c', query], env));
     sql(schema + owner + (old ? oldData : ''));
@@ -250,8 +253,11 @@ exec ${shellQuote(pgDump)} "$@"
     writeFileSync(
       join(shim, 'pg_restore'),
       `#!/bin/bash
-printf 'pg_restore %s\\n' "$*" >> "$ARG_LOG"
-exec ${shellQuote(pgRestore)} "$@"
+printf 'pg_restore %s\\n' "$*" >> ${shellQuote(join(work, 'argv.log'))}
+${shellQuote(pgRestore)} "$@" 2> ${shellQuote(join(work, 'restore-child.stderr'))}
+status=$?
+cat ${shellQuote(join(work, 'restore-child.stderr'))} >&2
+exit "$status"
 `,
       { mode: 0o700 }
     );
@@ -299,24 +305,34 @@ exit 95
       for (const host of ['127.0.0.1', 'localhost']) {
         const url = `postgresql://fixture@${host}:${address.port}/${dbName}?connect_timeout=1`;
         for (const command of ['import-to-local', 'migrate-data']) {
-          const child = spawn(tsx, [join(repo, 'scripts/db-transfer.ts'), command], {
-            cwd: work,
-            env: {
-              PATH: process.env.PATH,
-              DATABASE_URL: url,
-              DB_TRANSFER_SOURCE_URL: url,
-              DB_TRANSFER_TARGET_URL: url,
-            },
-            stdio: 'ignore',
+          const status = await new Promise((resolve, reject) => {
+            execFile(
+              tsx,
+              [join(repo, 'scripts/db-transfer.ts'), command],
+              {
+                cwd: work,
+                timeout: 10_000,
+                env: {
+                  NODE_ENV: 'test',
+                  PATH: process.env.PATH,
+                  DATABASE_URL: url,
+                  DB_TRANSFER_SOURCE_URL: url,
+                  DB_TRANSFER_TARGET_URL: url,
+                  CLICKMOJI_LOCAL_TARGET: 'cm-local-000000',
+                },
+              },
+              (error) => {
+                if (!error || typeof error.code === 'number') resolve(error?.code ?? 0);
+                else reject(error);
+              }
+            );
           });
-          expect(
-            await new Promise((resolve, reject) => {
-              child.once('error', reject);
-              child.once('close', resolve);
-            })
-          ).toBe(1);
+          expect(status).toBe(1);
         }
-        const rejected = restore(work, [archiveName], { DATABASE_URL: url });
+        const rejected = restore(work, [archiveName], {
+          DATABASE_URL: url,
+          CLICKMOJI_LOCAL_TARGET: 'cm-local-000000',
+        });
         expect.soft(rejected.status, 'restore rejects the supplied URL').toBe(1);
       }
       expect(connections, 'no attempted connection to any supplied target or alias').toBe(0);
@@ -331,7 +347,22 @@ exit 95
       const db = target();
       if (mode === 'export/import') {
         ok(transfer(work, 'export-neon', { DATABASE_URL: source.url }));
-        ok(transfer(work, 'import-to-local', db.env));
+        ok(
+          transfer(
+            work,
+            'import-to-local',
+            managed
+              ? {
+                  ...db.env,
+                  DATABASE_URL: source.url,
+                  DB_TRANSFER_TARGET_URL: source.url,
+                  PGHOSTADDR: '127.0.0.1',
+                  PGDATABASE: dbName,
+                  PGPORT: String(testPort),
+                }
+              : db.env
+          )
+        );
       } else {
         ok(transfer(work, 'migrate-data', { ...db.env, DB_TRANSFER_SOURCE_URL: source.url }));
       }
@@ -391,6 +422,16 @@ exit 95
     expect(rejected.sql('SELECT count(*) FROM categories')).toBe('0');
   });
 
+  it('#5 refuses a replacement that would cascade into local lists and favorites', () => {
+    const db = target(true);
+    const result = transfer(work, 'migrate-data', {
+      ...db.env,
+      DB_TRANSFER_SOURCE_URL: source.url,
+    });
+    expect(result.status, 'the replacement omits a locally referenced product').toBe(1);
+    expect(db.sql(targetState)).toBe('Old product|1|1|preserved');
+  });
+
   it.each([
     ['#1', 'import-to-local'],
     ['#5', 'migrate-data'],
@@ -404,6 +445,9 @@ exit 95
       const env = { ...db.env, DB_TRANSFER_SOURCE_URL: source.url };
       const result = transfer(work, command, env);
       expect(result.status, 'a late insertion must fail').toBe(1);
+      expect(db.sql('SELECT last_value FROM write_witness'), 'the trigger saw earlier writes').toBe(
+        '2'
+      );
       expect(db.sql(targetState), 'independent read after failure').toBe(
         'Old product|1|1|preserved'
       );
@@ -453,7 +497,10 @@ exit 95
       const argv = readFileSync(log, 'utf8');
       expect(argv).toMatch(/^docker /m);
       expect(argv).toMatch(/^pg_dump /m);
-      expect.soft(argv, 'argv').not.toContain('fixture-secret-1896');
+      for (const tool of ['docker', 'pg_dump']) {
+        const command = argv.split('\n').find((line) => line.startsWith(`${tool} `));
+        expect.soft(command, `${tool} argv`).not.toContain('fixture-secret-1896');
+      }
       expect.soft(result.stdout, 'stdout').not.toContain('fixture-secret-1896');
       expect.soft(result.stderr, 'stderr').not.toContain('fixture-secret-1896');
     }
@@ -466,7 +513,7 @@ exit 95
     const db = target(true);
     // The late post-data failure occurs after table drops, recreation and COPY.
     source.sql(
-      "CREATE FUNCTION abort_index(n text) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN IF current_setting('application_name')='pg_restore' THEN RAISE EXCEPTION 'late fixture failure'; END IF; RETURN n; END $$; CREATE INDEX fail_after_copy ON products (abort_index(name));"
+      "CREATE FUNCTION abort_index(n text) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN IF current_setting('application_name')='pg_restore' THEN RAISE EXCEPTION 'fixture-secret-1896 late fixture failure'; END IF; RETURN n; END $$; CREATE INDEX fail_after_copy ON products (abort_index(name));"
     );
     try {
       const failed = 'fail-late.dump';
@@ -491,6 +538,9 @@ exit 95
       };
       const failure = restore(work, [failed], env);
       expect(failure.status, 'restore fails at post-data index creation').toBe(1);
+      expect(readFileSync(join(work, 'restore-child.stderr'), 'utf8')).toContain(
+        'fixture-secret-1896 late fixture failure'
+      );
       expect(db.sql(targetState)).toBe('Old product|1|1|preserved');
       const success = restore(work, [archiveName], env);
       expect(success.status, success.stderr).toBe(0);
@@ -499,7 +549,15 @@ exit 95
       );
       expect(source.sql('SELECT count(*) FROM products')).toBe('2');
       const args = readFileSync(argv, 'utf8');
-      expect(args.match(/^pg_restore /gm)).toHaveLength(2);
+      const commands = args.split('\n').filter((line) => line.startsWith('pg_restore '));
+      expect(commands).toHaveLength(2);
+      for (const command of commands) {
+        expect(command).toContain(`-h /tmp/${db.env.CLICKMOJI_LOCAL_TARGET}/operation/socket-`);
+        expect(command).toContain('-d clickmoji_target');
+      }
+      expect(existsSync(join('/tmp', db.env.CLICKMOJI_LOCAL_TARGET ?? '', 'operation'))).toBe(
+        false
+      );
       expect(args, 'restore argv').not.toContain('fixture-secret-1896');
       for (const result of [failure, success]) {
         expect(result.stdout, 'restore stdout').not.toContain('fixture-secret-1896');
@@ -507,6 +565,29 @@ exit 95
       }
     } finally {
       source.sql('DROP INDEX fail_after_copy; DROP FUNCTION abort_index(text)');
+    }
+  });
+
+  it('#6 keeps restore credentials out of each process argv and both output streams', () => {
+    const db = target();
+    const broken = 'invalid.dump';
+    writeFileSync(join(work, 'backups', broken), 'invalid archive fixture');
+    const log = join(work, 'argv.log');
+    for (const name of [archiveName, broken]) {
+      writeFileSync(log, '');
+      const result = restore(work, [name], {
+        ...db.env,
+        DATABASE_URL: db.env.DATABASE_URL ?? source.url,
+        PGPASSWORD: password,
+      });
+      expect(result.status).toBe(name === archiveName ? 0 : 1);
+      const commands = readFileSync(log, 'utf8').trim().split('\n');
+      expect(commands.some((line) => line.startsWith('pg_restore '))).toBe(true);
+      for (const command of commands) {
+        expect.soft(command, 'restore process argv').not.toContain('fixture-secret-1896');
+      }
+      expect.soft(result.stdout, 'restore stdout').not.toContain('fixture-secret-1896');
+      expect.soft(result.stderr, 'restore stderr').not.toContain('fixture-secret-1896');
     }
   });
 

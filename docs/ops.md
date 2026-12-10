@@ -147,10 +147,12 @@ models (e.g. `gemini-3.1-flash-lite-image`, `imagen-4.0-*`) also fail closed bef
 - Deploy migrations (prod): `npx prisma migrate deploy`
 - Seed data: `npx prisma db seed`
 - Backup **local development** DB (plaintext, to the gitignored `backups/*.dump`; local only, never production): `npm run db:backup`
-- Restore **local development** DB from the latest local backup (local only): `npm run db:restore`
-- Restore **local development** DB from a specific local file (local only): `npm run db:restore -- clickmoji-YYYYMMDD-HHMMSS.dump`
-- Both run `pg_dump` / `pg_restore` in the `postgres:17-alpine` image: production is PostgreSQL 17.11
-  and a `pg_dump` 16 client refuses a 17 server.
+- Restore into a managed local database with `npm run db:restore`. Set up the target below first.
+  With no file name, restore picks the regular `.dump` file with the newest modification time.
+  Equal timestamps are resolved by ascending file name. Use `npm run db:restore -- NAME.dump`
+  to choose a specific file in `backups/`.
+- Backup uses the `postgres:17-alpine` Docker image. Restore and target setup use PostgreSQL 17
+  tools on the local `PATH`.
 - Production backups must be access-controlled, monitored, and restore-tested; encryption with `age` is enabled explicitly for production (`BACKUP_ENCRYPT=1`), while development runs unencrypted by default (`BACKUP_ENCRYPT=0`, explicit B35 exception for protected `backups/`).
 - Do not publish or retain database copies in GitHub artifacts, releases, caches, or repository
   files, even encrypted. The only runner exception is the temporary migration restore check
@@ -2021,9 +2023,49 @@ Execute using `tsx`:
 - Lists: `npx tsx scripts/db-lists.ts --help`
 - Files: `npx tsx scripts/db-files.ts --help`
 - Transfer: `npx tsx scripts/db-transfer.ts --help`
-  - `migrate-data` requires `DB_TRANSFER_SOURCE_URL` (source database) and `DB_TRANSFER_TARGET_URL` (target database); neither has a default value.
+  - `export-neon` reads `DATABASE_URL` and writes the Git-ignored `neon-export.json` in the
+    working directory. The file contains private catalogue data and stable owner IDs.
+  - `import-to-local` reads that export. `migrate-data` reads the source selected by
+    `DB_TRANSFER_SOURCE_URL`. Both require the managed target below.
+  - Load the target schema and the matching users first. The transfer preserves product IDs,
+    visibility, and owner IDs. An export with unknown visibility, a missing owner, or a
+    replacement that would remove products referenced by lists, history, or favorites fails
+    without changing the catalogue.
+
 - Primary catalog image audit: `vercel env run -e production -- npm run audit:catalog-images` (read-only DB check + actual HTTP `GET` image verification within bounded time/bytes, rejecting non-200, `HEAD`/`GET` mismatches, and non-image/HTML payloads; prints only item names, HTTP/status codes, and aggregate counts)
 - Primary catalog image repair: `vercel env run -e production -- npm run db:repair-catalog-images -- --plan <plan.json>` (dry-run by default; validates replacement URLs against the storefront `next.config.ts` `remotePatterns` contract before HTTP/DB, requires proven `404`/`410` absence on old URLs and `GET` 200 image bytes on new URLs, and treats `429`/`503`/ambiguous states as `UNKNOWN`; add `--apply` for atomic `Serializable` update)
+
+### Managed local database targets
+
+From a trusted checkout with PostgreSQL 17 on `PATH`, allocate an empty local database and use
+its ID for the current shell.
+
+```bash
+target_id="$(npx tsx scripts/db-target.ts init)" &&
+  export CLICKMOJI_LOCAL_TARGET="$target_id"
+```
+
+The initializer creates a private `/tmp/cm-local-*` directory and records the cluster system
+identifier and the database OID. The ID selects that directory. For each operation, the launcher
+checks its ownership, permissions, and cluster identity, starts that PostgreSQL cluster with
+TCP disabled and a fresh private Unix socket, and verifies the database OID through the
+cluster's maintenance database.
+Only then does the launcher pass the socket, port, user, and database to the client. Restore
+uses those same settings in a child process with its own minimal environment. PostgreSQL
+connection environment variables and the database name recorded by the archive cannot select
+the target. Use archives from trusted sources.
+
+The socket authorization lasts for the operation. The launcher stops PostgreSQL and removes
+the socket when it finishes. The ID can be used for a later operation on the same local data.
+A remaining operation directory after a forced stop prevents reuse until the operator checks
+that the cluster is stopped and clears the stale operation directory. Use only the local
+account's trusted checkout and PostgreSQL binaries. Treat the target directory as temporary
+private data.
+
+Restore a backup to populate the target schema, or use
+`npx tsx scripts/db-target.ts psql` with SQL from a trusted source. The same command can inspect
+the result from a new connection. You can then run `npx tsx scripts/db-transfer.ts import-to-local`
+or `npx tsx scripts/db-transfer.ts migrate-data` against the managed target.
 
 ### Primary catalog image audit and repair (AGE-1667)
 

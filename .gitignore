@@ -66,6 +66,8 @@ nul
 
 /src/generated/prisma
 /backups/
+/neon-export.json
+/neon-export.json.*.partial
 
 # Internal planning notes are kept outside the public repository surface.
 /docs/kb/
