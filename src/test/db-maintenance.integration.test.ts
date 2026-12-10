@@ -151,7 +151,8 @@ const targetState = `SELECT (SELECT string_agg(name,',' ORDER BY name) FROM prod
   (SELECT count(*) FROM items), (SELECT count(*) FROM favorites),
   (SELECT value FROM restore_sentinel);`;
 
-describe.runIf(process.env.AGE_1896_LOCAL_POSTGRES === '1')('AGE-1896 local maintenance', () => {
+const describeLocal = describe.runIf(process.env.AGE_1896_LOCAL_POSTGRES === '1');
+describeLocal('AGE-1896 local maintenance', { timeout: 25_000 }, () => {
   let root: string;
   let source: ReturnType<typeof cluster>;
   let backupSource: ReturnType<typeof cluster>;
@@ -415,7 +416,6 @@ exit 95
     ['operation lock', /already in use or needs recovery/, false, false],
   ] as const)(
     'rejects invalid %s before reading or writing a catalogue or restoring',
-    { timeout: 25_000 },
     async (kind, message, startsServer, readsOid) => {
       const db = target(true);
       const directory = join('/tmp', db.env.CLICKMOJI_LOCAL_TARGET!);
@@ -633,7 +633,7 @@ exit 95
   it.each([
     ['#1', 'import-to-local'],
     ['#5', 'migrate-data'],
-  ])('%s rolls back %s after a write and retries safely', { timeout: 25_000 }, (_, command) => {
+  ])('%s rolls back %s after a write and retries safely', (_, command) => {
     const db = target(true);
     // A successful retry has compatible IDs once the referenced rows have been moved into the source.
     source.sql(oldData.split('INSERT INTO lists')[0].replace("'o',1", "'o',3"));
@@ -693,40 +693,36 @@ exit 95
     },
   ];
   for (const command of ['import-to-local', 'migrate-data']) {
-    it.each(rearrangements)(
-      `${command} $name with references and a safe rerun`,
-      { timeout: 25_000 },
-      (fixture) => {
-        const db = target(true);
-        db.sql(`UPDATE categories SET "order"=3 WHERE id='old';` + sourceData);
-        source.sql(oldData.split('INSERT INTO lists')[0].replace("'o',1", "'o',3"));
-        try {
-          source.sql(fixture.sql);
-          const env = { ...db.env, DB_TRANSFER_SOURCE_URL: source.url };
-          if (command === 'import-to-local') {
-            ok(transfer(work, 'export-neon', { DATABASE_URL: source.url }));
-          }
-          for (const attempt of ['replacement', 'rerun']) {
-            const result = transfer(work, command, env);
-            expect(result.status, `${attempt}: ${result.stderr}`).toBe(0);
-            expect(
-              db.sql(
-                `SELECT string_agg(id || ':' || name || ':' || "order", ',' ORDER BY "order") FROM categories`
-              )
-            ).toBe(fixture.categories);
-            expect(db.sql(`SELECT "categoryId" FROM products WHERE id='old-p'`)).toBe(
-              fixture.productCategory
-            );
-            expect(db.sql(preservedReferences)).toBe('old-p|old-p');
-          }
-        } finally {
-          source.sql(`DELETE FROM categories WHERE id NOT IN ('a','z');
+    it.each(rearrangements)(`${command} $name with references and a safe rerun`, (fixture) => {
+      const db = target(true);
+      db.sql(`UPDATE categories SET "order"=3 WHERE id='old';` + sourceData);
+      source.sql(oldData.split('INSERT INTO lists')[0].replace("'o',1", "'o',3"));
+      try {
+        source.sql(fixture.sql);
+        const env = { ...db.env, DB_TRANSFER_SOURCE_URL: source.url };
+        if (command === 'import-to-local') {
+          ok(transfer(work, 'export-neon', { DATABASE_URL: source.url }));
+        }
+        for (const attempt of ['replacement', 'rerun']) {
+          const result = transfer(work, command, env);
+          expect(result.status, `${attempt}: ${result.stderr}`).toBe(0);
+          expect(
+            db.sql(
+              `SELECT string_agg(id || ':' || name || ':' || "order", ',' ORDER BY "order") FROM categories`
+            )
+          ).toBe(fixture.categories);
+          expect(db.sql(`SELECT "categoryId" FROM products WHERE id='old-p'`)).toBe(
+            fixture.productCategory
+          );
+          expect(db.sql(preservedReferences)).toBe('old-p|old-p');
+        }
+      } finally {
+        source.sql(`DELETE FROM categories WHERE id NOT IN ('a','z');
           UPDATE categories SET name='temporary', "order"=10 WHERE id='a';
           UPDATE categories SET name='Late', "order"=2 WHERE id='z';
           UPDATE categories SET name='New', "order"=1 WHERE id='a';`);
-        }
       }
-    );
+    });
   }
 
   it('#6 sends a production workflow backup through Docker and pg_dump without secret argv or logs', () => {
