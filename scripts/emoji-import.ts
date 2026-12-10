@@ -2,6 +2,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { PrismaClient } from '@prisma/client';
+import { applyAge1919 } from './lib/age-1919-apply';
+import { AGE1919_BATCHES, AGE1919_DIR, stopAge1919 } from './lib/age-1919-categories';
+import { SafeOperationalError, safeErrorTag } from '../src/lib/services/catalog-image-http';
 import {
   DEFAULT_DETAIL_THRESHOLD_BYTES,
   DEFAULT_STYLE_REFS_DIR,
@@ -41,6 +44,8 @@ import {
 //       opt-in C6 reconciliation with a local database; fails closed without DATABASE_URL.
 //   DATABASE_URL=... UPLOADTHING_TOKEN=... npx tsx scripts/emoji-import.ts --apply ...   (implies --check-catalog)
 //   ... --replace-auth <file.json>   the old URLs of the replaced categories (required for --apply)
+// AGE-1919 writes require the exact selection, operator approval and retention receipt described in
+// docs/emoji-batches/age-1919/README.md.
 // Without --apply nothing is written: the normalized pictures, style refs and preview.html go to --out.
 // --out must be a different folder from --dir (also through a symlink or a hard link): sources are never overwritten.
 // DATABASE_URL is read from the environment only, never from .env. The replacement file is never
@@ -49,7 +54,7 @@ import {
 const MANIFESTS = [
   'docs/emoji-batches/manifest.json',
   'docs/emoji-batches/queue-manifest.json',
-  'docs/emoji-batches/age-1919/manifest.json',
+  `${AGE1919_DIR}/manifest.json`,
 ];
 
 // A rebuild that was killed, or a recovery that has not finished, leaves .emoji-rebuild.lock behind. The
@@ -298,7 +303,8 @@ async function openCatalog(): Promise<PrismaClient> {
 export async function main() {
   const dir = resolve(expandHome(argument('--dir') ?? '~/Downloads/clickmoji-batches'));
   const out = resolve(expandHome(argument('--out') ?? join(dir, 'preview')));
-  const only = argument('--batch') ? argumentBatches(argument('--batch')!) : undefined;
+  const batchArgument = argument('--batch');
+  const only = batchArgument ? argumentBatches(batchArgument) : undefined;
   const apply = process.argv.includes('--apply');
   const checkCatalog = apply || process.argv.includes('--check-catalog');
   const threshold = parseDetailThreshold(argument('--detail-threshold'));
@@ -317,7 +323,6 @@ export async function main() {
   const manifest = MANIFESTS.flatMap(
     (path) => JSON.parse(readFileSync(path, 'utf8')) as ManifestBatch[]
   );
-  const batches = manifest.filter((batch) => !only || only.includes(batch.batch));
   // A requested batch that the manifest lacks (an old manifest after the historical generator ran)
   // would otherwise give an empty preview and an empty apply, with no warning (AGE-1465).
   const unknownBatches = (only ?? []).filter((id) => !manifest.some((batch) => batch.batch === id));
@@ -330,6 +335,51 @@ export async function main() {
   // Before any read of a picture and before any write: the sources and every planned output stay apart.
   const batchFilesById = new Map(
     manifest.map((batch) => [batch.batch, findBatchFiles(dir, batch.batch)] as const)
+  );
+  const age1919Flags = ['--age-1919-approval', '--age-1919-receipt', '--age-1919-replay'];
+  const age1919Requested = process.argv.some(
+    (arg, index) =>
+      age1919Flags.includes(arg) ||
+      (arg === '--batch' &&
+        argumentBatches(process.argv[index + 1] ?? '').some((id) => AGE1919_BATCHES.includes(id)))
+  );
+  const implicitAge1919 =
+    !only &&
+    AGE1919_BATCHES.some((id) => {
+      const files = batchFilesById.get(id);
+      return files && (files.sheet || files.sheetEn || files.cells.size > 0);
+    });
+  if (apply && (age1919Requested || implicitAge1919)) {
+    if (
+      only?.length !== 3 ||
+      !AGE1919_BATCHES.every((id) => only.includes(id)) ||
+      process.argv.filter((arg) => arg === '--batch').length !== 1
+    ) {
+      stopAge1919('Укажи явно все три пачки AGE-1919 одним --batch');
+    }
+    const approvalPath = argument('--age-1919-approval');
+    const receiptPath = argument('--age-1919-receipt');
+    const authPath = argument('--replace-auth');
+    if (!approvalPath || !receiptPath || !authPath) {
+      stopAge1919('AGE-1919 требует --age-1919-approval, --age-1919-receipt и --replace-auth');
+    }
+    try {
+      return await applyAge1919({
+        approvalPath: expandHome(approvalPath),
+        receiptPath: expandHome(receiptPath),
+        authPath: expandHome(authPath),
+        files: batchFilesById,
+        replay: process.argv.includes('--age-1919-replay'),
+        openCatalog,
+      });
+    } catch (error) {
+      if (error instanceof SafeOperationalError) throw error;
+      stopAge1919(`Остановка у куратора (${safeErrorTag(error)})`);
+    }
+  }
+  // The ordinary write path never handles an AGE-1919 batch.
+  const batches = manifest.filter(
+    ({ batch }) => (!only || only.includes(batch)) && (!apply || !AGE1919_BATCHES.includes(batch))
   );
   const canonicalOut = canonicalPath(out);
   if (manifest.some((batch) => isPathInside(canonicalPath(join(dir, batch.batch)), canonicalOut))) {

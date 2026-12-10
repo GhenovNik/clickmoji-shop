@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { Prisma, PrismaClient } from '@prisma/client';
+import { existsSync, linkSync, mkdtempSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { PrismaClient } from '@prisma/client';
 import { createPrismaPgAdapter } from '../src/lib/prisma-adapter';
 import {
   probeImageUrl,
@@ -8,25 +9,23 @@ import {
   safeErrorTag,
 } from '../src/lib/services/catalog-image-http';
 import {
-  normalizeCatalogName,
-  parseReplacementAuthorization,
-  type ManifestBatch,
-} from '../src/lib/services/emoji-batch-import';
-import {
-  canonicalStoredImageKey,
-  isClaimableStoredFileKey,
-  namedStoredFileKeys,
-} from '../src/lib/services/stored-image-references';
+  archiveRows,
+  checkAppliedCategories,
+  checkArchiveReceipt,
+  checkCategoryIds,
+  checkInitialCategories,
+  readAge1919Approval,
+  readAge1919Categories,
+  readAge1919Context,
+  readAge1919Kit,
+  readAge1919Receipt,
+  readArchiveEvidence,
+  stopAge1919 as stop,
+  type OldImageProof,
+  type RetentionReceipt,
+} from './lib/age-1919-categories';
 
-const MANIFEST = 'docs/emoji-batches/age-1919/manifest.json';
-const TAG = 'age-1919-retained';
-const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
-
-function stop(message: string): never {
-  throw new SafeOperationalError('AGE_1919_RETENTION', message);
-}
-
-async function readOldImage(name: string, url: string) {
+async function readOldImage(name: string, url: string): Promise<OldImageProof> {
   const digest = createHash('sha256');
   const result = await probeImageUrl(url, {
     requireHttps: true,
@@ -51,127 +50,105 @@ async function readOldImage(name: string, url: string) {
   return { status: result.status, contentType: result.contentType, sha256: digest.digest('hex') };
 }
 
+function publishReceipt(path: string, receipt: RetentionReceipt) {
+  // A crash before the link leaves only a private temporary file. The final name never
+  // contains a partial receipt and cannot overwrite either a competing receipt or a symlink.
+  const temp = mkdtempSync(join(dirname(path), '.age-1919-receipt-'));
+  const pending = join(temp, 'receipt.json');
+  try {
+    writeFileSync(pending, JSON.stringify(receipt, null, 2) + '\n', { mode: 0o600, flush: true });
+    linkSync(pending, path);
+  } finally {
+    rmSync(pending, { force: true });
+    rmdirSync(temp);
+  }
+}
+
+function checkDownloads(receipt: RetentionReceipt, downloads: OldImageProof[]) {
+  if (
+    downloads.some(
+      ({ status, contentType, sha256 }, i) =>
+        receipt.retained[i].status !== status ||
+        receipt.retained[i].contentType !== contentType ||
+        receipt.retained[i].sha256 !== sha256
+    )
+  )
+    stop('Содержимое или HTTP-метаданные прежних URL расходятся с квитанцией');
+}
+
 export async function main() {
-  const [mode, authPath, receiptPath, ...extra] = process.argv.slice(2);
-  if ((mode !== 'pin' && mode !== 'verify') || !authPath || !receiptPath || extra.length) {
+  const [mode, authPath, receiptPath, approvalPath, ...extra] = process.argv.slice(2);
+  if (
+    !authPath ||
+    !receiptPath ||
+    extra.length ||
+    !((mode === 'pin' && approvalPath) || (mode === 'verify' && !approvalPath))
+  ) {
     stop(
-      'Использование: age-1919-retain-category-images.ts pin|verify <replace-auth.json> <receipt.json>'
+      'Использование: age-1919-retain-category-images.ts pin <replace-auth.json> <receipt.json> <approval.json> | verify <replace-auth.json> <receipt.json>'
     );
   }
 
-  const manifest = JSON.parse(readFileSync(MANIFEST, 'utf8')) as ManifestBatch[];
-  const targets = manifest.flatMap(({ cells }) =>
-    cells.filter(({ action }) => action === 'replace')
-  );
-  const authText = readFileSync(authPath, 'utf8');
-  const auth = parseReplacementAuthorization(JSON.parse(authText), manifest, manifest);
-  const existingReceipt =
-    mode === 'verify' || existsSync(receiptPath) ? readFileSync(receiptPath, 'utf8') : null;
-  const manifestNames = targets.map(({ name }) => name);
-  const pins = targets.map(({ name, nameEn }) => {
-    const { expectedImageUrl, expectedIsCustom } = auth.get(normalizeCatalogName(name))!;
-    const key = canonicalStoredImageKey(expectedImageUrl);
-    if (!key || !isClaimableStoredFileKey(key))
-      stop(`${name}: нужен канонический ключ UploadThing`);
-    // Keep the original request URL (including its query) with a distinct library identity.
-    const imageUrl = `${expectedImageUrl.split('#', 1)[0]}#${TAG}`;
-    return { name, nameEn, key, expectedImageUrl, expectedIsCustom, imageUrl };
-  });
-  if (pins.length !== 5 || new Set(pins.map(({ key }) => key)).size !== 5) {
-    stop('Ожидаются 5 замен и 5 разных прежних ключей');
-  }
+  const context = readAge1919Context(readAge1919Kit(), authPath);
+  const approvalSha256 = approvalPath ? readAge1919Approval(approvalPath, context) : undefined;
+  const existing =
+    mode === 'verify' || existsSync(receiptPath)
+      ? readAge1919Receipt(receiptPath, context, approvalSha256)
+      : null;
 
   const db = new PrismaClient({ adapter: createPrismaPgAdapter() });
   try {
-    async function readCategories(client: Prisma.TransactionClient, lock: boolean) {
-      const rows = await client.$queryRaw<
-        Array<{
-          id: string;
-          name: string;
-          nameEn: string;
-          imageUrl: string | null;
-          isCustom: boolean;
-        }>
-      >`
-        SELECT id, name, "nameEn", "imageUrl", "isCustom"
-        FROM categories WHERE name IN (${Prisma.join(manifestNames)})
-        ORDER BY id ${lock ? Prisma.sql`FOR UPDATE` : Prisma.empty}
-      `;
-      return pins.map((pin) => {
-        const row = rows.find(({ name }) => name === pin.name);
-        if (!row || row.nameEn !== pin.nameEn)
-          stop(`${pin.name}: строка категории не совпала с манифестом`);
-        const matchesOld = row.imageUrl === pin.expectedImageUrl;
-        if (
-          mode === 'pin'
-            ? !matchesOld || row.isCustom !== pin.expectedIsCustom
-            : matchesOld || !row.imageUrl || !row.isCustom
-        ) {
-          stop(`${pin.name}: неожиданное состояние категории для ${mode}`);
-        }
-        return row.id;
-      });
-    }
-
-    const categoryIds = await readCategories(db, false);
+    const initial = await readAge1919Categories(db, context);
+    if (mode === 'pin') checkInitialCategories(context, initial);
     const downloads = await Promise.all(
-      pins.map(({ name, expectedImageUrl }) => readOldImage(name, expectedImageUrl))
+      context.pins.map(({ name, expectedImageUrl }) => readOldImage(name, expectedImageUrl))
     );
+    if (existing) checkDownloads(existing, downloads);
+
     const receipt = await db.$transaction(async (tx) => {
-      const ids = await readCategories(tx, mode === 'pin');
-      if (ids.some((id, index) => id !== categoryIds[index])) stop('Изменились ID категорий');
-      const rows = pins.map(({ name, nameEn, imageUrl }, index) => ({
-        name,
-        nameEn,
-        imageUrl,
-        source: 'upload',
-        tags: [TAG],
-        sourceRef: `${TAG}:${ids[index]}`,
-      }));
-      if (mode === 'pin') {
-        await tx.emojiLibraryItem.createMany({ data: rows, skipDuplicates: true });
+      const categories = await readAge1919Categories(tx, context, true);
+      checkCategoryIds(
+        categories,
+        initial.map(({ id }) => id)
+      );
+      if (mode === 'pin') checkInitialCategories(context, categories);
+
+      if (existing) {
+        checkCategoryIds(categories, existing.categoryIds);
+        await checkArchiveReceipt(tx, context, categories, existing);
+        if (mode === 'verify') await checkAppliedCategories(tx, context, categories);
+        return null;
       }
-      const keys = pins.map(({ key }) => key);
-      const unavailable = await tx.storedImageFile.count({
-        where: { key: { in: keys }, state: { not: 'active' } },
+
+      await tx.emojiLibraryItem.createMany({
+        data: archiveRows(context, categories),
+        skipDuplicates: true,
       });
-      const named = await namedStoredFileKeys(tx, keys);
-      const references = await tx.$queryRaw<
-        Array<{ id: string; sourceRef: string; url: string; key: string }>
-      >`
-        SELECT l.id, l."sourceRef", s.url, stored_image_canonical_key(s.url) AS key
-        FROM emoji_library_items l
-        JOIN stored_image_reference_sources() s
-          ON s.source_table = 'emoji_library_items' AND s.row_id = l.id AND s.column_name = 'imageUrl'
-        WHERE l."sourceRef" IN (${Prisma.join(rows.map(({ sourceRef }) => sourceRef))})
-          AND l.source = 'upload' AND ${TAG} = ANY(l.tags)
-      `;
-      const evidence = rows.map(({ name, sourceRef, imageUrl }, index) => {
-        const key = keys[index];
-        const ref = references.find(
-          (item) => item.sourceRef === sourceRef && item.url === imageUrl && item.key === key
-        );
-        if (unavailable || !named.has(key) || !ref)
-          stop(`${name}: нет подтверждённой независимой ссылки библиотеки`);
-        return { name, categoryId: ids[index], libraryId: ref.id, sourceRef, ...downloads[index] };
-      });
-      const proof =
-        JSON.stringify({ authSha256: sha256(authText), retained: evidence }, null, 2) + '\n';
-      if (existingReceipt !== null && existingReceipt !== proof) {
-        stop('Расходятся исходная квитанция, источники ссылок или содержимое прежних URL');
-      }
-      return proof;
+      const evidence = await readArchiveEvidence(tx, context, categories);
+      return {
+        authSha256: context.authSha256,
+        kitSha256: context.kitSha256,
+        databaseSha256: context.databaseSha256,
+        approvalSha256: approvalSha256!,
+        categoryIds: categories.map(({ id }) => id),
+        retained: evidence.map((row, i) => ({ ...row, ...downloads[i] })),
+      };
     });
 
-    if (existingReceipt === null) writeFileSync(receiptPath, receipt, { flag: 'wx', mode: 0o600 });
-    console.log(`AGE-1919 ${mode}: 5/5 прежних URL читаются, 5/5 независимых ссылок подтверждены`);
+    if (receipt) publishReceipt(receiptPath, receipt);
+    const bindings = mode === 'verify' ? ', 19/19 новых привязок подтверждены' : '';
+    console.log(
+      `AGE-1919 ${mode}: 5/5 прежних URL читаются, 5/5 независимых ссылок подтверждены${bindings}`
+    );
   } finally {
     await db.$disconnect();
   }
 }
 
-if (process.argv[1]?.endsWith('age-1919-retain-category-images.ts')) main().catch((error: unknown) => {
-  const reason = error instanceof SafeOperationalError ? error.message : safeErrorTag(error);
-  console.error(`AGE-1919: остановка у куратора (${reason})`);
-  process.exitCode = 1;
-});
+if (process.argv[1]?.endsWith('age-1919-retain-category-images.ts')) {
+  main().catch((error: unknown) => {
+    const reason = error instanceof SafeOperationalError ? error.message : safeErrorTag(error);
+    console.error(`AGE-1919: остановка у куратора (${reason})`);
+    process.exitCode = 1;
+  });
+}

@@ -1,6 +1,15 @@
 // @vitest-environment node
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -13,7 +22,12 @@ const { db, upload, probe } = vi.hoisted(() => ({
     product: { findMany: vi.fn() },
     productVariant: { findMany: vi.fn() },
     category: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
-    emojiLibraryItem: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), createMany: vi.fn() },
+    emojiLibraryItem: {
+      findMany: vi.fn(),
+      findUnique: vi.fn(),
+      create: vi.fn(),
+      createMany: vi.fn(),
+    },
     storedImageFile: { count: vi.fn() },
     $queryRaw: vi.fn(),
     $transaction: vi.fn(),
@@ -25,16 +39,29 @@ const { db, upload, probe } = vi.hoisted(() => ({
 
 vi.mock('@prisma/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@prisma/client')>()),
-  PrismaClient: class { constructor() { return db; } },
+  PrismaClient: class {
+    constructor() {
+      return db;
+    }
+  },
 }));
 vi.mock('../../src/lib/prisma-adapter', () => ({ createPrismaPgAdapter: vi.fn() }));
 vi.mock('../../src/lib/services/emoji-assets', () => ({ uploadNormalizedEmojiImage: upload }));
 vi.mock('uploadthing/server', () => ({ UTApi: class {} }));
 vi.mock('../../src/lib/services/emoji-batch-import', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/lib/services/emoji-batch-import')>()),
-  readBatchImages: async (batch: ManifestBatch) => new Map(batch.cells.map(({ cell }) => [
-    cell, { ru: readFileSync(join(kit, 'normalized', `${batch.batch}-${cell}.webp`)) },
-  ])),
+  readBatchImages: async (batch: ManifestBatch) =>
+    new Map(
+      batch.cells.map(({ cell }) => [
+        cell,
+        {
+          ru:
+            `${batch.batch}#${cell}` === wrongImage
+              ? Buffer.from('changed')
+              : readFileSync(join(kit, 'normalized', `${batch.batch}-${cell}.webp`)),
+        },
+      ])
+    ),
 }));
 vi.mock('../../src/lib/services/catalog-image-http', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/lib/services/catalog-image-http')>()),
@@ -60,6 +87,7 @@ let rows: ReturnType<typeof categoryRows>;
 let library: ReturnType<typeof appliedLibrary>;
 let pins: ReturnType<typeof archiveRows>;
 let archiveEvidence: typeof pins;
+let wrongImage: string | undefined;
 
 function categoryRows() {
   return cells.map(({ cell }, i) => ({
@@ -87,12 +115,14 @@ function appliedLibrary() {
 }
 
 function archiveRows() {
-  return rows.filter(({ imageUrl }) => imageUrl !== null).map((row) => ({
-    id: `archived-${row.id}`,
-    sourceRef: `${tag}:${row.id}`,
-    url: `${row.imageUrl}#${tag}`,
-    key: row.imageUrl!.split('/').at(-1)!,
-  }));
+  return rows
+    .filter(({ imageUrl }) => imageUrl !== null)
+    .map((row) => ({
+      id: `archived-${row.id}`,
+      sourceRef: `${tag}:${row.id}`,
+      url: `${row.imageUrl}#${tag}`,
+      key: row.imageUrl!.split('/').at(-1)!,
+    }));
 }
 
 beforeEach(() => {
@@ -107,45 +137,66 @@ beforeEach(() => {
   library = [];
   pins = archiveRows();
   archiveEvidence = pins;
-  const auth = JSON.stringify({ replacements: rows.filter(({ imageUrl }) => imageUrl).map(
-    ({ name, imageUrl, isCustom }) => ({ category: name, expectedImageUrl: imageUrl, expectedIsCustom: isCustom })
-  ) });
+  wrongImage = undefined;
+  const auth = JSON.stringify({
+    replacements: rows
+      .filter(({ imageUrl }) => imageUrl)
+      .map(({ name, imageUrl, isCustom }) => ({
+        category: name,
+        expectedImageUrl: imageUrl,
+        expectedIsCustom: isCustom,
+      })),
+  });
   const kitSha256 = sha256(readFileSync(join(kit, 'SHA256SUMS')));
   const approval = JSON.stringify({
     issue: 'AGE-1919',
     decision: 'accepted',
     operatorDecision: 'Synthetic decision fixture',
+    verifiedBackup: 'fixture-verified-backup',
     kitSha256,
     authSha256: sha256(auth),
   });
-  const retained = rows.filter(({ imageUrl }) => imageUrl).map(({ name, id }, i) => ({
-    name,
-    categoryId: id,
-    libraryId: pins[i].id,
-    sourceRef: pins[i].sourceRef,
-    status: 200,
-    contentType: 'image/png',
-    sha256: sha256(''),
-  }));
+  const retained = rows
+    .filter(({ imageUrl }) => imageUrl)
+    .map(({ name, id }, i) => ({
+      name,
+      categoryId: id,
+      libraryId: pins[i].id,
+      sourceRef: pins[i].sourceRef,
+      status: 200,
+      contentType: 'image/png',
+      sha256: sha256(''),
+    }));
   writeFileSync(authPath, auth);
   writeFileSync(approvalPath, approval);
-  writeFileSync(receiptPath, JSON.stringify({
-    authSha256: sha256(auth),
-    kitSha256,
-    approvalSha256: sha256(approval),
-    databaseSha256: sha256('127.0.0.1:1/fixture'),
-    categoryIds: rows.map(({ id }) => id),
-    retained,
-  }, null, 2) + '\n');
+  writeFileSync(
+    receiptPath,
+    JSON.stringify(
+      {
+        authSha256: sha256(auth),
+        kitSha256,
+        approvalSha256: sha256(approval),
+        databaseSha256: sha256('127.0.0.1:1/fixture'),
+        categoryIds: rows.map(({ id }) => id),
+        retained,
+      },
+      null,
+      2
+    ) + '\n'
+  );
   db.$transaction.mockImplementation(async (work) => work(db));
   db.$queryRaw.mockImplementation(async (strings: TemplateStringsArray) => {
     const query = strings.join(' ');
-    if (query.includes('stored_image_named_keys')) return archiveEvidence.map(({ key }) => ({ key }));
+    if (query.includes('stored_image_named_keys'))
+      return archiveEvidence.map(({ key }) => ({ key }));
     if (query.includes('stored_image_reference_sources')) return archiveEvidence;
+    if (query.includes('FOR SHARE')) return archiveEvidence;
     return rows;
   });
   db.category.findMany.mockImplementation(async () => rows);
-  db.category.findUnique.mockImplementation(async ({ where }) => rows.find(({ id }) => where.id === id));
+  db.category.findUnique.mockImplementation(async ({ where }) =>
+    rows.find(({ id }) => where.id === id)
+  );
   db.category.updateMany.mockImplementation(async ({ where, data }) => {
     const row = rows.find(({ id }) => where.id === id);
     Object.assign(row!, data);
@@ -154,8 +205,8 @@ beforeEach(() => {
   db.product.findMany.mockResolvedValue([]);
   db.productVariant.findMany.mockResolvedValue([]);
   db.emojiLibraryItem.findMany.mockImplementation(async () => library);
-  db.emojiLibraryItem.findUnique.mockImplementation(async ({ where }) =>
-    library.find(({ sourceRef }) => sourceRef === where.sourceRef) ?? null
+  db.emojiLibraryItem.findUnique.mockImplementation(
+    async ({ where }) => library.find(({ sourceRef }) => sourceRef === where.sourceRef) ?? null
   );
   db.emojiLibraryItem.create.mockImplementation(async ({ data }) => {
     const row = { ...data, id: `stored-${data.sourceRef}` };
@@ -176,9 +227,17 @@ afterEach(() => {
 });
 
 function runApply(selected: string[] | undefined = batches, proof = true, replay = false) {
-  process.argv = ['node', 'test', '--dir', kit, '--out', join(temp, 'out'), '--apply',
+  process.argv = [
+    'node',
+    'test',
+    '--dir',
+    kit,
+    '--out',
+    join(temp, 'out'),
+    '--apply',
     ...(selected ? ['--batch', selected.join(',')] : []),
-    '--replace-auth', authPath,
+    '--replace-auth',
+    authPath,
     ...(proof ? ['--age-1919-approval', approvalPath, '--age-1919-receipt', receiptPath] : []),
     ...(replay ? ['--age-1919-replay'] : []),
   ];
@@ -192,6 +251,18 @@ function installResult() {
 
 function runVerify() {
   process.argv = ['node', 'test', 'verify', authPath, receiptPath];
+  return retain();
+}
+
+function runPin(approved = true) {
+  process.argv = [
+    'node',
+    'test',
+    'pin',
+    authPath,
+    receiptPath,
+    ...(approved ? [approvalPath] : []),
+  ];
   return retain();
 }
 
@@ -231,10 +302,48 @@ it('rejects a valid-looking receipt whose final archive row is absent from the t
   expectNoEffects();
 });
 
+it('rejects an archive row visible only after the lock read', async () => {
+  const read = db.$queryRaw.getMockImplementation()!;
+  db.$queryRaw.mockImplementation(async (strings: TemplateStringsArray) =>
+    strings.join(' ').includes('FOR SHARE') ? archiveEvidence.slice(0, 4) : read(strings)
+  );
+  await expect(runApply()).rejects.toThrow(/независимой ссылки/);
+  expectNoEffects();
+});
+
 it('rejects approval of a different preview', async () => {
   const approval = JSON.parse(readFileSync(approvalPath, 'utf8'));
   writeFileSync(approvalPath, JSON.stringify({ ...approval, kitSha256: '0'.repeat(64) }));
   await expect(runApply()).rejects.toThrow(/комплект/);
+  expectNoEffects();
+});
+
+it('rejects an operator file without a verified backup reference', async () => {
+  const approval = JSON.parse(readFileSync(approvalPath, 'utf8'));
+  writeFileSync(approvalPath, JSON.stringify({ ...approval, verifiedBackup: '' }));
+  await expect(runApply()).rejects.toThrow(/verified backup/);
+  expectNoEffects();
+});
+
+it('rejects a receipt from a different database before opening the catalogue', async () => {
+  vi.stubEnv('DATABASE_URL', 'postgresql://fixture:fixture@127.0.0.1:1/other-fixture');
+  await expect(runApply()).rejects.toThrow(/квитанция.*базой/i);
+  expect(db.$transaction).not.toHaveBeenCalled();
+  expectNoEffects();
+});
+
+it('rejects a different normalized image in the last cell before any upload', async () => {
+  wrongImage = cells.at(-1)!.ref;
+  await expect(runApply()).rejects.toThrow(/картинка не совпадает/);
+  expectNoEffects();
+});
+
+it('rejects a stale category identity and an already staged library cell before any upload', async () => {
+  rows[0].id = 'different-category';
+  await expect(runApply()).rejects.toThrow(/ID категорий/);
+  rows[0].id = 'category-0';
+  library = [appliedLibrary().at(-1)!];
+  await expect(runApply()).rejects.toThrow(/первой записи/);
   expectNoEffects();
 });
 
@@ -272,4 +381,40 @@ it('an explicitly requested replay checks all bindings and performs no upload or
   installResult();
   await runApply(batches, true, true);
   expectNoEffects();
+});
+
+it('pin requires the operator file before HTTP or database effects', async () => {
+  await expect(runPin(false)).rejects.toThrow(/approval.json/);
+  expect(probe).not.toHaveBeenCalled();
+  expect(db.$transaction).not.toHaveBeenCalled();
+  expectNoEffects();
+});
+
+it('recovers a missing receipt after the archive transaction commits', async () => {
+  receiptPath = join(temp, 'not-yet-created', 'retained.json');
+  await expect(runPin()).rejects.toThrow(/ENOENT/);
+  expect(db.emojiLibraryItem.createMany).toHaveBeenCalledTimes(1);
+  expect(existsSync(receiptPath)).toBe(false);
+  mkdirSync(join(temp, 'not-yet-created'));
+  await expect(runPin()).resolves.toBeUndefined();
+  expect(db.emojiLibraryItem.createMany).toHaveBeenLastCalledWith(
+    expect.objectContaining({ skipDuplicates: true })
+  );
+  expect(JSON.parse(readFileSync(receiptPath, 'utf8')).retained).toHaveLength(5);
+  expect(statSync(receiptPath).mode & 0o777).toBe(0o600);
+  expect(readdirSync(join(temp, 'not-yet-created'))).toEqual(['retained.json']);
+  await expect(runPin()).resolves.toBeUndefined();
+  expect(db.emojiLibraryItem.createMany).toHaveBeenCalledTimes(2);
+});
+
+it('does not overwrite a receipt published by a competing process', async () => {
+  rmSync(receiptPath);
+  db.$transaction.mockImplementationOnce(async (work) => {
+    const result = await work(db);
+    writeFileSync(receiptPath, 'competing evidence', { flag: 'wx' });
+    return result;
+  });
+  await expect(runPin()).rejects.toThrow(/EEXIST/);
+  expect(readFileSync(receiptPath, 'utf8')).toBe('competing evidence');
+  expect(readdirSync(temp).some((entry) => entry.startsWith('.age-1919-receipt-'))).toBe(false);
 });
