@@ -17,6 +17,8 @@ const state = vi.hoisted(() => ({
   failCreate: false,
   failItem: false,
   rateLimited: false,
+  role: 'USER',
+  offerPendingEmoji: vi.fn(),
   record: vi.fn(),
 }));
 
@@ -37,8 +39,10 @@ vi.mock('@google/genai', () => ({
 }));
 
 vi.mock('@/lib/auth-guards', () => ({
-  requireUser: async () => ({ session: { user: { id: 'user-b', role: 'USER' } } }),
+  requireUser: async () => ({ session: { user: { id: 'user-b', role: state.role } } }),
 }));
+
+vi.mock('@/lib/services/pending-emoji', () => ({ offerPendingEmoji: state.offerPendingEmoji }));
 
 vi.mock('@/lib/auth-security', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/auth-security')>();
@@ -157,6 +161,10 @@ beforeEach(() => {
   state.failCreate = false;
   state.failItem = false;
   state.rateLimited = false;
+  state.role = 'USER';
+  state.offerPendingEmoji
+    .mockReset()
+    .mockResolvedValue({ scope: 'batch-scope', available: true, reason: null });
   state.record.mockReset().mockResolvedValue(true);
   state.products = [
     catalogProduct('milk', 'Молоко', 'Milk', 'cat-dairy'),
@@ -200,6 +208,18 @@ describe('POST /api/lists/import-text with products that exist in the catalog', 
     expect(result.createdProducts).toBe(0);
   });
 
+  it('still matches a numbered name approximately against the existing catalog', async () => {
+    state.products.push(catalogProduct('vitamin', 'Витамин B6', 'Vitamin B6', 'cat-dairy'));
+    const result = await runImport(
+      [{ nameRu: 'Витамин B12', nameEn: 'Vitamin B12', categoryName: 'Dairy', emoji: '📦' }],
+      'Vitamin B12'
+    );
+
+    expect(result.status).toBe(200);
+    expect(result.addedProductIds).toEqual(['vitamin']);
+    expect(result.createdProducts).toBe(0);
+  });
+
   it('keeps the valid entries and reports a malformed one as failed', async () => {
     const result = await runImport([
       milk,
@@ -235,6 +255,34 @@ describe('POST /api/lists/import-text with products that exist in the catalog', 
 });
 
 describe('POST /api/lists/import-text with unknown products', () => {
+  it('keeps numbered products distinct while reusing a genuine duplicate in the same batch', async () => {
+    state.role = 'ADMIN';
+    const b6 = { nameRu: 'Витамин B6', nameEn: 'Vitamin B6', categoryName: 'Dairy', emoji: '📦' };
+    const b12 = { ...b6, nameRu: 'Витамин B12', nameEn: 'Vitamin B12' };
+
+    const result = await runImport(
+      [b6, b12, { ...b6, nameRu: 'витамин   b6', nameEn: 'VITAMIN b6', note: '2 pcs' }],
+      'Vitamin B6\nVitamin B12\nVitamin B6, 2 pcs'
+    );
+
+    expect(result.status).toBe(200);
+    const [b6Id, b12Id, repeatedId] = result.addedProductIds;
+    expect(b12Id).not.toBe(b6Id);
+    expect(repeatedId).toBe(b6Id);
+    expect(result.createdProducts).toBe(2);
+    expect(result.itemNotes).toEqual([null, null, '2 pcs']);
+    expect(result.body.results).toMatchObject({
+      created: [{ name: 'Vitamin B6' }, { name: 'Vitamin B12' }],
+      added: [{ name: 'Vitamin B6' }, { name: 'Vitamin B12' }, { name: 'Vitamin B6' }],
+      failed: [],
+      emojiOffer: { scope: 'batch-scope', available: true, reason: null },
+    });
+    expect(state.offerPendingEmoji).toHaveBeenCalledExactlyOnceWith(
+      'user-b',
+      [b6Id, b12Id],
+      'list-b'
+    );
+  });
   it('creates only the unknown product, privately, and adds all of them', async () => {
     const result = await runImport([
       milk,
