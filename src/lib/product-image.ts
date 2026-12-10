@@ -49,20 +49,27 @@ export function localizedImagesOf(raw: unknown, languages?: readonly string[]): 
  * 4. the main picture, whatever its text;
  * 5. no candidate: the caller shows the emoji.
  */
-export function productPictureCandidates(picture: ProductPicture, locale: string): string[] {
+export function productPictureChoices(picture: ProductPicture, locale: string) {
   const main = filledUrl(picture.imageUrl);
   const pictures = localizedImagesOf(picture.localizedImages);
   const textLocale = picture.imageTextLocale || null;
   const mainHasNoText = textLocale === null || textLocale === TEXT_LOCALE_NONE;
   const fallback = IMAGE_FALLBACK[locale];
 
-  const steps: Array<string | null | undefined> = [
-    pictures[locale],
-    main && (mainHasNoText || textLocale === locale) ? main : null,
-    fallback ? (pictures[fallback] ?? (main && textLocale === fallback ? main : null)) : null,
-    main,
-  ];
-  return steps.filter((url): url is string => !!url);
+  const choices: Array<{ url: string; textLocale: string | null }> = [];
+  const add = (url: string | null | undefined, language: string | null) => {
+    if (url) choices.push({ url, textLocale: language });
+  };
+
+  add(pictures[locale], locale);
+  if (mainHasNoText || textLocale === locale) add(main, textLocale);
+  if (fallback) add(pictures[fallback] ?? (textLocale === fallback ? main : null), fallback);
+  add(main, textLocale);
+  return choices;
+}
+
+export function productPictureCandidates(picture: ProductPicture, locale: string): string[] {
+  return productPictureChoices(picture, locale).map(({ url }) => url);
 }
 
 // Every picture the product holds: the main one first, then the dictionary in its stored order.
