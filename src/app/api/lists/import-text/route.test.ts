@@ -261,6 +261,18 @@ describe('POST /api/lists/import-text with unknown products', () => {
     ['Свекла.', 'Beetroot.', 'Свекла', 'Beetroot', [null, null]],
     ['Кефир 1 л', 'Kefir 1 L', 'Кефир 2 л', 'Kefir 2 L', ['1 л', '2 л']],
     ['Кефир', 'Kefir (1.5 L)', 'Кефир', 'Kefir 2L', [null, null]],
+    ['Кефир (в стекле)', 'Kefir', 'Кефир', 'Kefir', ['в стекле', null]],
+    ['Рис (1 кг)', 'Rice', 'Рис', 'Rice', ['1 кг', null]],
+    ['Рис1 кг', 'Rice', 'Рис', 'Rice', ['1 кг', null]],
+    ['Рис (2 упаковки)', 'Rice', 'Рис', 'Rice', ['2 упаковки', null]],
+    ['Рис', 'Rice (2 packs)', 'Рис', 'Rice', [null, null]],
+    [
+      'Сливки (жирность 3,2%, 2 уп)',
+      'Cream',
+      'Сливки (3.2%)',
+      'Cream',
+      ['3,2%, 2 уп, жирность 3,2%, 2 уп', '3.2%'],
+    ],
   ])(
     'reuses the product for %s (%s) and %s (%s)',
     async (nameRu, nameEn, otherRu, otherEn, notes) => {
@@ -295,10 +307,14 @@ describe('POST /api/lists/import-text with unknown products', () => {
     ['Витамин B6', 'Vitamin B6', 'Витамин B12', 'Vitamin B12'],
     ['Витамин (B6)', 'Vitamin (B6)', 'Витамин (B12)', 'Vitamin (B12)'],
     ['Витамин B6G', 'Vitamin B6G', 'Витамин B12G', 'Vitamin B12G'],
+    ['Витамин (B6)', 'Vitamin', 'Витамин (B12)', 'Vitamin'],
+    ['Молоко (3,2%)', 'Milk', 'Молоко (1,5%)', 'Milk'],
+    ['Добавка (Omega-3)', 'Supplement', 'Добавка (Omega-6)', 'Supplement'],
   ])(
     'keeps %s (%s) distinct from %s (%s) and reuses the first product',
     async (ru6, en6, ru12, en12) => {
       state.role = 'ADMIN';
+      state.products = [];
       const b6 = { nameRu: ru6, nameEn: en6, categoryName: 'Dairy', emoji: '📦' };
       const b12 = { ...b6, nameRu: ru12, nameEn: en12 };
 
@@ -334,6 +350,30 @@ describe('POST /api/lists/import-text with unknown products', () => {
       );
     }
   );
+  it('does not reuse a batch ID for ambiguous numeric qualifiers, even when repeated', async () => {
+    state.role = 'ADMIN';
+    const plain = { nameRu: 'Рис', nameEn: 'Rice', categoryName: 'Dairy', emoji: '📦' };
+    const ambiguous = { ...plain, nameRu: 'Рис (12)' };
+    const result = await runImport([plain, ambiguous, ambiguous, plain], 'Рис\nРис (12)');
+
+    expect(result.status).toBe(200);
+    expect(result.createdProducts).toBe(3);
+    const [plainId, firstAmbiguousId, secondAmbiguousId] = state.products
+      .slice(-3)
+      .map(({ id }) => id);
+    expect(result.addedProductIds).toEqual([plainId, firstAmbiguousId, secondAmbiguousId, plainId]);
+    expect(result.body.results.created).toEqual([
+      { name: 'Rice', category: 'Dairy' },
+      { name: 'Rice', category: 'Dairy', note: '12', possibleDuplicate: true },
+      { name: 'Rice', category: 'Dairy', note: '12', possibleDuplicate: true },
+    ]);
+    expect(state.offerPendingEmoji).toHaveBeenCalledExactlyOnceWith(
+      'user-b',
+      [plainId, firstAmbiguousId, secondAmbiguousId],
+      'list-b'
+    );
+  });
+
   it('creates only the unknown product, privately, and adds all of them', async () => {
     const result = await runImport([
       milk,
