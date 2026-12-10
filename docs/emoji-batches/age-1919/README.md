@@ -56,7 +56,7 @@ npx --no-install tsx scripts/emoji-import.ts --dir "$AGE1919_KIT" \
 
 > Возьми принятый оператором комплект AGE-1919 и checkout с проверенными манифестом и импортёром. Подтверди привязку checkout к проекту ClickMoji Shop в Vercel и целевой Production. При отсутствии приёмки, проверенной ревизии или штатного доступа остановись у куратора. В отчёте укажи SHA комплекта, имя резервной копии, счётчики CLI, результаты проверок старых URL и страниц.
 
-В [PR #195](https://github.com/GhenovNik/clickmoji-shop/pull/195) приняли лист 020 и офлайн-предпросмотр. Свежую сверку Production, резервную копию и ручную запись оставили операторскому этапу. Для AGE-1919 используй те же этапы и передачу окружения по [документации Vercel](https://vercel.com/docs/cli/env). Значения `DATABASE_URL` и `UPLOADTHING_TOKEN` остаются в окружении дочерних процессов.
+В [PR #195](https://github.com/GhenovNik/clickmoji-shop/pull/195) приняли лист 020 и офлайн-предпросмотр. Свежую сверку Production, резервную копию и ручную запись оставили куратору. Для AGE-1919 используй те же этапы и передачу окружения по [документации Vercel](https://vercel.com/docs/cli/env). Значения `DATABASE_URL` и `UPLOADTHING_TOKEN` остаются в окружении дочерних процессов.
 
 1. Воспроизведи локальный предпросмотр из принятого SHA, проверь контрольные суммы и готовность кода главной через установленный ревью-гейт.
 2. Сними в разрешённом операторском канале актуальное состояние категорий и новых `sourceRef` двумя запросами ниже. Сопоставь 19 фактических строк с манифестом по обоим именам, с уникальным ID на цель. У 14 целей `imageUrl` должен быть `NULL`, у 5 замен — текущий абсолютный HTTPS URL. Перед первой записью ожидается ноль записей с новыми `sourceRef`. При расхождении с комплектом или неожиданном предыдущем запуске остановись для сверки.
@@ -78,6 +78,53 @@ WHERE "sourceRef" LIKE 'batch-age-1919-categories-%'
 ORDER BY "sourceRef";
 ```
 
+### Проверка целевого проекта и окружения
+
+Используй отдельный чистый checkout точного SHA, принятого куратором. Возьми SHA из гейта,
+а ID проекта и команды из настроек Production-проекта ClickMoji Shop, открытых через плагин
+Vercel. Привяжи этот checkout командой
+`vercel link --project "$AGE1919_PROJECT_ID" --scope "$AGE1919_TEAM_SLUG" --yes`.
+В этом же shell задай `AGE1919_APPROVED_SHA`, `AGE1919_PROJECT_ID` и
+`AGE1919_TEAM_ID` по проверенным значениям. У идентификаторов проекта и команды нет доступа
+к секретам. Используй функцию ниже для каждой команды с Production. Она сверяет
+`.vercel/project.json` с обоими ID, отвергает локальные файлы окружения и одноимённые
+переменные shell, не читая их содержимого. В репозитории остаётся штатный шаблон
+`.env.example`.
+
+```bash
+age1919_production() (
+  set -eu
+  : "${AGE1919_APPROVED_SHA:?Укажи принятый SHA}"     "${AGE1919_PROJECT_ID:?Укажи ID Production-проекта}"     "${AGE1919_TEAM_ID:?Укажи ID команды проекта}"
+  if [ "$(pwd -P)" != "$(git rev-parse --show-toplevel)" ] ||
+    [ "$(git rev-parse HEAD)" != "$AGE1919_APPROVED_SHA" ] ||
+    [ -n "$(git status --porcelain --untracked-files=normal)" ]; then
+    echo 'Остановка: требуется чистый корень checkout принятого SHA.' >&2
+    exit 1
+  fi
+  if [ "${DATABASE_URL+x}${UPLOADTHING_TOKEN+x}" != "" ]; then
+    echo 'Остановка: в shell заданы переменные базы или хранилища.' >&2
+    exit 1
+  fi
+  node - "$AGE1919_PROJECT_ID" "$AGE1919_TEAM_ID" <<'NODE'
+const fs = require('node:fs');
+
+try {
+  if (fs.readdirSync('.').some((name) => name.startsWith('.env') && name !== '.env.example')) {
+    throw new Error();
+  }
+  const { projectId, orgId } = JSON.parse(fs.readFileSync('.vercel/project.json', 'utf8'));
+  if (projectId !== process.argv[2] || orgId !== process.argv[3]) {
+    throw new Error();
+  }
+} catch {
+  console.error('Остановка: найден локальный .env* или не подтверждена привязка Vercel.');
+  process.exit(1);
+}
+NODE
+  vercel env run -e production -- "$@"
+)
+```
+
 ### Сверка и резервная копия
 
 Используй `AGE1919_KIT` и `AGE1919_BATCHES` из локального воспроизведения. Создай приватный каталог вне репозитория.
@@ -92,27 +139,27 @@ AGE1919_RECEIPT="$AGE1919_OP/retained.json"
 Сохрани сверенный файл разрешений в `$AGE1919_AUTH` до запуска сверки.
 
 ```bash
-vercel env run -e production -- npx --no-install tsx scripts/emoji-import.ts \
+age1919_production npx --no-install tsx scripts/emoji-import.ts \
   --dir "$AGE1919_KIT" --batch "$AGE1919_BATCHES" --out "$AGE1919_OP/check" \
   --replace-auth "$AGE1919_AUTH" --check-catalog
 ```
 
-Установи параметры Production из [руководства по проверенным копиям](../../ops.md#verified-production-backups-and-retention-age-1669). `BACKUP_DIR` указывает на абсолютный путь игнорируемого `backups/` в основном checkout, `BACKUP_STATUS_FILE` — на отдельный абсолютный путь вне репозитория и каталога копий.
+Подтверди, что Production передаёт прямой URL базы без пула для резервной копии. Установи параметры Production из [руководства по проверенным копиям](../../ops.md#verified-production-backups-and-retention-age-1669). `BACKUP_DIR` указывает на абсолютный путь игнорируемого `backups/` в основном checkout, `BACKUP_STATUS_FILE` — на отдельный абсолютный путь вне репозитория и каталога копий.
 
 ```bash
 : "${BACKUP_DIR:?Укажи штатный каталог копий}" "${BACKUP_STATUS_FILE:?Укажи штатный файл статуса}" &&
 export BACKUP_DIR BACKUP_STATUS_FILE &&
-vercel env run -e production -- npm run db:backup:verified
+age1919_production npm run db:backup:verified
 ```
 
 ### Первая запись и повтор
 
-Каждая архивная строка имеет уникальный `sourceRef` вида `age-1919-retained:<id категории>`. Библиотечный URL сохраняет исходный запрос и получает отдельный фрагмент `#age-1919-retained`. Это позволяет хранить его рядом с уже существующей библиотечной записью того же объекта при ограничении уникальности `imageUrl`. Фрагмент не меняет ключ UploadThing. Импорт пишет по `batch-age-1919-categories-…#…`, а архивные строки защищают ключи от обеих штатных CLI-очисток и административного удаления через общий протокол проверки ссылок. Сохраняй архивные строки, пока прежние URL нужны истории. Для непрозрачного URL, неподтверждённого HTTP или ключа в состоянии `pending` / `deleted` блок завершится ошибкой. См. [протокол очистки изображений](../../../scripts/README-cleanup-images.md).
+Каждая архивная строка имеет уникальный `sourceRef` вида `age-1919-retained:<id категории>`. Библиотечный URL сохраняет исходный запрос и получает отдельный фрагмент `#age-1919-retained`. Это позволяет хранить его рядом с уже существующей библиотечной записью того же объекта при ограничении уникальности `imageUrl`. Фрагмент не меняет ключ UploadThing. Импорт пишет по `batch-age-1919-categories-…#…`, а архивные строки защищают ключи от обеих штатных CLI-очисток и административного удаления через общий протокол проверки ссылок. Пять архивных изображений будут видны в админской библиотеке. Сохраняй архивные строки, пока прежние URL нужны истории. Для непрозрачного URL, неподтверждённого HTTP или ключа в состоянии `pending` / `deleted` блок завершится ошибкой. См. [протокол очистки изображений](../../../scripts/README-cleanup-images.md).
 
 Если запись квитанции прервалась после фиксации архивных строк, `pin` до первого импорта можно повторить с тем же файлом разрешений. Он подтверждает те же строки без дубликатов и сохраняет квитанцию. При расхождении уже существующей квитанции остановись у куратора. Храни файл разрешений и квитанцию в приватном каталоге до окончания послепроверок.
 
 ```bash
-vercel env run -e production -- bash -c '
+age1919_production bash -c '
   npx --no-install tsx scripts/age-1919-retain-category-images.ts pin "$3" "$4" &&
   npx --no-install tsx scripts/emoji-import.ts --dir "$1" --batch "$2" \
     --out "$5" --replace-auth "$3" --apply &&
@@ -123,7 +170,7 @@ vercel env run -e production -- bash -c '
 После проверки первого результата:
 
 ```bash
-vercel env run -e production -- bash -c '
+age1919_production bash -c '
   npx --no-install tsx scripts/age-1919-retain-category-images.ts verify "$3" "$4" &&
   npx --no-install tsx scripts/emoji-import.ts --dir "$1" --batch "$2" \
     --out "$5" --replace-auth "$3" --apply &&
