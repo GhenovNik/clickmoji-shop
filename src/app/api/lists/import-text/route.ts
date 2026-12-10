@@ -32,6 +32,7 @@ import {
   selectCatalogForPrompt,
   splitProductNameAndNote,
 } from '@/lib/product-name';
+import { offerPendingEmoji } from '@/lib/services/pending-emoji';
 
 export const maxDuration = 60;
 
@@ -175,6 +176,7 @@ async function importListText(request: Request) {
     }
 
     // Process each product
+    const createdIds: string[] = [];
     const results = {
       added: [] as Array<{ name: string; category: string; note?: string }>,
       created: [] as Array<{ name: string; category: string; note?: string }>,
@@ -256,10 +258,18 @@ async function importListText(request: Request) {
               categoryId: category.id,
               isCustom: false,
               imageUrl: null,
+              emojiPending: true,
               isGlobal: session.user.role === 'ADMIN',
               createdById: session.user.id,
             },
           });
+
+          createdIds.push(dbProduct.id);
+          for (const value of [nameRu, nameEn, product.nameRu]) {
+            const key = normalizeProductName(value);
+            if (key && !catalogByName.has(key))
+              catalogByName.set(key, { ...dbProduct, categoryName: product.categoryName });
+          }
 
           results.created.push({
             name: localizedName(dbProduct, locale),
@@ -311,7 +321,13 @@ async function importListText(request: Request) {
       }),
       promptVersion,
       model,
-      results,
+      results: {
+        ...results,
+        ...(session.user.role === 'ADMIN' &&
+          createdIds.length > 0 && {
+            emojiOffer: await offerPendingEmoji(session.user.id, createdIds, listId),
+          }),
+      },
     });
   } catch (error) {
     if (error instanceof AiInputTooLargeError) {

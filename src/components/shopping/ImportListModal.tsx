@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useImportListText, type ImportResults } from '@/hooks/useListMutations';
+import { PendingEmojiLink } from '@/components/products/PendingEmojiActions';
 import Modal, { ModalBody, ModalFooter } from '@/components/ui/Modal';
 
 interface ImportListModalProps {
@@ -67,7 +68,7 @@ export default function ImportListModal({
 
       // Keep the result visible briefly before closing the modal. The list behind it is already
       // refetching: the mutation invalidated the list and, when products were created, the catalog.
-      if (data.results.failed.length === 0) {
+      if (data.results.failed.length === 0 && !data.results.emojiOffer) {
         closeTimer.current = setTimeout(() => {
           handleClose();
         }, 3000);
@@ -257,6 +258,22 @@ export default function ImportListModal({
               </div>
             )}
 
+            {result.emojiOffer && result.created.length > 0 && (
+              <div className="space-y-3">
+                <p>
+                  {t('importModal.emojiQuestion', {
+                    names: result.created.map(({ name }) => name).join(', '),
+                  })}
+                </p>
+                <div className="flex flex-wrap items-center gap-3">
+                  <PendingEmojiLink offer={result.emojiOffer} onClick={handleClose} />
+                  <button type="button" className="text-blue-600 underline" onClick={handleClose}>
+                    {t('importModal.emojiLater')}
+                  </button>
+                </div>
+              </div>
+            )}
+
             {result.skipped && result.skipped.length > 0 && (
               <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4">
                 <p className="font-semibold text-yellow-900 mb-2">
@@ -300,11 +317,11 @@ export default function ImportListModal({
               >
                 {t('importModal.retryFailed')}
               </button>
-            ) : (
+            ) : !result.emojiOffer ? (
               <p className="text-center text-gray-500 text-sm">
                 {t('importModal.closingIn', { seconds: 3 })}
               </p>
-            )}
+            ) : null}
           </ModalFooter>
         </>
       )}

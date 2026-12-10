@@ -76,6 +76,12 @@
     }
   },
   "productsPage": {
+    "pendingTitle": "Ждут emoji",
+    "pendingScoped": "Emoji для новых товаров",
+    "pendingEmpty": "Нет товаров, ожидающих emoji.",
+    "pendingLoading": "Загружаем товары…",
+    "pendingScopeFailed": "Ссылка на генерацию недоступна или устарела.",
+    "pendingLoadFailed": "Не удалось загрузить товары, ожидающие emoji.",
     "title": "Продукты",
     "bulkImport": "📦 Массовый импорт",
     "editProduct": "Редактировать продукт",

@@ -1,4 +1,11 @@
 {
+  "pendingEmoji": {
+    "notFound": "This product is not part of the generation request or is no longer pending.",
+    "unavailable": "Emoji generation is unavailable.",
+    "attempted": "Generation has already been requested. Reload to check for the preview.",
+    "generateFailed": "Could not generate the emoji preview. The product is still in the queue.",
+    "saveFailed": "Could not save the emoji image. The product is still in the queue."
+  },
   "rateLimited": "Too many attempts. Please try again later.",
   "aiText": {
     "unavailable": "The recognition service is overloaded right now. Please try again in a minute."

@@ -39,6 +39,7 @@
     "added": "Item added to the list. Favorite usage updated."
   },
   "search": {
+    "openList": "Open shopping list",
     "placeholder": "Search products...",
     "searching": "Searching...",
     "noResults": "Nothing found",

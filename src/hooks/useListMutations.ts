@@ -4,6 +4,7 @@ import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-q
 import { useTranslations } from 'next-intl';
 import { LOCALIZED_API_ERROR_HEADER, LOCALIZED_API_ERROR_VALUE } from '@/lib/api-error-source';
 import { changedBy } from '@/lib/query-keys';
+import type { PendingEmojiOffer } from '@/lib/pending-emoji-offer';
 import { refreshQueryCache } from '@/lib/refresh-query-cache';
 
 // Mutations that change more than one cached entity. Each invalidates the keys listed for it in
@@ -11,6 +12,7 @@ import { refreshQueryCache } from '@/lib/refresh-query-cache';
 // the five-minute staleTime.
 
 export type ImportResults = {
+  emojiOffer?: PendingEmojiOffer;
   added: Array<{ name: string; category: string; note?: string }>;
   created: Array<{ name: string; category: string; note?: string }>;
   skipped: Array<{ name: string; reason: string }>;
@@ -63,7 +65,14 @@ function normalizeImportResults(
       category: textOf(item.category),
       ...(typeof item.note === 'string' ? { note: item.note } : {}),
     }));
+  const offer = report.emojiOffer;
   return {
+    ...(isRecord(offer) &&
+      (typeof offer.scope === 'string' || offer.scope === null) &&
+      typeof offer.available === 'boolean' &&
+      (offer.reason === 'scope' || offer.reason === 'provider' || offer.reason === null) && {
+        emojiOffer: { scope: offer.scope, available: offer.available, reason: offer.reason },
+      }),
     added: added(report.added),
     created: added(report.created),
     skipped: entries(report.skipped).map((item) => ({

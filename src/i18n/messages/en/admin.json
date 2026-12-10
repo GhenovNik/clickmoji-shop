@@ -76,6 +76,12 @@
     }
   },
   "productsPage": {
+    "pendingTitle": "Waiting for emoji",
+    "pendingScoped": "Emoji for newly created products",
+    "pendingEmpty": "No products are waiting for emoji.",
+    "pendingLoading": "Loading products…",
+    "pendingScopeFailed": "This generation link is unavailable or has expired.",
+    "pendingLoadFailed": "Could not load products waiting for emoji.",
     "title": "Products",
     "bulkImport": "📦 Bulk import",
     "editProduct": "Edit product",

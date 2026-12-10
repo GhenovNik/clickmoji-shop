@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-// Paid AI calls reachable by a regular user (text import, smart-create and the image generation
-// inside smart-create) take a unit of the shared daily budget before the provider is called.
+// Paid text calls reachable by a regular user take a unit of the shared daily budget before
+// the provider is called.
 // The budget lives in PostgreSQL; here a fake $queryRaw stands in for the conditional upsert.
 
 const doubles = vi.hoisted(() => ({
@@ -212,13 +212,6 @@ describe('successful logical text operations', () => {
     ]);
   });
 
-  it('a failed optional image keeps its separate attempt-based daily charge', async () => {
-    doubles.generateAndUploadEmojiAsset.mockRejectedValueOnce(new Error('synthetic image failure'));
-    expect((await runSmartCreate()).status).toBe(200);
-    expect(doubles.budget.used).toBe(2);
-    expect(prisma.$executeRaw).not.toHaveBeenCalled();
-  });
-
   for (const route of textRoutes) {
     it.each([
       ['ru', 'Сервис распознавания сейчас перегружен, попробуйте через минуту'],
@@ -325,7 +318,7 @@ describe('daily budget of paid AI calls', () => {
     expect(doubles.generateAndUploadEmojiAsset).not.toHaveBeenCalled();
   });
 
-  it('counts the image generation inside smart-create and falls back to the emoji', async () => {
+  it('creates with Unicode when only one text unit is available', async () => {
     process.env.AI_DAILY_CALLS_PER_USER = '1';
 
     const response = await runSmartCreate();
@@ -340,7 +333,7 @@ describe('daily budget of paid AI calls', () => {
     );
   });
 
-  it('skips only the image when the budget becomes unreadable after the paid analysis', async () => {
+  it('finishes creation after the text reservation', async () => {
     doubles.budget.failAfter = 1;
 
     const response = await runSmartCreate();
@@ -351,12 +344,12 @@ describe('daily budget of paid AI calls', () => {
     expect(doubles.generateAndUploadEmojiAsset).not.toHaveBeenCalled();
   });
 
-  it('takes one unit for the analysis and one for the image when both are allowed', async () => {
+  it('takes one unit for the analysis even when the image would be allowed', async () => {
     const response = await runSmartCreate();
 
     expect(response.status).toBe(200);
-    expect(doubles.generateAndUploadEmojiAsset).toHaveBeenCalledTimes(1);
-    expect(doubles.budget.used).toBe(2);
+    expect(doubles.generateAndUploadEmojiAsset).not.toHaveBeenCalled();
+    expect(doubles.budget.used).toBe(1);
   });
 
   it('refuses the paid call when the budget cannot be checked', async () => {

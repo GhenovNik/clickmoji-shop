@@ -1,14 +1,17 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { Suspense, useState, useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
+import { useSearchParams } from 'next/navigation';
 import { useProducts } from '@/hooks/admin/useProducts';
 import ProductForm, { FormData } from '@/components/admin/products/ProductForm';
 import ProductsTable from '@/components/admin/products/ProductsTable';
 import BulkImportModal from '@/components/admin/products/BulkImportModal';
 import { openModalFromTrigger } from '@/components/ui/Modal';
+import { localizedName } from '@/lib/catalog-name';
+import { PENDING_EMOJI_API, PendingEmojiActions } from '@/components/products/PendingEmojiActions';
 import { TableRowSkeleton } from '@/components/ui/Skeleton';
 
 interface Category {
@@ -40,8 +43,83 @@ const fetchCategoriesAPI = async (): Promise<Category[]> => {
   return res.json();
 };
 
-export default function AdminProductsPage() {
+type PendingResult = {
+  products: Array<{ id: string; name: string; nameEn: string }>;
+  available: boolean;
+  previews: Record<string, { imageUrl?: string; attempted?: true }>;
+};
+
+function usePendingEmoji(scope?: string) {
+  return useQuery({
+    queryKey: ['products', 'pending-emoji', scope],
+    queryFn: async (): Promise<PendingResult> => {
+      const url =
+        scope === undefined
+          ? PENDING_EMOJI_API
+          : `${PENDING_EMOJI_API}?scope=${encodeURIComponent(scope)}`;
+      const response = await fetch(url, { cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      return data;
+    },
+    retry: false,
+  });
+}
+
+function ScopedProducts({ scope }: { scope: string }) {
   const t = useTranslations('admin');
+  const locale = useLocale();
+  const { data, isLoading, isError, refetch } = usePendingEmoji(scope);
+
+  return (
+    <main className="container mx-auto space-y-4 px-4 py-8">
+      <Link href="/admin/products" className="text-blue-600 underline">
+        {t('productsPage.title')}
+      </Link>
+      <h1 className="text-2xl font-bold">{t('productsPage.pendingScoped')}</h1>
+      {isLoading && <p role="status">{t('productsPage.pendingLoading')}</p>}
+      {isError && <p role="alert">{t('productsPage.pendingScopeFailed')}</p>}
+      {data?.products.length === 0 && <p>{t('productsPage.pendingEmpty')}</p>}
+      {data?.products.map((product) => {
+        const name = localizedName(product, locale);
+        return (
+          <div key={product.id} className="rounded-lg border p-4">
+            <p className="mb-2 font-semibold">{name}</p>
+            <PendingEmojiActions
+              offer={{
+                scope,
+                available: data.available,
+                reason: data.available ? null : 'provider',
+              }}
+              productId={product.id}
+              name={name}
+              preview={data.previews[product.id]}
+              onSaved={() => void refetch()}
+            />
+          </div>
+        );
+      })}
+    </main>
+  );
+}
+
+export default function AdminProductsPage() {
+  return (
+    <Suspense>
+      <ProductsScreen />
+    </Suspense>
+  );
+}
+
+function ProductsScreen() {
+  const scope = useSearchParams().get('emojiScope');
+  return scope === null ? <CatalogProducts /> : <ScopedProducts key={scope} scope={scope} />;
+}
+
+function CatalogProducts() {
+  const t = useTranslations('admin');
+  const locale = useLocale();
+  const pending = usePendingEmoji();
   const [showForm, setShowForm] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [scrollToProductId, setScrollToProductId] = useState<string | null>(null);
@@ -161,6 +239,34 @@ export default function AdminProductsPage() {
             />
           </div>
         )}
+
+        <section
+          className="mb-8 space-y-3 rounded-xl bg-white p-6 shadow-md"
+          aria-labelledby="pending-emoji"
+        >
+          <h2 id="pending-emoji" className="text-2xl font-bold">
+            {t('productsPage.pendingTitle')}
+          </h2>
+          {pending.isLoading && <p role="status">{t('productsPage.pendingLoading')}</p>}
+          {pending.isError && <p role="alert">{t('productsPage.pendingLoadFailed')}</p>}
+          {pending.data?.products.length === 0 && <p>{t('productsPage.pendingEmpty')}</p>}
+          {pending.data?.products.map((product) => {
+            const editable = products.find(({ id }) => id === product.id);
+            return (
+              <div key={product.id} className="flex items-center justify-between gap-4">
+                <span>{localizedName(product, locale)}</span>
+                <button
+                  type="button"
+                  className="text-blue-600 underline disabled:opacity-50"
+                  disabled={!editable}
+                  onClick={() => editable && handleEdit(editable)}
+                >
+                  {t('productsPage.editProduct')}
+                </button>
+              </div>
+            );
+          })}
+        </section>
 
         {loading ? (
           <div className="bg-white rounded-xl shadow-md overflow-hidden">

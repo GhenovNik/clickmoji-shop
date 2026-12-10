@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
 import { prisma } from '@/lib/prisma';
 import { requireAdmin } from '@/lib/auth-guards';
+import { canonicalStoredImageKey } from '@/lib/services/stored-image-references';
 import { PRODUCT_OMIT, VARIANT_OMIT } from '@/lib/catalog-omit';
 import {
   editsEnglish,
@@ -42,6 +43,11 @@ export async function PUT(
     // `localizedImages` is an edit of the languages the admin touched (see `PictureEdit`), not the
     // whole dictionary. A body without a readable edit leaves every picture language alone.
     const pictureEdit = pictureEditOf(localizedImages);
+    const savesImage =
+      isCustom !== false &&
+      [imageUrl, ...Object.values(pictureEdit ?? {})].some(
+        (url) => typeof url === 'string' && canonicalStoredImageKey(url)
+      );
 
     // One transaction: the picture languages, the mirror and the variants are saved together or
     // not at all, and a retry of the same request ends in the same state.
@@ -77,6 +83,7 @@ export async function PUT(
           ...(imageUrl !== undefined && { imageUrl }),
           ...(imageTextLocale !== undefined && { imageTextLocale: imageTextLocale || null }),
           ...pictureData,
+          ...(savesImage && { emojiPending: false }),
         },
       });
 

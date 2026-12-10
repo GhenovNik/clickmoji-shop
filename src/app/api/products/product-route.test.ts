@@ -11,6 +11,7 @@ type Pictures = {
   imageUrlEn?: string | null;
   localizedImages?: unknown;
   name?: string;
+  emojiPending?: boolean;
 };
 
 const state = vi.hoisted(() => ({
@@ -101,7 +102,7 @@ const X = 'https://utfs.io/f/legacy-X';
 beforeEach(() => {
   state.products = new Map([
     ['a', { imageUrl: X, imageUrlEn: null, localizedImages: null }],
-    ['b', { imageUrl: null, imageUrlEn: null, localizedImages: null }],
+    ['b', { imageUrl: null, imageUrlEn: null, localizedImages: null, emojiPending: true }],
   ]);
   state.deleted.length = 0;
   state.locks.length = 0;
@@ -143,7 +144,22 @@ describe('product picture files', () => {
       imageUrl: X,
       imageUrlEn: 'https://utfs.io/f/x-en',
       localizedImages: { en: 'https://utfs.io/f/x-en', ru: 'https://utfs.io/f/x-ru' },
+      emojiPending: false,
     });
+  });
+
+  it('keeps a product pending when a normal edit has no valid picture or the transaction fails', async () => {
+    expect((await put('b', { name: 'Сливки', imageUrl: 'not a stored picture' })).status).toBe(200);
+    expect(state.products.get('b')?.emojiPending).toBe(true);
+    state.failVariants = true;
+    expect((await put('b', { imageUrl: X, isCustom: true, variants: [] })).status).toBe(500);
+    expect(state.products.get('b')).toMatchObject({
+      imageUrl: 'not a stored picture',
+      emojiPending: true,
+    });
+    state.failVariants = false;
+    expect((await put('b', { imageUrl: X, isCustom: true, variants: [] })).status).toBe(200);
+    expect(state.products.get('b')).toMatchObject({ imageUrl: X, emojiPending: false });
   });
 
   it('keeps the entries of a language outside the list when English is removed', async () => {

@@ -42,6 +42,8 @@
     "importFromText": "Import from text"
   },
   "importModal": {
+    "emojiQuestion": "These products were new to your catalog: {names}. Generate emoji for them?",
+    "emojiLater": "Not now",
     "title": "Import a list",
     "textLabel": "Paste your shopping list",
     "textPlaceholder": "Format examples:\n\n- Milk 2L\n- White bread\n- Red apples 1kg\n\nor\n\n1. Tomatoes 500g\n2. Fresh cucumbers\n3. Mozzarella cheese\n\nor simply:\n\nMilk, bread, apples, tomatoes, cucumbers",

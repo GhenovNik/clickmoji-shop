@@ -1,4 +1,14 @@
 {
+  "pendingEmoji": {
+    "generate": "Generate",
+    "save": "Save image",
+    "saved": "Image saved.",
+    "generating": "Generating…",
+    "providerUnavailable": "Emoji generation is unavailable because Gemini image generation is unconfigured.",
+    "unavailable": "The generation request is temporarily unavailable.",
+    "attempted": "Generation has already been requested. Check the emoji library or open the product in the queue.",
+    "requestFailed": "The emoji request failed."
+  },
   "loading": "Loading...",
   "save": "Save",
   "cancel": "Cancel",
