@@ -245,22 +245,22 @@ describeLocal('AGE-1896 local maintenance', { timeout: 25_000 }, () => {
     source.sql(schema + owner + sourceData);
     ok(run(repo, 'pg_dump', ['-Fc', '-f', join(work, 'backups', archiveName)], source.env));
     const shim = join(root, "bin with 'quotes'");
-    mkdirSync(shim);
+    mkdirSync(join(shim, 'real'), { recursive: true });
     dockerPath = `${shim}:${process.env.PATH}`;
     for (const tool of ['pg_dump', 'pg_restore', 'pg_ctl', 'pg_controldata', 'psql']) {
       symlinkSync(
         execFileSync('which', [tool], { encoding: 'utf8' }).trim(),
-        join(shim, `${tool}-real`)
+        join(shim, 'real', tool)
       );
     }
-    expect(ok(run(repo, join(shim, 'pg_restore-real'), ['--version']))).toMatch(
+    expect(ok(run(repo, join(shim, 'real', 'pg_restore'), ['--version']))).toMatch(
       /^pg_restore \(PostgreSQL\) 17\./
     );
     writeFileSync(
       join(shim, 'pg_dump'),
       `#!/bin/bash
 printf 'pg_dump %s\\n' "$*" >> "$ARG_LOG"
-exec "\${0%/*}/pg_dump-real" "$@"
+exec "\${0%/*}/real/pg_dump" "$@"
 `,
       { mode: 0o700 }
     );
@@ -269,7 +269,7 @@ exec "\${0%/*}/pg_dump-real" "$@"
       `#!/bin/bash
 bin="\${0%/*}"
 printf 'pg_restore %s\\n' "$*" >> "$bin/../work/argv.log"
-"$bin/pg_restore-real" "$@" 2> "$bin/../work/restore-child.stderr"
+"$bin/real/pg_restore" "$@" 2> "$bin/../work/restore-child.stderr"
 status=$?
 cat "$bin/../work/restore-child.stderr" >&2
 exit "$status"
@@ -283,7 +283,7 @@ exit "$status"
 bin="\${0%/*}"
 tool="\${0##*/}"
 printf '%s %s\\n' "$tool" "$*" >> "$bin/../work/admission.log"
-exec "$bin/$tool-real" "$@"
+exec "$bin/real/$tool" "$@"
 `,
         { mode: 0o700 }
       );
@@ -293,7 +293,7 @@ exec "$bin/$tool-real" "$@"
       `#!/bin/bash
 bin="\${0%/*}"
 printf 'pg_ctl %s\\n' "$*" >> "$bin/../work/admission.log"
-"$bin/pg_ctl-real" "$@" || exit "$?"
+"$bin/real/pg_ctl" "$@" || exit "$?"
 if [[ "\${!#}" == start && -f "$bin/expose-socket" ]]; then
   chmod 0777 "\${2%/data}"/operation/socket-*/.s.PGSQL.5432
 fi
