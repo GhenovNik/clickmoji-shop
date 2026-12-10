@@ -18,25 +18,32 @@ const ROUND_TRIP_MAX_AGE_SECONDS = 60 * 15;
 /** The full cookie set of the upgrade instance. Every entry is given, because NextAuth replaces
  * the default cookie object as a whole, never field by field. */
 export function guestUpgradeOAuthCookies(secure: boolean) {
+  return googleOAuthCookies(secure, GUEST_UPGRADE_OAUTH_NAMESPACE);
+}
+
+export function googleOAuthCookies(secure: boolean, namespace: string) {
   const prefix = secure ? '__Secure-' : '';
   const base = { httpOnly: true, sameSite: 'lax' as const, path: '/', secure };
   const roundTrip = { ...base, maxAge: ROUND_TRIP_MAX_AGE_SECONDS };
   return {
     sessionToken: { name: `${prefix}next-auth.session-token`, options: base },
     csrfToken: { name: `${secure ? '__Host-' : ''}next-auth.csrf-token`, options: base },
-    callbackUrl: { name: `${prefix}${GUEST_UPGRADE_OAUTH_NAMESPACE}.callback-url`, options: base },
-    state: { name: `${prefix}${GUEST_UPGRADE_OAUTH_NAMESPACE}.state`, options: roundTrip },
+    callbackUrl: { name: `${prefix}${namespace}.callback-url`, options: base },
+    state: { name: `${prefix}${namespace}.state`, options: roundTrip },
     pkceCodeVerifier: {
-      name: `${prefix}${GUEST_UPGRADE_OAUTH_NAMESPACE}.pkce.code_verifier`,
+      name: `${prefix}${namespace}.pkce.code_verifier`,
       options: roundTrip,
     },
-    nonce: { name: `${prefix}${GUEST_UPGRADE_OAUTH_NAMESPACE}.nonce`, options: base },
+    nonce: { name: `${prefix}${namespace}.nonce`, options: base },
   };
 }
 
 /** The round-trip cookie names of the upgrade instance, for clearing them after the callback. */
 export function guestUpgradeOAuthCookieNames(secure: boolean): string[] {
-  const cookies = guestUpgradeOAuthCookies(secure);
+  return oauthRoundTripCookieNames(guestUpgradeOAuthCookies(secure));
+}
+
+export function oauthRoundTripCookieNames(cookies: ReturnType<typeof googleOAuthCookies>) {
   return [
     cookies.state.name,
     cookies.pkceCodeVerifier.name,

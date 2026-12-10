@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import type { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
-import { normalizeEmail } from './auth-security';
+import { isValidEmail, normalizeEmail } from './auth-security';
 import { isGuestEmail } from './guest';
 
 const EMAIL_TOKEN_TTL_HOURS = 24;
@@ -46,7 +46,7 @@ export async function createEmailVerificationToken(
 
 export async function consumeEmailVerificationToken(email: string, token: string) {
   const normalizedEmail = normalizeEmail(email);
-  if (isGuestEmail(normalizedEmail)) {
+  if (!isValidEmail(normalizedEmail) || isGuestEmail(normalizedEmail)) {
     return { success: false, reason: 'invalid' } as const;
   }
   const hashedToken = hashToken(token);

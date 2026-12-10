@@ -335,10 +335,15 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
       expect(await prisma.user.count({ where: { email: existing.email } })).toBe(1);
     });
 
-    it('ordinary Google sign-in to an email an account holds signs into that account and leaves the guest alone', async () => {
+    it('ordinary Google sign-in to a bound account leaves the guest alone', async () => {
       const guest = await insertGuest('g-collide-plain');
       const existing = await prisma.user.create({
-        data: { email: uniqueEmail('google-plain'), password: 'hashed:x', name: 'Owner' },
+        data: {
+          email: uniqueEmail('google-plain'),
+          googleSubject: `plain-${tag}`,
+          password: 'hashed:x',
+          name: 'Owner',
+        },
         select: { id: true, email: true },
       });
       createdIds.push(existing.id);
@@ -353,7 +358,7 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
       expect(
         await signInCallback({
           user,
-          account: { provider: 'google', type: 'oauth', providerAccountId: 'plain' },
+          account: { provider: 'google', type: 'oauth', providerAccountId: `plain-${tag}` },
           profile: { email: existing.email, email_verified: true },
         })
       ).toBe(true);
@@ -427,6 +432,47 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
     });
   });
 
+  it('atomically assigns a Google subject to only one account and keeps both passwords', async () => {
+    const { linkGoogleAccount } = await import('./google-account');
+    const first = await prisma.user.create({
+      data: { email: uniqueEmail('link-first'), password: 'first-fixture-hash' },
+    });
+    const second = await prisma.user.create({
+      data: { email: uniqueEmail('link-second'), password: 'second-fixture-hash' },
+    });
+    createdIds.push(first.id, second.id);
+    const subject = `subject-${tag}`;
+
+    const outcomes = await Promise.all(
+      [first, second].map(({ id, createdAt, email }) =>
+        linkGoogleAccount({ userId: id, createdAt, sessionId: id }, subject, {
+          email,
+          email_verified: true,
+        })
+      )
+    );
+    expect(outcomes.toSorted()).toEqual(['conflict', 'linked']);
+    const rows = await prisma.user.findMany({ where: { id: { in: [first.id, second.id] } } });
+    expect(rows.filter(({ googleSubject }) => googleSubject === subject)).toHaveLength(1);
+    expect(rows.find(({ id }) => id === first.id)?.password).toBe(first.password);
+    expect(rows.find(({ id }) => id === second.id)?.password).toBe(second.password);
+  });
+
+  it('consumes one linking request only once across concurrent database calls', async () => {
+    const { storeGoogleLinkRequest, consumeGoogleLinkRequest } = await import('./google-account');
+    const session = { userId: `acct-${tag}`, sessionId: `session-${tag}`, createdAt: new Date() };
+    const state = randomUUID();
+    await storeGoogleLinkRequest(session, state);
+    await expect(consumeGoogleLinkRequest({ ...session, sessionId: 'other' }, state)).resolves.toBe(
+      false
+    );
+    const outcomes = await Promise.all([
+      consumeGoogleLinkRequest(session, state),
+      consumeGoogleLinkRequest(session, state),
+    ]);
+    expect(outcomes.filter(Boolean)).toHaveLength(1);
+  });
+
   describe('races between email registration and Google for one guest', () => {
     // These call the promotion functions directly: the cookie jar is process-wide, so concurrent
     // signIn callbacks could not each see their own guest. The database still interleaves the writes.
@@ -454,6 +500,7 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
           userId: guest.id,
           guestId: `funnel-${tag}-race`,
           email,
+          googleSubject: `race-google-${tag}-0`,
           name: 'Racer',
           image: null,
         }),
@@ -481,6 +528,7 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
           userId: first.id,
           guestId: `funnel-${tag}-gg1`,
           email,
+          googleSubject: `race-google-${tag}-1`,
           name: null,
           image: null,
         }),
@@ -488,6 +536,7 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
           userId: second.id,
           guestId: `funnel-${tag}-gg2`,
           email,
+          googleSubject: `race-google-${tag}-2`,
           name: null,
           image: null,
         }),
@@ -510,6 +559,7 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
           userId: guest.id,
           guestId: null,
           email,
+          googleSubject: `race-google-${tag}-3`,
           name: null,
           image: null,
         }),
@@ -517,6 +567,7 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
           userId: guest.id,
           guestId: null,
           email,
+          googleSubject: `race-google-${tag}-4`,
           name: null,
           image: null,
         }),

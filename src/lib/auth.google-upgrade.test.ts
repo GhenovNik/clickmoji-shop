@@ -9,6 +9,7 @@ const doubles = vi.hoisted(() => ({
     return true;
   })(),
   findUniqueUser: vi.fn(),
+  findEmailAccount: vi.fn(),
   createUser: vi.fn(),
   updateUser: vi.fn(),
   resolveGuest: vi.fn(),
@@ -28,6 +29,7 @@ vi.mock('next/headers', () => ({
 
 vi.mock('@/lib/prisma', () => ({
   prisma: {
+    $queryRaw: doubles.findEmailAccount,
     user: {
       findUnique: doubles.findUniqueUser,
       create: doubles.createUser,
@@ -101,7 +103,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   doubles.jar.clear();
   vi.stubEnv('AUTH_SECRET', SECRET);
-  doubles.findUniqueUser.mockResolvedValue(null);
+  doubles.findUniqueUser.mockReset().mockResolvedValue(null);
+  doubles.findEmailAccount.mockReset().mockResolvedValue([]);
   doubles.resolveGuest.mockResolvedValue({ kind: 'anonymous' });
   doubles.createUser.mockResolvedValue({ id: 'new-account-1', role: 'USER' });
 });
@@ -120,7 +123,7 @@ describe('Google upgrade callback: explicit guest upgrade (AGE-1667)', () => {
     expect(result).toBe(true);
     expect(user.id).toBe(GUEST_ID);
     expect(doubles.upgradeWithGoogle).toHaveBeenCalledWith(
-      expect.objectContaining({ email: EMAIL, emailVerified: true, existingUserId: null })
+      expect.objectContaining({ email: EMAIL, googleSubject: 'sub', emailVerified: true })
     );
     expect(doubles.createUser).not.toHaveBeenCalled();
   });
@@ -144,7 +147,7 @@ describe('Google upgrade callback: explicit guest upgrade (AGE-1667)', () => {
     }
   );
 
-  it('passes an existing account with the same email to the upgrade as taken, without merging', async () => {
+  it('refuses an existing account with the same email without merging', async () => {
     await armUpgrade();
     doubles.resolveGuest.mockResolvedValue({ kind: 'guest', userId: GUEST_ID, guestId: null });
     doubles.findUniqueUser.mockResolvedValue({ id: 'account-9', isGuest: false, role: 'USER' });
@@ -153,9 +156,7 @@ describe('Google upgrade callback: explicit guest upgrade (AGE-1667)', () => {
     const { result } = await upgrade();
 
     expect(result).toBe('/register?upgrade=email-taken');
-    expect(doubles.upgradeWithGoogle).toHaveBeenCalledWith(
-      expect.objectContaining({ existingUserId: 'account-9' })
-    );
+    expect(doubles.upgradeWithGoogle).not.toHaveBeenCalled();
     expect(doubles.updateUser).not.toHaveBeenCalled();
   });
 
@@ -300,7 +301,7 @@ describe('Google sign-in: ordinary behaviour never reads the upgrade (AGE-1667)'
     expect(doubles.createUser).not.toHaveBeenCalled();
   });
 
-  it('signs into an existing account with the same email as before', async () => {
+  it('signs into an existing account by Google subject', async () => {
     doubles.findUniqueUser.mockResolvedValue({
       id: 'account-9',
       email: EMAIL,
@@ -316,6 +317,21 @@ describe('Google sign-in: ordinary behaviour never reads the upgrade (AGE-1667)'
     expect(result).toBe(true);
     expect(user.id).toBe('account-9');
     expect(doubles.createUser).not.toHaveBeenCalled();
+  });
+
+  it('requires explicit linking for a historical account with no stored Google subject', async () => {
+    doubles.findUniqueUser.mockImplementation(async ({ where }) =>
+      where.email === EMAIL ? { id: 'historical-account', isGuest: false } : null
+    );
+    doubles.findEmailAccount.mockResolvedValue([{ isGuest: false }]);
+
+    const { result, user } = await callback('ordinary');
+
+    expect(result).toBe('/login?error=GoogleLinkRequired');
+    expect(user.id).toBe('google-subject');
+    expect(doubles.updateUser).not.toHaveBeenCalled();
+    expect(doubles.createUser).not.toHaveBeenCalled();
+    expect(doubles.recordFunnelEvent).not.toHaveBeenCalled();
   });
 
   it('still refuses a Google sign-in that targets a guest row', async () => {

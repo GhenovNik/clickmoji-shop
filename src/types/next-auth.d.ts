@@ -19,6 +19,8 @@ declare module 'next-auth' {
 
 declare module 'next-auth/jwt' {
   interface JWT {
+    /** Identifies one sign-in across token refreshes. */
+    sessionId?: string;
     id: string;
     role: string;
     isGuest?: boolean;

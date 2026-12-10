@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { getServerSession, type NextAuthOptions } from 'next-auth';
 import type { User } from '@prisma/client';
 import Credentials from 'next-auth/providers/credentials';
@@ -21,7 +22,14 @@ import {
   isSessionTokenFreshForUser,
 } from './guest';
 import { GOOGLE_PROVIDER_ID } from './guest-upgrade-intent';
-import { guestUpgradeOAuthCookies } from './guest-upgrade-oauth';
+import { googleOAuthCookies, guestUpgradeOAuthCookies } from './guest-upgrade-oauth';
+import {
+  findGoogleEmailAccount,
+  isUniqueConstraintViolation,
+  linkGoogleAccount,
+  verifiedGoogleIdentity,
+  type GoogleLinkSession,
+} from './google-account';
 
 const providers: NextAuthOptions['providers'] = [
   Credentials({
@@ -119,6 +127,7 @@ async function completeGoogleUpgrade(
     image?: string | null;
     role?: string;
   },
+  subject: string,
   profile: { email?: string | null; email_verified?: unknown } | undefined
 ): Promise<true | string> {
   const intent = await readGuestUpgradeIntent();
@@ -127,17 +136,27 @@ async function completeGoogleUpgrade(
     return '/register?upgrade=expired';
   }
 
-  const email = normalizeEmail((user.email || profile?.email || '') as string);
-  if (!email || isGuestEmail(email)) {
+  const identity = verifiedGoogleIdentity(subject, profile);
+  if (!identity) {
     return '/register?upgrade=unverified';
   }
 
-  const existingUser = await prisma.user.findUnique({ where: { email } });
+  if (
+    await prisma.user.findUnique({
+      where: { googleSubject: identity.subject },
+      select: { id: true },
+    })
+  ) {
+    return '/register?upgrade=email-taken';
+  }
+  if (await findGoogleEmailAccount(identity.email)) {
+    return '/register?upgrade=email-taken';
+  }
   const outcome = await upgradeGuestWithGoogle({
     guest,
-    email,
-    emailVerified: profile?.email_verified === true,
-    existingUserId: existingUser?.id ?? null,
+    email: identity.email,
+    googleSubject: identity.subject,
+    emailVerified: true,
     name: user.name || null,
     image: user.image || null,
   });
@@ -168,7 +187,33 @@ export function guestUpgradeAuthOptions(secure: boolean): NextAuthOptions | null
       ...authOptions.callbacks,
       async signIn({ user, account, profile }) {
         if (account?.provider !== GOOGLE_PROVIDER_ID) return false;
-        return completeGoogleUpgrade(user, profile);
+        return completeGoogleUpgrade(user, account.providerAccountId, profile);
+      },
+    },
+  };
+}
+
+export function googleLinkOAuthCookies(secure: boolean) {
+  return googleOAuthCookies(secure, 'next-auth.google-link');
+}
+
+export function googleLinkAuthOptions(
+  secure: boolean,
+  session?: GoogleLinkSession
+): NextAuthOptions | null {
+  if (!googleConfigured) return null;
+  return {
+    ...authOptions,
+    providers: [googleProvider()],
+    useSecureCookies: secure,
+    cookies: googleLinkOAuthCookies(secure),
+    callbacks: {
+      ...authOptions.callbacks,
+      async signIn({ account, profile }) {
+        if (!session || account?.provider !== GOOGLE_PROVIDER_ID) return '/account?google=expired';
+        const outcome = await linkGoogleAccount(session, account.providerAccountId, profile);
+        // Returning a URL ends the NextAuth callback before it can issue a replacement session.
+        return `/account?google=${outcome}`;
       },
     },
   };
@@ -191,69 +236,48 @@ export const authOptions: NextAuthOptions = {
         return true;
       }
 
-      if (
-        !profile ||
-        !('email_verified' in profile) ||
-        profile.email_verified !== true ||
-        typeof profile.email !== 'string'
-      ) {
-        return false;
-      }
+      const identity = verifiedGoogleIdentity(account.providerAccountId, profile);
+      if (!identity) return false;
 
-      const email = normalizeEmail(profile.email);
-      if (!email || isGuestEmail(email)) {
-        return false;
-      }
+      let dbUser = await prisma.user.findUnique({
+        where: { googleSubject: identity.subject },
+        select: { id: true, role: true, isGuest: true },
+      });
+      if (dbUser?.isGuest) return false;
 
-      // Ordinary Google sign-in (AGE-1667): it never reads the upgrade intent or arm and never
-      // promotes a guest, whatever cookies the browser carries. A guest row is refused, as before.
-      const existingUser = await prisma.user.findUnique({ where: { email } });
-
-      if (existingUser?.isGuest) {
-        return false;
-      }
-
-      let authenticatedUserId: string;
-      let authenticatedRole = 'USER';
       let isNewUser = false;
-
-      if (!existingUser) {
-        const createdUser = await prisma.user.create({
-          data: {
-            email,
-            name: user.name || null,
-            image: user.image || null,
-            password: null,
-            emailVerified: new Date(),
-          },
-        });
-        authenticatedUserId = createdUser.id;
-        authenticatedRole = createdUser.role ?? 'USER';
-        isNewUser = true;
-      } else {
-        await prisma.user.update({
-          where: { email },
-          data: {
-            name: existingUser.name || user.name || null,
-            image: user.image || existingUser.image,
-            emailVerified: existingUser.emailVerified || new Date(),
-            password: existingUser.emailVerified ? undefined : null,
-          },
-        });
-        authenticatedUserId = existingUser.id;
-        authenticatedRole = existingUser.role ?? 'USER';
+      if (!dbUser) {
+        const emailAccount = await findGoogleEmailAccount(identity.email);
+        if (emailAccount) {
+          return emailAccount.isGuest ? false : '/login?error=GoogleLinkRequired';
+        }
+        try {
+          dbUser = await prisma.user.create({
+            data: {
+              email: identity.email,
+              googleSubject: identity.subject,
+              name: user.name || null,
+              image: user.image || null,
+              password: null,
+              emailVerified: new Date(),
+            },
+          });
+          isNewUser = true;
+        } catch (error) {
+          if (isUniqueConstraintViolation(error)) return '/login?error=GoogleLinkRequired';
+          throw error;
+        }
       }
 
-      // NextAuth passes this same object to the jwt callback on sign-in; the token must carry
-      // the DB id of the account that was just authorised, not the Google subject.
-      user.id = authenticatedUserId;
-      (user as typeof user & { role?: string; isGuest?: boolean }).role = authenticatedRole;
-      (user as typeof user & { isGuest?: boolean }).isGuest = false;
+      // The JWT callback receives the authorized local ID on this same object.
+      user.id = dbUser.id;
+      user.role = dbUser.role;
+      user.isGuest = false;
 
       const guestId = await readGuestIdFromRequestScope();
       await recordFunnelEvent({
         type: isNewUser ? 'REGISTER' : 'LOGIN',
-        userId: authenticatedUserId,
+        userId: dbUser.id,
         guestId,
         correlateGuest: true,
       });
@@ -264,6 +288,7 @@ export const authOptions: NextAuthOptions = {
       if (user) {
         // Initial issuance: stamp the immutable claim once. Refreshes below copy it unchanged.
         const sessionIssuedAt = currentSessionIssuedAtSeconds();
+        token.sessionId = randomUUID();
 
         if (isGoogleAccount(account)) {
           // The signIn callback already resolved or created the row and set user.id to its
