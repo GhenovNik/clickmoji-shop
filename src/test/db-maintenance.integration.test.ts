@@ -1,0 +1,567 @@
+// @vitest-environment node
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import { createServer } from 'node:net';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { PrismaClient } from '@prisma/client';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+const live = vi.hoisted(() => ({ prisma: undefined as PrismaClient | undefined }));
+vi.mock('@/lib/prisma', () => ({
+  get prisma() {
+    return live.prisma;
+  },
+}));
+vi.mock('@/lib/auth', () => ({ auth: async () => null }));
+
+const repo = process.cwd();
+const tsx = join(repo, 'node_modules/.bin/tsx');
+const launcher = join(repo, 'scripts/db-target.ts');
+const managed = existsSync(launcher);
+const password = 'fixture-secret-1896-%!';
+const dbName = 'fixture_archive';
+const archiveName = 'source.dump';
+const run = (
+  cwd: string,
+  file: string,
+  args: string[],
+  extra: NodeJS.ProcessEnv = {},
+  input?: string
+) =>
+  spawnSync(file, args, {
+    cwd,
+    env: { PATH: process.env.PATH, LC_ALL: 'C', ...extra },
+    encoding: 'utf8',
+    timeout: 25_000,
+    input,
+    stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+  });
+
+function ok(result: ReturnType<typeof run>): string {
+  if (result.error || result.status !== 0) throw new Error(result.stderr || String(result.error));
+  return result.stdout.trim();
+}
+
+function shellQuote(value: string): string {
+  return "'" + value.replaceAll("'", "'\\''") + "'";
+}
+
+function cluster(root: string, port: number, tcp = false) {
+  const data = join(root, 'data');
+  mkdirSync(root, { mode: 0o700 });
+  ok(
+    run(
+      repo,
+      'initdb',
+      [
+        '-D',
+        data,
+        '-U',
+        'fixture',
+        '--no-locale',
+        '--encoding=UTF8',
+        '--auth-local=trust',
+        '--auth-host=scram-sha-256',
+      ],
+      {},
+      undefined
+    )
+  );
+  const started = run(repo, 'pg_ctl', [
+    '-D',
+    data,
+    '-l',
+    join(root, 'postgres.log'),
+    '-o',
+    `-k ${root} -p ${port} -c listen_addresses=${tcp ? '127.0.0.1' : "''"}`,
+    '-w',
+    'start',
+  ]);
+  if (started.status !== 0)
+    throw new Error(started.stderr + readFileSync(join(root, 'postgres.log'), 'utf8'));
+  const env = { PGHOST: root, PGPORT: String(port), PGUSER: 'fixture', PGDATABASE: dbName };
+  const sql = (query: string) =>
+    ok(run(repo, 'psql', ['-XAt', '-v', 'ON_ERROR_STOP=1', '-c', query], env));
+  ok(run(repo, 'createdb', [dbName], { ...env, PGDATABASE: 'postgres' }));
+  sql(`ALTER USER fixture PASSWORD '${password}'`);
+  const url = new URL(`postgresql://fixture@127.0.0.1:${port}/${dbName}`);
+  url.password = encodeURIComponent(password);
+  if (!tcp) url.searchParams.set('host', root);
+  return {
+    env,
+    url: url.href,
+    sql,
+    stop: () => ok(run(repo, 'pg_ctl', ['-D', data, '-m', 'immediate', '-w', 'stop'])),
+  };
+}
+
+const schema = readdirSync(join(repo, 'prisma/migrations'))
+  .sort()
+  .flatMap((name) => {
+    const file = join(repo, 'prisma/migrations', name, 'migration.sql');
+    return existsSync(file) ? [readFileSync(file, 'utf8')] : [];
+  })
+  .join('\n');
+const owner = `INSERT INTO users (id,email,"updatedAt") VALUES ('owner','owner@example.invalid',now());`;
+const oldData = `
+  INSERT INTO categories (id,name,"nameEn",emoji,"order","updatedAt") VALUES ('old','Old','Old','o',1,now());
+  INSERT INTO products (id,name,"nameEn",emoji,"categoryId","updatedAt") VALUES ('old-p','Old product','Old product','o','old',now());
+  INSERT INTO lists (id,name,"userId","updatedAt") VALUES ('list','List','owner',now());
+  INSERT INTO items (id,"productId","listId","updatedAt") VALUES ('item','old-p','list',now());
+  INSERT INTO favorites (id,"productId","userId","updatedAt") VALUES ('fav','old-p','owner',now());
+  CREATE TABLE restore_sentinel (value text);
+  INSERT INTO restore_sentinel VALUES ('preserved');
+`;
+const sourceData = `
+  INSERT INTO categories (id,name,"nameEn",emoji,"order","updatedAt") VALUES
+    ('a','New','New','n',1,now()),('z','Late','Late','l',2,now());
+  INSERT INTO products (id,name,"nameEn",emoji,"categoryId","isGlobal","createdById","updatedAt") VALUES
+    ('private','Private','Private','p','a',false,'owner',now()),
+    ('public','Public','Public','p','z',true,NULL,now());
+`;
+const failureTrigger = `
+  CREATE FUNCTION refuse_late() RETURNS trigger LANGUAGE plpgsql AS $$
+  BEGIN
+    IF NEW.name = 'Public' THEN RAISE EXCEPTION 'late fixture failure'; END IF;
+    RETURN NEW;
+  END; $$;
+  CREATE TRIGGER refuse_late BEFORE INSERT ON products FOR EACH ROW EXECUTE FUNCTION refuse_late();
+`;
+const targetState = `SELECT (SELECT string_agg(name,',' ORDER BY name) FROM products),
+  (SELECT count(*) FROM items), (SELECT count(*) FROM favorites),
+  (SELECT value FROM restore_sentinel);`;
+
+describe.runIf(process.env.AGE_1896_LOCAL_POSTGRES === '1')('AGE-1896 local maintenance', () => {
+  let root: string;
+  let source: ReturnType<typeof cluster>;
+  let backupSource: ReturnType<typeof cluster>;
+  let baselineTarget: ReturnType<typeof cluster> | undefined;
+  const directories: string[] = [];
+  let testPort: number;
+  let work: string;
+  let dockerPath: string;
+
+  function transfer(cwd: string, command: string, extra: NodeJS.ProcessEnv) {
+    return run(cwd, tsx, [join(repo, 'scripts/db-transfer.ts'), command], extra);
+  }
+
+  function restore(cwd: string, file: string[], extra: NodeJS.ProcessEnv) {
+    return run(cwd, tsx, [join(repo, 'scripts/db-restore.ts'), ...file], {
+      PATH: dockerPath,
+      ARG_LOG: join(cwd, 'argv.log'),
+      ...extra,
+    });
+  }
+
+  function target(old = false) {
+    if (!managed) {
+      baselineTarget?.stop();
+      const pg = cluster(join(root, `baseline-${directories.length}`), testPort + 2, true);
+      baselineTarget = pg;
+      directories.push('');
+      pg.sql(schema + owner + (old ? oldData : ''));
+      return {
+        env: {
+          DATABASE_URL: pg.url,
+          DB_TRANSFER_TARGET_URL: pg.url,
+          BASELINE_PGHOST: pg.env.PGHOST,
+          BASELINE_PGPORT: pg.env.PGPORT,
+        },
+        sql: pg.sql,
+        read: async <T>(fn: () => Promise<T>) => {
+          live.prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: pg.url }) });
+          try {
+            return await fn();
+          } finally {
+            await live.prisma.$disconnect();
+          }
+        },
+      };
+    }
+    const id = ok(run(repo, tsx, [launcher, 'init']));
+    directories.push(join('/tmp', id));
+    const env = { CLICKMOJI_LOCAL_TARGET: id };
+    const sql = (query: string) =>
+      ok(run(repo, tsx, [launcher, 'psql', '-XAt', '-v', 'ON_ERROR_STOP=1', '-c', query], env));
+    sql(schema + owner + (old ? oldData : ''));
+    return {
+      env,
+      sql,
+      read: async <T>(fn: () => Promise<T>) => {
+        const { withLocalTarget } = await import(pathToFileURL(launcher).href);
+        return withLocalTarget(
+          id,
+          async (connection: ConstructorParameters<typeof PrismaPg>[0]) => {
+            live.prisma = new PrismaClient({ adapter: new PrismaPg(connection) });
+            try {
+              return await fn();
+            } finally {
+              await live.prisma.$disconnect();
+            }
+          }
+        );
+      },
+    };
+  }
+
+  beforeAll(async () => {
+    root = mkdtempSync('/tmp/cm1896-');
+    work = join(root, 'work');
+    mkdirSync(work);
+    mkdirSync(join(work, 'backups'));
+    const probe = createServer();
+    testPort = await new Promise<number>((resolve, reject) => {
+      probe.once('error', reject);
+      probe.listen(0, '127.0.0.1', () => {
+        const address = probe.address();
+        if (address && typeof address !== 'string') resolve(address.port);
+      });
+    });
+    await new Promise<void>((resolve) => probe.close(() => resolve()));
+    source = cluster(join(root, 'src'), testPort, true);
+    backupSource = source;
+    source.sql(schema + owner + sourceData);
+    ok(run(repo, 'pg_dump', ['-Fc', '-f', join(work, 'backups', archiveName)], source.env));
+    const shim = join(root, 'bin');
+    mkdirSync(shim);
+    dockerPath = `${shim}:${process.env.PATH}`;
+    const pgDump = execFileSync('which', ['pg_dump'], { encoding: 'utf8' }).trim();
+    const pgRestore = execFileSync('which', ['pg_restore'], { encoding: 'utf8' }).trim();
+    writeFileSync(
+      join(shim, 'pg_dump'),
+      `#!/bin/bash
+printf 'pg_dump %s\\n' "$*" >> "$ARG_LOG"
+exec ${shellQuote(pgDump)} "$@"
+`,
+      { mode: 0o700 }
+    );
+    writeFileSync(
+      join(shim, 'pg_restore'),
+      `#!/bin/bash
+printf 'pg_restore %s\\n' "$*" >> "$ARG_LOG"
+exec ${shellQuote(pgRestore)} "$@"
+`,
+      { mode: 0o700 }
+    );
+    writeFileSync(
+      join(shim, 'docker'),
+      `#!/bin/bash
+printf 'docker %s\\n' "$*" >> "$ARG_LOG"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -e) shift; case "$1" in *=*) export "$1";; esac ;;
+    --mount|-v) shift ;;
+    sh) shift; script="$2"; script="\${script//\\/backups\\//backups/}"
+        export PGHOST=127.0.0.1
+        export PGPORT="\${BASELINE_PGPORT:-$PGPORT}"
+        export DATABASE_URL="\${DATABASE_URL//host.docker.internal/127.0.0.1}"
+        exec /bin/sh -c "$script" ;;
+    pg_dump) export PGHOST=127.0.0.1; shift; exec pg_dump "\${@/#\\/backups\\//backups/}" ;;
+  esac
+  shift
+done
+exit 95
+`,
+      { mode: 0o700 }
+    );
+  }, 60_000);
+
+  afterAll(() => {
+    baselineTarget?.stop();
+    source?.stop();
+    for (const dir of directories.filter(Boolean)) rmSync(dir, { recursive: true, force: true });
+    if (root) rmSync(root, { recursive: true, force: true });
+  });
+
+  it('#1 rejects source URLs, aliases and loopback before connecting', async () => {
+    writeFileSync(join(work, 'neon-export.json'), '{"categories":[]}');
+    let connections = 0;
+    const inert = createServer((socket) => {
+      ++connections;
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => inert.listen(0, '127.0.0.1', resolve));
+    try {
+      const address = inert.address();
+      if (!address || typeof address === 'string') throw new Error('Missing fixture address');
+      for (const host of ['127.0.0.1', 'localhost']) {
+        const url = `postgresql://fixture@${host}:${address.port}/${dbName}?connect_timeout=1`;
+        for (const command of ['import-to-local', 'migrate-data']) {
+          const child = spawn(tsx, [join(repo, 'scripts/db-transfer.ts'), command], {
+            cwd: work,
+            env: {
+              PATH: process.env.PATH,
+              DATABASE_URL: url,
+              DB_TRANSFER_SOURCE_URL: url,
+              DB_TRANSFER_TARGET_URL: url,
+            },
+            stdio: 'ignore',
+          });
+          expect(
+            await new Promise((resolve, reject) => {
+              child.once('error', reject);
+              child.once('close', resolve);
+            })
+          ).toBe(1);
+        }
+        const rejected = restore(work, [archiveName], { DATABASE_URL: url });
+        expect.soft(rejected.status, 'restore rejects the supplied URL').toBe(1);
+      }
+      expect(connections, 'no attempted connection to any supplied target or alias').toBe(0);
+    } finally {
+      inert.close();
+    }
+  });
+
+  it.each(['export/import', 'direct transfer'])(
+    '#2 keeps private ownership and anonymous visibility after %s',
+    async (mode) => {
+      const db = target();
+      if (mode === 'export/import') {
+        ok(transfer(work, 'export-neon', { DATABASE_URL: source.url }));
+        ok(transfer(work, 'import-to-local', db.env));
+      } else {
+        ok(transfer(work, 'migrate-data', { ...db.env, DB_TRANSFER_SOURCE_URL: source.url }));
+      }
+      const products = await db.read(async () => {
+        const { GET } = await import('@/app/api/products/route');
+        const response = await GET(new Request('http://fixture.invalid/api/products'));
+        expect(response.status).toBe(200);
+        return await response.json();
+      });
+      expect(products.map((row: { name: string }) => row.name)).toEqual(['Public']);
+      expect(db.sql(`SELECT "isGlobal", "createdById" FROM products WHERE name='Private'`)).toBe(
+        'f|owner'
+      );
+    }
+  );
+
+  it('#2 refuses legacy visibility and unknown owners before replacing the catalogue', () => {
+    const db = target(true);
+    writeFileSync(
+      join(work, 'neon-export.json'),
+      JSON.stringify({
+        categories: [
+          {
+            id: 'a',
+            name: 'New',
+            nameEn: 'New',
+            emoji: 'n',
+            order: 1,
+            isCustom: false,
+            imageUrl: null,
+            products: [
+              {
+                id: 'p',
+                name: 'Private',
+                nameEn: 'Private',
+                emoji: 'p',
+                isCustom: false,
+                imageUrl: null,
+              },
+            ],
+          },
+        ],
+      })
+    );
+    expect(
+      transfer(work, 'import-to-local', db.env).status,
+      'legacy visibility must be rejected'
+    ).toBe(1);
+    expect(db.sql(targetState)).toBe('Old product|1|1|preserved');
+    const rejected = target();
+    rejected.sql("UPDATE users SET id = 'different-id' WHERE id = 'owner'");
+    ok(transfer(work, 'export-neon', { DATABASE_URL: source.url }));
+    expect(
+      transfer(work, 'import-to-local', rejected.env).status,
+      'email cannot stand in for the user ID'
+    ).toBe(1);
+    expect(rejected.sql('SELECT count(*) FROM categories')).toBe('0');
+  });
+
+  it.each([
+    ['#1', 'import-to-local'],
+    ['#5', 'migrate-data'],
+  ])('%s rolls back %s after a write and retries safely', (_, command) => {
+    const db = target(true);
+    // A successful retry has compatible IDs once the referenced rows have been moved into the source.
+    source.sql(oldData.split('INSERT INTO lists')[0].replace("'o',1", "'o',3"));
+    try {
+      db.sql(failureTrigger);
+      ok(transfer(work, 'export-neon', { DATABASE_URL: source.url }));
+      const env = { ...db.env, DB_TRANSFER_SOURCE_URL: source.url };
+      const result = transfer(work, command, env);
+      expect(result.status, 'a late insertion must fail').toBe(1);
+      expect(db.sql(targetState), 'independent read after failure').toBe(
+        'Old product|1|1|preserved'
+      );
+      db.sql('DROP TRIGGER refuse_late ON products');
+      ok(transfer(work, command, env));
+      expect(db.sql(targetState)).toBe('Old product,Private,Public|1|1|preserved');
+      ok(transfer(work, command, env));
+      expect(db.sql(targetState)).toBe('Old product,Private,Public|1|1|preserved');
+    } finally {
+      source.sql("DELETE FROM categories WHERE id = 'old'");
+    }
+  });
+
+  it('#6 sends a production workflow backup through Docker and pg_dump without secret argv or logs', () => {
+    const yaml = readFileSync(join(repo, '.github/workflows/migrate-production.yml'), 'utf8');
+    const step = yaml.match(/- name: Backup production database\n([\s\S]+?)\n      - name:/)?.[1];
+    if (!step) throw new Error('Missing production backup step');
+    const script = step
+      .split('        run: |\n')[1]
+      .trimEnd()
+      .replace(/^ {10}/gm, '')
+      .replaceAll('${{ steps.meta.outputs.file_name }}', 'workflow-fixture.dump');
+    const log = join(work, 'argv.log');
+    const env = {
+      PATH: dockerPath,
+      ARG_LOG: log,
+      GITHUB_WORKSPACE: repo,
+      PROD_DATABASE_URL: backupSource.url,
+      DATABASE_URL: backupSource.url,
+      BACKUP_FILE_NAME: 'workflow-fixture.dump',
+    };
+    for (const success of [true, false]) {
+      writeFileSync(log, '');
+      const result = run(
+        work,
+        '/bin/bash',
+        ['-e', '-c', script],
+        success
+          ? env
+          : {
+              ...env,
+              PROD_DATABASE_URL: backupSource.url.replace(dbName, 'missing_db'),
+              DATABASE_URL: backupSource.url.replace(dbName, 'missing_db'),
+            }
+      );
+      expect(result.status).toBe(success ? 0 : 1);
+      const argv = readFileSync(log, 'utf8');
+      expect(argv).toMatch(/^docker /m);
+      expect(argv).toMatch(/^pg_dump /m);
+      expect.soft(argv, 'argv').not.toContain('fixture-secret-1896');
+      expect.soft(result.stdout, 'stdout').not.toContain('fixture-secret-1896');
+      expect.soft(result.stderr, 'stderr').not.toContain('fixture-secret-1896');
+    }
+    expect(
+      readFileSync(join(work, 'backups/workflow-fixture.dump')).subarray(0, 5).toString()
+    ).toBe('PGDMP');
+  });
+
+  it('#7 restores atomically on a late schema failure, then restores a valid archive to the admitted DB', () => {
+    const db = target(true);
+    // The late post-data failure occurs after table drops, recreation and COPY.
+    source.sql(
+      "CREATE FUNCTION abort_index(n text) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN IF current_setting('application_name')='pg_restore' THEN RAISE EXCEPTION 'late fixture failure'; END IF; RETURN n; END $$; CREATE INDEX fail_after_copy ON products (abort_index(name));"
+    );
+    try {
+      const failed = 'fail-late.dump';
+      ok(run(repo, 'pg_dump', ['-Fc', '-f', join(work, 'backups', failed)], source.env));
+      const argv = join(work, 'argv.log');
+      writeFileSync(argv, '');
+      const env = {
+        ...db.env,
+        ...(managed
+          ? {
+              DATABASE_URL: source.url,
+              DB_TRANSFER_TARGET_URL: source.url,
+              PGHOST: '127.0.0.1',
+              PGHOSTADDR: '127.0.0.1',
+              PGPORT: String(testPort),
+              PGDATABASE: dbName,
+              PGUSER: 'fixture',
+              PGPASSWORD: password,
+              PGSERVICE: 'unauthorized',
+            }
+          : {}),
+      };
+      const failure = restore(work, [failed], env);
+      expect(failure.status, 'restore fails at post-data index creation').toBe(1);
+      expect(db.sql(targetState)).toBe('Old product|1|1|preserved');
+      const success = restore(work, [archiveName], env);
+      expect(success.status, success.stderr).toBe(0);
+      expect(db.sql('SELECT current_database(), count(*) FROM products')).toBe(
+        'clickmoji_target|2'
+      );
+      expect(source.sql('SELECT count(*) FROM products')).toBe('2');
+      const args = readFileSync(argv, 'utf8');
+      expect(args.match(/^pg_restore /gm)).toHaveLength(2);
+      expect(args, 'restore argv').not.toContain('fixture-secret-1896');
+      for (const result of [failure, success]) {
+        expect(result.stdout, 'restore stdout').not.toContain('fixture-secret-1896');
+        expect(result.stderr, 'restore stderr').not.toContain('fixture-secret-1896');
+      }
+    } finally {
+      source.sql('DROP INDEX fail_after_copy; DROP FUNCTION abort_index(text)');
+    }
+  });
+
+  it('#8 chooses by mtime with stable equal-time selection and honors an explicit file', () => {
+    const db = target();
+    const dir = join(root, 'selection');
+    const copies = join(dir, 'backups');
+    mkdirSync(copies, { recursive: true });
+    const newest = join(copies, 'a-new.dump');
+    const older = join(copies, 'z-old.dump');
+    writeFileSync(newest, readFileSync(join(work, 'backups', archiveName)));
+    writeFileSync(older, 'older fixture');
+    utimesSync(newest, 4, 4);
+    utimesSync(older, 2, 2);
+    const latest = restore(dir, [], db.env);
+    expect(latest.stdout).toContain('a-new.dump');
+    expect(latest.status).toBe(0);
+    utimesSync(older, 4, 4);
+    expect(restore(dir, [], db.env).stdout).toContain('a-new.dump');
+    expect(restore(dir, ['z-old.dump'], db.env).stdout).toContain('z-old.dump');
+  });
+
+  it('#9 writes the actual default export to a Git-ignored path', () => {
+    const ignored = join(work, 'neon-export.json');
+    ok(transfer(work, 'export-neon', { DATABASE_URL: source.url }));
+    expect(readFileSync(ignored, 'utf8')).toContain('Private');
+    const check = run(repo, 'git', ['check-ignore', '--no-index', 'neon-export.json']);
+    expect(check.status).toBe(0);
+  });
+
+  it('#10 disables inherited xtrace before looking up and using the scheduled URL', () => {
+    const home = join(root, 'home');
+    const bin = join(root, 'scheduled-bin');
+    mkdirSync(home);
+    mkdirSync(bin);
+    const npm = join(bin, 'npm');
+    const security = join(bin, 'security');
+    writeFileSync(npm, '#!/bin/bash\n[[ "$DATABASE_URL" = "$FIXTURE_SECRET" ]] && echo invoked\n');
+    writeFileSync(
+      security,
+      '#!/bin/bash\nprintf "%s\\n" "$FIXTURE_SECRET"\nexit "$FIXTURE_STATUS"\n'
+    );
+    chmodSync(npm, 0o700);
+    chmodSync(security, 0o700);
+    for (const status of [0, 1]) {
+      const result = run(work, '/bin/bash', ['-x', join(repo, 'scripts/backup/run-scheduled.sh')], {
+        HOME: home,
+        PATH: `${bin}:${process.env.PATH}`,
+        FIXTURE_SECRET: source.url,
+        FIXTURE_STATUS: String(status),
+      });
+      expect(result.status).toBe(status);
+      expect(result.stdout.includes('invoked')).toBe(status === 0);
+      expect.soft(result.stdout, 'scheduled stdout').not.toContain('fixture-secret-1896');
+      expect.soft(result.stderr, 'scheduled stderr').not.toContain('fixture-secret-1896');
+    }
+  });
+});
