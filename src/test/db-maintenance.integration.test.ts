@@ -19,6 +19,7 @@ import { pathToFileURL } from 'node:url';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { productImageUrl, type ProductPicture } from '@/lib/product-image';
 
 const live = vi.hoisted(() => ({ prisma: undefined as PrismaClient | undefined }));
 vi.mock('@/lib/prisma', () => ({
@@ -150,6 +151,15 @@ const failureTrigger = `
 const targetState = `SELECT (SELECT string_agg(name,',' ORDER BY name) FROM products),
   (SELECT count(*) FROM items), (SELECT count(*) FROM favorites),
   (SELECT value FROM restore_sentinel);`;
+const pictureState = `SELECT id, "imageUrl", "imageTextLocale", "localizedImages", "imageUrlEn",
+  "isGlobal", "createdById" FROM products ORDER BY id`;
+
+async function anonymousProducts() {
+  const { GET } = await import('@/app/api/products/route');
+  const response = await GET(new Request('http://fixture.invalid/api/products'));
+  expect(response.status).toBe(200);
+  return (await response.json()) as ({ id: string; name: string } & ProductPicture)[];
+}
 
 const describeLocal = describe.runIf(process.env.AGE_1896_LOCAL_POSTGRES === '1');
 describeLocal('AGE-1896 local maintenance', { timeout: 25_000 }, () => {
@@ -296,6 +306,9 @@ printf 'pg_ctl %s\\n' "$*" >> "$bin/../work/admission.log"
 "$bin/real/pg_ctl" "$@" || exit "$?"
 if [[ "\${!#}" == start && -f "$bin/expose-socket" ]]; then
   chmod 0777 "\${2%/data}"/operation/socket-*/.s.PGSQL.5432
+fi
+if [[ "\${!#}" == stop && -f "$bin/fail-stop" ]]; then
+  exit 97
 fi
 `,
       { mode: 0o700 }
@@ -569,18 +582,140 @@ exit 95
       } else {
         ok(transfer(work, 'migrate-data', { ...db.env, DB_TRANSFER_SOURCE_URL: source.url }));
       }
-      const products = await db.read(async () => {
-        const { GET } = await import('@/app/api/products/route');
-        const response = await GET(new Request('http://fixture.invalid/api/products'));
-        expect(response.status).toBe(200);
-        return await response.json();
-      });
-      expect(products.map((row: { name: string }) => row.name)).toEqual(['Public']);
+      const products = await db.read(anonymousProducts);
+      expect(products.map(({ name }) => name)).toEqual(['Public']);
       expect(db.sql(`SELECT "isGlobal", "createdById" FROM products WHERE name='Private'`)).toBe(
         'f|owner'
       );
     }
   );
+
+  function transferPictures(command: string, env: Record<string, string | undefined>) {
+    if (command === 'import-to-local') {
+      ok(transfer(work, 'export-neon', { DATABASE_URL: source.url }));
+    }
+    return transfer(work, command, { ...env, DB_TRANSFER_SOURCE_URL: source.url });
+  }
+
+  for (const command of ['import-to-local', 'migrate-data']) {
+    it(`B1 ${command} replaces a complete picture group through both visibility transitions`, async () => {
+      const db = target();
+      db.sql(
+        sourceData +
+          `
+        UPDATE products SET "isCustom"=true, "isGlobal"=false, "createdById"='owner',
+          "imageUrl"='/target-private-main.webp', "imageTextLocale"='en',
+          "localizedImages"='{"en":"/target-private-en.webp"}',
+          "imageUrlEn"='/target-private-en.webp' WHERE id='public';
+        UPDATE products SET "isGlobal"=true, "createdById"=NULL WHERE id='private';
+      `
+      );
+      expect((await db.read(anonymousProducts)).map(({ id }) => id)).toEqual(['private']);
+      source.sql(`
+        UPDATE products SET "isCustom"=true, "imageUrl"='/source-public-main.webp',
+          "imageTextLocale"='ru',
+          "localizedImages"='{"en":"/source-public-en.webp","es":"/source-public-es.webp"}',
+          "imageUrlEn"='/source-public-en.webp' WHERE id='public';
+        UPDATE products SET "isCustom"=true, "imageUrl"='/source-private-main.webp',
+          "imageTextLocale"='none' WHERE id='private';
+      `);
+      try {
+        ok(transferPictures(command, db.env));
+        const products = await db.read(anonymousProducts);
+        expect(products.map(({ id }) => id)).toEqual(['public']);
+        expect(productImageUrl(products[0], 'en')).toBe('/source-public-en.webp');
+        expect(productImageUrl(products[0], 'ru')).toBe('/source-public-main.webp');
+        expect(productImageUrl(products[0], 'es')).toBe('/source-public-es.webp');
+        expect(db.sql(pictureState)).toBe(source.sql(pictureState));
+      } finally {
+        source.sql(`UPDATE products SET "isCustom"=false, "imageUrl"=NULL,
+          "imageTextLocale"=NULL, "localizedImages"=NULL, "imageUrlEn"=NULL`);
+      }
+    });
+
+    it(`B1 ${command} refuses an unverified legacy image and preserves the target`, async () => {
+      const db = target();
+      db.sql(
+        sourceData +
+          `
+        UPDATE products SET "isCustom"=true, "isGlobal"=false, "createdById"='owner',
+          "imageUrl"='/retained-main.webp', "imageTextLocale"='ru',
+          "localizedImages"='{"en":"/retained-en.webp"}',
+          "imageUrlEn"='/retained-en.webp' WHERE id='public';
+      `
+      );
+      const before = db.sql(pictureState);
+      source.sql(`UPDATE products SET "imageUrlEn"='/unverified-legacy.webp' WHERE id='public'`);
+      try {
+        const result = transferPictures(command, db.env);
+        expect.soft(result.status).toBe(1);
+        expect.soft(result.stderr).toContain('Product legacy English image does not match');
+        expect.soft(db.sql(pictureState)).toBe(before);
+        expect((await db.read(anonymousProducts)).map(({ id }) => id)).toEqual([]);
+      } finally {
+        source.sql(`UPDATE products SET "imageUrlEn"=NULL WHERE id='public'`);
+      }
+    });
+
+    it(`B1 ${command} refuses to publish a retained private variant picture`, async () => {
+      const db = target();
+      db.sql(
+        sourceData +
+          `
+        UPDATE products SET "isGlobal"=false, "createdById"='owner' WHERE id='public';
+        INSERT INTO product_variants (id, name, "nameEn", emoji, "productId", "localizedImages", "updatedAt")
+          VALUES ('local-variant','Variant','Variant','v','public','{"en":"/target-variant.webp"}',now());
+      `
+      );
+      const before = db.sql(pictureState);
+      const result = transferPictures(command, db.env);
+      expect.soft(result.status).toBe(1);
+      expect
+        .soft(result.stderr)
+        .toContain('Replacement would expose retained private variant images');
+      expect.soft(db.sql(pictureState)).toBe(before);
+      expect(db.sql(`SELECT "localizedImages"->>'en' FROM product_variants`)).toBe(
+        '/target-variant.webp'
+      );
+      expect((await db.read(anonymousProducts)).map(({ id }) => id)).toEqual([]);
+    });
+  }
+
+  it.each(['missing image fields', 'malformed localized dictionary'])(
+    'B1 import refuses a file with %s before any catalogue write',
+    (kind) => {
+      const db = target();
+      db.sql(sourceData);
+      const before = db.sql(pictureState);
+      ok(transfer(work, 'export-neon', { DATABASE_URL: source.url }));
+      const path = join(work, 'neon-export.json');
+      const contents = JSON.parse(readFileSync(path, 'utf8'));
+      const product = contents.categories[0].products[0];
+      if (kind === 'missing image fields') delete product.imageTextLocale;
+      else product.localizedImages = { en: { url: '/wrong-shape.webp' } };
+      writeFileSync(path, JSON.stringify(contents));
+      const result = transfer(work, 'import-to-local', db.env);
+      expect.soft(result.status).toBe(1);
+      expect.soft(result.stderr).toContain('Invalid or missing product image metadata');
+      expect(db.sql(pictureState)).toBe(before);
+    }
+  );
+
+  it.skipIf(!managed)('reports committed transfer separately from local cleanup failure', () => {
+    const db = target();
+    const marker = join(root, "bin with 'quotes'", 'fail-stop');
+    writeFileSync(marker, '');
+    try {
+      const result = transferPictures('migrate-data', { ...db.env, PATH: dockerPath });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('Catalogue replacement committed; local cleanup failed');
+      const lock = join('/tmp', db.env.CLICKMOJI_LOCAL_TARGET!, 'operation');
+      if (existsSync(lock)) rmSync(lock, { recursive: true });
+      expect(db.sql(pictureState)).toBe(source.sql(pictureState));
+    } finally {
+      rmSync(marker);
+    }
+  });
 
   it('#2 refuses legacy visibility and unknown owners before replacing the catalogue', () => {
     const db = target(true);
@@ -746,31 +881,30 @@ exit 95
       .split('        run: |\n')[1]
       .trimEnd()
       .replace(/^ {10}/gm, '')
-      .replaceAll('${{ steps.meta.outputs.file_name }}', 'workflow-fixture.dump');
+      .replaceAll('${{ steps.meta.outputs.file_name }}', '${BACKUP_FILE_NAME}');
+    const scriptFile = join(work, "workflow 'backup'.sh");
+    writeFileSync(scriptFile, script, { mode: 0o600 });
     const log = join(work, 'argv.log');
-    const env = {
-      PATH: dockerPath,
-      ARG_LOG: log,
-      FIXTURE_SOURCE_PORT: String(testPort),
-      GITHUB_WORKSPACE: repo,
-      PROD_DATABASE_URL: backupSource.url,
-      DATABASE_URL: backupSource.url,
-      BACKUP_FILE_NAME: 'workflow-fixture.dump',
-    };
     for (const success of [true, false]) {
       writeFileSync(log, '');
-      const result = run(
-        work,
-        '/bin/bash',
-        ['-e', '-c', script],
-        success
-          ? env
-          : {
-              ...env,
-              PROD_DATABASE_URL: backupSource.url.replace(dbName, 'missing_db'),
-              DATABASE_URL: backupSource.url.replace(dbName, 'missing_db'),
-            }
-      );
+      const url = success ? backupSource.url : backupSource.url.replace(dbName, 'missing_db');
+      const result = spawnSync('/bin/bash', ['-e', '--', scriptFile], {
+        cwd: work,
+        env: {
+          NODE_ENV: 'test',
+          LC_ALL: 'C',
+          PATH: dockerPath,
+          ARG_LOG: log,
+          FIXTURE_SOURCE_PORT: String(testPort),
+          GITHUB_WORKSPACE: repo,
+          PROD_DATABASE_URL: url,
+          DATABASE_URL: url,
+          BACKUP_FILE_NAME: 'workflow-fixture.dump',
+        },
+        encoding: 'utf8',
+        timeout: 25_000,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
       expect(result.status).toBe(success ? 0 : 1);
       const argv = readFileSync(log, 'utf8');
       expect(argv).toMatch(/^docker /m);
@@ -921,12 +1055,24 @@ exit 95
     chmodSync(npm, 0o700);
     chmodSync(security, 0o700);
     for (const status of [0, 1]) {
-      const result = run(work, '/bin/bash', ['-x', join(repo, 'scripts/backup/run-scheduled.sh')], {
-        HOME: home,
-        PATH: `${bin}:${process.env.PATH}`,
-        FIXTURE_SECRET: source.url,
-        FIXTURE_STATUS: String(status),
-      });
+      const result = spawnSync(
+        '/bin/bash',
+        ['-x', '--', join(repo, 'scripts/backup/run-scheduled.sh')],
+        {
+          cwd: work,
+          env: {
+            NODE_ENV: 'test',
+            LC_ALL: 'C',
+            HOME: home,
+            PATH: `${bin}:${process.env.PATH}`,
+            FIXTURE_SECRET: source.url,
+            FIXTURE_STATUS: String(status),
+          },
+          encoding: 'utf8',
+          timeout: 25_000,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        }
+      );
       expect(result.status).toBe(status);
       expect(result.stdout.includes('invoked')).toBe(status === 0);
       expect.soft(result.stdout, 'scheduled stdout').not.toContain('fixture-secret-1896');
