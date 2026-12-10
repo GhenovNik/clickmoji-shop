@@ -1,0 +1,392 @@
+import { Prisma, PrismaClient } from '@prisma/client';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { modalFooterDatabaseUrl } from '../../../tests/e2e/fixtures/modal-footer-db-config';
+import { createPrismaPgAdapter } from '../prisma-adapter';
+import {
+  auditImageLocaleCells,
+  ImageLocaleConflict,
+  importImageLocaleCell,
+} from './image-locale-cells';
+
+const fixtureUrl = modalFooterDatabaseUrl(process.env.IMAGE_LOCALE_TEST_DATABASE_URL);
+const base = 'batch-1667#1';
+const categoryId = 'image-locale-integration';
+const main = 'https://utfs.io/f/age1667-fixture-main.webp';
+const es = 'https://utfs.io/f/age1667-fixture-es.webp';
+const en = 'https://utfs.io/f/age1667-fixture-en.webp';
+const unrelated = 'https://utfs.io/f/age1667-fixture-unrelated.webp';
+const unknown = 'https://utfs.io/f/age1667-fixture-unconfirmed.webp';
+const moved = 'https://utfs.io/f/age1667-fixture-manual.webp';
+const old = 'https://utfs.io/f/age1667-fixture-es-old.webp';
+const products = ['age1667-atomic-product', 'age1667-atomic-unrelated'] as const;
+const [productId, otherId] = products;
+const variantId = 'age1667-atomic-variant';
+const input = { sourceRef: `${base}:es`, groupKey: base, locale: 'es', imageUrl: es };
+const enInput = { ...input, sourceRef: `${base}:en`, locale: 'en', imageUrl: en };
+const otherInput = { ...input, sourceRef: 'batch-1668#1:es', imageUrl: old };
+const originalDictionary = {
+  de: 'https://utfs.io/f/age1667-fixture-de.webp',
+  opaque: { kept: true },
+};
+
+describe.skipIf(!fixtureUrl)('Ya5 on local PostgreSQL', () => {
+  let db: PrismaClient;
+  let writer: PrismaClient;
+
+  beforeAll(() => {
+    db = new PrismaClient({ adapter: createPrismaPgAdapter(fixtureUrl!) });
+    writer = new PrismaClient({ adapter: createPrismaPgAdapter(fixtureUrl!) });
+  });
+  afterAll(async () => {
+    await Promise.all([db.$disconnect(), writer.$disconnect()]);
+  });
+
+  beforeEach(async () => {
+    await db.category.create({
+      data: { id: categoryId, name: categoryId, nameEn: categoryId, emoji: '🥛', order: 166700 },
+    });
+    await db.emojiLibraryItem.createMany({
+      data: [
+        {
+          sourceRef: base,
+          groupKey: base,
+          locale: 'ru',
+          imageUrl: main,
+          source: 'batch',
+          name: 'Кефир',
+        },
+        {
+          sourceRef: 'batch-1670#1',
+          groupKey: 'batch-1670#1',
+          locale: 'ru',
+          imageUrl: unrelated,
+          source: 'batch',
+          name: 'Кефир',
+        },
+      ],
+    });
+    await db.product.createMany({
+      data: [
+        {
+          id: productId,
+          categoryId,
+          name: 'Кефир',
+          nameEn: 'Kefir',
+          emoji: '🥛',
+          isCustom: true,
+          imageUrl: main,
+          imageTextLocale: 'ru',
+          localizedImages: originalDictionary,
+        },
+        {
+          id: otherId,
+          categoryId,
+          name: 'Кефир',
+          nameEn: 'Kefir',
+          emoji: '🥛',
+          isCustom: true,
+          imageUrl: unrelated,
+          imageTextLocale: 'ru',
+        },
+      ],
+    });
+    await db.productVariant.create({
+      data: {
+        id: variantId,
+        productId,
+        name: 'Бутылка',
+        nameEn: 'Bottle',
+        emoji: '🥛',
+        imageUrl: main,
+        imageTextLocale: 'ru',
+        localizedImages: originalDictionary,
+      },
+    });
+  });
+
+  afterEach(async () => {
+    await db.category.deleteMany({ where: { id: categoryId } });
+    await db.emojiLibraryItem.deleteMany({
+      where: { imageUrl: { in: [main, es, en, unrelated, unknown, old] } },
+    });
+  });
+
+  const getRows = async () => {
+    const product = await db.product.findUniqueOrThrow({ where: { id: productId } });
+    const variant = await db.productVariant.findUniqueOrThrow({ where: { id: variantId } });
+    const other = await db.product.findUniqueOrThrow({ where: { id: otherId } });
+    const cell = await db.emojiLibraryItem.findUnique({ where: { sourceRef: input.sourceRef } });
+    return { product, variant, other, cell };
+  };
+
+  function barrier() {
+    let release!: () => void;
+    const promise = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { promise, release };
+  }
+
+  // Synchronise with PostgreSQL itself. The blocker stays open until the import has entered
+  // the transaction and reached its write-excluding lock.
+  async function waitForLockRequests(relation: string, count: number) {
+    await expect
+      .poll(
+        async () => {
+          const [row] = await db.$queryRaw<Array<{ waiting: number }>>`
+        SELECT count(*)::int AS waiting
+        FROM pg_locks JOIN pg_class ON pg_class.oid = pg_locks.relation
+        WHERE relname = ${relation} AND mode = 'ExclusiveLock' AND NOT granted
+          AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`;
+          return row?.waiting;
+        },
+        { timeout: 3000, interval: 20 }
+      )
+      .toBe(count);
+  }
+
+  it('writes only proven members, preserves JSON and primary pictures, repeats without writes, and audits controls', async () => {
+    const before = await getRows();
+    expect(await importImageLocaleCell(db, input)).toEqual({
+      libraryChanged: true,
+      changed: { product: 1, variant: 1 },
+    });
+    const after = await getRows();
+    expect(after.product).toMatchObject({
+      imageUrl: main,
+      imageTextLocale: 'ru',
+      localizedImages: { ...originalDictionary, es },
+    });
+    expect(after.variant).toMatchObject({
+      imageUrl: main,
+      imageTextLocale: 'ru',
+      localizedImages: { ...originalDictionary, es },
+    });
+    expect(after.other).toEqual(before.other);
+    expect(after.cell).toMatchObject(input);
+    expect(await importImageLocaleCell(db, input)).toEqual({
+      libraryChanged: false,
+      changed: { product: 0, variant: 0 },
+    });
+    expect(await getRows()).toEqual(after);
+    expect(await auditImageLocaleCells(db)).toEqual({ findings: [], unconfirmed: [] });
+
+    await db.product.update({
+      where: { id: productId },
+      data: { localizedImages: originalDictionary },
+    });
+    await db.productVariant.update({
+      where: { id: variantId },
+      data: { localizedImages: { es: moved } },
+    });
+    expect((await auditImageLocaleCells(db)).findings).toEqual([
+      expect.objectContaining({
+        id: productId,
+        group: base,
+        locale: 'es',
+        expected: [es],
+        actual: null,
+        reason: 'пропущенная привязка',
+      }),
+      expect.objectContaining({
+        id: variantId,
+        group: base,
+        locale: 'es',
+        expected: [es],
+        actual: moved,
+        reason: 'несовпадающая привязка',
+      }),
+    ]);
+  });
+
+  it('resolves members using either the previous or the proposed address on replacement', async () => {
+    await importImageLocaleCell(db, { ...input, imageUrl: old });
+    const prior = (await getRows()).cell;
+    await db.productVariant.update({
+      where: { id: variantId },
+      data: { imageUrl: null, localizedImages: { es: old } },
+    });
+    await db.product.update({
+      where: { id: otherId },
+      data: { imageUrl: null, localizedImages: { es } },
+    });
+    expect(await importImageLocaleCell(db, input)).toEqual({
+      libraryChanged: true,
+      changed: { product: 1, variant: 1 },
+    });
+    const after = await getRows();
+    expect(after.cell?.id).toBe(prior?.id);
+    expect(after.variant.localizedImages).toEqual({ es });
+    const audit = await auditImageLocaleCells(db);
+    expect(audit.findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: otherId,
+          group: base,
+          locale: 'ru',
+          expected: [main],
+          actual: null,
+        }),
+      ])
+    );
+  });
+
+  it('does not accept a primary address whose text language disagrees with the library', async () => {
+    await db.product.update({ where: { id: productId }, data: { imageTextLocale: 'none' } });
+    expect((await auditImageLocaleCells(db)).findings).toEqual([
+      expect.objectContaining({
+        id: productId,
+        locale: 'ru',
+        expected: [main],
+        actual: null,
+        mainImageUrl: main,
+        mainTextLocale: 'none',
+      }),
+    ]);
+  });
+
+  it('diagnoses ambiguous and unconfirmed memberships without linking by equal names', async () => {
+    await db.emojiLibraryItem.create({
+      data: { imageUrl: unknown, name: 'Кефир', source: 'batch', locale: 'en' },
+    });
+    await db.product.update({ where: { id: otherId }, data: { imageUrl: unknown } });
+    await db.productVariant.update({
+      where: { id: variantId },
+      data: { localizedImages: { en: unrelated } },
+    });
+    const before = await getRows();
+    await expect(importImageLocaleCell(db, input)).rejects.toThrow(/неоднозначное членство/);
+    await expect(importImageLocaleCell(db, { ...input, groupKey: 'unknown' })).rejects.toThrow(
+      /не подтверждена/
+    );
+    await expect(importImageLocaleCell(db, { ...input, imageUrl: unknown })).rejects.toThrow(
+      /Адрес уже принадлежит/
+    );
+    expect(await getRows()).toEqual(before);
+    const audit = await auditImageLocaleCells(db);
+    expect(audit.findings).toEqual([
+      expect.objectContaining({ id: otherId, actual: unknown, reason: 'связь не подтверждена' }),
+      expect.objectContaining({
+        id: variantId,
+        groups: [base, 'batch-1670#1'],
+        reason: 'неоднозначное членство',
+      }),
+    ]);
+    expect(audit.unconfirmed).toEqual([expect.objectContaining({ imageUrl: unknown })]);
+  });
+
+  it('rejects an invalid source and a change to the group of an established cell', async () => {
+    await expect(
+      importImageLocaleCell(db, { ...input, imageUrl: 'https://untrusted.invalid/f/test.webp' })
+    ).rejects.toThrow(/Некорректные/);
+    await expect(importImageLocaleCell(db, { ...input, sourceRef: `${base}:en` })).rejects.toThrow(
+      /Некорректные/
+    );
+    await importImageLocaleCell(db, input);
+    await expect(
+      importImageLocaleCell(db, { ...input, groupKey: 'batch-1670#1' })
+    ).rejects.toBeInstanceOf(ImageLocaleConflict);
+  });
+
+  it('rolls back library and product writes when the variant write fails', async () => {
+    await db.$executeRaw`CREATE FUNCTION age1667_test_fail_variant() RETURNS trigger
+      LANGUAGE plpgsql AS $$ BEGIN
+        IF NEW.id = 'age1667-atomic-variant' THEN RAISE EXCEPTION 'age1667 fixture failure'; END IF;
+        RETURN NEW;
+      END $$`;
+    try {
+      await db.$executeRaw`CREATE TRIGGER age1667_test_fail_variant BEFORE UPDATE ON product_variants
+        FOR EACH ROW EXECUTE FUNCTION age1667_test_fail_variant()`;
+      const before = await getRows();
+      await expect(importImageLocaleCell(db, input)).rejects.toThrow(/age1667 fixture failure/);
+      expect(await getRows()).toEqual(before);
+    } finally {
+      await db.$executeRaw`DROP TRIGGER IF EXISTS age1667_test_fail_variant ON product_variants`;
+      await db.$executeRaw`DROP FUNCTION age1667_test_fail_variant()`;
+    }
+  });
+
+  it('uses membership committed while the import waits for the catalogue write lock', async () => {
+    const entered = barrier();
+    const unblock = barrier();
+    const holding = writer.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM products WHERE id = ${productId} FOR UPDATE`;
+      entered.release();
+      await unblock.promise;
+      await tx.product.update({
+        where: { id: productId },
+        data: { imageUrl: moved, localizedImages: originalDictionary },
+      });
+    });
+    await entered.promise;
+    const pending = importImageLocaleCell(db, input);
+    try {
+      await waitForLockRequests('products', 1);
+    } finally {
+      unblock.release();
+      await holding;
+      await pending;
+    }
+    expect(await pending).toEqual({ libraryChanged: true, changed: { product: 0, variant: 1 } });
+    expect((await getRows()).product).toMatchObject({
+      imageUrl: moved,
+      localizedImages: originalDictionary,
+    });
+  });
+
+  async function runQueuedImports(second: typeof input) {
+    const entered = barrier();
+    const unblock = barrier();
+    const holding = writer.$transaction(async (tx) => {
+      await tx.$executeRaw`LOCK TABLE emoji_library_items IN ROW EXCLUSIVE MODE`;
+      entered.release();
+      await unblock.promise;
+    });
+    await entered.promise;
+    const firstRun = importImageLocaleCell(db, input);
+    const firstResult = Promise.allSettled([firstRun]);
+    let secondResult: Promise<PromiseSettledResult<Awaited<typeof firstRun>>[]> | undefined;
+    try {
+      await waitForLockRequests('emoji_library_items', 1);
+      secondResult = Promise.allSettled([importImageLocaleCell(db, second)]);
+      await waitForLockRequests('emoji_library_items', 2);
+    } finally {
+      unblock.release();
+      await holding;
+      await Promise.all([firstResult, secondResult]);
+    }
+    return [...(await firstResult), ...(await secondResult!)];
+  }
+
+  it('retains both concurrent language imports starting with the same JSON', async () => {
+    const results = await runQueuedImports(enInput);
+    expect(results.map(({ status }) => status)).toEqual(['fulfilled', 'fulfilled']);
+    const { product, variant } = await getRows();
+    for (const row of [product, variant]) {
+      expect(row.localizedImages).toEqual({ ...originalDictionary, es, en });
+      expect(row.imageUrlEn).toBe(en);
+    }
+  });
+
+  it('allows exactly one concurrent cell for a group and language and audits a duplicate if one is already present', async () => {
+    const [first, second] = await runQueuedImports(otherInput);
+    expect(first?.status).toBe('fulfilled');
+    expect(second).toMatchObject({ status: 'rejected', reason: expect.any(ImageLocaleConflict) });
+    expect(await db.emojiLibraryItem.count({ where: { groupKey: base, locale: 'es' } })).toBe(1);
+    expect((await getRows()).product.localizedImages).toMatchObject({ es });
+
+    await db.emojiLibraryItem.create({ data: { ...otherInput, name: 'Кефир', source: 'batch' } });
+    expect((await auditImageLocaleCells(db)).findings).toEqual([
+      expect.objectContaining({
+        id: productId,
+        locale: 'es',
+        reason: 'несколько ячеек для пары группа/язык',
+      }),
+      expect.objectContaining({
+        id: variantId,
+        locale: 'es',
+        reason: 'несколько ячеек для пары группа/язык',
+      }),
+    ]);
+  });
+});
