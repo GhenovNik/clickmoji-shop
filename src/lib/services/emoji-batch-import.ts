@@ -968,7 +968,7 @@ type Stored = { imageUrl: string } | { conflict: string };
 // Writes one cell. Pictures already stored under the cell reference are reused, so a re-run
 // uploads nothing, and a record that already holds the picture is left untouched.
 export async function applyCell(
-  prisma: PrismaClient,
+  prisma: Prisma.TransactionClient,
   plan: CellPlan,
   upload: Uploader
 ): Promise<AppliedCell> {

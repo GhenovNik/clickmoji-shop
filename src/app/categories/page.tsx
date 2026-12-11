@@ -1,37 +1,17 @@
 ﻿'use client';
 
 import { Suspense, useEffect } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
-import Image from 'next/image';
 import { useSession } from 'next-auth/react';
 import { useSearchParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useLists } from '@/store/lists';
 import ProductSearch from '@/components/ProductSearch';
 import { CategoryCardSkeleton } from '@/components/ui/Skeleton';
-import { queryKeys } from '@/lib/query-keys';
+import { CategoryIcon } from '@/components/catalog/CategoryIcon';
+import { useCatalogCategories, type CatalogCategory } from '@/hooks/useCatalogCategories';
 import { localizedName, namesOf } from '@/lib/catalog-name';
 import { LocalizedName } from '@/components/ui/LocalizedName';
-
-type Category = {
-  id: string;
-  name: string;
-  nameEn: string;
-  emoji: string;
-  isCustom: boolean;
-  imageUrl: string | null;
-  order: number;
-  _count?: {
-    products: number;
-  };
-};
-
-const fetchCategoriesAPI = async (): Promise<Category[]> => {
-  const res = await fetch('/api/categories');
-  if (!res.ok) throw new Error('Failed to fetch categories');
-  return res.json();
-};
 
 function CategoriesPageContent() {
   const { data: session } = useSession();
@@ -48,13 +28,10 @@ function CategoriesPageContent() {
     }
   }, [searchParams, setActiveList]);
 
-  const { data: categories = [], isLoading: loading } = useQuery({
-    queryKey: queryKeys.categories(),
-    queryFn: fetchCategoriesAPI,
-  });
+  const { data: categories = [], isLoading: loading } = useCatalogCategories();
 
   // Prepare categories list with Favorites as first item (if user is logged in)
-  const displayCategories = session?.user
+  const displayCategories: CatalogCategory[] = session?.user
     ? [
         {
           id: 'favorites',
@@ -64,7 +41,7 @@ function CategoriesPageContent() {
           isCustom: false,
           imageUrl: null,
           order: -1,
-        } as Category,
+        },
         ...categories,
       ]
     : categories;
@@ -105,17 +82,13 @@ function CategoriesPageContent() {
                   >
                     <div className="text-center h-full flex flex-col">
                       <div className="h-28 md:h-[88px] flex items-center justify-center">
-                        {category.isCustom && category.imageUrl ? (
-                          <Image
-                            src={category.imageUrl}
-                            alt={categoryName}
-                            width={96}
-                            height={96}
-                            className="max-h-24 max-w-24 md:max-h-20 md:max-w-20 object-contain"
-                          />
-                        ) : (
-                          <div className="text-7xl md:text-6xl leading-none">{category.emoji}</div>
-                        )}
+                        <CategoryIcon
+                          category={category}
+                          label={categoryName}
+                          size={96}
+                          imageClassName="max-h-24 max-w-24 md:max-h-20 md:max-w-20 object-contain"
+                          emojiClassName="text-7xl md:text-6xl leading-none"
+                        />
                       </div>
 
                       <div className="mt-auto -translate-y-1">

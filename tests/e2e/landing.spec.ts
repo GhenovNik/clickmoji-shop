@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
-import { mockPublicCatalog } from './fixtures/auth';
+import { e2eCategory, mockPublicCatalog } from './fixtures/auth';
 
 const SCREEN_IDS = ['cards', 'list', 'grid'] as const;
 
@@ -46,7 +46,12 @@ for (const locale of ['ru', 'en'] as const) {
         const main = page.getByRole('main');
         const startLabel = copy.home.actions.start;
         const startButton = main.getByRole('button', { name: startLabel, exact: true });
-        await expect(main.getByRole('link')).toHaveCount(0);
+        const categoryLink = main.getByRole('link', { name: e2eCategory.name, exact: true });
+        await expect(main.getByRole('link')).toHaveCount(1);
+        await expect(categoryLink).toHaveAttribute(
+          'href',
+          `/categories/${e2eCategory.id}/products`
+        );
         await expect(startButton).toBeVisible();
 
         // Keep normal login and registration links available in the header.
@@ -108,4 +113,76 @@ for (const locale of ['ru', 'en'] as const) {
       });
     });
   }
+}
+
+const categoryKit = path.join(process.cwd(), 'docs/emoji-batches/age-1919');
+const categoryManifest: {
+  batch: string;
+  cells: { cell: number; name: string; nameEn: string }[];
+}[] = JSON.parse(readFileSync(path.join(categoryKit, 'manifest.json'), 'utf8'));
+const categoryPictures = categoryManifest
+  .flatMap(({ batch, cells }) => cells.map((cell) => ({ batch, ...cell })))
+  .map(({ batch, cell, name, nameEn }, order) => {
+    const filename = `${batch}-${cell}.webp`;
+    return {
+      id: `${batch}-${cell}`,
+      name,
+      nameEn,
+      emoji: '📦',
+      isCustom: true,
+      imageUrl: `https://utfs.io/f/${filename}`,
+      order,
+    };
+  });
+
+for (const language of ['ru-RU', 'en-US', 'es-ES']) {
+  test.describe(`Category pictures for ${language}`, () => {
+    test.use({ locale: language });
+
+    test('shows the same 19 pictures on the landing and catalog', async ({ page }, testInfo) => {
+      await mockPublicCatalog(page);
+      await page.route('**/api/categories', (route) => route.fulfill({ json: categoryPictures }));
+      await page.route('**/_next/image?*', async (route) => {
+        const requestedUrl = new URL(route.request().url()).searchParams.get('url');
+        const fixture = categoryPictures.find(({ imageUrl }) => imageUrl === requestedUrl);
+        if (!fixture) return route.continue();
+        await route.fulfill({
+          contentType: 'image/webp',
+          path: path.join(categoryKit, 'normalized', `${fixture.id}.webp`),
+        });
+      });
+
+      const locale = language === 'ru-RU' ? 'ru' : 'en';
+      for (const pathname of ['/', '/categories']) {
+        await page.goto(pathname);
+        await expect(page.locator('html')).toHaveAttribute('lang', locale);
+        const categoryLinks = page.locator('main a[href^="/categories/"][href$="/products"]');
+        await expect(categoryLinks).toHaveCount(19);
+
+        for (const [index, fixture] of categoryPictures.entries()) {
+          const link = categoryLinks.nth(index);
+          await expect(link).toHaveAttribute('href', `/categories/${fixture.id}/products`);
+          await expect(link).toContainText(locale === 'ru' ? fixture.name : fixture.nameEn);
+          const image = link.locator('img');
+          await image.scrollIntoViewIfNeeded();
+          const source = await image.getAttribute('src');
+          expect(new URL(source!, 'http://localhost').searchParams.get('url')).toBe(
+            fixture.imageUrl
+          );
+          await expect
+            .poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth))
+            .toBe(256);
+        }
+
+        if (pathname === '/' && language === 'ru-RU') {
+          await page.evaluate(() => window.scrollTo(0, 0));
+          await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+          await page.screenshot({
+            path: testInfo.outputPath('landing-19-categories.png'),
+            fullPage: true,
+          });
+        }
+      }
+    });
+  });
 }

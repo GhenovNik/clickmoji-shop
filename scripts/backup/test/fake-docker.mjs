@@ -144,6 +144,10 @@ function writeReports(workDir) {
   );
   writeFileSync(path.join(out, 'restored', 'identities.tsv'), `${restoredIdentities}\n`);
   writeFileSync(
+    path.join(out, 'restored', 'archive.list'),
+    `;\n; Archive created at 2026-12-10 13:31:49 PST\n;     dbname: ${process.env.FAKE_ARCHIVE_DATABASE ?? process.env.PGDATABASE}\n;     TOC Entries: 5\n`
+  );
+  writeFileSync(
     path.join(out, 'restored', 'migration.txt'),
     `${process.env.FAKE_RESTORED_MIGRATION ?? process.env.FAKE_MIGRATION ?? 'm_2'}\n`
   );

@@ -203,6 +203,8 @@ export function inspectCompletedBackup(backupDir, name, match) {
       time: parseStampTime(match[1]),
       encrypted,
       counts: new Map(Object.entries(meta.counts)),
+      sha256: actualSha256,
+      databaseSha256: meta.verifyScope === 'plaintext' ? meta.databaseSha256 : undefined,
       recipientSha256:
         typeof meta.recipientSha256 === 'string' && SHA256_HEX.test(meta.recipientSha256)
           ? meta.recipientSha256
