@@ -391,10 +391,30 @@ type Screen = {
   steps?: (page: Page, locale: Locale) => Promise<void>;
 };
 
-const typeSearch = (page: Page, locale: Locale, text: string) =>
-  page
-    .getByPlaceholder(lookup(messages(locale, 'catalog'), 'search.placeholder'), { exact: true })
-    .fill(text, { timeout: 10_000 });
+async function typeSearch(page: Page, locale: Locale, text: string) {
+  // The server can render the empty input before React owns it. Wait for client data and
+  // prove the query actually reached the fixture before accepting a search screenshot.
+  const ready = new URL(page.url()).pathname === '/categories' ? 'category-link' : 'shopping-item';
+  await expect(page.getByTestId(ready).first()).toBeVisible({ timeout: 10_000 });
+  const input = page.getByPlaceholder(lookup(messages(locale, 'catalog'), 'search.placeholder'), {
+    exact: true,
+  });
+  await Promise.all([
+    page.waitForResponse(
+      (response) => {
+        const url = new URL(response.url());
+        return (
+          url.pathname === '/api/search' &&
+          url.searchParams.get('q') === text &&
+          url.searchParams.get('locale') === locale
+        );
+      },
+      { timeout: 10_000 }
+    ),
+    input.fill(text, { timeout: 10_000 }),
+  ]);
+  await expect(input).toHaveValue(text);
+}
 
 const openGrid = (page: Page, locale: Locale) =>
   page
