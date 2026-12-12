@@ -157,6 +157,9 @@ export async function openModal(page: Page, opener: Locator, title: string | Reg
   await expect(
     page.getByRole('navigation').getByRole('link', { name: 'Аккаунт', exact: true })
   ).toBeVisible();
+  // WebKit can attach the server-rendered opener before it has a layout box.
+  // Visibility waits for layout without scrolling or relaxing the coordinate checks.
+  await expect(opener).toBeVisible();
   const scrollY = await page.evaluate(() => window.scrollY);
   await tapWithoutScroll(page, opener, scrollY);
   await expect(page.getByRole('heading', { level: 2, name: title })).toHaveCount(1);
