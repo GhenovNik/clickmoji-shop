@@ -10,7 +10,7 @@ npm run format:check       # Repository formatting
 npm run check              # Prisma generation, typecheck, lint, and unit tests
 npm run build              # Production build
 npm run test:coverage      # Unit tests with text, JSON, and HTML coverage
-npm run test:e2e:smoke     # Deterministic browser smoke without PostgreSQL
+npm run test:e2e:smoke     # Chromium smoke with a loopback fixture
 npm run test:e2e           # Full browser suite with a prepared database
 npm run verify             # Formatting, check, and build
 npm run verify:full        # Full verification plus deterministic browser smoke
@@ -18,7 +18,7 @@ npm run verify:full        # Full verification plus deterministic browser smoke
 
 ## Unit and contract tests
 
-Vitest discovers `src/**/*.{test,spec}.{ts,tsx}`. Tests run in JSDOM and load shared setup from
+Vitest discovers `src/**/*.{test,spec}.{ts,tsx}` and `scripts/lib/**/*.{test,spec}.ts`. The default environment is JSDOM. Some suites request Node explicitly. Shared setup lives in
 `src/test/setup.ts`.
 
 ```bash
@@ -35,13 +35,32 @@ API or browser coverage.
 
 ## Deterministic browser smoke
 
-The `@smoke` Playwright tests mock session, catalog, list, and add-item API responses. They verify
-public catalog access and core authenticated list interactions without requiring PostgreSQL.
+Selected mocked scenarios run without requiring PostgreSQL. For example, try
+`npx playwright test tests/e2e/history.spec.ts --project=chromium` with Chromium installed.
+
+**The full smoke command and `npm run verify:full` require the local PostgreSQL fixture.**
+Admin modal tests depend on a real row. Use a fresh disposable service on the same loopback
+address as CI. Run the following from a clean checkout with dependencies installed and no
+production configuration. The fixture values are public and intended only for local testing.
 
 ```bash
-npx playwright install --with-deps chromium
-npm run test:e2e:smoke
+docker run --rm -d --name clickmoji-modal-test -p 127.0.0.1:55432:5432 \
+  -e POSTGRES_USER=modal_footer_fixture -e POSTGRES_PASSWORD=modal_footer_fixture \
+  -e POSTGRES_DB=clickmoji_modal_footer_test postgres:17-alpine
+export MODAL_FOOTER_TEST_DATABASE_URL=postgresql://modal_footer_fixture:modal_footer_fixture@127.0.0.1:55432/clickmoji_modal_footer_test
+# Wait for "accepting connections" before starting the browser suite.
+docker exec clickmoji-modal-test pg_isready -h 127.0.0.1 -U modal_footer_fixture -d clickmoji_modal_footer_test
+npx playwright install --with-deps chromium webkit
+CI=1 npm run test:e2e:smoke
+CI=1 npx playwright test tests/e2e/modal-footer.spec.ts --project=modal-webkit
+# Stop only the disposable container you just started, after all tests.
+docker stop clickmoji-modal-test
 ```
+
+Playwright validates the exact fixture URL, deploys migrations and upserts a synthetic admin.
+The web server uses this URL or a closed loopback port if unset. Setting `DATABASE_URL` alone
+does not activate the fixture. Use a free port (`PLAYWRIGHT_PORT`, default 3000).
+`CI=1` disables reuse of a running server and uses one worker.
 
 When bundled Chromium is unavailable locally, use an installed Chrome binary:
 
@@ -64,49 +83,34 @@ Rules:
 
 ## Database-backed browser tests
 
-The full suite includes authentication and API flows that require a disposable PostgreSQL database.
-Do not run it against production.
+Keep the fixture above running for `CI=1 npm run test:e2e`. The complete suite includes
+registration and API calls, plus scenarios with their own fixture prerequisites. A smoke
+pass covers only tests tagged `@smoke` in Chromium. Keep optional external integrations off.
+
+## Database-backed Vitest suites
+
+Use a separate disposable PostgreSQL database with migrations applied. The test processes
+write rows and exercise locks and rollback. Use a fresh database for each independent run.
+Do not point this at your application database or at the Playwright fixture.
 
 ```bash
-cp .env.example .env.test.local
-# Configure DATABASE_URL for a disposable database.
-npx prisma migrate deploy
-npx prisma db seed
-npm run test:e2e
+# Set INTEGRATION_DATABASE_URL to the dedicated disposable database first.
+DATABASE_URL="${INTEGRATION_DATABASE_URL:?}" npx prisma migrate deploy
+npx vitest run --no-file-parallelism src/app/api/catalog-edits.integration.test.ts src/app/api/list-operations.integration.test.ts
 ```
 
-Use a dedicated OAuth/email configuration or leave those optional integrations disabled. Test data
-must not depend on production users or provider credentials.
-
-## Database-backed list operation tests
-
-`src/app/api/list-operations.integration.test.ts` runs batch add, complete and restore against a real
-PostgreSQL to check the row lock, the foreign-key lock interaction and transaction rollback, which
-the in-memory fake (`src/test/fake-list-db.ts`) cannot. It is skipped unless
-`INTEGRATION_DATABASE_URL` is set, so CI (no database service) skips it. Use a disposable database:
-
-```bash
-DATABASE_URL=postgresql://... npx prisma migrate deploy
-INTEGRATION_DATABASE_URL=postgresql://... npx vitest run src/app/api/list-operations
-INTEGRATION_DATABASE_URL=postgresql://... npx vitest run src/app/api/lists/import-text src/lib/ai-quota
-```
-
-`src/app/api/lists/import-text/import-text.integration.test.ts` runs "import list from text" end to
-end the same way, with only the `@google/genai` SDK faked.
+Export `INTEGRATION_DATABASE_URL` so both commands receive it. Without that variable,
+conditional suites are skipped even if Playwright has a database. Catalog tests cover retries,
+visibility, concurrent inserts and rollback. The list suite covers batch add, completion and
+restore. Import and quota suites also have PostgreSQL coverage.
 
 ## CI
 
-`.github/workflows/ci.yml` runs on pull requests and pushes to `develop` and `master`:
-
-1. `npm ci`
-2. typecheck
-3. lint
-4. unit tests
-5. production build
-6. Chromium installation
-7. deterministic E2E smoke
-
-The `CI / validate` job is the required branch-protection check.
+[The workflow](.github/workflows/ci.yml) targets pulls and pushes to `master` and `develop`.
+It installs locked dependencies, checks formatting, runs the dependency audit, typecheck,
+lint, Vitest, a production build, Chromium smoke and the WebKit modal regression.
+`verify:full` omits the audit and WebKit. Database-backed Vitest suites need a separate run.
+The final CI job depends on validation.
 
 ## Expected baseline
 

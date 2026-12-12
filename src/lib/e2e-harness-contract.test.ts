@@ -21,7 +21,7 @@ describe('E2E harness contract', () => {
     expect(fixture).toContain("E2E_AUTH_BYPASS_TOKEN = 'e2e-auth-bypass'");
   });
 
-  it('exposes a no-database smoke command and CI step', () => {
+  it('documents the loopback database used by the complete smoke suite and CI', () => {
     const packageJson = read('package.json');
     const ci = read('.github/workflows/ci.yml');
     const guide = read('TESTING_GUIDE.md');
@@ -33,6 +33,9 @@ describe('E2E harness contract', () => {
     expect(ci).toContain('npm run test:e2e:smoke');
     expect(guide).toContain('npm run test:e2e:smoke');
     expect(guide).toContain('without requiring PostgreSQL');
+    expect(guide).toContain('MODAL_FOOTER_TEST_DATABASE_URL');
+    expect(guide).toContain('127.0.0.1:55432/clickmoji_modal_footer_test');
+    expect(ci).toContain('MODAL_FOOTER_TEST_DATABASE_URL');
   });
 
   it('does not redirect protected list pages while NextAuth session is loading', () => {
