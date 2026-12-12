@@ -59,7 +59,9 @@ docker stop clickmoji-modal-test
 
 Playwright validates the exact fixture URL, deploys migrations and upserts a synthetic admin.
 The web server uses this URL or a closed loopback port if unset. Setting `DATABASE_URL` alone
-does not activate the fixture. Use a free port (`PLAYWRIGHT_PORT`, default 3000).
+does not activate the fixture. Set `MODAL_FOOTER_TEST_DATABASE_PORT` (default `55432`) to use a
+different loopback fixture database port (#214), and keep `MODAL_FOOTER_TEST_DATABASE_URL` on that
+same port. Invalid port values fail closed. Use a free server port (`PLAYWRIGHT_PORT`, default 3000).
 `CI=1` disables reuse of a running server and uses one worker.
 
 When bundled Chromium is unavailable locally, use an installed Chrome binary:
@@ -102,8 +104,50 @@ npx vitest run --no-file-parallelism src/app/api/catalog-edits.integration.test.
 Export `INTEGRATION_DATABASE_URL` so both commands receive it. Without that variable,
 conditional suites are skipped even if Playwright has a database. Catalog tests cover retries,
 visibility, concurrent inserts and rollback. The list suite covers batch add, completion and
-restore. Import and quota suites also have PostgreSQL coverage.
+restore. `src/app/api/lists/import-text/import-text.integration.test.ts` runs "import list from
+text" end to end the same way, with only the `@google/genai` SDK faked. Import and quota suites
+also have PostgreSQL coverage:
 
+```bash
+INTEGRATION_DATABASE_URL="${INTEGRATION_DATABASE_URL:?}" npx vitest run src/app/api/lists/import-text src/lib/ai-quota
+```
+
+Use UTF-8 with Unicode case conversion (tested on PostgreSQL 17 with ICU locale `und`).
+The guest upgrade suite enables the simulated Google callbacks with fixture settings.
+Quota and import tests use a synthetic monthly limit for simulated provider accounting.
+The monthly budget has a separate denial and concurrency test. For the image locale suite,
+set `IMAGE_LOCALE_TEST_DATABASE_URL` to a migrated database accepted by the modal fixture
+guard. Run that suite separately from the browser process.
+
+### Dedicated integration fixtures
+
+Some additional suites truncate tables. Give each a fresh, disposable database on
+`127.0.0.1`. Apply migrations, set both `INTEGRATION_DATABASE_URL` and `DATABASE_URL` to
+that database, and run only the corresponding file with `npx vitest run <file>`.
+The following names match the fixtures used in the local checks.
+
+| Database                  | Test                                                           |
+| ------------------------- | -------------------------------------------------------------- |
+| `account_delete_test`     | `src/lib/account-delete.integration.test.ts`                   |
+| `account_visibility_test` | `src/lib/auth-visibility.integration.test.ts`                  |
+| `localized_pictures_test` | `scripts/lib/localized-pictures-backfill.integration.test.ts`  |
+| `catalog_cleanup_test`    | `src/lib/services/catalog-cleanup.integration.test.ts`         |
+| `legacy_locales_test`     | `src/lib/services/emoji-legacy-ru-locales.integration.test.ts` |
+| `queue_replace_test`      | `src/lib/services/emoji-queue-replace.integration.test.ts`     |
+| `repair_fixture_test`     | `src/lib/services/catalog-image-repair.integration.test.ts`    |
+
+The queue reconciliation cases pass `--check-catalog` explicitly. A plain CLI preview
+ignores the database URL.
+
+The stored image suites each use a different variable with their own local, disposable,
+migrated database on `127.0.0.1`. Set `STORED_IMAGE_TEST_DATABASE_URL` to the URL for
+`stored_image_delete_test` and `STORED_IMAGE_GUARD_TEST_DATABASE_URL` to the URL for
+`stored_image_delete_r2_test`. Run
+`npx vitest run src/app/api/emoji/delete/route.integration.test.ts src/lib/services/stored-image-deletion.integration.test.ts`.
+
+With PostgreSQL 17 tools on PATH, the maintenance suite creates
+and stops its own local clusters via
+`AGE_1896_LOCAL_POSTGRES=1 npx vitest run src/test/db-maintenance.integration.test.ts`.
 ## CI
 
 [The workflow](.github/workflows/ci.yml) targets pulls and pushes to `master` and `develop`.
