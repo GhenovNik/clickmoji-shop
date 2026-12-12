@@ -6,6 +6,8 @@ import { createPrismaPgAdapter } from '../../src/lib/prisma-adapter';
 
 // Run via npm run test:e2e:variants, never against the ordinary mocked suite or prod.
 test.skip(process.env.PLAYWRIGHT_LOCAL_DB !== '1', 'Requires guarded local variant config');
+// Keep simulated search and item errors under the control of the request fixtures.
+test.use({ serviceWorkers: 'block' });
 let db: PrismaClient;
 let userId: string;
 let email: string;
@@ -110,6 +112,10 @@ test('AI partial success retries only list add, not successful catalog creation'
     return route.continue();
   });
   await page.goto(`/categories?listId=${list.id}`);
+  // A cold WebKit visit can display the input before the session has settled.
+  // Wait for the authenticated category view so mounting it cannot discard the text.
+  await expect(page.locator('header a[href="/account"]')).toBeVisible();
+  await expect(page.getByTestId('category-link').first()).toBeVisible();
   await page.getByPlaceholder('Поиск товаров...').fill('AI partial fixture');
   await page.getByRole('button', { name: /Создать через AI/ }).tap();
   await expect(page.locator('main').getByRole('alert')).toContainText('Товар создан в каталоге');
@@ -202,7 +208,11 @@ for (const failure of ['500', '403', 'network'] as const) {
     await page.touchscreen.tap(okArea.x, okArea.y);
     await expect(page).toHaveURL(`http://localhost:3136${path}`);
     expect(navigation.some((url) => new URL(url).pathname === '/history')).toBe(false);
-    await expect(page.getByRole('button', { name: 'Яблоко Ханикрисп', exact: true })).toBeVisible();
+    // The selected chip also includes its English hint in the accessible name.
+    const selected = page.getByRole('button').filter({
+      has: page.getByText('Яблоко Ханикрисп', { exact: true }),
+    });
+    await expect(selected).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath('inline-error-after-ok-area-tap.png') });
     await testInfo.attach('navigation.json', {
       body: JSON.stringify({ failure, dialogs, navigation, okArea }),
