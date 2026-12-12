@@ -45,7 +45,13 @@ const products = [
     imageUrl: almond,
     imageTextLocale: 'en',
   },
-  { id: 'age1667-mark', name: 'Кофе', nameEn: 'Coffee', imageUrl: oldMark, imageTextLocale: null },
+  {
+    id: 'age1667-mark',
+    name: 'Кофе молотый',
+    nameEn: 'Ground coffee',
+    imageUrl: oldMark,
+    imageTextLocale: null,
+  },
   {
     id: 'age1667-neutral',
     name: 'Авокадо',
@@ -72,8 +78,7 @@ async function downloadReport(page: Page) {
 }
 
 async function installBrowserSelector(page: Page) {
-  // Compile the exact selector used by ProductCard to browser modules. The interface
-  // locale settings only allow ru/en, so exercise an explicit es through the same selector.
+  // Check the Spanish picture independently while the shopper interface stays in English.
   for (const name of ['product-image', 'image-languages']) {
     const source = await readFile(`src/lib/${name}.ts`, 'utf8');
     const { outputText } = ts.transpileModule(source, {
@@ -133,7 +138,12 @@ test('admin report, real cell import and shopper image languages on loopback fix
       },
     });
     await db.product.createMany({
-      data: products.map((row) => ({ ...row, categoryId, emoji: '🥛', isCustom: !!row.imageUrl })),
+      data: products.map((row) => ({
+        ...row,
+        categoryId,
+        emoji: row.id === 'age1667-mark' ? '☕' : '🥛',
+        isCustom: !!row.imageUrl,
+      })),
     });
     await db.emojiLibraryItem.createMany({
       data: [
@@ -226,7 +236,7 @@ test('admin report, real cell import and shopper image languages on loopback fix
       );
     }
 
-    const coffee = page.locator('details').filter({ hasText: 'Кофе' });
+    const coffee = page.locator('details').filter({ hasText: 'Кофе молотый' });
     const foreignPreview = 'https://unapproved.invalid/f/preview.webp';
     const foreignRequests: string[] = [];
     await page.route(foreignPreview, (route) => {
@@ -250,7 +260,7 @@ test('admin report, real cell import and shopper image languages on loopback fix
     await db.product.update({ where: { id: 'age1667-mark' }, data: { imageUrl: oldMark } });
     await page.reload();
     await coffee.locator('summary').click();
-    await expect(page.getByRole('img', { name: 'Кофе' })).toHaveAttribute('src', oldMark);
+    await expect(page.getByRole('img', { name: 'Кофе молотый' })).toHaveAttribute('src', oldMark);
     await db.product.update({ where: { id: 'age1667-mark' }, data: { imageUrl: newMark } });
     await page.getByRole('button', { name: 'Без текста' }).click();
     await expect(
@@ -261,8 +271,8 @@ test('admin report, real cell import and shopper image languages on loopback fix
     ).toBeNull();
 
     await page.reload();
-    await page.locator('summary').getByText('Кофе').click();
-    await expect(page.getByRole('img', { name: 'Кофе' })).toHaveAttribute('src', newMark);
+    await page.locator('summary').getByText('Кофе молотый').click();
+    await expect(page.getByRole('img', { name: 'Кофе молотый' })).toHaveAttribute('src', newMark);
     await expect(coffee.getByRole('button', { name: 'Без текста' })).toBeVisible();
     const shown = await db.product.findUniqueOrThrow({ where: { id: 'age1667-mark' } });
     await db.product.update({
