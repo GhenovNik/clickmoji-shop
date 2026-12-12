@@ -43,7 +43,9 @@ type BoxWithHit = {
 const browserErrors = new WeakMap<Page, string[]>();
 
 test.beforeEach(async ({ baseURL, page }) => {
-  expect(new URL(baseURL!).origin).toBe('http://localhost:3000');
+  expect(new URL(baseURL!).origin).toBe(
+    `http://localhost:${Number(process.env.PLAYWRIGHT_PORT ?? 3000)}`
+  );
   const errors: string[] = [];
   browserErrors.set(page, errors);
   page.on('pageerror', (error) => errors.push(error.message));
