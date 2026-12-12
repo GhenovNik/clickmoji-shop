@@ -204,6 +204,9 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
   }
 
   beforeAll(async () => {
+    // Enable the callback under test without depending on a real Google project.
+    vi.stubEnv('GOOGLE_CLIENT_ID', 'fixture.test');
+    vi.stubEnv('GOOGLE_CLIENT_SECRET', 'fixture-only');
     const { PrismaClient } = await import('@prisma/client');
     const { createPrismaPgAdapter } = await import('./prisma-adapter');
     prisma = new PrismaClient({ adapter: createPrismaPgAdapter(url!) });
@@ -229,6 +232,7 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
   });
 
   afterAll(async () => {
+    vi.unstubAllEnvs();
     if (prisma) {
       await prisma.funnelEvent.deleteMany({ where: { userId: { in: createdIds } } });
       await prisma.emailVerificationToken.deleteMany({ where: { email: { in: emails } } });
