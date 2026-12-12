@@ -22,6 +22,17 @@ import {
   tapWithoutScroll,
 } from './fixtures/modal-footer';
 
+async function openAdminProducts(page: Page) {
+  // Suspense may replace the initially visible HTML during hydration. The pending-emoji
+  // query is issued by the mounted client screen, after its real handlers are attached.
+  await Promise.all([
+    page.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/api/admin/products/pending-emoji'
+    ),
+    page.goto('/admin/products'),
+  ]);
+}
+
 // Local only, all API traffic is handled by mockAuthenticatedShopping + overrides.
 // Admin scenarios sign a session for a real admin row in an isolated loopback fixture
 // PostgreSQL (never a working database). The URL is validated by playwright.config.ts:
@@ -59,7 +70,14 @@ const browserErrors = new WeakMap<Page, string[]>();
 
 for (const height of [667, 812]) {
   test.describe(`AGE-1541 modal footer 375x${height}`, () => {
-    test.use({ viewport: { width: 375, height }, hasTouch: true, isMobile: true });
+    // The fixture owns API responses, including the simulated overload and retry.
+    // Service worker lifecycle and caching have their own browser spec.
+    test.use({
+      viewport: { width: 375, height },
+      hasTouch: true,
+      isMobile: true,
+      serviceWorkers: 'block',
+    });
 
     test.beforeEach(async ({ baseURL, page }) => {
       // In particular, never send the test-only admin JWT to a deployed application.
@@ -341,7 +359,7 @@ for (const height of [667, 812]) {
           json: { results: { success: [e2eMilkProduct], failed: [] } },
         });
       });
-      await page.goto('/admin/products');
+      await openAdminProducts(page);
       await expect(page).toHaveURL('/admin/products');
       const opener = page.getByRole('button', { name: /Массовый импорт/ });
       const scrollY = await openModal(page, opener, bulkTitle);
@@ -385,7 +403,7 @@ for (const height of [667, 812]) {
           json: { error: overload },
         });
       });
-      await page.goto('/admin/products');
+      await openAdminProducts(page);
       const opener = page.getByRole('button', { name: /Массовый импорт/ });
       const scrollY = await openModal(page, opener, bulkTitle);
       const panel = modalPanel(page, bulkTitle);
