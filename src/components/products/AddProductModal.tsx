@@ -4,6 +4,8 @@ import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { localizedName } from '@/lib/catalog-name';
+import type { PendingEmojiOffer } from '@/lib/pending-emoji-offer';
+import { PendingEmojiActions } from './PendingEmojiActions';
 import Modal, { ModalBody, ModalFooter } from '@/components/ui/Modal';
 
 interface AddProductModalProps {
@@ -35,6 +37,11 @@ export default function AddProductModal({
   const [isCreating, setIsCreating] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
+  const [emojiTarget, setEmojiTarget] = useState<{
+    offer: PendingEmojiOffer;
+    id: string;
+    name: string;
+  } | null>(null);
   const createPending = useRef(false);
   const router = useRouter();
   const t = useTranslations('catalog');
@@ -48,6 +55,7 @@ export default function AddProductModal({
     if (createPending.current) return;
     setError('');
     setStatus('');
+    setEmojiTarget(null);
 
     if (!productName.trim()) {
       setError(t('addProduct.nameRequired'));
@@ -77,12 +85,9 @@ export default function AddProductModal({
       if (data.exists) {
         setStatus(t('addProduct.exists', { name: createdName }));
       } else {
-        let message = t('addProduct.created', { name: createdName });
-        if (data.customEmojiGenerated) {
-          message += ` ${t('shared.uniqueImage')}`;
-        } else {
-          message += ` ${data.product.emoji}`;
-        }
+        const message = `${t('addProduct.created', { name: createdName })} ${data.product.emoji}`;
+        if (data.emojiOffer)
+          setEmojiTarget({ offer: data.emojiOffer, id: data.product.id, name: createdName });
         // The model's own `reasoning` is free English text whatever the interface language, so it
         // stays a diagnostic field of the response and is not shown to the shopper.
         setStatus(message);
@@ -115,6 +120,7 @@ export default function AddProductModal({
     setProductName('');
     setError('');
     setStatus('');
+    setEmojiTarget(null);
     onClose();
   };
 
@@ -175,6 +181,16 @@ export default function AddProductModal({
             )}
           </div>
 
+          {emojiTarget && (
+            <PendingEmojiActions
+              key={emojiTarget.id}
+              offer={emojiTarget.offer}
+              productId={emojiTarget.id}
+              name={emojiTarget.name}
+              onSaved={() => router.refresh()}
+            />
+          )}
+
           <div className="bg-gradient-to-r from-purple-50 to-indigo-50 rounded-lg p-4 mb-4">
             <p className="text-sm font-semibold text-gray-800 mb-2 flex items-center gap-2">
               <span>✨</span>
@@ -183,7 +199,6 @@ export default function AddProductModal({
             <ul className="text-xs text-gray-600 space-y-1 ml-6">
               <li>• {t('addProduct.smartCategory')}</li>
               <li>• {t('addProduct.smartEmoji')}</li>
-              <li>• {t('addProduct.smartImage')}</li>
             </ul>
           </div>
         </ModalBody>

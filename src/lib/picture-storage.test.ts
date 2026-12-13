@@ -51,10 +51,10 @@ describe('mergeLocalizedImages', () => {
   });
 
   it('keeps an entry of a language the list does not cover, whatever the edit says', () => {
-    expect(mergeLocalizedImages({ en: EN, es: ES }, { en: null })).toEqual({ es: ES });
+    expect(mergeLocalizedImages({ en: EN, de: ES }, { en: null })).toEqual({ de: ES });
     // An edit cannot overwrite, remove or add a language outside the list.
-    expect(mergeLocalizedImages({ es: ES }, { es: EN, fr: EN })).toEqual({ es: ES });
-    expect(mergeLocalizedImages({ es: ES }, { es: null })).toEqual({ es: ES });
+    expect(mergeLocalizedImages({ de: ES }, { de: EN, fr: EN })).toEqual({ de: ES });
+    expect(mergeLocalizedImages({ de: ES }, { de: null })).toEqual({ de: ES });
     expect(mergeLocalizedImages(null, { fr: EN })).toEqual({});
   });
 
@@ -80,6 +80,7 @@ describe('pictureEditOf and editsEnglish', () => {
     expect(pictureEditOf({ en: EN, ru: null, es: ES, bad: 1, empty: '' })).toEqual({
       en: EN,
       ru: null,
+      es: ES,
     });
     expect(pictureEditOf({ en: 5 })).toEqual({});
     expect(pictureEditOf(null)).toBeNull();

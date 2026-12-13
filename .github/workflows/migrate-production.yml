@@ -50,19 +50,15 @@ jobs:
 
       - name: Backup production database
         env:
-          PROD_DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+          DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+          BACKUP_FILE_NAME: ${{ steps.meta.outputs.file_name }}
         shell: bash
         run: |
-          if [[ -z "${PROD_DATABASE_URL}" ]]; then
+          if [[ -z "${DATABASE_URL}" ]]; then
             echo "PROD_DATABASE_URL secret is required"
             exit 1
           fi
-          mkdir -p backups
-          docker run --rm \
-            -e DATABASE_URL="${PROD_DATABASE_URL}" \
-            -v "${GITHUB_WORKSPACE}/backups:/backups" \
-            postgres:17-alpine \
-            sh -lc "pg_dump \"\$DATABASE_URL\" -Fc -f \"/backups/${{ steps.meta.outputs.file_name }}\"" \
+          "$GITHUB_WORKSPACE/node_modules/.bin/tsx" "$GITHUB_WORKSPACE/scripts/db-backup.ts" "${BACKUP_FILE_NAME%.dump}" \
             > /dev/null 2>&1 || { echo "backup failed; migration not applied"; exit 1; }
           echo "backup created"
 

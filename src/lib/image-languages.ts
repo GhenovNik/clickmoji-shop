@@ -9,7 +9,7 @@
 // The list says which languages the ADMIN may edit and which the LIBRARY fills. It never decides
 // which dictionary entries are kept: entries of a language that is not (or no longer) listed stay
 // in the data and in every copy of it (history snapshots, merged duplicates, edits).
-export const IMAGE_LANGUAGES: readonly string[] = ['ru', 'en'];
+export const IMAGE_LANGUAGES: readonly string[] = ['ru', 'en', 'es'];
 
 // The language of the main picture (`imageUrl`) when it has text: a library picture in this
 // language, or without a language, becomes the main picture; the other languages become

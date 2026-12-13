@@ -14,6 +14,16 @@ export async function mockModalAdmin(page: Page) {
   // loudly and early, when it is not configured instead of redirecting to /login.
   requireModalFooterDatabaseUrl(process.env[MODAL_FOOTER_DB_ENV]);
   await mockAuthenticatedShopping(page);
+  await page.route(
+    (url) => url.pathname === '/api/admin/products/pending-emoji',
+    async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      await route.fulfill({
+        status: 200,
+        json: { products: [], available: false, previews: {} },
+      });
+    }
+  );
   // The existing proxy intentionally treats the bypass cookie as USER, never ADMIN.
   // A NextAuth token signed with the local-only secret, bound to the real fixture admin
   // row and stamped with sessionIssuedAt, exercises the real /admin routes and the DB-backed

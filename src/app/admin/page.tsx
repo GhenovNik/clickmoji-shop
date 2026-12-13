@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import { auth } from '@/lib/auth';
 import { redirect } from 'next/navigation';
-import { getTranslations } from 'next-intl/server';
+import { getLocale, getTranslations } from 'next-intl/server';
+import { getImageLocaleCopy } from './image-locales/copy';
 
 export default async function AdminPage() {
   const session = await auth();
@@ -10,7 +11,7 @@ export default async function AdminPage() {
     redirect('/');
   }
 
-  const t = await getTranslations('admin');
+  const [t, locale] = await Promise.all([getTranslations('admin'), getLocale()]);
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -62,6 +63,12 @@ export default async function AdminPage() {
             <div className="text-5xl mb-4">📊</div>
             <h2 className="text-2xl font-bold text-gray-900 mb-2">{t('dashboard.funnelTitle')}</h2>
             <p className="text-gray-600">{t('dashboard.funnelDescription')}</p>
+          </Link>
+          <Link
+            href="/admin/image-locales"
+            className="block p-8 bg-white rounded-xl shadow-md hover:shadow-lg transition-shadow border border-gray-200"
+          >
+            <h2 className="text-2xl font-bold text-gray-900">{getImageLocaleCopy(locale).title}</h2>
           </Link>
         </div>
       </div>

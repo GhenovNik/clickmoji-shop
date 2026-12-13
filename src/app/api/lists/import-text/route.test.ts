@@ -17,6 +17,8 @@ const state = vi.hoisted(() => ({
   failCreate: false,
   failItem: false,
   rateLimited: false,
+  role: 'USER',
+  offerPendingEmoji: vi.fn(),
   record: vi.fn(),
 }));
 
@@ -37,8 +39,10 @@ vi.mock('@google/genai', () => ({
 }));
 
 vi.mock('@/lib/auth-guards', () => ({
-  requireUser: async () => ({ session: { user: { id: 'user-b', role: 'USER' } } }),
+  requireUser: async () => ({ session: { user: { id: 'user-b', role: state.role } } }),
 }));
+
+vi.mock('@/lib/services/pending-emoji', () => ({ offerPendingEmoji: state.offerPendingEmoji }));
 
 vi.mock('@/lib/auth-security', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/auth-security')>();
@@ -157,6 +161,10 @@ beforeEach(() => {
   state.failCreate = false;
   state.failItem = false;
   state.rateLimited = false;
+  state.role = 'USER';
+  state.offerPendingEmoji
+    .mockReset()
+    .mockResolvedValue({ scope: 'batch-scope', available: true, reason: null });
   state.record.mockReset().mockResolvedValue(true);
   state.products = [
     catalogProduct('milk', 'Молоко', 'Milk', 'cat-dairy'),
@@ -200,6 +208,18 @@ describe('POST /api/lists/import-text with products that exist in the catalog', 
     expect(result.createdProducts).toBe(0);
   });
 
+  it('still matches a numbered name approximately against the existing catalog', async () => {
+    state.products.push(catalogProduct('vitamin', 'Витамин B6', 'Vitamin B6', 'cat-dairy'));
+    const result = await runImport(
+      [{ nameRu: 'Витамин B12', nameEn: 'Vitamin B12', categoryName: 'Dairy', emoji: '📦' }],
+      'Vitamin B12'
+    );
+
+    expect(result.status).toBe(200);
+    expect(result.addedProductIds).toEqual(['vitamin']);
+    expect(result.createdProducts).toBe(0);
+  });
+
   it('keeps the valid entries and reports a malformed one as failed', async () => {
     const result = await runImport([
       milk,
@@ -235,6 +255,135 @@ describe('POST /api/lists/import-text with products that exist in the catalog', 
 });
 
 describe('POST /api/lists/import-text with unknown products', () => {
+  it.each([
+    ['Свёкла', 'Beetroot', 'Свекла', 'Beetroot', [null, null]],
+    ['Кока-кола', 'Coca-Cola', 'Кока кола', 'coca  cola', [null, null]],
+    ['Свекла.', 'Beetroot.', 'Свекла', 'Beetroot', [null, null]],
+    ['Кефир 1 л', 'Kefir 1 L', 'Кефир 2 л', 'Kefir 2 L', ['1 л', '2 л']],
+    ['Кефир', 'Kefir (1.5 L)', 'Кефир', 'Kefir 2L', [null, null]],
+    ['Кефир (в стекле)', 'Kefir', 'Кефир', 'Kefir', ['в стекле', null]],
+    ['Рис (1 кг)', 'Rice', 'Рис', 'Rice', ['1 кг', null]],
+    ['Рис1 кг', 'Rice', 'Рис', 'Rice', ['1 кг', null]],
+    ['Рис (2 упаковки)', 'Rice', 'Рис', 'Rice', ['2 упаковки', null]],
+    ['Рис', 'Rice (2 packs)', 'Рис', 'Rice', [null, null]],
+    ['Кефир', 'Kefir (1 liter)', 'Кефир', 'Kefir', [null, null]],
+    ['Кефир', 'Kefir 1 liter', 'Кефир', 'Kefir', [null, null]],
+    ['Кефир', 'Kefir (2 litres)', 'Кефир', 'Kefir 250 millilitres', [null, null]],
+    ['Рис', 'Rice (500 grams)', 'Рис', 'Rice', [null, null]],
+    ['Рис', 'Rice (2 lbs)', 'Рис', 'Rice', [null, null]],
+    ['Рис', 'Rice (1 pound)', 'Рис', 'Rice 2 kilograms', [null, null]],
+    ['Вода', 'Water (6 cans)', 'Вода', 'Water', [null, null]],
+    ['Вода', 'Water (1 bottle)', 'Вода', 'Water 12 ounces', [null, null]],
+    ['Пиво (3 банки)', 'Beer', 'Пиво', 'Beer', ['3 банки', null]],
+    ['Пиво 3 банки', 'Beer', 'Пиво', 'Beer', [null, null]],
+    [
+      'Сливки (жирность 3,2%, 2 уп)',
+      'Cream',
+      'Сливки (3.2%)',
+      'Cream',
+      ['3,2%, 2 уп, жирность 3,2%, 2 уп', '3.2%'],
+    ],
+  ])(
+    'reuses the product for %s (%s) and %s (%s)',
+    async (nameRu, nameEn, otherRu, otherEn, notes) => {
+      state.role = 'ADMIN';
+      const first = { nameRu, nameEn, categoryName: 'Dairy', emoji: '📦' };
+      const result = await runImport(
+        [first, { ...first, nameRu: otherRu, nameEn: otherEn }],
+        `${nameRu}\n${otherRu}`
+      );
+
+      expect(result.status).toBe(200);
+      expect(result.createdProducts).toBe(1);
+      const createdId = state.products.at(-1)?.id;
+      expect(result.addedProductIds).toEqual([createdId, createdId]);
+      expect(result.itemNotes).toEqual(notes);
+      expect(result.body.results).toEqual({
+        created: [{ name: nameEn, category: 'Dairy', note: notes[0] ?? undefined }],
+        added: notes.map((note) => ({ name: nameEn, category: 'Dairy', note: note ?? undefined })),
+        skipped: [],
+        failed: [],
+        emojiOffer: { scope: 'batch-scope', available: true, reason: null },
+      });
+      expect(state.offerPendingEmoji).toHaveBeenCalledExactlyOnceWith(
+        'user-b',
+        [createdId],
+        'list-b'
+      );
+    }
+  );
+
+  it.each([
+    ['Витамин B6', 'Vitamin B6', 'Витамин B12', 'Vitamin B12'],
+    ['Витамин (B6)', 'Vitamin (B6)', 'Витамин (B12)', 'Vitamin (B12)'],
+    ['Витамин B6G', 'Vitamin B6G', 'Витамин B12G', 'Vitamin B12G'],
+    ['Витамин (B6)', 'Vitamin', 'Витамин (B12)', 'Vitamin'],
+    ['Молоко (3,2%)', 'Milk', 'Молоко (1,5%)', 'Milk'],
+    ['Добавка (Omega-3)', 'Supplement', 'Добавка (Omega-6)', 'Supplement'],
+  ])(
+    'keeps %s (%s) distinct from %s (%s) and reuses the first product',
+    async (ru6, en6, ru12, en12) => {
+      state.role = 'ADMIN';
+      state.products = [];
+      const b6 = { nameRu: ru6, nameEn: en6, categoryName: 'Dairy', emoji: '📦' };
+      const b12 = { ...b6, nameRu: ru12, nameEn: en12 };
+
+      const result = await runImport(
+        [
+          b6,
+          b12,
+          {
+            ...b6,
+            nameRu: ru6.toLowerCase().replace(' ', '   '),
+            nameEn: en6.toUpperCase(),
+            note: '2 pcs',
+          },
+        ],
+        `${en6}\n${en12}\n${en6}, 2 pcs`
+      );
+
+      expect(result.status).toBe(200);
+      expect(result.createdProducts).toBe(2);
+      const [b6Id, b12Id] = state.products.slice(-2).map(({ id }) => id);
+      expect(result.addedProductIds).toEqual([b6Id, b12Id, b6Id]);
+      expect(result.itemNotes[2]).toContain('2 pcs');
+      expect(result.body.results).toMatchObject({
+        created: [{ name: en6 }, { name: en12 }],
+        added: [{ name: en6 }, { name: en12 }, { name: en6 }],
+        failed: [],
+        emojiOffer: { scope: 'batch-scope', available: true, reason: null },
+      });
+      expect(state.offerPendingEmoji).toHaveBeenCalledExactlyOnceWith(
+        'user-b',
+        [b6Id, b12Id],
+        'list-b'
+      );
+    }
+  );
+  it('does not reuse a batch ID for ambiguous numeric qualifiers, even when repeated', async () => {
+    state.role = 'ADMIN';
+    const plain = { nameRu: 'Рис', nameEn: 'Rice', categoryName: 'Dairy', emoji: '📦' };
+    const ambiguous = { ...plain, nameRu: 'Рис (12)' };
+    const result = await runImport([plain, ambiguous, ambiguous, plain], 'Рис\nРис (12)');
+
+    expect(result.status).toBe(200);
+    expect(result.createdProducts).toBe(3);
+    const [plainId, firstAmbiguousId, secondAmbiguousId] = state.products
+      .slice(-3)
+      .map(({ id }) => id);
+    expect(result.addedProductIds).toEqual([plainId, firstAmbiguousId, secondAmbiguousId, plainId]);
+    expect(result.body.results.created).toEqual([
+      { name: 'Rice', category: 'Dairy' },
+      { name: 'Rice', category: 'Dairy', note: '12', possibleDuplicate: true },
+      { name: 'Rice', category: 'Dairy', note: '12', possibleDuplicate: true },
+    ]);
+    expect(state.offerPendingEmoji).toHaveBeenCalledExactlyOnceWith(
+      'user-b',
+      [plainId, firstAmbiguousId, secondAmbiguousId],
+      'list-b'
+    );
+  });
+
   it('creates only the unknown product, privately, and adds all of them', async () => {
     const result = await runImport([
       milk,

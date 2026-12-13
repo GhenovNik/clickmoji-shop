@@ -1,3 +1,5 @@
+import { parseSafeHttpUrl } from '../http-url';
+export { parseSafeHttpUrl } from '../http-url';
 import sharp from 'sharp';
 import { matchRemotePattern } from 'next/dist/shared/lib/match-remote-pattern';
 import nextConfig from '../../../next.config';
@@ -45,29 +47,6 @@ export type OldImageProbeResult =
  */
 export function normalizeCatalogName(value: string): string {
   return value.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
-}
-
-/**
- * Parses an HTTP(S) URL without whitespace or embedded credentials; returns null if malformed or
- * disallowed.
- */
-export function parseSafeHttpUrl(raw: string, requireHttps = false): URL | null {
-  if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed !== raw || /\s/.test(trimmed)) return null;
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return null;
-  }
-  if (parsed.username || parsed.password) return null;
-  if (requireHttps) {
-    if (parsed.protocol !== 'https:') return null;
-  } else if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    return null;
-  }
-  return parsed;
 }
 
 /**

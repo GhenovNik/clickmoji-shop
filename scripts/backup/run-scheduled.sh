@@ -10,9 +10,9 @@
 #
 # Output: the copy's own status line goes to BACKUP_STATUS_FILE (tab-separated: UTC time, outcome,
 # detail). A failed lookup is recorded there with the same format.
+set +x
 set -eu
 umask 077
-# Never enable shell tracing here: it would print the address.
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
 MAIN_CHECKOUT="$HOME/Projects/clickmoji-shop"

@@ -80,7 +80,14 @@ describe('changed US sheets are refused (AGE-1465 #30)', () => {
     changed.categories[0]!.products.shift();
     changed.universalBatchSizes![changed.universalBatchSizes!.length - 1] = 8;
     const ids = changedUsBatches(manifest, plan(changed));
-    expect(ids).toEqual(['batch-015', 'batch-016', 'batch-017', 'batch-018', 'batch-019']);
+    expect(ids).toEqual([
+      'batch-015',
+      'batch-016',
+      'batch-017',
+      'batch-018',
+      'batch-019',
+      'batch-020',
+    ]);
   });
 
   it('the CLI refuses a write and a dry run alike, and leaves manifest.json unchanged', async () => {

@@ -76,3 +76,67 @@ describe('partial import retry', () => {
     expect(screen.getByRole('status').textContent).toContain('Import complete');
   });
 });
+
+describe('explicit generation offer', () => {
+  it.each([
+    [
+      'ru',
+      'Этих товаров раньше не было в вашем каталоге: Сметана, Сливки, Тархун. Сгенерировать для них emoji?',
+      'Сгенерировать',
+      'Не сейчас',
+    ],
+    [
+      'en',
+      'These products were new to your catalog: Sour cream, Cream, Tarragon. Generate emoji for them?',
+      'Generate',
+      'Not now',
+    ],
+  ] as const)(
+    'shows only new names and dismisses without a generation request (%s)',
+    async (locale, question, generateLabel, later) => {
+      const names =
+        locale === 'ru' ? ['Сметана', 'Сливки', 'Тархун'] : ['Sour cream', 'Cream', 'Tarragon'];
+      const network = vi.fn(async (_url: string) =>
+        Response.json({
+          results: {
+            created: names.map((name) => ({ name, category: 'Dairy', emoji: '🥛' })),
+            added: [{ name: 'Existing milk', category: 'Dairy' }],
+            skipped: [],
+            failed: [],
+            emojiOffer: { scope: 'import-token', available: true, reason: null },
+          },
+        })
+      );
+      vi.stubGlobal('fetch', network);
+      const onClose = vi.fn();
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      renderWithIntl(
+        <QueryClientProvider client={client}>
+          <ImportListModal listId="list-1" isOpen onClose={onClose} />
+        </QueryClientProvider>,
+        { locale }
+      );
+      const textarea = screen.getByRole('textbox');
+      fireEvent.change(textarea, { target: { value: 'Milk, cream' } });
+      await act(async () => {
+        fireEvent.submit(textarea.closest('form')!);
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(screen.getByText(question)).toBeInTheDocument();
+      expect(screen.queryByText(/Existing milk|🥛/)).not.toBeInTheDocument();
+      expect(screen.getByRole('link', { name: generateLabel })).toHaveAttribute(
+        'href',
+        '/admin/products?emojiScope=import-token'
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3500);
+      });
+      expect(onClose).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: later }));
+      expect(onClose).toHaveBeenCalledOnce();
+      expect(network).toHaveBeenCalledTimes(1);
+      expect(network.mock.calls[0][0]).toBe('/api/lists/import-text');
+      vi.unstubAllGlobals();
+    }
+  );
+});

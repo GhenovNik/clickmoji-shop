@@ -1,24 +1,7 @@
-export interface TransferUrls {
-  source: string;
-  target: string;
-}
+export class TransferConfigError extends Error {}
 
-export function readTransferUrls(
-  env: Record<string, string | undefined> = process.env
-): TransferUrls {
-  const source = env.DB_TRANSFER_SOURCE_URL?.trim() ?? '';
-  const target = env.DB_TRANSFER_TARGET_URL?.trim() ?? '';
-  const missing: string[] = [];
-  if (!source) {
-    missing.push('DB_TRANSFER_SOURCE_URL');
-  }
-  if (!target) {
-    missing.push('DB_TRANSFER_TARGET_URL');
-  }
-  if (missing.length > 0) {
-    throw new Error(
-      `Cannot run migrate-data: missing or empty environment variable(s): ${missing.join(', ')}.`
-    );
-  }
-  return { source, target };
+export function readTransferSource(env: Record<string, string | undefined>): string {
+  const source = env.DB_TRANSFER_SOURCE_URL?.trim();
+  if (!source) throw new TransferConfigError('Set DB_TRANSFER_SOURCE_URL to the source database');
+  return source;
 }

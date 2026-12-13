@@ -1,10 +1,10 @@
 {
   "note": "US grocery and household expansion (AGE-1465). Chosen from the category trees of Open Food Facts (https://world.openfoodfacts.org) and USDA FoodData Central (https://fdc.nal.usda.gov) and the shelves of large US grocery and drugstore chains. NOT cross-checked against the live trees in this revision: UNKNOWN until the curator runs the check in US-EXPANSION.md. Every name is absent from catalog-snapshot-2026-11-25.json, candidates.json and queue-candidates.json (scripts/emoji-us-batches.ts fails otherwise), and no name is a rejected synonym (knownSynonyms). Every entry is a new product: action create. `batches` is the ID ledger owned by scripts/emoji-us-batches.ts: only these IDs are rewritten. `text: true` marks a product shown with a label on the packaging (text batch, Russian and English labels). Russian and English only: the app supports the locales ru and en (src/i18n/config.ts).",
   "batches": {
-    "universal": ["batch-015", "batch-016", "batch-017", "batch-018", "batch-019"],
+    "universal": ["batch-015", "batch-016", "batch-017", "batch-018", "batch-019", "batch-020"],
     "text": ["text-010", "text-011"]
   },
-  "universalBatchSizes": [9, 9, 5, 9, 9],
+  "universalBatchSizes": [9, 9, 5, 9, 9, 9],
   "redo": [],
   "categories": [
     {
@@ -415,6 +415,91 @@
           "name": "Лимонный курд",
           "nameEn": "Lemon curd",
           "hint": "an open plain glass jar of thick smooth yellow lemon curd with a spoon and a lemon slice"
+        }
+      ]
+    },
+    {
+      "category": "Замороженные продукты",
+      "products": [
+        {
+          "name": "Закуска со шпинатом и артишоком",
+          "nameEn": "Spinach and artichoke bites",
+          "hint": "two golden breaded spinach and artichoke bites, one cut open to show pale creamy filling with green spinach and a piece of artichoke"
+        }
+      ]
+    },
+    {
+      "category": "Фрукты",
+      "products": [
+        {
+          "name": "Плантан",
+          "nameEn": "Plantain",
+          "hint": "one large sturdy green cooking plantain with a thick angular peel, beside a thick cross-section showing ivory starchy flesh"
+        }
+      ]
+    },
+    {
+      "category": "Замороженные продукты",
+      "products": [
+        {
+          "name": "Яичные роллы",
+          "nameEn": "Egg rolls",
+          "hint": "two plump golden fried egg rolls with a bubbly wrapper, one sliced diagonally to show cabbage, carrot and pork filling"
+        },
+        {
+          "name": "Хашбраун",
+          "nameEn": "Hash brown patty",
+          "hint": "one flat oval golden potato patty with clearly visible short shreds of crisp potato"
+        }
+      ]
+    },
+    {
+      "category": "Хлеб и выпечка",
+      "products": [
+        {
+          "name": "Стропвафли",
+          "nameEn": "Stroopwafels",
+          "hint": "two very thin round Dutch grid-patterned wafer sandwiches, one broken to show its thin dark caramel layer"
+        }
+      ]
+    },
+    {
+      "category": "Крупы и макароны",
+      "products": [
+        {
+          "name": "Шпецле",
+          "nameEn": "Spätzle",
+          "hint": "a small pile of pale golden short irregular knobbly egg noodles, without sauce or garnish"
+        }
+      ]
+    },
+    {
+      "category": "Сладости",
+      "products": [
+        {
+          "name": "Мембрильо",
+          "nameEn": "Quince paste",
+          "hint": "a firm brick-red block of quince paste with two thick clean-cut slices, beside a small yellow quince wedge"
+        }
+      ]
+    },
+    {
+      "category": "Овощи",
+      "products": [
+        {
+          "name": "Листовая капуста коллард",
+          "nameEn": "Collard greens",
+          "hint": "a small bunch of broad smooth dark-green collard leaves with long pale stems and gently wavy edges"
+        }
+      ]
+    },
+    {
+      "category": "Консервы и готовая еда",
+      "products": [
+        {
+          "name": "Сердцевины пальмы",
+          "nameEn": "Hearts of palm",
+          "hint": "two ivory hearts of palm cylinders and two round slices showing concentric layers"
         }
       ]
     }
