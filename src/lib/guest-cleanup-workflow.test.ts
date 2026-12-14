@@ -77,7 +77,7 @@ describe('guest-cleanup workflow contract', () => {
           '#!/bin/bash',
           'printf "%s\\n" "$*" > "$ARGV_LOG"',
           'if [ "${STUB_FAIL:-0}" = "1" ]; then',
-          '  echo "FATAL: password auth failed for host db.internal.example:5432" >&2',
+          '  echo "FATAL: password auth failed for host db.internal.example:5432 ($DATABASE_URL)" >&2',
           '  echo "raw stdout secret-host.internal"',
           '  exit 1',
           'fi',
@@ -99,7 +99,8 @@ describe('guest-cleanup workflow contract', () => {
             GITHUB_WORKSPACE: work,
             GITHUB_STEP_SUMMARY: summaryPath,
             ARGV_LOG: argvLog,
-            DATABASE_URL: 'postgresql://user:super-secret@db.internal.example:5432/prod',
+            DATABASE_URL:
+              'postgresql://localhost:5432/guest_cleanup_fixture?secret=stub-secret-value',
             ...envOverrides,
           },
           encoding: 'utf8',
@@ -137,10 +138,14 @@ describe('guest-cleanup workflow contract', () => {
       expect(failedRun.stdout).toContain('mode=dry-run');
       expect(failedRun.stdout).toContain('guest cleanup failed');
       expect(failedRun.stdout).not.toContain('db.internal.example');
-      expect(failedRun.stdout).not.toContain('super-secret');
+      expect(failedRun.stdout).not.toContain('stub-secret-value');
+      expect(failedRun.stdout).not.toContain('guest_cleanup_fixture');
       expect(failedRun.stdout).not.toContain('secret-host.internal');
       expect(failedRun.stderr).toBe('');
-      expect(readFileSync(summaryPath, 'utf8')).not.toContain('db.internal.example');
+      const failedSummary = readFileSync(summaryPath, 'utf8');
+      expect(failedSummary).not.toContain('db.internal.example');
+      expect(failedSummary).not.toContain('stub-secret-value');
+      expect(failedSummary).not.toContain('guest_cleanup_fixture');
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
