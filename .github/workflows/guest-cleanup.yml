@@ -1,0 +1,94 @@
+name: Guest cleanup
+
+# Runs daily on master (dry-run by default). Deletion runs only when the repository variable
+# GUEST_CLEANUP_DELETE is set to the exact string "true".
+# The repository is public: raw script errors (which may include database host details) and
+# environment variables are never printed to logs or step summaries.
+
+on:
+  schedule:
+    - cron: '17 3 * * *' # 03:17 UTC daily (off the hour)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guest-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run inactive guest cleanup
+        env:
+          DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+          GUEST_CLEANUP_DELETE: ${{ vars.GUEST_CLEANUP_DELETE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${DATABASE_URL:-}" ]]; then
+            echo "PROD_DATABASE_URL secret is required"
+            exit 1
+          fi
+
+          if [[ "${GUEST_CLEANUP_DELETE:-}" == "true" ]]; then
+            mode="delete"
+          else
+            mode="dry-run"
+          fi
+
+          echo "mode=${mode}"
+
+          output_file="$(mktemp)"
+          trap 'rm -f "${output_file}"' EXIT
+
+          if [[ "${mode}" == "delete" ]]; then
+            cleanup_cmd=("$GITHUB_WORKSPACE/node_modules/.bin/tsx" "$GITHUB_WORKSPACE/scripts/guest-cleanup.ts")
+          else
+            cleanup_cmd=("$GITHUB_WORKSPACE/node_modules/.bin/tsx" "$GITHUB_WORKSPACE/scripts/guest-cleanup.ts" "--dry-run")
+          fi
+
+          if ! "${cleanup_cmd[@]}" > "${output_file}" 2>/dev/null; then
+            echo "guest cleanup failed"
+            if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+              {
+                echo "### Guest cleanup (${mode})"
+                echo ""
+                echo "Status: failed"
+              } >> "${GITHUB_STEP_SUMMARY}"
+            fi
+            exit 1
+          fi
+
+          summary_line="$(grep -E '^\{.*"action":"guest-cleanup".*\}$' "${output_file}" | tail -n 1 || true)"
+          if [[ -z "${summary_line}" ]]; then
+            echo "guest cleanup failed"
+            exit 1
+          fi
+
+          echo "${summary_line}"
+          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+            {
+              echo "### Guest cleanup (${mode})"
+              echo ""
+              echo '```json'
+              echo "${summary_line}"
+              echo '```'
+            } >> "${GITHUB_STEP_SUMMARY}"
+          fi
