@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { createTranslator } from 'next-intl';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createTranslator, NextIntlClientProvider } from 'next-intl';
 import { renderWithIntl } from '@/test/intl';
 import { messages } from '@/i18n/messages';
 import type { Locale } from '@/i18n/config';
+import type { ReactElement } from 'react';
 
 const nav = vi.hoisted(() => ({
   push: vi.fn(),
@@ -91,6 +92,7 @@ beforeEach(() => {
     status: 'authenticated',
   };
   intlServer.locale = 'ru';
+  nav.pathname = '/categories';
 });
 
 afterEach(() => {
@@ -318,4 +320,315 @@ describe('Navigation, registration links, footer and legal stubs', () => {
       nav.search = new URLSearchParams();
     }
   );
+});
+
+// AGE-1977: the page, a switchable locale and the server answers it renders.
+type Profile = { role: 'USER' | 'ADMIN'; isOnlyAdmin: boolean; hasPassword: boolean };
+
+function accountFetch(
+  profile: Profile,
+  answers: {
+    get?: () => Response | Promise<Response>;
+    del?: () => Response | Promise<Response>;
+    password?: () => Response | Promise<Response>;
+  } = {}
+) {
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    if (url === '/api/account' && (!init?.method || init.method === 'GET')) {
+      if (answers.get) return answers.get();
+      return Response.json({
+        user: {
+          id: 'u1',
+          email: 'user@example.com',
+          name: 'Alice',
+          createdAt: '2026-11-20T10:00:00.000Z',
+          isGuest: false,
+          ...profile,
+        },
+      });
+    }
+    if (url === '/api/account' && init?.method === 'DELETE' && answers.del) return answers.del();
+    if (url === '/api/account/password' && answers.password) return answers.password();
+    return Response.json({}, { status: 404 });
+  });
+}
+
+function renderSwitchable(ui: ReactElement, locale: Locale) {
+  const wrap = (l: Locale) => (
+    <NextIntlClientProvider locale={l} messages={messages[l]} timeZone="UTC">
+      {ui}
+    </NextIntlClientProvider>
+  );
+  const view = render(wrap(locale));
+  return { ...view, switchTo: (l: Locale) => view.rerender(wrap(l)) };
+}
+
+const ONLY_ADMIN_TEXT = {
+  ru: 'Нельзя удалить единственного администратора',
+  en: 'You can’t delete the only administrator',
+} as const;
+
+describe('AccountPage: the only administrator (AGE-1977)', () => {
+  it.each(['ru', 'en'] as const)(
+    'replaces the whole deletion block with an explanation in %s',
+    async (locale) => {
+      vi.stubGlobal('fetch', accountFetch({ role: 'ADMIN', isOnlyAdmin: true, hasPassword: true }));
+      renderWithIntl(<AccountPage />, { locale });
+
+      expect(await screen.findByText(ONLY_ADMIN_TEXT[locale])).toBeTruthy();
+      expect(document.getElementById('deletePassword')).toBeNull();
+      expect(document.getElementById('deleteConfirmation')).toBeNull();
+      expect(screen.queryByText(messages[locale].account.delete.description)).toBeNull();
+      expect(screen.queryByText(messages[locale].account.delete.submit)).toBeNull();
+      // The rest of the account stays as it was.
+      expect(document.getElementById('currentPassword')).toBeTruthy();
+    }
+  );
+
+  it('keeps the deletion form for an administrator when another one exists', async () => {
+    vi.stubGlobal('fetch', accountFetch({ role: 'ADMIN', isOnlyAdmin: false, hasPassword: true }));
+    renderWithIntl(<AccountPage />, { locale: 'en' });
+
+    expect(await screen.findByText(messages.en.account.delete.description)).toBeTruthy();
+    expect(document.getElementById('deletePassword')).toBeTruthy();
+    expect(screen.queryByText(ONLY_ADMIN_TEXT.en)).toBeNull();
+  });
+
+  it('shows a coded server refusal for the last admin in the current language', async () => {
+    vi.stubGlobal(
+      'fetch',
+      accountFetch(
+        { role: 'ADMIN', isOnlyAdmin: false, hasPassword: true },
+        {
+          del: () =>
+            Response.json({ error: ONLY_ADMIN_TEXT.ru, code: 'LAST_ADMIN' }, { status: 409 }),
+        }
+      )
+    );
+    const view = renderSwitchable(<AccountPage />, 'ru');
+    await screen.findByText('user@example.com');
+    fireEvent.change(document.getElementById('deletePassword')!, {
+      target: { value: 'Password123' },
+    });
+    fireEvent.submit(document.getElementById('deletePassword')!.closest('form')!);
+
+    expect(await screen.findByText(ONLY_ADMIN_TEXT.ru)).toBeTruthy();
+    view.switchTo('en');
+    expect(await screen.findByText(ONLY_ADMIN_TEXT.en)).toBeTruthy();
+    expect(auth.signOut).not.toHaveBeenCalled();
+  });
+});
+
+describe('AccountPage: visible errors follow the language switch (AGE-1977)', () => {
+  async function submitDelete(value = 'Password123') {
+    await screen.findByText('user@example.com');
+    fireEvent.change(document.getElementById('deletePassword')!, { target: { value } });
+    fireEvent.submit(document.getElementById('deletePassword')!.closest('form')!);
+  }
+
+  it('translates a coded deletion error again after switching RU to EN', async () => {
+    vi.stubGlobal(
+      'fetch',
+      accountFetch(
+        { role: 'USER', isOnlyAdmin: false, hasPassword: true },
+        {
+          del: () =>
+            Response.json(
+              { error: 'Неверный текущий пароль', code: 'INCORRECT_PASSWORD' },
+              { status: 400 }
+            ),
+        }
+      )
+    );
+    const view = renderSwitchable(<AccountPage />, 'ru');
+    await submitDelete();
+
+    expect(await screen.findByText('Неверный текущий пароль')).toBeTruthy();
+    view.switchTo('en');
+    expect(await screen.findByText('Current password is incorrect')).toBeTruthy();
+    expect(screen.queryByText('Неверный текущий пароль')).toBeNull();
+  });
+
+  it('translates the deletion fallback after a network failure, EN to RU', async () => {
+    vi.stubGlobal(
+      'fetch',
+      accountFetch(
+        { role: 'USER', isOnlyAdmin: false, hasPassword: true },
+        { del: () => Promise.reject(new TypeError('Failed to fetch')) }
+      )
+    );
+    const view = renderSwitchable(<AccountPage />, 'en');
+    await submitDelete();
+
+    expect(await screen.findByText(messages.en.api.account.deleteFailed)).toBeTruthy();
+    view.switchTo('ru');
+    expect(await screen.findByText(messages.ru.api.account.deleteFailed)).toBeTruthy();
+  });
+
+  it('translates a rate limit without a code by its status', async () => {
+    vi.stubGlobal(
+      'fetch',
+      accountFetch(
+        { role: 'USER', isOnlyAdmin: false, hasPassword: true },
+        { del: () => Response.json({ error: messages.ru.api.rateLimited }, { status: 429 }) }
+      )
+    );
+    const view = renderSwitchable(<AccountPage />, 'ru');
+    await submitDelete();
+
+    expect(await screen.findByText(messages.ru.api.rateLimited)).toBeTruthy();
+    view.switchTo('en');
+    expect(await screen.findByText(messages.en.api.rateLimited)).toBeTruthy();
+  });
+
+  it('translates a coded password-change error and a local mismatch after switching', async () => {
+    vi.stubGlobal(
+      'fetch',
+      accountFetch(
+        { role: 'USER', isOnlyAdmin: false, hasPassword: true },
+        {
+          password: () =>
+            Response.json(
+              { error: 'Неверный текущий пароль', code: 'INCORRECT_CURRENT_PASSWORD' },
+              { status: 400 }
+            ),
+        }
+      )
+    );
+    const view = renderSwitchable(<AccountPage />, 'ru');
+    await screen.findByText('user@example.com');
+    const fill = (current: string, next: string, confirm: string) => {
+      fireEvent.change(document.getElementById('currentPassword')!, {
+        target: { value: current },
+      });
+      fireEvent.change(document.getElementById('newPassword')!, { target: { value: next } });
+      fireEvent.change(document.getElementById('confirmNewPassword')!, {
+        target: { value: confirm },
+      });
+      fireEvent.submit(document.getElementById('currentPassword')!.closest('form')!);
+    };
+
+    fill('OldPass123', 'NewPass456', 'NewPass456');
+    expect(await screen.findByText('Неверный текущий пароль')).toBeTruthy();
+    view.switchTo('en');
+    expect(await screen.findByText('Current password is incorrect')).toBeTruthy();
+
+    fill('OldPass123', 'NewPass456', 'Different789');
+    expect(await screen.findByText(messages.en.auth.common.passwordsMismatch)).toBeTruthy();
+    view.switchTo('ru');
+    expect(await screen.findByText(messages.ru.auth.common.passwordsMismatch)).toBeTruthy();
+  });
+
+  it('translates a coded profile load error after switching', async () => {
+    vi.stubGlobal(
+      'fetch',
+      accountFetch(
+        { role: 'USER', isOnlyAdmin: false, hasPassword: true },
+        {
+          get: () =>
+            Response.json(
+              { error: messages.ru.api.account.fetchFailed, code: 'FETCH_FAILED' },
+              { status: 500 }
+            ),
+        }
+      )
+    );
+    const view = renderSwitchable(<AccountPage />, 'ru');
+
+    expect(await screen.findByText(messages.ru.api.account.fetchFailed)).toBeTruthy();
+    view.switchTo('en');
+    expect(await screen.findByText(messages.en.api.account.fetchFailed)).toBeTruthy();
+  });
+});
+
+describe('AccountPage: confirmation word hint (AGE-1977)', () => {
+  it.each([
+    ['ru', 'удалить', 'УДАЛИТЬ'],
+    ['en', 'delete', 'DELETE'],
+  ] as const)('asks for the word without capitals in %s', async (locale, word, capitals) => {
+    vi.stubGlobal('fetch', accountFetch({ role: 'USER', isOnlyAdmin: false, hasPassword: false }));
+    renderWithIntl(<AccountPage />, { locale });
+
+    const input = (await screen.findByPlaceholderText(word)) as HTMLInputElement;
+    expect(input.id).toBe('deleteConfirmation');
+    const label = document.querySelector('label[for="deleteConfirmation"]')!;
+    expect(label.textContent).toContain(word);
+    expect(document.body.textContent).not.toContain(capitals);
+  });
+
+  it('sends the confirmation word as typed, in mixed case', async () => {
+    const fetchMock = accountFetch(
+      { role: 'USER', isOnlyAdmin: false, hasPassword: false },
+      { del: () => Response.json({ success: true }) }
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    renderWithIntl(<AccountPage />, { locale: 'ru' });
+
+    const input = await screen.findByPlaceholderText('удалить');
+    fireEvent.change(input, { target: { value: 'УдАлИтЬ' } });
+    fireEvent.submit(input.closest('form')!);
+
+    await waitFor(() => expect(nav.push).toHaveBeenCalledWith('/login?deleted=true'));
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/account',
+      expect.objectContaining({
+        method: 'DELETE',
+        body: JSON.stringify({ confirmation: 'УдАлИтЬ' }),
+      })
+    );
+  });
+});
+
+describe('UserMenu account link next to the bottom navigation (AGE-1977)', () => {
+  const adminSession = {
+    data: { user: { id: 'u1', email: 'admin@example.com', name: 'Admin', role: 'ADMIN' } },
+    status: 'authenticated' as const,
+  };
+
+  it.each(['ru', 'en'] as const)(
+    'hides the header account link only below the breakpoint where MobileNav shows, in %s',
+    (locale) => {
+      auth.session = adminSession;
+      nav.pathname = '/categories';
+
+      const mobile = renderWithIntl(<MobileNav />, { locale });
+      const bottomNav = document.querySelector('nav')!;
+      // MobileNav is visible below `sm` only.
+      expect(bottomNav.className.split(/\s+/)).toContain('sm:hidden');
+      expect(
+        within(bottomNav).getByRole('link', { name: messages[locale].nav.account })
+      ).toHaveAttribute('href', '/account');
+      mobile.unmount();
+
+      renderWithIntl(<UserMenu />, { locale });
+      const header = screen.getByRole('link', { name: messages[locale].nav.account });
+      const classes = header.className.split(/\s+/);
+      // Narrow: hidden, the bottom panel has it. Wide (`sm` and up): shown in the header.
+      expect(classes).toContain('hidden');
+      expect(classes).toContain('sm:inline-flex');
+      expect(classes).not.toContain('inline-flex');
+      // The admin panel link stays at every width.
+      const admin = screen.getByRole('link', { name: messages[locale].nav.admin });
+      expect(admin).toHaveAttribute('href', '/admin');
+      expect(admin.className.split(/\s+/)).not.toContain('hidden');
+    }
+  );
+
+  it('keeps the header account link at every width where MobileNav is not rendered', () => {
+    auth.session = adminSession;
+    nav.pathname = '/login';
+
+    const mobile = renderWithIntl(<MobileNav />, { locale: 'en' });
+    expect(document.querySelector('nav')).toBeNull();
+    mobile.unmount();
+
+    renderWithIntl(<UserMenu />, { locale: 'en' });
+    const classes = screen
+      .getByRole('link', { name: messages.en.nav.account })
+      .className.split(/\s+/);
+    expect(classes).toContain('inline-flex');
+    expect(classes).not.toContain('hidden');
+    nav.pathname = '/categories';
+  });
 });

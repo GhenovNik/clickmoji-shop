@@ -145,6 +145,97 @@ describe.skipIf(!url)('account deletion guards on disposable PostgreSQL', () => 
     };
   }
 
+  describe('the last active administrator (AGE-1977)', () => {
+    async function activeAdmins() {
+      return (
+        await db.user.findMany({
+          where: { role: 'ADMIN', isGuest: false },
+          select: { id: true },
+          orderBy: { id: 'asc' },
+        })
+      ).map((u) => u.id);
+    }
+
+    it('refuses the only administrator and leaves every row as it was', async () => {
+      await db.user.update({ where: { id: 'alice' }, data: { role: 'ADMIN' } });
+      const before = await stateOf();
+
+      expect(await deleteAccount({ userId: 'alice', password })).toEqual({ status: 'last_admin' });
+      expect(await stateOf()).toEqual(before);
+    });
+
+    it('does not count a guest row with the ADMIN role as a second administrator', async () => {
+      await db.user.update({ where: { id: 'alice' }, data: { role: 'ADMIN' } });
+      await db.user.create({
+        data: {
+          id: 'guest-admin',
+          email: 'guest_admin@guest.clickmoji.invalid',
+          role: 'ADMIN',
+          isGuest: true,
+        },
+      });
+      const before = await stateOf();
+
+      expect(await deleteAccount({ userId: 'alice', password })).toEqual({ status: 'last_admin' });
+      expect(await stateOf()).toEqual(before);
+    });
+
+    it('deletes one of two administrators and keeps the other', async () => {
+      await db.user.updateMany({ data: { role: 'ADMIN' } });
+
+      expect(await deleteAccount({ userId: 'alice', password })).toEqual({ status: 'deleted' });
+      expect(await activeAdmins()).toEqual(['bob']);
+    });
+
+    it('lets exactly one of the last two administrators delete itself when both race', async () => {
+      await db.user.updateMany({ data: { role: 'ADMIN' } });
+
+      // Hold one admin row so both deletions are inside their transactions before either can
+      // finish; then release them together. Each must wait on a row lock, not read past it.
+      const locked = barrier();
+      const release = barrier();
+      const holding = writer.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT id FROM users WHERE id = 'bob' FOR UPDATE`;
+          locked.resolve();
+          await release.promise;
+        },
+        { timeout: 20_000 }
+      );
+      await locked.promise;
+
+      const deletions = [
+        deleteAccount({ userId: 'alice', password }),
+        deleteAccount({ userId: 'bob', password }),
+      ];
+      let waiting = 0;
+      try {
+        // Both deletions block on a row lock: one on the held row, the other on the first one.
+        // Stay well inside the 5 s interactive transaction timeout of deleteAccount.
+        const deadline = Date.now() + 2_000;
+        while (Date.now() < deadline) {
+          const [row] = await db.$queryRaw<Array<{ n: number }>>`
+            SELECT count(*)::int AS n FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+          waiting = row.n;
+          if (waiting >= 2) break;
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+      } finally {
+        release.resolve();
+        await holding;
+      }
+
+      const results = await Promise.all(deletions);
+      expect(results.map((r) => r.status).sort()).toEqual(['deleted', 'last_admin']);
+      const remaining = await activeAdmins();
+      expect(remaining).toHaveLength(1);
+      const survivor = results[0].status === 'last_admin' ? 'alice' : 'bob';
+      expect(remaining).toEqual([survivor]);
+      expect(waiting).toBe(2);
+    });
+  });
+
   describe('another user referencing a private product keeps that product', () => {
     it('deletes the account and keeps another list item on a private product, with its note', async () => {
       await db.item.create({
