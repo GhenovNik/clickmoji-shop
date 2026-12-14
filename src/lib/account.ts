@@ -11,9 +11,10 @@ import {
   visibleVariantProductIds,
 } from '@/lib/product-visibility';
 
+// Shown in lowercase; accepted in any case.
 export const ACCOUNT_DELETE_PHRASES = {
-  ru: 'УДАЛИТЬ',
-  en: 'DELETE',
+  ru: 'удалить',
+  en: 'delete',
 } as const;
 
 function emailLookupFilter(email: string) {
@@ -42,9 +43,17 @@ export async function getAccountProfile(userId: string) {
   if (!user) return null;
 
   const { password, ...profile } = user;
+  // A hint for the page only; deleteAccount decides again under row locks.
+  const isOnlyAdmin =
+    user.role === 'ADMIN' &&
+    !user.isGuest &&
+    (await prisma.user.count({
+      where: { role: 'ADMIN', isGuest: false, id: { not: userId } },
+    })) === 0;
   return {
     ...profile,
     hasPassword: Boolean(password),
+    isOnlyAdmin,
   };
 }
 
@@ -425,16 +434,17 @@ export type DeleteAccountResult =
   | { status: 'incorrect_password' }
   | { status: 'confirmation_required' }
   | { status: 'guest_account' }
+  | { status: 'last_admin' }
   | { status: 'concurrent_change' };
 
 export function isValidDeleteConfirmationPhrase(confirmation: string | undefined): boolean {
   if (typeof confirmation !== 'string') return false;
-  const normalized = confirmation.trim().toUpperCase();
+  const normalized = confirmation.trim().toLowerCase();
   return normalized === ACCOUNT_DELETE_PHRASES.en || normalized === ACCOUNT_DELETE_PHRASES.ru;
 }
 
 class AccountDeleteAbortedError extends Error {
-  constructor(public readonly status: 'not_found' | 'concurrent_change') {
+  constructor(public readonly status: 'not_found' | 'last_admin' | 'concurrent_change') {
     super(`Account deletion aborted: ${status}`);
   }
 }
@@ -535,11 +545,29 @@ export async function deleteAccount(params: {
   try {
     return await prisma.$transaction(
       async (tx) => {
-        // Lock the user row first (`users` -> tokens -> `products`) so deletion, password change,
+        // Lock `users` rows first (`users` -> tokens -> `products`) so deletion, password change,
         // and password reset always acquire locks in the same order and cannot deadlock.
+        // Every active administrator row (ADMIN and not a guest, as requireAdmin counts them) is
+        // locked in id order before this account's own row. Two deletions therefore take the
+        // administrator rows in the same order and run one after the other, and the second one
+        // counts the administrators the first one left. Under READ COMMITTED a row that is changed
+        // or deleted while this waits is re-checked against the condition, so a demoted or deleted
+        // administrator drops out of the set. One promoted after the statement started is not seen,
+        // which can only refuse a deletion, never allow one too many.
+        const lockedAdmins = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM users
+          WHERE role = 'ADMIN' AND "isGuest" = false
+          ORDER BY id
+          FOR UPDATE`;
         const lockedUsers = await tx.$queryRaw<
-          Array<{ id: string; email: string; password: string | null }>
-        >`SELECT id, email, password FROM users WHERE id = ${userId} FOR UPDATE`;
+          Array<{
+            id: string;
+            email: string;
+            password: string | null;
+            role: string;
+            isGuest: boolean;
+          }>
+        >`SELECT id, email, password, role, "isGuest" FROM users WHERE id = ${userId} FOR UPDATE`;
         const current = lockedUsers[0];
 
         if (!current) {
@@ -548,6 +576,12 @@ export async function deleteAccount(params: {
 
         if (current.password !== user.password) {
           return { status: 'concurrent_change' };
+        }
+
+        // The shop needs an administrator: the last active one cannot delete itself.
+        const otherAdmins = lockedAdmins.filter((admin) => admin.id !== userId).length;
+        if (current.role === 'ADMIN' && !current.isGuest && otherAdmins === 0) {
+          return { status: 'last_admin' };
         }
 
         const emailFilter = emailLookupFilter(current.email);

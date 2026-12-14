@@ -757,8 +757,10 @@ vi.mock('@/lib/prisma', () => {
       $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
         const sql = strings.join('?');
         // Every active administrator row, locked in id order before the deleting account's row.
-        if (/FROM\s+users\s+WHERE\s+role\s*=\s*'ADMIN'.*FOR\s+UPDATE/is.test(sql)) {
+        if (/FROM\s+users\s+WHERE\s+role\s*=\s*'ADMIN'[\s\S]*FOR\s+UPDATE/i.test(sql)) {
           recordOp('users', 'forUpdateAdmins');
+          // The deletion's first `users` lock: hooks that act "before the delete lock" run here.
+          await doubles.onBeforeDeleteLock();
           const admins = () =>
             db.users
               .filter((u) => u.role === 'ADMIN' && !u.isGuest)
@@ -771,7 +773,6 @@ vi.mock('@/lib/prisma', () => {
         }
         if (/FROM\s+users\s+WHERE\s+id\s*=\s*\?\s+FOR\s+UPDATE/i.test(sql)) {
           recordOp('users', 'forUpdate');
-          await doubles.onBeforeDeleteLock();
           const userId = String(values[0]);
           await acquireUserLock(userId, txId, txReleases);
           await doubles.onAfterDeleteLock();

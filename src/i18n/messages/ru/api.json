@@ -48,7 +48,8 @@
     "deleteConfirmationRequired": "Введите слово «{word}» для подтверждения удаления",
     "deleted": "Аккаунт удалён",
     "deleteFailed": "Не удалось удалить аккаунт",
-    "guestDeleteForbidden": "Гостевой аккаунт нельзя удалить этим действием"
+    "guestDeleteForbidden": "Гостевой аккаунт нельзя удалить этим действием",
+    "lastAdminDeleteForbidden": "Нельзя удалить единственного администратора"
   },
   "lists": {
     "defaultNames": {

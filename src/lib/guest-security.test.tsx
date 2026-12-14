@@ -90,6 +90,7 @@ vi.mock('next-auth/react', async (importOriginal) => {
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => '/lists',
 }));
 
 const { authOptions } = await import('@/lib/auth');
