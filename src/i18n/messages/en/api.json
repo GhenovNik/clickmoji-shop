@@ -48,7 +48,8 @@
     "deleteConfirmationRequired": "Type \"{word}\" to confirm account deletion",
     "deleted": "Account deleted",
     "deleteFailed": "Failed to delete account",
-    "guestDeleteForbidden": "A guest account cannot be deleted from this page"
+    "guestDeleteForbidden": "A guest account cannot be deleted from this page",
+    "lastAdminDeleteForbidden": "You can’t delete the only administrator"
   },
   "lists": {
     "defaultNames": {

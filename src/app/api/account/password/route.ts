@@ -6,7 +6,7 @@ import {
   getServerTranslator,
   rateLimitResponse,
 } from '@/lib/auth-security';
-import { getPasswordValidationError } from '@/lib/validation/password';
+import { getPasswordIssue, getPasswordValidationError } from '@/lib/validation/password';
 import { changeAccountPassword } from '@/lib/account';
 
 export async function POST(request: Request) {
@@ -30,7 +30,10 @@ export async function POST(request: Request) {
     try {
       body = (await request.json()) as { currentPassword?: unknown; newPassword?: unknown };
     } catch {
-      return NextResponse.json({ error: t('api.errors.invalidRequest') }, { status: 400 });
+      return NextResponse.json(
+        { error: t('api.errors.invalidRequest'), code: 'INVALID_REQUEST' },
+        { status: 400 }
+      );
     }
 
     const currentPassword = typeof body?.currentPassword === 'string' ? body.currentPassword : '';
@@ -38,7 +41,10 @@ export async function POST(request: Request) {
 
     const passwordError = getPasswordValidationError(newPassword, locale);
     if (passwordError) {
-      return NextResponse.json({ error: passwordError }, { status: 400 });
+      return NextResponse.json(
+        { error: passwordError, code: 'PASSWORD_INVALID', issue: getPasswordIssue(newPassword) },
+        { status: 400 }
+      );
     }
 
     const result = await changeAccountPassword({
@@ -51,7 +57,10 @@ export async function POST(request: Request) {
       case 'updated':
         return NextResponse.json({ success: true, message: t('api.account.passwordUpdated') });
       case 'not_found':
-        return NextResponse.json({ error: t('api.errors.unauthorized') }, { status: 401 });
+        return NextResponse.json(
+          { error: t('api.errors.unauthorized'), code: 'UNAUTHORIZED' },
+          { status: 401 }
+        );
       case 'no_local_password':
         return NextResponse.json(
           { error: t('api.account.noLocalPassword'), code: 'NO_LOCAL_PASSWORD' },
@@ -59,22 +68,28 @@ export async function POST(request: Request) {
         );
       case 'current_password_required':
         return NextResponse.json(
-          { error: t('api.account.currentPasswordRequired') },
+          { error: t('api.account.currentPasswordRequired'), code: 'CURRENT_PASSWORD_REQUIRED' },
           { status: 400 }
         );
       case 'incorrect_current_password':
         return NextResponse.json(
-          { error: t('api.account.incorrectCurrentPassword') },
+          {
+            error: t('api.account.incorrectCurrentPassword'),
+            code: 'INCORRECT_CURRENT_PASSWORD',
+          },
           { status: 400 }
         );
       case 'concurrent_change':
         return NextResponse.json(
-          { error: t('api.account.passwordChangedConcurrently') },
+          { error: t('api.account.passwordChangedConcurrently'), code: 'CONCURRENT_CHANGE' },
           { status: 409 }
         );
     }
   } catch (error) {
     console.error('Error changing password:', error);
-    return NextResponse.json({ error: t('api.account.passwordUpdateFailed') }, { status: 500 });
+    return NextResponse.json(
+      { error: t('api.account.passwordUpdateFailed'), code: 'PASSWORD_UPDATE_FAILED' },
+      { status: 500 }
+    );
   }
 }
