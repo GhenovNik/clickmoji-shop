@@ -18,6 +18,7 @@ import {
 import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
+import { backupDatabaseName, databaseTargetSha256 } from './database-target.mjs';
 import {
   BACKUP_ENCRYPTED_SUFFIX,
   BACKUP_PLAIN_SUFFIX,
@@ -298,6 +299,7 @@ async function executeBackup({
   let identities;
   let migration;
   let counts;
+  let archiveDatabase;
   try {
     const sourceDir = path.join(reportDir, 'source');
     const restoredDir = path.join(reportDir, 'restored');
@@ -308,6 +310,9 @@ async function executeBackup({
     identities = parseIdentities(readFileSync(path.join(restoredDir, 'identities.tsv'), 'utf8'));
     migration = parseMigration(readFileSync(path.join(restoredDir, 'migration.txt'), 'utf8'));
     counts = parseCounts(readFileSync(path.join(restoredDir, 'counts.tsv'), 'utf8'));
+    archiveDatabase = backupDatabaseName(
+      readFileSync(path.join(restoredDir, 'archive.list'), 'utf8')
+    );
   } catch {
     throw new StepError('verify', EXIT.failed);
   }
@@ -372,6 +377,11 @@ async function executeBackup({
   // publishing, in case any file changed during dump/verify/encrypt.
   verifyPreRunState({ config, snapshotRecipientSha256 });
 
+  const databaseSha256 = ['categories', 'emoji_library_items', 'stored_image_files'].every(
+    (table) => identities.has(`public.${table}`) && counts.has(`public.${table}`)
+  )
+    ? databaseTargetSha256(config.containerEnv.DATABASE_URL, archiveDatabase, 'public')
+    : null;
   const meta = {
     name,
     encrypted: config.encrypt,
@@ -380,6 +390,7 @@ async function executeBackup({
     sha256: sha256File(sourceToPublish),
     verify: 'ok',
     verifyScope: 'plaintext',
+    ...(databaseSha256 ? { databaseSha256 } : {}),
     ...(config.encrypt && snapshotRecipientSha256
       ? { recipientSha256: snapshotRecipientSha256 }
       : {}),

@@ -39,6 +39,10 @@ case "$name" in
       *query_to_xml*) cat "$SHIM_COUNTS" ;;
       *string_agg*) cat "$SHIM_IDENTITIES" ;;
     esac ;;
+  pg_restore)
+    if [ "\${1:-}" = '--list' ]; then
+      printf ';\\n; Archive created at 2026-12-10 13:31:49 PST\\n;     dbname: %s\\n;     TOC Entries: 5\\n' "$PGDATABASE"
+    fi ;;
 esac
 exit 0
 `;
@@ -190,6 +194,7 @@ describe('verify.sh as the inner process', () => {
       'restored/identities.tsv',
       'restored/migration.txt',
       'restored/counts.tsv',
+      'restored/archive.list',
     ]) {
       assert.equal(existsSync(path.join(out, file)), true, `${file} written`);
     }

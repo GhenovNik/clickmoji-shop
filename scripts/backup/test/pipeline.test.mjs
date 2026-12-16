@@ -19,6 +19,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { cleanupArgs, DockerRunner } from '../docker.mjs';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { loadConfig } from '../config.mjs';
+import { backupDatabaseName } from '../database-target.mjs';
 import { confirmationPaths, readConfirmationState, readRecipientPolicy } from '../confirm.mjs';
 import {
   CONFIRMED_RECIPIENT_STATE_NAME,
@@ -79,6 +80,44 @@ const tempLeft = () =>
   readdirSync(sandbox.tmp).filter((name) => name.startsWith('clickmoji-backup-'));
 
 describe('successful run', () => {
+  it('binds a verified backup to the database in the actual archive and covered public tables', async () => {
+    const tables = ['public.categories', 'public.emoji_library_items', 'public.stored_image_files'];
+    const extra = {
+      FAKE_IDENTITIES: tables.map((table) => `${table}\tid int4 NO`).join('\n'),
+      FAKE_COUNTS: JSON.stringify(Object.fromEntries(tables.map((table) => [table, 19]))),
+    };
+    const result = await runWithFake(sandbox, db, extra);
+    assert.equal(result.exit, EXIT.ok);
+    const meta = JSON.parse(
+      readFileSync(path.join(sandbox.backupDir, 'meta', `${result.name}.json`), 'utf8')
+    );
+    const expected = crypto
+      .createHash('sha256')
+      .update(JSON.stringify(['clickmoji-db-v1', db.host, '5432', 'clickmoji', 'public']))
+      .digest('hex');
+    assert.equal(meta.databaseSha256, expected);
+  });
+
+  it('omits the target proof if the archive header describes a different database', async () => {
+    const tables = ['public.categories', 'public.emoji_library_items', 'public.stored_image_files'];
+    const result = await runWithFake(sandbox, db, {
+      FAKE_IDENTITIES: tables.map((table) => `${table}\tid int4 NO`).join('\n'),
+      FAKE_COUNTS: JSON.stringify(Object.fromEntries(tables.map((table) => [table, 19]))),
+      FAKE_ARCHIVE_DATABASE: 'other',
+    });
+    assert.equal(result.exit, EXIT.ok);
+    const meta = JSON.parse(
+      readFileSync(path.join(sandbox.backupDir, 'meta', `${result.name}.json`), 'utf8')
+    );
+    assert.equal(meta.databaseSha256, undefined);
+  });
+
+  it('reads the PostgreSQL 17 archive header and rejects an unknown shape', () => {
+    const fixture = new URL('./fixtures/pg-restore-list-pg17.txt', import.meta.url);
+    const listing = readFileSync(fixture, 'utf8').split('\n').slice(1).join('\n');
+    assert.equal(backupDatabaseName(listing), 'postgres');
+    assert.equal(backupDatabaseName(listing.replace('dbname:', 'database:')), null);
+  });
   it('publishes a complete encrypted copy, prunes 10 fixtures to 2 newest and leaves no plaintext', async () => {
     const old = seedBackups(sandbox.backupDir, 10, { recipientFile: sandbox.recipientFile });
     const result = await runWithFake(sandbox, db);

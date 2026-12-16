@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs inside the pinned tools image as root. Writes reports for the host:
 #   $WORK/out/source/{identities.tsv,migration.txt}               live database, metadata only
-#   $WORK/out/restored/{identities.tsv,migration.txt,counts.tsv}  the restored copy
+#   $WORK/out/restored/{identities.tsv,migration.txt,counts.tsv,archive.list}  the restored copy
 # Restores $WORK/dump.custom into a temporary PostgreSQL 17 cluster. The cluster lives in a
 # fresh mktemp directory inside this container, never in the bind-mounted work directory, so
 # the server (which runs as the postgres user) needs no access to host files and no plaintext
@@ -84,6 +84,7 @@ LOCAL="-h $RUNDIR -p $PORT -U postgres"
 createdb $LOCAL restored
 # --exit-on-error: a single failed object makes the whole copy fail verification.
 pg_restore $LOCAL --no-owner --no-privileges --exit-on-error -d restored "$WORK/dump.custom"
+LC_ALL=C pg_restore --list "$WORK/dump.custom" > "$OUT/restored/archive.list"
 
 restored() {
   psql $LOCAL -d restored -X -q -A -t -v ON_ERROR_STOP=1 -c "$1"
