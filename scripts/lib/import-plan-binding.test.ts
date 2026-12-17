@@ -186,7 +186,8 @@ describe('bound apply: each cell is decided again under the lock by the same cre
 
   it('the unchanged plan is executed: every cell written with exactly its payload', async () => {
     const { prisma, tx, writes } = fakeDb({});
-    const upload = vi.fn(async (_image: Buffer, name: string) => `https://u/${name}.webp`);
+    let uploads = 0;
+    const upload = vi.fn(async () => `https://u/item-${++uploads}.webp`);
     const apply = vi.fn();
     const results = await applyBoundCells({ prisma, plans, expected, upload, apply });
     expect(results.map((r) => r.product)).toEqual(['created', 'created']);
@@ -198,7 +199,7 @@ describe('bound apply: each cell is decided again under the lock by the same cre
         name: 'Товар 1',
         emoji: '🚗',
         categoryId: SECTION.id,
-        imageUrl: 'https://u/Товар 1.webp',
+        imageUrl: 'https://u/item-1.webp',
         imageUrlEn: null,
       }),
     });
