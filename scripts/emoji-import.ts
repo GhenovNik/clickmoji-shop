@@ -18,6 +18,7 @@ import {
   assertSamePlan,
   buildImportPlan,
   createFileLedger,
+  loadCreateState,
   parseImportPlan,
   plannedCell,
   sha256,
@@ -431,6 +432,17 @@ export async function main() {
     // With a plan to write or to check, every input file is read through the ledger: the bytes
     // hashed are the bytes cut and uploaded. Without one, files are read as before.
     const ledger = bindPlan ? createFileLedger(dir, expectedPlan) : null;
+    // The approved-create rule reads products, variants, sections and library records once here
+    // for the plan; the bound apply reads them again under the lock before each cell.
+    const createState =
+      bindPlan && prisma
+        ? await loadCreateState(
+            prisma,
+            batches.flatMap((b) =>
+              b.cells.flatMap((c) => [cellRef(b.batch, c.cell), `${cellRef(b.batch, c.cell)}:en`])
+            )
+          )
+        : null;
     const readInput = ledger
       ? (path: string) => ledger.read(path)
       : (path: string) => readFileSync(path);
@@ -498,7 +510,7 @@ export async function main() {
             replacement,
           };
           plans.push(plan);
-          if (bindPlan) planned.push(plannedCell(plan, stored, replacement));
+          if (bindPlan) planned.push(plannedCell(plan, stored, replacement, createState!));
         }
       }
     }

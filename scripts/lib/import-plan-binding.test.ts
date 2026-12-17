@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CellPlan } from '../../src/lib/services/emoji-batch-import';
 import {
   applyBoundCells,
+  approvedCreate,
   assertSamePlan,
   buildImportPlan,
   createFileLedger,
@@ -14,6 +15,7 @@ import {
   parseImportPlan,
   plannedCell,
   sha256,
+  type CreateState,
   type ImportPlan,
 } from './import-plan-binding';
 
@@ -34,10 +36,17 @@ function approvedPlan(
   files = [{ path: 'batch-721.jpg', sha256: 'a'.repeat(64) }]
 ) {
   return buildImportPlan(
-    plans.map((plan) => plannedCell(plan, new Map(), undefined)),
+    plans.map((plan) => plannedCell(plan, new Map(), undefined, STATE)),
     files
   );
 }
+
+const STATE: CreateState = {
+  products: [],
+  variants: [],
+  categories: [SECTION],
+  library: new Map(),
+};
 
 const bytesOf = (plan: ImportPlan) => Buffer.from(JSON.stringify(plan, null, 2) + '\n');
 
@@ -65,7 +74,8 @@ describe('approved import plan file', () => {
             product: { kind: 'link', productId: 'p1', productName: 'Товар 1', categoryId: 'x' },
           },
           new Map(),
-          undefined
+          undefined,
+          STATE
         ),
       ],
       [{ path: 'batch-721.jpg', sha256: 'c'.repeat(64) }]
@@ -111,105 +121,175 @@ describe('input file ledger', () => {
   });
 });
 
-/** A catalogue substitute: what loadCatalogIndex and storedPictures read inside the transaction. */
+/** A catalogue substitute: what the planner, the create rule and the writer read and write. */
 function fakeDb(state: {
-  products: { id: string; name: string; categoryId: string }[];
-  library: { sourceRef: string; imageUrl: string; name: string; tags: string[] }[];
+  products?: { id: string; name: string; nameEn: string; categoryId: string }[];
+  variants?: { id: string; name: string; nameEn: string; productId: string }[];
+  emoji?: string;
+  library?: { sourceRef: string; imageUrl: string; name: string; tags: string[] }[];
 }) {
+  const writes: string[] = [];
+  const section = { ...SECTION, emoji: state.emoji ?? SECTION.emoji };
   const tx = {
     $executeRawUnsafe: vi.fn(async () => 0),
     product: {
       findMany: async () =>
-        state.products.map((p) => ({ ...p, isGlobal: true, category: { name: SECTION.name } })),
+        (state.products ?? []).map((p) => ({
+          ...p,
+          isGlobal: true,
+          category: { name: SECTION.name },
+        })),
+      create: vi.fn(async () => writes.push('product')),
     },
-    productVariant: { findMany: async () => [] },
-    category: { findMany: async () => [SECTION] },
+    productVariant: { findMany: async () => state.variants ?? [] },
+    category: { findMany: async () => [section] },
     emojiLibraryItem: {
       findMany: async ({ where }: { where: { sourceRef: { in: string[] } } }) =>
-        state.library.filter((row) => where.sourceRef.in.includes(row.sourceRef)),
+        (state.library ?? []).filter((row) => where.sourceRef.in.includes(row.sourceRef)),
+      create: vi.fn(async () => writes.push('library')),
     },
   };
   const prisma = {
     $transaction: vi.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),
   };
-  return { prisma: prisma as unknown as PrismaClient, tx };
+  return { prisma: prisma as unknown as PrismaClient, tx, writes };
 }
 
-describe('bound apply: each cell is planned again under the lock before any effect', () => {
+describe('bound apply: each cell is decided again under the lock by the same create rule', () => {
   const plans = [cellPlan(1), cellPlan(2)];
   const expected = approvedPlan(plans);
 
-  it('the unchanged plan is executed: every cell created', async () => {
-    const { prisma, tx } = fakeDb({ products: [], library: [] });
-    const upload = vi.fn(async () => 'https://u/x.webp');
-    const apply = vi.fn(async (_db: PrismaClient, plan: CellPlan) => ({
-      ref: plan.ref,
-      name: plan.cell.name,
-      uploaded: 1,
-      changed: true,
-      product: 'created' as const,
-    }));
+  it('the approved plan carries the full payload of every create', () => {
+    const action = expected.cells[0].action;
+    expect(action.kind).toBe('create');
+    if (action.kind !== 'create') return;
+    expect(action.payload.product).toEqual({
+      name: 'Товар 1',
+      nameEn: 'Item 1',
+      emoji: '🚗',
+      categoryId: SECTION.id,
+      isGlobal: true,
+      isCustom: true,
+      imageUrl: '@upload:ru',
+      imageUrlEn: null,
+      localizedImages: null,
+    });
+    expect(action.payload.library).toEqual([
+      expect.objectContaining({
+        sourceRef: 'batch-721#1',
+        locale: null,
+        groupKey: 'batch-721#1',
+        source: 'batch',
+      }),
+    ]);
+  });
+
+  it('the unchanged plan is executed: every cell written with exactly its payload', async () => {
+    const { prisma, tx, writes } = fakeDb({});
+    const upload = vi.fn(async (_image: Buffer, name: string) => `https://u/${name}.webp`);
+    const apply = vi.fn();
     const results = await applyBoundCells({ prisma, plans, expected, upload, apply });
     expect(results.map((r) => r.product)).toEqual(['created', 'created']);
-    expect(apply).toHaveBeenCalledTimes(2);
+    expect(apply).not.toHaveBeenCalled();
+    expect(upload).toHaveBeenCalledTimes(2);
+    expect(writes).toEqual(['library', 'product', 'library', 'product']);
+    expect(tx.product.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        name: 'Товар 1',
+        emoji: '🚗',
+        categoryId: SECTION.id,
+        imageUrl: 'https://u/Товар 1.webp',
+        imageUrlEn: null,
+      }),
+    });
     expect(tx.$executeRawUnsafe).toHaveBeenCalledWith(
       expect.stringMatching(/^LOCK TABLE categories, products/)
     );
   });
 
-  it('a same-named product that appeared after the check: the approved create is refused, not linked', async () => {
-    const { prisma } = fakeDb({
-      products: [{ id: 'p-late', name: 'Товар 1', categoryId: SECTION.id }],
-      library: [],
-    });
+  it.each([
+    [
+      'a product with the Russian name',
+      { products: [{ id: 'p', name: 'Товар 1', nameEn: 'Other', categoryId: SECTION.id }] },
+    ],
+    [
+      'a product with the English name',
+      { products: [{ id: 'p', name: 'Другое', nameEn: 'item 1', categoryId: SECTION.id }] },
+    ],
+    [
+      'a variant with the Russian name',
+      { variants: [{ id: 'v', name: 'Товар 1', nameEn: 'Other', productId: 'x' }] },
+    ],
+    [
+      'a variant with the English name',
+      { variants: [{ id: 'v', name: 'Другое', nameEn: 'Item 1', productId: 'x' }] },
+    ],
+    ['a new section icon with the same section id', { emoji: '🚙' }],
+    [
+      'a library record under the reference',
+      {
+        library: [{ sourceRef: 'batch-721#1', imageUrl: 'https://u/o.webp', name: 'x', tags: [] }],
+      },
+    ],
+  ])('after the approval %s: 0 uploads, 0 writes, the run stops', async (_label, change) => {
+    const { prisma, writes } = fakeDb(change);
     const upload = vi.fn(async () => 'https://u/x.webp');
     const apply = vi.fn();
     await expect(applyBoundCells({ prisma, plans, expected, upload, apply })).rejects.toThrow(
       /batch-721#1: action differs from the approved plan/
     );
-    expect(apply).not.toHaveBeenCalled();
     expect(upload).not.toHaveBeenCalled();
-  });
-
-  it('a library record that appeared under the reference: refused before any upload', async () => {
-    const { prisma } = fakeDb({
-      products: [],
-      library: [
-        { sourceRef: 'batch-721#1', imageUrl: 'https://u/other.webp', name: 'x', tags: [] },
-      ],
-    });
-    const apply = vi.fn();
-    const upload = vi.fn();
-    await expect(applyBoundCells({ prisma, plans, expected, upload, apply })).rejects.toThrow(
-      /stored differs/
-    );
     expect(apply).not.toHaveBeenCalled();
-    expect(upload).not.toHaveBeenCalled();
-  });
-
-  it('a write that did not create is rolled back and stops the run', async () => {
-    const { prisma } = fakeDb({ products: [], library: [] });
-    const apply = vi.fn(async (_db: PrismaClient, plan: CellPlan) => ({
-      ref: plan.ref,
-      name: plan.cell.name,
-      uploaded: 0,
-      changed: false,
-      product: 'conflict' as const,
-      conflict: 'x',
-    }));
-    await expect(
-      applyBoundCells({ prisma, plans, expected, upload: vi.fn(), apply })
-    ).rejects.toThrow(/instead of the approved create/);
-    expect(apply).toHaveBeenCalledTimes(1);
+    expect(writes).toEqual([]);
   });
 
   it('cells outside the approved plan are refused before any transaction', async () => {
-    const { prisma } = fakeDb({ products: [], library: [] });
+    const { prisma } = fakeDb({});
     await expect(
       applyBoundCells({ prisma, plans: [...plans, cellPlan(3)], expected, upload: vi.fn() })
     ).rejects.toBeInstanceOf(ImportPlanError);
     expect(
       (prisma as unknown as { $transaction: ReturnType<typeof vi.fn> }).$transaction
     ).not.toHaveBeenCalled();
+  });
+});
+
+describe('approved create rule', () => {
+  const cell = cellPlan(1);
+  const decide = (state: Partial<CreateState>) =>
+    approvedCreate(
+      cell.ref,
+      cell.cell,
+      'text',
+      { ru: Buffer.from('ru'), en: Buffer.from('en') },
+      {
+        ...STATE,
+        ...state,
+      }
+    );
+
+  it('a text cell stores the English picture in the column and the dictionary, and a second library record', () => {
+    const decision = decide({});
+    expect(decision.kind).toBe('create');
+    if (decision.kind !== 'create') return;
+    expect(decision.payload.product).toMatchObject({
+      imageUrlEn: '@upload:en',
+      localizedImages: { en: '@upload:en' },
+    });
+    expect(decision.payload.library.map((r) => [r.sourceRef, r.locale])).toEqual([
+      ['batch-721#1', 'ru'],
+      ['batch-721#1:en', 'en'],
+    ]);
+  });
+
+  it('refuses a missing or duplicated section and a non-create cell', () => {
+    expect(decide({ categories: [] }).kind).toBe('create-refused');
+    expect(decide({ categories: [SECTION, { ...SECTION, id: 'dup' }] }).kind).toBe(
+      'create-refused'
+    );
+    expect(
+      approvedCreate(cell.ref, { ...cell.cell, refresh: true }, 'universal', cell.images, STATE)
+        .kind
+    ).toBe('create-refused');
   });
 });

@@ -8,7 +8,15 @@ import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPrismaPgAdapter } from '../../src/lib/prisma-adapter';
 import type { CellPlan } from '../../src/lib/services/emoji-batch-import';
-import { applyBoundCells, buildImportPlan, plannedCell, sha256 } from './import-plan-binding';
+import {
+  applyBoundCells,
+  buildImportPlan,
+  createdDeviations,
+  loadCreateState,
+  plannedCell,
+  sha256,
+  type ImportPlan,
+} from './import-plan-binding';
 
 // Run only through npm run test:category-sections-postgres: it creates and removes its own Docker DB.
 // The real planner, the real cell writer and the real importer CLI (catalogue check mode, so nothing
@@ -128,8 +136,26 @@ describe.skipIf(!url)('AGE-2039 approved emoji import plan on disposable Postgre
 
   it('the preview writes the exact plan: three creates in the section and the sheet hash', async () => {
     const { plan } = await approve();
-    expect(plan.cells.map((c: { action: unknown }) => c.action)).toEqual(
-      CELLS.map(() => ({ kind: 'create', categoryId: SECTION.id }))
+    expect(
+      plan.cells.map((c: { action: { kind: string; payload: { product: unknown } } }) => [
+        c.action.kind,
+        c.action.payload.product,
+      ])
+    ).toEqual(
+      CELLS.map((c) => [
+        'create',
+        {
+          name: c.name,
+          nameEn: c.nameEn,
+          emoji: SECTION.emoji,
+          categoryId: SECTION.id,
+          isGlobal: true,
+          isCustom: true,
+          imageUrl: '@upload:ru',
+          imageUrlEn: null,
+          localizedImages: null,
+        },
+      ])
     );
     expect(plan.files).toEqual([
       { path: 'batch-721.png', sha256: sha256(readFileSync(join(work, 'sheets/batch-721.png'))) },
@@ -194,7 +220,7 @@ describe.skipIf(!url)('AGE-2039 approved emoji import plan on disposable Postgre
     );
   });
 
-  describe('bound apply with the real cell writer', () => {
+  describe('bound apply: the approved-create rule under the lock, on the real catalogue', () => {
     const plans = (): CellPlan[] =>
       CELLS.map((cell) => ({
         ref: `batch-721#${cell.cell}`,
@@ -205,62 +231,147 @@ describe.skipIf(!url)('AGE-2039 approved emoji import plan on disposable Postgre
         stored: {},
         product: { kind: 'create', categoryId: SECTION.id, categoryEmoji: SECTION.emoji },
       }));
-    const approved = () =>
-      buildImportPlan(
-        plans().map((plan) => plannedCell(plan, new Map(), undefined)),
+    const refs = CELLS.flatMap((c) => [`batch-721#${c.cell}`, `batch-721#${c.cell}:en`]);
+    // The approval: the plan built from the catalogue as the preview reads it.
+    const approve = async () => {
+      const state = await loadCreateState(db, refs);
+      return buildImportPlan(
+        plans().map((plan) => plannedCell(plan, new Map(), undefined, state)),
         [{ path: 'batch-721.png', sha256: 'a'.repeat(64) }]
       );
-
-    it('the unchanged plan creates every product with its uploaded picture', async () => {
-      const upload = vi.fn(
+    };
+    const payloadOf = (plan: ImportPlan, i: number) => {
+      const action = plan.cells[i].action;
+      if (action.kind !== 'create') throw new Error('not a create');
+      return action.payload;
+    };
+    const uploader = () =>
+      vi.fn(
         async (_image: Buffer, name: string) => `https://u.test/${encodeURIComponent(name)}.webp`
       );
-      const results = await applyBoundCells({
-        prisma: db,
-        plans: plans(),
-        expected: approved(),
-        upload,
-      });
+
+    it('the unchanged plan creates every product with exactly its payload, and the readback holds', async () => {
+      const expected = await approve();
+      const upload = uploader();
+      const results = await applyBoundCells({ prisma: db, plans: plans(), expected, upload });
       expect(results.map((r) => r.product)).toEqual(['created', 'created', 'created']);
       expect(upload).toHaveBeenCalledTimes(3);
       const rows = await db.product.findMany({ orderBy: { name: 'asc' } });
-      expect(rows.map((r) => [r.name, r.categoryId, r.isGlobal])).toEqual(
-        CELLS.map((c) => [c.name, SECTION.id, true])
-      );
+      expect(
+        rows.map((r) => [r.name, r.nameEn, r.emoji, r.categoryId, r.isGlobal, r.isCustom])
+      ).toEqual(CELLS.map((c) => [c.name, c.nameEn, SECTION.emoji, SECTION.id, true, true]));
       expect(await db.emojiLibraryItem.count()).toBe(3);
+      for (const [i, cell] of expected.cells.entries()) {
+        expect(await createdDeviations(db, cell.ref, payloadOf(expected, i))).toEqual([]);
+      }
     });
 
-    it('a same-named product that appeared after the importer check: create is not turned into link, 0 uploads, 0 writes', async () => {
-      const expected = approved();
-      const existing = await db.product.create({
-        data: { name: 'Автотовар 1', nameEn: 'Car item 1', emoji: '🚗', categoryId: SECTION.id },
+    it('readback: a stored field that differs from the approved payload is a deviation', async () => {
+      const expected = await approve();
+      await applyBoundCells({ prisma: db, plans: plans(), expected, upload: uploader() });
+      await db.product.updateMany({ where: { name: 'Автотовар 2' }, data: { emoji: '🚙' } });
+      await db.productVariant.create({
+        data: {
+          name: 'Car item 3',
+          nameEn: 'Car item 3',
+          emoji: '🚗',
+          product: {
+            connect: {
+              id: (await db.product.findFirstOrThrow({ where: { name: 'Автотовар 1' } })).id,
+            },
+          },
+        },
       });
-      const upload = vi.fn(async () => 'https://u.test/x.webp');
+      expect(await createdDeviations(db, 'batch-721#1', payloadOf(expected, 0))).toEqual([]);
+      expect(await createdDeviations(db, 'batch-721#2', payloadOf(expected, 1))).toEqual([
+        'batch-721#2: product emoji differs',
+      ]);
+      expect(await createdDeviations(db, 'batch-721#3', payloadOf(expected, 2))).toEqual([
+        'batch-721#3: a variant has the name',
+      ]);
+    });
+
+    const parent = () =>
+      db.product.create({
+        data: { name: 'Чехол', nameEn: 'Cover', emoji: '🚗', categoryId: SECTION.id },
+      });
+    it.each([
+      [
+        'a product with the Russian name (would have been linked)',
+        async () => {
+          await db.product.create({
+            data: { name: 'Автотовар 1', nameEn: 'Other', emoji: '🚗', categoryId: SECTION.id },
+          });
+        },
+      ],
+      [
+        'a product with the English name',
+        async () => {
+          await db.product.create({
+            data: {
+              name: 'Другой товар',
+              nameEn: 'car item 1',
+              emoji: '🚗',
+              categoryId: SECTION.id,
+            },
+          });
+        },
+      ],
+      [
+        'a variant with the Russian name',
+        async () => {
+          const p = await parent();
+          await db.productVariant.create({
+            data: { name: 'Автотовар 1', nameEn: 'Other', emoji: '🚗', productId: p.id },
+          });
+        },
+      ],
+      [
+        'a variant with the English name',
+        async () => {
+          const p = await parent();
+          await db.productVariant.create({
+            data: { name: 'Другое', nameEn: 'Car Item 1', emoji: '🚗', productId: p.id },
+          });
+        },
+      ],
+      [
+        'a new section icon with the same section id',
+        async () => {
+          await db.category.update({ where: { id: SECTION.id }, data: { emoji: '🚙' } });
+        },
+      ],
+      [
+        'a library record under the reference',
+        async () => {
+          await db.emojiLibraryItem.create({
+            data: {
+              sourceRef: 'batch-721#1',
+              imageUrl: 'https://u.test/o.webp',
+              name: 'Другое',
+              source: 'batch',
+            },
+          });
+        },
+      ],
+    ])('after the approval %s: 0 uploads and 0 writes', async (_label, change) => {
+      const expected = await approve();
+      await change();
+      const before = {
+        products: await db.product.findMany({ orderBy: { id: 'asc' } }),
+        variants: await db.productVariant.findMany({ orderBy: { id: 'asc' } }),
+        library: await db.emojiLibraryItem.findMany({ orderBy: { id: 'asc' } }),
+      };
+      const upload = uploader();
       await expect(
         applyBoundCells({ prisma: db, plans: plans(), expected, upload })
       ).rejects.toThrow(/batch-721#1: action differs from the approved plan/);
       expect(upload).not.toHaveBeenCalled();
-      expect(await counts()).toEqual({ products: 1, library: 0 });
-      const untouched = await db.product.findUniqueOrThrow({ where: { id: existing.id } });
-      expect(untouched.imageUrl).toBeNull();
-    });
-
-    it('a library record that appeared under a reference: refused before its upload', async () => {
-      const expected = approved();
-      await db.emojiLibraryItem.create({
-        data: {
-          sourceRef: 'batch-721#1',
-          imageUrl: 'https://u.test/other.webp',
-          name: 'Другое',
-          source: 'batch',
-        },
-      });
-      const upload = vi.fn(async () => 'https://u.test/x.webp');
-      await expect(
-        applyBoundCells({ prisma: db, plans: plans(), expected, upload })
-      ).rejects.toThrow(/batch-721#1: stored differs/);
-      expect(upload).not.toHaveBeenCalled();
-      expect(await counts()).toEqual({ products: 0, library: 1 });
+      expect({
+        products: await db.product.findMany({ orderBy: { id: 'asc' } }),
+        variants: await db.productVariant.findMany({ orderBy: { id: 'asc' } }),
+        library: await db.emojiLibraryItem.findMany({ orderBy: { id: 'asc' } }),
+      }).toEqual(before);
     });
   });
 });

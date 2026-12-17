@@ -1,14 +1,21 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
-import type { PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
+import { localizedImagesForStorage } from '../../src/lib/picture-storage';
+import { localizedImagesOf } from '../../src/lib/product-image';
 import {
   applyCell,
+  libraryTags,
   loadCatalogIndex,
+  normalizeCatalogName,
   planProduct,
   storedPictures,
   type AppliedCell,
+  type BatchKind,
+  type CellImages,
   type CellPlan,
+  type ManifestCell,
   type ProductPlan,
   type ReplacementAuthorization,
   type StoredPicture,
@@ -35,7 +42,7 @@ export class ImportPlanError extends Error {
 }
 
 export type PlannedAction =
-  | { kind: 'create'; categoryId: string }
+  | CreateDecision
   | { kind: 'link'; productId: string }
   | { kind: 'variant'; variantId: string }
   | { kind: 'category'; categoryId: string }
@@ -67,10 +74,269 @@ export type ImportPlan = {
 const HEX64 = /^[0-9a-f]{64}$/;
 export const sha256 = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 
+// ---------------------------------------------------------------------------------------------
+// The approved-create rule (AGE-2039). One function decides whether a cell may create a product
+// and builds every field that the create persists. The kit's catalogue check, the plan of the
+// preview, the check under the lock and the write all use it; the readback checks the same fields.
+// ---------------------------------------------------------------------------------------------
+
+/** Placeholders for the URLs the upload returns; everything else is a literal stored value. */
+export const UPLOAD_RU = '@upload:ru';
+export const UPLOAD_EN = '@upload:en';
+type UploadRef = typeof UPLOAD_RU | typeof UPLOAD_EN;
+
+export type CreatePayload = {
+  product: {
+    name: string;
+    nameEn: string;
+    emoji: string;
+    categoryId: string;
+    isGlobal: true;
+    isCustom: true;
+    imageUrl: UploadRef;
+    imageUrlEn: UploadRef | null;
+    localizedImages: { en: UploadRef } | null;
+  };
+  /** A create writes no variants. */
+  variants: [];
+  library: {
+    sourceRef: string;
+    name: string;
+    nameEn: string;
+    tags: string[];
+    source: 'batch';
+    locale: 'ru' | 'en' | null;
+    groupKey: string;
+    imageUrl: UploadRef;
+    /** SHA-256 of the normalized picture uploaded for this record. */
+    imageSha256: string;
+  }[];
+};
+
+export type CreateDecision =
+  { kind: 'create'; payload: CreatePayload } | { kind: 'create-refused'; reasons: string[] };
+
+/** What the create rule reads: global products, variants of global products, categories, library. */
+export type CreateState = {
+  products: { name: string; nameEn: string | null }[];
+  variants: { name: string; nameEn: string | null }[];
+  categories: { id: string; name: string; emoji: string }[];
+  library: Map<string, StoredPicture>;
+};
+
+export async function loadCreateState(db: PrismaClient, refs: string[]): Promise<CreateState> {
+  const [products, variants, categories, library] = await Promise.all([
+    db.product.findMany({ where: { isGlobal: true }, select: { name: true, nameEn: true } }),
+    db.productVariant.findMany({
+      where: { product: { isGlobal: true } },
+      select: { name: true, nameEn: true },
+    }),
+    db.category.findMany({ select: { id: true, name: true, emoji: true } }),
+    storedPictures(db, refs),
+  ]);
+  return { products, variants, categories, library };
+}
+
+const key = (value: string | null | undefined) => normalizeCatalogName(value ?? '');
+
+/**
+ * The single rule of an approved create. A cell may create a product only when it is a plain
+ * create cell, its section exists exactly once, no global product and no variant of a global
+ * product has the same Russian or the same English name (importer normalization), and no library
+ * record exists under its references. The payload is every value the create stores.
+ */
+export function approvedCreate(
+  ref: string,
+  cell: ManifestCell,
+  batchKind: BatchKind,
+  images: CellImages,
+  state: CreateState
+): CreateDecision {
+  const reasons: string[] = [];
+  if (
+    cell.action !== 'create' ||
+    cell.productId !== undefined ||
+    cell.target !== undefined ||
+    cell.refresh !== undefined ||
+    cell.supersededBy !== undefined
+  ) {
+    reasons.push('not a plain create cell');
+  }
+  const sections = state.categories.filter((c) => key(c.name) === key(cell.category));
+  if (sections.length !== 1)
+    reasons.push(`section «${cell.category}» found ${sections.length} times`);
+  const ru = key(cell.name);
+  const en = key(cell.nameEn);
+  for (const [label, rows] of [
+    ['product', state.products],
+    ['variant', state.variants],
+  ] as const) {
+    if (rows.some((row) => key(row.name) === ru)) reasons.push(`a ${label} has the Russian name`);
+    if (en && rows.some((row) => key(row.nameEn) === en)) {
+      reasons.push(`a ${label} has the English name`);
+    }
+  }
+  const english = batchKind === 'text' && images.en !== undefined;
+  const refs = english ? [ref, `${ref}:en`] : [ref];
+  for (const sourceRef of refs) {
+    if (state.library.has(sourceRef)) reasons.push(`a library record exists under ${sourceRef}`);
+  }
+  if (reasons.length > 0) return { kind: 'create-refused', reasons };
+
+  const libraryRecord = (sourceRef: string, locale: 'ru' | 'en' | null, image: Buffer) => ({
+    sourceRef,
+    name: cell.name,
+    nameEn: cell.nameEn,
+    tags: libraryTags(cell),
+    source: 'batch' as const,
+    locale,
+    groupKey: ref,
+    imageUrl: (locale === 'en' ? UPLOAD_EN : UPLOAD_RU) as UploadRef,
+    imageSha256: sha256(image),
+  });
+  return {
+    kind: 'create',
+    payload: {
+      product: {
+        name: cell.name,
+        nameEn: cell.nameEn,
+        emoji: sections[0].emoji,
+        categoryId: sections[0].id,
+        isGlobal: true,
+        isCustom: true,
+        imageUrl: UPLOAD_RU,
+        imageUrlEn: english ? UPLOAD_EN : null,
+        localizedImages: english ? { en: UPLOAD_EN } : null,
+      },
+      variants: [],
+      library: [
+        libraryRecord(ref, batchKind === 'text' ? 'ru' : null, images.ru),
+        ...(english ? [libraryRecord(`${ref}:en`, 'en', images.en!)] : []),
+      ],
+    },
+  };
+}
+
+/**
+ * Writes exactly the approved payload: uploads, then the library records, then the product. The
+ * caller holds the table lock and has checked that the payload is still the approved one.
+ */
+export async function writeApprovedCreate(
+  db: PrismaClient,
+  ref: string,
+  payload: CreatePayload,
+  images: CellImages,
+  upload: Uploader
+): Promise<AppliedCell> {
+  const urls = new Map<UploadRef, string>();
+  urls.set(UPLOAD_RU, await upload(images.ru, payload.product.name));
+  if (payload.product.imageUrlEn !== null) {
+    urls.set(UPLOAD_EN, await upload(images.en!, payload.product.nameEn));
+  }
+  const url = (ref: UploadRef) => urls.get(ref)!;
+  for (const record of payload.library) {
+    const { imageSha256: _digest, ...data } = record;
+    await db.emojiLibraryItem.create({ data: { ...data, imageUrl: url(record.imageUrl) } });
+  }
+  const { product } = payload;
+  await db.product.create({
+    data: {
+      ...product,
+      imageUrl: url(product.imageUrl),
+      imageUrlEn: product.imageUrlEn === null ? null : url(product.imageUrlEn),
+      localizedImages:
+        product.localizedImages === null
+          ? Prisma.DbNull
+          : localizedImagesForStorage({ en: url(product.localizedImages.en) }),
+    },
+  });
+  return { ref, name: product.name, uploaded: urls.size, changed: true, product: 'created' };
+}
+
+/**
+ * Readback of an approved create: the same conditions, after the write. Exactly one global product
+ * holds the Russian name and no variant holds the Russian or the English name; that product and its
+ * library records hold every approved value, and its pictures are the uploaded ones. Returns the
+ * deviations; an empty list means the cell is written as approved.
+ */
+export async function createdDeviations(
+  db: PrismaClient,
+  ref: string,
+  payload: CreatePayload
+): Promise<string[]> {
+  const out: string[] = [];
+  const { product } = payload;
+  const [products, variants, library] = await Promise.all([
+    db.product.findMany({
+      where: { isGlobal: true },
+      select: {
+        name: true,
+        nameEn: true,
+        emoji: true,
+        categoryId: true,
+        isGlobal: true,
+        isCustom: true,
+        imageUrl: true,
+        imageUrlEn: true,
+        localizedImages: true,
+      },
+    }),
+    db.productVariant.findMany({
+      where: { product: { isGlobal: true } },
+      select: { name: true, nameEn: true },
+    }),
+    db.emojiLibraryItem.findMany({
+      where: { sourceRef: { in: payload.library.map((r) => r.sourceRef) } },
+    }),
+  ]);
+  const ru = key(product.name);
+  const en = key(product.nameEn);
+  const named = products.filter((p) => key(p.name) === ru);
+  if (named.length !== 1) out.push(`${ref}: ${named.length} global products with the Russian name`);
+  if (products.filter((p) => key(p.nameEn) === en).length !== 1) {
+    out.push(`${ref}: the English name is not unique among global products`);
+  }
+  if (variants.some((v) => key(v.name) === ru || key(v.nameEn) === en)) {
+    out.push(`${ref}: a variant has the name`);
+  }
+  const urls = new Map<UploadRef, string>();
+  for (const want of payload.library) {
+    const row = library.find((r) => r.sourceRef === want.sourceRef);
+    const fields = ['name', 'nameEn', 'source', 'locale', 'groupKey'] as const;
+    if (
+      !row ||
+      fields.some((f) => row[f] !== want[f]) ||
+      canonical(row.tags) !== canonical(want.tags) ||
+      !row.imageUrl
+    ) {
+      out.push(`${ref}: library record ${want.sourceRef} differs`);
+      continue;
+    }
+    urls.set(want.imageUrl, row.imageUrl);
+  }
+  const [row] = named;
+  if (row) {
+    const resolved = (value: UploadRef | null) => (value === null ? null : urls.get(value));
+    const flat = ['name', 'nameEn', 'emoji', 'categoryId', 'isGlobal', 'isCustom'] as const;
+    for (const f of flat) if (row[f] !== product[f]) out.push(`${ref}: product ${f} differs`);
+    if (row.imageUrl !== resolved(product.imageUrl)) out.push(`${ref}: product imageUrl differs`);
+    if (row.imageUrlEn !== resolved(product.imageUrlEn)) {
+      out.push(`${ref}: product imageUrlEn differs`);
+    }
+    const dictionary = localizedImagesOf(row.localizedImages);
+    const wantDictionary =
+      product.localizedImages === null ? {} : { en: resolved(product.localizedImages.en) };
+    if (canonical(dictionary) !== canonical(wantDictionary)) {
+      out.push(`${ref}: product localizedImages differs`);
+    }
+  }
+  return out;
+}
+
 export function actionOf(plan: ProductPlan): PlannedAction {
   switch (plan.kind) {
     case 'create':
-      return { kind: 'create', categoryId: plan.categoryId };
+      throw new ImportPlanError('A create is planned by approvedCreate, not by the planner alone.');
     case 'link':
       return { kind: 'link', productId: plan.productId };
     case 'variant':
@@ -85,18 +351,25 @@ export function actionOf(plan: ProductPlan): PlannedAction {
 const storedRecord = (picture: StoredPicture | undefined): StoredRecord =>
   picture ? { imageUrl: picture.imageUrl, name: picture.name, tags: [...picture.tags] } : null;
 
-/** The plan entry of one cell, from the same values the apply would use. */
+/**
+ * The plan entry of one cell, from the same values the apply would use. A cell the planner would
+ * create is decided by the approved-create rule over `state`; its entry carries the full payload.
+ */
 export function plannedCell(
   plan: CellPlan,
   stored: Map<string, StoredPicture>,
-  replacement: ReplacementAuthorization | undefined
+  replacement: ReplacementAuthorization | undefined,
+  state: CreateState
 ): PlannedCell {
   return {
     ref: plan.ref,
     name: plan.cell.name,
     nameEn: plan.cell.nameEn,
     category: plan.cell.category,
-    action: actionOf(plan.product),
+    action:
+      plan.product.kind === 'create'
+        ? approvedCreate(plan.ref, plan.cell, plan.batchKind, plan.images, state)
+        : actionOf(plan.product),
     replacement: replacement ?? null,
     stored: {
       ru: storedRecord(stored.get(plan.ref)),
@@ -260,6 +533,7 @@ export function createFileLedger(
 
 const EXPECTED_RESULT: Record<PlannedAction['kind'], AppliedCell['product'][]> = {
   create: ['created'],
+  'create-refused': [],
   link: ['linked'],
   variant: ['variant'],
   category: ['category'],
@@ -279,7 +553,7 @@ export type BoundApplyOptions = {
   /** Product ids the selected cells name, for the catalogue index (see loadCatalogIndex). */
   boundIds?: readonly string[];
   onResult?: (result: AppliedCell) => void;
-  /** Substitutable for tests; the real cell writer by default. */
+  /** Substitutable for tests; the real cell writer by default (cells other than creates). */
   apply?: typeof applyCell;
   timeoutMs?: number;
 };
@@ -308,8 +582,10 @@ export async function applyBoundCells(options: BoundApplyOptions): Promise<Appli
         await db.$executeRawUnsafe(LOCK_SQL);
         const index = await loadCatalogIndex(db, boundIds);
         const product = planProduct(plan.cell, index);
-        const stored = await storedPictures(db, [plan.ref]);
-        const now = plannedCell({ ...plan, product }, stored, plan.replacement);
+        const refs = [plan.ref];
+        const stored = await storedPictures(db, refs);
+        const state = await loadCreateState(db, [plan.ref, `${plan.ref}:en`]);
+        const now = plannedCell({ ...plan, product }, stored, plan.replacement, state);
         for (const field of ['action', 'stored', 'images', 'replacement'] as const) {
           if (canonical(now[field]) !== canonical(want[field])) {
             throw new ImportPlanError(
@@ -317,7 +593,14 @@ export async function applyBoundCells(options: BoundApplyOptions): Promise<Appli
             );
           }
         }
-        const applied = await apply(db, { ...plan, product }, upload);
+        if (want.action.kind === 'create-refused') {
+          throw new ImportPlanError(`${plan.ref}: the approved plan refuses this create.`);
+        }
+        // An approved create writes exactly the checked payload; nothing rebuilds it.
+        const applied =
+          want.action.kind === 'create' && now.action.kind === 'create'
+            ? await writeApprovedCreate(db, plan.ref, now.action.payload, plan.images, upload)
+            : await apply(db, { ...plan, product }, upload);
         if (!EXPECTED_RESULT[want.action.kind].includes(applied.product)) {
           throw new ImportPlanError(
             `${plan.ref}: the write gave «${applied.product}» instead of the approved ${want.action.kind}; this cell was rolled back and the run stopped.`

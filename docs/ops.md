@@ -2058,6 +2058,14 @@ Execute using `tsx`:
     transaction under `LOCK TABLE categories, products, product_variants, emoji_library_items`
     before its upload and write. Any difference stops the run: an approved create never becomes a
     link. `--check-catalog --expected-plan ...` runs the same checks without writing.
+  - A create is decided by one rule, `approvedCreate` in `scripts/lib/import-plan-binding.ts`. It
+    allows the create only when the section exists exactly once and no global product or variant of
+    a global product has the same Russian or English name. No library record may exist under the
+    cell's references either. It also builds every stored value of the product and its library
+    records: `categoryId`, `emoji`, names, flags and the uploaded pictures. The plan hash covers
+    that payload. Under the lock the write stores exactly the payload it checked
+    (`writeApprovedCreate`). The readback (`createdDeviations`) checks the same conditions and
+    values for each product. The AGE-2039 kit's catalogue check and readback call these functions.
 - Lists: `npx tsx scripts/db-lists.ts --help`
 - Files: `npx tsx scripts/db-files.ts --help`
 - Transfer: `npx tsx scripts/db-transfer.ts --help`
