@@ -1,13 +1,74 @@
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { pathToFileURL } from 'node:url';
 import { PrismaClient } from '@prisma/client';
 import { createPrismaPgAdapter } from '../src/lib/prisma-adapter';
+import {
+  applySections,
+  describePlan,
+  PlanChangedError,
+  previewSections,
+  SectionConflictError,
+  type CategorySectionDefinition,
+} from './lib/category-sections';
+import {
+  applyRun,
+  confirmRun,
+  previewRun,
+  previewToShow,
+  targetIdOf,
+  type SectionRunDeps,
+} from './lib/category-sections-run';
+import {
+  createBackupReceipt,
+  isLocalCopyUrl,
+  OperatorGuardError,
+  parseRemoteDatabaseUrl,
+  pinRollback,
+  sameRemoteTarget,
+  verifyPriorWaves,
+  verifyRollback,
+} from './lib/category-sections-operator';
 
-const prisma = new PrismaClient({
-  adapter: createPrismaPgAdapter(),
-});
+// Created on first use, so importing the definitions below never needs DATABASE_URL.
+let client: PrismaClient | undefined;
+const db = () => (client ??= new PrismaClient({ adapter: createPrismaPgAdapter() }));
 
-type Command = 'fix-categories' | 'add-new-categories';
+type Command =
+  | 'fix-categories'
+  | 'add-new-categories'
+  | 'add-age-2039-categories'
+  | 'age-2039-confirm'
+  | 'age-2039-backup-receipt';
 
-const commands: Command[] = ['fix-categories', 'add-new-categories'];
+const commands: Command[] = [
+  'fix-categories',
+  'add-new-categories',
+  'add-age-2039-categories',
+  'age-2039-confirm',
+  'age-2039-backup-receipt',
+];
+
+/**
+ * AGE-2039: sections for the 84 AGE-1465 products that fit no existing category. A plan places them,
+ * in this order, right after the highest existing order (max + 1 … max + 4; 20–23 on the verified
+ * catalog copy, whose highest order is 19). Icons are Unicode emoji like most current sections.
+ * `nameEs` is not stored in the database: the schema has no Spanish column (see INV-2 in AGE-2039).
+ */
+export const AGE_2039_CATEGORIES: readonly CategorySectionDefinition[] = [
+  { name: 'Автотовары', nameEn: 'Automotive', nameEs: 'Automotriz', emoji: '🚗' },
+  { name: 'Сад и двор', nameEn: 'Garden & Yard', nameEs: 'Jardín y patio', emoji: '🪴' },
+  {
+    name: 'Праздники',
+    nameEn: 'Holidays & Parties',
+    nameEs: 'Fiestas y celebraciones',
+    emoji: '🎉',
+  },
+  { name: 'Спорт и фитнес', nameEn: 'Sports & Fitness', nameEs: 'Deportes y fitness', emoji: '🏋️' },
+];
 
 const newCategories = [
   {
@@ -122,26 +183,34 @@ const usage = () => {
   console.log('');
   console.log('Available commands:');
   commands.forEach((command) => console.log(`  - ${command}`));
+  console.log('');
+  console.log('add-age-2039-categories --target local-copy|production --run DIR [--apply]');
+  console.log('  [--batches-root DIR]: preview (writes DIR/categories-preview.json) or apply the');
+  console.log('  approved plan of DIR; age-2039-confirm --run DIR records the operator YES first.');
+  console.log('  The address is read from AGE2039_DATABASE_URL only. For production use');
+  console.log(
+    '  scripts/age-2039-categories.sh: hidden input, rollback backup, preview, YES, write.'
+  );
 };
 
 async function fixCategories() {
   console.log('🔧 Fixing categories - setting isCustom based on imageUrl...\n');
 
-  const customResult = await prisma.category.updateMany({
+  const customResult = await db().category.updateMany({
     where: { imageUrl: { not: null } },
     data: { isCustom: true },
   });
 
   console.log(`✅ Set isCustom=true for ${customResult.count} categories with images`);
 
-  const standardResult = await prisma.category.updateMany({
+  const standardResult = await db().category.updateMany({
     where: { imageUrl: null },
     data: { isCustom: false },
   });
 
   console.log(`✅ Set isCustom=false for ${standardResult.count} standard emoji categories\n`);
 
-  const categories = await prisma.category.findMany({
+  const categories = await db().category.findMany({
     select: { id: true, name: true, emoji: true, isCustom: true, imageUrl: true },
     orderBy: { order: 'asc' },
   });
@@ -160,7 +229,7 @@ async function addNewCategories() {
   for (const categoryData of newCategories) {
     const { products, ...categoryInfo } = categoryData;
 
-    const existing = await prisma.category.findFirst({
+    const existing = await db().category.findFirst({
       where: {
         OR: [{ nameEn: categoryInfo.nameEn }, { name: categoryInfo.name }],
       },
@@ -171,7 +240,7 @@ async function addNewCategories() {
       continue;
     }
 
-    const category = await prisma.category.create({
+    const category = await db().category.create({
       data: {
         ...categoryInfo,
         products: {
@@ -186,12 +255,181 @@ async function addNewCategories() {
     console.log(`✅ Created ${category.emoji} ${category.name} with ${products.length} products`);
   }
 
-  const totalCategories = await prisma.category.count();
-  const totalProducts = await prisma.product.count();
+  const totalCategories = await db().category.count();
+  const totalProducts = await db().product.count();
 
   console.log('\n🎉 Done!');
   console.log(`📊 Total categories: ${totalCategories}`);
   console.log(`📊 Total products: ${totalProducts}`);
+}
+
+export class CliUsageError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CliUsageError';
+  }
+}
+
+const BATCHES_ROOT = join(homedir(), 'Projects/clickmoji-batches');
+const MAIN_CHECKOUT = join(homedir(), 'Projects/clickmoji-shop');
+const BACKUP_STATUS_FILE = join(homedir(), 'Library/Logs/clickmoji-backup/status.tsv');
+
+/** The read-only backup role's address, from the same Keychain item the scheduled backup uses. */
+function backupRoleUrl(): string | undefined {
+  const result = spawnSync(
+    '/usr/bin/security',
+    [
+      'find-generic-password',
+      '-s',
+      'clickmoji-backup-readonly',
+      '-a',
+      'clickmoji',
+      '-w',
+      join(homedir(), 'Library/Keychains/login.keychain-db'),
+    ],
+    {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 15_000,
+      env: { HOME: homedir(), PATH: '/usr/bin:/bin' } as unknown as NodeJS.ProcessEnv,
+    }
+  );
+  return result.status === 0 ? result.stdout.replace(/\r?\n$/, '') : undefined;
+}
+
+/** Identity of a local copy: host or socket, port and database, never credentials. */
+function localIdentity(url: URL): string {
+  return `local:${url.searchParams.get('host') ?? url.hostname}:${url.port}${url.pathname}`;
+}
+
+async function addAge2039Categories(argv: string[]) {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      target: { type: 'string' },
+      apply: { type: 'boolean', default: false },
+      preflight: { type: 'boolean', default: false },
+      run: { type: 'string' },
+      'batches-root': { type: 'string' },
+    },
+    strict: true,
+    allowPositionals: false,
+  });
+  // The address is taken from the environment once and removed, so no child process inherits it.
+  const url = process.env.AGE2039_DATABASE_URL;
+  delete process.env.AGE2039_DATABASE_URL;
+  const target = values.target;
+
+  let targetId: string;
+  const deps: SectionRunDeps = {
+    preview: () => previewSections(client!, AGE_2039_CATEGORIES),
+    apply: (approvedPlanHash) => applySections(client!, AGE_2039_CATEGORIES, approvedPlanHash),
+  };
+  if (target === 'local-copy') {
+    if (!isLocalCopyUrl(url)) {
+      throw new OperatorGuardError('local-copy accepts only a loopback or Unix socket address.');
+    }
+    targetId = targetIdOf(localIdentity(new URL(url!)));
+  } else if (target === 'production') {
+    const remote = parseRemoteDatabaseUrl(url);
+    if (!remote) {
+      throw new OperatorGuardError(
+        'Local, malformed or unsupported database address refused. Nothing was written.'
+      );
+    }
+    targetId = targetIdOf(`${remote.endpoint}:${remote.port}/${remote.database}`);
+    const batchesRoot = resolve(values['batches-root'] ?? BATCHES_ROOT);
+    deps.priorWaves = () => verifyPriorWaves(batchesRoot);
+    deps.rollback = (runDir) => verifyRollback(runDir);
+    deps.targetMatchesBackup = () =>
+      sameRemoteTarget(remote, parseRemoteDatabaseUrl(backupRoleUrl()));
+    if (values.preflight) {
+      if (values.apply) throw new CliUsageError('--preflight cannot be combined with --apply.');
+      deps.priorWaves();
+      if (!deps.targetMatchesBackup()) {
+        throw new OperatorGuardError(
+          'The address does not match the endpoint and database of the verified backup role.'
+        );
+      }
+      console.log(
+        'Preflight ok: remote address, prior waves confirmed, backup role target matches.'
+      );
+      return;
+    }
+  } else {
+    throw new CliUsageError('--target must be local-copy or production.');
+  }
+  if (!values.run) throw new CliUsageError('add-age-2039-categories needs --run DIR.');
+  const ctx = { target, targetId, runDir: resolve(values.run) } as const;
+
+  client = new PrismaClient({ adapter: createPrismaPgAdapter(url) });
+  if (!values.apply) {
+    const { plan } = await previewRun(ctx, deps);
+    describePlan(plan).forEach((line) => console.log(line));
+    if (plan.conflicts) {
+      throw new OperatorGuardError('The plan has conflicts; nothing can be confirmed or written.');
+    }
+    return;
+  }
+  const { result } = await applyRun(ctx, deps);
+  describePlan(result.plan).forEach((line) => console.log(line));
+  console.log(
+    `Written in one transaction: created ${result.created}, unchanged ${result.plan.unchanged}.`
+  );
+}
+
+/** Shows the preview of a run and records the operator's YES for exactly that plan. */
+async function age2039Confirm(argv: string[]) {
+  const { values } = parseArgs({
+    args: argv,
+    options: { run: { type: 'string' } },
+    strict: true,
+    allowPositionals: false,
+  });
+  if (!values.run) throw new CliUsageError('age-2039-confirm needs --run DIR.');
+  // The bytes shown here are the bytes the YES signs; the file is not read again to decide that.
+  const { bytes, record: preview } = previewToShow(values.run);
+  for (const s of preview.sections ?? []) {
+    console.error(
+      `${s.status} ${s.emoji} ${s.name} / ${s.nameEn} / ${s.nameEs} · order ${s.order}`
+    );
+  }
+  console.error(`Plan hash: ${preview.planHash}`);
+  process.stderr.write('Type YES to approve exactly this plan: ');
+  const answer = await new Promise<string>((resolveAnswer) => {
+    let text = '';
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (chunk) => {
+      text += chunk;
+      if (text.includes('\n')) {
+        process.stdin.pause();
+        resolveAnswer(text.split('\n')[0]);
+      }
+    });
+    process.stdin.on('end', () => resolveAnswer(text));
+  });
+  confirmRun(values.run, answer, bytes);
+  console.log('Approved.');
+}
+
+/** Accepts the fresh scheduled backup started by the wrapper and pins it into `run/rollback/`. */
+function age2039BackupReceipt(argv: string[]) {
+  const { values } = parseArgs({
+    args: argv,
+    options: { run: { type: 'string' } },
+    strict: true,
+    allowPositionals: false,
+  });
+  if (!values.run) throw new CliUsageError('age-2039-backup-receipt needs --run DIR.');
+  const run = resolve(values.run);
+  const receipt = createBackupReceipt({
+    statusFile: BACKUP_STATUS_FILE,
+    backupsDir: join(MAIN_CHECKOUT, 'backups'),
+    offset: Number.parseInt(readFileSync(join(run, 'backup-offset.txt'), 'utf8'), 10),
+    start: new Date(readFileSync(join(run, 'backup-start.txt'), 'utf8').trim()),
+    receiptPath: join(run, 'backup-receipt.json'),
+  });
+  console.log(pinRollback(run, receipt));
 }
 
 async function main() {
@@ -206,14 +444,33 @@ async function main() {
     await fixCategories();
   } else if (command === 'add-new-categories') {
     await addNewCategories();
+  } else if (command === 'add-age-2039-categories') {
+    await addAge2039Categories(process.argv.slice(3));
+  } else if (command === 'age-2039-confirm') {
+    await age2039Confirm(process.argv.slice(3));
+  } else if (command === 'age-2039-backup-receipt') {
+    age2039BackupReceipt(process.argv.slice(3));
   }
 }
 
-main()
-  .catch((error) => {
-    console.error('DB categories error:', error);
-    process.exit(1);
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+// Messages of guard and usage errors are written for the operator and carry no address or secret.
+// Anything else is reduced to its class name: a driver message can echo connection settings.
+function failureMessage(error: unknown): string {
+  if (error instanceof OperatorGuardError || error instanceof CliUsageError) return error.message;
+  if (error instanceof SectionConflictError || error instanceof PlanChangedError) {
+    return error.message;
+  }
+  return `unexpected ${error instanceof Error ? error.name : 'non-error'} (details withheld)`;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main()
+    .catch((error) => {
+      console.error(`DB categories error: ${failureMessage(error)}`);
+      process.exitCode =
+        error instanceof OperatorGuardError || error instanceof CliUsageError ? 2 : 1;
+    })
+    .finally(async () => {
+      await client?.$disconnect();
+    });
+}
