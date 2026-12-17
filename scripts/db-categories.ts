@@ -18,6 +18,7 @@ import {
   applyRun,
   confirmRun,
   previewRun,
+  previewToShow,
   targetIdOf,
   type SectionRunDeps,
 } from './lib/category-sections-run';
@@ -386,9 +387,8 @@ async function age2039Confirm(argv: string[]) {
     allowPositionals: false,
   });
   if (!values.run) throw new CliUsageError('age-2039-confirm needs --run DIR.');
-  const preview = JSON.parse(
-    readFileSync(join(resolve(values.run), 'categories-preview.json'), 'utf8')
-  );
+  // The bytes shown here are the bytes the YES signs; the file is not read again to decide that.
+  const { bytes, record: preview } = previewToShow(values.run);
   for (const s of preview.sections ?? []) {
     console.error(
       `${s.status} ${s.emoji} ${s.name} / ${s.nameEn} / ${s.nameEs} · order ${s.order}`
@@ -408,7 +408,7 @@ async function age2039Confirm(argv: string[]) {
     });
     process.stdin.on('end', () => resolveAnswer(text));
   });
-  confirmRun(values.run, answer);
+  confirmRun(values.run, answer, bytes);
   console.log('Approved.');
 }
 

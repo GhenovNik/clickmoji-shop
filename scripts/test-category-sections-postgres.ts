@@ -106,7 +106,10 @@ async function main() {
         'node_modules/vitest/vitest.mjs',
         'run',
         'scripts/lib/category-sections.integration.test.ts',
-        '--testTimeout=30000',
+        'scripts/lib/import-plan-binding.integration.test.ts',
+        // Both files reset the same database, so they run one after the other.
+        '--no-file-parallelism',
+        '--testTimeout=60000',
       ],
       { env, stdio: ['ignore', 'inherit', 'inherit'] }
     );

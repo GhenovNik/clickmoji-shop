@@ -143,20 +143,54 @@ function readPreview(runDir: string): { record: PreviewRecord; sha256: string } 
   }
 }
 
-/** Records the operator's confirmation of exactly this preview. Only the answer YES confirms. */
-export function confirmRun(runDir: string, answer: string) {
+/**
+ * The preview of a run as the operator is about to see it: its exact bytes, read once. The prompt
+ * shows these bytes, and the confirmation signs their SHA-256 (see confirmRun).
+ */
+export function previewToShow(runDir: string): { bytes: Buffer; record: PreviewRecord } {
+  const path = join(runFolder(runDir), PREVIEW_FILE);
+  need(existsSync(path) && lstatSync(path).isFile(), 'No approved preview in this run.');
+  const bytes = readFileSync(path);
+  try {
+    return { bytes, record: JSON.parse(bytes.toString('utf8')) as PreviewRecord };
+  } catch {
+    throw new OperatorGuardError('The preview of this run is not JSON.');
+  }
+}
+
+/**
+ * Records the operator's YES for exactly the preview bytes that were shown. The file is not read
+ * again to decide what was approved: if it no longer holds the shown bytes, nothing is approved,
+ * and an approval of the shown snapshot can never be used for another one (applyRun compares the
+ * approved SHA-256 with the preview it reads).
+ */
+export function confirmRun(runDir: string, answer: string, shown: Buffer) {
   const dir = runFolder(runDir);
-  const { record, sha256: previewSha256 } = readPreview(dir);
+  const shownSha256 = sha256(shown);
+  let record: PreviewRecord;
+  try {
+    record = JSON.parse(shown.toString('utf8')) as PreviewRecord;
+  } catch {
+    throw new OperatorGuardError('The shown preview is not JSON.');
+  }
   need(
-    record.result === 'ok' && record.conflicts === 0,
+    record.kind === 'age-2039-categories-preview' &&
+      record.result === 'ok' &&
+      record.conflicts === 0 &&
+      /^[0-9a-f]{64}$/.test(record.planHash ?? ''),
     'The preview has conflicts; nothing to confirm.'
   );
   need(answer.trim() === 'YES', 'Not confirmed.');
+  const { sha256: onDisk } = readPreview(dir);
+  need(
+    onDisk === shownSha256,
+    'The preview changed after it was shown; nothing was approved. Start a new run.'
+  );
   const approval = {
     kind: 'age-2039-categories-approval',
     runId: record.runId,
     planHash: record.planHash,
-    previewSha256,
+    previewSha256: shownSha256,
     answer: 'YES',
     confirmedAt: new Date().toISOString(),
   };

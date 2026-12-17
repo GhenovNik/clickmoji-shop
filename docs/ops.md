@@ -2028,8 +2028,9 @@ Execute using `tsx`:
     1. Without `--apply` the command plans inside a read-only transaction and writes
        `categories-preview.json`: the exact plan and its SHA-256, the target (as a hash), a run id,
        the rollback dump SHA-256 and the prior wave reports.
-    2. `age-2039-confirm --run DIR` shows that plan and records the operator's `YES` for it in
-       `categories-approval.json`.
+    2. `age-2039-confirm --run DIR` reads the preview bytes once, shows them, and records the
+       operator's `YES` for the SHA-256 of exactly those bytes in `categories-approval.json`. If
+       the file changed after it was shown, nothing is approved and a new run is needed.
     3. `--apply` refuses unless the preview and the approval exist for this target, this run and
        (production) this rollback copy and these wave reports. It then locks `categories`, plans
        again and writes only if the plan hash equals the approved one. Every missing section is
@@ -2046,6 +2047,17 @@ Execute using `tsx`:
     pins the dump into `categories-run.*/rollback/`. Then it previews, asks for `YES`, and writes
     `categories-run.*/categories-report.json`. To roll back, restore the pinned dump as described
     in "Direct restore commands".
+- Approved emoji import plan (AGE-2039; without these flags `scripts/emoji-import.ts` is
+  unchanged):
+  - `--check-catalog --plan-out FILE` also writes the exact plan of the preview: every cell with
+    its catalogue action (create in a section, link, ...), the library records under its reference,
+    the SHA-256 of its normalized pictures, and the SHA-256 of every sheet read.
+  - `--apply --expected-plan FILE --expected-plan-sha256 HEX` runs only that plan. The file must
+    have the approved SHA-256. Every sheet is checked as it is read, and the whole plan is compared
+    before the first upload or database write. Each cell is then planned again inside its own
+    transaction under `LOCK TABLE categories, products, product_variants, emoji_library_items`
+    before its upload and write. Any difference stops the run: an approved create never becomes a
+    link. `--check-catalog --expected-plan ...` runs the same checks without writing.
 - Lists: `npx tsx scripts/db-lists.ts --help`
 - Files: `npx tsx scripts/db-files.ts --help`
 - Transfer: `npx tsx scripts/db-transfer.ts --help`

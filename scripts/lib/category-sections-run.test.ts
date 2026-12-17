@@ -1,5 +1,13 @@
 // @vitest-environment node
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,6 +20,7 @@ import {
   confirmRun,
   PREVIEW_FILE,
   previewRun,
+  previewToShow,
   REPORT_FILE,
   targetIdOf,
   type SectionRunContext,
@@ -70,9 +79,13 @@ const ctx = (over: Partial<SectionRunContext> = {}): SectionRunContext => ({
   ...over,
 });
 
+/** The CLI flow: the preview bytes are read once, shown, and the YES signs exactly those bytes. */
+const confirmShown = (dir: string, answer: string) =>
+  confirmRun(dir, answer, previewToShow(dir).bytes);
+
 async function approvedRun(dir = runDir) {
   await previewRun(ctx({ runDir: dir }), deps().value);
-  confirmRun(dir, 'YES');
+  confirmShown(dir, 'YES');
 }
 
 describe('section run: positive path', () => {
@@ -104,7 +117,7 @@ describe('section run: positive path', () => {
     const d = deps({ priorWaves: undefined, rollback: undefined, targetMatchesBackup: undefined });
     await expect(applyRun(local, d.value)).rejects.toThrow(/No approved preview/);
     await previewRun(local, d.value);
-    confirmRun(runDir, 'YES');
+    confirmShown(runDir, 'YES');
     await applyRun(local, d.value);
     expect(d.apply).toHaveBeenCalledTimes(1);
   });
@@ -121,7 +134,7 @@ describe('section run: each missing proof refuses with no write', () => {
     await previewRun(ctx(), deps().value);
     const d = deps();
     await expect(applyRun(ctx(), d.value)).rejects.toThrow(/not confirmed/);
-    expect(() => confirmRun(runDir, 'yes please')).toThrow(/Not confirmed/);
+    expect(() => confirmShown(runDir, 'yes please')).toThrow(/Not confirmed/);
     writeFileSync(
       join(runDir, APPROVAL_FILE),
       JSON.stringify({ ...JSON.parse('{}'), answer: 'NO' })
@@ -237,7 +250,59 @@ describe('section run: proof for something else refuses with no write', () => {
       AGE_2039_CATEGORIES
     );
     await previewRun(ctx(), deps({ preview: async () => conflicting }).value);
-    expect(() => confirmRun(runDir, 'YES')).toThrow(/conflicts/);
+    expect(() => confirmShown(runDir, 'YES')).toThrow(/conflicts/);
     await expect(previewRun(ctx(), deps().value)).rejects.toThrow(/already has a preview/);
+  });
+});
+
+describe('section run: the YES signs exactly the preview that was shown (KB#2899 blocker 1)', () => {
+  it('a snapshot replaced between the prompt and the answer gets no approval, and the write refuses', async () => {
+    await previewRun(ctx(), deps().value);
+    // The operator is shown snapshot A ...
+    const shown = previewToShow(runDir).bytes;
+    // ... and before the answer another run rewrites the artifact with snapshot B (another plan).
+    const other = planSections(
+      CATALOG.map((row) => (row.order === 19 ? { ...row, order: 25 } : row)),
+      AGE_2039_CATEGORIES
+    );
+    const b = {
+      ...JSON.parse(shown.toString('utf8')),
+      planHash: other.planHash,
+      maxOtherOrder: 25,
+    };
+    writeFileSync(join(runDir, PREVIEW_FILE), JSON.stringify(b, null, 2) + '\n');
+
+    expect(() => confirmRun(runDir, 'YES', shown)).toThrow(/changed after it was shown/);
+    expect(existsSync(join(runDir, APPROVAL_FILE))).toBe(false);
+
+    // No valid approval exists for snapshot B either: the write refuses before any database write.
+    const d = deps({
+      preview: async () => other,
+      apply: vi.fn(async () => ({ plan: other, created: 4, readback: true })),
+    });
+    await expect(applyRun(ctx(), d.value)).rejects.toThrow(/not confirmed/);
+    expect(d.apply).not.toHaveBeenCalled();
+  });
+
+  it('an approval of snapshot A is not valid for snapshot B written after the YES', async () => {
+    await approvedRun();
+    const approval = readFileSync(join(runDir, APPROVAL_FILE), 'utf8');
+    const a = JSON.parse(readFileSync(join(runDir, PREVIEW_FILE), 'utf8'));
+    writeFileSync(join(runDir, PREVIEW_FILE), JSON.stringify({ ...a, createdAt: 'later' }));
+    const d = deps();
+    await expect(applyRun(ctx(), d.value)).rejects.toThrow(/does not match/);
+    expect(d.apply).not.toHaveBeenCalled();
+    expect(readFileSync(join(runDir, APPROVAL_FILE), 'utf8')).toBe(approval);
+  });
+
+  it('the unchanged shown snapshot is approved and the write still compares the plan under the lock', async () => {
+    await approvedRun();
+    const approval = JSON.parse(readFileSync(join(runDir, APPROVAL_FILE), 'utf8'));
+    expect(approval.previewSha256).toMatch(/^[0-9a-f]{64}$/);
+    // The catalogue changed after the approval: the hash check inside the write refuses.
+    const d = deps({ apply: vi.fn(async () => Promise.reject(new PlanChangedError(PLAN))) });
+    await expect(applyRun(ctx(), d.value)).rejects.toThrow();
+    expect(d.apply).toHaveBeenCalledWith(PLAN.planHash);
+    expect(JSON.parse(readFileSync(join(runDir, REPORT_FILE), 'utf8')).result).toBe('plan-changed');
   });
 });

@@ -14,6 +14,17 @@ import {
 } from '../src/lib/services/emoji-detail';
 import { assertOutputsSeparate, canonicalPath, isPathInside } from '../src/lib/services/safe-paths';
 import {
+  applyBoundCells,
+  assertSamePlan,
+  buildImportPlan,
+  createFileLedger,
+  parseImportPlan,
+  plannedCell,
+  sha256,
+  type ImportPlan,
+  type PlannedCell,
+} from './lib/import-plan-binding';
+import {
   applyCell,
   boundToId,
   cellRef,
@@ -27,6 +38,7 @@ import {
   readBatchImages,
   requiresLink,
   storedPictures,
+  type AppliedCell,
   type CellPlan,
   type ManifestBatch,
   type ManifestCell,
@@ -41,6 +53,10 @@ import {
 //       opt-in C6 reconciliation with a local database; fails closed without DATABASE_URL.
 //   DATABASE_URL=... UPLOADTHING_TOKEN=... npx tsx scripts/emoji-import.ts --apply ...   (implies --check-catalog)
 //   ... --replace-auth <file.json>   the old URLs of the replaced categories (required for --apply)
+//   ... --check-catalog --plan-out <file.json>   also writes the exact plan for approval (AGE-2039)
+//   ... --expected-plan <file.json> --expected-plan-sha256 <hex>   runs only that approved plan:
+//       every input file and the plan are checked before the first upload or database write, and
+//       each cell is planned again under a table lock right before it is written (AGE-2039).
 // Without --apply nothing is written: the normalized pictures, style refs and preview.html go to --out.
 // --out must be a different folder from --dir (also through a symlink or a hard link): sources are never overwritten.
 // DATABASE_URL is read from the environment only, never from .env. The replacement file is never
@@ -299,6 +315,9 @@ export async function main() {
   const checkCatalog = apply || process.argv.includes('--check-catalog');
   const threshold = parseDetailThreshold(argument('--detail-threshold'));
   const styleRefsDir = argument('--style-refs') ?? DEFAULT_STYLE_REFS_DIR;
+  const planOut = argument('--plan-out');
+  const expectedPlanPath = argument('--expected-plan');
+  const expectedPlanSha = argument('--expected-plan-sha256');
 
   if (apply && (!process.env.DATABASE_URL || !process.env.UPLOADTHING_TOKEN)) {
     throw new Error('--apply needs DATABASE_URL and UPLOADTHING_TOKEN in the environment');
@@ -308,6 +327,23 @@ export async function main() {
       '--check-catalog needs DATABASE_URL in the environment (C3 preview-only does not read the catalogue)'
     );
   }
+
+  if ((expectedPlanPath === undefined) !== (expectedPlanSha === undefined)) {
+    throw new Error('--expected-plan and --expected-plan-sha256 go together');
+  }
+  if ((planOut || expectedPlanPath) && !checkCatalog) {
+    throw new Error('--plan-out and --expected-plan need --check-catalog or --apply');
+  }
+  if (planOut && (apply || expectedPlanPath)) {
+    throw new Error(
+      '--plan-out is for the preview only; it cannot be combined with --apply or --expected-plan'
+    );
+  }
+  // The approved plan is read once, from the exact bytes whose SHA-256 the operator approved.
+  const expectedPlan: ImportPlan | undefined = expectedPlanPath
+    ? parseImportPlan(readFileSync(resolve(expandHome(expectedPlanPath))), expectedPlanSha!)
+    : undefined;
+  const bindPlan = expectedPlan !== undefined || planOut !== undefined;
 
   assertNoPendingRebuild();
   const manifest = MANIFESTS.flatMap(
@@ -391,6 +427,13 @@ export async function main() {
     const rows: PreviewRow[] = [];
     const missing: string[] = [];
     const targets: { cell: ManifestCell; product: ProductPlan | null }[] = [];
+    const planned: PlannedCell[] = [];
+    // With a plan to write or to check, every input file is read through the ledger: the bytes
+    // hashed are the bytes cut and uploaded. Without one, files are read as before.
+    const ledger = bindPlan ? createFileLedger(dir, expectedPlan) : null;
+    const readInput = ledger
+      ? (path: string) => ledger.read(path)
+      : (path: string) => readFileSync(path);
 
     for (const batch of batches) {
       const files = batchFilesById.get(batch.batch)!;
@@ -403,7 +446,7 @@ export async function main() {
         if (only || files.sheet || files.sheetEn || files.cells.size > 0) missing.push(batch.batch);
         continue;
       }
-      const images = await readBatchImages(batch, files, (path) => readFileSync(path));
+      const images = await readBatchImages(batch, files, readInput);
       const stored = prisma ? await storedPictures(prisma, refs) : new Map<string, StoredPicture>();
 
       for (const cell of batch.cells) {
@@ -444,7 +487,7 @@ export async function main() {
           stored: stored.has(ref),
         });
         if (product) {
-          plans.push({
+          const plan: CellPlan = {
             ref,
             batch: batch.batch,
             batchKind: batch.kind ?? 'universal',
@@ -453,7 +496,9 @@ export async function main() {
             stored: { ru: owner?.imageUrl, en: stored.get(`${ref}:en`)?.imageUrl },
             product,
             replacement,
-          });
+          };
+          plans.push(plan);
+          if (bindPlan) planned.push(plannedCell(plan, stored, replacement));
         }
       }
     }
@@ -486,6 +531,27 @@ export async function main() {
     for (const line of summary) console.log(line);
     if (missing.length) console.log(`Missing: ${missing.join(', ')}`);
 
+    // The exact plan of this run: written for approval, or compared with the approved one before
+    // the first upload or database write.
+    if (bindPlan && ledger) {
+      if (missing.length > 0 || planned.length !== targets.length) {
+        throw new Error(
+          'The plan is incomplete (missing pictures or cells without a catalogue plan); nothing was uploaded or written.'
+        );
+      }
+      const current = buildImportPlan(planned, ledger.files());
+      if (planOut) {
+        const body = JSON.stringify(current, null, 2) + '\n';
+        writeFileSync(resolve(expandHome(planOut)), body, { flag: 'wx', mode: 0o600 });
+        console.log(`Plan hash: ${current.planHash}`);
+        console.log(`Plan file SHA-256: ${sha256(body)}`);
+      }
+      if (expectedPlan) {
+        assertSamePlan(expectedPlan, current);
+        console.log(`Plan matches the approved one: ${expectedPlan.planHash}`);
+      }
+    }
+
     // A cell bound to a catalogue id that does not match stops the whole apply before the first upload:
     // the deviations were shown above by the catalogue check (AGE-1465).
     // The same stop covers a refresh cell without an id: the default rebuild plans those from the
@@ -509,8 +575,7 @@ export async function main() {
       let uploaded = 0;
       let changed = 0;
       let conflicts = 0;
-      for (const plan of plans) {
-        const result = await applyCell(prisma, plan, upload);
+      const report = (result: AppliedCell) => {
         uploaded += result.uploaded;
         if (result.changed) changed++;
         if (result.product === 'conflict') conflicts++;
@@ -537,6 +602,18 @@ export async function main() {
             result.uploaded ? ` (загружено ${result.uploaded})` : ''
           }`
         );
+      };
+      if (expectedPlan) {
+        await applyBoundCells({
+          prisma,
+          plans,
+          expected: expectedPlan,
+          upload,
+          boundIds,
+          onResult: report,
+        });
+      } else {
+        for (const plan of plans) report(await applyCell(prisma, plan, upload));
       }
       console.log(
         `Applied ${plans.length} cells, uploaded ${uploaded} files, changed ${changed}, conflicts ${conflicts}.`
