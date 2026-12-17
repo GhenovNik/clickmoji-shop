@@ -10,9 +10,11 @@
 #   0. hidden input of the production DATABASE_URL; local addresses are refused; the first (594)
 #      and second (361) AGE-1465 waves must be confirmed by their import reports;
 #   1. a fresh verified backup through scripts/backup/run-scheduled.sh, pinned into run/rollback;
-#   2. read-only preview of the plan against production;
-#   3. explicit confirmation;
-#   4. one transaction that creates all missing sections or none, then a read-back.
+#   2. read-only preview against production; it records the exact plan, its hash, the target,
+#      the run id and the rollback dump SHA-256 in run/categories-preview.json;
+#   3. explicit confirmation of that plan (run/categories-approval.json);
+#   4. the write: it checks all of the above itself, computes the plan again under a table lock,
+#      refuses if it differs from the approved hash, else creates all missing sections or none.
 # The address is passed only in the environment of the node process; never in argv, a file or a log.
 set +x
 set -euo pipefail
@@ -51,10 +53,8 @@ printf 'Rollback copy: %s\n' "$pinned"
 printf '%s\n' '2/4: read-only preview against production (also checks the prior waves and the target).'
 cli_run || fail 'Preview refused or found conflicts; nothing was written.'
 
-printf '%s\n' '3/4: confirmation.'
-printf '%s' 'Type YES to write these sections in one transaction: ' >&2
-IFS= read -r answer || answer=''
-[[ "$answer" == YES ]] || fail 'Not confirmed; nothing was written.'
+printf '%s\n' '3/4: confirmation of exactly this plan.'
+"$tsx" "$cli" age-2039-confirm --run "$run" || fail 'Not confirmed; nothing was written.'
 
 printf '%s\n' '4/4: write in one transaction.'
 cli_run --apply || fail 'Write not confirmed. Check categories-report.json. Do not retry automatically.'

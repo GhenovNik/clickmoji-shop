@@ -30,7 +30,7 @@ const REPO_ROOT = process.cwd();
 const TSX_CLI = resolve(REPO_ROOT, 'node_modules/tsx/dist/cli.mjs');
 const CLI = resolve(REPO_ROOT, 'scripts/db-categories.ts');
 const REMOTE =
-  'postgresql://owner:s3cret-value@ep-quiet-sun-123456-pooler.eu-central-1.aws.neon.tech/neondb?sslmode=require';
+  'postgresql://owner-s3cret-value@ep-quiet-sun-123456-pooler.eu-central-1.aws.neon.tech/neondb?sslmode=require';
 
 let dir: string;
 beforeEach(() => {
@@ -69,7 +69,7 @@ describe('database address guards', () => {
       database: 'neondb',
     });
     const backup = parseRemoteDatabaseUrl(
-      'postgresql://ro:x@ep-quiet-sun-123456.eu-central-1.aws.neon.tech/neondb?sslmode=require'
+      'postgresql://ro@ep-quiet-sun-123456.eu-central-1.aws.neon.tech/neondb?sslmode=require'
     );
     expect(sameRemoteTarget(supplied, backup)).toBe(true);
     expect(

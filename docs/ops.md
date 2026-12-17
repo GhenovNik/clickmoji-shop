@@ -2021,13 +2021,21 @@ Execute using `tsx`:
 - Products: `npx tsx scripts/db-products.ts --help`
 - Categories: `npx tsx scripts/db-categories.ts --help`
   - `add-age-2039-categories` adds the AGE-2039 sections (Автотовары, Сад и двор, Праздники,
-    Спорт и фитнес; Unicode emoji icons; orders 20–23, after the highest existing order). Their
-    Spanish names live only in `AGE_2039_CATEGORIES` and in the import kit manifest: the schema
-    has no Spanish column. The address comes only from `AGE2039_DATABASE_URL`. Without `--apply`
-    the command plans inside a read-only transaction. With `--apply` it creates every missing
-    section in one locked transaction, or none: a name, English name or order already used by
-    another category, or an order not after the current maximum, rolls the transaction back.
-    A rerun reports `created 0, unchanged 4`.
+    Спорт и фитнес; Unicode emoji icons). A plan places them right after the highest order of the
+    other categories (max + 1 … max + 4; 20–23 on the verified copy). Their Spanish names live only
+    in `AGE_2039_CATEGORIES` and in the import kit manifest: the schema has no Spanish column. The
+    address comes only from `AGE2039_DATABASE_URL`. Every run uses its own folder (`--run DIR`):
+    1. Without `--apply` the command plans inside a read-only transaction and writes
+       `categories-preview.json`: the exact plan and its SHA-256, the target (as a hash), a run id,
+       the rollback dump SHA-256 and the prior wave reports.
+    2. `age-2039-confirm --run DIR` shows that plan and records the operator's `YES` for it in
+       `categories-approval.json`.
+    3. `--apply` refuses unless the preview and the approval exist for this target, this run and
+       (production) this rollback copy and these wave reports. It then locks `categories`, plans
+       again and writes only if the plan hash equals the approved one. Every missing section is
+       created in one transaction, or none. A changed catalog needs a new run and preview. A name,
+       English name or order used by another category rolls the transaction back. A later run on
+       an unchanged catalog reports `created 0, unchanged 4`.
   - `--target local-copy` accepts only loopback or Unix-socket addresses (rehearsal on a restored
     copy). `--target production` refuses local addresses. It also refuses to run until the latest
     import reports of the first (594) and second (361) AGE-1465 waves are confirmed. A pinned,

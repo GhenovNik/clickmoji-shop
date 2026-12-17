@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -9,11 +9,18 @@ import { createPrismaPgAdapter } from '../src/lib/prisma-adapter';
 import {
   applySections,
   describePlan,
+  PlanChangedError,
   previewSections,
   SectionConflictError,
-  sectionsForReport,
   type CategorySectionDefinition,
 } from './lib/category-sections';
+import {
+  applyRun,
+  confirmRun,
+  previewRun,
+  targetIdOf,
+  type SectionRunDeps,
+} from './lib/category-sections-run';
 import {
   createBackupReceipt,
   isLocalCopyUrl,
@@ -30,43 +37,36 @@ let client: PrismaClient | undefined;
 const db = () => (client ??= new PrismaClient({ adapter: createPrismaPgAdapter() }));
 
 type Command =
-  'fix-categories' | 'add-new-categories' | 'add-age-2039-categories' | 'age-2039-backup-receipt';
+  | 'fix-categories'
+  | 'add-new-categories'
+  | 'add-age-2039-categories'
+  | 'age-2039-confirm'
+  | 'age-2039-backup-receipt';
 
 const commands: Command[] = [
   'fix-categories',
   'add-new-categories',
   'add-age-2039-categories',
+  'age-2039-confirm',
   'age-2039-backup-receipt',
 ];
 
 /**
- * AGE-2039: sections for the 84 AGE-1465 products that fit no existing category. The orders follow
- * the verified catalog copy (highest order 19). Icons are Unicode emoji like most current sections.
+ * AGE-2039: sections for the 84 AGE-1465 products that fit no existing category. A plan places them,
+ * in this order, right after the highest existing order (max + 1 … max + 4; 20–23 on the verified
+ * catalog copy, whose highest order is 19). Icons are Unicode emoji like most current sections.
  * `nameEs` is not stored in the database: the schema has no Spanish column (see INV-2 in AGE-2039).
  */
 export const AGE_2039_CATEGORIES: readonly CategorySectionDefinition[] = [
-  { name: 'Автотовары', nameEn: 'Automotive', nameEs: 'Automotriz', emoji: '🚗', order: 20 },
-  {
-    name: 'Сад и двор',
-    nameEn: 'Garden & Yard',
-    nameEs: 'Jardín y patio',
-    emoji: '🪴',
-    order: 21,
-  },
+  { name: 'Автотовары', nameEn: 'Automotive', nameEs: 'Automotriz', emoji: '🚗' },
+  { name: 'Сад и двор', nameEn: 'Garden & Yard', nameEs: 'Jardín y patio', emoji: '🪴' },
   {
     name: 'Праздники',
     nameEn: 'Holidays & Parties',
     nameEs: 'Fiestas y celebraciones',
     emoji: '🎉',
-    order: 22,
   },
-  {
-    name: 'Спорт и фитнес',
-    nameEn: 'Sports & Fitness',
-    nameEs: 'Deportes y fitness',
-    emoji: '🏋️',
-    order: 23,
-  },
+  { name: 'Спорт и фитнес', nameEn: 'Sports & Fitness', nameEs: 'Deportes y fitness', emoji: '🏋️' },
 ];
 
 const newCategories = [
@@ -183,11 +183,13 @@ const usage = () => {
   console.log('Available commands:');
   commands.forEach((command) => console.log(`  - ${command}`));
   console.log('');
-  console.log('add-age-2039-categories --target local-copy|production [--apply] [--run DIR]');
-  console.log('  [--report FILE] [--batches-root DIR]: preview (default) or write the AGE-2039');
-  console.log('  sections. The address is read from AGE2039_DATABASE_URL only. For production use');
-  console.log('  scripts/age-2039-categories.sh: it asks for the address with hidden input and');
-  console.log('  takes the rollback backup first.');
+  console.log('add-age-2039-categories --target local-copy|production --run DIR [--apply]');
+  console.log('  [--batches-root DIR]: preview (writes DIR/categories-preview.json) or apply the');
+  console.log('  approved plan of DIR; age-2039-confirm --run DIR records the operator YES first.');
+  console.log('  The address is read from AGE2039_DATABASE_URL only. For production use');
+  console.log(
+    '  scripts/age-2039-categories.sh: hidden input, rollback backup, preview, YES, write.'
+  );
 };
 
 async function fixCategories() {
@@ -294,8 +296,9 @@ function backupRoleUrl(): string | undefined {
   return result.status === 0 ? result.stdout.replace(/\r?\n$/, '') : undefined;
 }
 
-function writeJson(path: string, value: unknown) {
-  writeFileSync(path, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+/** Identity of a local copy: host or socket, port and database, never credentials. */
+function localIdentity(url: URL): string {
+  return `local:${url.searchParams.get('host') ?? url.hostname}:${url.port}${url.pathname}`;
 }
 
 async function addAge2039Categories(argv: string[]) {
@@ -306,7 +309,6 @@ async function addAge2039Categories(argv: string[]) {
       apply: { type: 'boolean', default: false },
       preflight: { type: 'boolean', default: false },
       run: { type: 'string' },
-      report: { type: 'string' },
       'batches-root': { type: 'string' },
     },
     strict: true,
@@ -316,13 +318,17 @@ async function addAge2039Categories(argv: string[]) {
   const url = process.env.AGE2039_DATABASE_URL;
   delete process.env.AGE2039_DATABASE_URL;
   const target = values.target;
-  const mode = values.apply ? 'apply' : 'preview';
-  const header: Record<string, unknown> = { target, mode };
 
+  let targetId: string;
+  const deps: SectionRunDeps = {
+    preview: () => previewSections(client!, AGE_2039_CATEGORIES),
+    apply: (approvedPlanHash) => applySections(client!, AGE_2039_CATEGORIES, approvedPlanHash),
+  };
   if (target === 'local-copy') {
     if (!isLocalCopyUrl(url)) {
       throw new OperatorGuardError('local-copy accepts only a loopback or Unix socket address.');
     }
+    targetId = targetIdOf(localIdentity(new URL(url!)));
   } else if (target === 'production') {
     const remote = parseRemoteDatabaseUrl(url);
     if (!remote) {
@@ -330,19 +336,20 @@ async function addAge2039Categories(argv: string[]) {
         'Local, malformed or unsupported database address refused. Nothing was written.'
       );
     }
-    header.priorWaves = verifyPriorWaves(resolve(values['batches-root'] ?? BATCHES_ROOT));
-    if (!values.preflight) {
-      if (!values.run)
-        throw new CliUsageError('production needs --run DIR with the rollback copy.');
-      header.rollback = verifyRollback(resolve(values.run));
-    }
-    if (!sameRemoteTarget(remote, parseRemoteDatabaseUrl(backupRoleUrl()))) {
-      throw new OperatorGuardError(
-        'The address does not match the endpoint and database of the verified backup role.'
-      );
-    }
+    targetId = targetIdOf(`${remote.endpoint}:${remote.port}/${remote.database}`);
+    const batchesRoot = resolve(values['batches-root'] ?? BATCHES_ROOT);
+    deps.priorWaves = () => verifyPriorWaves(batchesRoot);
+    deps.rollback = (runDir) => verifyRollback(runDir);
+    deps.targetMatchesBackup = () =>
+      sameRemoteTarget(remote, parseRemoteDatabaseUrl(backupRoleUrl()));
     if (values.preflight) {
       if (values.apply) throw new CliUsageError('--preflight cannot be combined with --apply.');
+      deps.priorWaves();
+      if (!deps.targetMatchesBackup()) {
+        throw new OperatorGuardError(
+          'The address does not match the endpoint and database of the verified backup role.'
+        );
+      }
       console.log(
         'Preflight ok: remote address, prior waves confirmed, backup role target matches.'
       );
@@ -351,68 +358,58 @@ async function addAge2039Categories(argv: string[]) {
   } else {
     throw new CliUsageError('--target must be local-copy or production.');
   }
-
-  const reportPath = values.run
-    ? join(
-        resolve(values.run),
-        mode === 'apply' ? 'categories-report.json' : 'categories-preview.json'
-      )
-    : values.report && resolve(values.report);
+  if (!values.run) throw new CliUsageError('add-age-2039-categories needs --run DIR.');
+  const ctx = { target, targetId, runDir: resolve(values.run) } as const;
 
   client = new PrismaClient({ adapter: createPrismaPgAdapter(url) });
-  if (mode === 'preview') {
-    const plan = await previewSections(client, AGE_2039_CATEGORIES);
+  if (!values.apply) {
+    const { plan } = await previewRun(ctx, deps);
     describePlan(plan).forEach((line) => console.log(line));
-    const report = {
-      ...header,
-      result: plan.conflicts ? 'conflict' : 'ok',
-      create: plan.create,
-      unchanged: plan.unchanged,
-      conflicts: plan.conflicts,
-      written: false,
-      sections: sectionsForReport(plan),
-    };
-    if (reportPath) writeJson(reportPath, report);
-    if (plan.conflicts) process.exitCode = 1;
+    if (plan.conflicts) {
+      throw new OperatorGuardError('The plan has conflicts; nothing can be confirmed or written.');
+    }
     return;
   }
+  const { result } = await applyRun(ctx, deps);
+  describePlan(result.plan).forEach((line) => console.log(line));
+  console.log(
+    `Written in one transaction: created ${result.created}, unchanged ${result.plan.unchanged}.`
+  );
+}
 
-  try {
-    const result = await applySections(client, AGE_2039_CATEGORIES);
-    describePlan(result.plan).forEach((line) => console.log(line));
-    const report = {
-      ...header,
-      result: 'ok',
-      created: result.created,
-      unchanged: result.plan.unchanged,
-      conflicts: 0,
-      readback: result.readback,
-      sections: sectionsForReport(result.plan),
-    };
-    if (reportPath) writeJson(reportPath, report);
-    console.log(
-      `Written in one transaction: created ${result.created}, unchanged ${result.plan.unchanged}.`
+/** Shows the preview of a run and records the operator's YES for exactly that plan. */
+async function age2039Confirm(argv: string[]) {
+  const { values } = parseArgs({
+    args: argv,
+    options: { run: { type: 'string' } },
+    strict: true,
+    allowPositionals: false,
+  });
+  if (!values.run) throw new CliUsageError('age-2039-confirm needs --run DIR.');
+  const preview = JSON.parse(
+    readFileSync(join(resolve(values.run), 'categories-preview.json'), 'utf8')
+  );
+  for (const s of preview.sections ?? []) {
+    console.error(
+      `${s.status} ${s.emoji} ${s.name} / ${s.nameEn} / ${s.nameEs} · order ${s.order}`
     );
-  } catch (error) {
-    if (error instanceof SectionConflictError) {
-      describePlan(error.plan).forEach((line) => console.error(line));
-      if (reportPath) {
-        writeJson(reportPath, {
-          ...header,
-          result: 'conflict',
-          created: 0,
-          conflicts: error.plan.conflicts,
-          readback: false,
-          sections: sectionsForReport(error.plan),
-        });
-      }
-      throw new OperatorGuardError('Conflicts found; the transaction was rolled back.');
-    }
-    if (reportPath) {
-      writeJson(reportPath, { ...header, result: 'FAILED', created: null, readback: false });
-    }
-    throw error;
   }
+  console.error(`Plan hash: ${preview.planHash}`);
+  process.stderr.write('Type YES to approve exactly this plan: ');
+  const answer = await new Promise<string>((resolveAnswer) => {
+    let text = '';
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (chunk) => {
+      text += chunk;
+      if (text.includes('\n')) {
+        process.stdin.pause();
+        resolveAnswer(text.split('\n')[0]);
+      }
+    });
+    process.stdin.on('end', () => resolveAnswer(text));
+  });
+  confirmRun(values.run, answer);
+  console.log('Approved.');
 }
 
 /** Accepts the fresh scheduled backup started by the wrapper and pins it into `run/rollback/`. */
@@ -449,6 +446,8 @@ async function main() {
     await addNewCategories();
   } else if (command === 'add-age-2039-categories') {
     await addAge2039Categories(process.argv.slice(3));
+  } else if (command === 'age-2039-confirm') {
+    await age2039Confirm(process.argv.slice(3));
   } else if (command === 'age-2039-backup-receipt') {
     age2039BackupReceipt(process.argv.slice(3));
   }
@@ -458,7 +457,9 @@ async function main() {
 // Anything else is reduced to its class name: a driver message can echo connection settings.
 function failureMessage(error: unknown): string {
   if (error instanceof OperatorGuardError || error instanceof CliUsageError) return error.message;
-  if (error instanceof SectionConflictError) return error.message;
+  if (error instanceof SectionConflictError || error instanceof PlanChangedError) {
+    return error.message;
+  }
   return `unexpected ${error instanceof Error ? error.name : 'non-error'} (details withheld)`;
 }
 
