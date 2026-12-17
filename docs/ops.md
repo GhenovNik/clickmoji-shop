@@ -2039,7 +2039,7 @@ Execute using `tsx`:
        an unchanged catalog reports `created 0, unchanged 4`.
   - `--target local-copy` accepts only loopback or Unix-socket addresses (rehearsal on a restored
     copy). `--target production` refuses local addresses. It also refuses to run until the latest
-    import reports of the first (594) and second (361) AGE-1465 waves are confirmed. A pinned,
+    import reports of the first (594) and second (360) AGE-1465 waves are confirmed. A pinned,
     SHA-256-checked rollback dump must exist, and the address must match the endpoint of the
     read-only backup role.
   - Production write: `bash scripts/age-2039-categories.sh <kit-folder>`. It asks for the address

@@ -57,7 +57,7 @@ function deps(overrides: Partial<SectionRunDeps> = {}) {
   const value: SectionRunDeps = {
     priorWaves: () => [
       { label: 'first wave (594)', report: '/w2/report', sha256: 'w2' },
-      { label: 'second wave (361)', report: '/w3/report', sha256: 'w3' },
+      { label: 'second wave (360)', report: '/w3/report', sha256: 'w3' },
     ],
     rollback: () => ({
       dump: '/run/rollback/x.dump',
@@ -158,7 +158,7 @@ describe('section run: each missing proof refuses with no write', () => {
     await approvedRun();
     const d = deps({
       priorWaves: () => {
-        throw new OperatorGuardError('second wave (361): no confirmed import report.');
+        throw new OperatorGuardError('second wave (360): no confirmed import report.');
       },
     });
     await expect(applyRun(ctx(), d.value)).rejects.toThrow(/second wave/);

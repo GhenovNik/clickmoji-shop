@@ -2,19 +2,22 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  existsSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   statSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  AGE_1465_PRIOR_WAVES,
   createBackupReceipt,
   isLocalCopyUrl,
   OperatorGuardError,
@@ -93,9 +96,10 @@ describe('prior wave reports', () => {
     label: 'first wave (594)',
     prefix: 'wave2.',
     created: 594,
+    uploaded: 818,
     manifestSha256: sha(manifest),
   };
-  const ok = { result: 'ok', readback: true, created: 594, conflicts: 0 };
+  const ok = { result: 'ok', readback: true, created: 594, uploaded: 818, conflicts: 0 };
 
   function wave(report?: object, options: { lock?: boolean; marker?: string } = {}) {
     const root = join(dir, 'wave2.abc');
@@ -125,6 +129,8 @@ describe('prior wave reports', () => {
     { ...ok, result: 'FAILED_OR_PARTIAL' },
     { ...ok, readback: false },
     { ...ok, created: 593 },
+    { ...ok, uploaded: 817 },
+    { ...ok, uploaded: undefined },
     { ...ok, conflicts: 1 },
   ])('refuses an unconfirmed report %o', (report) => {
     wave(report);
@@ -285,4 +291,66 @@ describe('db-categories add-age-2039-categories guards', () => {
     expect(cli(['--target', 'staging'], REMOTE).status).toBe(2);
     expect(cli(['--target', 'production'], undefined).status).toBe(2);
   });
+});
+
+describe('the second AGE-1465 wave is pinned at 360 (operator decision of 2026-12-17)', () => {
+  const second = AGE_1465_PRIOR_WAVES[1];
+  const NEW_SHA = '34ca81e0728df38d38f38c70f88cdca582b20a5298486b695f53e5542a6b27a4';
+  const OLD_SHA = '1cb9ab2e04527941e521e792ab64b26a1279a8cb787bad3ed24efb5a6d48b807';
+  const report360 = { result: 'ok', readback: true, created: 360, uploaded: 542, conflicts: 0 };
+
+  it('expects exactly created=360, uploaded=542 and manifest 34ca81e0', () => {
+    expect(second).toMatchObject({
+      prefix: 'age-1465-nb3-wave3.',
+      created: 360,
+      uploaded: 542,
+      manifestSha256: NEW_SHA,
+    });
+    expect(AGE_1465_PRIOR_WAVES[0]).toMatchObject({ created: 594, uploaded: 818 });
+  });
+
+  // The manifests are stand-ins whose SHA-256 takes the place of the pinned one; the counts are the
+  // pinned ones, so only the manifest identity is substituted.
+  function wave3(report: object, manifest: string) {
+    const root = join(dir, 'age-1465-nb3-wave3.x');
+    mkdirSync(join(root, 'apply-run.one'), { recursive: true });
+    writeFileSync(join(root, 'import-manifest.json'), manifest);
+    writeFileSync(join(root, 'apply-run.one', 'import-report.json'), JSON.stringify(report));
+  }
+  const live = '[{"batch":"text-710","cells":"without rye"}]';
+  const pinned = { ...second, manifestSha256: sha(live) };
+
+  it('accepts a 360/542 report of the live manifest', () => {
+    wave3(report360, live);
+    expect(verifyPriorWave(dir, pinned).label).toBe('second wave (360)');
+  });
+
+  it.each([
+    { ...report360, created: 361 },
+    { ...report360, created: 361, uploaded: 544 },
+    { ...report360, uploaded: 544 },
+  ])('refuses the old 361-cell report %o', (report) => {
+    wave3(report, live);
+    expect(() => verifyPriorWave(dir, pinned)).toThrow(/created=360, uploaded=542/);
+  });
+
+  it('refuses a report next to another manifest (the old 361-cell one included)', () => {
+    wave3(report360, '[{"batch":"text-710","cells":"with rye"}]');
+    expect(() => verifyPriorWave(dir, pinned)).toThrow(/manifest/);
+    expect(OLD_SHA).not.toBe(second.manifestSha256);
+  });
+
+  const realWave = join(homedir(), 'Projects/clickmoji-batches/age-1465-nb3-wave3.IHNiAc0Z');
+  it.skipIf(!existsSync(join(realWave, 'approved-before-rye-exclusion/import-manifest.json')))(
+    'with the real manifests: the live one passes, the pre-exclusion one is refused',
+    () => {
+      wave3(report360, readFileSync(join(realWave, 'import-manifest.json'), 'utf8'));
+      expect(verifyPriorWave(dir, second).label).toBe('second wave (360)');
+      writeFileSync(
+        join(dir, 'age-1465-nb3-wave3.x', 'import-manifest.json'),
+        readFileSync(join(realWave, 'approved-before-rye-exclusion/import-manifest.json'))
+      );
+      expect(() => verifyPriorWave(dir, second)).toThrow(/manifest/);
+    }
+  );
 });

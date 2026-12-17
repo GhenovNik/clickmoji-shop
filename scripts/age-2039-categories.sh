@@ -8,7 +8,7 @@
 #
 # Order of work (nothing is written before step 4):
 #   0. hidden input of the production DATABASE_URL; local addresses are refused; the first (594)
-#      and second (361) AGE-1465 waves must be confirmed by their import reports;
+#      and second (360) AGE-1465 waves must be confirmed by their import reports;
 #   1. a fresh verified backup through scripts/backup/run-scheduled.sh, pinned into run/rollback;
 #   2. read-only preview against production; it records the exact plan, its hash, the target,
 #      the run id and the rollback dump SHA-256 in run/categories-preview.json;

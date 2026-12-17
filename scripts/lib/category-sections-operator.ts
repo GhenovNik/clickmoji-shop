@@ -108,6 +108,8 @@ export interface PriorWaveSpec {
   /** Kit folder prefix inside the batches root, e.g. `age-1465-nb3-wave2.`. */
   prefix: string;
   created: number;
+  /** Pictures the wave uploads: the report's `uploaded` must be exactly this. */
+  uploaded: number;
   manifestSha256: string;
 }
 
@@ -117,13 +119,17 @@ export const AGE_1465_PRIOR_WAVES: readonly PriorWaveSpec[] = [
     label: 'first wave (594)',
     prefix: 'age-1465-nb3-wave2.',
     created: 594,
+    uploaded: 818,
     manifestSha256: '1fb49b3cebd7aebe94b643bfa8de309f4f01e106e44150df945b9f8d02345417',
   },
   {
-    label: 'second wave (361)',
+    // 360 since the operator excluded text-710#1 (rye bread, an existing variant) on 2026-12-17;
+    // the accepted 361-cell manifest 1cb9ab2e... is no longer valid.
+    label: 'second wave (360)',
     prefix: 'age-1465-nb3-wave3.',
-    created: 361,
-    manifestSha256: '1cb9ab2e04527941e521e792ab64b26a1279a8cb787bad3ed24efb5a6d48b807',
+    created: 360,
+    uploaded: 542,
+    manifestSha256: '34ca81e0728df38d38f38c70f88cdca582b20a5298486b695f53e5542a6b27a4',
   },
 ];
 
@@ -209,8 +215,9 @@ export function verifyPriorWave(batchesRoot: string, spec: PriorWaveSpec): Prior
     receipt.result === 'ok' &&
       receipt.readback === true &&
       receipt.created === spec.created &&
+      receipt.uploaded === spec.uploaded &&
       receipt.conflicts === 0,
-    `${spec.label}: latest report must have result=ok, readback=true, created=${spec.created}, conflicts=0.`
+    `${spec.label}: latest report must have result=ok, readback=true, created=${spec.created}, uploaded=${spec.uploaded}, conflicts=0.`
   );
   const manifest = join(dirname(dirname(latest)), 'import-manifest.json');
   need(
