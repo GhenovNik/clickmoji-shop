@@ -121,7 +121,7 @@ export function hashPlan(
 /**
  * Decides, without writing, what an apply would do. Sections go to max + 1 … max + n, where max is
  * the highest order of the other categories. A section already present with exactly the planned
- * fields is `unchanged`. Any other use of its name (also up to case or ё), English name or order is
+ * fields is `unchanged`. Any other use of its name (also up to letter case or the e/yo spelling), English name or order is
  * a conflict, and then the whole set is refused.
  */
 export function planSections(
