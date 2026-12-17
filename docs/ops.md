@@ -2020,6 +2020,24 @@ Execute using `tsx`:
 - Users: `npx tsx scripts/db-users.ts --help`
 - Products: `npx tsx scripts/db-products.ts --help`
 - Categories: `npx tsx scripts/db-categories.ts --help`
+  - `add-age-2039-categories` adds the AGE-2039 sections (Автотовары, Сад и двор, Праздники,
+    Спорт и фитнес; Unicode emoji icons; orders 20–23, after the highest existing order). Their
+    Spanish names live only in `AGE_2039_CATEGORIES` and in the import kit manifest: the schema
+    has no Spanish column. The address comes only from `AGE2039_DATABASE_URL`. Without `--apply`
+    the command plans inside a read-only transaction. With `--apply` it creates every missing
+    section in one locked transaction, or none: a name, English name or order already used by
+    another category, or an order not after the current maximum, rolls the transaction back.
+    A rerun reports `created 0, unchanged 4`.
+  - `--target local-copy` accepts only loopback or Unix-socket addresses (rehearsal on a restored
+    copy). `--target production` refuses local addresses. It also refuses to run until the latest
+    import reports of the first (594) and second (361) AGE-1465 waves are confirmed. A pinned,
+    SHA-256-checked rollback dump must exist, and the address must match the endpoint of the
+    read-only backup role.
+  - Production write: `bash scripts/age-2039-categories.sh <kit-folder>`. It asks for the address
+    with hidden input, takes a fresh verified backup with `scripts/backup/run-scheduled.sh`, and
+    pins the dump into `categories-run.*/rollback/`. Then it previews, asks for `YES`, and writes
+    `categories-run.*/categories-report.json`. To roll back, restore the pinned dump as described
+    in "Direct restore commands".
 - Lists: `npx tsx scripts/db-lists.ts --help`
 - Files: `npx tsx scripts/db-files.ts --help`
 - Transfer: `npx tsx scripts/db-transfer.ts --help`
