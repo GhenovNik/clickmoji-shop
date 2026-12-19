@@ -11,7 +11,15 @@
     "addProductFailed": "Could not add the item",
     "addProductsFailed": "Could not add the items",
     "uniqueImage": "🎨 With a unique AI picture!",
-    "backToCategories": "Back to categories"
+    "backToCategories": "Back to categories",
+    "existingCards": "Already in the catalog. Tap to add to the list:",
+    "notThisProduct": "No, this is a different item",
+    "exactExists": "This item already exists. Choose a card or change the name.",
+    "noSimilarCreate": "No similar items. Create a new one",
+    "searchChecking": "Looking for similar items…",
+    "searchFailed": "Could not check which items already exist.",
+    "searchRetry": "Check again",
+    "newProduct": "New item: {name}"
   },
   "categories": {
     "title": "Choose a category",
@@ -66,16 +74,14 @@
     "category": "Category: <name>{category}</name>",
     "nameLabel": "Item name",
     "namePlaceholder": "For example: Mango, Soy milk, Chia seeds",
-    "nameRequired": "Enter the item name",
     "smartTitle": "Smart item creation",
     "smartCategory": "Picks the category",
     "smartEmoji": "You can generate a picture after the item is created",
     "smartImage": "Specific ones (carp, bream) get a unique AI picture 🎨",
     "create": "Create",
     "creating": "Creating (may take 5-10 sec)...",
-    "exists": "The item \"{name}\" already exists",
     "created": "The item \"{name}\" has been created!",
     "createFailed": "Could not create the item",
-    "genericError": "Something went wrong"
+    "added": "The item \"{name}\" has been added to the list"
   }
 }

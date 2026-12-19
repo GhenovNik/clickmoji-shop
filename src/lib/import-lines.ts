@@ -75,3 +75,34 @@ export function parseImportText(text: string): ImportLine[] {
     .filter((line) => HAS_LETTER.test(line))
     .map(parseImportLine);
 }
+
+/**
+ * The place of the caret in a text: its line and, in a line with parts, the part under the caret.
+ * Null when the line names no product.
+ */
+export function importLineAt(
+  text: string,
+  caret: number
+): { start: number; end: number; line: ImportLine; part: number } | null {
+  const start = text.lastIndexOf('\n', caret - 1) + 1;
+  const next = text.indexOf('\n', caret);
+  const end = next === -1 ? text.length : next;
+  const typed = text.slice(start, end);
+  if (!HAS_LETTER.test(typed)) return null;
+  const line = parseImportLine(typed);
+  const before = parseImportLine(text.slice(start, caret)).parts.length;
+  return { start, end, line, part: Math.min(Math.max(before, 1), line.parts.length || 1) - 1 };
+}
+
+/** The text without that line, or without one part of it when the line has others left. */
+export function withoutImportLine(
+  text: string,
+  { start, end, line }: { start: number; end: number; line: ImportLine },
+  part?: number
+): string {
+  const rest = part === undefined ? [] : line.parts.filter((_, index) => index !== part);
+  if (rest.length > 0) {
+    return text.slice(0, start) + rest.map((one) => one.text).join(', ') + text.slice(end);
+  }
+  return start > 0 ? text.slice(0, start - 1) + text.slice(end) : text.slice(end + 1);
+}

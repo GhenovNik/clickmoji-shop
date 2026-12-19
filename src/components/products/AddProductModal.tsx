@@ -1,11 +1,24 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { useSession } from 'next-auth/react';
 import { useLocale, useTranslations } from 'next-intl';
-import { localizedName } from '@/lib/catalog-name';
+import { useAddCardToList } from '@/hooks/useAddCardToList';
+import { useCardSearch } from '@/hooks/useCardSearch';
+import { useActiveList } from '@/hooks/useListsQuery';
+import { draftName, localizedName } from '@/lib/catalog-name';
 import type { PendingEmojiOffer } from '@/lib/pending-emoji-offer';
+import { cardName, type ProductCard } from '@/lib/product-card';
+import {
+  ServerMessageError,
+  smartCreate,
+  type CreateChoice,
+  type CreatedProduct,
+} from '@/lib/smart-create';
 import { PendingEmojiActions } from './PendingEmojiActions';
+import { ProductCardList } from './ProductCardList';
 import Modal, { ModalBody, ModalFooter } from '@/components/ui/Modal';
 
 interface AddProductModalProps {
@@ -13,18 +26,11 @@ interface AddProductModalProps {
   categoryName: string;
   isOpen: boolean;
   onClose: () => void;
-  onSuccess?: (product: SmartCreateProduct) => void;
+  onSuccess?: (product: CreatedProduct) => void;
 }
 
-type SmartCreateProduct = {
-  id: string;
-  name: string;
-  emoji: string;
-  nameEn?: string | null;
-  categoryId?: string;
-  isCustom?: boolean;
-  imageUrl?: string | null;
-};
+const primaryButton =
+  'flex flex-1 items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-purple-500 to-indigo-600 px-4 py-3 font-semibold text-white transition-all hover:from-purple-600 hover:to-indigo-700 disabled:cursor-not-allowed disabled:opacity-50';
 
 export default function AddProductModal({
   categoryId,
@@ -34,92 +40,137 @@ export default function AddProductModal({
   onSuccess,
 }: AddProductModalProps) {
   const [productName, setProductName] = useState('');
-  const [isCreating, setIsCreating] = useState(false);
+  const [busy, setBusy] = useState<'create' | 'add' | null>(null);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
+  const [addedToList, setAddedToList] = useState<string | null>(null);
+  // The server's answer to a press; it replaces the hints until the name changes.
+  const [answer, setAnswer] = useState<CreateChoice | null>(null);
   const [emojiTarget, setEmojiTarget] = useState<{
     offer: PendingEmojiOffer;
     id: string;
     name: string;
   } | null>(null);
-  const createPending = useRef(false);
+  const pending = useRef(false);
   const router = useRouter();
+  const { data: session } = useSession();
+  const { activeListId } = useActiveList();
+  const addCard = useAddCardToList();
   const t = useTranslations('catalog');
   const tCommon = useTranslations('common');
   const locale = useLocale();
+  const name = productName.trim();
+  const search = useCardSearch(isOpen ? productName : '');
 
   if (!isOpen) return null;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (createPending.current) return;
+  const choice = answer?.name === name ? answer : null;
+  const cards = choice?.cards ?? search.cards;
+  const hasExact = choice
+    ? choice.cards.length > 0 && !choice.canReject
+    : cards.some(({ match }) => match === 'exact');
+  // Nobody may create before the search has answered for this very name.
+  const canCreate = !!choice || search.status === 'ready';
+
+  const run = async (kind: 'create' | 'add', action: () => Promise<void>) => {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(kind);
     setError('');
     setStatus('');
+    setAddedToList(null);
     setEmojiTarget(null);
-
-    if (!productName.trim()) {
-      setError(t('addProduct.nameRequired'));
-      return;
-    }
-
-    createPending.current = true;
-    setIsCreating(true);
-
     try {
-      const res = await fetch('/api/products/smart-create', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          productName: productName.trim(),
-          categoryId,
-        }),
+      await action();
+    } finally {
+      pending.current = false;
+      setBusy(null);
+    }
+  };
+
+  const refreshCatalog = (product: CreatedProduct) => {
+    // The catalog write has completed. Consumer/cache/navigation housekeeping cannot
+    // relabel it as a failed create and encourage a second create request.
+    try {
+      void Promise.resolve(onSuccess?.(product)).catch((error: unknown) => {
+        console.error('Error refreshing created product:', error);
       });
+    } catch (error) {
+      console.error('Error refreshing created product:', error);
+    }
+    try {
+      router.refresh();
+    } catch (error) {
+      console.error('Error refreshing catalog:', error);
+    }
+  };
 
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.error || t('addProduct.createFailed'));
-      }
-
-      const createdName = localizedName(data.product, locale);
-      if (data.exists) {
-        setStatus(t('addProduct.exists', { name: createdName }));
-      } else {
-        const message = `${t('addProduct.created', { name: createdName })} ${data.product.emoji}`;
-        if (data.emojiOffer)
-          setEmojiTarget({ offer: data.emojiOffer, id: data.product.id, name: createdName });
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name || !canCreate || hasExact) return;
+    void run('create', async () => {
+      try {
+        const result = await smartCreate({
+          name,
+          shown: cards,
+          draft: choice?.draft,
+          categoryId,
+        });
+        if (result.kind === 'choice') {
+          setAnswer(result.choice);
+          return;
+        }
+        if (result.kind === 'exists') {
+          setAnswer({ name, message: '', cards: [result.card], canReject: false });
+          return;
+        }
+        const createdName = localizedName(result.product, locale);
+        if (result.emojiOffer) {
+          setEmojiTarget({ offer: result.emojiOffer, id: result.product.id, name: createdName });
+        }
         // The model's own `reasoning` is free English text whatever the interface language, so it
         // stays a diagnostic field of the response and is not shown to the shopper.
-        setStatus(message);
+        setStatus(t('addProduct.created', { name: createdName }));
+        setProductName('');
+        setAnswer(null);
+        refreshCatalog(result.product);
+      } catch (error) {
+        setError(
+          error instanceof ServerMessageError ? error.message : t('addProduct.createFailed')
+        );
       }
+    });
+  };
 
-      setProductName('');
-      // The catalog write has completed. Consumer/cache/navigation housekeeping cannot
-      // relabel it as a failed create and encourage a second create request.
-      try {
-        void Promise.resolve(onSuccess?.(data.product)).catch((error: unknown) => {
-          console.error('Error refreshing created product:', error);
-        });
-      } catch (error) {
-        console.error('Error refreshing created product:', error);
-      }
-      try {
-        router.refresh();
-      } catch (error) {
-        console.error('Error refreshing catalog:', error);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t('addProduct.genericError'));
-    } finally {
-      createPending.current = false;
-      setIsCreating(false);
+  const handlePick = (card: ProductCard) => {
+    if (!session?.user) {
+      router.push('/login');
+      return;
     }
+    if (!activeListId) {
+      setError(t('shared.selectListFirst'));
+      return;
+    }
+    void run('add', async () => {
+      try {
+        await addCard.mutateAsync({ listId: activeListId, card });
+        setStatus(t('addProduct.added', { name: cardName(card, locale) }));
+        setAddedToList(activeListId);
+        setProductName('');
+        setAnswer(null);
+      } catch (error) {
+        console.error('Error adding a card:', error);
+        setError(t('shared.addProductFailed'));
+      }
+    });
   };
 
   const handleClose = () => {
     setProductName('');
     setError('');
     setStatus('');
+    setAddedToList(null);
+    setAnswer(null);
     setEmojiTarget(null);
     onClose();
   };
@@ -128,14 +179,14 @@ export default function AddProductModal({
     <Modal
       label={t('addProduct.title')}
       onClose={handleClose}
-      closeDisabled={isCreating}
+      closeDisabled={!!busy}
       className="max-w-md"
     >
       <div className="modal-header flex justify-between items-center">
         <h2 className="text-2xl font-bold text-gray-900">{t('addProduct.title')}</h2>
         <button
           onClick={handleClose}
-          disabled={isCreating}
+          disabled={!!busy}
           aria-label={tCommon('close')}
           className="text-gray-400 hover:text-gray-600 text-2xl leading-none"
         >
@@ -160,11 +211,14 @@ export default function AddProductModal({
               type="text"
               id="productName"
               value={productName}
-              onChange={(e) => setProductName(e.target.value)}
+              onChange={(e) => {
+                setProductName(e.target.value);
+                setError('');
+              }}
               placeholder={t('addProduct.namePlaceholder')}
               className="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-gray-900"
               autoFocus
-              disabled={isCreating}
+              disabled={!!busy}
             />
             {error && (
               <p role="alert" className="text-red-500 text-sm mt-2">
@@ -177,9 +231,45 @@ export default function AddProductModal({
                 className="bg-green-50 border border-green-200 rounded-lg p-4 text-green-800 text-sm mt-2"
               >
                 {status}
+                {addedToList && (
+                  <Link href={`/lists/${addedToList}`} className="ml-2 underline">
+                    {t('search.openList')}
+                  </Link>
+                )}
               </p>
             )}
           </div>
+
+          {name && (
+            <div className="mb-4 space-y-3 text-sm text-gray-700">
+              {!choice && search.status === 'searching' && <p>{t('shared.searchChecking')}</p>}
+              {!choice && search.status === 'failed' && (
+                <p role="alert" className="text-red-600">
+                  {t('shared.searchFailed')}
+                </p>
+              )}
+              {hasExact ? (
+                <p role="status">{t('shared.exactExists')}</p>
+              ) : choice ? (
+                <p role="status">{choice.message}</p>
+              ) : (
+                cards.length > 0 && <p>{t('shared.existingCards')}</p>
+              )}
+              <ProductCardList
+                cards={cards}
+                label={t('shared.existingCards')}
+                disabled={!!busy}
+                onPick={handlePick}
+              />
+              {choice?.draft && !hasExact && (
+                <p>
+                  {t('shared.newProduct', {
+                    name: draftName(choice.draft, locale),
+                  })}
+                </p>
+              )}
+            </div>
+          )}
 
           {emojiTarget && (
             <PendingEmojiActions
@@ -202,32 +292,35 @@ export default function AddProductModal({
             </ul>
           </div>
         </ModalBody>
-        <ModalFooter className="flex gap-3">
+        <ModalFooter className="flex flex-col-reverse gap-3 sm:flex-row">
           <button
             type="button"
             onClick={handleClose}
-            disabled={isCreating}
+            disabled={!!busy}
             className="flex-1 px-4 py-3 border-2 border-gray-300 text-gray-700 rounded-lg font-semibold hover:bg-gray-50 transition-colors disabled:opacity-50"
           >
             {tCommon('cancel')}
           </button>
-          <button
-            type="submit"
-            disabled={isCreating || !productName.trim()}
-            className="flex-1 px-4 py-3 bg-gradient-to-r from-purple-500 to-indigo-600 hover:from-purple-600 hover:to-indigo-700 text-white rounded-lg font-semibold transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-          >
-            {isCreating ? (
-              <>
-                <span className="animate-spin">⏳</span>
-                <span>{t('addProduct.creating')}</span>
-              </>
-            ) : (
-              <>
-                <span>✨</span>
-                <span>{t('addProduct.create')}</span>
-              </>
-            )}
-          </button>
+          {name && !choice && search.status === 'failed' ? (
+            <button type="button" onClick={search.retry} className={primaryButton}>
+              {t('shared.searchRetry')}
+            </button>
+          ) : (
+            !hasExact && (
+              <button type="submit" disabled={!!busy || !canCreate} className={primaryButton}>
+                {busy === 'create' && <span className="animate-spin">⏳</span>}
+                <span>
+                  {busy === 'create'
+                    ? t('addProduct.creating')
+                    : !canCreate
+                      ? t('addProduct.create')
+                      : cards.length > 0
+                        ? t('shared.notThisProduct')
+                        : t('shared.noSimilarCreate')}
+                </span>
+              </button>
+            )
+          )}
         </ModalFooter>
       </form>
     </Modal>

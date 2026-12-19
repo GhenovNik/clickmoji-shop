@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseImportLine, parseImportText } from './import-lines';
+import { importLineAt, parseImportLine, parseImportText, withoutImportLine } from './import-lines';
 
 describe('parseImportLine (AGE-1979, FR-9)', () => {
   it.each([
@@ -47,5 +47,40 @@ describe('parseImportLine (AGE-1979, FR-9)', () => {
   it('drops only lines without a letter', () => {
     const lines = parseImportText('Молоко 2 шт\r\n\n---\n 12 \nХлеб');
     expect(lines.map(({ text }) => text)).toEqual(['Молоко 2 шт', 'Хлеб']);
+  });
+});
+
+describe('the line under the caret', () => {
+  const text = 'молоко 2 л\n- сыр, хлеб 2 шт; соль\n\nчай';
+  const at = (word: string) => importLineAt(text, text.indexOf(word) + word.length)!;
+
+  it('finds the line, and the part of a composite line', () => {
+    expect(at('молоко').line).toMatchObject({ name: 'Молоко', note: '2 л', parts: [] });
+    expect(importLineAt(text, 0)?.line.name).toBe('Молоко');
+    for (const [word, part] of [
+      ['сыр', 0],
+      ['хлеб', 1],
+      ['2 шт', 1],
+      ['соль', 2],
+    ] as const) {
+      expect(at(word).part).toBe(part);
+    }
+    expect(importLineAt(text, text.indexOf('чай') - 1)).toBeNull();
+    expect(importLineAt('', 0)).toBeNull();
+    expect(importLineAt('12\nмолоко', 1)).toBeNull();
+  });
+
+  it.each([
+    ['молоко', undefined, '- сыр, хлеб 2 шт; соль\n\nчай'],
+    ['чай', undefined, 'молоко 2 л\n- сыр, хлеб 2 шт; соль\n'],
+    ['сыр', undefined, 'молоко 2 л\n\nчай'],
+    ['сыр', 0, 'молоко 2 л\nхлеб 2 шт, соль\n\nчай'],
+    ['хлеб', 1, 'молоко 2 л\nсыр, соль\n\nчай'],
+  ])('removes "%s" (part %s) and nothing else', (word, part, expected) => {
+    expect(withoutImportLine(text, at(word), part)).toBe(expected);
+  });
+
+  it('removes the only line', () => {
+    expect(withoutImportLine('молоко', importLineAt('молоко', 3)!)).toBe('');
   });
 });

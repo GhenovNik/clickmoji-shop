@@ -10,7 +10,7 @@ import type {
 } from '@/lib/import-request';
 import { lockOwnedList } from '@/lib/list-lock';
 import type { CatalogLocale } from '@/lib/product-image';
-import type { ProductCard } from '@/lib/product-card';
+import { cardName, type ProductCard } from '@/lib/product-card';
 import { decide, mergeCards, type Decision, type ProductDraft } from '@/lib/product-choice';
 import { mergeNotes } from '@/lib/product-name';
 import type { ParsedShoppingListProduct } from '@/lib/services/ai-products';
@@ -141,13 +141,6 @@ export async function planLines(context: ImportContext, tasks: LineTask[]): Prom
     });
     return { ...task, decision, picked: pickedCard(task) };
   });
-}
-
-function cardName(card: ProductCard, locale: CatalogLocale) {
-  const product = localizedName(card, locale);
-  return card.matchedVariant
-    ? `${product} (${localizedName(card.matchedVariant, locale)})`
-    : product;
 }
 
 function issue(

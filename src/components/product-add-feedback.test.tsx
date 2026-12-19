@@ -154,6 +154,9 @@ function assertRetained(path: Path) {
   }
 }
 
+// Pressing "create" after an empty search is the confirmation the server asks for.
+const createBody = (name: string) => ({ productName: name, confirmation: { name, rejected: [] } });
+
 const listRequests = () =>
   fetchMock.mock.calls.filter(([url]) => url === '/api/lists/list-1/items');
 
@@ -503,7 +506,7 @@ describe('AI completed operation ownership', () => {
       await waitFor(() =>
         expect(mocks.router.push).toHaveBeenCalledExactlyOnceWith('/lists/list-1')
       );
-      expect(createRequests().map(bodyOf)).toEqual([{ productName: 'milk' }]);
+      expect(createRequests().map(bodyOf)).toEqual([createBody('milk')]);
       expect(allListRequests().map(([url]) => url)).toEqual([
         '/api/lists/list-1/items',
         '/api/lists/list-1/items',
@@ -540,10 +543,7 @@ describe('AI completed operation ownership', () => {
     addResponse = async () => json({ createdItems: [{ id: 'item-2' }] });
     fireEvent.click(screen.getByRole('button', { name: 'Retry list add' }));
     await waitFor(() => expect(mocks.router.push).toHaveBeenCalledExactlyOnceWith('/lists/list-2'));
-    expect(createRequests().map(bodyOf)).toEqual([
-      { productName: 'milk' },
-      { productName: 'cream' },
-    ]);
+    expect(createRequests().map(bodyOf)).toEqual([createBody('milk'), createBody('cream')]);
     expect(allListRequests().map(([url]) => url)).toEqual([
       '/api/lists/list-1/items',
       '/api/lists/list-2/items',
@@ -569,7 +569,7 @@ describe('AI catalog create followed by list add', () => {
     addResponse = async () => json({ createdItems: [{ id: 'item-1' }] });
     fireEvent.click(screen.getByRole('button', { name: 'Retry list add' }));
     await waitFor(() => expect(mocks.router.push).toHaveBeenCalledExactlyOnceWith('/lists/list-1'));
-    expect(createRequests().map(bodyOf)).toEqual([{ productName: 'milk' }]);
+    expect(createRequests().map(bodyOf)).toEqual([createBody('milk')]);
     expect(listRequests().map(bodyOf)).toEqual(
       Array(2).fill({ items: [{ productId: 'milk', variantId: null }] })
     );
@@ -586,10 +586,7 @@ describe('AI catalog create followed by list add', () => {
     addResponse = async () => json({ createdItems: [{ id: 'item-1' }] });
     fireEvent.click(button());
     await waitFor(() => expect(mocks.router.push).toHaveBeenCalledExactlyOnceWith('/lists/list-1'));
-    expect(createRequests().map(bodyOf)).toEqual([
-      { productName: 'milk' },
-      { productName: 'milk' },
-    ]);
+    expect(createRequests().map(bodyOf)).toEqual([createBody('milk'), createBody('milk')]);
     expect(listRequests().map(bodyOf)).toEqual([
       { items: [{ productId: 'milk', variantId: null }] },
     ]);
@@ -633,7 +630,7 @@ describe('AI catalog create followed by list add', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'created in the catalog, but could not be added to the list'
     );
-    expect(createRequests().map(bodyOf)).toEqual([{ productName: 'milk' }]);
+    expect(createRequests().map(bodyOf)).toEqual([createBody('milk')]);
     fireEvent.click(screen.getByRole('button', { name: /Retry list add/ }));
     await waitFor(() => expect(listRequests()).toHaveLength(2));
     expect(await screen.findByRole('alert')).toHaveTextContent('created in the catalog');
@@ -668,10 +665,7 @@ describe('AI catalog create followed by list add', () => {
     fireEvent.click(screen.getByRole('button', { name: /Create with AI/ }));
     await waitFor(() => expect(createRequests()).toHaveLength(2));
     await waitFor(() => expect(listRequests()).toHaveLength(2));
-    expect(createRequests().map(bodyOf)).toEqual([
-      { productName: 'milk' },
-      { productName: 'cream' },
-    ]);
+    expect(createRequests().map(bodyOf)).toEqual([createBody('milk'), createBody('cream')]);
     expect(bodyOf(listRequests()[1])).toEqual({ items: [{ productId: 'cream', variantId: null }] });
   });
 
@@ -1024,6 +1018,13 @@ function ListReadHarness() {
 }
 
 describe('catalog create feedback (not a list add)', () => {
+  // The button appears once the search has answered that nothing similar exists (AGE-1979).
+  const createButton = () =>
+    screen.findByRole('button', { name: 'No similar items. Create a new one' });
+  beforeEach(() => {
+    searchResults = [];
+  });
+
   it.each(['callback throws', 'callback rejects', 'refresh throws'] as const)(
     'preserves catalog success when post-create housekeeping %s and guards reentrant submits',
     async (failure) => {
@@ -1047,12 +1048,14 @@ describe('catalog create feedback (not a list add)', () => {
         />
       );
       fireEvent.change(screen.getByLabelText('Item name'), { target: { value: 'milk' } });
-      const create = screen.getByRole('button', { name: /Create$/ });
+      const create = await createButton();
       act(() => {
         fireEvent.click(create);
         fireEvent.click(create);
       });
-      expect(createRequests().map(bodyOf)).toEqual([{ productName: 'milk', categoryId: 'dairy' }]);
+      expect(createRequests().map(bodyOf)).toEqual([
+        { ...createBody('milk'), categoryId: 'dairy' },
+      ]);
       await act(async () => pending.finish(json({ product })));
       expect(await screen.findByRole('status')).toHaveTextContent('has been created');
       expect(screen.queryByRole('alert')).toBeNull();
@@ -1063,9 +1066,8 @@ describe('catalog create feedback (not a list add)', () => {
   );
 
   it.each([
-    { exists: true, customEmojiGenerated: false, text: 'already exists' },
-    { exists: false, customEmojiGenerated: true, text: 'has been created' },
-    { exists: false, customEmojiGenerated: false, text: 'has been created' },
+    { customEmojiGenerated: true, text: 'has been created' },
+    { customEmojiGenerated: false, text: 'has been created' },
   ])('shows nonblocking success for $text / custom=$customEmojiGenerated', async (result) => {
     createResponse = async () => json({ ...result, product });
     const onSuccess = vi.fn();
@@ -1080,7 +1082,7 @@ describe('catalog create feedback (not a list add)', () => {
       />
     );
     fireEvent.change(screen.getByLabelText('Item name'), { target: { value: 'milk' } });
-    fireEvent.click(screen.getByRole('button', { name: /Create$/ }));
+    fireEvent.click(await createButton());
     expect(await screen.findByRole('status')).toHaveTextContent(result.text);
     expect(screen.getByRole('status')).toBeVisible();
     expect(onSuccess).toHaveBeenCalledExactlyOnceWith(product);
@@ -1095,7 +1097,7 @@ describe('catalog create feedback (not a list add)', () => {
         finish = resolve;
       });
     fireEvent.change(screen.getByLabelText('Item name'), { target: { value: 'cream' } });
-    fireEvent.click(screen.getByRole('button', { name: /Create$/ }));
+    fireEvent.click(await createButton());
     expect(screen.queryByRole('status')).toBeNull();
     await act(async () => {
       finish(json({ error: 'Try again' }, 500));

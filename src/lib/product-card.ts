@@ -1,3 +1,6 @@
+import { localizedName } from '@/lib/catalog-name';
+import { productImageUrl, type CatalogLocale } from '@/lib/product-image';
+
 // The one shape of an existing product or variant in hints and answers (AGE-1979). The picture is
 // chosen from the stored fields by `productImageUrl`; a stored Unicode emoji is never a part of it.
 
@@ -32,4 +35,18 @@ export type ProductCard = CardVariant & {
 /** The id a person accepts or rejects: the variant's when the card is a variant. */
 export function cardId(card: Pick<ProductCard, 'id' | 'matchedVariant'>): string {
   return card.matchedVariant?.id ?? card.id;
+}
+
+/** "Product" or "Product (Variant)" in the interface language. */
+export function cardName(card: ProductCard, locale: CatalogLocale): string {
+  const product = localizedName(card, locale);
+  return card.matchedVariant
+    ? `${product} (${localizedName(card.matchedVariant, locale)})`
+    : product;
+}
+
+/** The variant's own picture, then the product's, then null for the placeholder. */
+export function cardImageUrl(card: ProductCard, locale: CatalogLocale): string | null {
+  const own = card.matchedVariant && productImageUrl(card.matchedVariant, locale);
+  return own || productImageUrl(card, locale);
 }
