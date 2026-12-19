@@ -55,6 +55,7 @@
     "audit:prod": "npm audit --omit=dev --audit-level=high",
     "audit:all": "tsx scripts/audit-check.ts",
     "audit:catalog-images": "tsx scripts/audit-catalog-images.ts",
+    "report:missing-pictures": "tsx scripts/report-missing-pictures.ts",
     "db:repair-catalog-images": "tsx scripts/repair-catalog-images.ts",
     "test:repair-catalog-postgres": "tsx scripts/test-catalog-image-repair-postgres.ts",
     "check": "prisma generate && npm run typecheck && npm run lint && npm run test",
