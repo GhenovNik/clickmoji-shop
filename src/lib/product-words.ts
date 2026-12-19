@@ -1,0 +1,65 @@
+import { PRODUCT_WORD_GROUPS } from './product-synonyms';
+
+// The one definition of "a word of a product name" for the catalogue search, the confirmation of a
+// new product and the import window. It is pure, so the server and the browser run the same code.
+
+// Letters written with a mark that does not change the word for the search. `й` and `ñ` are
+// letters of their own and are not listed. `ё` is read as `е`.
+export const FOLDED_LETTERS = 'ёáàâäãåéèêëíìîïóòôöõúùûüçý';
+export const FOLDED_TO = 'еaaaaaaeeeeiiiiooooouuuucy';
+
+const folding = new Map([...FOLDED_LETTERS].map((letter, index) => [letter, FOLDED_TO[index]]));
+
+// A prefix shorter than this reaches a synonym too easily ("ma" would mean "manzana" and "apple").
+const MIN_SYNONYM_PREFIX = 3;
+
+function fold(value: string): string {
+  return value
+    .normalize('NFC')
+    .toLowerCase()
+    .replace(/./gu, (letter) => folding.get(letter) ?? letter);
+}
+
+/** The words of a name in their written order, without case, punctuation and marks. */
+export function productWords(value: string): string[] {
+  return fold(value).match(/[\p{L}\p{N}]+/gu) ?? [];
+}
+
+const GROUPS = PRODUCT_WORD_GROUPS.map((group) => productWords(group));
+const groupOf = new Map(GROUPS.flatMap((group, index) => group.map((word) => [word, index])));
+
+/** One key for all words of a synonym group; a word outside the dictionary is its own key. */
+export function wordKey(word: string): string {
+  const group = groupOf.get(word);
+  return group === undefined ? word : `#${group}`;
+}
+
+/**
+ * Compares two names the way a confirmation does: the same words in the same order. A name
+ * without any letter or digit is compared as it was typed.
+ */
+export function nameKey(value: string): string {
+  return productWords(value).join(' ') || value.trim();
+}
+
+/** The synonyms a typed word may stand for, whole or as the beginning of a group member. */
+export function synonymsOf(word: string): string[] {
+  const exact = groupOf.get(word);
+  const groups = new Set(exact === undefined ? [] : [exact]);
+  if (word.length >= MIN_SYNONYM_PREFIX) {
+    for (const [member, index] of groupOf) if (member.startsWith(word)) groups.add(index);
+  }
+  return [...groups].flatMap((index) => GROUPS[index]);
+}
+
+/** A typed word is found when a card word starts with it or is one of its synonyms. */
+export function wordMatcher(word: string): (cardWord: string) => boolean {
+  const synonyms = new Set(synonymsOf(word));
+  return (cardWord) => cardWord.startsWith(word) || synonyms.has(cardWord);
+}
+
+export function sameWordSet(a: readonly string[], b: readonly string[]): boolean {
+  const left = new Set(a.map(wordKey));
+  const right = new Set(b.map(wordKey));
+  return left.size > 0 && left.size === right.size && [...left].every((key) => right.has(key));
+}

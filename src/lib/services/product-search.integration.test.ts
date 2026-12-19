@@ -89,4 +89,172 @@ describe.skipIf(!url)('searchProducts on PostgreSQL', () => {
       imageUrl: null,
     });
   });
+
+  describe('existing cards (AGE-1979)', () => {
+    // Letters only, so the suffix stays a part of the word it is attached to.
+    const tag = suffix.replace(/\d/g, 'x');
+    const users: string[] = [];
+    let honeycrisp: { id: string };
+    let appleProduct: { id: string };
+
+    const find = (term: string, userId: string | null = null, locale: 'ru' | 'en' = 'ru') =>
+      searchProducts({ term, userId, locale });
+    const cards = async (term: string, userId: string | null = null) =>
+      (await find(term, userId)).map((card) => [
+        card.match,
+        card.matchedVariant?.name ?? card.name,
+      ]);
+
+    beforeAll(async () => {
+      for (const who of ['owner', 'stranger']) {
+        const email = `${who}-${suffix}@example.test`;
+        users.push((await db.user.create({ data: { email } })).id);
+      }
+      const base = { emoji: '🧪', categoryId };
+      const apple = await db.product.create({
+        data: {
+          ...base,
+          name: 'Яблоко',
+          nameEn: 'Apple',
+          variants: {
+            create: [
+              { name: `Ханикрисп${tag}`, nameEn: `Honeycrisp${tag}`, emoji: '🍎' },
+              { name: `Голден${tag}`, nameEn: `Golden${tag}`, emoji: '🍏' },
+            ],
+          },
+        },
+        include: { variants: true },
+      });
+      honeycrisp = apple.variants.find((variant) => variant.name.startsWith('Ханикрисп'))!;
+      appleProduct = { id: apple.id };
+      await db.product.create({
+        data: { ...base, name: `Мёд ${tag} липовый`, nameEn: `Linden ${tag} honey` },
+      });
+      await db.product.create({
+        data: { ...base, name: `Соус ${tag}`, nameEn: `Pina${tag.slice(0, 1)} ${tag} dip` },
+      });
+      await db.product.create({
+        data: {
+          ...base,
+          name: `Секрет${tag}`,
+          nameEn: `Secret${tag}`,
+          isGlobal: false,
+          createdById: users[0],
+          variants: {
+            create: { name: `Тайный${tag}`, nameEn: `Hidden${tag}`, emoji: '🧪' },
+          },
+        },
+      });
+    });
+
+    afterAll(async () => {
+      await db?.user.deleteMany({ where: { id: { in: users } } });
+    });
+
+    it.each([
+      ['яблоко ханикрисп', 'exact'],
+      ['Honeycrisp apple', 'exact'],
+      ['ханикрисп яблоко', 'exact'],
+      ['ХАНИКРИСП', 'exact'],
+      ['manzana honeycrisp', 'exact'],
+      ['ябло хани', 'words'],
+    ])('AC-1, AC-2: "%s" puts the Honeycrisp variant first', async (typed, match) => {
+      // The tag keeps this file's Honeycrisp apart from any other one in the database.
+      const term = typed.replace(/(ханикрисп|honeycrisp)/iu, `$1${tag}`);
+      const [first] = await find(term);
+      expect(first).toMatchObject({
+        match,
+        id: appleProduct.id,
+        matchedVariant: {
+          id: honeycrisp.id,
+          name: `Ханикрисп${tag}`,
+          nameEn: `Honeycrisp${tag}`,
+          imageUrl: null,
+        },
+      });
+    });
+
+    it('does not report a variant when only the words of its product match', async () => {
+      const apples = (await find('яблоко')).filter(({ id }) => id === appleProduct.id);
+      expect(apples).toHaveLength(1);
+      expect(apples[0]).toMatchObject({ match: 'exact', matchedVariant: null });
+    });
+
+    it('classes exact, words and fuzzy matches and returns them in this order', async () => {
+      expect(await cards(`ЛИПОВЫЙ, мед ${tag}`)).toContainEqual(['exact', `Мёд ${tag} липовый`]);
+      expect(await cards(`мед ${tag}`)).toContainEqual(['words', `Мёд ${tag} липовый`]);
+      expect(await cards(`ханикрипс${tag}`)).toContainEqual(['fuzzy', `Ханикрисп${tag}`]);
+      const classes = (await find('яблоко')).map((card) => card.match);
+      const order = ['exact', 'words', 'fuzzy'];
+      expect(classes).toEqual([...classes].sort((a, b) => order.indexOf(a) - order.indexOf(b)));
+    });
+
+    it('still finds the middle of a word, as a fuzzy match', async () => {
+      expect(await cards(`аникрисп${tag}`)).toContainEqual(['fuzzy', `Ханикрисп${tag}`]);
+      expect(await cards(`екрет${tag}`, users[0])).toContainEqual(['fuzzy', `Секрет${tag}`]);
+    });
+
+    it('AC-2: ñ and n are different letters', async () => {
+      const spanish = await find(`piña${tag.slice(0, 1)} ${tag}`);
+      expect(spanish.filter((card) => card.match !== 'fuzzy')).toEqual([]);
+      const plain = await find(`pina${tag.slice(0, 1)} ${tag}`);
+      expect(plain[0]).toMatchObject({ match: 'words', name: `Соус ${tag}` });
+    });
+
+    it('AC-3: a private product and its variant are found by their owner only', async () => {
+      const queries = [`секрет${tag}`, `hidden${tag}`, `секрет${tag} тайный${tag}`];
+      for (const term of queries) {
+        expect((await find(term, users[0]))[0]).toMatchObject({
+          match: 'exact',
+          name: `Секрет${tag}`,
+        });
+        for (const userId of [users[1], null]) {
+          const names = (await find(term, userId)).map((card) => card.name);
+          expect(names).not.toContain(`Секрет${tag}`);
+        }
+      }
+    });
+
+    it('keeps the ten products of the former ranking when variants match better', async () => {
+      const word = `сорт${tag}`;
+      const base = { emoji: '🧪', categoryId };
+      for (let index = 0; index < 10; index += 1) {
+        await db.product.create({
+          data: { ...base, name: `Ж${index} не${word}`, nameEn: `${tag}-${index}` },
+        });
+      }
+      await db.product.create({
+        data: {
+          ...base,
+          name: `Носитель${tag}`,
+          nameEn: `Carrier${tag}`,
+          variants: {
+            create: Array.from({ length: 12 }, (_, index) => ({
+              name: `${word} ${index}`,
+              nameEn: `kind ${index}`,
+              emoji: '🧪',
+            })),
+          },
+        },
+      });
+      const found = await find(word);
+      expect(found[0].matchedVariant).not.toBeNull();
+      expect(found.filter((card) => card.name.endsWith(`не${word}`))).toHaveLength(10);
+    });
+
+    it('searches many names at once with the same answers', async () => {
+      const { searchManyProducts } = await import('./product-search');
+      const terms = [`ханикрисп${tag}`, '', `мед ${tag}`, `ханикрисп${tag}`];
+      const many = await searchManyProducts({ terms, userId: null, locale: 'ru' });
+      expect(many).toEqual(await Promise.all(terms.map((term) => find(term))));
+    });
+
+    it('AC-6: carries no emoji of a product or a variant', async () => {
+      const [card] = await find(`ханикрисп${tag}`);
+      expect(card).not.toHaveProperty('emoji');
+      expect(card.matchedVariant).not.toHaveProperty('emoji');
+      expect(card.variants[0]).not.toHaveProperty('emoji');
+      expect(card.category.emoji).toBe('🧪');
+    });
+  });
 });

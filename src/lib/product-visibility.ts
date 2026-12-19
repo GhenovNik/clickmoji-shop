@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 
 /**
  * Products a user may see: every global product plus the private ones they created.
@@ -8,6 +8,16 @@ export function visibleProductsWhere(userId: string | null | undefined): Prisma.
   return {
     OR: [{ isGlobal: true }, ...(userId ? [{ createdById: userId }] : [])],
   };
+}
+
+/**
+ * The same rule for raw SQL: a condition on a `products` row with the alias `p`. Change it together
+ * with `visibleProductsWhere`; no other raw query writes this condition by hand.
+ */
+export function visibleProductsSql(userId: string | null | undefined): Prisma.Sql {
+  return userId
+    ? Prisma.sql`(p."isGlobal" = true OR p."createdById" = ${userId})`
+    : Prisma.sql`p."isGlobal" = true`;
 }
 
 /**
