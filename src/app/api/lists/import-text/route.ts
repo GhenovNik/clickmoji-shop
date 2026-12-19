@@ -44,6 +44,10 @@ import {
 export const maxDuration = 60;
 
 type SavedParse = { products: ParsedShoppingListProduct[]; shownIds: string[] };
+const isSavedParse = (value: unknown): value is SavedParse => {
+  const { products, shownIds } = (value ?? {}) as Partial<SavedParse>;
+  return Array.isArray(products) && Array.isArray(shownIds);
+};
 
 // Every error this handler returns (guard, body limits, rate limit, AI quota, its own checks) is
 // marked, so the import window can tell them from a gateway's JSON error.
@@ -228,7 +232,7 @@ async function parseWithAi({
   const t = getServerTranslator(locale);
   const { categories } = context;
 
-  const claim = await store.claimParse<SavedParse>();
+  const claim = await store.claimParse(context.request.fingerprint, isSavedParse);
   if (claim.state === 'done') return claim.result;
   if (claim.state === 'unknown') return 'unknown';
 
@@ -290,7 +294,7 @@ async function parseWithAi({
     if (analysis instanceof Response) return await refuse(analysis);
 
     const result = { products: analysis.products, shownIds: catalog.map((product) => product.id) };
-    await store.saveParse(result);
+    await store.saveParse(context.request.fingerprint, result);
     return result;
   } catch (error) {
     if (!dispatched) await store.releaseParse();

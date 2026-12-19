@@ -8,17 +8,20 @@ import { sharedRedisConfigured, sharedRedisWithin } from './shared-redis';
 // request key: the fingerprint of the text and choices, later also the final response.
 // parse key:   `started` before the provider is called, then the parse result.
 //
-// Every record lives in the memory of this server instance, and in the shared Redis when it
-// answers. Redis only extends the memory to the other instances: without it the import works and a
-// repeat that lands on another instance may pay for a second parse. Duplicate rows do not depend
-// on this file at all, their ids come from `importRecordId`.
+// The memory of this server instance always knows its own requests. The shared Redis, when it
+// answers, gives the same guarantees to all instances; it never overrules the memory. Without it the
+// import works, and a repeat that lands on another instance may pay for a second parse. Duplicate
+// rows do not depend on this file at all, their ids come from `importRecordId`.
+//
+// A parse is claimed only while nobody is known to have started it. "Started, and the rest cannot
+// be confirmed" is `unknown`, whatever Redis does in between: the server never calls twice.
 //
 // An id may come from a clock that is wrong by up to the TTL in either direction, so a record
 // lives twice the TTL: it never expires while its id would still be accepted.
 const RECORD_MS = 2 * IMPORT_REQUEST_TTL_MS;
 const RECORD_SECONDS = RECORD_MS / 1000;
 const REDIS_TIMEOUT_MS = 1_000;
-const MAX_MEMORY_RECORDS = 500;
+const MAX_MEMORY_REQUESTS = 500;
 const STARTED = 'started';
 
 const digest = (...parts: string[]) =>
@@ -40,24 +43,43 @@ export function importRecordId(
   return `${kind === 'item' ? 'imi' : 'imp'}${hash.slice(0, 29)}`;
 }
 
-const memory = new Map<string, { value: string; expiresAt: number }>();
+type KnownRequest = {
+  fingerprint: string;
+  /** Redis has a record of it that this instance did not make, so a parse may run elsewhere. */
+  elsewhere?: boolean;
+  parse?: unknown;
+  response?: unknown;
+  expiresAt: number;
+};
+// Answers are large, so only the latest are kept. The other map is never shortened before its
+// records expire: forgetting a started call would let it be paid for again. Its entries are tiny,
+// and every one costs an AI call, which the hourly and daily limits and the budget bound.
+const requests = new Map<string, KnownRequest>();
+const startedParses = new Map<string, { fingerprint: string; expiresAt: number }>();
 
-function recall(key: string): string | undefined {
-  const record = memory.get(key);
-  if (record && record.expiresAt <= Date.now()) memory.delete(key);
-  return memory.get(key)?.value;
+function dropExpired(records: Map<string, { expiresAt: number }>) {
+  // A Map keeps the order of insertion, so the first record is the oldest.
+  for (const [key, { expiresAt }] of records) {
+    if (expiresAt > Date.now()) break;
+    records.delete(key);
+  }
 }
 
-function remember(key: string, value: string) {
-  memory.delete(key);
-  memory.set(key, { value, expiresAt: Date.now() + RECORD_MS });
-  // A Map keeps the order of insertion, so the first record is the oldest.
-  while (memory.size > MAX_MEMORY_RECORDS) memory.delete(memory.keys().next().value as string);
+function rememberRequest(key: string, request: Omit<KnownRequest, 'expiresAt'>): KnownRequest {
+  const known = { ...request, expiresAt: Date.now() + RECORD_MS };
+  requests.delete(key);
+  requests.set(key, known);
+  dropExpired(requests);
+  while (requests.size > MAX_MEMORY_REQUESTS) {
+    requests.delete(requests.keys().next().value as string);
+  }
+  return known;
 }
 
 /** For tests: what a repeat meets on another, or restarted, server instance. */
 export function forgetImportRequests() {
-  memory.clear();
+  requests.clear();
+  startedParses.clear();
 }
 
 export type OpenedImport =
@@ -66,19 +88,21 @@ export type OpenedImport =
 export type ParseClaim<T> =
   | { state: 'claimed' }
   | { state: 'done'; result: T }
-  /** Another call was started and its result is not known. */
+  /** Another call was started, or may have been, and its result is not known. */
   | { state: 'unknown' };
 
 export type ImportRequestStore = ReturnType<typeof importRequestStore>;
 
 /** The records of one request while one copy of it is handled. */
 export function importRequestStore(userId: string, id: string) {
-  const requestKey = `import-text:request:${userId}:${id}`;
-  const parseKey = `import-text:parse:${userId}:${id}`;
+  const memoryKey = `${userId}:${id}`;
+  const requestKey = `import-text:request:${memoryKey}`;
+  const parseKey = `import-text:parse:${memoryKey}`;
 
   // The first failure turns Redis off for the rest of this request, so an unreachable one costs
   // one short wait and not one per step.
   let redisUsable = sharedRedisConfigured();
+  /** `undefined` means that Redis gave no usable answer; a missing record reaches `read` as null. */
   async function redis<T>(read: (value: unknown) => T, ...command: Array<string | number>) {
     if (!redisUsable) return undefined;
     try {
@@ -89,72 +113,98 @@ export function importRequestStore(userId: string, id: string) {
       return undefined;
     }
   }
-  /** Creates the record in Redis, or returns the one that another instance has created. */
-  async function createOrRead<T>(key: string, value: string, read: (raw: string) => T) {
-    const created = await redis((answer) => answer, 'SET', key, value, 'EX', RECORD_SECONDS, 'NX');
-    if (created === 'OK') return undefined;
-    return redis((answer) => (typeof answer === 'string' ? read(answer) : undefined), 'GET', key);
-  }
+  /** Whether the record was created, existed before, or (`undefined`) nobody can say. */
+  const create = (key: string, value: string) =>
+    redis(
+      (answer) => {
+        if (answer !== 'OK' && answer !== null) throw new Error('Unusable answer');
+        return answer === 'OK' ? ('created' as const) : ('exists' as const);
+      },
+      'SET',
+      key,
+      value,
+      'EX',
+      RECORD_SECONDS,
+      'NX'
+    );
+  /** The JSON of an existing record. One that is gone or unreadable is `undefined`. */
+  const readJson = <T>(key: string, isUsable: (value: unknown) => value is T) =>
+    redis(
+      (answer): T | undefined => {
+        if (answer === null || answer === STARTED) return undefined;
+        const value: unknown = typeof answer === 'string' ? JSON.parse(answer) : undefined;
+        if (!isUsable(value)) throw new Error('Unusable record');
+        return value;
+      },
+      'GET',
+      key
+    );
 
-  type Record = { fingerprint: string; response?: unknown };
-  const readRecord = (raw: string): Record => {
-    const record: Partial<Record> | null = JSON.parse(raw);
-    if (typeof record?.fingerprint !== 'string') throw new Error('Unusable import record');
-    return { fingerprint: record.fingerprint, response: record.response };
-  };
+  type StoredRequest = { fingerprint: string; response?: unknown };
+  const isStoredRequest = (value: unknown): value is StoredRequest =>
+    typeof (value as StoredRequest | null)?.fingerprint === 'string';
 
   return {
     /** Registers the request before anything is written. */
     async open(fingerprint: string): Promise<OpenedImport> {
-      const judge = (record: Record): OpenedImport => {
+      const judge = (record: StoredRequest): OpenedImport => {
         if (record.fingerprint !== fingerprint) return { state: 'reused' };
         return record.response ? { state: 'done', response: record.response } : { state: 'open' };
       };
-      const known = recall(requestKey);
-      if (known) return judge(readRecord(known));
-      const own = JSON.stringify({ fingerprint });
+      dropExpired(requests);
+      dropExpired(startedParses);
+      const known = requests.get(memoryKey) ?? startedParses.get(memoryKey);
+      if (known) return judge(known);
       // Before the first `await`: a concurrent copy on this instance must already find it.
-      remember(requestKey, own);
-      const other = await createOrRead(requestKey, own, readRecord);
+      const own = rememberRequest(memoryKey, { fingerprint });
+      if ((await create(requestKey, JSON.stringify({ fingerprint }))) !== 'exists') {
+        return { state: 'open' };
+      }
+      own.elsewhere = true;
+      // Unreadable: go on. The rows cannot repeat, and `claimParse` now demands a confirmation.
+      const other = await readJson(requestKey, isStoredRequest);
       if (!other) return { state: 'open' };
-      remember(requestKey, JSON.stringify(other));
+      Object.assign(own, { fingerprint: other.fingerprint, response: other.response });
       return judge(other);
     },
 
     /** Only one caller on this instance, and one on all of them with Redis, gets `claimed`. */
-    async claimParse<T>(): Promise<ParseClaim<T>> {
-      const known = recall(parseKey);
-      if (known) {
-        return known === STARTED
-          ? { state: 'unknown' }
-          : { state: 'done', result: JSON.parse(known) };
+    async claimParse<T>(
+      fingerprint: string,
+      isResult: (value: unknown) => value is T
+    ): Promise<ParseClaim<T>> {
+      const request = requests.get(memoryKey);
+      if (request && isResult(request.parse)) return { state: 'done', result: request.parse };
+
+      if (!startedParses.has(memoryKey)) {
+        // Before the first `await`, and kept unless the call is known not to have started.
+        startedParses.set(memoryKey, { fingerprint, expiresAt: Date.now() + RECORD_MS });
+        const claim = await create(parseKey, STARTED);
+        // Without Redis only a request that nobody else is known to have is claimed.
+        if (claim === 'created' || (!claim && !request?.elsewhere)) return { state: 'claimed' };
       }
-      remember(parseKey, STARTED);
-      const other = await createOrRead(parseKey, STARTED, (raw): ParseClaim<T> =>
-        raw === STARTED ? { state: 'unknown' } : { state: 'done', result: JSON.parse(raw) }
-      );
-      if (!other) return { state: 'claimed' };
-      // Another instance owns the call, and may still finish it: ask Redis again next time.
-      memory.delete(parseKey);
-      return other;
+      const result = await readJson(parseKey, isResult);
+      if (result === undefined) return { state: 'unknown' };
+      if (request) request.parse = result;
+      return { state: 'done', result };
     },
 
-    async saveParse(result: unknown) {
-      const value = JSON.stringify(result);
-      remember(parseKey, value);
-      await redis(() => undefined, 'SET', parseKey, value, 'KEEPTTL', 'XX');
+    async saveParse(fingerprint: string, result: unknown) {
+      const { elsewhere } = requests.get(memoryKey) ?? {};
+      rememberRequest(memoryKey, { fingerprint, elsewhere, parse: result });
+      await redis(() => undefined, 'SET', parseKey, JSON.stringify(result), 'KEEPTTL', 'XX');
     },
 
     /** Only for a claim whose provider call never started. */
     async releaseParse() {
-      memory.delete(parseKey);
+      startedParses.delete(memoryKey);
       await redis(() => undefined, 'DEL', parseKey);
     },
 
     /** Without it a repeat rebuilds the answer from the written rows and the saved parse. */
     async saveResponse(fingerprint: string, response: unknown) {
+      rememberRequest(memoryKey, { ...requests.get(memoryKey), fingerprint, response });
       const value = JSON.stringify({ fingerprint, response });
-      remember(requestKey, value);
       await redis(() => undefined, 'SET', requestKey, value, 'EX', RECORD_SECONDS);
     },
   };

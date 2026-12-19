@@ -353,10 +353,12 @@ The import window makes an id for each logical request (the id plus the exact te
 the shared Redis when that answers. Parsing does not depend on Redis: if it is not configured, does
 not answer within one second or answers with something unusable, the request goes on with the memory.
 
-While the record is available, the same request returns the former result, a simultaneous copy does
-not start a second call, and the same id with another text is refused (`409`). If a call was started
-and its result is not known, the line is reported as `unknown` and the server does not call again.
-A request older than 24 hours is refused (`409`).
+On one instance, whatever Redis does between the attempts, the same request returns the former
+result, a simultaneous copy does not start a second call, and the same id with another text is
+refused (`409`). With Redis the same holds for all instances. If a call was started, here or on
+another instance, and its result cannot be read, the line is reported as `unknown` and the server
+does not call again. The memory drops old answers first, but never a started call while its id is
+still accepted. A request older than 24 hours is refused (`409`).
 
 These hold in every case, with or without a record:
 

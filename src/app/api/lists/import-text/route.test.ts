@@ -678,6 +678,153 @@ describe('FR-10: the same request again', () => {
     expect(Number(seconds) * 1000).toBeGreaterThanOrEqual(2 * IMPORT_REQUEST_TTL_MS);
   });
 
+  describe('Redis changes between the attempts, after the provider was called', () => {
+    const noRedis = () => vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
+    const down = () => (redis.fail = () => true);
+    const lostParse = () => {
+      doubles.reply = () => {
+        throw new Error('socket closed');
+      };
+    };
+    type Attempt = Awaited<ReturnType<typeof send>>;
+    const expectOneCall = (repeats: Attempt[], kind: string) => {
+      for (const { status, unresolved } of repeats) {
+        expect(status).toBe(200);
+        expect(unresolved).toMatchObject([{ text: 'тархун', kind }]);
+      }
+      expect(doubles.prompts.length).toBeLessThanOrEqual(1);
+      expect(doubles.quota.mock.calls.length).toBeLessThanOrEqual(1);
+      expect(items()).toEqual([['milk', '2 л']]);
+    };
+
+    it.each([
+      ['a saved result', 'new', () => reply([tarragon])],
+      ['a lost result', 'unknown', lostParse],
+    ])('present, then gone: %s', async (_name, kind, provider) => {
+      provider();
+      const request = mixed();
+      const first = await send(request);
+      down();
+      expectOneCall([first, await send(request), await send(request)], kind);
+      expect(doubles.quota).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['a saved result', 'new', () => reply([tarragon])],
+      ['a lost result', 'unknown', lostParse],
+    ])('absent, then present: %s', async (_name, kind, provider) => {
+      provider();
+      noRedis();
+      const request = mixed();
+      const first = await send(request);
+      vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://redis.invalid');
+      expectOneCall([first, await send(request), await send(request)], kind);
+      expect(doubles.quota).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['a saved result', 'new', () => reply([tarragon])],
+      ['a lost result', 'unknown', lostParse],
+    ])('the reply to the claim is lost: %s', async (_name, kind, provider) => {
+      provider();
+      redis.loseAnswer = ([name, key]) => name === 'SET' && key.includes(':parse:');
+      const request = mixed();
+      const first = await send(request);
+      redis.loseAnswer = () => false;
+      expectOneCall([first, await send(request), await send(request)], kind);
+      expect(doubles.quota).toHaveBeenCalledTimes(1);
+    });
+
+    /** Another instance has called the provider and has no result yet. */
+    const startedElsewhere = async () => {
+      lostParse();
+      const request = mixed();
+      await send(request);
+      forgetImportRequests();
+      reply([tarragon]);
+      return request;
+    };
+
+    it('a foreign call seen once stays unknown when Redis is gone', async () => {
+      const request = await startedElsewhere();
+      const seen = await send(request);
+      down();
+      const gone = [await send(request), await send(request)];
+      expectOneCall([seen, ...gone], 'unknown');
+      expect(doubles.quota).toHaveBeenCalledTimes(1);
+
+      // When Redis is back, the finished result is still learned from it.
+      redis.fail = () => false;
+      for (const key of redis.values.keys()) {
+        if (key.includes(':parse:')) {
+          redis.values.set(key, JSON.stringify({ products: [], shownIds: [] }));
+        }
+      }
+      expect((await send(request)).unresolved).toMatchObject([{ kind: 'unrecognized' }]);
+      expect(doubles.quota).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['fails', () => (redis.fail = ([name, key]) => name === 'GET' && key.includes(':parse:'))],
+      [
+        'finds garbage',
+        () => {
+          for (const key of redis.values.keys())
+            if (key.includes(':parse:')) redis.values.set(key, '{"products":7}');
+        },
+      ],
+      [
+        'finds nothing any more',
+        () => {
+          redis.loseAnswer = ([name, key]) => {
+            if (name === 'SET' && key.includes(':parse:')) redis.values.delete(key);
+            return false;
+          };
+        },
+      ],
+    ])('a claim that exists, but reading it %s: unknown', async (_name, spoil) => {
+      const request = await startedElsewhere();
+      spoil();
+      expectOneCall([await send(request), await send(request)], 'unknown');
+      expect(doubles.quota).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      [
+        'Redis is gone before the claim',
+        () =>
+          ([, key]: string[]) =>
+            key.includes(':parse:'),
+      ],
+      [
+        'its record cannot be read',
+        () =>
+          ([name]: string[]) =>
+            name === 'GET',
+      ],
+    ])('a request known to be elsewhere is not claimed when %s', async (_name, failing) => {
+      const request = await startedElsewhere();
+      redis.fail = failing();
+      const attempts = [await send(request)];
+      down();
+      attempts.push(await send(request));
+      expectOneCall(attempts, 'unknown');
+      expect(doubles.quota).toHaveBeenCalledTimes(1);
+    });
+
+    it('many later requests do not make a started call forgotten', async () => {
+      lostParse();
+      noRedis();
+      const request = mixed();
+      const first = await send(request);
+      const { importRequestStore } = await import('@/lib/services/import-request-store');
+      for (let n = 0; n < 600; n += 1) await importRequestStore('user-x', `id-${n}`).open('text');
+      expect((await send({ ...request, text: 'яйца' })).body.code).toBe('IMPORT_REUSED');
+      expectOneCall([first, await send(request)], 'unknown');
+      expect(doubles.quota).toHaveBeenCalledTimes(1);
+    });
+  });
+
   const hang = (_url: string, init: RequestInit) =>
     new Promise<Response>((_, reject) => {
       init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
@@ -766,6 +913,21 @@ describe('FR-10: the same request again', () => {
 });
 
 describe('a refused AI call', () => {
+  it.each([
+    ['the daily quota', 429],
+    ['the monthly budget', 503],
+  ])('%s: the provider is not called, with or without Redis', async (_name, status) => {
+    doubles.quota.mockImplementation(async () =>
+      Response.json({ error: 'refused' }, { status: status as number })
+    );
+    for (const url of ['https://redis.invalid', '']) {
+      vi.stubEnv('UPSTASH_REDIS_REST_URL', url);
+      expect((await send({ text: 'тархун' })).status).toBe(status);
+    }
+    expect(doubles.prompts).toEqual([]);
+    expect(ownProducts()).toEqual([]);
+  });
+
   it('is the whole answer when there is nothing else, and may be repeated', async () => {
     doubles.quota.mockResolvedValueOnce(Response.json({ error: 'used up' }, { status: 429 }));
     const request = { requestId: newImportRequestId(), text: 'тархун' };

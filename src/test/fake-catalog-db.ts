@@ -164,19 +164,26 @@ export function createFakeCatalog() {
     $queryRaw: async (_query: TemplateStringsArray, listId: string, userId: string) =>
       state.lists.filter((list) => list.id === listId && list.userId === userId),
     $executeRaw: async () => 1,
-    $transaction: async (run: (tx: unknown) => Promise<unknown>) => {
-      const before = structuredClone({
-        products: state.products,
-        items: state.items,
-        users: state.users,
-      });
-      try {
-        return await run(prisma);
-      } catch (error) {
-        Object.assign(state, before);
-        throw error;
-      }
+    // One after another: in the database the row lock on the list orders them.
+    $transaction: (run: (tx: unknown) => Promise<unknown>) => {
+      const result = transactions.then(() => transact(run));
+      transactions = result.catch(() => undefined);
+      return result;
     },
+  };
+  let transactions: Promise<unknown> = Promise.resolve();
+  const transact = async (run: (tx: unknown) => Promise<unknown>) => {
+    const before = structuredClone({
+      products: state.products,
+      items: state.items,
+      users: state.users,
+    });
+    try {
+      return await run(prisma);
+    } catch (error) {
+      Object.assign(state, before);
+      throw error;
+    }
   };
 
   return { state, prisma, search };

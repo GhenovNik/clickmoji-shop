@@ -256,6 +256,48 @@ describe.skipIf(!url)('POST /api/lists/import-text on PostgreSQL', () => {
     }
   });
 
+  it('two isolated instances without Redis write one product and one row', async () => {
+    const configured = process.env.UPSTASH_REDIS_REST_URL!;
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
+    const here = route;
+    // A second copy of every module: nothing in memory is shared with the first.
+    vi.resetModules();
+    const other = await import('./route');
+    const { prisma: otherDb } = await import('@/lib/prisma');
+    expect(other.POST).not.toBe(here.POST);
+    const draft = { nameRu: soda, nameEn: `Tarragon${tag}`, categoryId };
+    const request = {
+      requestId: newImportRequestId(),
+      text: `${milk} 2 л\n${soda} 3 шт`,
+      choices: [
+        { line: 1, draft, confirmation: { name: soda, rejected: [], draft } },
+      ] as ImportLineChoice[],
+    };
+    try {
+      for (const copies of [[here, other], [other]]) {
+        const answers = await Promise.all(
+          copies.map((instance) => {
+            route = instance;
+            return send(request);
+          })
+        );
+        for (const { status, body } of answers) {
+          expect(status).toBe(200);
+          expect(body.results.created).toHaveLength(1);
+        }
+        expect(await items()).toEqual([
+          [milk, '2 л'],
+          [soda, '3 шт'],
+        ]);
+        expect(await ownProducts()).toHaveLength(1);
+      }
+    } finally {
+      route = here;
+      vi.stubEnv('UPSTASH_REDIS_REST_URL', configured);
+      if ((otherDb as unknown) !== db) await otherDb.$disconnect();
+    }
+  });
+
   it('never shows or takes a private product of another user', async () => {
     const foreign = await db.product.findFirstOrThrow({ where: { createdById: stranger } });
     provider.reply = JSON.stringify([{ ...proposal, existingProductId: foreign.id }]);

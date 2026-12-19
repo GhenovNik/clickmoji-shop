@@ -30,8 +30,6 @@ Source of truth: `prisma/schema.prisma`.
 ### Product
 
 - `name`, `nameEn`, `emoji`, `isCustom`, `imageUrl`, `isGlobal`, `createdById`
-- `emoji` is kept for old rows only: new rows store an empty string, the API does not return it and the
-  interface does not show it (the account export still contains it)
 - Relations: `category`, `variants`, `items`, `favorites`
 - Admin-created products are global; signed-in user smart-created products are scoped through
   `createdById`
