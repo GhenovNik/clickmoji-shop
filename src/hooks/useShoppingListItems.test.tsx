@@ -862,10 +862,7 @@ describe('row lock and terminal reload (AGE-1649)', () => {
     const dialogs = spyDialogs();
     enqueue('PUT', PUT_URL, [putRespond(401, 'unauthorized')]);
     enqueue('POST', IMPORT_URL, [
-      putRespond(
-        200,
-        JSON.stringify({ results: { added: [], created: [], skipped: [], failed: [] } })
-      ),
+      putRespond(200, JSON.stringify({ results: { added: [], created: [], unresolved: [] } })),
     ]);
     const rendered = renderHook(
       () => ({ list: useShoppingListItems('list-1'), importer: useImportListText() }),
@@ -881,7 +878,11 @@ describe('row lock and terminal reload (AGE-1649)', () => {
     const getsBeforeImport = getCount();
 
     await act(async () => {
-      await rendered.result.current.importer.mutateAsync({ listId: 'list-1', text: 'Молоко' });
+      await rendered.result.current.importer.mutateAsync({
+        listId: 'list-1',
+        requestId: 'request-1',
+        text: 'Молоко',
+      });
     });
     await step(0);
 

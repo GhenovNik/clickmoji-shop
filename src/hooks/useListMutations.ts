@@ -3,6 +3,15 @@
 import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { LOCALIZED_API_ERROR_HEADER, LOCALIZED_API_ERROR_VALUE } from '@/lib/api-error-source';
+import type {
+  ImportedProduct,
+  ImportIssue,
+  ImportIssueKind,
+  ImportLineChoice,
+  ImportReport,
+} from '@/lib/import-request';
+import type { ProductCard } from '@/lib/product-card';
+import type { ProductDraft } from '@/lib/product-choice';
 import { changedBy } from '@/lib/query-keys';
 import type { PendingEmojiOffer } from '@/lib/pending-emoji-offer';
 import { refreshQueryCache } from '@/lib/refresh-query-cache';
@@ -11,14 +20,21 @@ import { refreshQueryCache } from '@/lib/refresh-query-cache';
 // `changedBy`, so the screens that read those entities refetch instead of showing stale data for
 // the five-minute staleTime.
 
-export type ImportResults = {
-  emojiOffer?: PendingEmojiOffer;
-  added: Array<{ name: string; category: string; note?: string }>;
-  created: Array<{ name: string; category: string; note?: string; possibleDuplicate?: true }>;
-  skipped: Array<{ name: string; reason: string }>;
-  // Strings-only DTO from the route (fallback names for unusable AI entries).
-  failed: Array<{ product?: { nameRu?: string; nameEn?: string }; reason: string }>;
-};
+export type ImportResults = ImportReport & { emojiOffer?: PendingEmojiOffer };
+
+/**
+ * A failed import request. `answered` is true only when the app itself refused it, so nothing of it
+ * is still running. Otherwise the outcome is unknown: the same request may be sent again only by
+ * the person, and with the same id, so the server can recognise it (AGE-1979, FR-10).
+ */
+export class ImportRequestError extends Error {
+  constructor(
+    message: string,
+    readonly answered: boolean
+  ) {
+    super(message);
+  }
+}
 
 function invalidate(queryClient: QueryClient, keys: ReadonlyArray<readonly unknown[]>) {
   // Not awaited: navigation after a mutation should not wait for refetches.
@@ -43,27 +59,62 @@ function localizedApiErrorMessage(res: Response, body: unknown): string | null {
 function isImportResponse(body: unknown): body is { results: Record<string, unknown> } {
   if (!isRecord(body) || !isRecord(body.results)) return false;
   const results = body.results;
-  return ['added', 'created', 'skipped', 'failed'].every((key) => Array.isArray(results[key]));
+  return ['added', 'created', 'unresolved'].every((key) => Array.isArray(results[key]));
 }
 
 const textOf = (value: unknown) => (typeof value === 'string' ? value : '');
 
+const ISSUE_KINDS: readonly ImportIssueKind[] = [
+  'exact',
+  'similar',
+  'split',
+  'new',
+  'unavailable',
+  'unknown',
+  'unrecognized',
+  'limit',
+];
+
 // Turns the route's report into the shapes the window renders. Every entry is checked before it
-// is shown: a non-object entry is dropped from the lists of successes, but a failed entry is kept
-// (with fallback text) so the failure count stays honest.
-function normalizeImportResults(
-  report: Record<string, unknown>,
-  fallbacks: { failedReason: string }
-): ImportResults {
+// is shown: a non-object entry is dropped from the lists of successes, but an unresolved entry is
+// kept (as an unrecognized line) so the count of lines without a result stays honest.
+function normalizeImportResults(report: Record<string, unknown>): ImportResults {
   const entries = (value: unknown) =>
     Array.isArray(value)
       ? value.filter((item): item is Record<string, unknown> => isRecord(item))
       : [];
-  const product = (item: Record<string, unknown>) => ({
+  const strings = (value: unknown) =>
+    Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+  const product = (item: Record<string, unknown>): ImportedProduct => ({
+    id: textOf(item.id),
     name: textOf(item.name),
     category: textOf(item.category),
     ...(typeof item.note === 'string' ? { note: item.note } : {}),
   });
+  const isCard = (card: Record<string, unknown>) =>
+    typeof card.id === 'string' && typeof card.name === 'string' && isRecord(card.category);
+  const unresolved = (entry: unknown): ImportIssue => {
+    const item = isRecord(entry) ? entry : {};
+    const { draft } = item;
+    const usableDraft =
+      isRecord(draft) &&
+      [draft.nameRu, draft.nameEn, draft.categoryId].every((value) => typeof value === 'string');
+    const known = ISSUE_KINDS.find((kind) => kind === item.kind);
+    return {
+      line: typeof item.line === 'number' ? item.line : -1,
+      text: textOf(item.text),
+      name: textOf(item.name),
+      ...(typeof item.note === 'string' && { note: item.note }),
+      kind: !known || (known === 'new' && !usableDraft) ? 'unrecognized' : known,
+      cards: entries(item.cards).filter(isCard) as ProductCard[],
+      rejected: strings(item.rejected),
+      ...(item.single === true && { single: true }),
+      ...(Array.isArray(item.parts) && { parts: strings(item.parts) }),
+      ...(usableDraft && { draft: draft as ProductDraft }),
+      ...(typeof item.category === 'string' && { category: item.category }),
+      ...(typeof item.message === 'string' && { message: item.message }),
+    };
+  };
   const offer = report.emojiOffer;
   return {
     ...(isRecord(offer) &&
@@ -73,63 +124,59 @@ function normalizeImportResults(
         emojiOffer: { scope: offer.scope, available: offer.available, reason: offer.reason },
       }),
     added: entries(report.added).map(product),
-    created: entries(report.created).map((item) => ({
-      ...product(item),
-      ...(item.possibleDuplicate === true && { possibleDuplicate: true }),
-    })),
-    skipped: entries(report.skipped).map((item) => ({
-      name: textOf(item.name),
-      reason: textOf(item.reason),
-    })),
-    failed: Array.isArray(report.failed)
-      ? report.failed.map((item) => {
-          const row = isRecord(item) ? item : {};
-          const product = isRecord(row.product) ? row.product : {};
-          return {
-            product: { nameRu: textOf(product.nameRu), nameEn: textOf(product.nameEn) },
-            reason: textOf(row.reason) || fallbacks.failedReason,
-          };
-        })
-      : [],
+    created: entries(report.created).map(product),
+    unresolved: Array.isArray(report.unresolved) ? report.unresolved.map(unresolved) : [],
   };
 }
+
+export type ImportRequest = {
+  listId: string;
+  requestId: string;
+  text: string;
+  choices?: ImportLineChoice[];
+};
 
 export function useImportListText() {
   const queryClient = useQueryClient();
   const t = useTranslations('lists');
 
   return useMutation({
-    mutationFn: async ({ listId, text }: { listId: string; text: string }) => {
+    // A repeat could pay for a second parse, so only a person may ask for one.
+    retry: false,
+    mutationFn: async (request: ImportRequest) => {
       let res: Response;
       try {
         res = await fetch('/api/lists/import-text', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text, listId }),
+          body: JSON.stringify(request),
         });
       } catch {
         // No response at all (offline, dropped connection): never show the browser's own text.
-        throw new Error(t('importMutation.network'));
+        throw new ImportRequestError(t('importMutation.network'), false);
       }
       // A body that is not JSON (a gateway page, an empty body) is treated as an unknown body.
       const data: unknown = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(localizedApiErrorMessage(res, data) ?? t('importMutation.failed'));
+        const message = localizedApiErrorMessage(res, data);
+        throw new ImportRequestError(message ?? t('importMutation.failed'), message !== null);
       }
       if (!isImportResponse(data)) {
-        throw new Error(t('importMutation.failed'));
+        throw new ImportRequestError(t('importMutation.failed'), false);
       }
-      return {
-        results: normalizeImportResults(data.results, {
-          failedReason: t('importMutation.failed'),
-        }),
-      };
+      return { results: normalizeImportResults(data.results) };
     },
     onSuccess: (data, { listId }) => {
-      // Preserve the import endpoint's real added/created/failed report even if refetch fails.
+      // Preserve the import endpoint's real report even if refetch fails.
       // The list-key policy of refreshQueryCache keeps a running required reload alive (AGE-1649).
       const keys = changedBy.importText(listId, data.results.created.length > 0);
       refreshQueryCache(queryClient, keys);
+    },
+    onError: (error, { listId }) => {
+      // The lost answer may have been about items that are already in the list.
+      if (error instanceof ImportRequestError && !error.answered) {
+        refreshQueryCache(queryClient, changedBy.importText(listId, false));
+      }
     },
   });
 }

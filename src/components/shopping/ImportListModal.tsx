@@ -2,9 +2,20 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
-import { useImportListText, type ImportResults } from '@/hooks/useListMutations';
-import { PendingEmojiLink } from '@/components/products/PendingEmojiActions';
+import { useAddCardToList } from '@/hooks/useAddCardToList';
+import { ImportRequestError, useImportListText } from '@/hooks/useListMutations';
+import { PendingEmojiActions } from '@/components/products/PendingEmojiActions';
 import Modal, { ModalBody, ModalFooter } from '@/components/ui/Modal';
+import { importLineAt, parseImportText, withoutImportLine } from '@/lib/import-lines';
+import {
+  newImportRequestId,
+  type ImportedProduct,
+  type ImportLineChoice,
+} from '@/lib/import-request';
+import type { PendingEmojiOffer } from '@/lib/pending-emoji-offer';
+import { cardId, cardName, type ProductCard } from '@/lib/product-card';
+import { ImportLineHints, type LinePlace } from './ImportLineHints';
+import { ImportLineIssue, type OpenLine } from './ImportLineIssue';
 
 interface ImportListModalProps {
   listId: string;
@@ -13,6 +24,48 @@ interface ImportListModalProps {
   onSuccess?: () => void;
 }
 
+type Report = {
+  added: ImportedProduct[];
+  created: Array<ImportedProduct & { offer?: PendingEmojiOffer }>;
+  lines: OpenLine[];
+};
+/** A line to send: `key` is the open line it answers, absent for the pasted text. */
+type Outgoing = { key?: number; text: string; choice?: Omit<ImportLineChoice, 'line'> };
+
+const primaryButton =
+  'flex flex-1 items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-purple-500 to-indigo-600 px-4 py-3 font-semibold text-white transition-all hover:from-purple-600 hover:to-indigo-700 disabled:cursor-not-allowed disabled:opacity-50';
+
+const keep = (line: OpenLine) => ({
+  ...(line.single && { single: true as const }),
+  ...(line.note && { note: line.note }),
+});
+
+/** The press "none of these cards": the name and everything that was shown for it. */
+const confirmation = (line: OpenLine): Outgoing => ({
+  key: line.key,
+  text: line.text,
+  choice: {
+    ...keep(line),
+    ...(line.draft && { draft: line.draft }),
+    confirmation: {
+      name: line.name,
+      rejected: [...new Set([...line.rejected, ...line.cards.map(cardId)])],
+      ...(line.draft && { draft: line.draft }),
+    },
+  },
+});
+
+const picked = (line: OpenLine, card: ProductCard): Outgoing => ({
+  key: line.key,
+  text: line.text,
+  choice: {
+    ...keep(line),
+    pick: { productId: card.id, variantId: card.matchedVariant?.id ?? null },
+  },
+});
+
+const isOneLine = ({ text }: Outgoing) => parseImportText(text).length === 1;
+
 export default function ImportListModal({
   listId,
   isOpen,
@@ -20,14 +73,25 @@ export default function ImportListModal({
   onSuccess,
 }: ImportListModalProps) {
   const [text, setText] = useState('');
+  const [caret, setCaret] = useState(0);
+  const [hinted, setHinted] = useState('');
   const [error, setError] = useState('');
-  const [result, setResult] = useState<ImportResults | null>(null);
-  const [reviewingFailed, setReviewingFailed] = useState(false);
+  // The request whose answer was lost, so nobody knows whether it was carried out.
+  const [lostRequest, setLostRequest] = useState<string | null>(null);
+  const [report, setReport] = useState<Report | null>(null);
   const pending = useRef(false);
+  const nextKey = useRef(0);
+  // The ids of requests without an answer: the same request goes out under the same id.
+  const requestIds = useRef(new Map<string, string>());
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const heading = useRef<HTMLParagraphElement>(null);
   const importMutation = useImportListText();
+  const addCard = useAddCardToList();
   const isImporting = importMutation.isPending;
+  const busy = isImporting || addCard.isPending;
   const t = useTranslations('lists');
+  const tCatalog = useTranslations('catalog');
   const tCommon = useTranslations('common');
   const locale = useLocale();
 
@@ -40,24 +104,86 @@ export default function ImportListModal({
 
   if (!isOpen) return null;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleClose = () => {
     if (pending.current) return;
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+    requestIds.current.clear();
+    setText('');
+    setCaret(0);
+    setHinted('');
     setError('');
-    setResult(null);
+    setLostRequest(null);
+    setReport(null);
+    onClose();
+  };
 
-    if (!text.trim()) {
-      setError(t('importModal.emptyText'));
-      return;
+  const show = (next: Report) => {
+    setReport(next);
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+    // The result stays visible briefly; a line without a decision or an offer to make a picture
+    // keeps the window open.
+    if (next.lines.length === 0 && next.created.length === 0) {
+      closeTimer.current = setTimeout(handleClose, 3000);
     }
+  };
 
-    pending.current = true;
+  const send = async (wholeText: string, choices: ImportLineChoice[]) => {
+    const body = { text: wholeText, ...(choices.length > 0 && { choices }) };
+    const key = JSON.stringify([listId, body]);
+    const requestId = requestIds.current.get(key) ?? newImportRequestId();
+    requestIds.current.set(key, requestId);
+    setError('');
+    setLostRequest(null);
     try {
-      const data = await importMutation.mutateAsync({ listId, text: text.trim() });
+      const { results } = await importMutation.mutateAsync({ listId, requestId, ...body });
+      requestIds.current.delete(key);
+      return results;
+    } catch (error) {
+      setError(error instanceof Error ? error.message : t('importMutation.failed'));
+      if (error instanceof ImportRequestError && !error.answered) setLostRequest(wholeText);
+      else requestIds.current.delete(key);
+      return null;
+    }
+  };
 
-      setResult(data.results);
+  /** Sends lines and puts what the server answered in their place. */
+  const submit = async (outgoing: Outgoing[] | string) => {
+    if (pending.current) return;
+    pending.current = true;
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+    try {
+      const lines = typeof outgoing === 'string' ? [] : outgoing.filter(isOneLine);
+      const results = await send(
+        typeof outgoing === 'string' ? outgoing : lines.map((line) => line.text).join('\n'),
+        lines.flatMap(({ choice }, line) => (choice ? [{ line, ...choice }] : []))
+      );
+      if (!results) return;
+
+      const before = report ?? { added: [], created: [], lines: [] };
+      const answers = results.unresolved.map((issue) => ({
+        issue: { ...issue, key: nextKey.current++ },
+        replaces: lines[issue.line]?.key,
+      }));
+      const sent = new Set(lines.map(({ key }) => key));
+      // The server lists a created product among the added ones too; show it once.
+      const created = new Set(results.created.map(({ id }) => id));
       setText('');
-
+      show({
+        added: [...before.added, ...results.added.filter(({ id }) => !created.delete(id))],
+        created: [
+          ...before.created,
+          ...results.created.map((product) => ({ ...product, offer: results.emojiOffer })),
+        ],
+        lines: [
+          ...before.lines.flatMap((line) =>
+            sent.has(line.key)
+              ? answers.filter(({ replaces }) => replaces === line.key).map(({ issue }) => issue)
+              : [line]
+          ),
+          ...answers.filter(({ replaces }) => replaces === undefined).map(({ issue }) => issue),
+        ],
+      });
+      heading.current?.focus({ preventScroll: true });
       try {
         void Promise.resolve(onSuccess?.()).catch((error: unknown) =>
           console.error('Error refreshing imported list:', error)
@@ -65,67 +191,85 @@ export default function ImportListModal({
       } catch (error) {
         console.error('Error refreshing imported list:', error);
       }
-
-      // Keep the result visible briefly before closing the modal. The list behind it is already
-      // refetching: the mutation invalidated the list and, when products were created, the catalog.
-      if (data.results.failed.length === 0 && !data.results.emojiOffer) {
-        closeTimer.current = setTimeout(() => {
-          handleClose();
-        }, 3000);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t('importModal.genericError'));
     } finally {
       pending.current = false;
     }
   };
 
-  const handleClose = () => {
-    if (pending.current) return;
-    if (closeTimer.current) clearTimeout(closeTimer.current);
-    setText('');
-    setError('');
-    setResult(null);
-    setReviewingFailed(false);
-    onClose();
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (text.trim()) void submit(text.trim());
+    else setError(t('importModal.emptyText'));
   };
 
-  const reviewFailed = () => {
-    if (!result || pending.current) return;
-    if (closeTimer.current) clearTimeout(closeTimer.current);
-    // The existing failed DTO has names, not the original quantities/notes. Let
-    // the shopper review this subset; never replay the original successful text.
-    setText(
-      result.failed
-        .map((item) => {
-          const nameRu = typeof item.product?.nameRu === 'string' ? item.product.nameRu.trim() : '';
-          const nameEn = typeof item.product?.nameEn === 'string' ? item.product.nameEn.trim() : '';
-          return (
-            (locale === 'en' ? nameEn : nameRu) ||
-            nameRu ||
-            nameEn ||
-            t('importModal.unrecognizedEntry')
-          );
-        })
-        .join('\n')
-    );
-    setResult(null);
+  const handleHint = async (card: ProductCard, place: LinePlace, part?: number) => {
+    if (pending.current) return;
+    pending.current = true;
     setError('');
-    setReviewingFailed(true);
+    setHinted('');
+    const { note } = part === undefined ? place.line : place.line.parts[part];
+    try {
+      await addCard.mutateAsync({ listId, card, note });
+      const rest = withoutImportLine(text, place, part);
+      setText(rest);
+      setCaret(Math.min(place.start, rest.length));
+      const name = cardName(card, locale);
+      setHinted(t('importModal.hintAdded', { name: note ? `${name} (${note})` : name }));
+      field.current?.focus({ preventScroll: true });
+    } catch (error) {
+      console.error('Error adding a card:', error);
+      setError(tCatalog('shared.addProductFailed'));
+    } finally {
+      pending.current = false;
+    }
   };
+
+  const lines = report?.lines ?? [];
+  const setLines = (next: OpenLine[]) => report && show({ ...report, lines: next });
+  const handleConfirm = (line: OpenLine) => {
+    if (line.draft) {
+      void submit([confirmation(line)]);
+      return;
+    }
+    // A rejection without a draft needs the AI. All such lines share one call, so it starts when
+    // the last of them is decided, or on the button below.
+    const next = lines.map((one) =>
+      one.key === line.key ? { ...one, marked: true as const } : one
+    );
+    setLines(next);
+    const undecided = next.some(
+      ({ kind, draft, marked }) => kind === 'similar' && !draft && !marked
+    );
+    if (!undecided) void submit(next.filter(({ marked }) => marked).map(confirmation));
+  };
+
+  const drafts = lines.filter(({ kind }) => kind === 'new');
+  const suggested = lines.filter(
+    ({ kind, cards, marked }) =>
+      !marked && (kind === 'exact' || kind === 'similar') && cards.length === 1
+  );
+  const unparsed = lines.filter(({ kind }) => kind === 'unavailable' || kind === 'unknown');
+  const marked = lines.filter((line) => line.marked);
+  // A repeat keeps the cards rejected before; without them it is a plain line again.
+  const again = [...marked, ...unparsed].map((line) =>
+    line.marked || line.rejected.length > 0
+      ? confirmation(line)
+      : { key: line.key, text: line.text, choice: keep(line) }
+  );
+  const isLost = lostRequest !== null && (!!report || lostRequest === text.trim());
 
   return (
     <Modal
       label={t('importModal.title')}
       onClose={handleClose}
-      closeDisabled={isImporting}
+      closeDisabled={busy}
       className="max-w-2xl"
     >
       <div className="modal-header flex justify-between items-center">
         <h2 className="text-2xl font-bold text-gray-900">{t('importModal.title')}</h2>
         <button
           onClick={handleClose}
-          disabled={isImporting}
+          disabled={busy}
           aria-label={tCommon('close')}
           className="text-gray-400 hover:text-gray-600 text-2xl leading-none"
         >
@@ -133,33 +277,50 @@ export default function ImportListModal({
         </button>
       </div>
 
-      {!result ? (
+      {!report ? (
         <form onSubmit={handleSubmit} className="modal-form">
           <ModalBody>
-            {reviewingFailed && (
-              <p role="status" className="text-sm text-amber-800 mb-3">
-                {t('importModal.retryFailedHint')}
-              </p>
-            )}
             <div className="mb-4">
               <label htmlFor="listText" className="block text-sm font-medium text-gray-700 mb-2">
                 {t('importModal.textLabel')}
               </label>
               <textarea
+                ref={field}
                 id="listText"
                 value={text}
-                onChange={(e) => setText(e.target.value)}
+                onChange={(e) => {
+                  setText(e.target.value);
+                  setCaret(e.target.selectionStart);
+                  setHinted('');
+                }}
+                onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
                 placeholder={t('importModal.textPlaceholder')}
                 className="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-gray-900 font-mono text-sm"
                 rows={6}
                 autoFocus
                 disabled={isImporting}
+                readOnly={addCard.isPending}
               />
               {error && (
                 <p role="alert" className="text-red-500 text-sm mt-2">
                   {error}
                 </p>
               )}
+              {isLost && (
+                <p role="status" className="mt-2 text-sm text-amber-800">
+                  {t('importModal.outcomeUnknown')}
+                </p>
+              )}
+              {hinted && (
+                <p role="status" className="mt-2 text-sm text-green-800">
+                  {hinted}
+                </p>
+              )}
+              <ImportLineHints
+                place={importLineAt(text, caret)}
+                disabled={busy}
+                onPick={(card, place, part) => void handleHint(card, place, part)}
+              />
             </div>
 
             <div className="bg-gradient-to-r from-purple-50 to-indigo-50 rounded-lg p-4 mb-4">
@@ -170,7 +331,6 @@ export default function ImportListModal({
               <ul className="text-sm text-gray-600 space-y-1 ml-6">
                 <li>• {t('importModal.aiRecognize')}</li>
                 <li>• {t('importModal.aiCategories')}</li>
-                <li>• {t('importModal.aiIcons')}</li>
                 <li>• {t('importModal.aiQuantities')}</li>
                 <li>• {t('importModal.aiCreate')}</li>
               </ul>
@@ -180,16 +340,12 @@ export default function ImportListModal({
             <button
               type="button"
               onClick={handleClose}
-              disabled={isImporting}
+              disabled={busy}
               className="flex-1 px-4 py-3 border-2 border-gray-300 text-gray-700 rounded-lg font-semibold hover:bg-gray-50 transition-colors disabled:opacity-50"
             >
               {t('importModal.cancel')}
             </button>
-            <button
-              type="submit"
-              disabled={isImporting || !text.trim()}
-              className="flex-1 px-4 py-3 bg-gradient-to-r from-purple-500 to-indigo-600 hover:from-purple-600 hover:to-indigo-700 text-white rounded-lg font-semibold transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-            >
+            <button type="submit" disabled={busy || !text.trim()} className={primaryButton}>
               {isImporting ? (
                 <>
                   <span className="animate-spin">⏳</span>
@@ -198,7 +354,7 @@ export default function ImportListModal({
               ) : (
                 <>
                   <span>✨</span>
-                  <span>{t('importModal.import')}</span>
+                  <span>{t(isLost ? 'importModal.parseAgain' : 'importModal.import')}</span>
                 </>
               )}
             </button>
@@ -209,124 +365,163 @@ export default function ImportListModal({
           <ModalBody className="space-y-4">
             <div className="bg-green-50 border border-green-200 rounded-lg p-4">
               <p
+                ref={heading}
+                tabIndex={-1}
                 role="status"
-                className="text-green-800 font-semibold mb-2 flex items-center gap-2"
+                className="text-green-800 font-semibold mb-2 focus:outline-none"
               >
-                <span>✅</span>
-                <span>
-                  {t(
-                    result.failed.length
-                      ? result.added.length || result.created.length
-                        ? 'importModal.partialTitle'
-                        : 'importModal.failedOnlyTitle'
-                      : 'importModal.doneTitle'
-                  )}
-                </span>
+                {t(
+                  lines.length === 0
+                    ? 'importModal.doneTitle'
+                    : report.added.length || report.created.length
+                      ? 'importModal.partialTitle'
+                      : 'importModal.choiceTitle'
+                )}
               </p>
               <div className="text-sm text-green-700 space-y-1">
                 <p>
-                  • {t('importModal.addedLabel')} <strong>{result.added?.length || 0}</strong>
+                  • {t('importModal.addedLabel')}{' '}
+                  <strong>{report.added.length + report.created.length}</strong>
                 </p>
+                {report.added.map((item, index) => (
+                  <p key={index} className="ml-4 wrap-break-word">
+                    {item.name}
+                    {item.note && ` - ${item.note}`}
+                  </p>
+                ))}
                 <p>
-                  • {t('importModal.createdLabel')} <strong>{result.created?.length || 0}</strong>
+                  • {t('importModal.createdLabel')} <strong>{report.created.length}</strong>
                 </p>
-                {result.skipped?.length > 0 && (
-                  <p>
-                    • {t('importModal.skippedLabel')} <strong>{result.skipped.length}</strong>
-                  </p>
-                )}
-                {result.failed?.length > 0 && (
-                  <p className="text-red-600">
-                    • {t('importModal.failedLabel')} <strong>{result.failed.length}</strong>
-                  </p>
-                )}
               </div>
             </div>
 
-            {result.created && result.created.length > 0 && (
+            {error && (
+              <p role="alert" className="text-red-600 text-sm">
+                {error}
+              </p>
+            )}
+            {isLost && (
+              <p role="status" className="text-sm text-amber-800">
+                {t('importModal.outcomeUnknown')}
+              </p>
+            )}
+            {isImporting && (
+              <p role="status" className="text-sm text-gray-700">
+                {t('importModal.importing')}
+              </p>
+            )}
+
+            {lines.length > 0 && (
+              <section className="space-y-3">
+                <h3 className="font-semibold text-gray-900">
+                  {t('importModal.unresolvedTitle', { count: lines.length })}
+                </h3>
+                <ul className="space-y-3">
+                  {lines.map((line) => (
+                    <ImportLineIssue
+                      key={line.key}
+                      line={line}
+                      disabled={busy}
+                      onPick={(one, card) => void submit([picked(one, card)])}
+                      onConfirm={handleConfirm}
+                      onSplit={(one) =>
+                        void submit((one.parts ?? []).map((part) => ({ key: one.key, text: part })))
+                      }
+                      onSingle={(one) =>
+                        void submit([
+                          {
+                            key: one.key,
+                            text: one.text,
+                            choice: { ...keep(one), single: true },
+                          },
+                        ])
+                      }
+                      onEdit={(one, edited) =>
+                        void submit([{ key: one.key, text: edited.replace(/\s+/g, ' ').trim() }])
+                      }
+                      onSkip={(one) => setLines(lines.filter(({ key }) => key !== one.key))}
+                    />
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {report.created.length > 0 && (
               <div className="bg-purple-50 border border-purple-200 rounded-lg p-4">
                 <p className="font-semibold text-purple-900 mb-2">
                   {t('importModal.createdTitle')}
                 </p>
-                <div className="space-y-1 text-sm text-purple-700">
-                  {result.created.map((item, i) => (
-                    <p key={i}>
-                      • {item.name} ({item.category}){item.note && ` - ${item.note}`}
-                      {item.possibleDuplicate && (
-                        <span className="ml-2 font-medium text-amber-800">
-                          {t('importModal.possibleDuplicate')}
-                        </span>
-                      )}
-                    </p>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {result.emojiOffer && result.created.length > 0 && (
-              <div className="space-y-3">
-                <p>
+                <p className="mb-3 text-sm text-purple-900">
                   {t('importModal.emojiQuestion', {
-                    names: result.created.map(({ name }) => name).join(', '),
+                    names: report.created.map(({ name }) => name).join(', '),
                   })}
                 </p>
-                <div className="flex flex-wrap items-center gap-3">
-                  <PendingEmojiLink offer={result.emojiOffer} onClick={handleClose} />
-                  <button type="button" className="text-blue-600 underline" onClick={handleClose}>
-                    {t('importModal.emojiLater')}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {result.skipped && result.skipped.length > 0 && (
-              <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4">
-                <p className="font-semibold text-yellow-900 mb-2">
-                  {t('importModal.skippedTitle')}
-                </p>
-                <div className="space-y-1 text-sm text-yellow-700">
-                  {result.skipped.map((item, i) => (
-                    <p key={i}>
-                      • {item.name} - {item.reason}
-                    </p>
+                <ul className="space-y-3 text-sm text-purple-700">
+                  {report.created.map((item) => (
+                    <li key={item.id} className="space-y-2">
+                      <p className="wrap-break-word">
+                        {item.name} ({item.category}){item.note && ` - ${item.note}`}
+                      </p>
+                      {item.offer && (
+                        <PendingEmojiActions
+                          offer={item.offer}
+                          productId={item.id}
+                          name={item.name}
+                        />
+                      )}
+                    </li>
                   ))}
-                </div>
-              </div>
-            )}
-
-            {result.failed && result.failed.length > 0 && (
-              <div className="bg-red-50 border border-red-200 rounded-lg p-4">
-                <p className="font-semibold text-red-900 mb-2">{t('importModal.failedTitle')}</p>
-                <div className="space-y-1 text-sm text-red-700">
-                  {result.failed.map((item, i) => (
-                    <p key={i}>
-                      •{' '}
-                      {(locale === 'en' &&
-                        typeof item.product?.nameEn === 'string' &&
-                        item.product.nameEn) ||
-                        (typeof item.product?.nameRu === 'string' && item.product.nameRu) ||
-                        t('importModal.unrecognizedEntry')}
-                      : {String(item.reason)}
-                    </p>
-                  ))}
-                </div>
+                </ul>
               </div>
             )}
           </ModalBody>
-          <ModalFooter>
-            {result.failed.length ? (
+          <ModalFooter className="flex flex-col gap-2">
+            {suggested.length > 1 && (
               <button
                 type="button"
-                onClick={reviewFailed}
-                className="text-blue-600 underline text-sm"
+                disabled={busy}
+                className={primaryButton}
+                onClick={() => void submit(suggested.map((line) => picked(line, line.cards[0])))}
               >
-                {t('importModal.retryFailed')}
+                {t('importModal.acceptAll', { count: suggested.length })}
               </button>
-            ) : !result.emojiOffer ? (
+            )}
+            {drafts.length > 1 && (
+              <button
+                type="button"
+                disabled={busy}
+                className={primaryButton}
+                onClick={() => void submit(drafts.map(confirmation))}
+              >
+                {t('importModal.createAll', { count: drafts.length })}
+              </button>
+            )}
+            {again.length > 0 && (
+              <button
+                type="button"
+                disabled={busy}
+                className={primaryButton}
+                onClick={() => void submit(again)}
+              >
+                {unparsed.length > 0
+                  ? t('importModal.parseAgain')
+                  : t('importModal.parseMarked', { count: again.length })}
+              </button>
+            )}
+            {lines.length === 0 && report.created.length === 0 ? (
               <p className="text-center text-gray-500 text-sm">
                 {t('importModal.closingIn', { seconds: 3 })}
               </p>
-            ) : null}
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                className="min-h-11 text-blue-700 underline disabled:opacity-50"
+                onClick={handleClose}
+              >
+                {lines.length === 0 ? t('importModal.emojiLater') : tCommon('close')}
+              </button>
+            )}
           </ModalFooter>
         </>
       )}

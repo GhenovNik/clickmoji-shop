@@ -63,10 +63,13 @@ beforeEach(() => {
 
 const importResults = (created: number) => ({
   results: {
-    added: [{ name: 'Молоко', category: 'Молочное' }],
-    created: Array.from({ length: created }, () => ({ name: 'Тархун', category: 'Напитки' })),
-    skipped: [],
-    failed: [],
+    added: [{ id: 'milk', name: 'Молоко', category: 'Молочное' }],
+    created: Array.from({ length: created }, () => ({
+      id: 'tarragon',
+      name: 'Тархун',
+      category: 'Напитки',
+    })),
+    unresolved: [],
   },
 });
 
@@ -87,7 +90,9 @@ describe('import from text', () => {
       const partial = {
         results: {
           ...body.results,
-          failed: [{ product: { nameRu: 'Сливки', nameEn: 'Cream' }, reason: 'Try later' }],
+          unresolved: [
+            { line: 2, text: 'сливки', name: 'Сливки', kind: 'unavailable', message: 'Try later' },
+          ],
         },
       };
       mockFetch([{ method: 'POST', url: '/api/lists/import-text', body: partial }]);
@@ -104,14 +109,16 @@ describe('import from text', () => {
       });
       fireEvent.click(screen.getByRole('button', { name: /Импортировать/ }));
       await screen.findByText('Импорт выполнен частично');
-      expect(screen.getByText(/Сливки: Try later/)).toBeTruthy();
+      expect(screen.getByText('Try later')).toBeTruthy();
       expect(screen.getByText(/Тархун \(Напитки\)/)).toBeTruthy();
       expect(onSuccess).toHaveBeenCalledTimes(1);
-      expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/lists/import-text', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: 'молоко, тархун, сливки', listId: 'list-1' }),
-      });
+      const imports = vi
+        .mocked(fetch)
+        .mock.calls.filter(([url]) => url === '/api/lists/import-text')
+        .map(([, init]) => JSON.parse(String(init?.body)));
+      expect(imports).toEqual([
+        { text: 'молоко, тархун, сливки', listId: 'list-1', requestId: expect.any(String) },
+      ]);
     }
   );
 
