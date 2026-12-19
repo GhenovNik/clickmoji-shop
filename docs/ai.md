@@ -99,9 +99,8 @@ not bounded by the GPT Image 2 calculator, `gpt-image-2` scales reasoning tokens
 a documented hard maximum, and `gpt-image-1.5` emits uncapped internal reasoning `text_tokens` on
 top of approximate per-image estimates (and shuts down 2026-12-01). Accordingly, `AI_PROVIDER=gpt-image`
 fails closed **before** reserving budget or constructing the OpenAI SDK (`AiCostUnboundedError` in
-direct service calls; HTTP `503` localized `api.aiQuota.unavailable` in `POST /api/emoji/generate`,
-and Unicode-emoji fallback on Stage 2 of `POST /api/products/smart-create` while keeping bounded
-Stage 1 text).
+direct service calls; HTTP `503` localized `api.aiQuota.unavailable` in `POST /api/emoji/generate`;
+the text calls of smart-create and the imports are not affected).
 
 Only models with verified official pricing and enforceable request bounds are dispatched so
 reservation ceilings and reconciliation rates stay aligned before any provider call.
@@ -154,9 +153,8 @@ What a caller sees:
   `{ "error": "AI image generation is unavailable right now (provider quota or API key). Pick a regular emoji instead.", "code": "image_provider_unavailable" }`.
   The admin UI shows that `error` text in its existing alert; no UI code changed. Any other
   generation failure still answers the previous 500 `{ "error": "Failed to generate emoji" }`.
-- `POST /api/products/smart-create` treats it like any other generation failure: the product is
-  created with the Unicode emoji, `isCustom=false`, `imageUrl=null`, the response reports
-  `customEmojiGenerated=false`, and no upload is started.
+- `POST /api/products/smart-create` and the imports never generate a picture, so they are not
+  affected: a product without a picture shows the neutral placeholder.
 
 Server logs of a generation failure carry an allowlisted record only — error class, `reason`, HTTP
 status, provider and resolved model. The class is read from the typed error the service raises
@@ -222,8 +220,8 @@ do not pay for server-side API calls.
   Background removal is deliberately out of scope for this change.
 - **No free image API tier** on either provider (see the table), so generation always costs money.
 - **Google response filtering.** A blocked or filtered response is a soft failure: the adapter turns
-  `finishReason` and `blockReason` into named error classes instead of retrying, and the caller
-  degrades to a Unicode emoji in smart-create.
+  `finishReason` and `blockReason` into named error classes instead of retrying, and the product
+  keeps the neutral placeholder.
 - **Route limits are not provider admission control.** `POST /api/emoji/generate` allows 20 requests
   per hour per user; OpenAI Tier 1 allows 5 images per minute for the whole organization, so
   concurrent load can return 429 from the provider. Shared budget, queueing and concurrency are a
@@ -231,7 +229,7 @@ do not pay for server-side API calls.
 - **The Google key has no image quota yet.** The key in production answered `429` on both paid probe
   attempts, so the project most likely has no billing or no image quota for it. Until the operator
   enables billing, the Google branch cannot generate: the generate route answers the 503
-  `image_provider_unavailable` body and smart-create creates the product with a Unicode emoji.
+  `image_provider_unavailable` body and products without a picture show the neutral placeholder.
   The live response of the Lite branch was therefore never observed; if it answers anything other
   than `image/png` (FR-3 accepts no other mime type), every generation ends with the
   `unsupported-format` class — check `inlineData.mimeType` on the first live generation after
@@ -307,8 +305,9 @@ against the branch SHA recorded in the log manifest.
   log record) lives in `src/lib/services/emoji-errors.ts`.
 - Route handlers are responsible for auth, request validation, rate-limit checks, service calls,
   and HTTP responses.
-- Internal self-HTTP between route handlers is avoided. `smart-create` calls the emoji asset
-  service directly when custom image generation is needed.
+- Internal self-HTTP between route handlers is avoided.
+- What happens to a typed product name is decided only in `src/lib/product-choice.ts`; see
+  "Existing cards before paid AI" below.
 
 ## Prompt style (current)
 
@@ -321,6 +320,54 @@ Text automation prompts use `AI_PRODUCTS_PROMPT_VERSION` from
 `src/lib/services/ai-products.ts`. AI responses include prompt metadata where it is useful for
 debugging or cache strategy.
 
+## Existing cards before paid AI
+
+A typed name meets the catalogue before it meets the AI. `decide()` in `src/lib/product-choice.ts`
+is the only table of what is used, offered, created or paid for; `smart-create` and `import-text`
+call it, and the interface only draws the answer.
+
+- The search (`src/lib/services/product-search.ts`) covers shared products, their variants and the
+  user's own private products, in any word order, and gives every card a class: `exact` (the same
+  words), `words` (every typed word is in the name) or `fuzzy` (`pg_trgm` similarity). Synonyms and
+  Spanish words come from the word groups in `src/lib/product-synonyms.ts`.
+- One `exact` card for the person's own words is used without a question. Any other match stops the
+  creation until the person takes a card or rejects the shown ones. An `exact` card cannot be
+  rejected: the person renames.
+- A failed search is an error (`503`), never "nothing found".
+- The AI gets a name only when no card is left: in `smart-create` after the person's confirmation,
+  in `import-text` for all remaining lines in one call. What it returns is a draft (names and a
+  category). The draft is searched again and, in the import, created only after the person has seen
+  and confirmed it. An `existingProductId` from the model is also only an offer.
+- A confirmation names the product and the rejected card ids. It stops working when the name changes
+  or a new card appears.
+- The last search and the creation run in one transaction under a lock, so two equal requests
+  cannot both create the product.
+
+The AI is not asked for an emoji and an emoji in its answer is ignored. New products and variants
+store an empty `emoji`; old values stay in the column and are not returned by the API or shown.
+
+### Repeating an import
+
+The import window makes an id for each logical request (the id plus the exact text and choices).
+`src/lib/services/import-request-store.ts` remembers it in the memory of the server instance, and in
+the shared Redis when that answers. Parsing does not depend on Redis: if it is not configured, does
+not answer within one second or answers with something unusable, the request goes on with the memory.
+
+While the record is available, the same request returns the former result, a simultaneous copy does
+not start a second call, and the same id with another text is refused (`409`). If a call was started
+and its result is not known, the line is reported as `unknown` and the server does not call again.
+A request older than 24 hours is refused (`409`).
+
+These hold in every case, with or without a record:
+
+- ids of list rows and products are derived from the request, so the database refuses a second copy;
+- the daily budget and the monthly cap are in PostgreSQL;
+- the window never repeats a paid parse by itself, only when the person presses the button.
+
+**Accepted limitation.** Without Redis the record is known to one instance only, and an instance may
+be restarted. A repeat that reaches another instance may therefore pay for a second parse. It still
+writes nothing twice.
+
 ## Rate limits and daily budget
 
 AI endpoints use `checkRateLimit` with the in-memory fallback or Upstash Redis when configured.
@@ -331,7 +378,12 @@ on their own they do not bound spend:
 - `POST /api/emoji/upload`: `ai:emoji-upload:<userId>`, 40 requests/hour
 - `POST /api/products/bulk-import`: `ai:bulk-import:<userId>`, 10 requests/hour
 - `POST /api/products/smart-create`: `ai:smart-create:<userId>`, 20 requests/hour
-- `POST /api/lists/import-text`: `ai:import:<userId>`, 10 requests/hour
+- `POST /api/lists/import-text`: `ai:import:<userId>`, 10 AI calls/hour
+
+`smart-create` and `import-text` count a request only when it is about to call the AI. A request
+answered with existing cards, or with a question to the person, uses neither the hourly limit nor
+the daily or monthly budget. With Redis configured, one `checkRateLimit` call waits for it at most
+one second and then counts in the memory of the instance.
 
 Text operations and image attempts share a daily budget per user, stored in PostgreSQL
 (`ai_usage_counters`, `src/lib/ai-quota.ts`) across every instance, with or without Upstash.
@@ -352,12 +404,13 @@ transaction spanning the provider call. Failed reservations never refund. Proces
 outage can conservatively retain a unit; ambiguous compensation is never blindly retried.
 See `docs/ops.md` for operational handling. Units by route:
 
-| Route                             | Auth  | Units                                                                               |
-| --------------------------------- | ----- | ----------------------------------------------------------------------------------- |
-| `POST /api/lists/import-text`     | user  | 1 for the text analysis                                                             |
-| `POST /api/products/smart-create` | user  | 1 for the text analysis, 1 more for the custom image when the analysis asks for one |
-| `POST /api/emoji/generate`        | admin | 1 for the image                                                                     |
-| `POST /api/products/bulk-import`  | admin | 1 for successful analysis of the whole batch (retries included)                     |
+| Route                                    | Auth  | Units                                                           |
+| ---------------------------------------- | ----- | --------------------------------------------------------------- |
+| `POST /api/lists/import-text`            | user  | 1 for all lines without a card together; 0 when there are none  |
+| `POST /api/products/smart-create`        | user  | 1 for a confirmed name without a draft; 0 otherwise             |
+| `POST /api/admin/products/pending-emoji` | user  | 1 for the picture of a product from the user's own offer        |
+| `POST /api/emoji/generate`               | admin | 1 for the image                                                 |
+| `POST /api/products/bulk-import`         | admin | 1 for successful analysis of the whole batch (retries included) |
 
 Limit per role, read on every request (`AI_DAILY_CALLS_PER_USER` for users,
 `AI_DAILY_CALLS_PER_ADMIN` for administrators):
@@ -373,11 +426,10 @@ Outcome of a reservation, by stage:
 
 1. Before the first (or only) paid call of a request: `403` (off), `429` (used up) or `503` (the
    budget cannot be read: database error, migration not applied). No provider call is made and
-   nothing is written. This is the only stage of import-text, emoji/generate and bulk-import.
-2. smart-create, before the custom image, after the paid text analysis already succeeded: any
-   refusal (off, used up or unreadable budget) skips the image only. The request still succeeds,
-   the product is created with the Unicode emoji from the analysis (`customEmojiGenerated: false`),
-   the same outcome as a failed image generation. It does not answer `503`.
+   nothing is written by the AI step. In import-text the lines that already have an exact card are
+   committed before that step, so they stay added and only the remaining lines report the refusal.
+2. After a paid text analysis there is no second paid stage: a picture is made only when a person
+   presses its button (`pending-emoji`), as a separate request with its own reservation.
 
 ## Monthly monetary cap and input limits
 

@@ -75,8 +75,7 @@ Daily text accounting is **one unit per successful logical text operation**, inc
 retries, fallback and AI response parsing, not one unit per provider attempt. The shared PostgreSQL
 budget is reserved immediately before the operation; failed generation or AI parsing compensates
 one unit before the route returns an error. A successful AI result remains charged even if product
-persistence, category matching or later list writes fail. Image reservations (including smart-create's
-optional image) keep their previous attempt-based behavior and are not compensated here.
+persistence, category matching or later list writes fail. Image reservations keep their previous attempt-based behavior and are not compensated here.
 
 Reservation failure denies the operation without contacting the provider. Compensation is one atomic
 conditional UPDATE of the original user's original UTC-day counter (`count > 0`), not a read/modify/
@@ -99,8 +98,8 @@ anything other than `"gpt-image"`) production uses Google `gemini-3.1-flash-imag
 as `gpt-image-2.5-flare`, `gpt-image-2.5-sunburst`, `gpt-image-2`, or `gpt-image-1.5`) is rejected
 fail-closed **before** reserving budget or calling OpenAI because OpenAI `images.generate` lacks a
 documented fixed per-image price or enforceable output-token ceiling; `POST /api/emoji/generate`
-returns `503` (`api.aiQuota.unavailable`) and `POST /api/products/smart-create` falls back to the
-Unicode emoji while preserving bounded Gemini text analysis. Explicit unproven or retired Google
+returns `503` (`api.aiQuota.unavailable`), while the Gemini text analysis of smart-create and the
+imports keeps working. Explicit unproven or retired Google
 models (e.g. `gemini-3.1-flash-lite-image`, `imagen-4.0-*`) also fail closed before reservation or SDK dispatch.
 
 - Before any change, write down the current values and whether each of `AI_PROVIDER`,
@@ -2079,6 +2078,7 @@ Execute using `tsx`:
     without changing the catalogue.
 
 - Primary catalog image audit: `vercel env run -e production -- npm run audit:catalog-images` (read-only DB check + actual HTTP `GET` image verification within bounded time/bytes, rejecting non-200, `HEAD`/`GET` mismatches, and non-image/HTML payloads; prints only item names, HTTP/status codes, and aggregate counts)
+- Report of shared products and variants without an own picture: `vercel env run -e production -- npm run --silent report:missing-pictures > report.md` (Markdown totals and a list by category; runs in a `READ ONLY` transaction, reads the address only from `DATABASE_URL`, never prints it, and exits with code 1 when the report is incomplete; a variant that shows its product's picture is still listed)
 - Primary catalog image repair: `vercel env run -e production -- npm run db:repair-catalog-images -- --plan <plan.json>` (dry-run by default; validates replacement URLs against the storefront `next.config.ts` `remotePatterns` contract before HTTP/DB, requires proven `404`/`410` absence on old URLs and `GET` 200 image bytes on new URLs, and treats `429`/`503`/ambiguous states as `UNKNOWN`; add `--apply` for atomic `Serializable` update)
 
 ### Managed local database targets
