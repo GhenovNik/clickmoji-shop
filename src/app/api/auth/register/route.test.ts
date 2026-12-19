@@ -4,14 +4,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // Starter lists created at registration: the same set and order as POST /api/lists/init.
 
 const doubles = vi.hoisted(() => ({
-  findUniqueUser: vi.fn(),
+  queryRaw: vi.fn(),
   createUser: vi.fn(),
   createManyLists: vi.fn(),
 }));
 
 vi.mock('@/lib/prisma', () => ({
   prisma: {
-    user: { findUnique: doubles.findUniqueUser, create: doubles.createUser },
+    $queryRaw: doubles.queryRaw,
+    user: { create: doubles.createUser },
     list: { createMany: doubles.createManyLists },
   },
 }));
@@ -56,7 +57,7 @@ function register(locale = 'en') {
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
-  doubles.findUniqueUser.mockReset().mockResolvedValue(null);
+  doubles.queryRaw.mockReset().mockResolvedValue([]);
   doubles.createUser.mockReset().mockResolvedValue({
     id: 'user-1',
     email: 'new@example.com',

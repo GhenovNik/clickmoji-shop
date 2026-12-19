@@ -19,6 +19,15 @@
     "signInMethodGoogle": "Google",
     "signInMethodGuest": "Guest"
   },
+  "google": {
+    "link": "Link Google",
+    "linked": "Google is linked",
+    "expired": "This linking request expired or your session changed. Sign in again and retry.",
+    "unverified": "Use a Google account with a verified email address.",
+    "emailMismatch": "Use the Google account with the same email address as this account.",
+    "conflict": "Google couldn’t be linked because an account already has a conflicting link.",
+    "failed": "Google couldn’t be linked. Try again."
+  },
   "password": {
     "title": "Change password",
     "description": "Enter your current password and choose a new password.",

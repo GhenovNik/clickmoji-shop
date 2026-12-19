@@ -182,7 +182,14 @@ const fakePrisma = vi.hoisted(() => {
     },
     emailVerificationToken: { deleteMany: async () => ({ count: 0 }) },
     $executeRaw: async () => 0,
-    $queryRaw: async () => [{ now: new Date() }],
+    $queryRaw: async (query: TemplateStringsArray, email?: string) => {
+      if (query[0].includes('FROM users WHERE lower(email)')) {
+        return db.users.some((row) => String(row.email).toLowerCase() === email)
+          ? [{ found: 1 }]
+          : [];
+      }
+      return [{ now: new Date() }];
+    },
     $transaction: transactional,
   };
 });

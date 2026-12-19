@@ -36,13 +36,14 @@ export async function getAccountProfile(userId: string) {
       createdAt: true,
       updatedAt: true,
       password: true,
+      googleSubject: true,
       isGuest: true,
     },
   });
 
   if (!user) return null;
 
-  const { password, ...profile } = user;
+  const { password, googleSubject, ...profile } = user;
   // A hint for the page only; deleteAccount decides again under row locks.
   const isOnlyAdmin =
     user.role === 'ADMIN' &&
@@ -53,6 +54,7 @@ export async function getAccountProfile(userId: string) {
   return {
     ...profile,
     hasPassword: Boolean(password),
+    hasGoogle: Boolean(googleSubject),
     isOnlyAdmin,
   };
 }
