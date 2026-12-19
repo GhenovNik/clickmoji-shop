@@ -8,6 +8,7 @@
 export const MODAL_FOOTER_AUTH_SECRET = 'age-1541-local-only';
 
 export const MODAL_FOOTER_DB_ENV = 'MODAL_FOOTER_TEST_DATABASE_URL';
+const MODAL_FOOTER_PORT_ENV = 'MODAL_FOOTER_TEST_DATABASE_PORT';
 
 /**
  * The single database the modal-footer harness may migrate or write to: a fixture Postgres
@@ -17,7 +18,7 @@ export const MODAL_FOOTER_DB = {
   username: 'modal_footer_fixture',
   password: 'modal_footer_fixture',
   hostname: '127.0.0.1',
-  port: '55432',
+  defaultPort: '55432',
   database: 'clickmoji_modal_footer_test',
 } as const;
 
@@ -46,6 +47,17 @@ export function modalFooterDatabaseUrl(raw: string | undefined): string | null {
     return null;
   }
 
+  const port = process.env[MODAL_FOOTER_PORT_ENV] ?? MODAL_FOOTER_DB.defaultPort;
+  const portNumber = Number(port);
+  if (
+    !Number.isInteger(portNumber) ||
+    portNumber < 1 ||
+    portNumber > 65535 ||
+    String(portNumber) !== port
+  ) {
+    throw new Error(`${MODAL_FOOTER_PORT_ENV} must be a decimal TCP port (1–65535)`);
+  }
+
   let url: URL;
   try {
     url = new URL(raw.trim());
@@ -58,14 +70,14 @@ export function modalFooterDatabaseUrl(raw: string | undefined): string | null {
     url.username === MODAL_FOOTER_DB.username &&
     url.password === MODAL_FOOTER_DB.password &&
     url.hostname === MODAL_FOOTER_DB.hostname &&
-    url.port === MODAL_FOOTER_DB.port &&
+    url.port === port &&
     url.pathname === `/${MODAL_FOOTER_DB.database}` &&
     url.search === '' &&
     url.hash === '';
 
   if (!isFixtureDatabase) {
     throw new Error(
-      `Refusing ${MODAL_FOOTER_DB_ENV}: only postgresql://${MODAL_FOOTER_DB.username}:***@${MODAL_FOOTER_DB.hostname}:${MODAL_FOOTER_DB.port}/${MODAL_FOOTER_DB.database} is allowed`
+      `Refusing ${MODAL_FOOTER_DB_ENV}: only postgresql://${MODAL_FOOTER_DB.username}:***@${MODAL_FOOTER_DB.hostname}:${port}/${MODAL_FOOTER_DB.database} is allowed`
     );
   }
 
