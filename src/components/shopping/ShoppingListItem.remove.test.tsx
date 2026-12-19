@@ -11,7 +11,6 @@ const item: Item = {
   product: {
     id: 'milk',
     name: 'Молоко',
-    emoji: '🥛',
     isCustom: false,
     imageUrl: null,
     category: { name: 'Молочное', emoji: '🥛', order: 1 },

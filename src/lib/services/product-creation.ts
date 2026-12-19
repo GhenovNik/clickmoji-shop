@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { AI_INPUT_LIMITS, CATEGORY_ID_PATTERN } from '@/lib/ai-input-validation';
+import { PRODUCT_OMIT, VARIANT_OMIT } from '@/lib/catalog-omit';
 import type { CatalogLocale } from '@/lib/product-image';
 import type { ProductCard } from '@/lib/product-card';
 import { decide, type Confirmation, type Decision, type ProductDraft } from '@/lib/product-choice';
@@ -118,7 +119,7 @@ export async function createProductFromDraft(
       isGlobal: isAdmin(user),
       createdById: user.id,
     },
-    omit: { emoji: true, imageUrlEn: true },
-    include: { category: true, variants: { omit: { emoji: true, imageUrlEn: true } } },
+    omit: PRODUCT_OMIT,
+    include: { category: true, variants: { omit: VARIANT_OMIT } },
   });
 }

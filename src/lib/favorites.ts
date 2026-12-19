@@ -4,7 +4,6 @@ export type FavoriteVariant = {
   id: string;
   name: string;
   nameEn?: string | null;
-  emoji: string;
   imageUrl: string | null;
   imageTextLocale?: string | null;
   localizedImages?: unknown;
@@ -14,7 +13,6 @@ type FavoriteProductFields = {
   id: string;
   name: string;
   nameEn?: string | null;
-  emoji: string;
   isCustom: boolean;
   imageUrl: string | null;
   imageTextLocale?: string | null;
@@ -52,8 +50,7 @@ export function favoriteListItem(favorite: Pick<FavoriteEntry, 'product' | 'vari
   return { productId: favorite.product.id, variantId: favorite.variant?.id ?? null };
 }
 
-// What a favorite card shows: a variant shows its own name and picture (or emoji), falling back
-// to the product's emoji when it has neither.
+// What a favorite card shows: a variant shows its own name, and its own picture or the product's.
 export function favoriteDisplay(
   favorite: Pick<FavoriteEntry, 'product' | 'variant'>,
   locale: CatalogLocale
@@ -62,13 +59,11 @@ export function favoriteDisplay(
   if (variant) {
     return {
       entity: variant,
-      imageUrl: productImageUrl(variant, locale),
-      emoji: variant.emoji || product.emoji,
+      imageUrl: productImageUrl(variant, locale) ?? productImageUrl(product, locale),
     };
   }
   return {
     entity: product,
-    imageUrl: product.isCustom ? productImageUrl(product, locale) : null,
-    emoji: product.emoji,
+    imageUrl: productImageUrl(product, locale),
   };
 }

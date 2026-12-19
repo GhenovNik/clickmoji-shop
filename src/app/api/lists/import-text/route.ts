@@ -66,6 +66,10 @@ async function importListText(request: Request) {
     if (guard instanceof Response) return guard;
     const { user } = guard.session;
 
+    if (user.isGuest) {
+      return NextResponse.json({ error: t('api.aiQuota.guestDisabled') }, { status: 403 });
+    }
+
     const parsedBody = await readBoundedJsonBody({
       request,
       maxBytes: AI_INPUT_LIMITS.IMPORT_TEXT_BODY_MAX_BYTES,
@@ -99,10 +103,6 @@ async function importListText(request: Request) {
     }
     if (lineCount === 0) {
       return NextResponse.json({ error: t('api.import.noProductsFound') }, { status: 400 });
-    }
-
-    if (user.isGuest) {
-      return NextResponse.json({ error: t('api.aiQuota.guestDisabled') }, { status: 403 });
     }
 
     if (Math.abs(age) > IMPORT_REQUEST_TTL_MS) return conflict('IMPORT_EXPIRED', 'requestExpired');

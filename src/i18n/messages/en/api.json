@@ -107,7 +107,6 @@
     "unauthorized": "Unauthorized",
     "fetchProductsFailed": "Failed to fetch products",
     "productFieldsRequired": "Missing required fields: name, nameEn, categoryId",
-    "productEmojiRequired": "Emoji is required for non-custom products",
     "createProductFailed": "Failed to create product",
     "updateProductFailed": "Failed to update product",
     "deleteProductFailed": "Failed to delete product",

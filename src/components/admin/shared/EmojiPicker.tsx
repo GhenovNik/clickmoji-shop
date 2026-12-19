@@ -11,8 +11,9 @@ import {
 } from '@/lib/emoji-library-picture';
 
 interface EmojiPickerProps {
-  value: string;
-  onChange: (emoji: string) => void;
+  // Only a category still chooses an emoji; without `onChange` the picker offers pictures only.
+  value?: string;
+  onChange?: (emoji: string) => void;
   productName: string;
   productNameEn?: string;
   productDescription?: string;
@@ -33,7 +34,7 @@ interface EmojiResult {
 }
 
 export default function EmojiPicker({
-  value,
+  value = '',
   onChange,
   productName,
   productNameEn,
@@ -153,34 +154,38 @@ export default function EmojiPicker({
   return (
     <div className="md:col-span-2">
       <label className="block text-sm font-medium text-gray-700 mb-1">
-        {t('emojiPicker.label')} {isRequired && '*'}
+        {t(onChange ? 'emojiPicker.label' : 'emojiPicker.pictureLabel')} {isRequired && '*'}
       </label>
       <div className="flex flex-col gap-2">
-        <input
-          type="text"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-2xl text-gray-900"
-          placeholder={isRequired ? '🍎' : t('emojiPicker.optionalPlaceholder')}
-          required={isRequired}
-        />
+        {onChange && (
+          <input
+            type="text"
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-2xl text-gray-900"
+            placeholder={isRequired ? '🍎' : t('emojiPicker.optionalPlaceholder')}
+            required={isRequired}
+          />
+        )}
         <div
-          className={`grid grid-cols-1 gap-2 ${onSelectLibraryImage ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}
+          className={`grid grid-cols-1 gap-2 ${onChange && onSelectLibraryImage ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}
         >
-          <div className="flex flex-col gap-1">
-            <button
-              type="button"
-              onClick={searchEmoji}
-              disabled={searching || !productName}
-              aria-describedby={suggestHintId}
-              className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed text-sm"
-            >
-              {searching ? t('emojiPicker.searching') : t('emojiPicker.suggest')}
-            </button>
-            <p id={suggestHintId} className="text-xs text-gray-500">
-              {t('emojiPicker.suggestHint')}
-            </p>
-          </div>
+          {onChange && (
+            <div className="flex flex-col gap-1">
+              <button
+                type="button"
+                onClick={searchEmoji}
+                disabled={searching || !productName}
+                aria-describedby={suggestHintId}
+                className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed text-sm"
+              >
+                {searching ? t('emojiPicker.searching') : t('emojiPicker.suggest')}
+              </button>
+              <p id={suggestHintId} className="text-xs text-gray-500">
+                {t('emojiPicker.suggestHint')}
+              </p>
+            </div>
+          )}
           {onGenerateImage && (
             <div className="flex flex-col gap-1">
               <button
@@ -292,7 +297,7 @@ export default function EmojiPicker({
           )}
         </div>
       )}
-      {results.length > 0 && (
+      {onChange && results.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-2 p-2 bg-gray-50 rounded-lg border border-gray-200">
           {results.map((result, index) => (
             <button

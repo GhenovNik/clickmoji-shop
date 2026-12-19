@@ -34,7 +34,6 @@ function renderForm(localizedImages: Record<string, string>, locale: 'ru' | 'en'
         id: 'p1',
         name: 'Яблоко',
         nameEn: 'Apple',
-        emoji: '🍏',
         isCustom: true,
         imageUrl: MAIN,
         imageTextLocale: 'none',

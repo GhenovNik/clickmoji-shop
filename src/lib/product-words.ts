@@ -3,8 +3,8 @@ import { PRODUCT_WORD_GROUPS } from './product-synonyms';
 // The one definition of "a word of a product name" for the catalogue search, the confirmation of a
 // new product and the import window. It is pure, so the server and the browser run the same code.
 
-// Letters written with a mark that does not change the word for the search. `й` and `ñ` are
-// letters of their own and are not listed. `ё` is read as `е`.
+// Letters written with a mark that does not change the word for the search. The Russian
+// short i and the Spanish `ñ` are letters of their own and are not listed; yo is read as ye.
 export const FOLDED_LETTERS = 'ёáàâäãåéèêëíìîïóòôöõúùûüçý';
 export const FOLDED_TO = 'еaaaaaaeeeeiiiiooooouuuucy';
 

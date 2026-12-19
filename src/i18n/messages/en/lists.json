@@ -42,7 +42,7 @@
     "importFromText": "Import from text"
   },
   "importModal": {
-    "emojiQuestion": "These products were new to your catalog: {names}. Generate emoji for them?",
+    "emojiQuestion": "These products were new to your catalog: {names}. Generate pictures for them?",
     "emojiLater": "Not now",
     "title": "Import a list",
     "textLabel": "Paste your shopping list",

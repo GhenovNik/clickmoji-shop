@@ -32,8 +32,8 @@ it('dispatches only on the explicit Generate button, then offers a distinct save
 });
 
 it.each([
-  ['ru', 'Сгенерировать', /генерация изображений Gemini не настроена/],
-  ['en', 'Generate', /Gemini image generation is unconfigured/],
+  ['ru', 'Сгенерировать', /Генерация картинок сейчас недоступна/],
+  ['en', 'Generate', /Picture generation is not available/],
 ] as const)(
   'shows a localized unavailable reason without dispatch (%s)',
   (locale, label, reason) => {

@@ -107,7 +107,6 @@
     "unauthorized": "Требуется вход",
     "fetchProductsFailed": "Не удалось загрузить товары",
     "productFieldsRequired": "Заполните название, английское название и категорию",
-    "productEmojiRequired": "Для товара без своей картинки нужен emoji",
     "createProductFailed": "Не удалось создать товар",
     "updateProductFailed": "Не удалось сохранить товар",
     "deleteProductFailed": "Не удалось удалить товар",

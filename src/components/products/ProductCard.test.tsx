@@ -14,11 +14,10 @@ const product: Product = {
   id: 'milk',
   name: 'Молоко',
   nameEn: 'Milk',
-  emoji: '🥛',
   isCustom: true,
   imageUrl: '/uploads/milk-ru.png',
   localizedImages: { en: '/uploads/milk-en.png' },
-  variants: [{ id: 'v-1', name: 'Обезжиренное', nameEn: 'Skimmed', emoji: '' }],
+  variants: [{ id: 'v-1', name: 'Обезжиренное', nameEn: 'Skimmed' }],
   category: {
     id: 'dairy',
     name: 'Молочное',
@@ -94,10 +93,10 @@ describe('a product card', () => {
 });
 
 describe('the image placeholder of a product card', () => {
-  it('shows the product emoji as an aria-hidden placeholder until the picture loads', () => {
+  it('shows an aria-hidden placeholder until the picture loads', () => {
     renderCard(product, 'ru');
 
-    const placeholder = screen.getByText('🥛');
+    const placeholder = screen.getByTestId('product-placeholder');
     expect(placeholder.getAttribute('aria-hidden')).toBe('true');
     expect(screen.getByRole('img', { name: 'Молоко' })).toBeTruthy();
   });
@@ -108,24 +107,24 @@ describe('the image placeholder of a product card', () => {
     fireEvent.load(screen.getByRole('img', { name: 'Молоко' }));
 
     // next/image delivers onLoad after img.decode() settles, so the swap is async.
-    await waitFor(() => expect(screen.queryByText('🥛')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('product-placeholder')).toBeNull());
     expect(screen.getByRole('img', { name: 'Молоко' })).toBeTruthy();
   });
 
-  it('keeps the emoji and drops the broken picture when loading fails', () => {
+  it('keeps the placeholder and drops the broken picture when loading fails', () => {
     renderCard(product, 'ru');
 
     fireEvent.error(screen.getByRole('img', { name: 'Молоко' }));
 
-    expect(screen.getByText('🥛')).toBeTruthy();
+    expect(screen.getByTestId('product-placeholder')).toBeTruthy();
     expect(screen.queryByRole('img', { name: 'Молоко' })).toBeNull();
   });
 
-  it('shows the emoji as before for a product without a picture', () => {
+  it('shows the placeholder for a product without a picture', () => {
     const withoutImage: Product = { ...product, imageUrl: null, localizedImages: null };
     renderCard(withoutImage, 'ru');
 
-    expect(screen.getByText('🥛')).toBeTruthy();
+    expect(screen.getByTestId('product-placeholder')).toBeTruthy();
     expect(screen.queryByRole('img')).toBeNull();
   });
 });
@@ -167,17 +166,17 @@ describe('the image placeholder of a product card across a change of picture add
     await waitFor(() =>
       expect(screen.getByRole('img', { name: 'Молоко' }).className).not.toContain('opacity-0')
     );
-    expect(screen.queryByText('🥛')).toBeNull();
+    expect(screen.queryByTestId('product-placeholder')).toBeNull();
   });
 
   it('returns to the placeholder for the new address after a load on the old one (AC-8)', async () => {
     const { rerenderWith } = renderCardRerenderable(addressA);
     fireEvent.load(screen.getByRole('img', { name: 'Молоко' }));
-    await waitFor(() => expect(screen.queryByText('🥛')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('product-placeholder')).toBeNull());
 
     rerenderWith(addressB);
 
-    const placeholder = screen.getByText('🥛');
+    const placeholder = screen.getByTestId('product-placeholder');
     expect(placeholder.getAttribute('aria-hidden')).toBe('true');
     const img = screen.getByRole('img', { name: 'Молоко' });
     expect(pictureSrc('Молоко')).toContain('milk-ru-2.png');
@@ -185,7 +184,7 @@ describe('the image placeholder of a product card across a change of picture add
 
     fireEvent.load(img);
 
-    await waitFor(() => expect(screen.queryByText('🥛')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('product-placeholder')).toBeNull());
     expect(screen.getByRole('img', { name: 'Молоко' }).className).not.toContain('opacity-0');
   });
 
@@ -199,32 +198,32 @@ describe('the image placeholder of a product card across a change of picture add
     expect(pictureSrc('Молоко')).toContain('milk-ru-2.png');
     const img = screen.getByRole('img', { name: 'Молоко' });
     expect(img.className).toContain('opacity-0');
-    expect(screen.getByText('🥛')).toBeTruthy();
+    expect(screen.getByTestId('product-placeholder')).toBeTruthy();
 
     fireEvent.load(img);
 
-    await waitFor(() => expect(screen.queryByText('🥛')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('product-placeholder')).toBeNull());
     expect(screen.getByRole('img', { name: 'Молоко' }).className).not.toContain('opacity-0');
   });
 
   it('shows the placeholder again when the address disappears and comes back (AC-10)', async () => {
     const { rerenderWith } = renderCardRerenderable(addressA);
     fireEvent.load(screen.getByRole('img', { name: 'Молоко' }));
-    await waitFor(() => expect(screen.queryByText('🥛')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('product-placeholder')).toBeNull());
 
     rerenderWith({ ...product, imageUrl: null });
-    expect(screen.getByText('🥛')).toBeTruthy();
+    expect(screen.getByTestId('product-placeholder')).toBeTruthy();
     expect(screen.queryByRole('img')).toBeNull();
 
     rerenderWith(addressB);
 
-    expect(screen.getByText('🥛')).toBeTruthy();
+    expect(screen.getByTestId('product-placeholder')).toBeTruthy();
     const img = screen.getByRole('img', { name: 'Молоко' });
     expect(img.className).toContain('opacity-0');
 
     fireEvent.load(img);
 
-    await waitFor(() => expect(screen.queryByText('🥛')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('product-placeholder')).toBeNull());
     expect(screen.getByRole('img', { name: 'Молоко' }).className).not.toContain('opacity-0');
   });
 
@@ -240,7 +239,7 @@ describe('the image placeholder of a product card across a change of picture add
     const img = screen.getByRole('img', { name: 'Молоко' });
     expect(pictureSrc('Молоко')).toContain('milk-ru-2.png');
     expect(img.className).toContain('opacity-0');
-    expect(screen.getByText('🥛')).toBeTruthy();
+    expect(screen.getByTestId('product-placeholder')).toBeTruthy();
   });
 });
 
@@ -310,7 +309,6 @@ describe('a favorite card', () => {
         id: 'v-1',
         name: 'Обезжиренное',
         nameEn: 'Skimmed',
-        emoji: '🥛',
         imageUrl: null,
       },
     };

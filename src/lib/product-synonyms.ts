@@ -2,8 +2,9 @@
 // word forms. The search treats every word of a group as the same word (AGE-1979, FR-4).
 //
 // Rules for a new entry:
-// - only words with one meaning among groceries and household goods. Left out on purpose: "паста"
-//   (pasta or tomato paste), "масло" (butter or oil), "перец" / "pepper" (vegetable or spice),
+// - only words with one meaning among groceries and household goods. Left out on purpose: the
+//   Russian word for both pasta and paste, the one for both butter and oil, "pepper" (vegetable or
+//   spice),
 //   "beans", "cream", "cherry" (the fruit or the tomato);
 // - one word belongs to one group only (src/lib/product-words.test.ts checks it);
 // - single words only; diacritics may be written or not, but `ñ` is its own letter.

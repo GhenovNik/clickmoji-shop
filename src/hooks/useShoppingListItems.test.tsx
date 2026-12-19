@@ -31,7 +31,6 @@ const makeListData = (): ListData => ({
       product: {
         id: 'prod-1',
         name: 'Молоко',
-        emoji: '🥛',
         isCustom: false,
         imageUrl: null,
         category: { name: 'Молочные продукты', emoji: '🧀', order: 1 },
@@ -45,7 +44,6 @@ const makeListData = (): ListData => ({
       product: {
         id: 'prod-2',
         name: 'Хлеб',
-        emoji: '🍞',
         isCustom: false,
         imageUrl: null,
         category: { name: 'Выпечка', emoji: '🥐', order: 2 },
@@ -949,7 +947,6 @@ describe('row lock and terminal reload (AGE-1649)', () => {
       product: {
         id: 'prod-3',
         name: 'Сыр',
-        emoji: '🧀',
         isCustom: false,
         imageUrl: null,
         category: { name: 'Молочные продукты', emoji: '🧀', order: 1 },
@@ -1005,7 +1002,6 @@ describe('row lock and terminal reload (AGE-1649)', () => {
       product: {
         id: 'prod-3',
         name: 'Сыр',
-        emoji: '🧀',
         isCustom: false,
         imageUrl: null,
         category: { name: 'Молочные продукты', emoji: '🧀', order: 1 },
@@ -1073,7 +1069,6 @@ describe('F3/F4/F5 regressions (AGE-1649)', () => {
     product: {
       id: `prod-${id}`,
       name,
-      emoji: '🧀',
       isCustom: false,
       imageUrl: null,
       category: { name: 'Молочные продукты', emoji: '🧀', order: 1 },
@@ -1527,7 +1522,6 @@ describe('F5/F6 exact CODE r3 orders and ACK-before/after-GET coverage (AGE-1649
     product: {
       id: `prod-${id}`,
       name,
-      emoji: '🧀',
       isCustom: false,
       imageUrl: null,
       category: { name: 'Молочные продукты', emoji: '🧀', order: 1 },

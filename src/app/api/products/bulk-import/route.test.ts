@@ -56,9 +56,9 @@ beforeEach(() => {
   doubles.existing = new Set(['Квас']);
   doubles.processProductBatch.mockResolvedValue({
     products: [
-      { nameRu: 'Тархун', nameEn: 'Tarragon soda', categoryName: 'Drinks', emoji: '🥤' },
-      { nameRu: 'Квас', nameEn: 'Kvass', categoryName: 'Drinks', emoji: '🍺' },
-      { nameRu: 'Шуруп', nameEn: 'Screw', categoryName: 'Hardware', emoji: '🔩' },
+      { nameRu: 'Тархун', nameEn: 'Tarragon soda', categoryName: 'Drinks' },
+      { nameRu: 'Квас', nameEn: 'Kvass', categoryName: 'Drinks' },
+      { nameRu: 'Шуруп', nameEn: 'Screw', categoryName: 'Hardware' },
     ],
     promptVersion: 'v',
     model: 'm',
@@ -93,7 +93,6 @@ describe('POST /api/products/bulk-import report language', () => {
         id: 'new-1',
         name: 'Тархун',
         nameEn: 'Tarragon soda',
-        emoji: '🥤',
         category: categoryName,
       },
     ]);
@@ -102,7 +101,7 @@ describe('POST /api/products/bulk-import report language', () => {
     ]);
     expect(body.results.failed).toEqual([
       {
-        product: { nameRu: 'Шуруп', nameEn: 'Screw', categoryName: 'Hardware', emoji: '🔩' },
+        product: { nameRu: 'Шуруп', nameEn: 'Screw', categoryName: 'Hardware' },
         reason: failedReason,
       },
     ]);
