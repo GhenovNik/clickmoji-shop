@@ -1,11 +1,13 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { newImportRequestId } from '@/lib/import-request';
+import type { ProductCard } from '@/lib/product-card';
 import { TINY_PNG_BASE64 } from '@/test/emoji-image-fixtures';
 
 const state = vi.hoisted(() => ({
   products: [] as Record<string, unknown>[],
   redis: new Map<string, string>(),
-  user: { id: 'admin-1', role: 'ADMIN' },
+  user: { id: 'admin-1', role: 'ADMIN' } as { id: string; role: string; isGuest?: boolean },
   listOwner: 'admin-1',
   failSave: false,
   failItem: false,
@@ -14,6 +16,7 @@ const state = vi.hoisted(() => ({
   upload: vi.fn(),
   rateLimit: vi.fn(),
   generateText: vi.fn(),
+  library: vi.fn(),
 }));
 
 vi.mock('@google/genai', () => ({
@@ -53,6 +56,27 @@ vi.mock('@/lib/funnel', () => ({
   recordFunnelEvent: vi.fn(),
 }));
 
+// Exact names only: the real search runs in product-search.integration.test.ts.
+vi.mock('@/lib/services/product-search', () => ({
+  visibleProductCards: async () => new Map(),
+  searchManyProducts: async ({ terms, userId }: { terms: string[]; userId: string }) =>
+    terms.map((term) =>
+      state.products
+        .filter(({ isGlobal, createdById }) => isGlobal || createdById === userId)
+        .filter((row) => [row.name, row.nameEn].includes(term))
+        .map(
+          (row) =>
+            ({
+              ...row,
+              category: { name: 'Молочное', nameEn: 'Dairy' },
+              variants: [],
+              match: 'exact',
+              matchedVariant: null,
+            }) as unknown as ProductCard
+        )
+    ),
+}));
+
 vi.mock('@/lib/prisma', () => {
   type Row = Record<string, unknown>;
   function matches(row: Row, where: Row): boolean {
@@ -69,13 +93,25 @@ vi.mock('@/lib/prisma', () => {
     prisma: {
       user: {
         findUnique: async () => ({ ...state.user, createdProductsCount: 0 }),
-        update: vi.fn(),
+        updateMany: async () => ({ count: 1 }),
       },
       list: {
         findUnique: async ({ where }: { where: Row }) =>
           where.userId === state.listOwner ? { id: where.id } : null,
       },
+      $queryRaw: async () => [{ id: 'list-1' }],
+      $executeRaw: async () => 1,
+      async $transaction(run: (tx: unknown) => Promise<unknown>) {
+        const before = [...state.products];
+        try {
+          return await run(this);
+        } catch (error) {
+          state.products = before;
+          throw error;
+        }
+      },
       category: {
+        findUnique: async () => ({ id: 'dairy' }),
         findMany: async () => [{ id: 'dairy', name: 'Молочное', nameEn: 'Dairy', order: 1 }],
       },
       product: {
@@ -84,7 +120,7 @@ vi.mock('@/lib/prisma', () => {
         findFirst: async ({ where }: { where: Row }) =>
           state.products.find((row) => matches(row, where)) ?? null,
         create: async ({ data }: { data: Row }) => {
-          const row = { ...data, id: 'created-' + state.products.length };
+          const row = { id: 'created-' + state.products.length, ...data };
           state.products.push(row);
           return row;
         },
@@ -96,11 +132,12 @@ vi.mock('@/lib/prisma', () => {
         },
       },
       item: {
+        findMany: async () => [],
         create: async () => {
           if (state.failItem) throw new Error('List write failed');
         },
       },
-      emojiLibraryItem: { upsert: async () => ({ id: 'library-1' }) },
+      emojiLibraryItem: { upsert: state.library },
     },
   };
 });
@@ -113,8 +150,8 @@ const route = await import('./route');
 const api = 'http://localhost/api/admin/products/pending-emoji';
 const imageUrl = 'https://utfs.io/f/valid-generated-emoji.webp';
 const model = 'gemini-3.1-flash-image';
-const milk = { nameRu: 'Молоко', nameEn: 'Milk', categoryName: 'Dairy', emoji: '🥛' };
-const cream = { nameRu: 'Сливки', nameEn: 'Cream', categoryName: 'Dairy', emoji: '🥛' };
+const draft = { nameRu: 'Сливки', nameEn: 'Cream', categoryId: 'dairy' };
+const confirmation = { name: 'Сливки', rejected: [], draft };
 
 function json(url: string, method: string, body: object) {
   return new Request(url, {
@@ -127,8 +164,10 @@ function json(url: string, method: string, body: object) {
 const importList = () =>
   importText(
     json('http://localhost/api/lists/import-text', 'POST', {
-      text: 'Молоко, сливки',
+      text: 'Молоко\nСливки',
       listId: 'list-1',
+      requestId: newImportRequestId(),
+      choices: [{ line: 1, draft, confirmation }],
     })
   );
 const createSmart = () =>
@@ -136,6 +175,7 @@ const createSmart = () =>
     json('http://localhost/api/products/smart-create', 'POST', {
       productName: 'Сливки',
       categoryId: 'dairy',
+      confirmation: { name: 'Сливки', rejected: [] },
     })
   );
 const getScope = (scope?: string) => route.GET(new Request(scope ? `${api}?scope=${scope}` : api));
@@ -156,6 +196,7 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   state.user = { id: 'admin-1', role: 'ADMIN' };
   state.listOwner = state.user.id;
+  state.library.mockResolvedValue({ id: 'library-1' });
   state.failSave = false;
   state.failItem = false;
   state.products = [
@@ -199,13 +240,9 @@ beforeEach(() => {
     ],
   });
   state.upload.mockResolvedValue({ data: { url: imageUrl } });
-  state.generateText.mockImplementation(async ({ contents }: { contents: string }) => ({
-    text: JSON.stringify(
-      contents.includes('Shopping list text:')
-        ? [milk, cream, cream]
-        : { ...cream, needsCustomEmoji: true }
-    ),
-  }));
+  state.generateText.mockResolvedValue({
+    text: JSON.stringify({ ...draft, categoryName: 'Dairy', emoji: '🥛', needsCustomEmoji: true }),
+  });
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init: RequestInit) => {
@@ -251,12 +288,12 @@ describe('pending emoji route through import and smart-create', () => {
     expect(response.status).toBe(200);
     const { results } = await response.json();
     expect(results.created.map(({ name }: { name: string }) => name)).toEqual(['Сливки']);
-    expect(results.added).toHaveLength(3);
+    expect(results.added).toHaveLength(2);
     const { scope } = results.emojiOffer;
-    const id = 'created-2';
+    const id = results.created[0].id;
     expect(state.products.at(-1)).toMatchObject({
       id,
-      emoji: '🥛',
+      emoji: '',
       emojiPending: true,
       imageUrl: null,
     });
@@ -287,29 +324,31 @@ describe('pending emoji route through import and smart-create', () => {
   it('rejects existing, private, arbitrary and cross-user ids before rate or budget', async () => {
     const { results } = await (await importList()).json();
     const { scope } = results.emojiOffer;
+    const { id: created } = results.created[0];
     const rateCalls = state.rateLimit.mock.calls.length;
     for (const id of ['existing', 'private', 'fake'])
       expect((await generate(scope, id)).status).toBe(404);
     state.listOwner = 'admin-2';
-    expect((await generate(scope, 'created-2')).status).toBe(404);
-    state.user = { id: 'admin-2', role: 'ADMIN' };
-    expect((await getScope(scope)).status).toBe(404);
-    expect((await generate(scope, 'created-2')).status).toBe(404);
-    state.user = { id: 'admin-1', role: 'USER' };
-    expect((await getScope()).status).toBe(401);
-    expect((await generate(scope, 'created-2')).status).toBe(401);
-    expect((await save(scope, 'created-2')).status).toBe(401);
+    expect((await generate(scope, created)).status).toBe(404);
+    for (const role of ['ADMIN', 'USER']) {
+      state.user = { id: 'other-user', role };
+      expect((await getScope(scope)).status).toBe(role === 'ADMIN' ? 404 : 401);
+      expect((await generate(scope, created)).status).toBe(404);
+      expect((await save(scope, created)).status).toBe(404);
+    }
     expect(state.rateLimit).toHaveBeenCalledTimes(rateCalls);
     expect(imageReservations()).toHaveLength(0);
     expect(state.generate).not.toHaveBeenCalled();
   });
 
-  it('keeps created products queued if the list write or image save fails and clears only after save', async () => {
+  it('offers nothing after a failed list write and clears the queue only after the image is saved', async () => {
     state.failItem = true;
+    expect((await importList()).status).toBe(500);
+    expect(state.products).toHaveLength(2);
+    state.failItem = false;
     const { results } = await (await importList()).json();
     const { scope } = results.emojiOffer;
-    const id = 'created-2';
-    expect(results.added).toHaveLength(0);
+    const id = results.created[0].id;
     expect(results.created).toHaveLength(1);
     const queueIds = async () =>
       (await (await getScope()).json()).products.map((product: { id: string }) => product.id);
@@ -330,9 +369,10 @@ describe('pending emoji route through import and smart-create', () => {
     expect(state.generate).toHaveBeenCalledTimes(1);
   });
 
-  it('offers explicit generation for smart-create even when the text result suggests an image', async () => {
+  it('offers explicit generation for smart-create and ignores an emoji in the text result', async () => {
     const result = await (await createSmart()).json();
-    expect(result.product).toMatchObject({ emojiPending: true, imageUrl: null, emoji: '🥛' });
+    expect(result.product).toMatchObject({ emojiPending: true, imageUrl: null });
+    expect(state.products.at(-1)).toMatchObject({ emoji: '' });
     expect(state.generate).not.toHaveBeenCalled();
     expect(imageReservations()).toHaveLength(0);
     expect((await generate(result.emojiOffer.scope, result.product.id)).status).toBe(200);
@@ -367,8 +407,61 @@ describe('pending emoji route through import and smart-create', () => {
     vi.stubEnv('GOOGLE_GENAI_API_KEY', undefined);
     const { scope } = results.emojiOffer;
     expect(await (await getScope(scope)).json()).toMatchObject({ available: false });
-    expect((await generate(scope, 'created-2')).status).toBe(503);
+    expect((await generate(scope, results.created[0].id)).status).toBe(503);
     expect(state.generate).not.toHaveBeenCalled();
     expect(imageReservations()).toHaveLength(0);
+  });
+
+  describe('a regular user', () => {
+    beforeEach(() => {
+      state.user = { id: 'user-1', role: 'USER' };
+      state.listOwner = 'user-1';
+    });
+
+    it('makes and saves one picture for an own product, with no call before the press', async () => {
+      const result = await (await createSmart()).json();
+      const { scope } = result.emojiOffer;
+      const { id } = result.product;
+      expect(state.products.at(-1)).toMatchObject({ isGlobal: false, createdById: 'user-1' });
+      expect(state.generate).not.toHaveBeenCalled();
+      expect(imageReservations()).toHaveLength(0);
+
+      expect((await save(scope, id)).status).toBe(409);
+      const replies = await Promise.all([generate(scope, id), generate(scope, id)]);
+      expect(replies.map(({ status }) => status)).toContain(200);
+      expect(state.generate).toHaveBeenCalledTimes(1);
+      expect(imageReservations()).toHaveLength(1);
+      expect(state.rateLimit).toHaveBeenCalledWith(
+        expect.objectContaining({ key: 'ai:emoji-generate:user-1' })
+      );
+      expect((await save(scope, id)).status).toBe(200);
+      expect(state.products.at(-1)).toMatchObject({ imageUrl, emojiPending: false });
+      // The shared library would show the private name to administrators.
+      expect(state.library).not.toHaveBeenCalled();
+    });
+
+    it('cannot open the queue or take a product of another person, a shared one or another scope', async () => {
+      const mine = await (await createSmart()).json();
+      expect((await getScope()).status).toBe(401);
+      expect((await getScope(mine.emojiOffer.scope)).status).toBe(401);
+      for (const id of ['existing', 'private', 'fake'])
+        expect((await generate(mine.emojiOffer.scope, id)).status).toBe(404);
+
+      state.user = { id: 'user-2', role: 'USER' };
+      const theirs = await (await createSmart()).json();
+      expect((await generate(mine.emojiOffer.scope, mine.product.id)).status).toBe(404);
+      expect((await save(mine.emojiOffer.scope, mine.product.id)).status).toBe(404);
+      expect((await generate(theirs.emojiOffer.scope, mine.product.id)).status).toBe(404);
+      expect(state.generate).not.toHaveBeenCalled();
+      expect(imageReservations()).toHaveLength(0);
+    });
+
+    it('is refused as a guest before anything is read or paid', async () => {
+      const { emojiOffer, product } = await (await createSmart()).json();
+      state.user = { id: 'user-1', role: 'USER', isGuest: true };
+      expect((await generate(emojiOffer.scope, product.id)).status).toBe(403);
+      expect((await save(emojiOffer.scope, product.id)).status).toBe(403);
+      expect(state.generate).not.toHaveBeenCalled();
+    });
   });
 });
