@@ -80,6 +80,8 @@ async function checkRateLimitUpstash({ key, limit, windowMs }: RateLimitOptions)
       ['PEXPIRE', key, windowMs, 'NX'],
     ]),
     cache: 'no-store',
+    // An address that does not answer must not hold every limited request (AGE-1542).
+    signal: AbortSignal.timeout(1000),
   });
 
   if (!response.ok) {

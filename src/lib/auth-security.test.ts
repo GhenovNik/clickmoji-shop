@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { getRequestLocale, rateLimitResponse } from './auth-security';
 
 const withHeaders = (headers: Record<string, string>) =>
@@ -31,5 +31,30 @@ describe('rateLimitResponse', () => {
   it('keeps the Russian text for callers without a locale', async () => {
     const response = rateLimitResponse(Date.now() + 1000);
     expect(await response.json()).toEqual({ error: 'Слишком много попыток. Попробуйте позже.' });
+  });
+});
+
+describe('checkRateLimit', () => {
+  it('counts in memory after a short wait when Redis does not answer (AGE-1542)', async () => {
+    vi.resetModules();
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://redis.invalid');
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'synthetic-token');
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.stubGlobal(
+      'fetch',
+      (_url: string, init: RequestInit) =>
+        new Promise((_, reject) => {
+          init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+        })
+    );
+    const { checkRateLimit } = await import('./auth-security');
+    const options = { key: 'silent-redis', limit: 1, windowMs: 60_000 };
+    const started = Date.now();
+    expect((await checkRateLimit(options)).allowed).toBe(true);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect((await checkRateLimit(options)).allowed).toBe(false);
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 });

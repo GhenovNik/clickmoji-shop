@@ -69,6 +69,7 @@ vi.mock('@/lib/prisma', () => ({
 }));
 
 const { POST } = await import('./route');
+const { forgetImportRequests } = await import('@/lib/services/import-request-store');
 
 type Body = {
   requestId?: string;
@@ -532,7 +533,6 @@ describe('FR-6 for the import: lines for the AI', () => {
 
 describe('FR-10: the same request again', () => {
   const unknown = 'It is not known whether the recognition finished';
-  const unavailable = 'Text recognition is unavailable right now';
   const mixed = () => ({ requestId: newImportRequestId(), text: 'молоко 2 л\nтархун' });
 
   it('returns the former result without a second record or call', async () => {
@@ -597,26 +597,51 @@ describe('FR-10: the same request again', () => {
     expect(doubles.prompts).toHaveLength(1);
   });
 
-  it('a parse that was not stored is not bought again by a repeat', async () => {
+  it('a parse that Redis did not store is still known to this instance', async () => {
     reply([tarragon]);
     redis.fail = ([name, key, value]) =>
       name === 'SET' &&
       (value.includes('response') || (key.includes(':parse:') && value !== 'started'));
     const request = mixed();
-    expect((await send(request)).unresolved).toMatchObject([{ kind: 'new' }]);
-    expect((await send(request)).unresolved).toMatchObject([{ kind: 'unknown' }]);
+    const first = await send(request);
+    expect((await send(request)).body).toEqual(first.body);
+    // Another instance sees only that a call was started, and does not pay for a second one.
+    forgetImportRequests();
+    expect((await send(request)).unresolved).toMatchObject([{ kind: 'unknown', message: unknown }]);
     expect(doubles.prompts).toHaveLength(1);
   });
 
-  it('a claim whose answer was lost does not call the provider', async () => {
-    redis.loseAnswer = ([name, key]) => name === 'SET' && key.includes(':parse:');
+  it('another instance gets the stored result through Redis', async () => {
+    reply([tarragon]);
     const request = mixed();
-    expect((await send(request)).unresolved).toMatchObject([
-      { kind: 'unavailable', message: unavailable },
-    ]);
-    redis.loseAnswer = () => false;
+    const first = await send(request);
+    forgetImportRequests();
+    expect((await send(request)).body).toEqual(first.body);
+    forgetImportRequests();
+    const reused = await send({ ...request, text: 'яйца' });
+    expect(reused.body.code).toBe('IMPORT_REUSED');
+    expect(items()).toEqual([['milk', '2 л']]);
+    expect(doubles.prompts).toHaveLength(1);
+  });
+
+  it('another instance does not start a second call, and later sees the result of the first', async () => {
+    let answer!: (text: string) => void;
+    const reached = new Promise<void>((started) => {
+      doubles.reply = () => {
+        started();
+        return new Promise((resolve) => (answer = resolve));
+      };
+    });
+    const request = mixed();
+    const first = send(request);
+    await reached;
+    forgetImportRequests();
     expect((await send(request)).unresolved).toMatchObject([{ kind: 'unknown' }]);
-    expect(doubles.prompts).toEqual([]);
+    answer(JSON.stringify([tarragon]));
+    const { body } = await first;
+    forgetImportRequests();
+    expect((await send(request)).body).toEqual(body);
+    expect(doubles.prompts).toHaveLength(1);
   });
 
   it('rejects the same id with another text or another choice', async () => {
@@ -653,38 +678,90 @@ describe('FR-10: the same request again', () => {
     expect(Number(seconds) * 1000).toBeGreaterThanOrEqual(2 * IMPORT_REQUEST_TTL_MS);
   });
 
-  it.each([
+  const hang = (_url: string, init: RequestInit) =>
+    new Promise<Response>((_, reject) => {
+      init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+    });
+  const notFound = async () => {
+    throw new TypeError('fetch failed', { cause: { code: 'ENOTFOUND' } });
+  };
+  describe.each([
     ['not configured', () => vi.stubEnv('UPSTASH_REDIS_REST_URL', '')],
-    ['not reachable', () => (redis.fail = () => true)],
-  ])('production with the store %s: exact cards are added, 0 calls', async (_name, breakStore) => {
-    vi.stubEnv('NODE_ENV', 'production');
-    breakStore();
-    const result = await send({ text: 'молоко\nтархун\nхлеб\nяйца, тархун' });
-    expect(result.status).toBe(200);
-    expect(items()).toEqual([['milk', null]]);
-    expect(kinds(result.unresolved)).toEqual([
-      ['тархун', 'unavailable'],
-      ['хлеб', 'similar'],
-      ['яйца, тархун', 'split'],
-    ]);
-    expect(result.unresolved[0].message).toBe(unavailable);
-    expectNoAiCall();
-  });
+    ['not resolved (ENOTFOUND)', () => vi.stubGlobal('fetch', vi.fn(notFound))],
+    ['not answering in time', () => vi.stubGlobal('fetch', vi.fn(hang))],
+    ['answering with a page', () => vi.stubGlobal('fetch', async () => new Response('<html>'))],
+    [
+      'answering with garbage',
+      () => vi.stubGlobal('fetch', async () => Response.json({ result: 7 })),
+    ],
+  ])('production with Redis %s', (_name, breakRedis) => {
+    beforeEach(() => {
+      vi.stubEnv('NODE_ENV', 'production');
+      breakRedis();
+      reply([tarragon]);
+    });
 
-  it('without a store a repeat still finds its own items', async () => {
-    vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
-    const request = { requestId: newImportRequestId(), text: 'молоко\nяйца' };
-    const first = await send(request);
-    expect((await send(request)).body).toEqual(first.body);
-    expect(items()).toHaveLength(2);
-  });
+    it('adds exact cards, parses the rest once and does not wait long', async () => {
+      const started = Date.now();
+      const result = await send({ text: 'молоко\nтархун\nхлеб\nяйца, тархун' });
+      expect(Date.now() - started).toBeLessThan(2_500);
+      expect(result.status).toBe(200);
+      expect(items()).toEqual([['milk', null]]);
+      expect(kinds(result.unresolved)).toEqual([
+        ['тархун', 'new'],
+        ['хлеб', 'similar'],
+        ['яйца, тархун', 'split'],
+      ]);
+      expect(doubles.prompts).toHaveLength(1);
+      expect(doubles.quota).toHaveBeenCalledTimes(1);
+      expect(ownProducts()).toEqual([]);
+    });
 
-  it('calls the provider without a store in development only', async () => {
-    vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
-    vi.stubEnv('NODE_ENV', 'development');
-    reply([tarragon]);
-    expect((await send({ text: 'тархун' })).unresolved).toMatchObject([{ kind: 'new' }]);
-    expect(doubles.prompts).toHaveLength(1);
+    it('keeps the guarantees of FR-10 on this instance', async () => {
+      const request = mixed();
+      const first = await send(request);
+      expect((await send(request)).body).toEqual(first.body);
+      expect((await send({ ...request, text: 'яйца' })).body.code).toBe('IMPORT_REUSED');
+      expect(doubles.prompts).toHaveLength(1);
+      expect(items()).toEqual([['milk', '2 л']]);
+
+      const lost = mixed();
+      doubles.reply = () => {
+        throw new Error('socket closed');
+      };
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const { unresolved } = await send(lost);
+        expect(unresolved).toMatchObject([{ kind: 'unknown', message: unknown }]);
+      }
+      expect(doubles.quota).toHaveBeenCalledTimes(2);
+    });
+
+    it('a concurrent copy on this instance does not start a second call', async () => {
+      const request = mixed();
+      const results = await Promise.all([send(request), send(request)]);
+      const outcomes = results.map(({ unresolved }) => unresolved[0].kind).sort();
+      expect(outcomes).toEqual(['new', 'unknown']);
+      expect(doubles.prompts).toHaveLength(1);
+      expect(items()).toEqual([['milk', '2 л']]);
+    });
+
+    it('a repeat on an instance that knows nothing writes no duplicates', async () => {
+      const request = mixed();
+      const { unresolved } = await send(request);
+      forgetImportRequests();
+      await send(request);
+      expect(items()).toEqual([['milk', '2 л']]);
+
+      const create = { ...request, requestId: newImportRequestId(), text: 'тархун' };
+      const choices = [confirm(unresolved[0])];
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const { body } = await send({ ...create, choices });
+        expect(body.results.created).toHaveLength(1);
+        forgetImportRequests();
+      }
+      expect(ownProducts()).toHaveLength(1);
+      expect(items()).toHaveLength(2);
+    });
   });
 });
 

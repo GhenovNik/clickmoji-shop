@@ -25,13 +25,9 @@ import { textAiErrorCode } from '@/lib/services/text-ai-errors';
 import { parseShoppingListText, type ParsedShoppingListProduct } from '@/lib/services/ai-products';
 import { offerPendingEmoji } from '@/lib/services/pending-emoji';
 import {
-  claimImportParse,
   importFingerprint,
-  openImportRequest,
-  releaseImportParse,
-  saveImportParse,
-  saveImportResponse,
-  type ParseClaim,
+  importRequestStore,
+  type ImportRequestStore,
 } from '@/lib/services/import-request-store';
 import {
   type ImportContext,
@@ -115,7 +111,8 @@ async function importListText(request: Request) {
 
     const id = requestId as string;
     const fingerprint = importFingerprint(listId, text, choices);
-    const opened = await openImportRequest(user.id, id, fingerprint);
+    const store = importRequestStore(user.id, id);
+    const opened = await store.open(fingerprint);
     if (opened.state === 'reused') return conflict('IMPORT_REUSED', 'requestReused');
     if (opened.state === 'done') return NextResponse.json(opened.response);
 
@@ -147,9 +144,7 @@ async function importListText(request: Request) {
 
     const onlyAi = report.added.length === 0 && report.unresolved.length === 0;
     if (waiting.length > 0) {
-      const parsed = opened.paid
-        ? await parseWithAi({ request, user, context, tasks: waiting, stored: opened.stored })
-        : 'unavailable';
+      const parsed = await parseWithAi({ request, user, context, tasks: waiting, store });
       if (parsed instanceof Response) {
         // Nothing else to report: the refusal itself is the answer, as it always was.
         if (onlyAi) return parsed;
@@ -158,10 +153,6 @@ async function importListText(request: Request) {
         report.unresolved.push(...unanswered(waiting, 'unavailable', message));
       } else if (parsed === 'unknown') {
         report.unresolved.push(...unanswered(waiting, 'unknown', t('api.import.aiUnknown')));
-      } else if (parsed === 'unavailable') {
-        report.unresolved.push(
-          ...unanswered(waiting, 'unavailable', t('api.import.aiUnavailable'))
-        );
       } else {
         report.unresolved.push(
           ...(await proposeParsed(context, waiting, parsed.products, new Set(parsed.shownIds)))
@@ -202,7 +193,7 @@ async function importListText(request: Request) {
     const final = !report.unresolved.some(({ kind }: ImportIssue) =>
       ['unavailable', 'unknown'].includes(kind)
     );
-    if (opened.stored && final) await saveImportResponse(user.id, id, fingerprint, response);
+    if (final) await store.saveResponse(fingerprint, response);
     return NextResponse.json(response);
   } catch (error) {
     if (error instanceof ImportListGoneError) {
@@ -225,33 +216,26 @@ async function parseWithAi({
   user,
   context,
   tasks,
-  stored,
+  store,
 }: {
   request: Request;
   user: { id: string; role?: string | null; isGuest?: boolean };
   context: ImportContext;
   tasks: LineTask[];
-  stored: boolean;
-}): Promise<SavedParse | Response | 'unknown' | 'unavailable'> {
+  store: ImportRequestStore;
+}): Promise<SavedParse | Response | 'unknown'> {
   const locale = getRequestLocale(request);
   const t = getServerTranslator(locale);
-  const { categories, request: logical } = context;
+  const { categories } = context;
 
-  let claim: ParseClaim<SavedParse> = { state: 'claimed' };
-  if (stored) {
-    try {
-      claim = await claimImportParse<SavedParse>(user.id, logical.id);
-    } catch {
-      return 'unavailable';
-    }
-  }
+  const claim = await store.claimParse<SavedParse>();
   if (claim.state === 'done') return claim.result;
   if (claim.state === 'unknown') return 'unknown';
 
   let dispatched = false;
   const refuse = async (response: Response) => {
     // Once the provider was called the claim stays: a repeat must not pay on its own.
-    if (stored && !dispatched) await releaseImportParse(user.id, logical.id);
+    if (!dispatched) await store.releaseParse();
     return response;
   };
   try {
@@ -306,10 +290,10 @@ async function parseWithAi({
     if (analysis instanceof Response) return await refuse(analysis);
 
     const result = { products: analysis.products, shownIds: catalog.map((product) => product.id) };
-    if (stored) await saveImportParse(user.id, logical.id, result);
+    await store.saveParse(result);
     return result;
   } catch (error) {
-    if (stored && !dispatched) await releaseImportParse(user.id, logical.id);
+    if (!dispatched) await store.releaseParse();
     if (!dispatched || error instanceof AiInputTooLargeError) throw error;
     console.error('Import AI call ended without a result:', textAiErrorCode(error));
     return 'unknown';

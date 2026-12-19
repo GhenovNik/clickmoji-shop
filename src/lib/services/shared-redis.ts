@@ -1,5 +1,5 @@
-// The shared Upstash Redis, reached over REST. There is no local fallback on purpose: callers use
-// it to stop two server instances from starting the same paid call.
+// The shared Upstash Redis, reached over REST. It has no local fallback: a caller that can work
+// without it decides so itself.
 
 export function sharedRedisConfigured() {
   return redisConfig() !== null;
@@ -11,7 +11,14 @@ function redisConfig() {
   return url && token ? { url, token } : null;
 }
 
-export async function sharedRedis<T>(...command: Array<string | number>): Promise<T> {
+export function sharedRedis<T>(...command: Array<string | number>): Promise<T> {
+  return sharedRedisWithin<T>(3000, ...command);
+}
+
+export async function sharedRedisWithin<T>(
+  timeoutMs: number,
+  ...command: Array<string | number>
+): Promise<T> {
   const config = redisConfig();
   if (!config) throw new Error('Shared store unavailable');
   const response = await fetch(config.url, {
@@ -19,7 +26,7 @@ export async function sharedRedis<T>(...command: Array<string | number>): Promis
     headers: { Authorization: `Bearer ${config.token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(command),
     cache: 'no-store',
-    signal: AbortSignal.timeout(3000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!response.ok) throw new Error('Shared store unavailable');
   const data: { result: T; error?: unknown } = await response.json();

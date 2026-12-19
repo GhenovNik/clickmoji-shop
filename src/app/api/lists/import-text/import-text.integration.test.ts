@@ -216,18 +216,40 @@ describe.skipIf(!url)('POST /api/lists/import-text on PostgreSQL', () => {
     expect(user.createdProductsCount).toBe(1);
   });
 
-  it('without the store in production exact cards are added and the provider is not called', async () => {
+  it('without Redis in production the AI parse works and a repeat writes nothing twice', async () => {
     vi.stubEnv('NODE_ENV', 'production');
     const configured = process.env.UPSTASH_REDIS_REST_URL!;
     vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
+    const { forgetImportRequests } = await import('@/lib/services/import-request-store');
+    const textCalls = () =>
+      db.aiUsageCounter.aggregate({ where: { userId: provider.userId }, _sum: { count: true } });
     try {
+      provider.reply = JSON.stringify([proposal]);
+      const before = (await textCalls())._sum.count ?? 0;
       const request = { requestId: newImportRequestId(), text: `${milk}\n${soda}` };
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        const result = await send(request);
-        expect(result.unresolved).toMatchObject([{ kind: 'unavailable', text: soda }]);
-      }
+      const first = await send(request);
+      expect(first.unresolved).toMatchObject([{ kind: 'new', text: soda }]);
+      expect((await send(request)).body).toEqual(first.body);
+      expect(provider.prompts).toHaveLength(1);
+      // The daily quota lives in the database and is charged without Redis too.
+      expect((await textCalls())._sum.count).toBe(before + 1);
+
+      // Another instance knows nothing: it may pay again, but writes no second row.
+      forgetImportRequests();
+      await send(request);
       expect(await items()).toEqual([[milk, null]]);
-      expect(provider.prompts).toEqual([]);
+
+      const create = {
+        requestId: newImportRequestId(),
+        text: soda,
+        choices: [confirm(first.unresolved[0])],
+      };
+      const copies = await Promise.all([send(create), send(create)]);
+      forgetImportRequests();
+      copies.push(await send(create));
+      for (const { body } of copies) expect(body.results.created).toHaveLength(1);
+      expect(await ownProducts()).toHaveLength(1);
+      expect(await items()).toHaveLength(2);
     } finally {
       vi.stubEnv('NODE_ENV', 'test');
       vi.stubEnv('UPSTASH_REDIS_REST_URL', configured);
