@@ -453,7 +453,7 @@ for (const height of [667, 812]) {
       await expectButtonsReachable(page, [close], scrollY);
       await tapWithoutScroll(
         page,
-        panel.getByRole('button', { name: '🥛 Продукт 1 Milk', exact: true }),
+        panel.getByRole('button', { name: 'Продукт 1 Milk', exact: true }),
         scrollY
       );
       await expectScrollUnchanged(page, scrollY, 'selecting product');
