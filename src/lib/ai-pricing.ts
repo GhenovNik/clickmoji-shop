@@ -295,11 +295,11 @@ export function estimateBulkProductsPromptTokens({
 }
 
 export function estimateShoppingListPromptTokens({
-  text,
+  lines,
   categories,
   catalog,
 }: {
-  text: string;
+  lines: string[];
   categories: Array<{ name: string; nameEn: string }>;
   catalog: Array<{ id: string; name: string; nameEn: string; categoryName: string }>;
 }): number {
@@ -321,7 +321,9 @@ export function estimateShoppingListPromptTokens({
       32,
     0
   );
-  const inputBytes = Buffer.byteLength(text, 'utf8') + categoryBytes + catalogBytes + 2_500;
+  // Each line also carries its number, a separator and a line break.
+  const lineBytes = lines.reduce((sum, line) => sum + Buffer.byteLength(line, 'utf8') + 16, 0);
+  const inputBytes = lineBytes + categoryBytes + catalogBytes + 3_500;
   return promptTokenUpperBoundFromBytes(inputBytes, TEXT_PROMPT_FRAMING_TOKEN_OVERHEAD);
 }
 

@@ -1,11 +1,13 @@
 // @vitest-environment node
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
+import { newImportRequestId, type ImportIssue, type ImportLineChoice } from '@/lib/import-request';
+import { stubSharedRedis } from '@/test/fake-redis';
 
-// "Import list from text" end to end on a real PostgreSQL. Only the AI provider is faked (the
-// @google/genai SDK); the route handler, rate limiter, AI budget, prompt, response parsing,
-// product matching and item creation all run for real. Opt-in like the other
-// *.integration.test.ts files: set INTEGRATION_DATABASE_URL to a disposable, migrated database.
+// "Import list from text" end to end on a real PostgreSQL. Only the AI provider (the @google/genai
+// SDK) and the shared Redis are faked; the route handler, search, AI budget, prompt, response
+// parsing and the writes run for real. Opt-in like the other *.integration.test.ts files: set
+// INTEGRATION_DATABASE_URL to a disposable, migrated database.
 
 const url = process.env.INTEGRATION_DATABASE_URL;
 
@@ -40,177 +42,209 @@ vi.mock('@/lib/prisma', async () => {
   };
 });
 
-type Parsed = {
-  nameRu: string;
-  nameEn: string;
-  categoryName: string;
-  emoji: string;
-  note?: string;
-};
-
 describe.skipIf(!url)('POST /api/lists/import-text on PostgreSQL', () => {
-  const suffix = Math.random().toString(36).slice(2, 8);
-  const dairy = { name: `Молочные продукты ${suffix}`, nameEn: `Dairy ${suffix}` };
-  const bakery = { name: `Хлеб и выпечка ${suffix}`, nameEn: `Bread & Bakery ${suffix}` };
-  const milk = `Молоко ${suffix}`;
-  const eggs = `Яйца ${suffix}`;
-  const bread = `Хлеб белый ${suffix}`;
+  const tag = Math.random()
+    .toString(36)
+    .replace(/[^a-z]/g, '')
+    .slice(0, 6);
+  const milk = `Молоко${tag}`;
+  const eggs = `Яйца${tag}`;
+  const soda = `Тархун${tag}`;
+  const proposal = {
+    line: 1,
+    nameRu: soda,
+    nameEn: `Tarragon${tag}`,
+    categoryName: `Dairy ${tag}`,
+  };
 
   let db: PrismaClient;
   let route: typeof import('./route');
   let listId: string;
-  const categoryIds: string[] = [];
+  let categoryId: string;
+  let stranger: string;
 
-  const catalog = () => ({
-    milk: { nameRu: milk, nameEn: `Milk ${suffix}`, categoryName: dairy.nameEn, emoji: '🥛' },
-    eggs: { nameRu: eggs, nameEn: `Eggs ${suffix}`, categoryName: dairy.nameEn, emoji: '🥚' },
-    bread: {
-      nameRu: bread,
-      nameEn: `White Bread ${suffix}`,
-      categoryName: bakery.nameEn,
-      emoji: '🍞',
-    },
-  });
-
-  async function runImport(text: string, reply: Parsed[] | string) {
-    provider.reply = typeof reply === 'string' ? reply : JSON.stringify(reply);
-    const productsBefore = await db.product.count({ where: { createdById: provider.userId } });
+  async function send(body: {
+    text: string;
+    requestId?: string;
+    listId?: string;
+    choices?: ImportLineChoice[];
+  }) {
     const response = await route.POST(
       new Request('http://localhost/api/lists/import-text', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text, listId }),
+        body: JSON.stringify({ listId, requestId: newImportRequestId(), ...body }),
       })
     );
-    const body = await response.json();
-    const items = await db.item.findMany({
-      where: { listId },
-      include: { product: { select: { name: true, createdById: true } } },
-      orderBy: { createdAt: 'asc' },
-    });
-    const createdProducts =
-      (await db.product.count({ where: { createdById: provider.userId } })) - productsBefore;
-    return { status: response.status, body, items, createdProducts };
+    const json = await response.json();
+    const unresolved: ImportIssue[] = json.results?.unresolved ?? [];
+    return { status: response.status, body: json, unresolved };
   }
+  const items = async () =>
+    (
+      await db.item.findMany({
+        where: { listId },
+        include: { product: true, variant: true },
+        orderBy: { createdAt: 'asc' },
+      })
+    ).map((item) => [item.variant?.name ?? item.product.name, item.note]);
+  const ownProducts = () => db.product.findMany({ where: { createdById: provider.userId } });
+  const confirm = (issue: ImportIssue): ImportLineChoice => ({
+    line: 0,
+    draft: issue.draft,
+    note: issue.note,
+    confirmation: {
+      name: issue.name,
+      rejected: [...issue.rejected, ...issue.cards.map((c) => c.matchedVariant?.id ?? c.id)],
+      draft: issue.draft,
+    },
+  });
 
   beforeAll(async () => {
     ({ prisma: db } = (await import('@/lib/prisma')) as unknown as { prisma: PrismaClient });
     route = await import('./route');
-    process.env.GOOGLE_GENAI_API_KEY = 'synthetic-google-genai-key-for-tests';
-    provider.userId = (
-      await db.user.create({ data: { email: `import-${suffix}@example.test` } })
+    vi.stubEnv('GOOGLE_GENAI_API_KEY', 'synthetic-google-genai-key-for-tests');
+    stubSharedRedis();
+    const user = (who: string) => db.user.create({ data: { email: `${who}-${tag}@example.test` } });
+    provider.userId = (await user('import')).id;
+    stranger = (await user('stranger')).id;
+    const order = 2_000_000 + Math.floor(Math.random() * 1_000_000);
+    categoryId = (
+      await db.category.create({
+        data: { name: `Молочное ${tag}`, nameEn: `Dairy ${tag}`, emoji: '🧺', order },
+      })
     ).id;
-    let order = 2_000_000 + Math.floor(Math.random() * 1_000_000);
-    for (const [category, products] of [
-      [dairy, [catalog().milk, catalog().eggs]],
-      [bakery, [catalog().bread]],
-    ] as const) {
-      const created = await db.category.create({
-        data: { ...category, emoji: '🧺', order: order++ },
-      });
-      categoryIds.push(created.id);
-      for (const product of products) {
-        await db.product.create({
-          data: {
-            name: product.nameRu,
-            nameEn: product.nameEn,
-            emoji: product.emoji,
-            categoryId: created.id,
-          },
-        });
-      }
-    }
+    const base = { emoji: '🥛', categoryId };
+    await db.product.create({ data: { ...base, name: milk, nameEn: `Milk${tag}` } });
+    await db.product.create({
+      data: {
+        ...base,
+        name: eggs,
+        nameEn: `Eggs${tag}`,
+        variants: { create: { name: `Перепелиные${tag}`, nameEn: `Quail${tag}`, emoji: '🥚' } },
+      },
+    });
+    await db.product.create({
+      data: {
+        ...base,
+        name: `Чужое${tag}`,
+        nameEn: `Foreign${tag}`,
+        isGlobal: false,
+        createdById: stranger,
+      },
+    });
   });
 
   afterAll(async () => {
-    delete process.env.GOOGLE_GENAI_API_KEY;
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
     if (!db) return;
-    await db.user.deleteMany({ where: { id: provider.userId } });
-    await db.category.deleteMany({ where: { id: { in: categoryIds } } });
+    await db.user.deleteMany({ where: { id: { in: [provider.userId, stranger] } } });
+    await db.category.deleteMany({ where: { id: categoryId } });
     await db.$disconnect();
   });
 
   beforeEach(async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     provider.prompts = [];
+    provider.reply = '[]';
+    await db.product.deleteMany({ where: { createdById: provider.userId } });
+    await db.user.update({
+      where: { id: provider.userId },
+      data: { createdProductsCount: 0 },
+    });
     listId = (await db.list.create({ data: { userId: provider.userId, name: 'Покупки' } })).id;
   });
 
-  it('adds products that exist in the catalog without creating new ones', async () => {
-    const { milk: m, eggs: e, bread: b } = catalog();
-
-    const result = await runImport(`${milk}\n${eggs}\n${bread}`, [m, e, b]);
-
-    expect(provider.prompts[0]).toContain(`${milk}\n${eggs}\n${bread}`);
+  it('adds existing cards, a variant included, with their notes and without an AI call', async () => {
+    const result = await send({
+      text: `${milk} 2 л\nперепелиные${tag} яйца${tag}\n${eggs}; ${milk}`,
+    });
     expect(result.status).toBe(200);
-    expect(result.body.results.failed).toEqual([]);
-    expect(result.items.map((item) => item.product.name)).toEqual([milk, eggs, bread]);
-    expect(result.createdProducts).toBe(0);
-  });
-
-  it('adds existing products when the model writes the category as the prompt lists it', async () => {
-    // The prompt lists categories as "Dairy (<Russian name>)" and asks for "exact category
-    // names from the list"; a model can return that whole string.
-    const listed = (category: { name: string; nameEn: string }) =>
-      `${category.nameEn} (${category.name})`;
-    const { milk: m, eggs: e, bread: b } = catalog();
-
-    const result = await runImport(`${milk}\n${eggs}\n${bread}`, [
-      { ...m, categoryName: listed(dairy) },
-      { ...e, categoryName: listed(dairy) },
-      { ...b, categoryName: listed(bakery) },
-    ]);
-
-    expect(result.status).toBe(200);
-    expect(result.body.results.failed).toEqual([]);
-    expect(result.items.map((item) => item.product.name)).toEqual([milk, eggs, bread]);
-    expect(result.createdProducts).toBe(0);
-  });
-
-  it('matches an existing product regardless of letter case and surrounding spaces', async () => {
-    const { milk: m } = catalog();
-
-    const result = await runImport(milk.toLowerCase(), [
-      { ...m, nameRu: ` ${milk.toLowerCase()} `, nameEn: m.nameEn.toUpperCase() },
-    ]);
-
-    expect(result.status).toBe(200);
-    expect(result.items.map((item) => item.product.name)).toEqual([milk]);
-    expect(result.createdProducts).toBe(0);
-  });
-
-  it('adds known products and creates only the unknown ones in a mixed list', async () => {
-    const { milk: m, bread: b } = catalog();
-    const tarragon = {
-      nameRu: `Тархун ${suffix}`,
-      nameEn: `Tarragon soda ${suffix}`,
-      categoryName: dairy.nameEn,
-      emoji: '🥤',
-      note: '2 бутылки',
-    };
-
-    const result = await runImport(`${milk}\n${bread}\nтархун 2 бутылки`, [m, b, tarragon]);
-
-    expect(result.status).toBe(200);
-    expect(result.items.map((item) => [item.product.name, item.note])).toEqual([
+    expect(await items()).toEqual([
+      [milk, '2 л'],
+      [`Перепелиные${tag}`, null],
+      [eggs, null],
       [milk, null],
-      [bread, null],
-      [tarragon.nameRu, '2 бутылки'],
     ]);
-    expect(result.createdProducts).toBe(1);
-    expect(result.items[2].product.createdById).toBe(provider.userId);
+    expect(result.unresolved).toEqual([]);
+    expect(provider.prompts).toEqual([]);
+    expect(await db.aiUsageCounter.count({ where: { userId: provider.userId } })).toBe(0);
   });
 
-  it('keeps the valid products when one parsed entry is malformed', async () => {
-    const { milk: m, eggs: e } = catalog();
+  it('creates a product only after the draft is confirmed', async () => {
+    provider.reply = JSON.stringify([{ ...proposal, note: '2 бутылки' }]);
+    const text = `${soda} 2 бутылки`;
+    const first = await send({ text: `${milk}\n${text}` });
+    expect(await items()).toEqual([[milk, null]]);
+    expect(await ownProducts()).toEqual([]);
+    expect(first.unresolved).toMatchObject([{ kind: 'new', text }]);
 
-    const result = await runImport(`${milk}\n???\n${eggs}`, [
-      m,
-      { nameRu: '???', nameEn: '', categoryName: dairy.nameEn, emoji: '' },
-      e,
+    const request = {
+      requestId: newImportRequestId(),
+      text,
+      choices: [confirm(first.unresolved[0])],
+    };
+    const created = await send(request);
+    expect(created.body.results.created).toHaveLength(1);
+    expect((await send(request)).body).toEqual(created.body);
+    expect(await ownProducts()).toMatchObject([
+      { name: soda, emoji: '', isGlobal: false, emojiPending: true },
     ]);
+    expect(await items()).toHaveLength(2);
+    expect(provider.prompts).toHaveLength(1);
+  });
 
-    expect(result.status).toBe(200);
-    expect(result.items.map((item) => item.product.name)).toEqual([milk, eggs]);
+  it('concurrent copies of one request write once', async () => {
+    const draft = { nameRu: soda, nameEn: `Tarragon${tag}`, categoryId };
+    const request = {
+      requestId: newImportRequestId(),
+      text: `${milk}\n${soda}`,
+      choices: [
+        { line: 1, draft, confirmation: { name: soda, rejected: [], draft } },
+      ] as ImportLineChoice[],
+    };
+    const results = await Promise.all([send(request), send(request), send(request)]);
+    expect(results.map(({ status }) => status)).toEqual([200, 200, 200]);
+    for (const { body } of results) {
+      expect(body.results.added).toHaveLength(2);
+      expect(body.results.created).toHaveLength(1);
+    }
+    expect(await items()).toHaveLength(2);
+    expect(await ownProducts()).toHaveLength(1);
+    const user = await db.user.findUniqueOrThrow({ where: { id: provider.userId } });
+    expect(user.createdProductsCount).toBe(1);
+  });
+
+  it('without the store in production exact cards are added and the provider is not called', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    const configured = process.env.UPSTASH_REDIS_REST_URL!;
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
+    try {
+      const request = { requestId: newImportRequestId(), text: `${milk}\n${soda}` };
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const result = await send(request);
+        expect(result.unresolved).toMatchObject([{ kind: 'unavailable', text: soda }]);
+      }
+      expect(await items()).toEqual([[milk, null]]);
+      expect(provider.prompts).toEqual([]);
+    } finally {
+      vi.stubEnv('NODE_ENV', 'test');
+      vi.stubEnv('UPSTASH_REDIS_REST_URL', configured);
+    }
+  });
+
+  it('never shows or takes a private product of another user', async () => {
+    const foreign = await db.product.findFirstOrThrow({ where: { createdById: stranger } });
+    provider.reply = JSON.stringify([{ ...proposal, existingProductId: foreign.id }]);
+    const pick = { productId: foreign.id, variantId: null };
+    const result = await send({ text: `Чужое${tag}`, choices: [{ line: 0, pick }] });
+    expect(JSON.stringify(result.body)).not.toContain(foreign.id);
+    expect(provider.prompts[0]).not.toContain(foreign.id);
+    expect(await items()).toEqual([]);
+
+    const list = await db.list.create({ data: { userId: stranger, name: 'Чужой' } });
+    expect((await send({ text: milk, listId: list.id })).status).toBe(404);
+    expect(await db.item.count({ where: { listId: list.id } })).toBe(0);
   });
 });

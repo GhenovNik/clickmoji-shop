@@ -34,14 +34,13 @@ const API_KEY = 'synthetic-key-do-not-log';
 const PRIVATE_PROMPT = 'private-shopping-text-do-not-log';
 const PRIVATE_ERROR = 'provider-private-details-do-not-log';
 const CATEGORIES = [{ id: 'dairy', name: 'Молочное', nameEn: 'Dairy' }];
-const PRODUCT = { nameRu: 'Молоко', nameEn: 'Milk', categoryName: 'Dairy', emoji: '🥛' };
-const SMART_PRODUCT = { ...PRODUCT, needsCustomEmoji: false };
+const PRODUCT = { nameRu: 'Молоко', nameEn: 'Milk', categoryName: 'Dairy' };
 
 const SERVICES = [
   {
     name: 'analyzeSmartProduct',
-    response: JSON.stringify(SMART_PRODUCT),
-    expected: { result: SMART_PRODUCT },
+    response: JSON.stringify(PRODUCT),
+    expected: { result: PRODUCT },
     run: () =>
       analyzeSmartProduct({ apiKey: API_KEY, productName: PRIVATE_PROMPT, categories: CATEGORIES }),
   },
@@ -61,7 +60,7 @@ const SERVICES = [
     response: JSON.stringify([PRODUCT]),
     expected: { products: [PRODUCT], invalid: [] },
     run: () =>
-      parseShoppingListText({ apiKey: API_KEY, text: PRIVATE_PROMPT, categories: CATEGORIES }),
+      parseShoppingListText({ apiKey: API_KEY, lines: [PRIVATE_PROMPT], categories: CATEGORIES }),
   },
 ];
 

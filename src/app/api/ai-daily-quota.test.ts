@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { newImportRequestId } from '@/lib/import-request';
 
 // Paid text calls reachable by a regular user take a unit of the shared daily budget before
 // the provider is called.
@@ -49,6 +50,12 @@ vi.mock('@/lib/services/emoji-library', () => ({
   recordEmojiLibraryItem: async () => null,
 }));
 
+// Nothing in the catalogue matches: the real search runs in the *.integration.test.ts files.
+vi.mock('@/lib/services/product-search', () => ({
+  searchManyProducts: async ({ terms }: { terms: string[] }) => terms.map(() => []),
+  visibleProductCards: async () => new Map(),
+}));
+
 vi.mock('@/lib/prisma', () => ({
   prisma: {
     // INSERT ... ON CONFLICT DO UPDATE ... WHERE ... RETURNING ...
@@ -91,6 +98,8 @@ vi.mock('@/lib/prisma', () => ({
           ];
         }
       }
+      // The row lock of the list before items are written (lockOwnedList).
+      if (/FROM lists/.test(sql)) return [{ id: 'list-b' }];
       if (!sql.includes('ai_usage_counters')) throw new Error('unexpected SQL');
       if (doubles.budget.fail || doubles.budget.used >= doubles.budget.failAfter) {
         throw new Error('relation "ai_usage_counters" does not exist');
@@ -99,6 +108,10 @@ vi.mock('@/lib/prisma', () => ({
       if (doubles.budget.used >= limit) return [];
       doubles.budget.used += 1;
       return [{ count: doubles.budget.used }];
+    },
+    $transaction(run: (tx: unknown) => Promise<unknown>) {
+      // The creation lock is not a refund: keep it away from the counted $executeRaw.
+      return run({ ...this, $executeRaw: async () => 1 });
     },
     $executeRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       expect(strings.join('?')).toMatch(/UPDATE ai_usage_counters/);
@@ -114,14 +127,17 @@ vi.mock('@/lib/prisma', () => ({
     },
     user: {
       findUnique: async () => ({ id: 'user-b', role: 'USER', createdProductsCount: 0 }),
-      update: async () => ({}),
+      updateMany: async () => ({ count: 1 }),
     },
     product: {
       findFirst: async () => null,
       findMany: async () => [],
       create: doubles.createProduct,
     },
-    item: { create: async ({ data }: { data: Record<string, unknown> }) => data },
+    item: {
+      findMany: async () => [],
+      create: async ({ data }: { data: Record<string, unknown> }) => data,
+    },
   },
 }));
 
@@ -141,8 +157,14 @@ const post = (body: unknown, locale = 'ru') =>
   });
 
 const runImport = (locale = 'ru') =>
-  importText.POST(post({ text: 'тархун', listId: 'list-b' }, locale));
-const runSmartCreate = (locale = 'ru') => smartCreate.POST(post({ productName: 'Тархун' }, locale));
+  importText.POST(
+    post({ text: 'тархун', listId: 'list-b', requestId: newImportRequestId() }, locale)
+  );
+// The person has seen that nothing similar exists and asked for a new product.
+const runSmartCreate = (locale = 'ru') =>
+  smartCreate.POST(
+    post({ productName: 'Тархун', confirmation: { name: 'Тархун', rejected: [] } }, locale)
+  );
 const runEmojiGenerate = () => emojiGenerate.POST(post({ productName: 'Тархун' }));
 const runBulkImport = (locale = 'ru') =>
   bulkImport.POST(post({ productNames: ['Тархун'] }, locale));
@@ -164,7 +186,7 @@ beforeEach(() => {
   doubles.budget.failAfter = Infinity;
   doubles.requireUser.mockResolvedValue({ session: { user: { id: 'user-b', role: 'USER' } } });
   doubles.parseShoppingListText.mockResolvedValue({
-    products: [{ nameRu: 'Тархун', nameEn: 'Tarragon soda', categoryName: 'Drinks', emoji: '🥤' }],
+    products: [{ line: 1, nameRu: 'Тархун', nameEn: 'Tarragon soda', categoryName: 'Drinks' }],
     invalid: [],
     promptVersion: 'v',
     model: 'm',
@@ -174,8 +196,6 @@ beforeEach(() => {
       nameRu: 'Тархун',
       nameEn: 'Tarragon soda',
       categoryName: 'Drinks',
-      emoji: '🥤',
-      needsCustomEmoji: true,
     },
     promptVersion: 'v',
     model: 'm',
@@ -189,7 +209,7 @@ beforeEach(() => {
     cacheKey: 'k',
   });
   doubles.processProductBatch.mockResolvedValue({
-    products: [{ nameRu: 'Тархун', nameEn: 'Tarragon soda', categoryName: 'Drinks', emoji: '🥤' }],
+    products: [{ nameRu: 'Тархун', nameEn: 'Tarragon soda', categoryName: 'Drinks' }],
     promptVersion: 'v',
     model: 'm',
   });
@@ -235,7 +255,9 @@ describe('successful logical text operations', () => {
       asAdmin();
       route.provider.mockRejectedValueOnce(new Error('synthetic provider failure'));
       const response = await route.run();
-      expect(response.status).toBe(500);
+      // The import reports an unknown outcome for its lines instead of failing the whole request.
+      expect(response.status).toBe(route.name === 'import-text' ? 200 : 500);
+      expect(doubles.createProduct).not.toHaveBeenCalled();
       expect(doubles.budget.used).toBe(0);
       expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
       expect(route.provider).toHaveBeenCalledTimes(1);
@@ -253,8 +275,6 @@ describe('successful logical text operations', () => {
             nameRu: 'Тархун',
             nameEn: 'Soda',
             categoryName: 'Drinks',
-            emoji: '🥤',
-            needsCustomEmoji: false,
           },
           promptVersion: 'v',
           model: 'm',
@@ -275,14 +295,14 @@ describe('successful logical text operations', () => {
       expect(prisma.$executeRaw).not.toHaveBeenCalled();
     });
 
+    // The import never writes after its AI call: the answer is only proposed.
+    if (route.name === 'import-text') continue;
     it(`${route.name}: persistence failure after AI success retains the unit`, async () => {
       doubles.analyzeSmartProduct.mockResolvedValueOnce({
         result: {
           nameRu: 'Тархун',
           nameEn: 'Soda',
           categoryName: 'Drinks',
-          emoji: '🥤',
-          needsCustomEmoji: false,
         },
         promptVersion: 'v',
         model: 'm',
@@ -318,7 +338,7 @@ describe('daily budget of paid AI calls', () => {
     expect(doubles.generateAndUploadEmojiAsset).not.toHaveBeenCalled();
   });
 
-  it('creates with Unicode when only one text unit is available', async () => {
+  it('creates without a picture when only one text unit is available', async () => {
     process.env.AI_DAILY_CALLS_PER_USER = '1';
 
     const response = await runSmartCreate();
@@ -328,7 +348,7 @@ describe('daily budget of paid AI calls', () => {
     expect(doubles.generateAndUploadEmojiAsset).not.toHaveBeenCalled();
     expect(doubles.createProduct).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ emoji: '🥤', isCustom: false, imageUrl: null }),
+        data: expect.objectContaining({ emoji: '', isCustom: false, emojiPending: true }),
       })
     );
   });
@@ -339,7 +359,7 @@ describe('daily budget of paid AI calls', () => {
     const response = await runSmartCreate();
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ customEmojiGenerated: false });
+    expect(await response.json()).toMatchObject({ product: { id: 'new-product' } });
     expect(doubles.analyzeSmartProduct).toHaveBeenCalledTimes(1);
     expect(doubles.generateAndUploadEmojiAsset).not.toHaveBeenCalled();
   });

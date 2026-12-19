@@ -62,7 +62,7 @@ const SERVICES = [
     run: () =>
       parseShoppingListText({
         apiKey: 'synthetic-key',
-        text: 'Milk 2L',
+        lines: ['Milk 2L'],
         categories: CATEGORIES,
       }),
   },

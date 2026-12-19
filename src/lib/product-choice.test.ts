@@ -1,0 +1,145 @@
+import { describe, expect, it } from 'vitest';
+import type { CardMatch, ProductCard } from './product-card';
+import { decide, mergeCards, type Confirmation, type ProductDraft } from './product-choice';
+
+const card = (id: string, match: CardMatch, variantId?: string): ProductCard => {
+  const shown = { name: id, nameEn: id, imageUrl: null, imageTextLocale: null };
+  return {
+    ...shown,
+    id,
+    localizedImages: null,
+    isCustom: false,
+    category: { id: 'c', name: 'К', nameEn: 'C', emoji: '🧺', isCustom: false, imageUrl: null },
+    variants: [],
+    match,
+    matchedVariant: variantId ? { ...shown, id: variantId, localizedImages: null } : null,
+  };
+};
+const draft: ProductDraft = { nameRu: 'Манго', nameEn: 'Mango', categoryId: 'fruit' };
+const yes = (over: Partial<Confirmation> = {}): Confirmation => ({
+  name: 'манго',
+  rejected: [],
+  ...over,
+});
+const ids = (cards: ProductCard[]) => cards.map(({ id }) => id);
+
+describe('decide: the FR-6 table', () => {
+  it('2: uses the only exact card, whatever else was found, confirmed or drafted', () => {
+    const exact = card('a', 'exact');
+    expect(
+      decide({
+        name: 'манго',
+        cards: [exact, card('b', 'words')],
+        draft,
+        draftCards: [card('c', 'exact')],
+        confirmation: yes({ draft, rejected: ['a', 'b', 'c'] }),
+      })
+    ).toEqual({ action: 'use', card: exact });
+  });
+
+  it('2: uses the cards of a composite line only when every part has exactly one', () => {
+    const [milk, bread] = [card('milk', 'exact'), card('bread', 'exact')];
+    const line = { name: 'молоко, хлеб', cards: [] };
+    expect(decide({ ...line, parts: [[milk, card('x', 'words')], [bread]] })).toEqual({
+      action: 'useParts',
+      cards: [milk, bread],
+    });
+    for (const other of [[], [card('y', 'words')], [card('z', 'fuzzy')], [bread, milk]]) {
+      expect(decide({ ...line, parts: [[milk], other] })).toEqual({ action: 'split' });
+    }
+  });
+
+  it('3: several exact cards are a choice among them; a rejection does not count', () => {
+    const decision = decide({
+      name: 'манго',
+      cards: [card('a', 'exact'), card('b', 'exact'), card('c', 'fuzzy')],
+      confirmation: yes({ rejected: ['a', 'b', 'c'] }),
+    });
+    expect(decision).toMatchObject({ action: 'choose', reason: 'exact' });
+    expect(ids((decision as { cards: ProductCard[] }).cards)).toEqual(['a', 'b']);
+  });
+
+  it('4: a draft that names an existing card is a choice even when it is the only one', () => {
+    const decision = decide({
+      name: 'плод',
+      cards: [],
+      draft,
+      draftCards: [card('a', 'exact'), card('b', 'fuzzy')],
+      confirmation: yes({ name: 'плод', draft, rejected: ['a', 'b'] }),
+    });
+    expect(decision).toMatchObject({ action: 'choose', reason: 'exact' });
+    expect(ids((decision as { cards: ProductCard[] }).cards)).toEqual(['a']);
+  });
+
+  it('5: shows every current card, the new ones first', () => {
+    const decision = decide({
+      name: 'манго',
+      cards: [card('old', 'words'), card('new', 'fuzzy')],
+      confirmation: yes({ rejected: ['old'] }),
+    });
+    expect(decision).toMatchObject({ action: 'choose', reason: 'similar' });
+    expect(ids((decision as { cards: ProductCard[] }).cards)).toEqual(['new', 'old']);
+  });
+
+  it('5: an empty rejection does not cover a card that appeared meanwhile', () => {
+    expect(
+      decide({ name: 'манго', cards: [card('a', 'fuzzy')], confirmation: yes() })
+    ).toMatchObject({ action: 'choose', reason: 'similar' });
+  });
+
+  it('5: rejecting a product does not reject its variant', () => {
+    expect(
+      decide({
+        name: 'манго',
+        cards: [card('a', 'words', 'variant')],
+        confirmation: yes({ rejected: ['a'] }),
+      })
+    ).toMatchObject({ action: 'choose' });
+  });
+
+  it('6 and 7: without a draft only the confirmation differs', () => {
+    expect(decide({ name: 'манго', cards: [] })).toEqual({ action: 'analyze', confirmed: false });
+    expect(decide({ name: 'МАНГО!', cards: [], confirmation: yes() })).toEqual({
+      action: 'analyze',
+      confirmed: true,
+    });
+    expect(
+      decide({
+        name: 'манго',
+        cards: [card('a', 'words')],
+        confirmation: yes({ rejected: ['a', 'gone'] }),
+      })
+    ).toEqual({ action: 'analyze', confirmed: true });
+  });
+
+  it.each([
+    ['no confirmation', undefined],
+    ['a confirmation of the former name', yes({ name: 'груша', draft })],
+    ['a confirmation given before the draft was shown', yes()],
+    ['a confirmation of another draft', yes({ draft: { ...draft, nameEn: 'Pear' } })],
+    ['a confirmation of another category', yes({ draft: { ...draft, categoryId: 'tea' } })],
+  ])('8: a draft with %s waits', (_name, confirmation) => {
+    expect(decide({ name: 'манго', cards: [], draft, confirmation })).toEqual({
+      action: 'confirm',
+    });
+  });
+
+  it('9: creates from the draft the person confirmed', () => {
+    expect(
+      decide({
+        name: 'манго',
+        cards: [card('a', 'fuzzy')],
+        draft,
+        draftCards: [card('b', 'words')],
+        confirmation: yes({ draft, rejected: ['a', 'b'] }),
+      })
+    ).toEqual({ action: 'create', draft });
+  });
+
+  it('keeps the better class of a card found by two names', () => {
+    expect(mergeCards([card('a', 'fuzzy')], [card('a', 'exact'), card('b', 'words')])).toEqual([
+      card('a', 'exact'),
+      card('b', 'words'),
+    ]);
+  });
+});

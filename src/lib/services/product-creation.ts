@@ -1,0 +1,124 @@
+import type { Prisma, PrismaClient } from '@prisma/client';
+import { AI_INPUT_LIMITS, CATEGORY_ID_PATTERN } from '@/lib/ai-input-validation';
+import type { CatalogLocale } from '@/lib/product-image';
+import type { ProductCard } from '@/lib/product-card';
+import { decide, type Confirmation, type Decision, type ProductDraft } from '@/lib/product-choice';
+import { productWords } from '@/lib/product-words';
+import { searchManyProducts } from '@/lib/services/product-search';
+
+// Creating a product from a draft, for smart-create and the text import (AGE-1979).
+
+/** Products a regular user may create over the life of the account. */
+export const PRODUCT_CREATION_LIMIT = 10;
+
+// More cards than one search can show for a name and both names of its draft.
+const MAX_REJECTED_IDS = 100;
+
+export class ProductCreationLimitError extends Error {}
+
+type Creator = { id: string; role: string | null | undefined };
+
+const isAdmin = (user: Creator) => user.role === 'ADMIN';
+
+export function readDraftName(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const name = value.replace(/\s+/g, ' ').trim();
+  const usable = name.length <= AI_INPUT_LIMITS.MAX_PRODUCT_NAME_LENGTH && productWords(name)[0];
+  return usable ? name : null;
+}
+
+/** A draft is input even though the server wrote it: undefined = absent, null = unusable. */
+export function readDraft(value: unknown): ProductDraft | null | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'object' || Array.isArray(value)) return null;
+  const { nameRu: ru, nameEn: en, categoryId } = value as Record<string, unknown>;
+  const nameRu = readDraftName(ru);
+  const nameEn = readDraftName(en);
+  if (!nameRu || !nameEn) return null;
+  if (typeof categoryId !== 'string' || !CATEGORY_ID_PATTERN.test(categoryId)) return null;
+  return { nameRu, nameEn, categoryId };
+}
+
+/** A malformed confirmation is an absent one: it can only make the server ask again. */
+export function readConfirmation(value: unknown): Confirmation | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const { name, rejected, draft: rawDraft } = value as Record<string, unknown>;
+  if (typeof name !== 'string' || !Array.isArray(rejected)) return undefined;
+  if (rejected.length > MAX_REJECTED_IDS) return undefined;
+  if (!rejected.every((id): id is string => typeof id === 'string')) return undefined;
+  const draft = readDraft(rawDraft);
+  if (draft === null) return undefined;
+  return { name, rejected, ...(draft && { draft }) };
+}
+
+/** Searches for the current cards of a name and its draft and applies the FR-6 table to them. */
+export async function decideByName({
+  name,
+  draft,
+  confirmation,
+  userId,
+  locale,
+  db,
+}: {
+  name: string;
+  draft?: ProductDraft;
+  confirmation?: Confirmation;
+  userId: string;
+  locale: CatalogLocale;
+  db?: Pick<PrismaClient, '$queryRaw' | 'product'>;
+}): Promise<Decision> {
+  const [cards, ...draftCards]: ProductCard[][] = await searchManyProducts({
+    terms: draft ? [name, draft.nameRu, draft.nameEn] : [name],
+    userId,
+    locale,
+    db,
+  });
+  return decide({ name, cards, draft, draftCards: draftCards.flat(), confirmation });
+}
+
+/**
+ * Serializes the creations that could produce the same product: one user's private products, or
+ * all shared ones. Search again after taking it, then create, in one transaction.
+ */
+export async function lockProductCreation(tx: Prisma.TransactionClient, user: Creator) {
+  const scope = isAdmin(user) ? 'shared' : `user:${user.id}`;
+  await tx.$executeRaw`
+    SELECT pg_advisory_xact_lock(hashtextextended(${`product-create:${scope}`}, 0))`;
+}
+
+/**
+ * Writes the product: shared for an administrator, private for anyone else. The creation limit is
+ * taken in the same transaction, so a rollback gives it back. Category existence is the caller's
+ * check; the picture is never generated here.
+ */
+export async function createProductFromDraft(
+  tx: Prisma.TransactionClient,
+  user: Creator,
+  draft: ProductDraft,
+  id?: string
+) {
+  if (!isAdmin(user)) {
+    const { count } = await tx.user.updateMany({
+      where: { id: user.id, createdProductsCount: { lt: PRODUCT_CREATION_LIMIT } },
+      data: { createdProductsCount: { increment: 1 } },
+    });
+    if (count === 0) throw new ProductCreationLimitError('Product creation limit reached');
+  }
+  return tx.product.create({
+    data: {
+      ...(id && { id }),
+      name: draft.nameRu,
+      nameEn: draft.nameEn,
+      // The column is required; nothing reads or shows a stored emoji any more.
+      emoji: '',
+      categoryId: draft.categoryId,
+      isCustom: false,
+      imageUrl: null,
+      emojiPending: true,
+      isGlobal: isAdmin(user),
+      createdById: user.id,
+    },
+    omit: { emoji: true, imageUrlEn: true },
+    include: { category: true, variants: { omit: { emoji: true, imageUrlEn: true } } },
+  });
+}

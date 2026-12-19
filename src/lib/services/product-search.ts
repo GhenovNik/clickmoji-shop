@@ -10,7 +10,7 @@ import {
 } from '@/lib/product-words';
 import type { CardMatch, CardVariant, ProductCard } from '@/lib/product-card';
 import { prisma } from '@/lib/prisma';
-import { visibleProductsSql } from '@/lib/product-visibility';
+import { visibleProductsSql, visibleProductsWhere } from '@/lib/product-visibility';
 
 export type ProductSearchResult = ProductCard;
 
@@ -45,6 +45,15 @@ const VARIANT_SELECT = {
   imageTextLocale: true,
   localizedImages: true,
 } as const;
+
+const PRODUCT_SELECT = {
+  ...VARIANT_SELECT,
+  isCustom: true,
+  category: {
+    select: { id: true, name: true, nameEn: true, emoji: true, isCustom: true, imageUrl: true },
+  },
+  variants: { select: VARIANT_SELECT, orderBy: { createdAt: 'asc' } },
+} as const satisfies Prisma.ProductSelect;
 
 // Words are letters and digits only (see productWords), so they need no escaping in a pattern.
 function wordPattern(word: string): string {
@@ -220,24 +229,7 @@ export async function searchManyProducts({
   const rows =
     ids.size === 0
       ? []
-      : await db.product.findMany({
-          where: { id: { in: [...ids] } },
-          select: {
-            ...VARIANT_SELECT,
-            isCustom: true,
-            category: {
-              select: {
-                id: true,
-                name: true,
-                nameEn: true,
-                emoji: true,
-                isCustom: true,
-                imageUrl: true,
-              },
-            },
-            variants: { select: VARIANT_SELECT, orderBy: { createdAt: 'asc' } },
-          },
-        });
+      : await db.product.findMany({ where: { id: { in: [...ids] } }, select: PRODUCT_SELECT });
   const productById = new Map(rows.map((row) => [row.id, row]));
 
   return cleaned.map((term) =>
@@ -268,4 +260,25 @@ export async function searchProducts({
 }): Promise<ProductCard[]> {
   const [cards] = await searchManyProducts({ terms: [term], ...options });
   return cards;
+}
+
+/**
+ * Visible products by id, for a card that was not found by its name: one the AI referred to or one
+ * the person took from an earlier answer. Ids the user may not see are silently absent.
+ */
+export async function visibleProductCards({
+  ids,
+  userId,
+  db = prisma,
+}: {
+  ids: string[];
+  userId: string;
+  db?: SearchDb;
+}): Promise<Map<string, ProductCard>> {
+  if (ids.length === 0) return new Map();
+  const rows = await db.product.findMany({
+    where: { id: { in: ids }, ...visibleProductsWhere(userId) },
+    select: PRODUCT_SELECT,
+  });
+  return new Map(rows.map((row) => [row.id, { ...row, match: 'fuzzy', matchedVariant: null }]));
 }
