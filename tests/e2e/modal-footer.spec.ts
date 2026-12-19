@@ -111,7 +111,13 @@ for (const height of [667, 812]) {
       await expectButtonsReachable(page, [cancel, submit], scrollY);
       await tapWithoutScroll(page, submit, scrollY);
       await expect.poll(() => requests.length).toBe(2);
-      expect(requests).toEqual(Array(2).fill({ text: 'Молоко 2 л\nХлеб', listId: E2E_LIST_ID }));
+      expect(requests).toEqual(
+        Array(2).fill({
+          text: 'Молоко 2 л\nХлеб',
+          listId: E2E_LIST_ID,
+          requestId: expect.any(String),
+        })
+      );
       await expect(panel.getByRole('alert')).toHaveText(unavailable);
       await expectScrollUnchanged(page, scrollY, 'retry error response');
       await expectKeyboardFooter(page, [cancel, submit], scrollY);
@@ -122,27 +128,34 @@ for (const height of [667, 812]) {
       await expect(page).toHaveURL(`/lists/${E2E_LIST_ID}`);
     });
 
-    test('ImportListModal partial report keeps retry reachable and retries ONLY failed names @smoke', async ({
+    test('ImportListModal partial report keeps parsing again reachable and resends ONLY open lines @smoke', async ({
       page,
     }, testInfo) => {
       await mockAuthenticatedShopping(page);
-      const failedNames = Array.from(
+      const openLines = Array.from(
         { length: 18 },
-        (_, index) => `Неудавшийся товар ${index + 1}`
+        (_, index) => `Неразобранный товар ${index + 1}`
       );
-      const requests: { text: string; listId: string }[] = [];
+      const requests: { text: string; listId: string; requestId: string }[] = [];
       await page.route('**/api/lists/import-text', async (route) => {
         requests.push(route.request().postDataJSON());
         await route.fulfill({
           status: 200,
           json: {
             results: {
-              added: [{ name: 'Молоко', category: e2eCategory.name }],
+              added:
+                requests.length === 1
+                  ? [{ id: 'milk', name: 'Молоко', category: e2eCategory.name }]
+                  : [],
               created: [],
-              skipped: [],
-              failed: failedNames.map((nameRu) => ({
-                product: { nameRu },
-                reason: 'Повторите позже',
+              unresolved: openLines.map((text, index) => ({
+                line: requests.length === 1 ? index + 1 : index,
+                text,
+                name: text,
+                kind: 'unavailable',
+                cards: [],
+                rejected: [],
+                message: 'Повторите позже',
               })),
             },
           },
@@ -155,32 +168,23 @@ for (const height of [667, 812]) {
         importTitle
       );
       const panel = modalPanel(page, importTitle);
-      await panel.getByRole('textbox').fill('Молоко\n' + failedNames.join('\n'));
+      await panel.getByRole('textbox').fill('Молоко\n' + openLines.join('\n'));
       await expectScrollUnchanged(page, scrollY, 'typing partial import');
       await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
       await expect(panel.getByRole('status')).toContainText('Импорт выполнен частично');
       await expectScrollUnchanged(page, scrollY, 'partial report');
       await screenshotModal(page, testInfo, 'import-list-partial-result');
-      const retry = panel.getByRole('button', {
-        name: 'Проверить и повторить неудавшиеся позиции',
-      });
-      await expectButtonsReachable(page, [retry], scrollY);
-      await tapWithoutScroll(page, retry, scrollY);
-      await expect(panel.getByRole('textbox')).toHaveValue(failedNames.join('\n'));
-      await expect(panel.getByRole('status')).toContainText(
-        'успешно добавленные позиции не отправляются заново'
-      );
-      await expectScrollUnchanged(page, scrollY, 'reviewing failed subset');
-      await screenshotModal(page, testInfo, 'import-list-retry');
-      const cancel = panel.getByRole('button', { name: 'Отмена', exact: true });
-      const submit = panel.getByRole('button', { name: /Импортировать/ });
-      await expectButtonsReachable(page, [cancel, submit], scrollY);
-      await tapWithoutScroll(page, submit, scrollY);
+      const again = panel.getByRole('button', { name: 'Разобрать ещё раз' });
+      const close = panel.getByRole('button', { name: 'Закрыть', exact: true }).last();
+      await expectButtonsReachable(page, [again, close], scrollY);
+      await tapWithoutScroll(page, again, scrollY);
       await expect.poll(() => requests.length).toBe(2);
-      expect(requests[1]).toEqual({ text: failedNames.join('\n'), listId: E2E_LIST_ID });
-      expect(requests[1].text).not.toContain('Молоко');
+      expect(requests[1].text).toBe(openLines.join('\n'));
+      expect(requests[1].requestId).not.toBe(requests[0].requestId);
       await expect(panel.getByRole('status')).toContainText('Импорт выполнен частично');
+      await expect(again).toBeEnabled();
       await expectScrollUnchanged(page, scrollY, 'partial retry response');
+      await screenshotModal(page, testInfo, 'import-list-retry');
     });
 
     test('AddProductModal error keeps BOTH footer actions reachable @smoke', async ({
@@ -201,17 +205,22 @@ for (const height of [667, 812]) {
       const panel = modalPanel(page, addTitle);
       await panel.getByRole('textbox').fill('Соевое молоко');
       await expectScrollUnchanged(page, scrollY, 'typing product name');
+      const submit = panel.getByRole('button', { name: 'Похожих товаров нет. Создать новый' });
+      await expect(submit).toBeEnabled();
       await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
       await expect(panel.getByRole('alert')).toHaveText(unavailable);
       await expectScrollUnchanged(page, scrollY, 'product error response');
       await screenshotModal(page, testInfo, 'add-product-error');
       const cancel = panel.getByRole('button', { name: 'Отмена', exact: true });
-      const submit = panel.getByRole('button', { name: /Создать/ });
       await expectButtonsReachable(page, [cancel, submit], scrollY);
       await tapWithoutScroll(page, submit, scrollY);
       await expect.poll(() => requests.length).toBe(2);
       expect(requests).toEqual(
-        Array(2).fill({ productName: 'Соевое молоко', categoryId: e2eCategory.id })
+        Array(2).fill({
+          productName: 'Соевое молоко',
+          categoryId: e2eCategory.id,
+          confirmation: { name: 'Соевое молоко', rejected: [] },
+        })
       );
       await expect(panel.getByRole('alert')).toHaveText(unavailable);
       await expectScrollUnchanged(page, scrollY, 'product retry response');

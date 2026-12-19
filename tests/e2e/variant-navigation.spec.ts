@@ -67,14 +67,12 @@ test('mobile variant selection adds to the list without visiting history @smoke'
       id: 'e2e-honeycrisp',
       name: 'Яблоко Ханикрисп',
       nameEn: 'Honeycrisp',
-      emoji: '🍎',
     };
     const apple = {
       ...e2eMilkProduct,
       id: 'e2e-apple',
       name: 'Яблоко',
       nameEn: 'Apple',
-      emoji: '🍎',
       variants: [variant],
     };
     let added = false;

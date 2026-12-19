@@ -37,10 +37,9 @@ for (const locale of ['ru', 'en'] as const) {
           status: 200,
           json: {
             results: {
-              added: [{ name: 'Milk', category: 'Dairy' }],
+              added: [{ id: 'milk', name: 'Milk', category: 'Dairy' }],
               created: [],
-              skipped: [],
-              failed: [],
+              unresolved: [],
             },
           },
         });
@@ -68,10 +67,8 @@ for (const locale of ['ru', 'en'] as const) {
     await expect(
       page.getByText(locale === 'ru' ? 'Импорт завершён!' : 'Import complete!', { exact: true })
     ).toBeVisible();
-    expect(requests).toEqual([
-      { listId: E2E_LIST_ID, text },
-      { listId: E2E_LIST_ID, text },
-    ]);
+    const request = { listId: E2E_LIST_ID, text, requestId: expect.any(String) };
+    expect(requests).toEqual([request, request]);
     expect(state.items).toHaveLength(2);
     expect(dialogs).toEqual([]);
   });
