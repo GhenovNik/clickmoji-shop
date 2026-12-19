@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { isValidEmoji } from '@/lib/product-name';
 import { PRODUCT_OMIT } from '@/lib/catalog-omit';
 import { requireUser } from '@/lib/auth-guards';
 import { visibleProductsWhere } from '@/lib/product-visibility';
@@ -9,21 +10,17 @@ import {
   getServerTranslator,
   rateLimitResponse,
 } from '@/lib/auth-security';
-import { MonthlyBudgetAccountingError } from '@/lib/ai-budget';
 import {
   AI_INPUT_LIMITS,
   AiInputTooLargeError,
   CATEGORY_ID_PATTERN,
   readBoundedJsonBody,
 } from '@/lib/ai-input-validation';
-import { estimateEmojiPromptTokens, estimateSmartProductPromptTokens } from '@/lib/ai-pricing';
-import { runImageAiCall } from '@/lib/image-ai-call';
+import { estimateSmartProductPromptTokens } from '@/lib/ai-pricing';
 import { runTextAiCall } from '@/lib/text-ai-call';
 import { textAiErrorCode } from '@/lib/services/text-ai-errors';
 import { analyzeSmartProduct } from '@/lib/services/ai-products';
-import { generateAndUploadEmojiAsset } from '@/lib/services/emoji-assets';
-import { recordEmojiLibraryItem } from '@/lib/services/emoji-library';
-import { summarizeEmojiGenerationFailure } from '@/lib/services/emoji-errors';
+import { offerPendingEmoji } from '@/lib/services/pending-emoji';
 
 export const maxDuration = 60;
 
@@ -169,48 +166,6 @@ export async function POST(request: Request) {
       });
     }
 
-    // Generate custom emoji if AI suggests it
-    let customEmojiUrl: string | null = null;
-    let isCustom = false;
-    let finalEmoji = aiResult.emoji || '📦';
-
-    // The image is a second paid call with its own unit and monthly reconciliation; without quota
-    // or budget the product keeps the Unicode emoji, like after a failed generation.
-    if (aiResult.needsCustomEmoji) {
-      try {
-        const emojiResult = await runImageAiCall(
-          dbUser,
-          locale,
-          () =>
-            generateAndUploadEmojiAsset({
-              productName: aiResult.nameRu,
-            }),
-          { maxPromptTokens: estimateEmojiPromptTokens(aiResult.nameRu) }
-        );
-        if (!(emojiResult instanceof Response)) {
-          customEmojiUrl = emojiResult.imageUrl;
-          isCustom = true;
-          // Only catalogue pictures go to the library; a user's personal product stays private.
-          if (dbUser.role === 'ADMIN') {
-            await recordEmojiLibraryItem({
-              imageUrl: emojiResult.imageUrl,
-              name: aiResult.nameRu,
-              nameEn: aiResult.nameEn,
-              source: 'generated',
-            });
-          }
-          finalEmoji = aiResult.emoji || '🎨';
-        }
-      } catch (error) {
-        if (error instanceof MonthlyBudgetAccountingError) {
-          throw error;
-        }
-        // FR-10: the log carries allowlisted fields only, never the SDK message, body or cause.
-        console.error('Error generating custom emoji:', summarizeEmojiGenerationFailure(error));
-        // Continue with Unicode emoji if generation fails
-      }
-    }
-
     const isGlobal = dbUser.role === 'ADMIN';
 
     // Create the product
@@ -218,10 +173,11 @@ export async function POST(request: Request) {
       data: {
         name: aiResult.nameRu,
         nameEn: aiResult.nameEn,
-        emoji: finalEmoji,
+        emoji: isValidEmoji(aiResult.emoji) ? aiResult.emoji : '📦',
         categoryId: category.id,
-        isCustom: isCustom,
-        imageUrl: customEmojiUrl,
+        isCustom: false,
+        imageUrl: null,
+        emojiPending: true,
         isGlobal: isGlobal,
         createdById: dbUser.id,
       },
@@ -242,7 +198,8 @@ export async function POST(request: Request) {
       product: newProduct,
       aiSuggestion: aiResult,
       needsCustomEmoji: aiResult.needsCustomEmoji,
-      customEmojiGenerated: isCustom,
+      customEmojiGenerated: false,
+      ...(isGlobal && { emojiOffer: await offerPendingEmoji(dbUser.id, [newProduct.id]) }),
       promptVersion,
       model,
       message: t('api.products.created'),

@@ -12,6 +12,7 @@ type Row = Record<string, unknown>;
 const state = vi.hoisted(() => ({
   reply: '',
   items: [] as Row[],
+  created: [] as Row[],
   overloaded: false,
   locale: 'ru',
   transientRemaining: 0,
@@ -69,8 +70,10 @@ vi.mock('@/lib/prisma', () => {
       product: {
         // The catalog fetch asks for the products visible to the user; only milk exists here.
         findMany: async () => [milk],
-        create: async () => {
-          throw new Error('no product should be created in this test');
+        create: async ({ data }: { data: Row }) => {
+          const product = { ...data, id: `new-${state.created.length + 1}` };
+          state.created.push(product);
+          return product;
         },
       },
       item: {
@@ -94,6 +97,7 @@ beforeEach(() => {
   state.attempts = 0;
   process.env.GOOGLE_GENAI_API_KEY = 'synthetic-google-genai-key-for-tests';
   state.items = [];
+  state.created = [];
   state.overloaded = false;
   state.locale = 'ru';
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -203,6 +207,32 @@ describe('import report from the real route', () => {
       ).toBeTruthy();
       expect(state.items.map((item) => item.productId)).toEqual(['milk']);
       expect(alert).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    ['ru', 'Возможный дубликат', /Импортировать/],
+    ['en', 'Possible duplicate', /Import$/],
+  ] as const)(
+    'shows the possible duplicate on the ambiguous created row in %s',
+    async (locale, label, button) => {
+      state.locale = locale;
+      const rice = { nameRu: 'Рис', nameEn: 'Rice', categoryName: 'Dairy', emoji: '📦' };
+      state.reply = JSON.stringify([rice, { ...rice, nameRu: 'Рис (12)' }]);
+      renderWithIntl(
+        <QueryClientProvider client={new QueryClient()}>
+          <ImportListModal listId="list-1" isOpen onClose={vi.fn()} />
+        </QueryClientProvider>,
+        { locale }
+      );
+
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Рис\nРис (12)' } });
+      fireEvent.click(screen.getByRole('button', { name: button }));
+
+      const marker = await screen.findByText(label);
+      expect(marker).toBeVisible();
+      expect(marker.closest('p')).toHaveTextContent('12');
+      expect(state.items.map(({ productId }) => productId)).toEqual(['new-1', 'new-2']);
     }
   );
 

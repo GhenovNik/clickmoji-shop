@@ -3,12 +3,16 @@
 import { useSession, signOut } from 'next-auth/react';
 import { useTranslations } from 'next-intl';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { User } from 'lucide-react';
 import LanguageSwitcher from '@/components/LanguageSwitcher';
+import { isMobileNavShown } from '@/components/layout/MobileNav';
+import { cn } from '@/lib/utils';
 
 export default function UserMenu() {
   const { data: session, status } = useSession();
   const t = useTranslations();
+  const pathname = usePathname();
 
   if (status === 'loading') {
     return (
@@ -78,7 +82,11 @@ export default function UserMenu() {
       <Link
         href="/account"
         aria-label={t('nav.account')}
-        className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium text-gray-700 hover:text-primary transition-colors whitespace-nowrap"
+        className={cn(
+          'items-center gap-1.5 text-xs sm:text-sm font-medium text-gray-700 hover:text-primary transition-colors whitespace-nowrap',
+          // Below `sm` the bottom navigation already links to the account.
+          isMobileNavShown(pathname) ? 'hidden sm:inline-flex' : 'inline-flex'
+        )}
       >
         <User className="w-4 h-4 shrink-0" aria-hidden="true" />
         <span className="hidden md:inline max-w-[160px] truncate">

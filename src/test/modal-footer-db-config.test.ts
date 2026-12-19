@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   MODAL_FOOTER_DB,
   modalFooterDatabaseUrl,
@@ -8,16 +8,43 @@ import {
 const FIXTURE_URL = `postgresql://${MODAL_FOOTER_DB.username}:${MODAL_FOOTER_DB.password}@127.0.0.1:55432/clickmoji_modal_footer_test`;
 
 describe('modal-footer fixture database guard', () => {
+  const portEnv = 'MODAL_FOOTER_TEST_DATABASE_PORT';
+
+  beforeEach(() => vi.stubEnv(portEnv, undefined));
+  afterEach(() => vi.unstubAllEnvs());
+
   it('treats an unset or blank variable as no fixture database', () => {
     expect(modalFooterDatabaseUrl(undefined)).toBeNull();
     expect(modalFooterDatabaseUrl('')).toBeNull();
     expect(modalFooterDatabaseUrl('   ')).toBeNull();
   });
 
-  it('accepts exactly the loopback fixture database', () => {
+  it('defaults to port 55432 when the port variable is unset', () => {
     expect(modalFooterDatabaseUrl(FIXTURE_URL)).toBe(FIXTURE_URL);
     expect(modalFooterDatabaseUrl(`  ${FIXTURE_URL}  `)).toBe(FIXTURE_URL);
+    expect(() => modalFooterDatabaseUrl(FIXTURE_URL.replace(':55432', ':55433'))).toThrow(
+      /Refusing/
+    );
   });
+
+  it('uses the configured port without accepting the default port or weakening the URL guard', () => {
+    vi.stubEnv(portEnv, '55433');
+    const configured = FIXTURE_URL.replace(':55432', ':55433');
+    expect(requireModalFooterDatabaseUrl(configured)).toBe(configured);
+    expect(() => modalFooterDatabaseUrl(FIXTURE_URL)).toThrow(/Refusing/);
+    expect(() => modalFooterDatabaseUrl(`${configured}?host=db.example.com`)).toThrow(/Refusing/);
+    expect(() => modalFooterDatabaseUrl(configured.replace('127.0.0.1', 'db.example.com'))).toThrow(
+      /Refusing/
+    );
+  });
+
+  it.each(['', '0', '055432', '65536', '55432\n', '55432/other'])(
+    'fails closed for an invalid port setting %j',
+    (invalid) => {
+      vi.stubEnv(portEnv, invalid);
+      expect(() => modalFooterDatabaseUrl(FIXTURE_URL)).toThrow(/MODAL_FOOTER_TEST_DATABASE_PORT/);
+    }
+  );
 
   it('requires a configured fixture database for admin scenarios instead of skipping', () => {
     expect(() => requireModalFooterDatabaseUrl(undefined)).toThrow(

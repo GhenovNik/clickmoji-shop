@@ -50,12 +50,13 @@
     "passwordPlaceholder": "Введите текущий пароль",
     "phrasePrompt": "Для подтверждения введите слово {word}.",
     "phraseLabel": "Слово подтверждения",
-    "phraseWord": "УДАЛИТЬ",
+    "phraseWord": "удалить",
     "submit": "Удалить аккаунт навсегда",
     "submitting": "Удаляем...",
     "deletedTitle": "Аккаунт удалён",
     "deletedBody": "Аккаунт и ваши данные удалены. Вы вышли из ClickMoji.",
     "toHome": "На главную",
+    "onlyAdmin": "Нельзя удалить единственного администратора",
     "toLogin": "Войти снова"
   }
 }

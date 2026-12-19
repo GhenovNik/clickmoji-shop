@@ -50,12 +50,13 @@
     "passwordPlaceholder": "Enter your current password",
     "phrasePrompt": "Type {word} to confirm.",
     "phraseLabel": "Confirmation word",
-    "phraseWord": "DELETE",
+    "phraseWord": "delete",
     "submit": "Delete account permanently",
     "submitting": "Deleting...",
     "deletedTitle": "Account deleted",
     "deletedBody": "Your account and data have been deleted. You are signed out.",
     "toHome": "Go to home",
+    "onlyAdmin": "You can’t delete the only administrator",
     "toLogin": "Sign in again"
   }
 }

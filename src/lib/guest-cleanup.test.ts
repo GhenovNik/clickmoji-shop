@@ -371,4 +371,111 @@ describe('cleanupInactiveGuests', () => {
     expect(result.deletedCount).toBe(5);
     expect(users).toHaveLength(0);
   });
+
+  it('keeps a guest who started registration (old createdAt, guestLastActiveAt refreshed inside the window)', async () => {
+    const { db, users } = createFakeDb([
+      {
+        id: 'guest-registering',
+        role: 'USER',
+        isGuest: true,
+        guestLastActiveAt: daysAgo(1),
+        createdAt: daysAgo(60),
+        updatedAt: daysAgo(1),
+      },
+      {
+        id: 'guest-stale',
+        role: 'USER',
+        isGuest: true,
+        guestLastActiveAt: daysAgo(45),
+        createdAt: daysAgo(60),
+        updatedAt: daysAgo(45),
+      },
+    ]);
+
+    const result = await cleanupInactiveGuests({
+      db,
+      inactiveDays: 30,
+      now: NOW,
+      handOff: noHandOff,
+    });
+
+    expect(result.matchedCount).toBe(1);
+    expect(result.deletedCount).toBe(1);
+    expect(users.map((u) => u.id)).toEqual(['guest-registering']);
+  });
+
+  it('keeps a guest promoted to an account (isGuest: false) before delete', async () => {
+    const { db, users } = createFakeDb(
+      [
+        {
+          id: 'guest-promoted',
+          role: 'USER',
+          isGuest: true,
+          guestLastActiveAt: daysAgo(45),
+          createdAt: daysAgo(60),
+          updatedAt: daysAgo(45),
+        },
+      ],
+      {
+        beforeDelete: (rows) => {
+          rows[0].isGuest = false;
+        },
+      }
+    );
+    const deleteManySpy = vi.spyOn(db.user, 'deleteMany');
+
+    await expect(
+      cleanupInactiveGuests({ db, inactiveDays: 30, now: NOW, handOff: noHandOff })
+    ).rejects.toThrow(/changed under its lock/);
+
+    expect(deleteManySpy).toHaveBeenCalledTimes(1);
+    await expect(deleteManySpy.mock.results[0]?.value).resolves.toEqual({ count: 0 });
+    expect(users).toHaveLength(1);
+    expect(users[0]).toMatchObject({ id: 'guest-promoted', isGuest: false });
+  });
+
+  it('keeps an old guest with recent activity in both dry-run and delete mode', async () => {
+    const { db, users } = createFakeDb([
+      {
+        id: 'guest-old-but-active',
+        role: 'USER',
+        isGuest: true,
+        guestLastActiveAt: daysAgo(5),
+        createdAt: daysAgo(90),
+        updatedAt: daysAgo(5),
+      },
+      {
+        id: 'guest-stale',
+        role: 'USER',
+        isGuest: true,
+        guestLastActiveAt: daysAgo(45),
+        createdAt: daysAgo(90),
+        updatedAt: daysAgo(45),
+      },
+    ]);
+
+    const dryRunResult = await cleanupInactiveGuests({
+      db,
+      inactiveDays: 30,
+      dryRun: true,
+      now: NOW,
+      handOff: noHandOff,
+    });
+
+    expect(dryRunResult.matchedCount).toBe(1);
+    expect(dryRunResult.deletedCount).toBe(0);
+    expect(users.map((u) => u.id)).toEqual(['guest-old-but-active', 'guest-stale']);
+
+    const deleteResult = await cleanupInactiveGuests({
+      db,
+      inactiveDays: 30,
+      dryRun: false,
+      now: NOW,
+      handOff: noHandOff,
+    });
+
+    expect(deleteResult.matchedCount).toBe(1);
+    expect(deleteResult.deletedCount).toBe(1);
+    expect(users.map((u) => u.id)).toEqual(['guest-old-but-active']);
+  });
 });

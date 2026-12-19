@@ -2020,6 +2020,52 @@ Execute using `tsx`:
 - Users: `npx tsx scripts/db-users.ts --help`
 - Products: `npx tsx scripts/db-products.ts --help`
 - Categories: `npx tsx scripts/db-categories.ts --help`
+  - `add-age-2039-categories` adds the AGE-2039 sections (Автотовары, Сад и двор, Праздники,
+    Спорт и фитнес; Unicode emoji icons). A plan places them right after the highest order of the
+    other categories (max + 1 … max + 4; 20–23 on the verified copy). Their Spanish names live only
+    in `AGE_2039_CATEGORIES` and in the import kit manifest: the schema has no Spanish column. The
+    address comes only from `AGE2039_DATABASE_URL`. Every run uses its own folder (`--run DIR`):
+    1. Without `--apply` the command plans inside a read-only transaction and writes
+       `categories-preview.json`: the exact plan and its SHA-256, the target (as a hash), a run id,
+       the rollback dump SHA-256 and the prior wave reports.
+    2. `age-2039-confirm --run DIR` reads the preview bytes once, shows them, and records the
+       operator's `YES` for the SHA-256 of exactly those bytes in `categories-approval.json`. If
+       the file changed after it was shown, nothing is approved and a new run is needed.
+    3. `--apply` refuses unless the preview and the approval exist for this target, this run and
+       (production) this rollback copy and these wave reports. It then locks `categories`, plans
+       again and writes only if the plan hash equals the approved one. Every missing section is
+       created in one transaction, or none. A changed catalog needs a new run and preview. A name,
+       English name or order used by another category rolls the transaction back. A later run on
+       an unchanged catalog reports `created 0, unchanged 4`.
+  - `--target local-copy` accepts only loopback or Unix-socket addresses (rehearsal on a restored
+    copy). `--target production` refuses local addresses. It also refuses to run until the latest
+    import reports of the first (594) and second (360) AGE-1465 waves are confirmed. A pinned,
+    SHA-256-checked rollback dump must exist, and the address must match the endpoint of the
+    read-only backup role.
+  - Production write: `bash scripts/age-2039-categories.sh <kit-folder>`. It asks for the address
+    with hidden input, takes a fresh verified backup with `scripts/backup/run-scheduled.sh`, and
+    pins the dump into `categories-run.*/rollback/`. Then it previews, asks for `YES`, and writes
+    `categories-run.*/categories-report.json`. To roll back, restore the pinned dump as described
+    in "Direct restore commands".
+- Approved emoji import plan (AGE-2039; without these flags `scripts/emoji-import.ts` is
+  unchanged):
+  - `--check-catalog --plan-out FILE` also writes the exact plan of the preview: every cell with
+    its catalogue action (create in a section, link, ...), the library records under its reference,
+    the SHA-256 of its normalized pictures, and the SHA-256 of every sheet read.
+  - `--apply --expected-plan FILE --expected-plan-sha256 HEX` runs only that plan. The file must
+    have the approved SHA-256. Every sheet is checked as it is read, and the whole plan is compared
+    before the first upload or database write. Each cell is then planned again inside its own
+    transaction under `LOCK TABLE categories, products, product_variants, emoji_library_items`
+    before its upload and write. Any difference stops the run: an approved create never becomes a
+    link. `--check-catalog --expected-plan ...` runs the same checks without writing.
+  - A create is decided by one rule, `approvedCreate` in `scripts/lib/import-plan-binding.ts`. It
+    allows the create only when the section exists exactly once and no global product or variant of
+    a global product has the same Russian or English name. No library record may exist under the
+    cell's references either. It also builds every stored value of the product and its library
+    records: `categoryId`, `emoji`, names, flags and the uploaded pictures. The plan hash covers
+    that payload. Under the lock the write stores exactly the payload it checked
+    (`writeApprovedCreate`). The readback (`createdDeviations`) checks the same conditions and
+    values for each product. The AGE-2039 kit's catalogue check and readback call these functions.
 - Lists: `npx tsx scripts/db-lists.ts --help`
 - Files: `npx tsx scripts/db-files.ts --help`
 - Transfer: `npx tsx scripts/db-transfer.ts --help`

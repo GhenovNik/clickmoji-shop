@@ -4,15 +4,17 @@ import { enforceAiQuota } from '@/lib/ai-quota';
 import { getActiveAiQuotaContext, runWithAiQuotaContext } from '@/lib/ai-quota-context';
 import { reconcileMonthlyAiBudget } from '@/lib/ai-budget';
 import {
+  activeImageModelSelection,
   calculateImageOperationCostMicroUsd,
   resolveImagePricingConfig,
   type ResolvedImagePricingConfig,
   runWithAiUsageRecorder,
 } from '@/lib/ai-pricing';
 import { getServerTranslator } from '@/lib/auth-security';
-import { AiCostUnboundedError } from '@/lib/services/emoji-errors';
+import { AiCostUnboundedError, type EmojiProvider } from '@/lib/services/emoji-errors';
 
 export type ImageAiCallOptions = {
+  provider?: EmojiProvider;
   prompt?: string;
   maxPromptTokens?: number;
 };
@@ -38,6 +40,7 @@ export async function runImageAiCall<T>(
   let pricing: ResolvedImagePricingConfig;
   try {
     pricing = resolveImagePricingConfig({
+      ...(options?.provider && activeImageModelSelection(options.provider)),
       prompt: options?.prompt,
       maxPromptTokens: options?.maxPromptTokens,
     });

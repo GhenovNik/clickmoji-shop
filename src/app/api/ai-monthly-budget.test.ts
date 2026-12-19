@@ -462,7 +462,7 @@ describe('monthly AI budget across all HTTP AI entry points', () => {
     expect(listsRes.status).toBe(200);
   });
 
-  it('returns localized temporary unavailability when monthly cap is exhausted and skips only optional image in smart-create stage 2', async () => {
+  it('returns localized temporary unavailability when monthly cap is exhausted while smart-create requires only the text budget', async () => {
     process.env[AI_MONTHLY_BUDGET_USD_ENV] = '0';
 
     const ruRes = await emojiGenerateRoute.POST(
@@ -482,7 +482,7 @@ describe('monthly AI budget across all HTTP AI entry points', () => {
       error: 'AI features are temporarily unavailable. Please try again later.',
     });
 
-    // smart-create: stage 1 allowed, stage 2 fails monthly reservation -> creates product with Unicode emoji.
+    // Smart-create needs only the text reservation.
     const textCeiling = estimateTextCallCeilingMicroUsd();
     process.env[AI_MONTHLY_BUDGET_USD_ENV] = formatUsd(textCeiling);
     doubles.failBudgetAfterReservations = 1;
@@ -519,7 +519,7 @@ describe('monthly AI budget across all HTTP AI entry points', () => {
     expect(doubles.monthlyRows.size).toBe(0);
     expect(doubles.dailyCounts.size).toBe(0);
 
-    // smart-create Stage 1 (bounded Gemini text) remains operational; Stage 2 (unbounded gpt-image) is skipped.
+    // Smart-create uses bounded Gemini text independently of the configured image provider.
     const smartRes = await smartCreateRoute.POST(
       jsonReq('/api/products/smart-create', { productName: 'Тархун' }, 'en')
     );
@@ -901,27 +901,6 @@ describe('server-side input bounds before providers (400/413)', () => {
     expect(doubles.googleImageCalls).toHaveLength(0);
     expect(doubles.monthlyRows.size).toBe(0);
     expect(doubles.dailyCounts.size).toBe(0);
-
-    // smart-create Stage 2 overspend must NOT silently fall back to 200 OK; it fails closed (500).
-    doubles.monthlyRows.clear();
-    doubles.googleImageBehavior.mockResolvedValueOnce({
-      candidates: [
-        {
-          finishReason: 'STOP',
-          content: { parts: [{ inlineData: { mimeType: 'image/png', data: VALID_PNG } }] },
-        },
-      ],
-      usageMetadata: {
-        promptTokenCount: 100,
-        candidatesTokenCount: 35_000,
-        totalTokenCount: 35_100,
-      },
-    });
-    const smartRes = await smartCreateRoute.POST(
-      jsonReq('/api/products/smart-create', { productName: 'Тархун' }, 'en')
-    );
-    expect(smartRes.status).toBe(500);
-    expect(doubles.createdProducts).toHaveLength(0);
 
     // Text route overspend (e.g. provider returns token counts above reserved text ceiling):
     // records full actual spend, keeps daily limit intact, and fails closed with HTTP 500.

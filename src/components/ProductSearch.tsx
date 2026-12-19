@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
+import Link from 'next/link';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
@@ -14,6 +15,8 @@ import { localizedName, namesOf } from '@/lib/catalog-name';
 import { LocalizedName } from '@/components/ui/LocalizedName';
 import { productImageUrl } from '@/lib/product-image';
 import { cn } from '@/lib/utils';
+import type { PendingEmojiOffer } from '@/lib/pending-emoji-offer';
+import { PendingEmojiActions } from '@/components/products/PendingEmojiActions';
 import { settleCatalogAddAttempt, type CatalogAddAttempt } from '@/lib/catalog-add-attempt';
 
 type SearchProduct = {
@@ -93,6 +96,13 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
     text: string;
   } | null>(null);
   const [createdProduct, setCreatedProduct] = useState<CatalogAddAttempt | null>(null);
+  const [emojiTarget, setEmojiTarget] = useState<{
+    offer: PendingEmojiOffer;
+    id: string;
+    name: string;
+    listId: string;
+    added: boolean;
+  } | null>(null);
   const nextAttemptId = useRef(0);
   const operationPending = useRef(false);
   const targetVersion = useRef(0);
@@ -233,6 +243,7 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
     operationPending.current = true;
     setIsCreating(true);
     const attemptId = ++nextAttemptId.current;
+    let offer = retryProduct && emojiTarget?.id === retryProduct.productId ? emojiTarget : null;
     let catalogProduct: CatalogAddAttempt | null = retryProduct
       ? { ...retryProduct, attemptId, status: 'pending' }
       : null;
@@ -242,6 +253,16 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
         const createResult = await createSmartProductAPI(query.trim());
         // The catalog write completed, but do not add an obsolete query to any list.
         if (version !== targetVersion.current) return;
+        offer = createResult.emojiOffer
+          ? {
+              offer: createResult.emojiOffer,
+              id: createResult.product.id,
+              name: localizedName(createResult.product, locale),
+              listId: activeListId,
+              added: false,
+            }
+          : null;
+        setEmojiTarget(offer);
         catalogProduct = {
           attemptId,
           listId: activeListId,
@@ -284,11 +305,29 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
     setDebouncedQuery('');
     setIsOpen(false);
     setSelectedVariants({});
-    router.push(`/lists/${activeListId}`);
+    if (offer) setEmojiTarget({ ...offer, added: true });
+    else router.push(`/lists/${activeListId}`);
   };
 
   return (
     <div ref={searchRef} className="relative w-full max-w-md mx-auto">
+      {emojiTarget && emojiTarget.listId === activeListId && (
+        <div className="mb-3 space-y-2">
+          <p>{emojiTarget.name}</p>
+          <PendingEmojiActions
+            key={emojiTarget.id}
+            offer={emojiTarget.offer}
+            productId={emojiTarget.id}
+            name={emojiTarget.name}
+            onSaved={() => router.refresh()}
+          />
+          {emojiTarget.added && (
+            <Link href={`/lists/${activeListId}`} className="text-blue-600 underline">
+              {t('search.openList')}
+            </Link>
+          )}
+        </div>
+      )}
       {/* Search Input */}
       <div className="relative">
         <input
@@ -298,6 +337,7 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
             targetVersion.current += 1;
             setQuery(e.target.value);
             setCreatedProduct(null);
+            setEmojiTarget(null);
             setFeedback(null);
           }}
           placeholder={t('search.placeholder')}

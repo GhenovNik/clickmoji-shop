@@ -8,6 +8,7 @@ type UserRow = {
   email: string;
   name: string | null;
   password: string | null;
+  googleSubject?: string | null;
   image: string | null;
   role: 'USER' | 'ADMIN';
   emailVerified: Date | null;
@@ -349,6 +350,11 @@ vi.mock('@/lib/prisma', () => {
 
     const client = {
       user: {
+        // A row without isGuest is an ordinary account, as the column default says.
+        count: async ({ where }: { where: Record<string, unknown> }) =>
+          db.users.filter((u) =>
+            matches({ ...u, isGuest: u.isGuest ?? false } as Record<string, unknown>, where)
+          ).length,
         findUnique: async ({
           where,
           select,
@@ -751,14 +757,38 @@ vi.mock('@/lib/prisma', () => {
       },
       $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
         const sql = strings.join('?');
+        // Every active administrator row, locked in id order before the deleting account's row.
+        if (/FROM\s+users\s+WHERE\s+role\s*=\s*'ADMIN'[\s\S]*FOR\s+UPDATE/i.test(sql)) {
+          recordOp('users', 'forUpdateAdmins');
+          // The deletion's first `users` lock: hooks that act "before the delete lock" run here.
+          await doubles.onBeforeDeleteLock();
+          const admins = () =>
+            db.users
+              .filter((u) => u.role === 'ADMIN' && !u.isGuest)
+              .map((u) => u.id)
+              .sort();
+          for (const id of admins()) {
+            await acquireUserLock(id, txId, txReleases);
+          }
+          return admins().map((id) => ({ id }));
+        }
         if (/FROM\s+users\s+WHERE\s+id\s*=\s*\?\s+FOR\s+UPDATE/i.test(sql)) {
           recordOp('users', 'forUpdate');
-          await doubles.onBeforeDeleteLock();
           const userId = String(values[0]);
           await acquireUserLock(userId, txId, txReleases);
           await doubles.onAfterDeleteLock();
           const user = db.users.find((u) => u.id === userId);
-          return user ? [{ id: user.id, email: user.email, password: user.password }] : [];
+          return user
+            ? [
+                {
+                  id: user.id,
+                  email: user.email,
+                  password: user.password,
+                  role: user.role,
+                  isGuest: user.isGuest ?? false,
+                },
+              ]
+            : [];
         }
         if (/FROM\s+users\s+WHERE\s+lower\(email\)\s*=\s*\?[\s\S]+FOR\s+UPDATE/i.test(sql)) {
           const email = String(values[0]);
@@ -857,7 +887,7 @@ async function seedDatabase() {
       name: 'Bob',
       password: passwordHashB,
       image: null,
-      role: 'USER',
+      role: 'ADMIN',
       emailVerified: now,
       createdProductsCount: 1,
       createdAt: now,
@@ -1287,7 +1317,10 @@ describe('POST /api/account/password', () => {
     );
 
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'Неверный текущий пароль' });
+    expect(await res.json()).toEqual({
+      error: 'Неверный текущий пароль',
+      code: 'INCORRECT_CURRENT_PASSWORD',
+    });
     expect(db.users[0].password).toBe(beforeHash);
     expect(db.resetTokens.map((t) => t.email)).toEqual(['alice@example.com', 'bob@example.com']);
   });
@@ -2327,6 +2360,7 @@ describe('guest account boundary: the DB label decides', () => {
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({
       error: 'A guest account cannot be deleted from this page',
+      code: 'GUEST_ACCOUNT',
     });
     expect(db.users.map((u) => u.id)).toContain('user-guest');
   });
@@ -2352,5 +2386,226 @@ describe('guest account boundary: the DB label decides', () => {
     );
 
     expect(res.status).toBe(400);
+  });
+});
+
+describe('DELETE /api/account: the last active administrator (AGE-1977)', () => {
+  // Every row a refused deletion must leave as it was.
+  function snapshotState() {
+    return JSON.stringify({
+      users: db.users,
+      emailTokens: db.emailTokens,
+      resetTokens: db.resetTokens,
+      products: db.products,
+      variants: db.variants,
+      lists: db.lists,
+      items: db.items,
+      favorites: db.favorites,
+      histories: db.histories,
+      historyItems: db.historyItems,
+    });
+  }
+
+  function makeOnlyAdmin() {
+    db.users.find((u) => u.id === 'user-b')!.role = 'USER';
+  }
+
+  it.each([
+    ['ru', 'Нельзя удалить единственного администратора'],
+    ['en', 'You can’t delete the only administrator'],
+  ] as const)(
+    'refuses the only admin with a coded %s message and keeps every row',
+    async (locale, text) => {
+      makeOnlyAdmin();
+      const before = snapshotState();
+
+      const res = await accountRoute.DELETE(
+        jsonRequest('http://localhost/api/account', 'DELETE', { password: 'Password123' }, locale)
+      );
+
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: text, code: 'LAST_ADMIN' });
+      expect(snapshotState()).toBe(before);
+    }
+  );
+
+  it('still checks the password first: a wrong password from the only admin is a password error', async () => {
+    makeOnlyAdmin();
+    const res = await accountRoute.DELETE(
+      jsonRequest('http://localhost/api/account', 'DELETE', { password: 'WrongPassword1' }, 'en')
+    );
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe('INCORRECT_PASSWORD');
+  });
+
+  it('does not count a guest row with the ADMIN role as a second administrator', async () => {
+    makeOnlyAdmin();
+    const now = new Date();
+    db.users.push({
+      id: 'user-guest-admin',
+      email: 'guest_admin@guest.clickmoji.invalid',
+      name: null,
+      password: null,
+      image: null,
+      role: 'ADMIN',
+      emailVerified: null,
+      createdProductsCount: 0,
+      createdAt: now,
+      updatedAt: now,
+      isGuest: true,
+    });
+    const before = snapshotState();
+
+    const res = await accountRoute.DELETE(
+      jsonRequest('http://localhost/api/account', 'DELETE', { password: 'Password123' }, 'en')
+    );
+
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe('LAST_ADMIN');
+    expect(snapshotState()).toBe(before);
+  });
+
+  it('deletes one of two administrators and keeps the other one an administrator', async () => {
+    const res = await accountRoute.DELETE(
+      jsonRequest('http://localhost/api/account', 'DELETE', { password: 'Password123' }, 'en')
+    );
+
+    expect(res.status).toBe(200);
+    expect(db.users.map((u) => u.id)).not.toContain('user-a');
+    expect(db.users.find((u) => u.id === 'user-b')?.role).toBe('ADMIN');
+  });
+
+  it('lets an ordinary user delete the account while a single administrator exists', async () => {
+    makeOnlyAdmin();
+    doubles.requireUser.mockResolvedValue({
+      session: { user: { id: 'user-google', email: 'google@example.com', role: 'USER' } },
+    });
+    const res = await accountRoute.DELETE(
+      jsonRequest('http://localhost/api/account', 'DELETE', { confirmation: 'delete' }, 'en')
+    );
+    expect(res.status).toBe(200);
+    expect(db.users.map((u) => u.id)).toEqual(['user-a', 'user-b']);
+  });
+
+  it('reports isOnlyAdmin on GET /api/account for the only admin and not for one of two', async () => {
+    const twoAdmins = await (
+      await accountRoute.GET(jsonRequest('http://localhost/api/account', 'GET'))
+    ).json();
+    expect(twoAdmins.user.isOnlyAdmin).toBe(false);
+
+    makeOnlyAdmin();
+    const onlyAdmin = await (
+      await accountRoute.GET(jsonRequest('http://localhost/api/account', 'GET'))
+    ).json();
+    expect(onlyAdmin.user.isOnlyAdmin).toBe(true);
+
+    doubles.requireUser.mockResolvedValue({
+      session: { user: { id: 'user-b', email: 'bob@example.com', role: 'USER' } },
+    });
+    const ordinary = await (
+      await accountRoute.GET(jsonRequest('http://localhost/api/account', 'GET'))
+    ).json();
+    expect(ordinary.user.isOnlyAdmin).toBe(false);
+  });
+
+  it.each([
+    ['linked', 'google-subject-a', true],
+    ['not linked', null, false],
+  ] as const)(
+    'reports both isOnlyAdmin and hasGoogle with Google %s, without the raw credentials (AGE-1895)',
+    async (_label, googleSubject, hasGoogle) => {
+      db.users.find((u) => u.id === 'user-a')!.googleSubject = googleSubject;
+      makeOnlyAdmin();
+
+      const res = await accountRoute.GET(jsonRequest('http://localhost/api/account', 'GET'));
+      const { user } = await res.json();
+
+      expect(user).toMatchObject({ isOnlyAdmin: true, hasGoogle, hasPassword: true });
+      expect(user).not.toHaveProperty('password');
+      expect(user).not.toHaveProperty('googleSubject');
+    }
+  );
+});
+
+describe('account API error codes and the confirmation word (AGE-1977)', () => {
+  it.each([
+    [{ password: 'WrongPassword1' }, 'user-a', 400, 'INCORRECT_PASSWORD'],
+    [{}, 'user-a', 400, 'PASSWORD_REQUIRED'],
+    [{ confirmation: 'remove' }, 'user-google', 400, 'CONFIRMATION_REQUIRED'],
+  ] as const)('DELETE %j as %s returns %i with code %s', async (body, userId, status, code) => {
+    doubles.requireUser.mockResolvedValue({
+      session: { user: { id: userId, email: `${userId}@example.com`, role: 'USER' } },
+    });
+    const res = await accountRoute.DELETE(
+      jsonRequest('http://localhost/api/account', 'DELETE', body, 'en')
+    );
+    expect(res.status).toBe(status);
+    expect((await res.json()).code).toBe(code);
+  });
+
+  it('returns INVALID_REQUEST for a malformed DELETE body', async () => {
+    const res = await accountRoute.DELETE(
+      new Request('http://localhost/api/account', {
+        method: 'DELETE',
+        headers: { 'content-type': 'application/json' },
+        body: '{',
+      })
+    );
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe('INVALID_REQUEST');
+  });
+
+  it.each([
+    ['ru', 'Введите слово «удалить» для подтверждения удаления'],
+    ['en', 'Type "delete" to confirm account deletion'],
+  ] as const)('asks for the confirmation word in lowercase in %s', async (locale, text) => {
+    doubles.requireUser.mockResolvedValue({
+      session: { user: { id: 'user-google', email: 'google@example.com', role: 'USER' } },
+    });
+    const res = await accountRoute.DELETE(
+      jsonRequest('http://localhost/api/account', 'DELETE', { confirmation: 'nope' }, locale)
+    );
+    expect((await res.json()).error).toBe(text);
+  });
+
+  it.each(['удалить', 'Удалить', 'УдАлИтЬ', 'delete', 'Delete', 'DeLeTe', '  DELETE  '])(
+    'accepts the confirmation word %j in any case',
+    async (confirmation) => {
+      doubles.requireUser.mockResolvedValue({
+        session: { user: { id: 'user-google', email: 'google@example.com', role: 'USER' } },
+      });
+      const res = await accountRoute.DELETE(
+        jsonRequest('http://localhost/api/account', 'DELETE', { confirmation }, 'ru')
+      );
+      expect(res.status).toBe(200);
+      expect(db.users.map((u) => u.id)).not.toContain('user-google');
+    }
+  );
+
+  it.each(['remove', 'удалит', 'deletee', ''])(
+    'refuses the wrong word %j',
+    async (confirmation) => {
+      doubles.requireUser.mockResolvedValue({
+        session: { user: { id: 'user-google', email: 'google@example.com', role: 'USER' } },
+      });
+      const res = await accountRoute.DELETE(
+        jsonRequest('http://localhost/api/account', 'DELETE', { confirmation }, 'ru')
+      );
+      expect(res.status).toBe(400);
+      expect(db.users.map((u) => u.id)).toContain('user-google');
+    }
+  );
+
+  it.each([
+    [{ currentPassword: 'Password123', newPassword: 'short' }, 'PASSWORD_INVALID'],
+    [{ currentPassword: '', newPassword: 'NewPassword456' }, 'CURRENT_PASSWORD_REQUIRED'],
+  ] as const)('password change %j returns code %s', async (body, code) => {
+    const res = await passwordRoute.POST(
+      jsonRequest('http://localhost/api/account/password', 'POST', body, 'en')
+    );
+    expect(res.status).toBe(400);
+    const json = await res.json();
+    expect(json.code).toBe(code);
+    if (code === 'PASSWORD_INVALID') expect(json.issue).toBe('tooShort');
   });
 });
