@@ -21,6 +21,7 @@ const world = vi.hoisted(() => {
     headers: new Headers(),
     requestCookieStore: null as null | (() => unknown),
     users: new Map<string, Record<string, unknown>>(),
+    requests: new Map<string, { email: string; token: string; expiresAt: Date }>(),
     /** The profile Google returns for the next callback (set per test). */
     profile: null as null | { sub: string; email: string; email_verified: boolean; name: string },
     /** PKCE challenge of each authorization request, by its state, as Google would hold it. */
@@ -95,10 +96,35 @@ vi.mock('@/lib/prisma', () => {
       },
       updateMany: async ({ where, data }: { where: Where; data: Row }) => {
         const rows = [...world.users.values()].filter((row) => matches(row, where));
+        if (rows.length && data.googleSubject && find({ googleSubject: data.googleSubject })) {
+          throw Object.assign(new Error('Unique subject'), { code: 'P2002' });
+        }
         for (const row of rows) Object.assign(row, data);
         return { count: rows.length };
       },
     },
+    emailVerificationToken: {
+      create: async ({ data }: { data: { email: string; token: string; expiresAt: Date } }) => {
+        world.requests.set(data.token, data);
+      },
+      deleteMany: async ({
+        where,
+      }: {
+        where: { email: string; token?: string; expiresAt: { gt?: Date; lte?: Date } };
+      }) => {
+        let count = 0;
+        for (const [token, record] of world.requests) {
+          if (record.email !== where.email || (where.token && token !== where.token)) continue;
+          if (where.expiresAt.gt && record.expiresAt <= where.expiresAt.gt) continue;
+          if (where.expiresAt.lte && record.expiresAt > where.expiresAt.lte) continue;
+          world.requests.delete(token);
+          count++;
+        }
+        return { count };
+      },
+    },
+    $queryRaw: async (_query: TemplateStringsArray, email: string) =>
+      [...world.users.values()].filter((row) => String(row.email).toLowerCase() === email),
     $transaction: async (fn: (tx: unknown) => Promise<unknown>): Promise<unknown> => fn(prisma),
   };
   return { prisma };
@@ -153,6 +179,10 @@ vi.mock('@/lib/auth', async (importOriginal) => {
   return {
     ...actual,
     authOptions: { ...actual.authOptions, providers: actual.authOptions.providers!.map(offline) },
+    googleLinkAuthOptions: (...args: Parameters<typeof actual.googleLinkAuthOptions>) => {
+      const options = actual.googleLinkAuthOptions(...args);
+      return options && { ...options, providers: options.providers!.map(offline) };
+    },
     guestUpgradeAuthOptions: (secure: boolean) => {
       const options = actual.guestUpgradeAuthOptions(secure);
       return options && { ...options, providers: options.providers!.map(offline) };
@@ -197,6 +227,9 @@ const {
   GUEST_UPGRADE_START_FIELD,
   GUEST_UPGRADE_START_VALUE,
 } = await import('@/lib/guest-upgrade-intent');
+
+const { GOOGLE_LINK_START_FIELD, GOOGLE_LINK_START_VALUE } =
+  await import('@/lib/google-link-intent');
 
 const SECRET = 'test-secret-for-google-upgrade-flow';
 const BASE = 'http://localhost:3000';
@@ -275,12 +308,23 @@ async function csrf(jar: Jar): Promise<string> {
  */
 async function startSignIn(
   jar: Jar,
-  { explicit = false, arm: armFirst = explicit }: { explicit?: boolean; arm?: boolean } = {}
+  {
+    explicit = false,
+    arm: armFirst = explicit,
+    link = false,
+    validCsrf = true,
+  }: {
+    explicit?: boolean;
+    arm?: boolean;
+    link?: boolean;
+    validCsrf?: boolean;
+  } = {}
 ) {
   if (armFirst) await arm(jar);
-  const csrfToken = await csrf(jar);
+  const csrfToken = validCsrf ? await csrf(jar) : '';
   const form: Record<string, string> = { csrfToken, callbackUrl: '/', json: 'true' };
   if (explicit) form[GUEST_UPGRADE_START_FIELD] = GUEST_UPGRADE_START_VALUE;
+  if (link) form[GOOGLE_LINK_START_FIELD] = GOOGLE_LINK_START_VALUE;
   const response = await send(jar, 'POST', '/api/auth/signin/google', form);
   const { url } = (await response.json()) as { url: string };
   const authorization = new URL(url);
@@ -327,11 +371,12 @@ async function guestSession(id: string): Promise<string> {
   });
 }
 
-function seedUser(id: string, email: string) {
+function seedUser(id: string, email: string, googleSubject: string | null = null) {
   world.users.set(id, {
     id,
     email,
     name: 'Alex',
+    googleSubject,
     image: null,
     role: 'USER',
     password: null,
@@ -374,11 +419,12 @@ const alex = {
 
 beforeEach(() => {
   world.users.clear();
+  world.requests.clear();
   world.challenges.clear();
   world.profile = null;
   world.cookieHeader = '';
   world.headers = new Headers();
-  seedUser('user-existing', 'alex@example.com');
+  seedUser('user-existing', 'alex@example.com', alex.sub);
 });
 
 describe('one provider, one redirect URI for both flows (AGE-1667)', () => {
@@ -490,9 +536,9 @@ describe('the request names the start, not the cookies (AGE-1667)', () => {
 });
 
 describe('ordinary Google sign-in (AGE-1667)', () => {
-  it('signs an existing account in with the same email, and the session names that account', async () => {
+  it('signs a bound account in by subject even when Google reports a different verified email', async () => {
     const jar: Jar = new Map();
-    world.profile = alex;
+    world.profile = { ...alex, email: 'updated@example.com' };
     const { state } = await startSignIn(jar);
 
     const response = await finishSignIn(jar, state);
@@ -682,5 +728,129 @@ describe('explicit guest upgrade through Google (AGE-1667)', () => {
     expect(await sessionSubjectOf(replayed)).toBeNull();
     expect(world.users.get(guestId)).toMatchObject({ email: 'new@example.com', isGuest: false });
     expect(world.users.size).toBe(2);
+  });
+});
+
+async function accountSession(id: string, sessionId: string) {
+  return encode({
+    secret: SECRET,
+    token: {
+      id,
+      sub: id,
+      role: 'USER',
+      isGuest: false,
+      sessionId,
+      sessionIssuedAt: Math.floor(Date.now() / 1000),
+    },
+  });
+}
+
+describe('explicit Google linking', () => {
+  const accountId = 'link-account';
+  const identity = { ...shopper, email: 'link@example.com' };
+  const sessionCookie = 'next-auth.session-token';
+  const linkStateCookie = 'next-auth.google-link.state';
+  let jar: Jar;
+
+  beforeEach(async () => {
+    seedUser(accountId, 'Link@example.com');
+    world.users.get(accountId)!.password = 'password-hash-fixture';
+    jar = new Map([[sessionCookie, await accountSession(accountId, 'initiating-session')]]);
+    world.profile = identity;
+  });
+
+  it('links once, preserves local credentials and the session, then allows ordinary Google login', async () => {
+    const { state } = await startSignIn(jar, { link: true });
+    const savedCookies = new Map(jar);
+    expect(state).toBeTruthy();
+    expect(jar.has(linkStateCookie)).toBe(true);
+    expect(jar.has(ORDINARY_STATE)).toBe(false);
+
+    const response = await finishSignIn(jar, state);
+    expect(response.headers.get('location')).toBe(`${BASE}/account?google=linked`);
+    expect(jar.get(sessionCookie)).toBe(savedCookies.get(sessionCookie));
+    expect(jar.has(linkStateCookie)).toBe(false);
+    expect(world.users.get(accountId)).toMatchObject({
+      email: 'Link@example.com',
+      password: 'password-hash-fixture',
+      googleSubject: identity.sub,
+    });
+    expect(world.requests.size).toBe(0);
+
+    const second = await finishSignIn(savedCookies, state);
+    expect(second.headers.get('location')).toBe(`${BASE}/account?google=expired`);
+    const signedOut: Jar = new Map();
+    const ordinary = await startSignIn(signedOut);
+    expect(await sessionSubjectOf(await finishSignIn(signedOut, ordinary.state))).toBe(accountId);
+  });
+
+  it.each(['anonymous', 'guest', 'missing CSRF'])(
+    'refuses to start without a valid non-guest session and CSRF (%s)',
+    async (caller) => {
+      if (caller === 'anonymous') jar.delete(sessionCookie);
+      if (caller === 'guest') await seedGuest(jar);
+      const result = await startSignIn(jar, { link: true, validCsrf: caller !== 'missing CSRF' });
+      expect(new URL(result.url).pathname).toBe('/account');
+      expect(result.state).toBeNull();
+      expect(world.requests.size).toBe(0);
+    }
+  );
+
+  it.each(['different session', 'different user', 'expired'])(
+    'refuses completion for %s',
+    async (reason) => {
+      const { state } = await startSignIn(jar, { link: true });
+      if (reason === 'different session') {
+        jar.set(sessionCookie, await accountSession(accountId, 'another-session'));
+      }
+      if (reason === 'different user') {
+        jar.set(sessionCookie, await accountSession('user-existing', 'initiating-session'));
+      }
+      if (reason === 'expired') {
+        for (const entry of world.requests.values()) entry.expiresAt = new Date(0);
+      }
+      const response = await finishSignIn(jar, state);
+      expect(response.headers.get('location')).toBe(`${BASE}/account?google=expired`);
+      expect(world.users.get(accountId)?.googleSubject).toBeNull();
+    }
+  );
+
+  it.each(['unverified', 'email-mismatch', 'conflict'])(
+    'consumes a valid request and preserves both accounts on %s',
+    async (outcome) => {
+      if (outcome === 'unverified') world.profile = { ...identity, email_verified: false };
+      if (outcome === 'email-mismatch') world.profile = { ...identity, email: 'other@example.com' };
+      if (outcome === 'conflict') world.profile = { ...identity, sub: alex.sub };
+      const { state } = await startSignIn(jar, { link: true });
+      const response = await finishSignIn(jar, state);
+      expect(response.headers.get('location')).toBe(`${BASE}/account?google=${outcome}`);
+      expect(world.requests.size).toBe(0);
+      expect(world.users.get(accountId)?.googleSubject).toBeNull();
+      expect(world.users.get('user-existing')?.googleSubject).toBe(alex.sub);
+    }
+  );
+
+  it('keeps the ordinary and linking round trips independent', async () => {
+    const ordinary = await startSignIn(jar);
+    const linking = await startSignIn(jar, { link: true });
+    expect(jar.has(ORDINARY_STATE)).toBe(true);
+    expect(jar.has(linkStateCookie)).toBe(true);
+    expect((await finishSignIn(jar, linking.state)).headers.get('location')).toContain(
+      'google=linked'
+    );
+    world.profile = alex;
+    expect(await sessionSubjectOf(await finishSignIn(jar, ordinary.state))).toBe('user-existing');
+  });
+
+  it('consumes a canceled request and preserves the current session', async () => {
+    const { state } = await startSignIn(jar, { link: true });
+    const savedCookies = new Map(jar);
+    const response = await finishSignIn(jar, state, { error: 'access_denied' });
+    expect(response.headers.get('location')).toBe(`${BASE}/account?google=failed`);
+    expect(world.requests.size).toBe(0);
+    expect(world.users.get(accountId)?.googleSubject).toBeNull();
+    expect(jar.get(sessionCookie)).toBe(savedCookies.get(sessionCookie));
+    const retry = await finishSignIn(savedCookies, state);
+    expect(retry.headers.get('location')).toBe(`${BASE}/account?google=expired`);
   });
 });

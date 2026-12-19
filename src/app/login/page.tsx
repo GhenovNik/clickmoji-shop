@@ -137,6 +137,15 @@ function LoginForm() {
             <p className="text-gray-600 mt-2">{t('login.subtitle')}</p>
           </div>
 
+          {searchParams.get('error') === 'GoogleLinkRequired' && (
+            <div
+              role="alert"
+              className="bg-yellow-50 text-yellow-800 px-4 py-3 rounded-lg text-sm mb-4"
+            >
+              {t('login.googleLinkRequired')}
+            </div>
+          )}
+
           {registered === 'verify' && (
             <div className="bg-green-50 text-green-600 px-4 py-3 rounded-lg text-sm mb-4">
               {t('login.registeredVerify')}

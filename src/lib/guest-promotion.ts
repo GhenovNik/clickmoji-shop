@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { decode, encode } from 'next-auth/jwt';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { isUniqueConstraintViolation } from '@/lib/google-account';
 import {
   currentSessionIssuedAtSeconds,
   GUEST_SESSION_MAX_AGE_SECONDS,
@@ -163,6 +165,7 @@ export type PromotionInput = {
   email: string;
   /** Null for a Google identity, which has no local password. */
   passwordHash: string | null;
+  googleSubject?: string;
   name: string | null;
   image?: string | null;
   emailVerified: Date | null;
@@ -188,15 +191,6 @@ export type PromotionOutcome =
   /** The verification email could not be sent; nothing was promoted or kept. */
   | { status: 'delivery-failed' };
 
-function isUniqueEmailViolation(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as { code?: unknown }).code === 'P2002'
-  );
-}
-
 /**
  * Promotes the guest row in one transaction. The conditional update `where { id, isGuest: true }`
  * is the only write that changes identity, so of several concurrent promotions of the same guest
@@ -212,6 +206,7 @@ export async function promoteGuestAccount(input: PromotionInput): Promise<Promot
           data: {
             email: input.email,
             password: input.passwordHash,
+            ...(input.googleSubject ? { googleSubject: input.googleSubject } : {}),
             name: input.name,
             ...(input.image !== undefined ? { image: input.image } : {}),
             emailVerified: input.emailVerified,
@@ -250,7 +245,7 @@ export async function promoteGuestAccount(input: PromotionInput): Promise<Promot
     if (error instanceof VerificationDeliveryError) {
       return { status: 'delivery-failed' };
     }
-    if (isUniqueEmailViolation(error)) {
+    if (isUniqueConstraintViolation(error)) {
       return { status: 'email-taken' };
     }
     throw error;
@@ -281,6 +276,7 @@ export async function encodeOrdinarySession(user: {
       name: user.name,
       sub: user.id,
       sessionIssuedAt: currentSessionIssuedAtSeconds(),
+      sessionId: randomUUID(),
     },
     secret,
     maxAge: GUEST_SESSION_MAX_AGE_SECONDS,
@@ -312,6 +308,7 @@ export async function promoteGuestWithGoogleIdentity(input: {
   userId: string;
   guestId: string | null;
   email: string;
+  googleSubject: string;
   name: string | null;
   image: string | null;
 }): Promise<PromotionOutcome> {
@@ -322,6 +319,7 @@ export async function promoteGuestWithGoogleIdentity(input: {
     guestId: input.guestId,
     email: input.email,
     passwordHash: null,
+    googleSubject: input.googleSubject,
     name: input.name,
     image: input.image,
     emailVerified: new Date(),
@@ -482,19 +480,19 @@ export type GoogleUpgradeOutcome =
 export async function upgradeGuestWithGoogle(input: {
   guest: RegistrationGuestState;
   email: string;
+  googleSubject: string;
   emailVerified: boolean;
-  existingUserId: string | null;
   name: string | null;
   image: string | null;
 }): Promise<GoogleUpgradeOutcome> {
   if (input.guest.kind !== 'guest') return { status: 'expired' };
-  if (input.existingUserId) return { status: 'email-taken' };
   if (!input.emailVerified) return { status: 'unverified' };
 
   const outcome = await promoteGuestWithGoogleIdentity({
     userId: input.guest.userId,
     guestId: input.guest.guestId,
     email: input.email,
+    googleSubject: input.googleSubject,
     name: input.name,
     image: input.image,
   });

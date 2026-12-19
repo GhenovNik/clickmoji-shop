@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
-import { createEmailVerificationToken } from '@/lib/auth-tokens';
+import { createRecoveryVerificationToken } from '@/lib/auth-tokens';
 import { isEmailVerificationRequired, sendVerificationEmail } from '@/lib/email';
 import { isGuestEmail } from '@/lib/guest';
 import {
@@ -51,14 +50,12 @@ export async function POST(request: Request) {
       return NextResponse.json({ message: t('api.auth.emailSentIfExists') });
     }
 
-    const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-
-    if (!user || user.isGuest || user.emailVerified) {
+    const delivery = await createRecoveryVerificationToken(normalizedEmail);
+    if (!delivery) {
       return NextResponse.json({ message: t('api.auth.emailSentIfExists') });
     }
 
-    const token = await createEmailVerificationToken(normalizedEmail);
-    await sendVerificationEmail({ email: normalizedEmail, token, locale });
+    await sendVerificationEmail({ ...delivery, locale });
 
     return NextResponse.json({ message: t('api.auth.emailSent') });
   } catch (error) {

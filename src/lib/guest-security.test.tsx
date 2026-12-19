@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   createManyLists: vi.fn(),
   createPasswordResetToken: vi.fn(),
   createEmailVerificationToken: vi.fn(),
+  createRecoveryVerificationToken: vi.fn(),
   resendSend: vi.fn(),
   funnelCreate: vi.fn(),
   funnelUpdateMany: vi.fn(),
@@ -63,6 +64,7 @@ vi.mock('@/lib/prisma', () => ({
 vi.mock('@/lib/auth-tokens', () => ({
   createPasswordResetToken: state.createPasswordResetToken,
   createEmailVerificationToken: state.createEmailVerificationToken,
+  createRecoveryVerificationToken: state.createRecoveryVerificationToken,
   consumePasswordResetToken: async () => ({ success: true }),
 }));
 
@@ -120,6 +122,7 @@ beforeEach(() => {
   state.createManyLists.mockReset();
   state.createPasswordResetToken.mockReset();
   state.createEmailVerificationToken.mockReset();
+  state.createRecoveryVerificationToken.mockReset();
   state.resendSend.mockReset();
   state.funnelCreate.mockReset();
   state.funnelUpdateMany.mockReset();
@@ -349,6 +352,7 @@ describe('no outbound email for guests', () => {
 
     expect(state.createPasswordResetToken).not.toHaveBeenCalled();
     expect(state.createEmailVerificationToken).not.toHaveBeenCalled();
+    expect(state.createRecoveryVerificationToken).not.toHaveBeenCalled();
     expect(state.resendSend).not.toHaveBeenCalled();
   });
 });

@@ -8,6 +8,7 @@ type UserRow = {
   email: string;
   name: string | null;
   password: string | null;
+  googleSubject?: string | null;
   image: string | null;
   role: 'USER' | 'ADMIN';
   emailVerified: Date | null;
@@ -789,14 +790,18 @@ vi.mock('@/lib/prisma', () => {
               ]
             : [];
         }
-        if (/FROM\s+users\s+WHERE\s+email\s*=\s*\?\s+FOR\s+UPDATE/i.test(sql)) {
-          recordOp('users', 'forUpdate');
+        if (/FROM\s+users\s+WHERE\s+lower\(email\)\s*=\s*\?[\s\S]+FOR\s+UPDATE/i.test(sql)) {
           const email = String(values[0]);
-          const candidate = db.users.find((u) => u.email === email);
-          await acquireUserLock(candidate?.id ?? `email:${email}`, txId, txReleases);
+          const candidates = db.users.filter((u) => u.email.toLowerCase() === email);
+          if (candidates.length !== 1) return [];
+          const [candidate] = candidates;
+          recordOp('users', 'forUpdate');
+          await acquireUserLock(candidate.id, txId, txReleases);
           await doubles.onAfterResetLock();
-          const user = db.users.find((u) => u.email === email);
-          return user ? [{ id: user.id, emailVerified: user.emailVerified }] : [];
+          const user = db.users.find(
+            (u) => u.id === candidate.id && u.email.toLowerCase() === email
+          );
+          return user ? [user] : [];
         }
         // Row locks are not simulated here; the fake only mirrors which rows the SQL selects.
         // Every product the account created, global ones included, with the state the lock read.
@@ -919,9 +924,11 @@ async function seedDatabase() {
     },
   ];
 
-  // SHA-256 of 'raw-reset-token-a'
   const crypto = await import('node:crypto');
-  const hashedResetA = crypto.createHash('sha256').update('raw-reset-token-a').digest('hex');
+  const hashedResetA = crypto
+    .createHash('sha256')
+    .update(JSON.stringify(['password-reset', 'user-a', 'raw-reset-token-a']))
+    .digest('hex');
   db.resetTokens = [
     {
       id: 'rt-a',
@@ -2500,6 +2507,24 @@ describe('DELETE /api/account: the last active administrator (AGE-1977)', () => 
     ).json();
     expect(ordinary.user.isOnlyAdmin).toBe(false);
   });
+
+  it.each([
+    ['linked', 'google-subject-a', true],
+    ['not linked', null, false],
+  ] as const)(
+    'reports both isOnlyAdmin and hasGoogle with Google %s, without the raw credentials (AGE-1895)',
+    async (_label, googleSubject, hasGoogle) => {
+      db.users.find((u) => u.id === 'user-a')!.googleSubject = googleSubject;
+      makeOnlyAdmin();
+
+      const res = await accountRoute.GET(jsonRequest('http://localhost/api/account', 'GET'));
+      const { user } = await res.json();
+
+      expect(user).toMatchObject({ isOnlyAdmin: true, hasGoogle, hasPassword: true });
+      expect(user).not.toHaveProperty('password');
+      expect(user).not.toHaveProperty('googleSubject');
+    }
+  );
 });
 
 describe('account API error codes and the confirmation word (AGE-1977)', () => {

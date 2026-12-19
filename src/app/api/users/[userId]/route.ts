@@ -3,15 +3,13 @@ import { apiText } from '@/lib/api-messages';
 import { prisma } from '@/lib/prisma';
 import { requireAdmin } from '@/lib/auth-guards';
 import bcrypt from 'bcryptjs';
-import { getRequestLocale } from '@/lib/auth-security';
+import { getRequestLocale, normalizeEmail } from '@/lib/auth-security';
 import { getPasswordValidationError } from '@/lib/validation/password';
 
 export async function PUT(request: Request, { params }: { params: Promise<{ userId: string }> }) {
   try {
     const guard = await requireAdmin();
     if (guard instanceof Response) return guard;
-    const { session } = guard;
-
     const { userId } = await params;
     const body = await request.json();
     const { email, name, password, role, image } = body;
@@ -26,19 +24,23 @@ export async function PUT(request: Request, { params }: { params: Promise<{ user
     } = {};
 
     if (email) {
-      // Ensure the email address is not used by another account.
-      const existingUser = await prisma.user.findFirst({
-        where: {
-          email,
-          id: { not: userId },
-        },
-      });
+      const normalizedEmail = typeof email === 'string' ? normalizeEmail(email) : '';
+      if (!normalizedEmail) {
+        return NextResponse.json(
+          { error: await apiText(request, 'invalidRequest') },
+          { status: 400 }
+        );
+      }
 
-      if (existingUser) {
+      const conflicts = await prisma.$queryRaw<Array<{ found: number }>>`
+        SELECT 1 AS found FROM users WHERE lower(email) = ${normalizedEmail} AND id <> ${userId} LIMIT 1
+      `;
+
+      if (conflicts.length > 0) {
         return NextResponse.json({ error: await apiText(request, 'emailTaken') }, { status: 400 });
       }
 
-      updateData.email = email;
+      updateData.email = normalizedEmail;
     }
 
     if (name !== undefined) updateData.name = name;

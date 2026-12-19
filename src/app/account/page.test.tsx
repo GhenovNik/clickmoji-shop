@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
+import { getProviders } from 'next-auth/react';
 import { renderWithIntl } from '@/test/intl';
 import { messages } from '@/i18n/messages';
 import type { Locale } from '@/i18n/config';
@@ -323,7 +324,12 @@ describe('Navigation, registration links, footer and legal stubs', () => {
 });
 
 // AGE-1977: the page, a switchable locale and the server answers it renders.
-type Profile = { role: 'USER' | 'ADMIN'; isOnlyAdmin: boolean; hasPassword: boolean };
+type Profile = {
+  role: 'USER' | 'ADMIN';
+  isOnlyAdmin: boolean;
+  hasPassword: boolean;
+  hasGoogle?: boolean;
+};
 
 function accountFetch(
   profile: Profile,
@@ -383,6 +389,34 @@ describe('AccountPage: the only administrator (AGE-1977)', () => {
       expect(screen.queryByText(messages[locale].account.delete.submit)).toBeNull();
       // The rest of the account stays as it was.
       expect(document.getElementById('currentPassword')).toBeTruthy();
+    }
+  );
+
+  it.each([
+    ['ru', true],
+    ['ru', false],
+    ['en', true],
+    ['en', false],
+  ] as const)(
+    'shows the Google block next to the explanation in %s, Google linked: %s (AGE-1895)',
+    async (locale, hasGoogle) => {
+      vi.mocked(getProviders).mockResolvedValueOnce({ google: { id: 'google' } } as never);
+      vi.stubGlobal(
+        'fetch',
+        accountFetch({ role: 'ADMIN', isOnlyAdmin: true, hasPassword: true, hasGoogle })
+      );
+      renderWithIntl(<AccountPage />, { locale });
+
+      const google = messages[locale].account.google;
+      expect(await screen.findByText(ONLY_ADMIN_TEXT[locale])).toBeTruthy();
+      if (hasGoogle) {
+        expect(await screen.findByText(google.linked)).toBeTruthy();
+        expect(screen.queryByRole('button', { name: google.link })).toBeNull();
+      } else {
+        expect(await screen.findByRole('button', { name: google.link })).toBeTruthy();
+        expect(screen.queryByText(google.linked)).toBeNull();
+      }
+      expect(document.getElementById('deletePassword')).toBeNull();
     }
   );
 

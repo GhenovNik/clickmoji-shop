@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const doubles = vi.hoisted(() => ({
   findUniqueUser: vi.fn(),
+  queryRaw: vi.fn(),
   createUser: vi.fn(),
   updateUser: vi.fn(),
   createManyLists: vi.fn(),
@@ -13,6 +14,7 @@ const doubles = vi.hoisted(() => ({
 
 vi.mock('@/lib/prisma', () => ({
   prisma: {
+    $queryRaw: doubles.queryRaw,
     user: {
       findUnique: doubles.findUniqueUser,
       create: doubles.createUser,
@@ -54,11 +56,13 @@ vi.mock('next/headers', () => ({
 
 const { POST: registerPost } = await import('@/app/api/auth/register/route');
 const { authOptions } = await import('@/lib/auth');
+const verifiedGoogleProfile = (email: string) => ({ email, email_verified: true });
 const { FUNNEL_GUEST_COOKIE, signGuestId } = await import('@/lib/funnel');
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   doubles.findUniqueUser.mockReset().mockResolvedValue(null);
+  doubles.queryRaw.mockReset().mockResolvedValue([]);
   doubles.createUser.mockReset().mockResolvedValue({
     id: 'user-new',
     email: 'new@example.com',
@@ -138,11 +142,18 @@ describe('funnel auth write points', () => {
     doubles.createUser.mockResolvedValueOnce({ id: 'google-new-1' });
 
     const newAllowed = await authOptions.callbacks!.signIn!({
-      user: { id: 'oauth-sub', email: 'NewGoogle@example.com', name: 'G' } as never,
-      account: { provider: 'google' } as never,
+      user: { id: 'oauth-new-sub', email: 'NewGoogle@example.com', name: 'G' } as never,
+      account: { provider: 'google', providerAccountId: 'oauth-new-sub' } as never,
+      profile: verifiedGoogleProfile('NewGoogle@example.com'),
     });
 
     expect(newAllowed).toBe(true);
+    expect(doubles.createUser).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        email: 'newgoogle@example.com',
+        googleSubject: 'oauth-new-sub',
+      }),
+    });
     expect(doubles.funnelCreate).toHaveBeenCalledWith({
       data: {
         type: 'REGISTER',
@@ -154,15 +165,14 @@ describe('funnel auth write points', () => {
     doubles.funnelCreate.mockClear();
     doubles.findUniqueUser.mockResolvedValueOnce({
       id: 'google-existing-1',
-      email: 'old@example.com',
-      name: 'Old',
-      image: null,
-      emailVerified: new Date(),
+      role: 'USER',
+      isGuest: false,
     });
 
     const existingAllowed = await authOptions.callbacks!.signIn!({
       user: { id: 'oauth-sub', email: 'old@example.com' } as never,
-      account: { provider: 'google' } as never,
+      account: { provider: 'google', providerAccountId: 'oauth-sub' } as never,
+      profile: verifiedGoogleProfile('old@example.com'),
     });
 
     expect(existingAllowed).toBe(true);
@@ -178,16 +188,15 @@ describe('funnel auth write points', () => {
   it('preserves Google signIn success when funnel write fails', async () => {
     doubles.findUniqueUser.mockResolvedValueOnce({
       id: 'google-existing-1',
-      email: 'old@example.com',
-      name: 'Old',
-      image: null,
-      emailVerified: new Date(),
+      role: 'USER',
+      isGuest: false,
     });
     doubles.funnelCreate.mockRejectedValueOnce(new Error('funnel down'));
 
     const allowed = await authOptions.callbacks!.signIn!({
       user: { id: 'oauth-sub', email: 'old@example.com' } as never,
-      account: { provider: 'google' } as never,
+      account: { provider: 'google', providerAccountId: 'oauth-sub' } as never,
+      profile: verifiedGoogleProfile('old@example.com'),
     });
 
     expect(allowed).toBe(true);
