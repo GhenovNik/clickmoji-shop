@@ -992,10 +992,11 @@ Each encrypted copy has a record `meta/<copy>.json` written next to it. Its fiel
 
 - `name`: the copy's file name.
 - `createdAt`: the UTC start of the backup run, written before the dump was taken. This is the copy's recovery point.
-- `verify`: `ok` for an accepted copy (including one accepted via `--allow-row-drop`). Copies with a >20% table row drop without `--allow-row-drop` are rejected before publishing; legacy records may carry `suspicious`, which is an operator decision, not a pass.
+- `verify`: `ok` for an accepted copy (including one accepted via `--allow-row-drop`). Copies with a >20% table row drop without `--allow-row-drop` are rejected before publishing, unless every such table has a retention period; legacy records may carry `suspicious`, which is an operator decision, not a pass.
 - `migration`: the latest applied migration of the copied database.
 - `counts`: exact `count(*)` per table, keyed `schema.table`.
 - `flagged`: tables flagged as suspicious.
+- `confirmedRowDrops`: the tables whose >20% row drop was accepted via `--allow-row-drop`; absent when there were none. A table with a retention period is never listed here: its lost rows show only in `counts`.
 
 Read them without printing the whole record:
 
