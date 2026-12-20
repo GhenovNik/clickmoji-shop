@@ -63,6 +63,32 @@ export function getClientIp(request: Request): string {
   return 'unknown';
 }
 
+/**
+ * Reads the INCR, PTTL, PEXPIRE answers and throws on anything else. A failed PEXPIRE counts too:
+ * without it the key never expires. The messages are logged, so they carry neither the key (it
+ * holds an email or an IP) nor the text of Upstash.
+ */
+function readPipelineCounter(body: unknown): { count: number; ttl: number } {
+  if (!Array.isArray(body) || body.length !== 3) {
+    throw new Error('Upstash rate limit answer is not three command results');
+  }
+  const answers = body as Array<{ result?: unknown; error?: unknown } | null>;
+  if (answers.some((answer) => !answer || answer.error !== undefined)) {
+    throw new Error('Upstash rate limit command failed');
+  }
+  const [count, ttl, expirySet] = answers.map((answer) => answer?.result);
+  if (
+    !Number.isSafeInteger(count) ||
+    (count as number) < 1 ||
+    !Number.isFinite(ttl) ||
+    // 0 is normal: NX leaves the expiry a key already has.
+    (expirySet !== 0 && expirySet !== 1)
+  ) {
+    throw new Error('Upstash rate limit answer has unusable values');
+  }
+  return { count: count as number, ttl: ttl as number };
+}
+
 async function checkRateLimitUpstash({ key, limit, windowMs }: RateLimitOptions) {
   if (!upstashUrl || !upstashToken) {
     return null;
@@ -88,9 +114,8 @@ async function checkRateLimitUpstash({ key, limit, windowMs }: RateLimitOptions)
     throw new Error(`Upstash rate limit request failed with status ${response.status}`);
   }
 
-  const data = (await response.json()) as Array<{ result?: number; error?: string }>;
-  const count = Number(data[0]?.result ?? 0);
-  const ttl = Number(data[1]?.result ?? -1);
+  // A pipeline answers HTTP 200 even when one of its commands failed.
+  const { count, ttl } = readPipelineCounter(await response.json().catch(() => null));
   const now = Date.now();
   const resetAt = now + (ttl > 0 ? ttl : windowMs);
 

@@ -30,10 +30,12 @@ describe.skipIf(!url)('smart-create on PostgreSQL', () => {
   let categoryId: string;
   let owner: string;
   let stranger: string;
-  const tag = Math.random()
-    .toString(36)
-    .replace(/[^a-z]/g, '')
-    .slice(0, 6);
+  const randomTag = () =>
+    Math.random()
+      .toString(36)
+      .replace(/[^a-z]/g, '')
+      .slice(0, 6);
+  const tag = randomTag();
 
   const create = (body: Record<string, unknown>) =>
     POST(
@@ -178,5 +180,76 @@ describe.skipIf(!url)('smart-create on PostgreSQL', () => {
     expect((await create({ productName, confirmation })).status).toBe(403);
     expect(provider).not.toHaveBeenCalled();
     expect(await spent(owner)).toEqual({ units: 0, products: 0 });
+  });
+
+  const createdCount = async () =>
+    (await db.user.findUniqueOrThrow({ where: { id: owner } })).createdProductsCount;
+
+  it('keeps the limit when two confirmed requests for different products run together', async () => {
+    await db.user.update({ where: { id: owner }, data: { createdProductsCount: 9 } });
+    // A shared tag could make the names similar, and the second request would get a choice (409).
+    const persimmon = { nameRu: `хурма${randomTag()}`, nameEn: `Persimmon${randomTag()}` };
+    const lychee = { nameRu: `личи${randomTag()}`, nameEn: `Lychee${randomTag()}` };
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    provider.mockImplementation(async ({ productName }: { productName: string }) => {
+      await released;
+      const names = productName === persimmon.nameRu ? persimmon : lychee;
+      return {
+        result: { ...names, categoryName: `Test ${tag}`, emoji: '🍎' },
+        promptVersion: 'test',
+        model: 'fake',
+      };
+    });
+    const pending = Promise.all(
+      [persimmon.nameRu, lychee.nameRu].map((productName) =>
+        create({ productName, confirmation: { name: productName, rejected: [] } })
+      )
+    );
+    try {
+      // Both requests passed the early limit check, and neither has created anything yet.
+      await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(2), { timeout: 3_000 });
+      expect((await spent(owner)).products).toBe(0);
+    } finally {
+      release();
+    }
+    const statuses = (await pending).map(({ status }) => status).sort();
+    expect({
+      statuses,
+      products: (await spent(owner)).products,
+      counter: await createdCount(),
+    }).toEqual({ statuses: [200, 403], products: 1, counter: 10 });
+  });
+
+  it('gives the limit back when the product insert fails after the increment', async () => {
+    await db.user.update({ where: { id: owner }, data: { createdProductsCount: 5 } });
+    const name = `Doomed ${tag}`;
+    const feijoa = { nameRu: `фейхоа${randomTag()}`, nameEn: `Feijoa${randomTag()}` };
+    const doomed = await db.category.create({
+      data: { name, nameEn: name, emoji: '🧪', order: 900000 + Math.floor(Math.random() * 90000) },
+    });
+    // The category disappears after the route has read it, so PostgreSQL refuses the insert by its
+    // foreign key, inside the transaction that has already taken one creation.
+    provider.mockImplementation(async () => {
+      await db.category.delete({ where: { id: doomed.id } });
+      return {
+        result: { ...feijoa, categoryName: name, emoji: '🍎' },
+        promptVersion: 'test',
+        model: 'fake',
+      };
+    });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const productName = feijoa.nameRu;
+    const response = await create({
+      productName,
+      confirmation: { name: productName, rejected: [] },
+    });
+    log.mockRestore();
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect(response.status).toBe(500);
+    expect((await spent(owner)).products).toBe(0);
+    expect(await createdCount()).toBe(5);
   });
 });

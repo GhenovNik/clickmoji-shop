@@ -89,7 +89,18 @@ async function send(email: string, content: EmailContent) {
 
   const configuredSender = resendFromEmail.trim();
   const address = configuredSender.match(/<([^<>]+)>$/)?.[1] ?? configuredSender;
-  await resend.emails.send({ from: `ClickMoji <${address}>`, to: email, ...content });
+  // Resend reports a refusal in `error` and does not throw.
+  const { data, error } = await resend.emails.send({
+    from: `ClickMoji <${address}>`,
+    to: email,
+    ...content,
+  });
+  if (error || !data?.id) {
+    // Callers log this error: Resend's own message may quote the recipient, so it is left out.
+    const name = /^[a-z_]+$/.test(error?.name ?? '') ? error?.name : 'unknown';
+    const status = typeof error?.statusCode === 'number' ? error.statusCode : 'no status';
+    throw new Error(`Resend did not accept the email (${name}, ${status})`);
+  }
 }
 
 export async function sendVerificationEmail(request: EmailRequest) {

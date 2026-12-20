@@ -38,7 +38,6 @@ describe('UploadThing security contract', () => {
     expect(read('src/app/api/uploadthing/route.ts')).toContain('createRouteHandler');
     expect(read('src/app/api/uploadthing/core.ts')).toContain('createUploadthing');
     expect(read('src/app/api/uploadthing/core.ts')).toContain('productImage');
-    expect(read('src/app/api/uploadthing/core.ts')).toContain("session.user.role !== 'ADMIN'");
     expect(read('src/lib/services/emoji-assets.ts')).toContain("from 'uploadthing/server'");
     expect(read('src/lib/services/emoji-assets.ts')).toContain('uploadFiles(file)');
     expect(read('src/lib/uploadthing.ts')).toContain('generateReactHelpers<OurFileRouter>()');

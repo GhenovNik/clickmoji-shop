@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildPasswordResetEmail, buildVerificationEmail } from './email';
 
 // Emails go out in the language of the request that triggered them.
@@ -49,7 +49,7 @@ describe('email sender', () => {
   it.each(['sender@example.com', 'Old Display Name <sender@example.com>'])(
     'uses the public brand with the configured address (%s)',
     async (configuredSender) => {
-      const send = vi.fn().mockResolvedValue({});
+      const send = vi.fn().mockResolvedValue({ data: { id: 'email-1' }, error: null });
       vi.doMock('resend', () => ({
         Resend: class {
           emails = { send };
@@ -71,4 +71,67 @@ describe('email sender', () => {
       }
     }
   );
+});
+
+describe('email rejected by Resend', () => {
+  afterEach(() => {
+    vi.doUnmock('resend');
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  // Resolves to the error the caller sees, or to undefined when the email counts as sent.
+  async function failureFor(result: unknown, kind: 'verification' | 'reset' = 'verification') {
+    vi.doMock('resend', () => ({
+      Resend: class {
+        emails = { send: async () => result };
+      },
+    }));
+    vi.stubEnv('RESEND_API_KEY', 'fixture');
+    vi.stubEnv('RESEND_FROM_EMAIL', 'sender@example.com');
+    vi.resetModules();
+    const { sendVerificationEmail, sendPasswordResetEmail } = await import('./email');
+    const send = kind === 'verification' ? sendVerificationEmail : sendPasswordResetEmail;
+    return send({ ...request, locale: 'en' }).then(
+      () => undefined,
+      (error: unknown) => error as Error
+    );
+  }
+
+  const rejection = {
+    data: null,
+    error: {
+      name: 'validation_error',
+      statusCode: 422,
+      message: `Provider detail: ${request.email} ${request.token}`,
+    },
+    headers: null,
+  };
+
+  it.each(['verification', 'reset'] as const)(
+    'throws for the %s email with the error name and status only',
+    async (kind) => {
+      const error = await failureFor(rejection, kind);
+      expect(error).toBeInstanceOf(Error);
+      expect(error?.message).toBe('Resend did not accept the email (validation_error, 422)');
+      expect(error?.cause).toBeUndefined();
+    }
+  );
+
+  it('does not repeat an unexpected error name or status', async () => {
+    const error = await failureFor({
+      data: null,
+      error: { name: `bad ${request.email}`, statusCode: request.token, message: 'x' },
+    });
+    expect(error?.message).toBe('Resend did not accept the email (unknown, no status)');
+  });
+
+  it.each([
+    { data: null, error: null },
+    { data: {}, error: null },
+    { data: { id: '' }, error: null },
+    { data: { id: 'email-1' }, error: rejection.error },
+  ])('throws without an email id or with an error: %j', async (result) => {
+    expect(await failureFor(result)).toBeInstanceOf(Error);
+  });
 });
