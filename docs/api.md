@@ -225,15 +225,17 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
   `{ name, rejected, draft? }` as in `smart-create`. A malformed or repeated entry gets `400`
 - Response: `{ message, results: { added, created, unresolved, emojiOffer? } }`. Each entry of
   `unresolved` has the line, its cards or draft, and a `kind`: `exact`, `similar`, `split`, `new`,
-  `unavailable` (the AI refused: limit, budget, not configured), `unknown` (a call was started, its
-  result is lost), `unrecognized`, `limit` (the user may not create more products)
+  `unavailable` (not parsed yet: limit, budget, not configured, a failure before the call), `unknown`
+  (a call was started and its result is not there), `unrecognized`, `limit` (the user may not create more products)
 - Errors: `503` `IMPORT_SEARCH_FAILED` when a search failed (nothing is written); `409`
   `IMPORT_EXPIRED` for a request older than 24 hours and `IMPORT_REUSED` for the same `requestId`
-  with another text or choices; `429` with `Retry-After` for a new request of a user with too many
-  live ones (1000 requests, or 16 MB of stored answers as a soft threshold, within 48 hours, see
-  `docs/ai.md`), before anything is searched or written; a refusal of the AI step (`403`, `429`, `503`) only when no line has
-  anything else to report, otherwise it is the `unavailable` kind of the lines. Repeating the same
-  request never writes a row twice
+  with another list, text or choices; `429` with `Retry-After` for a new request of a user with too
+  many stored ones (1000, or 16 MB as a soft threshold, within 48 hours), before anything is
+  searched or written; a refusal of the AI step (`403`, `429`, `503`) only when no line has anything
+  else to report, otherwise it is the `unavailable` kind of the lines. Once something is written, the
+  answer always names it
+- Repeats: the same request never writes or pays twice, on any server instance, and does not bring
+  back a row removed from the list. See "Repeating an import" in `docs/ai.md`
 - Limits: 10 AI calls/hour per user and one unit of the daily AI budget, only when the AI is called
 
 ## History

@@ -348,43 +348,47 @@ store an empty `emoji`; old values stay in the column and are not returned by th
 
 ### Repeating an import
 
-The import window makes an id for each logical request (the id plus the exact text and choices).
-`src/lib/services/import-request-store.ts` remembers it in the memory of the server instance, and in
-the shared Redis when that answers. Parsing does not depend on Redis: if it is not configured, does
-not answer within one second or answers with something unusable, the request goes on with the memory.
+An import goes in steps: the whole text first, then one step for every action of the person on the
+lines that are still open. The window gives each step an id and repeats a step without an answer
+under the same id. Another content or a new action is a new step.
 
-On one instance, whatever Redis does between the attempts, the same request returns the former
-result, a simultaneous copy does not start a second call, and the same id with another text is
-refused (`409`). All copies on one instance wait for the same answer of Redis before any work, so none
-of them acts on a text that Redis may still refuse or an answer it may still return. With Redis the
-same holds for all instances: it keeps the text, what was written before the AI step, the parse and
-the final answer, and is asked again right before the write. If a call was started, here or on
-another instance, and its result cannot be read, the line is reported as `unknown` and the server
-does not call again. A request older than 24 hours is refused (`409`).
+What a step has done is in the table `import_requests` (`src/lib/services/import-request-store.ts`),
+so every server instance gives the same answer, also after a restart. Redis and the memory of an
+instance take no part in this; Redis is used only for the hourly limit.
 
-The memory drops nothing before its time (48 hours): neither the text of a request, nor what it has
-written, nor its answer. A repeat therefore returns the stored answer and does not bring back a row
-that the person has removed since. Its growth is stopped by refusing instead: a user with 1000 live
-requests, or with 16 MB of stored (packed) answers, gets `429` for a new request before any search,
-write or AI call, until the oldest one expires. Repeats of known requests are not refused. The 16 MB
-are a soft threshold checked when a new request is admitted, not a hard bound of the memory: no space
-is reserved, so requests admitted before may still store their answers above it. For scale: one press in the window takes about 0.2 KB, a list of 30 lines about 30 KB, the largest text
-allowed up to about 1 MB.
+The order is: age of the id and fingerprint, search, write, AI parse of the remaining lines, answer.
 
-These hold in every case, with or without a record:
+- **Write.** The row of the step appears in the same transaction as the list rows and products. A
+  concurrent copy waits for that transaction and takes its result, or writes itself after a rollback.
+- **Parse.** `parseStartedAt` is set by exactly one copy right before the provider is called, after
+  the limits and the budget have agreed. No transaction is open during the call. Nothing clears the
+  mark: if the result was lost, the lines stay `unknown` and only a new step may pay again.
+- **Answer.** An answer is stored as final when no line needed the AI or its result is stored. An
+  answer with a refusal or an unknown outcome is not final: a repeat makes the one call as soon as
+  the refusal is gone.
 
-- ids of list rows and products are derived from the request, so the database refuses a second copy;
-- the daily budget and the monthly cap are in PostgreSQL;
-- the window never repeats a paid parse by itself, only when the person presses the button.
+| State of the step       | A repeat or a copy                                             |
+| ----------------------- | -------------------------------------------------------------- |
+| no row                  | starts anew                                                    |
+| written, AI not called  | names what was added, makes the one AI call, writes nothing    |
+| call started, no result | names what was added, the rest is `unknown`; no call, no write |
+| result stored           | builds the same proposals from it; no call, no write           |
+| final answer stored     | returns it                                                     |
 
-**Accepted limitation.** Without Redis the record is known to one instance only, and an instance may
-be restarted. A repeat that reaches another instance may therefore pay for a second parse. It
-still writes no row twice, but it does not know that the person has removed one and may add it again.
-The same applies to whatever was done while Redis did not answer, also after it is back.
+The row does not depend on the items and products it names: a list row that the person has removed
+does not come back, however often the step is repeated. A new import may add it again.
 
-Even with Redis, the rows and the note about them are in two stores and cannot be committed together.
-Two copies on two instances never leave two rows. But if one copy commits, and the person removes the
-row between the last question of the other copy to Redis and its own write, the row comes back.
+The same id with another list, line, card, "one product", note, confirmation or draft is refused
+(`409`) before anything is searched or written. An id older than 24 hours is refused too, before the
+table is read. A row lives 48 hours, because the clock of the window may be wrong by up to 24 hours
+in either direction. Every new step deletes at most 100 expired rows of any user, skips the ones
+another import is deleting, and goes on if that fails.
+
+A user with 1000 live rows, or with 16 MB stored in them, gets `429` for a new step before any
+search, write or AI call; repeats of accepted steps pass. The 16 MB are a soft threshold checked
+when a step is accepted. One press takes about 1 KB.
+
+The window never repeats a paid parse by itself, only when the person presses the button.
 
 ## Rate limits and daily budget
 

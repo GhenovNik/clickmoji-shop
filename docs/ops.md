@@ -291,6 +291,9 @@ Verified production backups run via `npm run db:backup:verified` (`node scripts/
 
     (or `node scripts/backup/cli.mjs --allow-row-drop` with the same environment variables). Do not put `--allow-row-drop` in scheduled jobs. It still runs the full dump, temporary PostgreSQL 17 restore, schema identity, and migration checks, publishes the copy with `verify=ok`, and updates the comparison baseline for subsequent runs.
 
+    `import_requests` shrinks by itself: its rows live 48 hours and later imports delete them. A
+    rejected copy that names only this table is expected and needs the same confirmation.
+
 - **Choosing between retained copies and Neon PITR:**
   - Always check the actual `createdAt` timestamps in `meta/<copy>.json` against the time of corruption or bad migration.
   - Restore from a retained backup whenever a **usable copy taken before the error** still exists (roughly 3–6 days back at 2 copies / every 3 days; in a daily 2-copy cycle, corruption noticed after 2 days has no pre-error copy).

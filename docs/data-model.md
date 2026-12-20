@@ -10,7 +10,7 @@ Source of truth: `prisma/schema.prisma`.
 - `password` is stored as a bcrypt hash (created in registration handler)
 - `emailVerified` is nullable and used by verification-gated sign-in
 - `createdProductsCount` tracks non-admin smart-created custom products
-- Relations: `lists`, `favorites`, `histories`, `aiUsage`
+- Relations: `lists`, `favorites`, `histories`, `aiUsage`, `importRequests`
 
 ### EmailVerificationToken
 
@@ -60,6 +60,18 @@ Source of truth: `prisma/schema.prisma`.
 - Written only by `src/lib/ai-quota.ts` through a conditional upsert, so concurrent requests on
   any server instance cannot push `count` past the daily limit
 - Rows of past days are not read again and are not cleaned up automatically yet
+
+### ImportRequest
+
+- Table `import_requests`, primary key (`userId`, `requestId`): one row per step of "Import list from
+  text", deleted with the user (cascade)
+- `fingerprint`: hash of the whole content of the step; `written`: what it added and which lines are
+  left, committed together with the items and products; `parseStartedAt` and `parse`: the one paid AI
+  call and its result; `response`: the final answer; `expiresAt`: 48 hours after creation
+- Read and written only by `src/lib/services/import-request-store.ts`; the rules are in
+  `docs/ai.md`, "Repeating an import"
+- A temporary service copy of what is in the lists: expired rows are deleted by later imports, and
+  the table is not part of the account export
 
 ### ListHistoryItem
 
