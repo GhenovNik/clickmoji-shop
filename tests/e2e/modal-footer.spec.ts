@@ -137,8 +137,11 @@ for (const height of [667, 812]) {
         (_, index) => `Неразобранный товар ${index + 1}`
       );
       const requests: { text: string; listId: string; requestId: string }[] = [];
+      let answerRetry!: () => void;
+      const retryAnswered = new Promise<void>((resolve) => (answerRetry = resolve));
       await page.route('**/api/lists/import-text', async (route) => {
         requests.push(route.request().postDataJSON());
+        if (requests.length === 2) await retryAnswered;
         await route.fulfill({
           status: 200,
           json: {
@@ -181,8 +184,13 @@ for (const height of [667, 812]) {
       await expect.poll(() => requests.length).toBe(2);
       expect(requests[1].text).toBe(openLines.join('\n'));
       expect(requests[1].requestId).not.toBe(requests[0].requestId);
-      await expect(panel.getByRole('status')).toContainText('Импорт выполнен частично');
+      // While the request runs, the former report stays and a second status shows the progress. Wait
+      // for it: the request leaves before the window renders, when the button is still enabled.
+      await expect(panel.getByRole('status')).toHaveText(['Импорт выполнен частично', 'Импорт...']);
+      await expect(again).toBeDisabled();
+      answerRetry();
       await expect(again).toBeEnabled();
+      await expect(panel.getByRole('status')).toContainText('Импорт выполнен частично');
       await expectScrollUnchanged(page, scrollY, 'partial retry response');
       await screenshotModal(page, testInfo, 'import-list-retry');
     });
