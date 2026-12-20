@@ -3,6 +3,8 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import { TINY_PNG_BYTES } from '@/test/emoji-image-fixtures';
+// Load the SDKs during collection so cold imports don't consume the upload test's timeout.
+import { uploadEmojiImage } from './services/emoji-assets';
 
 function read(relativePath: string) {
   return readFileSync(path.join(process.cwd(), relativePath), 'utf8');
@@ -44,7 +46,6 @@ describe('UploadThing security contract', () => {
   });
 
   it('uploads normalized emoji WebP through injectable UTApi-compatible client', async () => {
-    const { uploadEmojiImage } = await import('./services/emoji-assets');
     const uploadedFiles: File[] = [];
 
     const result = await uploadEmojiImage({
