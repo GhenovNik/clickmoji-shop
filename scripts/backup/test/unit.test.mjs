@@ -52,6 +52,7 @@ import {
   parseMigration,
   ReportError,
 } from '../compare.mjs';
+import * as compare from '../compare.mjs';
 import { formatStatusLine } from '../status.mjs';
 import { selectRetention, selectTransitionRetention } from '../retention.mjs';
 import { HERE, makeProjectRepo, makeSandbox, syntheticDatabase } from './helpers.mjs';
@@ -800,6 +801,75 @@ describe('report comparison', () => {
       ),
       []
     );
+  });
+});
+
+describe('list of tables with a retention period (AGE-1979)', () => {
+  const entry = (change = {}) => ({
+    table: 'public.import_requests',
+    hours: 48,
+    spec: 'https://example.invalid/spec.md',
+    ...change,
+  });
+
+  it('AC-4: the list in use is valid and holds import_requests for 48 hours', async () => {
+    const { RETENTION_TABLES } = await import('../retention-tables.mjs');
+    const names = compare.retentionTableNames(RETENTION_TABLES);
+    assert.equal(names.has('public.import_requests'), true);
+    assert.equal(RETENTION_TABLES.find((e) => e.table === 'public.import_requests').hours, 48);
+  });
+
+  it('AC-4: accepts an empty list and names quoted as the reports quote them', () => {
+    assert.deepEqual([...compare.retentionTableNames([])], []);
+    const tables = ['public."User"', '"My schema"."a ""b"" c"', 'audit.event'];
+    assert.deepEqual(
+      [...compare.retentionTableNames(tables.map((table) => entry({ table })))],
+      tables
+    );
+  });
+
+  const malformed = [
+    ['not a list', null],
+    ['an object', { entry: entry() }],
+    ['an empty entry', [null]],
+    ['no table', [entry({ table: undefined })]],
+    ['a table that is not text', [entry({ table: 7 })]],
+    ['a table without its schema', [entry({ table: 'import_requests' })]],
+    ['a table with stray spaces', [entry({ table: ' public.import_requests' })]],
+    ['a table name that the reports would quote', [entry({ table: 'public.User' })]],
+    ['a table with a line break', [entry({ table: 'public.import_requests\n' })]],
+    ['three name parts', [entry({ table: 'db.public.import_requests' })]],
+    ['no hours', [entry({ hours: undefined })]],
+    ['zero hours', [entry({ hours: 0 })]],
+    ['negative hours', [entry({ hours: -1 })]],
+    ['fractional hours', [entry({ hours: 1.5 })]],
+    ['infinite hours', [entry({ hours: Infinity })]],
+    ['hours as text', [entry({ hours: '48' })]],
+    ['no spec', [entry({ spec: undefined })]],
+    ['an empty spec', [entry({ spec: '' })]],
+    ['a spec that is not a link', [entry({ spec: 'AGE-1979.md' })]],
+    ['a repeated table', [entry(), entry({ hours: 24 })]],
+  ];
+  for (const [label, entries] of malformed) {
+    it(`AC-4: rejects ${label}`, () => {
+      assert.throws(() => compare.retentionTableNames(entries), { name: 'RetentionListError' });
+    });
+  }
+
+  it('AC-2: findDrops skips only the tables it is given', () => {
+    const previous = new Map([
+      ['public.a', 100],
+      ['public.b', 100],
+    ]);
+    const current = new Map([
+      ['public.a', 0],
+      ['public.b', 0],
+    ]);
+    const dropped = (names) =>
+      findDrops(previous, current, DROP_THRESHOLD_PERCENT, names).map((d) => d.table);
+    assert.deepEqual(dropped(new Set(['public.a'])), ['public.b']);
+    assert.deepEqual(dropped(new Set(['a'])), ['public.a', 'public.b']);
+    assert.deepEqual(dropped(undefined), ['public.a', 'public.b']);
   });
 });
 
