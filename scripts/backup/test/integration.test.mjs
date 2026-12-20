@@ -387,6 +387,106 @@ describe(
       }
     });
 
+    it('AGE-1979 real docker: a listed table may shrink to zero, and its absence is a configuration error', () => {
+      const own = makeSandbox({
+        retentionTables: [
+          {
+            table: 'public.import_requests',
+            hours: 48,
+            spec: 'https://example.invalid/spec.md',
+          },
+        ],
+      });
+      const database = 'retention';
+      const sql = (text, db = database) => {
+        const result = docker(
+          ['exec', '-i', container, 'psql', '-U', 'postgres', '-d', db, '-v', 'ON_ERROR_STOP=1'],
+          { input: text }
+        );
+        assert.equal(result.status, 0, result.stderr);
+      };
+      const url = new URL(state.url);
+      url.pathname = `/${database}`;
+      const env = {
+        PATH: process.env.PATH,
+        TMPDIR: own.tmp,
+        DATABASE_URL: url.href,
+        BACKUP_DIR: own.backupDir,
+        BACKUP_STATUS_FILE: own.statusFile,
+      };
+      const run = (...args) =>
+        spawnSync(process.execPath, [own.cli, ...args], { env, encoding: 'utf8' });
+      const files = () =>
+        filesUnder(own.backupDir)
+          .filter((file) => !file.endsWith('.backup.lock'))
+          .sort()
+          .map((file) => [file, readFileSync(file).toString('base64')]);
+      const assertConfigError = (result) => {
+        assert.equal(result.status, EXIT.failed, result.stdout + result.stderr);
+        assert.match(
+          readStatus(own),
+          /\tfailed\tсбой: ошибка в списке таблиц со сроком хранения\n$/
+        );
+      };
+
+      try {
+        sql(`CREATE DATABASE ${database}`, 'postgres');
+        sql(`
+          CREATE TABLE "User" (id serial PRIMARY KEY, email text NOT NULL);
+          INSERT INTO "User" (email) SELECT 'user' || g || '@example.invalid' FROM generate_series(1, 10) g;
+          CREATE TABLE _prisma_migrations (
+            migration_name varchar(255) NOT NULL, finished_at timestamptz, rolled_back_at timestamptz);
+          INSERT INTO _prisma_migrations VALUES ('20261101000000_init', now(), NULL);`);
+
+        // Before the migration that creates the table.
+        assertConfigError(run());
+        assert.deepEqual(listCopies(own.backupDir), []);
+
+        sql(`
+          CREATE TABLE import_requests (id serial PRIMARY KEY, body text NOT NULL);
+          INSERT INTO import_requests (body) SELECT 'synthetic' FROM generate_series(1, 10);`);
+        for (const [keep, change] of [
+          [10, ''],
+          [5, 'DELETE FROM import_requests WHERE id > 5;'],
+          [0, 'DELETE FROM import_requests;'],
+        ]) {
+          if (change) sql(change);
+          const result = run();
+          assert.equal(result.status, EXIT.ok, result.stdout + result.stderr);
+          const name = listCopies(own.backupDir).at(-1);
+          assert.ok(result.stdout.includes(name), 'the newest copy is the one just published');
+          const meta = JSON.parse(
+            readFileSync(path.join(own.backupDir, 'meta', `${name}.json`), 'utf8')
+          );
+          assert.equal(meta.counts['public.import_requests'], keep);
+          assert.equal(meta.counts['public."User"'], 10);
+          assert.equal('confirmedRowDrops' in meta, false);
+          const listing = docker([
+            'run',
+            '--rm',
+            '--mount',
+            `type=bind,source=${own.backupDir},target=/b,readonly`,
+            '--entrypoint',
+            'pg_restore',
+            TOOLS_IMAGE,
+            '-l',
+            `/b/${name}`,
+          ]);
+          assert.equal(listing.status, 0, listing.stderr);
+          assert.match(listing.stdout, / TABLE public import_requests /);
+          assert.match(listing.stdout, / TABLE DATA public import_requests /);
+        }
+
+        const before = files();
+        sql('DROP TABLE import_requests;');
+        assertConfigError(run());
+        assertConfigError(run('--allow-row-drop'));
+        assert.deepEqual(files(), before, 'the copies are unchanged');
+      } finally {
+        own.cleanup();
+      }
+    });
+
     it('a truncated dump fails the restore check', () => {
       // Its own fixture directory, outside the run's temporary root, removed on every path: the
       // scratch check of the stop test looks only inside that root.

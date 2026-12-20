@@ -295,6 +295,158 @@ describe('drops against the previous accepted copy of any age', () => {
   });
 });
 
+describe('tables with a retention period (AGE-1979)', () => {
+  const TABLE = 'public.import_requests';
+  const retentionTables = [{ table: TABLE, hours: 48, spec: 'https://example.invalid/spec.md' }];
+  const CONFIG_STATUS = /\tfailed\tсбой: ошибка в списке таблиц со сроком хранения\n$/;
+
+  // Fake reports for a database that holds exactly the tables of `counts`.
+  const reports = (counts) => ({
+    FAKE_IDENTITIES: Object.keys(counts)
+      .map((table) => `${table}\tid int4 NOT NULL`)
+      .join('\n'),
+    FAKE_COUNTS: JSON.stringify(counts),
+  });
+  const seed = (counts) =>
+    seedBackups(sandbox.backupDir, 2, { counts, recipientFile: sandbox.recipientFile });
+  const run = (counts, { allowRowDrop = false, extra = {}, tables = retentionTables } = {}) =>
+    runWithFake(sandbox, db, { ...reports(counts), ...extra }, NOW, {
+      allowRowDrop,
+      retentionTables: tables,
+    });
+  const newMeta = () =>
+    JSON.parse(readFileSync(path.join(sandbox.backupDir, 'meta', `${NEW_NAME}.json`), 'utf8'));
+  // Every copy and sidecar with its bytes; the lock file is not a copy.
+  const snapshot = () =>
+    Object.fromEntries(
+      readdirSync(sandbox.backupDir, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile() && entry.name !== '.backup.lock')
+        .map((entry) => path.join(entry.parentPath, entry.name))
+        .sort()
+        .map((file) => [file, readFileSync(file, 'utf8')])
+    );
+
+  for (const after of [50, 0]) {
+    it(`AC-1: a listed table that fell from 100 to ${after} rows is published without confirmation`, async () => {
+      seed({ a: 100, [TABLE]: 100 });
+      const result = await run({ a: 100, [TABLE]: after });
+      assert.equal(result.key, undefined, 'no failure is reported');
+      assert.equal(result.exit, EXIT.ok);
+      assert.ok(listCopies(sandbox.backupDir).includes(NEW_NAME));
+      const meta = newMeta();
+      assert.deepEqual(meta.counts, { a: 100, [TABLE]: after });
+      assert.equal('confirmedRowDrops' in meta, false);
+    });
+  }
+
+  it('AC-1: the CLI takes the list from its own module', async () => {
+    const own = makeSandbox({ retentionTables });
+    try {
+      const seeded = { counts: { a: 100, [TABLE]: 100 }, recipientFile: own.recipientFile };
+      seedBackups(own.backupDir, 2, { ...seeded, startDay: 10 });
+      const env = envFor(own, db, reports({ a: 100, [TABLE]: 0 }));
+      const result = await runCli(env, [], { cli: own.cli });
+      assert.equal(result.code, EXIT.ok, result.stdout + result.stderr);
+
+      const missing = await runCli({ ...env, ...reports({ a: 100 }) }, ['--allow-row-drop'], {
+        cli: own.cli,
+      });
+      assert.equal(missing.code, EXIT.failed);
+      assert.match(missing.stdout, /сбой: ошибка в списке таблиц со сроком хранения/);
+    } finally {
+      own.cleanup();
+    }
+  });
+
+  const otherDrops = [
+    ['another table alone', 'a', { a: 79, [TABLE]: 100 }],
+    ['another table together with the listed one', 'a', { a: 79, [TABLE]: 0 }],
+    ['the same name in another schema', 'audit.import_requests', { 'audit.import_requests': 0 }],
+    ['a longer name', 'public.import_requests_old', { 'public.import_requests_old': 0 }],
+    ['a shorter name', 'public.import_request', { 'public.import_request': 0 }],
+    ['a name without its schema', 'import_requests', { import_requests: 0 }],
+    ['another letter case', 'public."Import_requests"', { 'public."Import_requests"': 0 }],
+  ];
+  for (const [label, dropped, change] of otherDrops) {
+    it(`AC-2: a drop of ${label} is rejected, and one confirmation accepts it`, async () => {
+      const before = { a: 100, [TABLE]: 100, [dropped]: 100 };
+      const counts = { ...before, ...change };
+      seed(before);
+      const files = snapshot();
+
+      const rejected = await run(counts);
+      assert.equal(rejected.key, 'drop');
+      assert.equal(rejected.exit, EXIT.suspicious);
+      assert.deepEqual(snapshot(), files, 'existing copies are untouched');
+
+      const confirmed = await run(counts, { allowRowDrop: true });
+      assert.equal(confirmed.exit, EXIT.ok);
+      assert.deepEqual(newMeta().confirmedRowDrops, [dropped], 'the listed table is not recorded');
+    });
+  }
+
+  for (const allowRowDrop of [false, true]) {
+    for (const seeded of [true, false]) {
+      it(`AC-3: a listed table missing from the schema stops the run (confirmation: ${allowRowDrop}, earlier copy: ${seeded})`, async () => {
+        if (seeded) seed({ a: 100, [TABLE]: 100 });
+        const files = seeded ? snapshot() : {};
+        const result = await run({ a: 100 }, { allowRowDrop });
+        assert.equal(result.ok, false);
+        assert.equal(result.key, 'retentionTables');
+        assert.equal(result.exit, EXIT.failed);
+        assert.deepEqual(snapshot(), files, 'nothing was published, changed or removed');
+        assert.match(readStatus(sandbox), CONFIG_STATUS);
+        assert.deepEqual(tempLeft(), []);
+      });
+    }
+  }
+
+  it('AC-3: the configuration error is reported ahead of a row drop', async () => {
+    seed({ a: 100, [TABLE]: 100 });
+    const result = await run({ a: 1 });
+    assert.equal(result.key, 'retentionTables');
+  });
+
+  it('AC-4: a malformed list stops the run before anything is dumped', async () => {
+    seed({ a: 100 });
+    const files = snapshot();
+    const result = await run(
+      { a: 100, [TABLE]: 100 },
+      { tables: [{ table: TABLE, hours: 0, spec: 'https://example.invalid/spec.md' }] }
+    );
+    assert.equal(result.key, 'retentionTables');
+    assert.equal(result.exit, EXIT.failed);
+    assert.deepEqual(snapshot(), files);
+    assert.match(readStatus(sandbox), CONFIG_STATUS);
+    assert.deepEqual(readDockerLog(sandbox), [], 'docker was not called');
+  });
+
+  const verifyFailures = [
+    [
+      'its restored schema differs',
+      { a: 100, [TABLE]: 50 },
+      { FAKE_RESTORED_IDENTITIES: `a\tid int4 NOT NULL\n${TABLE}\tid text NOT NULL` },
+    ],
+    [
+      'it is missing from the restored copy',
+      { a: 100, [TABLE]: 50 },
+      { FAKE_RESTORED_IDENTITIES: 'a\tid int4 NOT NULL' },
+    ],
+    ['it has no row count', { a: 100, [TABLE]: 50 }, { FAKE_COUNTS: '{"a":100}' }],
+    ['the migration differs', { a: 100, [TABLE]: 50 }, { FAKE_RESTORED_MIGRATION: 'm_1' }],
+  ];
+  for (const [label, counts, extra] of verifyFailures) {
+    it(`AC-5: a listed table does not weaken the restore check: ${label}`, async () => {
+      seed({ a: 100, [TABLE]: 100 });
+      const files = snapshot();
+      const result = await run(counts, { extra, allowRowDrop: true });
+      assert.equal(result.key, 'verify');
+      assert.equal(result.exit, EXIT.failed);
+      assert.deepEqual(snapshot(), files);
+    });
+  }
+});
+
 describe('encryption transition and atomic temp publish', () => {
   it('B2: enabling encryption keeps full set of N unencrypted copies + 1 encrypted copy until confirmed and next run publishes', async () => {
     const oldPlain = seedBackups(sandbox.backupDir, 2, {
@@ -391,6 +543,7 @@ describe('encryption transition and atomic temp publish', () => {
           config, docker, lock, now: () => new Date(${JSON.stringify(NOW.toISOString())}),
           tempRoot: ${JSON.stringify(sandbox.tmp)},
           projectRoot: ${JSON.stringify(sandbox.repo)},
+          retentionTables: [],
           publishCopy: (_src, dest) => { writeFileSync(dest, 'partial'); throw new Error('disk full'); },
         });
         console.log(JSON.stringify(res));
@@ -437,6 +590,7 @@ describe('encryption transition and atomic temp publish', () => {
           config, docker, lock, now: () => new Date(${JSON.stringify(NOW.toISOString())}),
           tempRoot: ${JSON.stringify(sandbox.tmp)},
           projectRoot: ${JSON.stringify(sandbox.repo)},
+          retentionTables: [],
           publishCopy: (src, dest) => { writePrivateCopy(src, dest); partialMode = statSync(dest).mode & 0o777; },
         });
         console.log(JSON.stringify({ res, partialMode }));
@@ -554,6 +708,7 @@ process.exit(r.status ?? 1);
           now: () => new Date(${JSON.stringify(crashTime.toISOString())}),
           tempRoot: ${JSON.stringify(sandbox.tmp)},
           projectRoot: ${JSON.stringify(sandbox.repo)},
+          retentionTables: [],
           onBeforeMetaRename: () => process.kill(process.pid, 'SIGKILL'),
         });
         `,
@@ -1771,6 +1926,7 @@ describe('B2: operator confirmation gate before purging unencrypted dumps', () =
           now: () => new Date(${JSON.stringify(dayPlus(14).toISOString())}),
           tempRoot: ${JSON.stringify(sandbox.tmp)},
           projectRoot: ${JSON.stringify(sandbox.repo)},
+          retentionTables: [],
           onBeforeMetaRename: () => process.kill(process.pid, 'SIGKILL'),
         });
         `,
@@ -2034,6 +2190,7 @@ describe('B2: operator confirmation gate before purging unencrypted dumps', () =
             now: () => new Date(${JSON.stringify(atIso)}),
             tempRoot: ${JSON.stringify(sandbox.tmp)},
             projectRoot: ${JSON.stringify(sandbox.repo)},
+            retentionTables: [],
             ${hookBody}
           });
           `,
@@ -2147,6 +2304,7 @@ describe('B2: operator confirmation gate before purging unencrypted dumps', () =
             now: () => new Date(${JSON.stringify(dayPlus(24).toISOString())}),
             tempRoot: ${JSON.stringify(n2Sandbox.tmp)},
             projectRoot: ${JSON.stringify(n2Sandbox.repo)},
+            retentionTables: [],
             onBeforePruneRemove: (old, plan) => {
               if (JSON.stringify(plan.remove) !== JSON.stringify([${JSON.stringify(pOld)}, ${JSON.stringify(pNew)}])) {
                 throw new Error('unexpected plain order: ' + JSON.stringify(plan.remove));
@@ -2295,6 +2453,7 @@ describe('r2 B1-B4 regressions and integrity guards', () => {
           now: () => new Date(${JSON.stringify(dayPlus(24).toISOString())}),
           tempRoot: ${JSON.stringify(sandbox.tmp)},
           projectRoot: ${JSON.stringify(sandbox.repo)},
+          retentionTables: [],
           onBeforePruneRemove: () => process.kill(process.pid, 'SIGKILL'),
         });
         `,
@@ -2520,6 +2679,7 @@ describe('r2 B1-B4 regressions and integrity guards', () => {
           now: () => new Date(${JSON.stringify(NOW.toISOString())}),
           tempRoot: ${JSON.stringify(sandbox.tmp)},
           projectRoot: ${JSON.stringify(sandbox.repo)},
+          retentionTables: [],
           publishCopy: (src, dest) => {
             // Corrupt B right before publish completes
             writeFileSync(${JSON.stringify(bPath)}, ${JSON.stringify(sameSize)});
