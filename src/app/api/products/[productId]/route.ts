@@ -154,7 +154,9 @@ export async function PUT(
 
         // The form sends a new variant without an id, so a repeated save names a row that is
         // already stored only by its names. Rows named by id are taken first; then each variant
-        // without an id takes one free row with the same names.
+        // without an id takes one free row with the same names. Removing a variant and adding one
+        // with the same names in one save sends the same body, so by rule the stored variant stays
+        // with its id, picture and favorites. To replace it, the removal is saved first.
         const unclaimed = new Map(existingVariants.map((variant) => [variant.id, variant]));
         for (const variant of incoming) {
           if (variant.id) unclaimed.delete(variant.id);
