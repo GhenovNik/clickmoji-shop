@@ -256,6 +256,17 @@ describe.skipIf(!url)('POST /api/lists/import-text on PostgreSQL', () => {
     }
   });
 
+  it('a repeat does not bring back a row the person has removed', async () => {
+    provider.reply = JSON.stringify([proposal]);
+    const request = { requestId: newImportRequestId(), text: `${milk}\n${soda}` };
+    const first = await send(request);
+    expect(await items()).toEqual([[milk, null]]);
+    await db.item.deleteMany({ where: { listId } });
+    expect((await send(request)).body).toEqual(first.body);
+    expect(await items()).toEqual([]);
+    expect(provider.prompts).toHaveLength(1);
+  });
+
   it('two isolated instances without Redis write one product and one row', async () => {
     const configured = process.env.UPSTASH_REDIS_REST_URL!;
     vi.stubEnv('UPSTASH_REDIS_REST_URL', '');

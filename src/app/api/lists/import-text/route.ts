@@ -18,7 +18,12 @@ import {
 } from '@/lib/auth-security';
 import { markLocalizedApiError } from '@/lib/api-error-source';
 import { parseImportText } from '@/lib/import-lines';
-import { IMPORT_REQUEST_TTL_MS, importRequestAge, type ImportIssue } from '@/lib/import-request';
+import {
+  IMPORT_REQUEST_TTL_MS,
+  importRequestAge,
+  type ImportIssue,
+  type ImportReport,
+} from '@/lib/import-request';
 import { selectCatalogForPrompt } from '@/lib/product-name';
 import { runTextAiCall } from '@/lib/text-ai-call';
 import { textAiErrorCode } from '@/lib/services/text-ai-errors';
@@ -44,6 +49,7 @@ import {
 export const maxDuration = 60;
 
 type SavedParse = { products: ParsedShoppingListProduct[]; shownIds: string[] };
+type WrittenLines = { report: ImportReport; waiting: number[] };
 const isSavedParse = (value: unknown): value is SavedParse => {
   const { products, shownIds } = (value ?? {}) as Partial<SavedParse>;
   return Array.isArray(products) && Array.isArray(shownIds);
@@ -118,6 +124,7 @@ async function importListText(request: Request) {
     const store = importRequestStore(user.id, id);
     const opened = await store.open(fingerprint);
     if (opened.state === 'reused') return conflict('IMPORT_REUSED', 'requestReused');
+    if (opened.state === 'limited') return rateLimitResponse(opened.resetAt, locale);
     if (opened.state === 'done') return NextResponse.json(opened.response);
 
     const categories = await prisma.category.findMany({
@@ -133,18 +140,27 @@ async function importListText(request: Request) {
       categories,
     };
 
-    let plan: Awaited<ReturnType<typeof planLines>>;
-    try {
-      plan = await planLines(context, lineTasks(text, choices));
-    } catch (error) {
-      console.error('Error searching for the imported lines:', textAiErrorCode(error));
-      return NextResponse.json(
-        { code: 'IMPORT_SEARCH_FAILED', error: t('api.import.searchFailed') },
-        { status: 503 }
-      );
+    const tasks = lineTasks(text, choices);
+    let written = store.written<WrittenLines>();
+    if (!written) {
+      let plan: Awaited<ReturnType<typeof planLines>>;
+      try {
+        plan = await planLines(context, tasks);
+      } catch (error) {
+        console.error('Error searching for the imported lines:', textAiErrorCode(error));
+        return NextResponse.json(
+          { code: 'IMPORT_SEARCH_FAILED', error: t('api.import.searchFailed') },
+          { status: 503 }
+        );
+      }
+      // The existing cards and confirmed products are committed before the AI is called. A repeat
+      // starts after this step: writing again would bring back what the person has removed.
+      const { report, waiting } = await writePlan(prisma, context, plan);
+      written = { report, waiting: waiting.map(({ index }) => index) };
+      store.saveWritten(written);
     }
-    // The existing cards and confirmed products are committed before the AI is called.
-    const { report, waiting } = await writePlan(prisma, context, plan);
+    const { report } = written;
+    const waiting = written.waiting.map((index) => tasks[index]);
 
     const onlyAi = report.added.length === 0 && report.unresolved.length === 0;
     if (waiting.length > 0) {
@@ -232,7 +248,7 @@ async function parseWithAi({
   const t = getServerTranslator(locale);
   const { categories } = context;
 
-  const claim = await store.claimParse(context.request.fingerprint, isSavedParse);
+  const claim = await store.claimParse(isSavedParse);
   if (claim.state === 'done') return claim.result;
   if (claim.state === 'unknown') return 'unknown';
 
@@ -294,7 +310,7 @@ async function parseWithAi({
     if (analysis instanceof Response) return await refuse(analysis);
 
     const result = { products: analysis.products, shownIds: catalog.map((product) => product.id) };
-    await store.saveParse(context.request.fingerprint, result);
+    await store.saveParse(result);
     return result;
   } catch (error) {
     if (!dispatched) await store.releaseParse();

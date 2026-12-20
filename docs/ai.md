@@ -357,8 +357,15 @@ On one instance, whatever Redis does between the attempts, the same request retu
 result, a simultaneous copy does not start a second call, and the same id with another text is
 refused (`409`). With Redis the same holds for all instances. If a call was started, here or on
 another instance, and its result cannot be read, the line is reported as `unknown` and the server
-does not call again. The memory drops old answers first, but never a started call while its id is
-still accepted. A request older than 24 hours is refused (`409`).
+does not call again. A request older than 24 hours is refused (`409`).
+
+The memory drops nothing before its time (48 hours): neither the text of a request, nor what it has
+written, nor its answer. A repeat therefore returns the stored answer and does not bring back a row
+that the person has removed since. The memory is bounded by refusing instead: a user with 1000 live
+requests, or with 16 MB of stored (packed) answers, gets `429` for a new request before any search,
+write or AI call, until the oldest one expires. Repeats of known requests are not refused. For
+scale: one press in the window takes about 0.2 KB, a list of 30 lines about 30 KB, the largest text
+allowed up to about 1 MB.
 
 These hold in every case, with or without a record:
 
@@ -367,8 +374,8 @@ These hold in every case, with or without a record:
 - the window never repeats a paid parse by itself, only when the person presses the button.
 
 **Accepted limitation.** Without Redis the record is known to one instance only, and an instance may
-be restarted. A repeat that reaches another instance may therefore pay for a second parse. It still
-writes nothing twice.
+be restarted. A repeat that reaches another instance may therefore pay for a second parse. It
+still writes no row twice, but it does not know that the person has removed one and may add it again.
 
 ## Rate limits and daily budget
 

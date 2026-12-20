@@ -229,7 +229,9 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
   result is lost), `unrecognized`, `limit` (the user may not create more products)
 - Errors: `503` `IMPORT_SEARCH_FAILED` when a search failed (nothing is written); `409`
   `IMPORT_EXPIRED` for a request older than 24 hours and `IMPORT_REUSED` for the same `requestId`
-  with another text or choices; a refusal of the AI step (`403`, `429`, `503`) only when no line has
+  with another text or choices; `429` with `Retry-After` for a new request of a user with too many
+  live ones (1000 requests or 16 MB of answers within 48 hours, see `docs/ai.md`), before anything is
+  searched or written; a refusal of the AI step (`403`, `429`, `503`) only when no line has
   anything else to report, otherwise it is the `unavailable` kind of the lines. Repeating the same
   request never writes a row twice
 - Limits: 10 AI calls/hour per user and one unit of the daily AI budget, only when the AI is called

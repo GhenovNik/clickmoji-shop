@@ -69,7 +69,8 @@ vi.mock('@/lib/prisma', () => ({
 }));
 
 const { POST } = await import('./route');
-const { forgetImportRequests } = await import('@/lib/services/import-request-store');
+const { forgetImportRequests, MAX_LIVE_IMPORTS_PER_USER } =
+  await import('@/lib/services/import-request-store');
 
 type Body = {
   requestId?: string;
@@ -135,6 +136,7 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   vi.stubEnv('GOOGLE_GENAI_API_KEY', 'synthetic-google-genai-key-for-tests');
   redis = stubSharedRedis();
+  forgetImportRequests();
   doubles.catalog = createFakeCatalog();
   doubles.catalog.state.products = [
     product('milk', 'Молоко', 'Milk'),
@@ -811,17 +813,140 @@ describe('FR-10: the same request again', () => {
       expectOneCall(attempts, 'unknown');
       expect(doubles.quota).toHaveBeenCalledTimes(1);
     });
+  });
 
-    it('many later requests do not make a started call forgotten', async () => {
-      lostParse();
-      noRedis();
+  describe('many later requests', () => {
+    const on = () => vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://redis.invalid');
+    const off = () => vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
+    /** Enough to push anything out of a memory of 500 records. */
+    const press = async (userId = 'user-b', count = 600) => {
+      const { importRequestStore } = await import('@/lib/services/import-request-store');
+      for (let n = 0; n < count; n += 1) {
+        await importRequestStore(userId, newImportRequestId()).open('text');
+      }
+    };
+    const modes: Array<[string, () => void, () => void]> = [
+      ['without Redis', off, off],
+      ['Redis present, then gone', on, off],
+      ['Redis absent, then present', off, on],
+    ];
+
+    it.each(modes)(
+      '%s: an exact request keeps its text and its answer',
+      async (_n, start, then) => {
+        start();
+        const request = { requestId: newImportRequestId(), text: 'молоко 2 л' };
+        const first = await send(request);
+        await press();
+        then();
+        const single: ImportLineChoice[] = [{ line: 0, single: true }];
+        for (const other of [{ text: 'яйца' }, { choices: single }]) {
+          const reused = await send({ ...request, ...other });
+          expect([reused.status, reused.body.code]).toEqual([409, 'IMPORT_REUSED']);
+        }
+        expect(items()).toEqual([['milk', '2 л']]);
+
+        // The person has removed the row: the repeat must not bring it back.
+        doubles.catalog.state.items = [];
+        const repeat = await send(request);
+        expect([repeat.status, repeat.body]).toEqual([200, first.body]);
+        expect(items()).toEqual([]);
+        expectNoAiCall();
+      }
+    );
+
+    it.each(modes)('%s: a saved parse is still returned', async (_n, start, then) => {
+      start();
+      reply([tarragon]);
       const request = mixed();
       const first = await send(request);
-      const { importRequestStore } = await import('@/lib/services/import-request-store');
-      for (let n = 0; n < 600; n += 1) await importRequestStore('user-x', `id-${n}`).open('text');
+      await press();
+      then();
+      doubles.catalog.state.items = [];
+      const repeat = await send(request);
+      expect([repeat.status, repeat.body]).toEqual([200, first.body]);
       expect((await send({ ...request, text: 'яйца' })).body.code).toBe('IMPORT_REUSED');
-      expectOneCall([first, await send(request)], 'unknown');
+      expect(doubles.prompts).toHaveLength(1);
       expect(doubles.quota).toHaveBeenCalledTimes(1);
+      expect(items()).toEqual([]);
+    });
+
+    it.each(modes)('%s: a lost parse stays unknown and writes nothing', async (_n, start, then) => {
+      start();
+      doubles.reply = () => {
+        throw new Error('socket closed');
+      };
+      const request = mixed();
+      const first = await send(request);
+      await press();
+      then();
+      doubles.catalog.state.items = [];
+      const repeat = await send(request);
+      expect(repeat.unresolved).toMatchObject([{ kind: 'unknown', message: unknown }]);
+      expect(repeat.body).toEqual(first.body);
+      expect(doubles.quota).toHaveBeenCalledTimes(1);
+      expect(items()).toEqual([]);
+    });
+
+    it('over the limit a new request is refused, a known one and another user are not', async () => {
+      off();
+      const known = { requestId: newImportRequestId(), text: 'молоко' };
+      const first = await send(known);
+      await press('user-b', MAX_LIVE_IMPORTS_PER_USER - 1);
+
+      const searched = doubles.catalog.state.searched.length;
+      const fresh = { requestId: newImportRequestId(), text: 'яйца\nтархун' };
+      const refused = await send(fresh);
+      expect([refused.status, refused.body]).toEqual([
+        429,
+        { error: 'Too many attempts. Please try again later.' },
+      ]);
+      expect(Number(refused.headers.get('Retry-After'))).toBeGreaterThan(0);
+      expect(refused.headers.get(LOCALIZED_API_ERROR_HEADER)).toBe(LOCALIZED_API_ERROR_VALUE);
+      expect(doubles.catalog.state.searched).toHaveLength(searched);
+      expect(items()).toEqual([['milk', null]]);
+      expectNoAiCall();
+
+      expect((await send(known)).body).toEqual(first.body);
+      expect((await send({ ...known, text: 'яйца' })).body.code).toBe('IMPORT_REUSED');
+
+      doubles.user = { id: 'user-c', role: 'USER' };
+      doubles.catalog.state.lists.push({ id: 'list-c', name: 'Покупки', userId: 'user-c' });
+      expect((await send({ text: 'яйца', listId: 'list-c' })).status).toBe(200);
+
+      // The records expire and free the place; the refused request is then an expired one.
+      doubles.user = { id: 'user-b', role: 'USER' };
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 2 * IMPORT_REQUEST_TTL_MS + 1_000 });
+      try {
+        expect((await send({ text: 'яйца' })).status).toBe(200);
+        expect((await send(known)).body.code).toBe('IMPORT_EXPIRED');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('the size of the stored answers has a limit too, and expired ones free it', async () => {
+      off();
+      const { importRequestStore } = await import('@/lib/services/import-request-store');
+      const { randomBytes } = await import('node:crypto');
+      // Random text cannot be packed.
+      const answer = randomBytes(1024 * 1024).toString('base64');
+      let stored = 0;
+      for (; ; stored += 1) {
+        const store = importRequestStore('user-b', `large-${stored}`);
+        if ((await store.open('text')).state === 'limited') break;
+        store.saveWritten(answer);
+        await store.saveResponse('text', answer);
+      }
+      expect(stored).toBe(16);
+      expect((await send({ text: 'молоко' })).status).toBe(429);
+      expect(items()).toEqual([]);
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 2 * IMPORT_REQUEST_TTL_MS + 1_000 });
+      try {
+        expect((await send({ text: 'молоко' })).status).toBe(200);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 
