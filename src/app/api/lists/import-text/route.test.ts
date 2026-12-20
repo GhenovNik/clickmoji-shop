@@ -567,6 +567,91 @@ describe('FR-10: the same request again', () => {
     expect(items()).toEqual([['milk', '2 л']]);
   });
 
+  describe('a copy that was still searching when the other one finished', () => {
+    /** Starts one copy, holds it in its search, and lets `meanwhile` run in between. */
+    const overtaken = async (request: Body, meanwhile: () => Promise<void>) => {
+      const search = doubles.catalog.search.searchManyProducts;
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      const searching = new Promise<void>((reached) => {
+        vi.spyOn(doubles.catalog.search, 'searchManyProducts').mockImplementationOnce(
+          async (input) => {
+            reached();
+            await released;
+            return search(input);
+          }
+        );
+      });
+      const late = send(request);
+      await searching;
+      await meanwhile();
+      release();
+      return late;
+    };
+
+    it.each([
+      ['without Redis', ''],
+      ['with Redis', 'https://redis.invalid'],
+    ])('%s: gets the result of the parse, not "unknown"', async (_name, url) => {
+      vi.stubEnv('UPSTASH_REDIS_REST_URL', url);
+      reply([tarragon]);
+      const request = mixed();
+      let first!: Awaited<ReturnType<typeof send>>;
+      const late = await overtaken(request, async () => {
+        first = await send(request);
+        expect(first.unresolved).toMatchObject([{ kind: 'new' }]);
+      });
+      expect(late.unresolved).toMatchObject([{ text: 'тархун', kind: 'new' }]);
+      expect(late.body).toEqual(first.body);
+      expect(doubles.prompts).toHaveLength(1);
+      expect(doubles.quota).toHaveBeenCalledTimes(1);
+      expect(items()).toEqual([['milk', '2 л']]);
+      expect((await send(request)).body).toEqual(first.body);
+    });
+
+    it.each([
+      ['a finished request', () => reply([tarragon]), 'new'],
+      [
+        'a request with an unknown outcome',
+        () => {
+          doubles.reply = () => {
+            throw new Error('socket closed');
+          };
+        },
+        'unknown',
+      ],
+    ])('%s: does not bring back a removed row', async (_name, provider, kind) => {
+      vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
+      provider();
+      const request = mixed();
+      const late = await overtaken(request, async () => {
+        await send(request);
+        doubles.catalog.state.items = [];
+      });
+      expect(late.unresolved).toMatchObject([{ kind }]);
+      expect(items()).toEqual([]);
+      expect((await send(request)).body).toEqual(late.body);
+      expect(items()).toEqual([]);
+      expect(doubles.quota).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('copies that reach the write together write once, and a failed write can be repeated', async () => {
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
+    const transaction = vi.spyOn(doubles.catalog.prisma, '$transaction');
+    const request = { requestId: newImportRequestId(), text: 'молоко' };
+    doubles.catalog.state.failItem = () => true;
+    const failed = await Promise.all([send(request), send(request)]);
+    expect(failed.map(({ status }) => status)).toEqual([500, 500]);
+    expect(transaction).toHaveBeenCalledTimes(1);
+
+    doubles.catalog.state.failItem = () => false;
+    const [first, second] = await Promise.all([send(request), send(request)]);
+    expect([first.status, second.body]).toEqual([200, first.body]);
+    expect(transaction).toHaveBeenCalledTimes(2);
+    expect(items()).toEqual([['milk', null]]);
+  });
+
   it('a break after the provider accepted: the outcome is unknown until a new request', async () => {
     doubles.reply = () => {
       throw new Error('socket closed');
@@ -935,7 +1020,7 @@ describe('FR-10: the same request again', () => {
       for (; ; stored += 1) {
         const store = importRequestStore('user-b', `large-${stored}`);
         if ((await store.open('text')).state === 'limited') break;
-        store.saveWritten(answer);
+        await store.writeOnce(async () => answer);
         await store.saveResponse('text', answer);
       }
       expect(stored).toBe(16);

@@ -153,11 +153,15 @@ async function importListText(request: Request) {
           { status: 503 }
         );
       }
+      // Another copy may have finished during the search: its answer is the answer.
+      const finished = store.response();
+      if (finished) return NextResponse.json(finished);
       // The existing cards and confirmed products are committed before the AI is called. A repeat
       // starts after this step: writing again would bring back what the person has removed.
-      const { report, waiting } = await writePlan(prisma, context, plan);
-      written = { report, waiting: waiting.map(({ index }) => index) };
-      store.saveWritten(written);
+      written = await store.writeOnce(async (): Promise<WrittenLines> => {
+        const { report, waiting } = await writePlan(prisma, context, plan);
+        return { report, waiting: waiting.map(({ index }) => index) };
+      });
     }
     const { report } = written;
     const waiting = written.waiting.map((index) => tasks[index]);

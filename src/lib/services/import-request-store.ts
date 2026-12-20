@@ -72,6 +72,8 @@ type KnownRequest = {
   parseStarted?: true;
   /** What was written before the AI step; a repeat must not write it again. */
   written?: Buffer;
+  /** The write that is running now; the other copies of the request wait for it. */
+  writing?: Promise<Buffer>;
   parse?: Buffer;
   response?: Buffer;
 };
@@ -213,15 +215,33 @@ export function importRequestStore(userId: string, id: string) {
       return { state: 'done', response: other.response };
     },
 
+    /** The answer of a copy that has finished since `open`. */
+    response(): unknown {
+      const packed = requests.get(memoryKey)?.response;
+      return packed && unpack(packed);
+    },
+
     /** What an earlier attempt has written; the person may have changed the list since then. */
     written<T>(): T | undefined {
       const packed = requests.get(memoryKey)?.written;
       return packed && (unpack(packed) as T);
     },
 
-    saveWritten(written: unknown) {
+    /** Writes once for all copies on this instance. A failed write may be tried again. */
+    async writeOnce<T>(write: () => Promise<T>): Promise<T> {
       const request = requests.get(memoryKey);
-      if (request) store(request, { written: pack(written) });
+      if (!request) return write();
+      if (request.written) return unpack(request.written) as T;
+      request.writing ??= write()
+        .then((result) => {
+          const written = pack(result);
+          store(request, { written });
+          return written;
+        })
+        .finally(() => {
+          request.writing = undefined;
+        });
+      return unpack(await request.writing) as T;
     },
 
     /** Only one caller on this instance, and one on all of them with Redis, gets `claimed`. */
@@ -259,9 +279,10 @@ export function importRequestStore(userId: string, id: string) {
     /** Without it a repeat rebuilds the answer from the written rows and the saved parse. */
     async saveResponse(fingerprint: string, response: unknown) {
       const request = requests.get(memoryKey);
-      // The answer contains what the two other parts were kept for.
-      if (request) {
-        store(request, { written: undefined, parse: undefined, response: pack(response) });
+      // The first answer stays. It replaces `written`, but a copy on its way to `claimParse` still
+      // needs the parse.
+      if (request && !request.response) {
+        store(request, { written: undefined, response: pack(response) });
       }
       const value = JSON.stringify({ fingerprint, response });
       await redis(() => undefined, 'SET', requestKey, value, 'EX', RECORD_SECONDS);
