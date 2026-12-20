@@ -4,6 +4,31 @@ import { DROP_THRESHOLD_PERCENT } from './constants.mjs';
 
 export class ReportError extends Error {}
 
+export class RetentionListError extends Error {}
+
+// A schema-qualified name as format('%I.%I') prints it in the reports: each part is either a plain
+// lower-case identifier or a quoted one.
+const NAME_PART = String.raw`(?:[a-z_][a-z0-9_]*|"(?:[^"\t\r\n]|"")+")`;
+const QUALIFIED_NAME = new RegExp(`^${NAME_PART}\\.${NAME_PART}$`);
+
+// Names in a list of tables with a retention period. Any malformed entry throws: a list that cannot
+// be trusted must not decide which row drops are accepted.
+export function retentionTableNames(entries) {
+  if (!Array.isArray(entries)) throw new RetentionListError('not a list');
+  const names = new Set();
+  for (const entry of entries) {
+    const { table, hours, spec } = entry ?? {};
+    if (typeof table !== 'string' || !QUALIFIED_NAME.test(table))
+      throw new RetentionListError('bad table');
+    if (!Number.isSafeInteger(hours) || hours <= 0) throw new RetentionListError('bad hours');
+    if (typeof spec !== 'string' || !/^https:\/\/\S+$/.test(spec))
+      throw new RetentionListError('bad spec');
+    if (names.has(table)) throw new RetentionListError('duplicate table');
+    names.add(table);
+  }
+  return names;
+}
+
 export function parseIdentities(text) {
   const map = new Map();
   for (const line of text.split('\n')) {
@@ -49,11 +74,12 @@ export function compareIdentities(source, restored) {
   return problems;
 }
 
-// Tables whose count fell by more than the threshold against the previous good copy.
-export function findDrops(previous, current, percent = DROP_THRESHOLD_PERCENT) {
+// Tables whose count fell by more than the threshold against the previous good copy. Tables named in
+// `exempt` lose rows by design and are skipped; the full name must match.
+export function findDrops(previous, current, percent = DROP_THRESHOLD_PERCENT, exempt = new Set()) {
   const drops = [];
   for (const [table, before] of previous) {
-    if (before <= 0) continue;
+    if (before <= 0 || exempt.has(table)) continue;
     const after = current.get(table) ?? 0;
     if (after * 100 < before * (100 - percent)) drops.push({ table, before, after });
   }

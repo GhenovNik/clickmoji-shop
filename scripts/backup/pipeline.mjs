@@ -37,6 +37,8 @@ import {
   parseCounts,
   parseIdentities,
   parseMigration,
+  RetentionListError,
+  retentionTableNames,
 } from './compare.mjs';
 import { REPO_ROOT } from './config.mjs';
 import {
@@ -54,6 +56,7 @@ import {
 } from './git.mjs';
 import { pidAlive } from './lock.mjs';
 import { Ledger, LedgerError } from './ledger.mjs';
+import { RETENTION_TABLES } from './retention-tables.mjs';
 import { selectRetention, selectTransitionRetention } from './retention.mjs';
 import {
   buildImageArgs,
@@ -226,6 +229,16 @@ function publish({
   }
 }
 
+// The names of the tables with a retention period. A malformed list is a configuration error.
+function readRetentionTables(entries) {
+  try {
+    return retentionTableNames(entries);
+  } catch (error) {
+    if (error instanceof RetentionListError) throw new StepError('retentionTables', EXIT.failed);
+    throw error;
+  }
+}
+
 // Throws StepError for a failed step, or Interrupted when the run is aborted.
 // The lock is checked again before the copy becomes visible and before anything is pruned:
 // a run that no longer holds it must not touch the shared backup names.
@@ -242,7 +255,10 @@ async function executeBackup({
   onBeforePruneRemove = null,
   projectRoot = REPO_ROOT,
   publishedState = { name: null },
+  retentionTables = RETENTION_TABLES,
 }) {
+  const retentionNames = readRetentionTables(retentionTables);
+
   // Snapshot the validated recipient key into tempDir (outside any repository) so container
   // encryption and metadata fingerprinting always use the exact same bytes, even if the host
   // recipient file changes mid-run.
@@ -318,8 +334,14 @@ async function executeBackup({
     if (!counts.has(table)) throw new StepError('verify', EXIT.failed);
   }
 
+  // A listed table that the database does not have means the list is wrong or ahead of a migration.
+  // allowRowDrop accepts lost rows, not a wrong list.
+  for (const table of retentionNames) {
+    if (!identities.has(table)) throw new StepError('retentionTables', EXIT.failed);
+  }
+
   const previous = latestCounts(initialPreflight.entries);
-  const drops = previous ? findDrops(previous, counts, DROP_THRESHOLD_PERCENT) : [];
+  const drops = previous ? findDrops(previous, counts, DROP_THRESHOLD_PERCENT, retentionNames) : [];
   if (drops.length > 0 && !allowRowDrop) {
     throw new StepError('drop', EXIT.suspicious);
   }
@@ -583,6 +605,7 @@ export async function runBackup({
   onBeforeMetaRename = null,
   onBeforePruneRemove = null,
   projectRoot = REPO_ROOT,
+  retentionTables = RETENTION_TABLES,
 }) {
   // Check git ignore before creating or modifying backupDir so a non-ignored path stays untouched.
   const gitCheck = verifyBackupDirGitIgnored({
@@ -654,6 +677,7 @@ export async function runBackup({
       onBeforePruneRemove,
       projectRoot,
       publishedState,
+      retentionTables,
     });
     result = {
       ok: true,

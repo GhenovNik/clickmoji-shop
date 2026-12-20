@@ -18,6 +18,7 @@ const {
   confirmFile = null,
   confirmSha256 = null,
   projectRoot,
+  retentionTables = [],
 } = JSON.parse(input);
 
 if (mode === 'confirm') {
@@ -57,6 +58,7 @@ if (mode === 'confirm') {
     allowRowDrop,
     env,
     projectRoot,
+    retentionTables,
   });
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }
