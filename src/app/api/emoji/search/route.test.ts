@@ -55,4 +55,14 @@ describe('GET /api/emoji/search', () => {
     }) => body.results.map(({ emoji, group, shortcodes }) => ({ emoji, group, shortcodes }));
     expect(shape(en.body)).toEqual(shape(ru.body));
   });
+
+  // AGE-1899 (finding 23): the English label was shown but never searched.
+  it.each([
+    ['ru' as const, 'морковь'],
+    ['en' as const, 'carrot'],
+  ])('finds an emoji by its English label first (%s)', async (locale, label) => {
+    const { body } = await search('carrot', locale);
+
+    expect(body.results[0]).toMatchObject({ emoji: '🥕', label });
+  });
 });

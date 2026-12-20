@@ -24,9 +24,9 @@ const item: Item = {
   variant: { id: 'v-1', name: 'Обезжиренное', nameEn: 'Skimmed', imageUrl: null },
 };
 
-function renderItem(locale: 'ru' | 'en') {
+function renderItem(locale: 'ru' | 'en', shown: Item = item) {
   return renderWithIntl(
-    <ShoppingListItem item={item} onToggle={vi.fn()} onRemove={vi.fn()} onUpdateNote={vi.fn()} />,
+    <ShoppingListItem item={shown} onToggle={vi.fn()} onRemove={vi.fn()} onUpdateNote={vi.fn()} />,
     { locale }
   );
 }
@@ -49,6 +49,17 @@ describe('a shopping list item', () => {
     expect(screen.getByText('Обезжиренное')).toBeTruthy();
     const picture = screen.getByRole('img', { name: 'Молоко' });
     expect(decodeURIComponent(picture.getAttribute('src') ?? '')).toContain('milk-ru.png');
+  });
+
+  // AGE-1897 (finding 21): fixed by AGE-1979 (#220), pinned here.
+  it.each([
+    ['its own English picture', { en: '/uploads/skimmed-en.png' }, 'skimmed-en.png'],
+    ['the product picture when it has none', null, 'milk-en.png'],
+  ])('shows a chosen variant with %s', (_name, localizedImages, file) => {
+    renderItem('en', { ...item, variant: { ...item.variant!, localizedImages } });
+
+    const picture = screen.getByRole('img', { name: 'Milk' });
+    expect(decodeURIComponent(picture.getAttribute('src') ?? '')).toContain(file);
   });
 });
 

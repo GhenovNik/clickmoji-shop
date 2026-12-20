@@ -87,13 +87,13 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 
 - Auth: admin
 - Body: `name`, `nameEn`, `emoji?`, `order`, `isCustom?`, `imageUrl?`
-- Notes: requires either `emoji` or `imageUrl`; shifts order when conflicts occur
+- Notes: requires either `emoji` or `imageUrl`; a taken `order` shifts that category and every later one up by one
 
 ### `PUT /api/categories/:categoryId`
 
 - Auth: admin
 - Body: `name?`, `nameEn?`, `emoji?`, `order?`, `isCustom?`, `imageUrl?`
-- Notes: handles order swap; a replaced image stays in UploadThing; leftovers are removed by `npm run db:files`, which must run with the app stopped (with writers running it can delete a file attached during the run; a safe protocol is AGE-1472)
+- Notes: a taken `order` is swapped with its holder, in one transaction with the other fields: a failed save changes nothing; a replaced image stays in UploadThing; leftovers are removed by `npm run db:files`, which must run with the app stopped (with writers running it can delete a file attached during the run; a safe protocol is AGE-1472)
 
 ### `DELETE /api/categories/:categoryId`
 
@@ -118,7 +118,7 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 
 - Auth: admin
 - Body: `name?`, `nameEn?`, `categoryId?`, `isCustom?`, `imageUrl?`, `imageTextLocale?`, `localizedImages?`, `variants?`
-- Notes: never changes the stored `emoji` values; upserts/deletes variants; keeps variants that are already used in items; `localizedImages` (`{"<language>": "<url>"}`) replaces the entries of the languages listed in `src/lib/image-languages.ts` (an absent one is removed) and keeps the entries of any other language; leaving it out keeps the dictionary; a replaced image stays in UploadThing; leftovers are removed by `npm run db:files`, which must run with the app stopped (with writers running it can delete a file attached during the run; a safe protocol is AGE-1472)
+- Notes: never changes the stored `emoji` values; upserts/deletes variants; a variant without an `id` reuses a stored one of this product with the same `name` and `nameEn`, so a repeated save keeps the rows and their favorites; for the same reason, removing a variant and adding one with the same names in one save keeps the stored variant (id, picture, favorites, list items), and to replace it the removal is saved first; a removed variant that a shopping list item uses is kept, so it is not replaced even then; `localizedImages` (`{"<language>": "<url>"}`) replaces the entries of the languages listed in `src/lib/image-languages.ts` (an absent one is removed) and keeps the entries of any other language; leaving it out keeps the dictionary; a replaced image stays in UploadThing; leftovers are removed by `npm run db:files`, which must run with the app stopped (with writers running it can delete a file attached during the run; a safe protocol is AGE-1472)
 
 ### `DELETE /api/products/:productId`
 
@@ -129,7 +129,7 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 
 - Auth: admin
 - Body: `productNames: string[]` (1..50 items, <= 120 chars each, <= 2000 chars total; payload <= 32 KiB, `400`/`413`)
-- Notes: Gemini categorization + translation; skips duplicates; rate limited to 10 requests/hour per admin user and takes one unit of the admin daily AI budget plus a monthly monetary reservation before the analysis (`403` off, `429` daily used up, `503` monthly cap reached or unreadable budget; no provider call then); response includes `promptVersion` and `model`
+- Notes: Gemini categorization + translation; skips names that the shared catalogue already has (private products do not count); rate limited to 10 requests/hour per admin user and takes one unit of the admin daily AI budget plus a monthly monetary reservation before the analysis (`403` off, `429` daily used up, `503` monthly cap reached or unreadable budget; no provider call then); response includes `promptVersion` and `model`
 
 ### `POST /api/products/smart-create`
 
@@ -303,8 +303,8 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 ### `GET /api/emoji/search`
 
 - Auth: public
-- Query: `q`
-- Response: `{ query, results, count }`
+- Query: `q`, matched against the Russian and English labels, tags and shortcodes
+- Response: `{ query, results, count }`; `label` is in the request language
 
 ### `POST /api/emoji/generate`
 
