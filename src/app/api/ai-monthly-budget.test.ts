@@ -109,10 +109,13 @@ vi.mock('@/lib/services/product-search', () => ({
   visibleProductCards: async () => new Map(),
 }));
 
-vi.mock('@/lib/prisma', () => ({
+vi.mock('@/lib/prisma', async () => ({
   prisma: {
+    importRequest: (await import('@/test/fake-import-requests')).createFakeImportRequests()
+      .importRequest,
     $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join('?');
+      if (sql.includes('import_requests')) return [{ steps: 0, bytes: 0, next: null }];
       if (sql.includes('ai_monthly_budgets')) {
         if (doubles.failBudgetDb) {
           throw new Error('relation "ai_monthly_budgets" does not exist');

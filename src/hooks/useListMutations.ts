@@ -30,7 +30,8 @@ export type ImportResults = ImportReport & { emojiOffer?: PendingEmojiOffer };
 export class ImportRequestError extends Error {
   constructor(
     message: string,
-    readonly answered: boolean
+    readonly answered: boolean,
+    readonly status?: number
   ) {
     super(message);
   }
@@ -159,7 +160,11 @@ export function useImportListText() {
       const data: unknown = await res.json().catch(() => null);
       if (!res.ok) {
         const message = localizedApiErrorMessage(res, data);
-        throw new ImportRequestError(message ?? t('importMutation.failed'), message !== null);
+        throw new ImportRequestError(
+          message ?? t('importMutation.failed'),
+          message !== null,
+          res.status
+        );
       }
       if (!isImportResponse(data)) {
         throw new ImportRequestError(t('importMutation.failed'), false);

@@ -8,10 +8,9 @@ import {
   type ImportLineChoice,
 } from '@/lib/import-request';
 import { createFakeCatalog, fakeVariant } from '@/test/fake-catalog-db';
-import { stubSharedRedis } from '@/test/fake-redis';
 
-// The route, the FR-6 table, the AI response parsing and the request store run for real; the
-// @google/genai SDK, the database, the search and Redis are faked. The same flow runs against
+// The route, the FR-6 table and the AI response parsing run for real; the @google/genai SDK, the
+// database and the search are faked. The same flow runs against
 // PostgreSQL in import-text.integration.test.ts.
 
 const doubles = vi.hoisted(() => ({
@@ -69,7 +68,7 @@ vi.mock('@/lib/prisma', () => ({
 }));
 
 const { POST } = await import('./route');
-const { forgetImportRequests, importRequestStore, MAX_LIVE_IMPORTS_PER_USER } =
+const { MAX_LIVE_IMPORT_BYTES_PER_USER, MAX_LIVE_IMPORTS_PER_USER } =
   await import('@/lib/services/import-request-store');
 
 type Body = {
@@ -133,13 +132,9 @@ const product = (id: string, name: string, nameEn: string, categoryId = 'cat-dai
 });
 const tarragon = { line: 1, nameRu: 'Тархун', nameEn: 'Tarragon soda', categoryName: 'Dairy' };
 
-let redis: ReturnType<typeof stubSharedRedis>;
-
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   vi.stubEnv('GOOGLE_GENAI_API_KEY', 'synthetic-google-genai-key-for-tests');
-  redis = stubSharedRedis();
-  forgetImportRequests();
   doubles.catalog = createFakeCatalog();
   doubles.catalog.state.products = [
     product('milk', 'Молоко', 'Milk'),
@@ -193,6 +188,22 @@ describe('FR-6 for the import: lines without an AI call', () => {
     });
     expect(result.unresolved).toEqual([]);
     expectNoAiCall();
+  });
+
+  it('lines with one text and different choices are told apart by their number', async () => {
+    const pick = { productId: 'oat-milk', variantId: null };
+    const result = await send({
+      text: 'овсяное\nовсяное\nовсяное',
+      choices: [
+        { line: 0, note: '1 л', pick },
+        { line: 2, note: '2 л' },
+      ],
+    });
+    expect(items()).toEqual([['oat-milk', '1 л']]);
+    expect(result.unresolved.map(({ line, note }) => [line, note])).toEqual([
+      [1, undefined],
+      [2, '2 л'],
+    ]);
   });
 
   it('1: a failed search of one line writes nothing at all', async () => {
@@ -276,7 +287,7 @@ describe('FR-6 for the import: lines without an AI call', () => {
     doubles.catalog.state.lists.push({ id: 'list-a', name: 'Чужой', userId: 'user-a' });
     expect((await send({ text: 'молоко', listId: 'list-a' })).status).toBe(404);
     expect(doubles.catalog.state.searched).toEqual([]);
-    expect(redis.commands).toEqual([]);
+    expect(doubles.catalog.steps.rows.size).toBe(0);
     expect(items()).toEqual([]);
   });
 
@@ -536,232 +547,383 @@ describe('FR-6 for the import: lines for the AI', () => {
   });
 });
 
-describe('FR-10: the same request again', () => {
+describe('FR-10: what a step has done is known to every instance', () => {
   const unknown = 'It is not known whether the recognition finished';
   const mixed = () => ({ requestId: newImportRequestId(), text: 'молоко 2 л\nтархун' });
-
-  it('returns the former result without a second record or call', async () => {
-    reply([tarragon]);
-    const request = mixed();
-    const first = await send(request);
-    const second = await send(request);
-    expect(second.body).toEqual(first.body);
-    expect(items()).toEqual([['milk', '2 л']]);
-    expect(doubles.prompts).toHaveLength(1);
-    expect(doubles.quota).toHaveBeenCalledTimes(1);
-  });
-
-  it('a concurrent copy does not start a second call or add twice', async () => {
-    let answer!: (text: string) => void;
-    const reached = new Promise<void>((started) => {
-      doubles.reply = () => {
-        started();
-        return new Promise((resolve) => (answer = resolve));
-      };
-    });
-    const request = mixed();
-    const first = send(request);
-    await reached;
-    const second = await send(request);
-    expect(second.unresolved).toMatchObject([{ kind: 'unknown', message: unknown }]);
-    answer(JSON.stringify([tarragon]));
-    expect((await first).unresolved).toMatchObject([{ kind: 'new' }]);
-    expect(doubles.prompts).toHaveLength(1);
-    expect(items()).toEqual([['milk', '2 л']]);
-  });
-
-  /** The route with an empty memory of its own; the database and Redis stay shared. */
-  const otherInstance = async () => {
-    vi.resetModules();
-    return (await import('./route')).POST;
+  const milkRow = [['milk', '2 л']];
+  const steps = () => doubles.catalog.steps;
+  const transactions = () => vi.spyOn(doubles.catalog.prisma, '$transaction');
+  const atTime = async <T>(now: number, run: () => Promise<T>) => {
+    vi.useFakeTimers({ toFake: ['Date'], now });
+    try {
+      return await run();
+    } finally {
+      vi.useRealTimers();
+    }
   };
-  const lostParse = () => {
+  const loseParse = () => {
     doubles.reply = () => {
       throw new Error('socket closed');
     };
   };
-  const isOpening = ([name, key]: string[]) => name === 'SET' && key.includes(':request:');
-  const isReading = ([name, key]: string[]) => name === 'GET' && key.includes(':request:');
-  /** Holds the first matching command on its way to Redis. */
-  const holdRedis = (matches: (command: string[]) => boolean) => {
-    const reach = globalThis.fetch;
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => (release = resolve));
-    const held = new Promise<void>((reached) => {
-      let waiting = false;
-      vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
-        if (!waiting && matches(JSON.parse(String(init.body)).map(String))) {
-          waiting = true;
-          reached();
-          await released;
-        }
-        return reach(url, init);
-      });
+  /** Holds the provider until the test answers for it. */
+  const holdProvider = () => {
+    let answer!: (entries: unknown[]) => void;
+    const called = new Promise<void>((started) => {
+      doubles.reply = () => {
+        started();
+        return new Promise((resolve) => (answer = (value) => resolve(JSON.stringify(value))));
+      };
     });
-    return { held, release };
+    return { called, answer: (entries: unknown[]) => answer(entries) };
   };
-  /** Lets everything run that does not wait for the held command. */
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
 
-  describe('copies that arrive while Redis is still being asked about the request', () => {
-    const changed = 'яйца';
-    /** Answered by another instance, then the person removed the row; two copies arrive here. */
-    const twoCopies = async (
-      matches: (command: string[]) => boolean,
-      texts: [string | null, string | null]
-    ) => {
-      reply([tarragon]);
-      const request = mixed();
-      const former = await send(request);
-      doubles.catalog.state.items = [];
-      forgetImportRequests();
-      const transaction = vi.spyOn(doubles.catalog.prisma, '$transaction');
-      const searched = doubles.catalog.state.searched.length;
-      const { held, release } = holdRedis(matches);
-      const copy = (text: string | null) => send({ ...request, ...(text && { text }) });
-      const first = copy(texts[0]);
-      await held;
-      const second = copy(texts[1]);
-      await settle();
-      release();
-      const answers = await Promise.all([first, second]);
-      expect(transaction).not.toHaveBeenCalled();
-      expect(items()).toEqual([]);
-      expect(doubles.catalog.state.searched).toHaveLength(searched);
-      expect(doubles.prompts).toHaveLength(1);
-      expect(doubles.quota).toHaveBeenCalledTimes(1);
-      return { former, answers };
-    };
-    const reused = [409, 'IMPORT_REUSED'];
-
-    describe.each([
-      ['SET NX', isOpening],
-      ['the read', isReading],
-    ])('%s is slow', (_name, matches) => {
-      it('a finished request: both get its answer and the removed row stays removed', async () => {
-        const { former, answers } = await twoCopies(matches, [null, null]);
-        for (const { status, body } of answers) expect([status, body]).toEqual([200, former.body]);
-      });
-
-      it('another text in both: both are refused before any work', async () => {
-        const { answers } = await twoCopies(matches, [changed, changed]);
-        for (const { status, body } of answers) expect([status, body.code]).toEqual(reused);
-      });
-
-      it('another text only in the first: the second still gets the former answer', async () => {
-        const { former, answers } = await twoCopies(matches, [changed, null]);
-        expect([answers[0].status, answers[0].body.code]).toEqual(reused);
-        expect([answers[1].status, answers[1].body]).toEqual([200, former.body]);
-      });
-
-      it('another text only in the second: it is refused', async () => {
-        const { former, answers } = await twoCopies(matches, [null, changed]);
-        expect([answers[0].status, answers[0].body]).toEqual([200, former.body]);
-        expect([answers[1].status, answers[1].body.code]).toEqual(reused);
-      });
-    });
-
-    it('a new request and a hanging Redis: one write, one call, one timeout for both', async () => {
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(
-          (_url: string, init: RequestInit) =>
-            new Promise<Response>((_, reject) => {
-              init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
-            })
-        )
-      );
-      reply([tarragon]);
-      const transaction = vi.spyOn(doubles.catalog.prisma, '$transaction');
-      const request = mixed();
-      const started = Date.now();
-      const first = send(request);
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      const answers = await Promise.all([first, send(request)]);
-      expect(Date.now() - started).toBeLessThan(1_450);
-      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
-      expect(answers.map(({ status }) => status)).toEqual([200, 200]);
-      const outcomes = answers.map(({ unresolved }) => unresolved[0].kind);
-      expect(outcomes.sort()).toEqual(['new', 'unknown']);
-      expect(transaction).toHaveBeenCalledTimes(1);
-      expect(items()).toEqual([['milk', '2 л']]);
-      expect(doubles.prompts).toHaveLength(1);
-      expect(doubles.quota).toHaveBeenCalledTimes(1);
-    });
-
-    it('a failed admission fails its copies and leaves nothing behind', async () => {
-      const request = { requestId: newImportRequestId(), text: 'молоко' };
-      const former = await send(request);
-      let broken = true;
-      vi.doMock('node:zlib', async (importOriginal) => {
-        const actual = await importOriginal<typeof import('node:zlib')>();
-        const brotliCompressSync: typeof actual.brotliCompressSync = (...input) => {
-          if (broken) throw new Error('out of memory');
-          return actual.brotliCompressSync(...input);
-        };
-        return { ...actual, brotliCompressSync };
-      });
-      try {
-        const post = await otherInstance();
-        const failed = await Promise.all([send(request, post), send(request, post)]);
-        expect(failed.map(({ status }) => status)).toEqual([500, 500]);
-        broken = false;
-        expect((await send(request, post)).body).toEqual(former.body);
-      } finally {
-        vi.doUnmock('node:zlib');
-      }
-    });
+  // Redis is configured here, and any use of it would be seen.
+  beforeEach(() => {
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://redis.invalid');
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'synthetic-token');
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('no network in this test')));
   });
+  afterEach(() => expect(fetch).not.toHaveBeenCalled());
 
-  describe('another instance, with Redis', () => {
-    const removeRows = () => (doubles.catalog.state.items = []);
+  describe.each([
+    ['the same instance', async () => POST],
+    [
+      'another instance',
+      async () => {
+        vi.resetModules();
+        const other = (await import('./route')).POST;
+        expect(other).not.toBe(POST);
+        return other;
+      },
+    ],
+  ])('repeated on %s', (_name, instance) => {
+    let again: typeof POST;
+    beforeEach(async () => {
+      again = await instance();
+    });
+
+    it('admission: a step older than 24 h is refused, with its row and after the cleanup', async () => {
+      const request = { requestId: newImportRequestId(), text: 'молоко' };
+      await send(request);
+      const start = Date.now();
+      for (const age of [IMPORT_REQUEST_TTL_MS + 1_000, 2 * IMPORT_REQUEST_TTL_MS + 1_000]) {
+        await atTime(start + age, async () => {
+          const late = await send(request, again);
+          expect([late.status, late.body.code]).toEqual([409, 'IMPORT_EXPIRED']);
+          expect(items()).toEqual([['milk', null]]);
+          expect(steps().rows.size).toBe(1);
+          if (age < 2 * IMPORT_REQUEST_TTL_MS) return;
+          // A new import passes and removes the expired row; the old step stays refused.
+          expect((await send({ text: 'яйца' }, again)).status).toBe(200);
+          expect([...steps().rows.keys()].join()).not.toContain(request.requestId);
+          expect((await send(request, again)).body.code).toBe('IMPORT_EXPIRED');
+        });
+      }
+      expect(items()).toEqual([
+        ['milk', null],
+        ['eggs', null],
+      ]);
+      expectNoAiCall();
+    });
+
+    describe('admission: the same id with one difference', () => {
+      const draft = { nameRu: 'Тархун', nameEn: 'Tarragon soda', categoryId: 'cat-dairy' };
+      const confirmed = { name: 'тархун', rejected: ['oat-milk'], draft };
+      const base = (): Body => ({
+        requestId: newImportRequestId(),
+        text: 'молоко\nтархун',
+        choices: [
+          { line: 0, pick: { productId: 'milk', variantId: null }, note: '1 л' },
+          { line: 1, draft, confirmation: confirmed },
+        ],
+      });
+      const [first, second] = base().choices!;
+      const withDraft = (change: Partial<typeof draft>) => {
+        const other = { ...draft, ...change };
+        return { choices: [first, { ...second, draft: other }] };
+      };
+      const differences: Array<[string, Partial<Body>]> = [
+        ['the list', { listId: 'list-2' }],
+        ['a line', { text: 'молоко\nкефир' }],
+        ['one more line', { text: 'молоко\nтархун\nяйца' }],
+        [
+          'the card',
+          { choices: [{ ...first, pick: { productId: 'eggs', variantId: null } }, second] },
+        ],
+        ['"one product"', { choices: [first, { ...second, single: true }] }],
+        ['the note', { choices: [{ ...first, note: '2 л' }, second] }],
+        [
+          'the confirmed name',
+          { choices: [first, { ...second, confirmation: { ...confirmed, name: 'эстрагон' } }] },
+        ],
+        [
+          'the rejected cards',
+          { choices: [first, { ...second, confirmation: { ...confirmed, rejected: [] } }] },
+        ],
+        ['the Russian name of the draft', withDraft({ nameRu: 'Эстрагон' })],
+        ['the English name of the draft', withDraft({ nameEn: 'Estragon' })],
+        ['the category of the draft', withDraft({ categoryId: 'cat-bakery' })],
+      ];
+
+      it.each(differences)('%s', async (_difference, change) => {
+        doubles.catalog.state.lists.push({ id: 'list-2', name: 'Дача', userId: 'user-b' });
+        const request = base();
+        const answer = await send(request);
+        expect(answer.body.results.added).toHaveLength(2);
+        const searched = doubles.catalog.state.searched.length;
+        const transaction = transactions();
+        const other = await send({ ...request, ...change }, again);
+        expect([other.status, other.body.code]).toEqual([409, 'IMPORT_REUSED']);
+        expect(doubles.catalog.state.searched).toHaveLength(searched);
+        expect((await send(request, again)).body).toEqual(answer.body);
+        expect(transaction).not.toHaveBeenCalled();
+
+        // At the same time: one of them writes, the other is refused.
+        const both = base();
+        const rows = items().length;
+        const results = await Promise.all([send(both), send({ ...both, ...change }, again)]);
+        expect(results.map(({ status }) => status).sort()).toEqual([200, 409]);
+        const { added } = results.find(({ status }) => status === 200)!.body.results;
+        expect(items()).toHaveLength(rows + added.length);
+        expectNoAiCall();
+      });
+    });
 
     it.each([
-      ['the outcome of the parse is unknown', 'unknown', lostParse],
-      [
-        'the AI step was refused',
-        'unavailable',
-        () => {
-          doubles.rateLimited = true;
-        },
-      ],
-      [
-        'the final answer was not stored',
-        'new',
-        () => {
-          reply([tarragon]);
-          redis.fail = ([name, key, value]) =>
-            name === 'SET' && key.includes(':request:') && value.includes('"response"');
-        },
-      ],
-    ])('%s: a repeat does not bring back a removed row', async (_name, kind, provider) => {
-      provider();
+      ['the number of steps', MAX_LIVE_IMPORTS_PER_USER, null],
+      ['the size of what is stored', 1, 'x'.repeat(MAX_LIVE_IMPORT_BYTES_PER_USER)],
+    ])('admission: %s is limited for new steps only', async (_limit, count, response) => {
+      const known = { requestId: newImportRequestId(), text: 'молоко' };
+      const first = await send(known);
+      const [row] = steps().rows.values();
+      for (let n = 0; n < count; n += 1) {
+        steps().rows.set(`user-b:${n}`, { ...row, requestId: `${n}`, response });
+      }
+      const searched = doubles.catalog.state.searched.length;
+      const refused = await send({ text: 'яйца\nтархун' }, again);
+      expect([refused.status, refused.body]).toEqual([
+        429,
+        { error: 'Too many attempts. Please try again later.' },
+      ]);
+      expect(Number(refused.headers.get('Retry-After'))).toBeGreaterThan(0);
+      expect(refused.headers.get(LOCALIZED_API_ERROR_HEADER)).toBe(LOCALIZED_API_ERROR_VALUE);
+      expect(doubles.catalog.state.searched).toHaveLength(searched);
+      expect((await send(known, again)).body).toEqual(first.body);
+      expect(items()).toEqual([['milk', null]]);
+      expectNoAiCall();
+
+      doubles.user = { id: 'user-c', role: 'USER' };
+      doubles.catalog.state.lists.push({ id: 'list-c', name: 'Покупки', userId: 'user-c' });
+      expect((await send({ text: 'яйца', listId: 'list-c' }, again)).status).toBe(200);
+
+      // Expired rows are not counted, even before they are removed.
+      doubles.user = { id: 'user-b', role: 'USER' };
+      for (const stored of steps().rows.values()) stored.expiresAt = new Date(Date.now() - 1);
+      expect((await send({ text: 'яйца' }, again)).status).toBe(200);
+    });
+
+    it('search: after an error the step starts anew', async () => {
+      reply([tarragon]);
+      doubles.catalog.state.failSearch = () => true;
+      const request = mixed();
+      const failed = await send(request);
+      expect([failed.status, failed.body.code]).toEqual([503, 'IMPORT_SEARCH_FAILED']);
+      expect([items(), steps().rows.size]).toEqual([[], 0]);
+      expectNoAiCall();
+      doubles.catalog.state.failSearch = () => false;
+      expect((await send(request, again)).unresolved).toMatchObject([{ kind: 'new' }]);
+      expect(items()).toEqual(milkRow);
+      expect(doubles.prompts).toHaveLength(1);
+    });
+
+    it('write: a failure leaves nothing, for a concurrent copy too; a repeat writes once', async () => {
+      reply([tarragon]);
+      doubles.catalog.state.failItem = () => true;
+      const request = mixed();
+      const failed = await Promise.all([send(request), send(request, again)]);
+      expect(failed.map(({ status }) => status)).toEqual([500, 500]);
+      expect([items(), ownProducts(), steps().rows.size]).toEqual([[], [], 0]);
+      expectNoAiCall();
+
+      doubles.catalog.state.failItem = () => false;
+      const copies = await Promise.all([send(request), send(request, again)]);
+      for (const { status, body } of copies) {
+        expect([status, body.results.added.length]).toEqual([200, 1]);
+      }
+      expect(items()).toEqual(milkRow);
+      expect(doubles.prompts).toHaveLength(1);
+    });
+
+    it('write done, but the answer of the database is lost: the import goes on', async () => {
+      reply([tarragon]);
+      const { $transaction } = doubles.catalog.prisma;
+      vi.spyOn(doubles.catalog.prisma, '$transaction').mockImplementationOnce(async (run) => {
+        await $transaction(run);
+        throw new Error('connection lost');
+      });
       const request = mixed();
       const first = await send(request);
-      expect(first.unresolved).toMatchObject([{ kind }]);
-      const calls = doubles.quota.mock.calls.length;
-      removeRows();
-      const post = await otherInstance();
-      const transaction = vi.spyOn(doubles.catalog.prisma, '$transaction');
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        const repeat = await send(request, post);
-        expect([repeat.status, repeat.body]).toEqual([200, first.body]);
-      }
+      expect([first.status, first.body.results.added.length]).toEqual([200, 1]);
+      expect((await send(request, again)).body).toEqual(first.body);
+      expect(items()).toEqual(milkRow);
+      expect(doubles.prompts).toHaveLength(1);
+    });
+
+    it('write done, then a break before the AI call: one call and no write', async () => {
+      reply([tarragon]);
+      // The first copy never gets further than this, like a process that was stopped.
+      doubles.quota.mockImplementationOnce(() => new Promise(() => undefined));
+      const request = mixed();
+      void send(request);
+      await vi.waitFor(() => expect(doubles.quota).toHaveBeenCalled());
+      expect(items()).toEqual(milkRow);
+      doubles.catalog.state.items = [];
+      const transaction = transactions();
+      const repeat = await send(request, again);
+      expect(repeat.body.results.added).toMatchObject([{ id: 'milk', note: '2 л' }]);
+      expect(repeat.unresolved).toMatchObject([{ text: 'тархун', kind: 'new' }]);
+      expect((await send(request, again)).body).toEqual(repeat.body);
       expect(transaction).not.toHaveBeenCalled();
       expect(items()).toEqual([]);
-      expect(doubles.quota).toHaveBeenCalledTimes(calls);
-      expect((await send({ ...request, text: 'яйца' }, post)).body.code).toBe('IMPORT_REUSED');
+      expect(doubles.prompts).toHaveLength(1);
+    });
+
+    it.each([
+      ['the hourly limit', () => (doubles.rateLimited = true)],
+      [
+        'the daily quota',
+        () =>
+          doubles.quota.mockImplementation(async () =>
+            Response.json({ error: 'used up' }, { status: 429 })
+          ),
+      ],
+      [
+        'the monthly budget',
+        () =>
+          doubles.quota.mockImplementation(async () =>
+            Response.json({ error: 'paused' }, { status: 503 })
+          ),
+      ],
+      ['a claim that the database did not take', () => (steps().fail = (op) => op === 'claim')],
+    ])('before the provider: refused by %s', async (_refusal, refuse) => {
+      reply([tarragon]);
+      refuse();
+      const request = mixed();
+      const first = await send(request);
+      const transaction = transactions();
+      doubles.catalog.state.items = [];
+      for (const { status, body, unresolved } of [first, await send(request, again)]) {
+        expect(status).toBe(200);
+        expect(body.results.added).toMatchObject([{ id: 'milk', note: '2 л' }]);
+        expect(unresolved).toMatchObject([{ text: 'тархун', kind: 'unavailable' }]);
+      }
+      expect(doubles.prompts).toEqual([]);
+
+      doubles.rateLimited = false;
+      doubles.quota.mockResolvedValue(null);
+      steps().fail = () => false;
+      const lifted = await send(request, again);
+      expect(lifted.body.results.added).toEqual(first.body.results.added);
+      expect(lifted.unresolved).toMatchObject([{ text: 'тархун', kind: 'new' }]);
+      expect((await send(request, again)).body).toEqual(lifted.body);
+      expect(doubles.prompts).toHaveLength(1);
+      expect(transaction).not.toHaveBeenCalled();
+      expect(items()).toEqual([]);
+    });
+
+    it('provider: a break after sending stays unknown until a new step', async () => {
+      loseParse();
+      const request = mixed();
+      const first = await send(request);
+      doubles.catalog.state.items = [];
+      const transaction = transactions();
+      for (const { status, body, unresolved } of [first, await send(request, again)]) {
+        expect([status, body.results.added.length]).toEqual([200, 1]);
+        expect(unresolved).toMatchObject([{ text: 'тархун', kind: 'unknown', message: unknown }]);
+      }
+      expect(doubles.prompts).toHaveLength(1);
+      expect(doubles.quota).toHaveBeenCalledTimes(1);
+      expect(transaction).not.toHaveBeenCalled();
+
+      // "Parse again" is a new step for the remaining line only.
+      reply([tarragon]);
+      const anew = await send({ text: 'тархун' }, again);
+      expect(anew.unresolved).toMatchObject([{ kind: 'new' }]);
+      expect(doubles.prompts).toHaveLength(2);
+      expect(items()).toEqual([]);
+    });
+
+    it('after the provider: a saved result whose answer was not saved is shown again', async () => {
+      reply([tarragon]);
+      steps().fail = (operation) => operation === 'response';
+      const request = mixed();
+      const first = await send(request);
+      expect(first.unresolved).toMatchObject([{ kind: 'new' }]);
+      doubles.catalog.state.items = [];
+      const transaction = transactions();
+      expect((await send(request, again)).body).toEqual(first.body);
+      steps().fail = () => false;
+      expect((await send(request, again)).body).toEqual(first.body);
+      expect((await send(request, again)).body).toEqual(first.body);
+      expect(transaction).not.toHaveBeenCalled();
+      expect(items()).toEqual([]);
+      expect(doubles.prompts).toHaveLength(1);
+    });
+
+    it('after the provider: a result that cannot be saved is shown once, then unknown', async () => {
+      reply([tarragon]);
+      steps().fail = (operation) => operation === 'parse';
+      const request = mixed();
+      expect((await send(request)).unresolved).toMatchObject([{ kind: 'new' }]);
+      steps().fail = () => false;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const { unresolved } = await send(request, again);
+        expect(unresolved).toMatchObject([{ kind: 'unknown', message: unknown }]);
+      }
+      expect(items()).toEqual(milkRow);
+      expect(doubles.prompts).toHaveLength(1);
+    });
+
+    it('after the provider: a failed search keeps the added lines and the paid result', async () => {
+      reply([tarragon]);
+      const { searchManyProducts } = doubles.catalog.search;
+      vi.spyOn(doubles.catalog.search, 'searchManyProducts')
+        .mockImplementationOnce(searchManyProducts)
+        .mockImplementationOnce(searchManyProducts)
+        .mockRejectedValueOnce(new Error('search failed'));
+      const request = mixed();
+      const first = await send(request);
+      expect([first.status, first.body.results.added.length]).toEqual([200, 1]);
+      expect(first.unresolved).toMatchObject([{ text: 'тархун', kind: 'unavailable' }]);
+      expect((await send(request, again)).unresolved).toMatchObject([{ kind: 'new' }]);
+      expect(items()).toEqual(milkRow);
+      expect(doubles.prompts).toHaveLength(1);
+    });
+
+    it('parse in progress: a copy says unknown, and later gets the finished answer', async () => {
+      const provider = holdProvider();
+      const request = mixed();
+      const first = send(request);
+      await provider.called;
+      const copy = await send(request, again);
+      expect(copy.body.results.added).toHaveLength(1);
+      expect(copy.unresolved).toMatchObject([{ kind: 'unknown', message: unknown }]);
+      provider.answer([tarragon]);
+      const { body, unresolved } = await first;
+      expect(unresolved).toMatchObject([{ kind: 'new' }]);
+      expect((await send(request, again)).body).toEqual(body);
+      expect(items()).toEqual(milkRow);
+      expect(doubles.prompts).toHaveLength(1);
     });
 
     it.each([
       ['finished', 'new', () => reply([tarragon])],
-      ['ended with an unknown outcome', 'unknown', lostParse],
-    ])('a copy searched there while the first one %s: it writes nothing', async (...row) => {
+      ['ended with an unknown outcome', 'unknown', loseParse],
+    ])('a copy still searching when the first one %s writes nothing', async (...row) => {
       const [, kind, provider] = row;
       provider();
-      const request = mixed();
-      const post = await otherInstance();
-      const search = doubles.catalog.search.searchManyProducts;
+      const { searchManyProducts } = doubles.catalog.search;
       let release!: () => void;
       const released = new Promise<void>((resolve) => (release = resolve));
       const searching = new Promise<void>((reached) => {
@@ -769,249 +931,42 @@ describe('FR-10: the same request again', () => {
           async (input) => {
             reached();
             await released;
-            return search(input);
+            return searchManyProducts(input);
           }
         );
       });
-      const late = send(request, post);
+      const request = mixed();
+      const late = send(request, again);
       await searching;
       const first = await send(request);
       expect(first.unresolved).toMatchObject([{ kind }]);
-      removeRows();
-      const transaction = vi.spyOn(doubles.catalog.prisma, '$transaction');
+      doubles.catalog.state.items = [];
       release();
       expect((await late).body).toEqual(first.body);
-      expect(transaction).not.toHaveBeenCalled();
       expect(items()).toEqual([]);
       expect(doubles.quota).toHaveBeenCalledTimes(1);
     });
 
-    it('a Redis that fails to store what was written does not stop the import', async () => {
-      reply([tarragon]);
-      redis.fail = ([, , value]) => Boolean(value?.includes('"written"'));
-      const result = await send(mixed());
-      expect(result.unresolved).toMatchObject([{ kind: 'new' }]);
-      expect(items()).toEqual([['milk', '2 л']]);
-      expect(doubles.prompts).toHaveLength(1);
+    it('cleanup: expired rows go, live ones stay, and its failure does not stop an import', async () => {
+      const live = { requestId: newImportRequestId(), text: 'молоко' };
+      const first = await send(live);
+      const [row] = steps().rows.values();
+      steps().rows.set('user-c:old', { ...row, userId: 'user-c', expiresAt: new Date(0) });
+      steps().fail = (operation) => operation === 'cleanup';
+      expect((await send({ text: 'яйца' }, again)).status).toBe(200);
+      expect(steps().rows.has('user-c:old')).toBe(true);
+      steps().fail = () => false;
+      expect((await send({ text: 'яйца' }, again)).status).toBe(200);
+      expect(steps().rows.has('user-c:old')).toBe(false);
+      expect((await send(live, again)).body).toEqual(first.body);
     });
-
-    it('a request admitted without Redis does not get the parse of another text', async () => {
-      const kefir = { line: 1, nameRu: 'Кефир', nameEn: 'Kefir', categoryName: 'Dairy' };
-      const request = { requestId: newImportRequestId(), text: 'тархун' };
-      reply([tarragon]);
-      await send(request);
-      const post = await otherInstance();
-      const other = { ...request, text: 'молоко\nкефир' };
-      redis.fail = () => true;
-      doubles.rateLimited = true;
-      expect((await send(other, post)).unresolved).toMatchObject([{ kind: 'unavailable' }]);
-      redis.fail = () => false;
-      doubles.rateLimited = false;
-      reply([kefir]);
-      expect((await send(other, post)).unresolved).toMatchObject([
-        { text: 'кефир', kind: 'new', draft: { nameEn: 'Kefir' } },
-      ]);
-      expect(doubles.prompts).toHaveLength(2);
-    });
-
-    it('a request admitted without Redis leaves the record of another text alone', async () => {
-      const request = { requestId: newImportRequestId(), text: 'молоко' };
-      await send(request);
-      const stored = [...redis.values];
-      const post = await otherInstance();
-      redis.fail = () => true;
-      doubles.catalog.state.failItem = () => true;
-      expect((await send({ ...request, text: 'яйца' }, post)).status).toBe(500);
-      redis.fail = () => false;
-      doubles.catalog.state.failItem = () => false;
-      expect((await send({ ...request, text: 'яйца' }, post)).status).toBe(200);
-      expect([...redis.values].filter(([key]) => key.includes(request.requestId))).toEqual(
-        stored.filter(([key]) => key.includes(request.requestId))
-      );
-    });
-  });
-
-  describe('a copy that was still searching when the other one finished', () => {
-    /** Starts one copy, holds it in its search, and lets `meanwhile` run in between. */
-    const overtaken = async (request: Body, meanwhile: () => Promise<void>) => {
-      const search = doubles.catalog.search.searchManyProducts;
-      let release!: () => void;
-      const released = new Promise<void>((resolve) => (release = resolve));
-      const searching = new Promise<void>((reached) => {
-        vi.spyOn(doubles.catalog.search, 'searchManyProducts').mockImplementationOnce(
-          async (input) => {
-            reached();
-            await released;
-            return search(input);
-          }
-        );
-      });
-      const late = send(request);
-      await searching;
-      await meanwhile();
-      release();
-      return late;
-    };
-
-    it.each([
-      ['without Redis', ''],
-      ['with Redis', 'https://redis.invalid'],
-    ])('%s: gets the result of the parse, not "unknown"', async (_name, url) => {
-      vi.stubEnv('UPSTASH_REDIS_REST_URL', url);
-      reply([tarragon]);
-      const request = mixed();
-      let first!: Awaited<ReturnType<typeof send>>;
-      const late = await overtaken(request, async () => {
-        first = await send(request);
-        expect(first.unresolved).toMatchObject([{ kind: 'new' }]);
-      });
-      expect(late.unresolved).toMatchObject([{ text: 'тархун', kind: 'new' }]);
-      expect(late.body).toEqual(first.body);
-      expect(doubles.prompts).toHaveLength(1);
-      expect(doubles.quota).toHaveBeenCalledTimes(1);
-      expect(items()).toEqual([['milk', '2 л']]);
-      expect((await send(request)).body).toEqual(first.body);
-    });
-
-    it.each([
-      ['a finished request', () => reply([tarragon]), 'new'],
-      [
-        'a request with an unknown outcome',
-        () => {
-          doubles.reply = () => {
-            throw new Error('socket closed');
-          };
-        },
-        'unknown',
-      ],
-    ])('%s: does not bring back a removed row', async (_name, provider, kind) => {
-      vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
-      provider();
-      const request = mixed();
-      const late = await overtaken(request, async () => {
-        await send(request);
-        doubles.catalog.state.items = [];
-      });
-      expect(late.unresolved).toMatchObject([{ kind }]);
-      expect(items()).toEqual([]);
-      expect((await send(request)).body).toEqual(late.body);
-      expect(items()).toEqual([]);
-      expect(doubles.quota).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  it('copies that reach the write together write once, and a failed write can be repeated', async () => {
-    vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
-    const transaction = vi.spyOn(doubles.catalog.prisma, '$transaction');
-    const request = { requestId: newImportRequestId(), text: 'молоко' };
-    doubles.catalog.state.failItem = () => true;
-    const failed = await Promise.all([send(request), send(request)]);
-    expect(failed.map(({ status }) => status)).toEqual([500, 500]);
-    expect(transaction).toHaveBeenCalledTimes(1);
-
-    doubles.catalog.state.failItem = () => false;
-    const [first, second] = await Promise.all([send(request), send(request)]);
-    expect([first.status, second.body]).toEqual([200, first.body]);
-    expect(transaction).toHaveBeenCalledTimes(2);
-    expect(items()).toEqual([['milk', null]]);
-  });
-
-  it('a break after the provider accepted: the outcome is unknown until a new request', async () => {
-    doubles.reply = () => {
-      throw new Error('socket closed');
-    };
-    const request = mixed();
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const result = await send(request);
-      expect(result.status).toBe(200);
-      expect(result.unresolved).toMatchObject([{ kind: 'unknown', message: unknown }]);
-      expect(result.body.results.added).toHaveLength(1);
-    }
-    expect(doubles.quota).toHaveBeenCalledTimes(1);
-    expect(items()).toEqual([['milk', '2 л']]);
-
-    // "Parse again" is a new request for the remaining line.
-    reply([tarragon]);
-    expect((await send({ text: 'тархун' })).unresolved).toMatchObject([{ kind: 'new' }]);
-    expect(doubles.quota).toHaveBeenCalledTimes(2);
-  });
-
-  it('a break after the write: the repeat finds its records and the saved parse', async () => {
-    reply([tarragon]);
-    redis.fail = ([name, key, value]) =>
-      name === 'SET' && key.includes(':request:') && value.includes('response');
-    const request = mixed();
-    const first = await send(request);
-    const second = await send(request);
-    expect(second.body).toEqual(first.body);
-    expect(items()).toEqual([['milk', '2 л']]);
-    expect(doubles.prompts).toHaveLength(1);
-  });
-
-  it('a parse that Redis did not store is still known to this instance', async () => {
-    reply([tarragon]);
-    redis.fail = ([name, key, value]) =>
-      name === 'SET' &&
-      (value.includes('response') || (key.includes(':parse:') && value !== 'started'));
-    const request = mixed();
-    const first = await send(request);
-    expect((await send(request)).body).toEqual(first.body);
-    // Another instance sees only that a call was started, and does not pay for a second one.
-    forgetImportRequests();
-    expect((await send(request)).unresolved).toMatchObject([{ kind: 'unknown', message: unknown }]);
-    expect(doubles.prompts).toHaveLength(1);
-  });
-
-  it('another instance gets the stored result through Redis', async () => {
-    reply([tarragon]);
-    const request = mixed();
-    const first = await send(request);
-    forgetImportRequests();
-    expect((await send(request)).body).toEqual(first.body);
-    forgetImportRequests();
-    const reused = await send({ ...request, text: 'яйца' });
-    expect(reused.body.code).toBe('IMPORT_REUSED');
-    expect(items()).toEqual([['milk', '2 л']]);
-    expect(doubles.prompts).toHaveLength(1);
-  });
-
-  it('another instance does not start a second call, and later sees the result of the first', async () => {
-    let answer!: (text: string) => void;
-    const reached = new Promise<void>((started) => {
-      doubles.reply = () => {
-        started();
-        return new Promise((resolve) => (answer = resolve));
-      };
-    });
-    const request = mixed();
-    const first = send(request);
-    await reached;
-    forgetImportRequests();
-    expect((await send(request)).unresolved).toMatchObject([{ kind: 'unknown' }]);
-    answer(JSON.stringify([tarragon]));
-    const { body } = await first;
-    forgetImportRequests();
-    expect((await send(request)).body).toEqual(body);
-    expect(doubles.prompts).toHaveLength(1);
-  });
-
-  it('rejects the same id with another text or another choice', async () => {
-    const request = { requestId: newImportRequestId(), text: 'молоко' };
-    await send(request);
-    const single: ImportLineChoice[] = [{ line: 0, single: true }];
-    for (const other of [{ text: 'яйца' }, { choices: single }]) {
-      const result = await send({ ...request, ...other });
-      expect(result.status).toBe(409);
-      expect(result.body.code).toBe('IMPORT_REUSED');
-    }
-    expect(items()).toEqual([['milk', null]]);
   });
 
   it.each([
     ['as old as the limit', -IMPORT_REQUEST_TTL_MS + 5_000, 200],
     ['older than the limit', -IMPORT_REQUEST_TTL_MS - 5_000, 409],
     ['from a clock ahead by more than the limit', IMPORT_REQUEST_TTL_MS + 5_000, 409],
-  ])('a request %s', async (_name, shift, status) => {
+  ])('a step %s', async (_name, shift, status) => {
     const result = await send({
       requestId: newImportRequestId(Date.now() + shift),
       text: 'молоко',
@@ -1023,364 +978,11 @@ describe('FR-10: the same request again', () => {
     }
   });
 
-  it('keeps a record for as long as its id can be accepted', async () => {
+  it('keeps a row for as long as its id can be accepted', async () => {
+    const before = Date.now();
     await send({ text: 'молоко' });
-    const [, , , , seconds] = redis.commands[0];
-    expect(Number(seconds) * 1000).toBeGreaterThanOrEqual(2 * IMPORT_REQUEST_TTL_MS);
-  });
-
-  describe('Redis changes between the attempts, after the provider was called', () => {
-    const noRedis = () => vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
-    const down = () => (redis.fail = () => true);
-    const lostParse = () => {
-      doubles.reply = () => {
-        throw new Error('socket closed');
-      };
-    };
-    type Attempt = Awaited<ReturnType<typeof send>>;
-    const expectOneCall = (repeats: Attempt[], kind: string) => {
-      for (const { status, unresolved } of repeats) {
-        expect(status).toBe(200);
-        expect(unresolved).toMatchObject([{ text: 'тархун', kind }]);
-      }
-      expect(doubles.prompts.length).toBeLessThanOrEqual(1);
-      expect(doubles.quota.mock.calls.length).toBeLessThanOrEqual(1);
-      expect(items()).toEqual([['milk', '2 л']]);
-    };
-
-    it.each([
-      ['a saved result', 'new', () => reply([tarragon])],
-      ['a lost result', 'unknown', lostParse],
-    ])('present, then gone: %s', async (_name, kind, provider) => {
-      provider();
-      const request = mixed();
-      const first = await send(request);
-      down();
-      expectOneCall([first, await send(request), await send(request)], kind);
-      expect(doubles.quota).toHaveBeenCalledTimes(1);
-    });
-
-    it.each([
-      ['a saved result', 'new', () => reply([tarragon])],
-      ['a lost result', 'unknown', lostParse],
-    ])('absent, then present: %s', async (_name, kind, provider) => {
-      provider();
-      noRedis();
-      const request = mixed();
-      const first = await send(request);
-      vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://redis.invalid');
-      expectOneCall([first, await send(request), await send(request)], kind);
-      expect(doubles.quota).toHaveBeenCalledTimes(1);
-    });
-
-    it.each([
-      ['a saved result', 'new', () => reply([tarragon])],
-      ['a lost result', 'unknown', lostParse],
-    ])('the reply to the claim is lost: %s', async (_name, kind, provider) => {
-      provider();
-      redis.loseAnswer = ([name, key]) => name === 'SET' && key.includes(':parse:');
-      const request = mixed();
-      const first = await send(request);
-      redis.loseAnswer = () => false;
-      expectOneCall([first, await send(request), await send(request)], kind);
-      expect(doubles.quota).toHaveBeenCalledTimes(1);
-    });
-
-    /** Another instance has called the provider and has no result yet. */
-    const startedElsewhere = async () => {
-      lostParse();
-      const request = mixed();
-      await send(request);
-      forgetImportRequests();
-      reply([tarragon]);
-      return request;
-    };
-
-    it('a foreign call seen once stays unknown when Redis is gone', async () => {
-      const request = await startedElsewhere();
-      const seen = await send(request);
-      down();
-      const gone = [await send(request), await send(request)];
-      expectOneCall([seen, ...gone], 'unknown');
-      expect(doubles.quota).toHaveBeenCalledTimes(1);
-
-      // When Redis is back, the finished result is still learned from it.
-      redis.fail = () => false;
-      for (const key of redis.values.keys()) {
-        if (key.includes(':parse:')) {
-          redis.values.set(key, JSON.stringify({ products: [], shownIds: [] }));
-        }
-      }
-      expect((await send(request)).unresolved).toMatchObject([{ kind: 'unrecognized' }]);
-      expect(doubles.quota).toHaveBeenCalledTimes(1);
-    });
-
-    it.each([
-      ['fails', () => (redis.fail = ([name, key]) => name === 'GET' && key.includes(':parse:'))],
-      [
-        'finds garbage',
-        () => {
-          for (const key of redis.values.keys())
-            if (key.includes(':parse:')) redis.values.set(key, '{"products":7}');
-        },
-      ],
-      [
-        'finds nothing any more',
-        () => {
-          redis.loseAnswer = ([name, key]) => {
-            if (name === 'SET' && key.includes(':parse:')) redis.values.delete(key);
-            return false;
-          };
-        },
-      ],
-    ])('a claim that exists, but reading it %s: unknown', async (_name, spoil) => {
-      const request = await startedElsewhere();
-      spoil();
-      expectOneCall([await send(request), await send(request)], 'unknown');
-      expect(doubles.quota).toHaveBeenCalledTimes(1);
-    });
-
-    it.each([
-      [
-        'Redis is gone before the claim',
-        () =>
-          ([, key]: string[]) =>
-            key.includes(':parse:'),
-      ],
-      [
-        'its record cannot be read',
-        () =>
-          ([name]: string[]) =>
-            name === 'GET',
-      ],
-    ])('a request known to be elsewhere is not claimed when %s', async (_name, failing) => {
-      const request = await startedElsewhere();
-      redis.fail = failing();
-      const attempts = [await send(request)];
-      down();
-      attempts.push(await send(request));
-      expectOneCall(attempts, 'unknown');
-      expect(doubles.quota).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  describe('many later requests', () => {
-    const on = () => vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://redis.invalid');
-    const off = () => vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
-    /** Enough to push anything out of a memory of 500 records. */
-    const press = async (userId = 'user-b', count = 600) => {
-      for (let n = 0; n < count; n += 1) {
-        await importRequestStore(userId, newImportRequestId()).open('text');
-      }
-    };
-    const modes: Array<[string, () => void, () => void]> = [
-      ['without Redis', off, off],
-      ['Redis present, then gone', on, off],
-      ['Redis absent, then present', off, on],
-    ];
-
-    it.each(modes)(
-      '%s: an exact request keeps its text and its answer',
-      async (_n, start, then) => {
-        start();
-        const request = { requestId: newImportRequestId(), text: 'молоко 2 л' };
-        const first = await send(request);
-        await press();
-        then();
-        const single: ImportLineChoice[] = [{ line: 0, single: true }];
-        for (const other of [{ text: 'яйца' }, { choices: single }]) {
-          const reused = await send({ ...request, ...other });
-          expect([reused.status, reused.body.code]).toEqual([409, 'IMPORT_REUSED']);
-        }
-        expect(items()).toEqual([['milk', '2 л']]);
-
-        // The person has removed the row: the repeat must not bring it back.
-        doubles.catalog.state.items = [];
-        const repeat = await send(request);
-        expect([repeat.status, repeat.body]).toEqual([200, first.body]);
-        expect(items()).toEqual([]);
-        expectNoAiCall();
-      }
-    );
-
-    it.each(modes)('%s: a saved parse is still returned', async (_n, start, then) => {
-      start();
-      reply([tarragon]);
-      const request = mixed();
-      const first = await send(request);
-      await press();
-      then();
-      doubles.catalog.state.items = [];
-      const repeat = await send(request);
-      expect([repeat.status, repeat.body]).toEqual([200, first.body]);
-      expect((await send({ ...request, text: 'яйца' })).body.code).toBe('IMPORT_REUSED');
-      expect(doubles.prompts).toHaveLength(1);
-      expect(doubles.quota).toHaveBeenCalledTimes(1);
-      expect(items()).toEqual([]);
-    });
-
-    it.each(modes)('%s: a lost parse stays unknown and writes nothing', async (_n, start, then) => {
-      start();
-      doubles.reply = () => {
-        throw new Error('socket closed');
-      };
-      const request = mixed();
-      const first = await send(request);
-      await press();
-      then();
-      doubles.catalog.state.items = [];
-      const repeat = await send(request);
-      expect(repeat.unresolved).toMatchObject([{ kind: 'unknown', message: unknown }]);
-      expect(repeat.body).toEqual(first.body);
-      expect(doubles.quota).toHaveBeenCalledTimes(1);
-      expect(items()).toEqual([]);
-    });
-
-    it('over the limit a new request is refused, a known one and another user are not', async () => {
-      off();
-      const known = { requestId: newImportRequestId(), text: 'молоко' };
-      const first = await send(known);
-      await press('user-b', MAX_LIVE_IMPORTS_PER_USER - 1);
-
-      const searched = doubles.catalog.state.searched.length;
-      const fresh = { requestId: newImportRequestId(), text: 'яйца\nтархун' };
-      const refused = await send(fresh);
-      expect([refused.status, refused.body]).toEqual([
-        429,
-        { error: 'Too many attempts. Please try again later.' },
-      ]);
-      expect(Number(refused.headers.get('Retry-After'))).toBeGreaterThan(0);
-      expect(refused.headers.get(LOCALIZED_API_ERROR_HEADER)).toBe(LOCALIZED_API_ERROR_VALUE);
-      expect(doubles.catalog.state.searched).toHaveLength(searched);
-      expect(items()).toEqual([['milk', null]]);
-      expectNoAiCall();
-
-      expect((await send(known)).body).toEqual(first.body);
-      expect((await send({ ...known, text: 'яйца' })).body.code).toBe('IMPORT_REUSED');
-
-      doubles.user = { id: 'user-c', role: 'USER' };
-      doubles.catalog.state.lists.push({ id: 'list-c', name: 'Покупки', userId: 'user-c' });
-      expect((await send({ text: 'яйца', listId: 'list-c' })).status).toBe(200);
-
-      // The records expire and free the place; the refused request is then an expired one.
-      doubles.user = { id: 'user-b', role: 'USER' };
-      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 2 * IMPORT_REQUEST_TTL_MS + 1_000 });
-      try {
-        expect((await send({ text: 'яйца' })).status).toBe(200);
-        expect((await send(known)).body.code).toBe('IMPORT_EXPIRED');
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
-    it('the size of the stored answers has a limit too, and expired ones free it', async () => {
-      off();
-      const { randomBytes } = await import('node:crypto');
-      // Random text cannot be packed.
-      const answer = randomBytes(1024 * 1024).toString('base64');
-      let stored = 0;
-      for (; ; stored += 1) {
-        const store = importRequestStore('user-b', `large-${stored}`);
-        if ((await store.open('text')).state === 'limited') break;
-        await store.writeOnce(async () => answer);
-        await store.saveResponse('text', answer);
-      }
-      expect(stored).toBe(16);
-      expect((await send({ text: 'молоко' })).status).toBe(429);
-      expect(items()).toEqual([]);
-      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 2 * IMPORT_REQUEST_TTL_MS + 1_000 });
-      try {
-        expect((await send({ text: 'молоко' })).status).toBe(200);
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-  });
-
-  const hang = (_url: string, init: RequestInit) =>
-    new Promise<Response>((_, reject) => {
-      init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
-    });
-  const notFound = async () => {
-    throw new TypeError('fetch failed', { cause: { code: 'ENOTFOUND' } });
-  };
-  describe.each([
-    ['not configured', () => vi.stubEnv('UPSTASH_REDIS_REST_URL', '')],
-    ['not resolved (ENOTFOUND)', () => vi.stubGlobal('fetch', vi.fn(notFound))],
-    ['not answering in time', () => vi.stubGlobal('fetch', vi.fn(hang))],
-    ['answering with a page', () => vi.stubGlobal('fetch', async () => new Response('<html>'))],
-    [
-      'answering with garbage',
-      () => vi.stubGlobal('fetch', async () => Response.json({ result: 7 })),
-    ],
-  ])('production with Redis %s', (_name, breakRedis) => {
-    beforeEach(() => {
-      vi.stubEnv('NODE_ENV', 'production');
-      breakRedis();
-      reply([tarragon]);
-    });
-
-    it('adds exact cards, parses the rest once and does not wait long', async () => {
-      const started = Date.now();
-      const result = await send({ text: 'молоко\nтархун\nхлеб\nяйца, тархун' });
-      expect(Date.now() - started).toBeLessThan(2_500);
-      expect(result.status).toBe(200);
-      expect(items()).toEqual([['milk', null]]);
-      expect(kinds(result.unresolved)).toEqual([
-        ['тархун', 'new'],
-        ['хлеб', 'similar'],
-        ['яйца, тархун', 'split'],
-      ]);
-      expect(doubles.prompts).toHaveLength(1);
-      expect(doubles.quota).toHaveBeenCalledTimes(1);
-      expect(ownProducts()).toEqual([]);
-    });
-
-    it('keeps the guarantees of FR-10 on this instance', async () => {
-      const request = mixed();
-      const first = await send(request);
-      expect((await send(request)).body).toEqual(first.body);
-      expect((await send({ ...request, text: 'яйца' })).body.code).toBe('IMPORT_REUSED');
-      expect(doubles.prompts).toHaveLength(1);
-      expect(items()).toEqual([['milk', '2 л']]);
-
-      const lost = mixed();
-      doubles.reply = () => {
-        throw new Error('socket closed');
-      };
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        const { unresolved } = await send(lost);
-        expect(unresolved).toMatchObject([{ kind: 'unknown', message: unknown }]);
-      }
-      expect(doubles.quota).toHaveBeenCalledTimes(2);
-    });
-
-    it('a concurrent copy on this instance does not start a second call', async () => {
-      const request = mixed();
-      const results = await Promise.all([send(request), send(request)]);
-      const outcomes = results.map(({ unresolved }) => unresolved[0].kind).sort();
-      expect(outcomes).toEqual(['new', 'unknown']);
-      expect(doubles.prompts).toHaveLength(1);
-      expect(items()).toEqual([['milk', '2 л']]);
-    });
-
-    it('a repeat on an instance that knows nothing writes no duplicates', async () => {
-      const request = mixed();
-      const { unresolved } = await send(request);
-      forgetImportRequests();
-      await send(request);
-      expect(items()).toEqual([['milk', '2 л']]);
-
-      const create = { ...request, requestId: newImportRequestId(), text: 'тархун' };
-      const choices = [confirm(unresolved[0])];
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        const { body } = await send({ ...create, choices });
-        expect(body.results.created).toHaveLength(1);
-        forgetImportRequests();
-      }
-      expect(ownProducts()).toHaveLength(1);
-      expect(items()).toHaveLength(2);
-    });
+    const [row] = steps().rows.values();
+    expect(row.expiresAt.getTime()).toBeGreaterThanOrEqual(before + 2 * IMPORT_REQUEST_TTL_MS);
   });
 });
 
@@ -1388,14 +990,11 @@ describe('a refused AI call', () => {
   it.each([
     ['the daily quota', 429],
     ['the monthly budget', 503],
-  ])('%s: the provider is not called, with or without Redis', async (_name, status) => {
+  ])('%s: the provider is not called', async (_name, status) => {
     doubles.quota.mockImplementation(async () =>
       Response.json({ error: 'refused' }, { status: status as number })
     );
-    for (const url of ['https://redis.invalid', '']) {
-      vi.stubEnv('UPSTASH_REDIS_REST_URL', url);
-      expect((await send({ text: 'тархун' })).status).toBe(status);
-    }
+    expect((await send({ text: 'тархун' })).status).toBe(status);
     expect(doubles.prompts).toEqual([]);
     expect(ownProducts()).toEqual([]);
   });

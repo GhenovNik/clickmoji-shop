@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LOCALIZED_API_ERROR_HEADER, LOCALIZED_API_ERROR_VALUE } from '@/lib/api-error-source';
 import type { ImportIssue, ImportLineChoice } from '@/lib/import-request';
 import type { ProductCard } from '@/lib/product-card';
 import { renderWithIntl } from '@/test/intl';
@@ -406,6 +407,55 @@ describe('a paid parse starts only from a press', () => {
     press('Создать');
     await screen.findByText('Импорт завершён!');
     expect(imports()[2]).toEqual(imports()[1]);
+  });
+
+  const refusal = (status: number) => () =>
+    Response.json(
+      { error: 'Отказ' },
+      { status, headers: { [LOCALIZED_API_ERROR_HEADER]: LOCALIZED_API_ERROR_VALUE } }
+    );
+  it.each([
+    ['500, which does not say whether the step was written', [refusal(500)], true],
+    ['a lost answer and then a refusal', [lost, refusal(429)], true],
+    ['a refusal', [refusal(429)], false],
+    ['a lost answer and then an id that is not accepted', [lost, refusal(409)], false],
+  ])('the next press after %s', async (_name, before, same) => {
+    await importText('тархун', before[0]);
+    for (const answer of [...before.slice(1), report({})]) {
+      await waitFor(() => expect(field()).toBeEnabled());
+      answers.push(answer);
+      press(/Импортировать|Разобрать ещё раз/);
+      await waitFor(() => expect(answers).toEqual([]));
+    }
+    await screen.findByText('Импорт завершён!');
+    const ids = imports().map(({ requestId }) => requestId);
+    expect(ids).toHaveLength(before.length + 1);
+    expect(ids.at(-1) === ids[0]).toBe(same);
+  });
+
+  it('the line number tells apart lines with one text and different notes', async () => {
+    const milkLine = (line: number, note: string) =>
+      issue('молоко', { line, note, kind: 'similar', cards: [oatMilk] });
+    await importText(
+      'молоко 1 л\nмолоко 2 л',
+      report({ unresolved: [milkLine(0, '1 л'), milkLine(1, '2 л')] })
+    );
+    answers.push(report({ unresolved: [milkLine(1, '2 л')] }), report({}));
+    fireEvent.click(await screen.findByRole('button', { name: 'Добавить предложенные: 2' }));
+    await waitFor(() => expect(imports()).toHaveLength(2));
+    const pick = { productId: 'oat-milk', variantId: null };
+    expect(imports()[1]).toMatchObject({
+      text: 'молоко\nмолоко',
+      choices: [
+        { line: 0, note: '1 л', pick },
+        { line: 1, note: '2 л', pick },
+      ],
+    });
+    // Only the second one is still open, and the next step takes its note.
+    await screen.findByText('Ждут решения: 1');
+    fireEvent.click(await screen.findByRole('button', { name: /^Овсяное молоко/ }));
+    await waitFor(() => expect(imports()).toHaveLength(3));
+    expect(imports()[2].choices).toEqual([{ line: 0, note: '2 л', pick }]);
   });
 
   it('a double press sends one request', async () => {

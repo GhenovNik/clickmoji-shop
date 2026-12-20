@@ -81,8 +81,9 @@ export default function ImportListModal({
   const [report, setReport] = useState<Report | null>(null);
   const pending = useRef(false);
   const nextKey = useRef(0);
-  // The ids of requests without an answer: the same request goes out under the same id.
-  const requestIds = useRef(new Map<string, string>());
+  // The ids of steps that may have been written without an answer about it: the same step goes out
+  // again under the same id, so it cannot add its lines twice.
+  const requestIds = useRef(new Map<string, { id: string; lost?: true }>());
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const heading = useRef<HTMLParagraphElement>(null);
@@ -130,8 +131,9 @@ export default function ImportListModal({
   const send = async (wholeText: string, choices: ImportLineChoice[]) => {
     const body = { text: wholeText, ...(choices.length > 0 && { choices }) };
     const key = JSON.stringify([listId, body]);
-    const requestId = requestIds.current.get(key) ?? newImportRequestId();
-    requestIds.current.set(key, requestId);
+    const known = requestIds.current.get(key) ?? { id: newImportRequestId() };
+    const requestId = known.id;
+    requestIds.current.set(key, known);
     setError('');
     setLostRequest(null);
     try {
@@ -140,8 +142,13 @@ export default function ImportListModal({
       return results;
     } catch (error) {
       setError(error instanceof Error ? error.message : t('importMutation.failed'));
-      if (error instanceof ImportRequestError && !error.answered) setLostRequest(wholeText);
-      else requestIds.current.delete(key);
+      const { answered, status } =
+        error instanceof ImportRequestError ? error : { answered: true, status: undefined };
+      if (!answered) setLostRequest(wholeText);
+      // A refusal ends a step, but says nothing about an earlier copy whose answer was lost; 500
+      // does not say whether the step was written. 409 means that this id is of no use any more.
+      if (!answered || status === 500) known.lost = true;
+      if (!known.lost || status === 409) requestIds.current.delete(key);
       return null;
     }
   };

@@ -381,17 +381,21 @@ export async function parseShoppingListText({
   lines,
   categories,
   catalog = [],
+  beforeCall,
 }: {
   apiKey: string;
   lines: string[];
   categories: ProductCategory[];
   catalog?: CatalogProductPromptEntry[];
+  /** Runs right before the provider, after every check of the prompt; may refuse by throwing. */
+  beforeCall?: () => Promise<void>;
 }) {
   if (lines.join('\n').length > AI_INPUT_LIMITS.MAX_IMPORT_TEXT_CHARS) {
     throw new AiInputTooLargeError('Shopping list text exceeds maximum length');
   }
   const prompt = buildShoppingListPrompt({ lines, categories, catalog });
   assertPromptWithinLimit(prompt);
+  await beforeCall?.();
   const { text: responseText, model } = await generateGoogleText({ apiKey, prompt });
   return {
     ...parseShoppingListResponse(responseText),

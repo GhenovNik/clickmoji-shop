@@ -14,7 +14,13 @@ import { cardName, type ProductCard } from '@/lib/product-card';
 import { decide, mergeCards, type Decision, type ProductDraft } from '@/lib/product-choice';
 import { mergeNotes } from '@/lib/product-name';
 import type { ParsedShoppingListProduct } from '@/lib/services/ai-products';
-import { importRecordId } from '@/lib/services/import-request-store';
+import {
+  beginImportWrite,
+  finishImportWrite,
+  readImportStep,
+  type ImportStep,
+  type StoredStep,
+} from '@/lib/services/import-request-store';
 import {
   createProductFromDraft,
   lockProductCreation,
@@ -34,7 +40,7 @@ type Category = { id: string; name: string; nameEn: string };
 export type ImportContext = {
   user: { id: string; role: string | null | undefined };
   listId: string;
-  request: { userId: string; id: string; fingerprint: string };
+  step: ImportStep;
   locale: CatalogLocale;
   categories: Category[];
 };
@@ -179,39 +185,27 @@ function issueOf(task: LineTask, decision: Decision, context: ImportContext): Im
   return issue(task, 'new', [], draft);
 }
 
-const REPORT_SELECT = {
-  id: true,
-  note: true,
-  product: {
-    select: {
-      id: true,
-      name: true,
-      nameEn: true,
-      category: { select: { name: true, nameEn: true } },
-    },
-  },
-  variant: { select: { name: true, nameEn: true } },
-} as const;
-
 /**
- * Writes everything the plan allows in one transaction: a failure leaves neither items nor
- * products. Item and product ids are computed from the request, so a repeated or concurrent copy of
- * it finds its own records instead of writing them again.
+ * Writes everything the plan allows, and the mark that the step is written, in one transaction: a
+ * failure leaves neither. When another copy has written the step, gives what that copy has done.
  */
 export async function writePlan(
   db: PrismaClient,
   context: ImportContext,
   plan: Planned[]
-): Promise<{ report: ImportReport; waiting: LineTask[] }> {
-  const { user, listId, request, locale, categories } = context;
-  const itemId = (line: number, part = 0) => importRecordId('item', request, line, part);
-  const productId = (line: number) => importRecordId('product', request, line);
+): Promise<StoredStep> {
+  const { user, listId, step, locale, categories } = context;
 
   return db.$transaction(
     async (tx) => {
+      if (!(await beginImportWrite(tx, step))) {
+        const earlier = await readImportStep(step, tx);
+        if (!earlier) throw new Error('The import step has disappeared');
+        return earlier;
+      }
       if (!(await lockOwnedList(tx, listId, user.id))) throw new ImportListGoneError();
       const report: ImportReport = { added: [], created: [], unresolved: [] };
-      const waiting: LineTask[] = [];
+      const waiting: number[] = [];
       const reported = (
         name: string,
         category: { name: string; nameEn: string },
@@ -224,38 +218,14 @@ export async function writePlan(
         ...(note && { note }),
       });
 
-      // The records of an earlier copy of this request.
-      const partCount = (task: LineTask) => Math.max(1, task.line.parts.length);
-      const ids = plan.map((task) =>
-        Array.from({ length: partCount(task) }, (_, part) => itemId(task.index, part))
-      );
-      const written = new Map(
-        (await tx.item.findMany({ where: { id: { in: ids.flat() } }, select: REPORT_SELECT })).map(
-          (item) => [item.id, item]
-        )
-      );
       if (plan.some(({ decision }) => decision.action === 'create')) {
         await lockProductCreation(tx, user);
       }
 
-      for (const [position, task] of plan.entries()) {
-        const earlier = ids[position].flatMap((id) => written.get(id) ?? []);
-        if (earlier.length > 0) {
-          for (const { product, variant, note } of earlier) {
-            const name = variant
-              ? `${localizedName(product, locale)} (${localizedName(variant, locale)})`
-              : localizedName(product, locale);
-            const row = reported(name, product.category, product.id, note);
-            report.added.push(row);
-            if (product.id === productId(task.index)) report.created.push(row);
-          }
-          continue;
-        }
-
-        const add = async (card: ProductCard, note: string | undefined, part = 0) => {
+      for (const task of plan) {
+        const add = async (card: ProductCard, note: string | undefined) => {
           await tx.item.create({
             data: {
-              id: itemId(task.index, part),
               listId,
               productId: card.id,
               variantId: card.matchedVariant?.id ?? null,
@@ -294,11 +264,11 @@ export async function writePlan(
             break;
           case 'useParts':
             for (const [part, card] of decision.cards.entries()) {
-              await add(card, task.line.parts[part].note, part);
+              await add(card, task.line.parts[part].note);
             }
             break;
           case 'analyze':
-            waiting.push(task);
+            waiting.push(task.index);
             break;
           case 'create': {
             const { draft } = decision;
@@ -309,7 +279,7 @@ export async function writePlan(
             }
             let created;
             try {
-              created = await createProductFromDraft(tx, user, draft, productId(task.index));
+              created = await createProductFromDraft(tx, user, draft);
             } catch (error) {
               // Thrown before its first write, so the transaction is still usable.
               if (!(error instanceof ProductCreationLimitError)) throw error;
@@ -319,7 +289,6 @@ export async function writePlan(
             const note = noteOf(task);
             await tx.item.create({
               data: {
-                id: itemId(task.index),
                 listId,
                 productId: created.id,
                 note: note || null,
@@ -334,7 +303,9 @@ export async function writePlan(
             report.unresolved.push(issueOf(task, decision, context));
         }
       }
-      return { report, waiting };
+      const written = { report, waiting };
+      await finishImportWrite(tx, step, written);
+      return { written, parseStarted: false, parse: null, response: null, ownWrite: true };
     },
     { timeout: WRITE_TIMEOUT_MS, maxWait: 10_000 }
   );

@@ -1,19 +1,27 @@
 // @vitest-environment node
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { randomBytes } from 'node:crypto';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
-import { newImportRequestId, type ImportIssue, type ImportLineChoice } from '@/lib/import-request';
-import { stubSharedRedis } from '@/test/fake-redis';
+import {
+  IMPORT_REQUEST_TTL_MS,
+  newImportRequestId,
+  type ImportIssue,
+  type ImportLineChoice,
+} from '@/lib/import-request';
+import type { PrismaHooks } from '@/test/hooked-prisma';
 
 // "Import list from text" end to end on a real PostgreSQL. Only the AI provider (the @google/genai
-// SDK) and the shared Redis are faked; the route handler, search, AI budget, prompt, response
-// parsing and the writes run for real. Opt-in like the other *.integration.test.ts files: set
-// INTEGRATION_DATABASE_URL to a disposable, migrated database.
+// SDK) and Redis are faked; the route handler, search, limits, AI budget, prompt, response parsing
+// and the writes run for real. An "instance" is a second copy of every module with a database client
+// of its own: it shares nothing in memory with the first one, like another or a restarted server.
+// Opt-in like the other *.integration.test.ts files: set INTEGRATION_DATABASE_URL to a disposable,
+// migrated database.
 
 const url = process.env.INTEGRATION_DATABASE_URL;
 
 const provider = vi.hoisted(() => ({
   prompts: [] as string[],
-  reply: '' as string,
+  reply: (async () => '[]') as () => Promise<string>,
   userId: '',
 }));
 
@@ -22,7 +30,7 @@ vi.mock('@google/genai', () => ({
     models = {
       generateContent: async ({ contents }: { contents: string }) => {
         provider.prompts.push(contents);
-        return { text: provider.reply };
+        return { text: await provider.reply() };
       },
     };
   },
@@ -33,13 +41,34 @@ vi.mock('@/lib/auth-guards', () => ({
 }));
 
 vi.mock('@/lib/prisma', async () => {
-  const { PrismaClient } = await import('@prisma/client');
-  const { createPrismaPgAdapter } = await import('@/lib/prisma-adapter');
-  return {
-    prisma: new PrismaClient({
-      adapter: createPrismaPgAdapter(process.env.INTEGRATION_DATABASE_URL),
-    }),
-  };
+  const { createHookedPrisma } = await import('@/test/hooked-prisma');
+  return createHookedPrisma(process.env.INTEGRATION_DATABASE_URL);
+});
+
+type Instance = {
+  POST: (typeof import('./route'))['POST'];
+  checkRateLimit: (typeof import('@/lib/auth-security'))['checkRateLimit'];
+  hooks: PrismaHooks;
+};
+type Body = {
+  text: string;
+  requestId?: string;
+  listId?: string;
+  choices?: ImportLineChoice[];
+};
+
+function barrier() {
+  let open!: () => void;
+  const passed = new Promise<void>((resolve) => (open = resolve));
+  return { open, passed };
+}
+
+// The only use of Redis by an import is the hourly limit: INCR, PTTL, PEXPIRE in one pipeline.
+const hourlyCounts = new Map<string, number>();
+const workingRedis = vi.fn(async (_url: string, init: { body: string }) => {
+  const [[, key]] = JSON.parse(init.body) as string[][];
+  hourlyCounts.set(key, (hourlyCounts.get(key) ?? 0) + 1);
+  return Response.json([{ result: hourlyCounts.get(key) }, { result: 60_000 }, { result: 1 }]);
 });
 
 describe.skipIf(!url)('POST /api/lists/import-text on PostgreSQL', () => {
@@ -58,18 +87,26 @@ describe.skipIf(!url)('POST /api/lists/import-text on PostgreSQL', () => {
   };
 
   let db: PrismaClient;
-  let route: typeof import('./route');
+  let first: Instance;
   let listId: string;
   let categoryId: string;
   let stranger: string;
+  const clients: PrismaClient[] = [];
 
-  async function send(body: {
-    text: string;
-    requestId?: string;
-    listId?: string;
-    choices?: ImportLineChoice[];
-  }) {
-    const response = await route.POST(
+  async function startInstance(): Promise<Instance> {
+    vi.resetModules();
+    const { POST } = await import('./route');
+    const { checkRateLimit } = await import('@/lib/auth-security');
+    const { prisma, hooks } = (await import('@/lib/prisma')) as unknown as {
+      prisma: PrismaClient;
+      hooks: PrismaHooks;
+    };
+    clients.push(prisma);
+    return { POST, checkRateLimit, hooks };
+  }
+
+  async function send(body: Body, { POST } = first) {
+    const response = await POST(
       new Request('http://localhost/api/lists/import-text', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -80,15 +117,38 @@ describe.skipIf(!url)('POST /api/lists/import-text on PostgreSQL', () => {
     const unresolved: ImportIssue[] = json.results?.unresolved ?? [];
     return { status: response.status, body: json, unresolved };
   }
-  const items = async () =>
+  const reply = (entries: unknown[]) => {
+    provider.reply = async () => JSON.stringify(entries);
+  };
+  const loseParse = () => {
+    provider.reply = async () => {
+      throw new Error('socket closed');
+    };
+  };
+  const items = async (list = listId) =>
     (
       await db.item.findMany({
-        where: { listId },
+        where: { listId: list },
         include: { product: true, variant: true },
         orderBy: { createdAt: 'asc' },
       })
     ).map((item) => [item.variant?.name ?? item.product.name, item.note]);
+  const removeItems = () => db.item.deleteMany({ where: { listId } });
   const ownProducts = () => db.product.findMany({ where: { createdById: provider.userId } });
+  const steps = () => db.importRequest.findMany({ where: { userId: provider.userId } });
+  const waitingForLock = () =>
+    vi.waitFor(async () => {
+      const waiting = await db.$queryRaw`
+        SELECT 1 FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'
+          AND query LIKE '%import_requests%'`;
+      expect(waiting).toHaveLength(1);
+    });
+  const mixed = (): Body & { requestId: string } => ({
+    requestId: newImportRequestId(),
+    text: `${milk} 2 л\n${soda}`,
+  });
+  const milkRow = [[milk, '2 л']];
   const confirm = (issue: ImportIssue): ImportLineChoice => ({
     line: 0,
     draft: issue.draft,
@@ -99,15 +159,24 @@ describe.skipIf(!url)('POST /api/lists/import-text on PostgreSQL', () => {
       draft: issue.draft,
     },
   });
+  /** A step that adds an existing card and creates a product. */
+  const writing = (): Body & { requestId: string } => {
+    const draft = { nameRu: soda, nameEn: `Tarragon${tag}`, categoryId };
+    return {
+      requestId: newImportRequestId(),
+      text: `${milk}\n${soda}`,
+      choices: [{ line: 1, draft, confirmation: { name: soda, rejected: [], draft } }],
+    };
+  };
 
   beforeAll(async () => {
-    ({ prisma: db } = (await import('@/lib/prisma')) as unknown as { prisma: PrismaClient });
-    route = await import('./route');
     vi.stubEnv('GOOGLE_GENAI_API_KEY', 'synthetic-google-genai-key-for-tests');
-    stubSharedRedis();
-    const user = (who: string) => db.user.create({ data: { email: `${who}-${tag}@example.test` } });
-    provider.userId = (await user('import')).id;
-    stranger = (await user('stranger')).id;
+    // The monthly budget is one for the whole database: earlier runs must not exhaust it.
+    vi.stubEnv('AI_MONTHLY_BUDGET_USD', '1000000');
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
+    first = await startInstance();
+    [db] = clients;
+    stranger = (await db.user.create({ data: { email: `stranger-${tag}@example.test` } })).id;
     const order = 2_000_000 + Math.floor(Math.random() * 1_000_000);
     categoryId = (
       await db.category.create({
@@ -137,23 +206,24 @@ describe.skipIf(!url)('POST /api/lists/import-text on PostgreSQL', () => {
 
   afterAll(async () => {
     vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
     if (!db) return;
-    await db.user.deleteMany({ where: { id: { in: [provider.userId, stranger] } } });
+    await db.user.deleteMany({ where: { email: { endsWith: `-${tag}@example.test` } } });
     await db.category.deleteMany({ where: { id: categoryId } });
-    await db.$disconnect();
+    await Promise.all(clients.map((client) => client.$disconnect()));
   });
 
+  // A user for every test, so the hourly and the daily limits start anew.
   beforeEach(async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     provider.prompts = [];
-    provider.reply = '[]';
-    await db.product.deleteMany({ where: { createdById: provider.userId } });
-    await db.user.update({
-      where: { id: provider.userId },
-      data: { createdProductsCount: 0 },
-    });
+    reply([proposal]);
+    const email = `import-${randomBytes(6).toString('hex')}-${tag}@example.test`;
+    provider.userId = (await db.user.create({ data: { email } })).id;
     listId = (await db.list.create({ data: { userId: provider.userId, name: 'Покупки' } })).id;
+  });
+  afterEach(async () => {
+    vi.useRealTimers();
+    await db.product.deleteMany({ where: { createdById: provider.userId } });
   });
 
   it('adds existing cards, a variant included, with their notes and without an AI call', async () => {
@@ -173,17 +243,17 @@ describe.skipIf(!url)('POST /api/lists/import-text on PostgreSQL', () => {
   });
 
   it('creates a product only after the draft is confirmed', async () => {
-    provider.reply = JSON.stringify([{ ...proposal, note: '2 бутылки' }]);
+    reply([{ ...proposal, note: '2 бутылки' }]);
     const text = `${soda} 2 бутылки`;
-    const first = await send({ text: `${milk}\n${text}` });
+    const parsed = await send({ text: `${milk}\n${text}` });
     expect(await items()).toEqual([[milk, null]]);
     expect(await ownProducts()).toEqual([]);
-    expect(first.unresolved).toMatchObject([{ kind: 'new', text }]);
+    expect(parsed.unresolved).toMatchObject([{ kind: 'new', text }]);
 
     const request = {
       requestId: newImportRequestId(),
       text,
-      choices: [confirm(first.unresolved[0])],
+      choices: [confirm(parsed.unresolved[0])],
     };
     const created = await send(request);
     expect(created.body.results.created).toHaveLength(1);
@@ -195,123 +265,9 @@ describe.skipIf(!url)('POST /api/lists/import-text on PostgreSQL', () => {
     expect(provider.prompts).toHaveLength(1);
   });
 
-  it('concurrent copies of one request write once', async () => {
-    const draft = { nameRu: soda, nameEn: `Tarragon${tag}`, categoryId };
-    const request = {
-      requestId: newImportRequestId(),
-      text: `${milk}\n${soda}`,
-      choices: [
-        { line: 1, draft, confirmation: { name: soda, rejected: [], draft } },
-      ] as ImportLineChoice[],
-    };
-    const results = await Promise.all([send(request), send(request), send(request)]);
-    expect(results.map(({ status }) => status)).toEqual([200, 200, 200]);
-    for (const { body } of results) {
-      expect(body.results.added).toHaveLength(2);
-      expect(body.results.created).toHaveLength(1);
-    }
-    expect(await items()).toHaveLength(2);
-    expect(await ownProducts()).toHaveLength(1);
-    const user = await db.user.findUniqueOrThrow({ where: { id: provider.userId } });
-    expect(user.createdProductsCount).toBe(1);
-  });
-
-  it('without Redis in production the AI parse works and a repeat writes nothing twice', async () => {
-    vi.stubEnv('NODE_ENV', 'production');
-    const configured = process.env.UPSTASH_REDIS_REST_URL!;
-    vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
-    const { forgetImportRequests } = await import('@/lib/services/import-request-store');
-    const textCalls = () =>
-      db.aiUsageCounter.aggregate({ where: { userId: provider.userId }, _sum: { count: true } });
-    try {
-      provider.reply = JSON.stringify([proposal]);
-      const before = (await textCalls())._sum.count ?? 0;
-      const request = { requestId: newImportRequestId(), text: `${milk}\n${soda}` };
-      const first = await send(request);
-      expect(first.unresolved).toMatchObject([{ kind: 'new', text: soda }]);
-      expect((await send(request)).body).toEqual(first.body);
-      expect(provider.prompts).toHaveLength(1);
-      // The daily quota lives in the database and is charged without Redis too.
-      expect((await textCalls())._sum.count).toBe(before + 1);
-
-      // Another instance knows nothing: it may pay again, but writes no second row.
-      forgetImportRequests();
-      await send(request);
-      expect(await items()).toEqual([[milk, null]]);
-
-      const create = {
-        requestId: newImportRequestId(),
-        text: soda,
-        choices: [confirm(first.unresolved[0])],
-      };
-      const copies = await Promise.all([send(create), send(create)]);
-      forgetImportRequests();
-      copies.push(await send(create));
-      for (const { body } of copies) expect(body.results.created).toHaveLength(1);
-      expect(await ownProducts()).toHaveLength(1);
-      expect(await items()).toHaveLength(2);
-    } finally {
-      vi.stubEnv('NODE_ENV', 'test');
-      vi.stubEnv('UPSTASH_REDIS_REST_URL', configured);
-    }
-  });
-
-  it('a repeat does not bring back a row the person has removed', async () => {
-    provider.reply = JSON.stringify([proposal]);
-    const request = { requestId: newImportRequestId(), text: `${milk}\n${soda}` };
-    const first = await send(request);
-    expect(await items()).toEqual([[milk, null]]);
-    await db.item.deleteMany({ where: { listId } });
-    expect((await send(request)).body).toEqual(first.body);
-    expect(await items()).toEqual([]);
-    expect(provider.prompts).toHaveLength(1);
-  });
-
-  it('two isolated instances without Redis write one product and one row', async () => {
-    const configured = process.env.UPSTASH_REDIS_REST_URL!;
-    vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
-    const here = route;
-    // A second copy of every module: nothing in memory is shared with the first.
-    vi.resetModules();
-    const other = await import('./route');
-    const { prisma: otherDb } = await import('@/lib/prisma');
-    expect(other.POST).not.toBe(here.POST);
-    const draft = { nameRu: soda, nameEn: `Tarragon${tag}`, categoryId };
-    const request = {
-      requestId: newImportRequestId(),
-      text: `${milk} 2 л\n${soda} 3 шт`,
-      choices: [
-        { line: 1, draft, confirmation: { name: soda, rejected: [], draft } },
-      ] as ImportLineChoice[],
-    };
-    try {
-      for (const copies of [[here, other], [other]]) {
-        const answers = await Promise.all(
-          copies.map((instance) => {
-            route = instance;
-            return send(request);
-          })
-        );
-        for (const { status, body } of answers) {
-          expect(status).toBe(200);
-          expect(body.results.created).toHaveLength(1);
-        }
-        expect(await items()).toEqual([
-          [milk, '2 л'],
-          [soda, '3 шт'],
-        ]);
-        expect(await ownProducts()).toHaveLength(1);
-      }
-    } finally {
-      route = here;
-      vi.stubEnv('UPSTASH_REDIS_REST_URL', configured);
-      if ((otherDb as unknown) !== db) await otherDb.$disconnect();
-    }
-  });
-
   it('never shows or takes a private product of another user', async () => {
     const foreign = await db.product.findFirstOrThrow({ where: { createdById: stranger } });
-    provider.reply = JSON.stringify([{ ...proposal, existingProductId: foreign.id }]);
+    reply([{ ...proposal, existingProductId: foreign.id }]);
     const pick = { productId: foreign.id, variantId: null };
     const result = await send({ text: `Чужое${tag}`, choices: [{ line: 0, pick }] });
     expect(JSON.stringify(result.body)).not.toContain(foreign.id);
@@ -321,5 +277,449 @@ describe.skipIf(!url)('POST /api/lists/import-text on PostgreSQL', () => {
     const list = await db.list.create({ data: { userId: stranger, name: 'Чужой' } });
     expect((await send({ text: milk, listId: list.id })).status).toBe(404);
     expect(await db.item.count({ where: { listId: list.id } })).toBe(0);
+  });
+
+  const noRedis = { address: '', answer: undefined };
+  const setups = [
+    { name: 'one instance without Redis', instances: 1, ...noRedis },
+    { name: 'two instances without Redis', instances: 2, ...noRedis },
+    {
+      name: 'two instances, Redis does not answer',
+      instances: 2,
+      address: 'https://redis.invalid',
+      answer: vi.fn(async () => {
+        throw new TypeError('fetch failed');
+      }),
+    },
+    {
+      name: 'two instances and a working Redis',
+      instances: 2,
+      address: 'https://redis.invalid',
+      answer: workingRedis,
+    },
+  ];
+  describe.each(setups)('FR-10: $name', ({ instances, address, answer }) => {
+    let a: Instance;
+    let b: Instance;
+    beforeAll(async () => {
+      vi.stubEnv('UPSTASH_REDIS_REST_URL', address);
+      vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'synthetic-token');
+      if (answer) vi.stubGlobal('fetch', answer);
+      a = await startInstance();
+      b = instances === 1 ? a : await startInstance();
+      vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
+    });
+    afterAll(() => vi.unstubAllGlobals());
+    const work = async () => undefined;
+    beforeEach(() => {
+      a.hooks.before = work;
+      b.hooks.before = work;
+    });
+    /** Holds an instance before its first query that matches; `reached` tells that it waits. */
+    const hold = ({ hooks }: Instance, matches: (query: string) => boolean) => {
+      const reached = barrier();
+      const released = barrier();
+      hooks.before = async (query) => {
+        if (!matches(query)) return;
+        hooks.before = work;
+        reached.open();
+        await released.passed;
+      };
+      return { reached: reached.passed, release: released.open };
+    };
+    const breakBefore = ({ hooks }: Instance, name: string) => {
+      hooks.before = async (query) => {
+        if (query === name) throw new Error('database error');
+      };
+    };
+    /** Breaks the n-th saving after the provider: the claim, the parse, the answer. */
+    const breakSaving = ({ hooks }: Instance, from: number) => {
+      let saving = 0;
+      hooks.before = async (query) => {
+        if (query === 'ImportRequest.updateMany' && (saving += 1) >= from) {
+          throw new Error('database error');
+        }
+      };
+    };
+
+    it('AC-15: several repeats, also after a restart, do not bring back a removed row', async () => {
+      const request = mixed();
+      const answer = await send(request, a);
+      expect(answer.unresolved).toMatchObject([{ kind: 'new' }]);
+      expect(await items()).toEqual(milkRow);
+      await removeItems();
+      const restarted = await startInstance();
+      for (const instance of [b, a, restarted, b]) {
+        expect((await send(request, instance)).body).toEqual(answer.body);
+      }
+      expect(await items()).toEqual([]);
+      expect(provider.prompts).toHaveLength(1);
+
+      // A new import may add the same row.
+      await send({ text: `${milk} 2 л` }, b);
+      expect(await items()).toEqual(milkRow);
+    });
+
+    it('AC-15: a copy that has finished its search before the write and the removal', async () => {
+      const request = mixed();
+      const late = hold(
+        b,
+        (query) => query === 'ImportRequest.createMany' || query.includes('FOR UPDATE')
+      );
+      const second = send(request, b);
+      await late.reached;
+      const answer = await send(request, a);
+      await removeItems();
+      late.release();
+      expect((await second).body).toEqual(answer.body);
+      expect(await items()).toEqual([]);
+      expect(provider.prompts).toHaveLength(1);
+    });
+
+    it('AC-15: deleting the product or the list does not delete the mark', async () => {
+      const request = writing();
+      const answer = await send(request, a);
+      expect(answer.body.results.created).toHaveLength(1);
+      await db.product.deleteMany({ where: { createdById: provider.userId } });
+      await removeItems();
+      expect((await send(request, b)).body).toEqual(answer.body);
+      expect([await items(), await ownProducts()]).toEqual([[], []]);
+      await db.list.delete({ where: { id: listId } });
+      expect((await send(request, b)).body).toEqual(answer.body);
+      expect(await steps()).toHaveLength(1);
+    });
+
+    it('admission: an expired step is refused with its row and without it', async () => {
+      const now = Date.now();
+      // The steps are made in the past: a clock ahead would delete the live rows of other tests.
+      const stepOfAge = async (age: number) => {
+        vi.useFakeTimers({ toFake: ['Date'], now: now - age });
+        const request = { requestId: newImportRequestId(), text: milk };
+        expect((await send(request, a)).status).toBe(200);
+        vi.useRealTimers();
+        return request;
+      };
+      const stored = async ({ requestId }: { requestId: string }) =>
+        (await steps()).some((row) => row.requestId === requestId);
+      const old = await stepOfAge(IMPORT_REQUEST_TTL_MS + 1_000);
+      const purged = await stepOfAge(2 * IMPORT_REQUEST_TTL_MS + 1_000);
+      expect((await send(old, b)).body.code).toBe('IMPORT_EXPIRED');
+      expect((await send(purged, b)).body.code).toBe('IMPORT_EXPIRED');
+      expect((await send({ text: eggs }, b)).status).toBe(200);
+      expect([await stored(old), await stored(purged)]).toEqual([true, false]);
+      expect((await send(purged, b)).body.code).toBe('IMPORT_EXPIRED');
+      expect(await items()).toHaveLength(3);
+      expect(provider.prompts).toEqual([]);
+    });
+
+    it('admission: another content under the same id is refused, also at the same time', async () => {
+      const request = writing();
+      const answer = await send(request, a);
+      const [choice] = request.choices!;
+      const { draft, confirmation } = choice;
+      const other = await db.list.create({ data: { userId: provider.userId, name: 'Дача' } });
+      const changes: Array<[Partial<Body>] | [Partial<ImportLineChoice>, 'choice']> = [
+        [{ listId: other.id }],
+        [{ text: `${eggs}\n${soda}` }],
+        [{ single: true }, 'choice'],
+        [{ note: '1 шт' }, 'choice'],
+        [{ pick: { productId: 'another', variantId: null } }, 'choice'],
+        [{ confirmation: { ...confirmation!, name: 'another' } }, 'choice'],
+        [{ confirmation: { ...confirmation!, rejected: ['another'] } }, 'choice'],
+        [{ draft: { ...draft!, nameRu: 'Другое' } }, 'choice'],
+        [{ draft: { ...draft!, nameEn: 'Another' } }, 'choice'],
+        [{ draft: { ...draft!, categoryId: 'another' } }, 'choice'],
+      ];
+      for (const [change, part] of changes) {
+        const changed = (body: Body): Body =>
+          part ? { ...body, choices: [{ ...choice, ...change }] } : { ...body, ...change };
+        expect((await send(changed(request), b)).body.code).toBe('IMPORT_REUSED');
+        expect((await send(request, b)).body).toEqual(answer.body);
+
+        // Both have finished their search when one of them writes; the product exists by now.
+        const race = { ...request, requestId: newImportRequestId() };
+        const own = { list: { userId: provider.userId } };
+        const before = (await db.item.findMany({ where: own })).map(({ id }) => id);
+        const held = hold(a, (query) => query === 'ImportRequest.createMany');
+        const one = send(race, a);
+        await held.reached;
+        const two = send(changed(race), b);
+        held.release();
+        const results = await Promise.all([one, two]);
+        expect(results.map(({ status }) => status).sort()).toEqual([200, 409]);
+        const { added } = results.find(({ status }) => status === 200)!.body.results;
+        expect(await db.item.count({ where: own })).toBe(before.length + added.length);
+      }
+      expect(await ownProducts()).toHaveLength(1);
+      expect(provider.prompts).toEqual([]);
+    });
+
+    it('search: after a database error the step starts anew', async () => {
+      const request = mixed();
+      a.hooks.before = async (query) => {
+        if (query.includes('products')) throw new Error('database error');
+      };
+      const failed = await send(request, a);
+      expect([failed.status, failed.body.code]).toEqual([503, 'IMPORT_SEARCH_FAILED']);
+      expect([await items(), await steps(), provider.prompts]).toEqual([[], [], []]);
+      a.hooks.before = work;
+      expect((await send(request, b)).unresolved).toMatchObject([{ kind: 'new' }]);
+      expect(await items()).toEqual(milkRow);
+      expect(provider.prompts).toHaveLength(1);
+    });
+
+    it('write: a failure leaves nothing behind, and the waiting copy writes instead', async () => {
+      const request = writing();
+      breakBefore(a, 'Item.create');
+      const failed = await send(request, a);
+      expect(failed.status).toBe(500);
+      expect([await items(), await ownProducts(), await steps()]).toEqual([[], [], []]);
+
+      if (a !== b) {
+        // The first copy fails while the second one waits for its transaction.
+        const held = hold(a, (query) => query === 'ImportRequest.update');
+        const one = send(request, a);
+        await held.reached;
+        const two = send(request, b);
+        await waitingForLock();
+        breakBefore(a, 'ImportRequest.update');
+        held.release();
+        expect((await two).body.results.created).toHaveLength(1);
+        await one;
+      }
+      a.hooks.before = work;
+      const copies = await Promise.all([a, b, a, b].map((instance) => send(request, instance)));
+      for (const { body } of copies) {
+        expect(body.results).toMatchObject({ added: [{}, {}], created: [{}] });
+      }
+      expect(await items()).toHaveLength(2);
+      expect(await ownProducts()).toHaveLength(1);
+      const user = await db.user.findUniqueOrThrow({ where: { id: provider.userId } });
+      expect(user.createdProductsCount).toBe(1);
+      expect(provider.prompts).toEqual([]);
+    });
+
+    it('write done, then a break before the AI call: one call and no write', async () => {
+      const request = mixed();
+      const stopped = hold(a, (query) => query === 'ImportRequest.updateMany');
+      const one = send(request, a);
+      await stopped.reached;
+      expect(provider.prompts).toEqual([]);
+      await removeItems();
+      const repeat = await send(request, b);
+      expect(repeat.body.results.added).toMatchObject([{ note: '2 л' }]);
+      expect(repeat.unresolved).toMatchObject([{ text: soda, kind: 'new' }]);
+      expect((await send(request, b)).body).toEqual(repeat.body);
+      // The first copy was only late: it does not pay again and shows the result of the other one.
+      stopped.release();
+      expect((await one).unresolved).toMatchObject([{ text: soda, kind: 'new' }]);
+      expect(await items()).toEqual([]);
+      expect(provider.prompts).toHaveLength(1);
+    });
+
+    it.each(['the hourly limit', 'the daily quota', 'the monthly budget'])(
+      'before the provider: refused by %s, then one call without a write',
+      async (refusal) => {
+        const now = Date.now();
+        const hourly = refusal === 'the hourly limit';
+        if (hourly) {
+          for (const { checkRateLimit } of new Set([a, b])) {
+            const key = `ai:import:${provider.userId}`;
+            for (let n = 0; n < 10; n += 1) {
+              await checkRateLimit({ key, limit: 10, windowMs: 60 * 60 * 1000 });
+            }
+          }
+        }
+        if (refusal === 'the daily quota') vi.stubEnv('AI_DAILY_CALLS_PER_USER', '0');
+        if (refusal === 'the monthly budget') vi.stubEnv('AI_MONTHLY_BUDGET_USD', 'broken');
+        const request = mixed();
+        const answers = [await send(request, a), await send(request, b)];
+        await removeItems();
+        for (const { status, body, unresolved } of answers) {
+          expect([status, body.results.added.length]).toEqual([200, 1]);
+          expect(unresolved).toMatchObject([{ text: soda, kind: 'unavailable' }]);
+        }
+        expect(provider.prompts).toEqual([]);
+
+        vi.stubEnv('AI_DAILY_CALLS_PER_USER', undefined);
+        vi.stubEnv('AI_MONTHLY_BUDGET_USD', '1000000');
+        if (hourly) {
+          vi.useFakeTimers({ toFake: ['Date'], now: now + 61 * 60 * 1000 });
+          hourlyCounts.clear();
+        }
+        const lifted = await send(request, b);
+        expect(lifted.unresolved).toMatchObject([{ text: soda, kind: 'new' }]);
+        expect((await send(request, a)).body).toEqual(lifted.body);
+        expect(provider.prompts).toHaveLength(1);
+        expect(await items()).toEqual([]);
+      }
+    );
+
+    it('provider: a break after sending stays unknown until a new step', async () => {
+      loseParse();
+      const request = mixed();
+      for (const instance of [a, b, a]) {
+        const { body, unresolved } = await send(request, instance);
+        expect(body.results.added).toHaveLength(1);
+        expect(unresolved).toMatchObject([{ text: soda, kind: 'unknown' }]);
+      }
+      expect(provider.prompts).toHaveLength(1);
+      reply([proposal]);
+      expect((await send({ text: soda }, b)).unresolved).toMatchObject([{ kind: 'new' }]);
+      expect(provider.prompts).toHaveLength(2);
+      expect(await items()).toEqual(milkRow);
+    });
+
+    it('after the provider: the saved result is shown when the answer was not saved', async () => {
+      const request = mixed();
+      breakSaving(a, 3);
+      const answer = await send(request, a);
+      const [row] = await steps();
+      expect([row.parse !== null, row.response]).toEqual([true, null]);
+      await removeItems();
+      expect((await send(request, b)).body).toEqual(answer.body);
+      expect((await send(request, b)).body).toEqual(answer.body);
+      expect(await items()).toEqual([]);
+      expect(provider.prompts).toHaveLength(1);
+    });
+
+    it('after the provider: a result that was not saved is shown once, then unknown', async () => {
+      const request = mixed();
+      breakSaving(a, 2);
+      expect((await send(request, a)).unresolved).toMatchObject([{ kind: 'new' }]);
+      a.hooks.before = work;
+      for (const instance of [b, a]) {
+        expect((await send(request, instance)).unresolved).toMatchObject([{ kind: 'unknown' }]);
+      }
+      expect(await items()).toEqual(milkRow);
+      expect(provider.prompts).toHaveLength(1);
+    });
+
+    it('parse in progress: copies do not call again and hold no transaction open', async () => {
+      const called = barrier();
+      const answered = barrier();
+      provider.reply = async () => {
+        called.open();
+        await answered.passed;
+        return JSON.stringify([proposal]);
+      };
+      const request = mixed();
+      const one = send(request, a);
+      await called.passed;
+      // No transaction keeps the list or the step while the provider works.
+      const free = await db.$queryRaw`
+        SELECT 1 FROM lists l, import_requests r
+        WHERE l.id = ${listId} AND r."requestId" = ${request.requestId} FOR UPDATE NOWAIT`;
+      expect(free).toHaveLength(1);
+      for (const { unresolved } of await Promise.all([send(request, b), send(request, b)])) {
+        expect(unresolved).toMatchObject([{ kind: 'unknown' }]);
+      }
+      answered.open();
+      const { body, unresolved } = await one;
+      expect(unresolved).toMatchObject([{ kind: 'new' }]);
+      expect((await send(request, b)).body).toEqual(body);
+      expect(await items()).toEqual(milkRow);
+      expect(provider.prompts).toHaveLength(1);
+    });
+
+    it('copies that start together write once and call once', async () => {
+      const request = mixed();
+      const copies = await Promise.all([a, b, a, b, b].map((instance) => send(request, instance)));
+      for (const { status, body, unresolved } of copies) {
+        expect([status, body.results.added.length]).toEqual([200, 1]);
+        expect(['new', 'unknown']).toContain(unresolved[0].kind);
+      }
+      expect(copies.some(({ unresolved }) => unresolved[0].kind === 'new')).toBe(true);
+      expect(await items()).toEqual(milkRow);
+      expect(provider.prompts).toHaveLength(1);
+      // Only the call that was made is charged.
+      const charged = await db.aiUsageCounter.aggregate({
+        where: { userId: provider.userId },
+        _sum: { count: true },
+      });
+      expect(charged._sum.count).toBe(1);
+    });
+  });
+
+  describe('the table', () => {
+    const fill = (count: number, response: string | null, expiresAt: Date, userId: string) =>
+      db.$executeRaw`
+        INSERT INTO import_requests ("userId", "requestId", fingerprint, response, "expiresAt")
+        SELECT ${userId}, ${`${expiresAt.getTime()}-`} || n, 'x', ${response}::json, ${expiresAt}
+        FROM generate_series(1, ${count}::int) n`;
+    const later = () => new Date(Date.now() + 60_000);
+
+    it.each([
+      ['1000 steps', 999, () => null],
+      // Random text cannot be packed, so this is also its stored size.
+      ['16 MB', 4, () => JSON.stringify(randomBytes(3 * 1024 * 1024 + 4096).toString('base64'))],
+    ])('limit of %s: a new step is refused, a repeat is not', async (_name, count, answer) => {
+      const known = { requestId: newImportRequestId(), text: milk };
+      const accepted = await send(known);
+      await fill(count, answer(), later(), provider.userId);
+      const refused = await send({ text: `${eggs}\n${soda}` });
+      expect(refused.status).toBe(429);
+      expect((await send(known)).body).toEqual(accepted.body);
+      expect(await items()).toEqual([[milk, null]]);
+      expect(provider.prompts).toEqual([]);
+      await db.importRequest.updateMany({
+        where: { userId: provider.userId },
+        data: { expiresAt: new Date(Date.now() - 1_000) },
+      });
+      expect((await send({ text: eggs })).status).toBe(200);
+    });
+
+    it('the limit reads the sizes, not the stored values', async () => {
+      const large = JSON.stringify(randomBytes(3 * 1024 * 1024).toString('base64'));
+      await fill(4, large, later(), provider.userId);
+      const plan = JSON.stringify(
+        await db.$queryRaw`
+          EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
+          SELECT COUNT(*), SUM(pg_column_size(response)) FROM import_requests
+          WHERE "userId" = ${provider.userId}`
+      );
+      const [, hit] = plan.match(/"Shared Hit Blocks":(\d+)/)!;
+      const [, read] = plan.match(/"Shared Read Blocks":(\d+)/)!;
+      // 16 MB are 2000 pages of 8 KB.
+      expect(Number(hit) + Number(read)).toBeLessThan(50);
+    });
+
+    it('cleanup takes a small batch and waits for nobody', async () => {
+      await db.importRequest.deleteMany({ where: { expiresAt: { lt: new Date() } } });
+      await fill(150, null, new Date(0), stranger);
+      await fill(3, null, later(), stranger);
+      const expired = () =>
+        db.importRequest.count({ where: { userId: stranger, expiresAt: { lt: new Date() } } });
+      await db.$transaction(async (tx) => {
+        await tx.$queryRaw`
+          SELECT 1 FROM import_requests WHERE "requestId" = '0-1' FOR UPDATE`;
+        expect((await send({ text: milk })).status).toBe(200);
+        expect(await expired()).toBe(50);
+        expect((await send({ text: milk })).status).toBe(200);
+        expect(await expired()).toBe(1);
+      });
+      expect((await send({ text: milk })).status).toBe(200);
+      expect(await expired()).toBe(0);
+      expect(await db.importRequest.count({ where: { userId: stranger } })).toBe(3);
+    });
+
+    it('AC-16: deleting an account deletes its marks and no others', async () => {
+      await db.importRequest.deleteMany({ where: { userId: stranger } });
+      await fill(2, null, later(), stranger);
+      const hash = (await import('bcryptjs')).default.hashSync('Password123', 4);
+      await db.user.update({ where: { id: provider.userId }, data: { password: hash } });
+      await send(mixed());
+      expect(await steps()).toHaveLength(1);
+      const { deleteAccount, exportAccountData } = await import('@/lib/account');
+      expect(JSON.stringify(await exportAccountData(provider.userId))).not.toMatch(
+        /importRequest|fingerprint/i
+      );
+      expect(await deleteAccount({ userId: provider.userId, password: 'Password123' })).toEqual({
+        status: 'deleted',
+      });
+      expect(await db.user.count({ where: { id: provider.userId } })).toBe(0);
+      expect(await steps()).toEqual([]);
+      expect(await db.importRequest.count({ where: { userId: stranger } })).toBe(2);
+    });
   });
 });

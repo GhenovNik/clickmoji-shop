@@ -95,8 +95,7 @@ export async function lockProductCreation(tx: Prisma.TransactionClient, user: Cr
 export async function createProductFromDraft(
   tx: Prisma.TransactionClient,
   user: Creator,
-  draft: ProductDraft,
-  id?: string
+  draft: ProductDraft
 ) {
   if (!isAdmin(user)) {
     const { count } = await tx.user.updateMany({
@@ -107,7 +106,6 @@ export async function createProductFromDraft(
   }
   return tx.product.create({
     data: {
-      ...(id && { id }),
       name: draft.nameRu,
       nameEn: draft.nameEn,
       // The column is required; nothing reads or shows a stored emoji any more.

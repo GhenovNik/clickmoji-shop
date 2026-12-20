@@ -1,4 +1,5 @@
 import type { CardMatch, CardVariant, ProductCard } from '@/lib/product-card';
+import { createFakeImportRequests } from '@/test/fake-import-requests';
 import { productWords, sameWordSet, wordMatcher } from '@/lib/product-words';
 
 // An in-memory catalogue for the creation and import routes: only the queries they make. The real
@@ -38,6 +39,7 @@ export const fakeVariant = (id: string, name: string, nameEn: string): CardVaria
 });
 
 export function createFakeCatalog() {
+  const steps = createFakeImportRequests();
   const state = {
     products: [] as FakeProduct[],
     items: [] as FakeItem[],
@@ -137,40 +139,39 @@ export function createFakeCatalog() {
             visible(product, where.OR?.find((rule) => rule.createdById)?.createdById ?? null)
           ),
       create: async ({ data }: { data: FakeProduct }) => {
-        if (state.products.some(({ id }) => id === data.id)) throw new Error('duplicate product');
-        const product = { ...data, id: data.id ?? `product-${state.products.length}` };
+        const product = { ...data, id: `product-${state.products.length}` };
         state.products.push(product);
         return { ...withCategory(product), variants: [] };
       },
     },
     item: {
-      findMany: async ({ where }: { where: { id: { in: string[] } } }) =>
-        state.items
-          .filter(({ id }) => where.id.in.includes(id))
-          .map((item) => ({
-            ...item,
-            product: withCategory(productOf(item.productId)),
-            variant:
-              productOf(item.productId).variants?.find(({ id }) => id === item.variantId) ?? null,
-          })),
-      create: async ({ data }: { data: FakeItem }) => {
+      create: async ({ data }: { data: Omit<FakeItem, 'id'> }) => {
         if (state.failItem(data.productId)) throw new Error('insert refused');
-        if (state.items.some(({ id }) => id === data.id)) throw new Error('duplicate item');
-        state.items.push(data);
-        return data;
+        const item = { id: `item-${(nextItem += 1)}`, ...data };
+        state.items.push(item);
+        return item;
       },
     },
-    // Only lockOwnedList reads with a raw query here.
-    $queryRaw: async (_query: TemplateStringsArray, listId: string, userId: string) =>
-      state.lists.filter((list) => list.id === listId && list.userId === userId),
-    $executeRaw: async () => 1,
-    // One after another: in the database the row lock on the list orders them.
+    importRequest: steps.importRequest,
+    $queryRaw: async (query: TemplateStringsArray, ...values: unknown[]) => {
+      if (query.join('').includes('import_requests')) {
+        return steps.usage(values[0] as string, values[1] as Date);
+      }
+      // lockOwnedList.
+      return state.lists.filter((list) => list.id === values[0] && list.userId === values[1]);
+    },
+    $executeRaw: async (query: TemplateStringsArray, ...values: unknown[]) => {
+      if (query.join('').includes('import_requests')) steps.deleteExpired(values[0] as Date);
+      return 1;
+    },
+    // One after another: in the database the key of the step and the row lock on the list order them.
     $transaction: (run: (tx: unknown) => Promise<unknown>) => {
       const result = transactions.then(() => transact(run));
       transactions = result.catch(() => undefined);
       return result;
     },
   };
+  let nextItem = 0;
   let transactions: Promise<unknown> = Promise.resolve();
   const transact = async (run: (tx: unknown) => Promise<unknown>) => {
     const before = structuredClone({
@@ -178,13 +179,15 @@ export function createFakeCatalog() {
       items: state.items,
       users: state.users,
     });
+    const rows = new Map(steps.store.rows);
     try {
       return await run(prisma);
     } catch (error) {
       Object.assign(state, before);
+      steps.store.rows = rows;
       throw error;
     }
   };
 
-  return { state, prisma, search };
+  return { state, steps: steps.store, prisma, search };
 }

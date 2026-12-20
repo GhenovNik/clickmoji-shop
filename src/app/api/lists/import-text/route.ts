@@ -30,9 +30,16 @@ import { textAiErrorCode } from '@/lib/services/text-ai-errors';
 import { parseShoppingListText, type ParsedShoppingListProduct } from '@/lib/services/ai-products';
 import { offerPendingEmoji } from '@/lib/services/pending-emoji';
 import {
+  claimParse,
+  deleteExpiredImportSteps,
   importFingerprint,
-  importRequestStore,
-  type ImportRequestStore,
+  ImportReusedError,
+  importStorageFullUntil,
+  readImportStep,
+  saveParse,
+  saveResponse,
+  type SavedParse,
+  type StoredStep,
 } from '@/lib/services/import-request-store';
 import {
   type ImportContext,
@@ -48,12 +55,8 @@ import {
 
 export const maxDuration = 60;
 
-type SavedParse = { products: ParsedShoppingListProduct[]; shownIds: string[] };
-type WrittenLines = { report: ImportReport; waiting: number[] };
-const isSavedParse = (value: unknown): value is SavedParse => {
-  const { products, shownIds } = (value ?? {}) as Partial<SavedParse>;
-  return Array.isArray(products) && Array.isArray(shownIds);
-};
+/** Another copy of the step calls the provider. */
+class ParseTakenError extends Error {}
 
 // Every error this handler returns (guard, body limits, rate limit, AI quota, its own checks) is
 // marked, so the import window can tell them from a gateway's JSON error.
@@ -113,62 +116,50 @@ async function importListText(request: Request) {
 
     if (Math.abs(age) > IMPORT_REQUEST_TTL_MS) return conflict('IMPORT_EXPIRED', 'requestExpired');
 
+    const tasks = lineTasks(text, choices);
+    const step = {
+      userId: user.id,
+      requestId: requestId as string,
+      fingerprint: importFingerprint(listId, tasks),
+    };
+    const stored = await readImportStep(step);
+    if (stored?.response) return NextResponse.json(stored.response);
+
     // Verify list belongs to user
     const list = await prisma.list.findUnique({ where: { id: listId, userId: user.id } });
     if (!list) {
       return NextResponse.json({ error: t('api.import.listNotFound') }, { status: 404 });
     }
-
-    const id = requestId as string;
-    const fingerprint = importFingerprint(listId, text, choices);
-    const store = importRequestStore(user.id, id);
-    const opened = await store.open(fingerprint);
-    if (opened.state === 'reused') return conflict('IMPORT_REUSED', 'requestReused');
-    if (opened.state === 'limited') return rateLimitResponse(opened.resetAt, locale);
-    if (opened.state === 'done') return NextResponse.json(opened.response);
+    if (!stored) {
+      const fullUntil = await importStorageFullUntil(user.id);
+      if (fullUntil !== null) return rateLimitResponse(fullUntil, locale);
+    }
 
     const categories = await prisma.category.findMany({
       select: { id: true, name: true, nameEn: true, order: true },
       orderBy: { order: 'asc' },
     });
-
     const context: ImportContext = {
       user: { id: user.id, role: user.role },
       listId,
-      request: { userId: user.id, id, fingerprint },
+      step,
       locale,
       categories,
     };
 
-    const tasks = lineTasks(text, choices);
-    let written = store.written<WrittenLines>();
-    if (!written) {
-      let plan: Awaited<ReturnType<typeof planLines>>;
-      try {
-        plan = await planLines(context, tasks);
-      } catch (error) {
-        console.error('Error searching for the imported lines:', textAiErrorCode(error));
-        return NextResponse.json(
-          { code: 'IMPORT_SEARCH_FAILED', error: t('api.import.searchFailed') },
-          { status: 503 }
-        );
-      }
-      // The existing cards and confirmed products are committed before the AI is called. A repeat
-      // starts after this step: writing again would bring back what the person has removed.
-      const outcome = await store.writeOnce(async (): Promise<WrittenLines> => {
-        const { report, waiting } = await writePlan(prisma, context, plan);
-        return { report, waiting: waiting.map(({ index }) => index) };
-      });
-      // Another copy may have finished during the search: its answer is the answer.
-      if (!outcome.written) return NextResponse.json(outcome.response);
-      written = outcome.written;
-    }
-    const { report } = written;
-    const waiting = written.waiting.map((index) => tasks[index]);
+    // The existing cards and confirmed products are committed before the AI is called.
+    const done = stored ?? (await writeStep(context, tasks));
+    if (done instanceof Response) return done;
+    if (done.response) return NextResponse.json(done.response);
 
+    // From here on the list may have new rows, so no failure may hide them behind a general error.
+    const { report } = done.written;
+    const waiting = done.written.waiting.map((index) => tasks[index]);
     const onlyAi = report.added.length === 0 && report.unresolved.length === 0;
+    // An answer with a refusal or an unknown outcome is not the last one.
+    let final = waiting.length === 0;
     if (waiting.length > 0) {
-      const parsed = await parseWithAi({ request, user, context, tasks: waiting, store });
+      const parsed = await parseWithAi({ request, user, context, tasks: waiting, stored: done });
       if (parsed instanceof Response) {
         // Nothing else to report: the refusal itself is the answer, as it always was.
         if (onlyAi) return parsed;
@@ -178,14 +169,24 @@ async function importListText(request: Request) {
       } else if (parsed === 'unknown') {
         report.unresolved.push(...unanswered(waiting, 'unknown', t('api.import.aiUnknown')));
       } else {
-        report.unresolved.push(
-          ...(await proposeParsed(context, waiting, parsed.products, new Set(parsed.shownIds)))
-        );
+        try {
+          const shownIds = new Set(parsed.parse.shownIds);
+          report.unresolved.push(
+            ...(await proposeParsed(context, waiting, parsed.parse.products, shownIds))
+          );
+          final = parsed.saved;
+        } catch (error) {
+          if (onlyAi) throw error;
+          console.error('Error searching for the parsed lines:', textAiErrorCode(error));
+          report.unresolved.push(
+            ...unanswered(waiting, 'unavailable', t('api.import.aiUnavailable'))
+          );
+        }
       }
     }
     report.unresolved.sort((a, b) => a.line - b.line);
 
-    if (report.added.length > 0) {
+    if (done.ownWrite && report.added.length > 0) {
       try {
         await recordFunnelEvent({
           type: 'ITEM_ADD',
@@ -197,6 +198,7 @@ async function importListText(request: Request) {
       }
     }
 
+    const createdIds = report.created.map((product) => product.id);
     const response = {
       message: t('api.import.summary', {
         added: report.added.length,
@@ -205,62 +207,87 @@ async function importListText(request: Request) {
       }),
       results: {
         ...report,
-        ...(report.created.length > 0 && {
-          emojiOffer: await offerPendingEmoji(
-            user.id,
-            report.created.map((product) => product.id),
-            listId
-          ),
+        ...(createdIds.length > 0 && {
+          emojiOffer: await offerPendingEmoji(user.id, createdIds, listId),
         }),
       },
     };
-    const final = !report.unresolved.some(({ kind }: ImportIssue) =>
-      ['unavailable', 'unknown'].includes(kind)
-    );
-    if (final) await store.saveResponse(fingerprint, response);
+    if (final) await saveResponse(step, response);
     return NextResponse.json(response);
   } catch (error) {
+    if (error instanceof ImportReusedError) return conflict('IMPORT_REUSED', 'requestReused');
     if (error instanceof ImportListGoneError) {
       return NextResponse.json({ error: t('api.import.listNotFound') }, { status: 404 });
-    }
-    if (error instanceof AiInputTooLargeError) {
-      return NextResponse.json({ error: t('api.import.payloadTooLarge') }, { status: 413 });
     }
     console.error('Error importing list:', textAiErrorCode(error));
     return NextResponse.json({ error: t('api.import.importFailed') }, { status: 500 });
   }
 }
 
+/** Searches for the lines and writes what may be written; the first step that can change the list. */
+async function writeStep(
+  context: ImportContext,
+  tasks: LineTask[]
+): Promise<StoredStep | Response> {
+  let searched = false;
+  try {
+    const plan = await planLines(context, tasks);
+    searched = true;
+    const written = await writePlan(prisma, context, plan);
+    if (written.ownWrite) await deleteExpiredImportSteps();
+    return written;
+  } catch (error) {
+    // The step may be written all the same: by another copy, or when the answer to COMMIT was lost.
+    const stored = await readImportStep(context.step).catch((reason: unknown) => {
+      if (reason instanceof ImportReusedError) throw reason;
+      return null;
+    });
+    if (stored) return stored;
+    if (searched) throw error;
+    console.error('Error searching for the imported lines:', textAiErrorCode(error));
+    const t = getServerTranslator(context.locale);
+    return NextResponse.json(
+      { code: 'IMPORT_SEARCH_FAILED', error: t('api.import.searchFailed') },
+      { status: 503 }
+    );
+  }
+}
+
 /**
- * One paid call for all lines without a match. A `Response` is a refusal before or by the
- * provider; `unknown` means that a call was started and its result is not available.
+ * One paid call for all lines without a match; never throws. A `Response` is a refusal before or by
+ * the provider; `unknown` means that a call was started and its result is not available.
  */
 async function parseWithAi({
   request,
   user,
   context,
   tasks,
-  store,
+  stored,
 }: {
   request: Request;
   user: { id: string; role?: string | null; isGuest?: boolean };
   context: ImportContext;
   tasks: LineTask[];
-  store: ImportRequestStore;
-}): Promise<SavedParse | Response | 'unknown'> {
-  const locale = getRequestLocale(request);
+  stored: StoredStep;
+}): Promise<{ parse: SavedParse; saved: boolean } | Response | 'unknown'> {
+  const { categories, step, locale } = context;
   const t = getServerTranslator(locale);
-  const { categories } = context;
 
-  const claim = await store.claimParse(isSavedParse);
-  if (claim.state === 'done') return claim.result;
-  if (claim.state === 'unknown') return 'unknown';
+  const known = ({ parse, parseStarted }: StoredStep) =>
+    parse ? { parse, saved: true } : parseStarted ? ('unknown' as const) : null;
+  const before = known(stored);
+  if (before) return before;
 
-  let dispatched = false;
+  /** Nobody was called by this copy. Another one may have started the call meanwhile. */
   const refuse = async (response: Response) => {
-    // Once the provider was called the claim stays: a repeat must not pay on its own.
-    if (!dispatched) await store.releaseParse();
-    return response;
+    const now = await readImportStep(step).catch(() => null);
+    return (now && known(now)) ?? response;
+  };
+  let dispatched = false;
+  // The quota and the budget have agreed by now; without the claim both are given back.
+  const beforeCall = async () => {
+    if (!(await claimParse(step))) throw new ParseTakenError();
+    dispatched = true;
   };
   try {
     const userLimit = await checkRateLimit({
@@ -272,14 +299,10 @@ async function parseWithAi({
 
     const apiKey = process.env.GOOGLE_GENAI_API_KEY || process.env.GEMINI_API_KEY;
     if (!apiKey) {
-      return await refuse(
-        NextResponse.json({ error: t('api.import.aiNotConfigured') }, { status: 500 })
-      );
+      return NextResponse.json({ error: t('api.import.aiNotConfigured') }, { status: 500 });
     }
     if (categories.length === 0) {
-      return await refuse(
-        NextResponse.json({ error: t('api.import.noCategories') }, { status: 400 })
-      );
+      return NextResponse.json({ error: t('api.import.noCategories') }, { status: 400 });
     }
 
     // The model may point at a catalogue product it was shown, for example by a synonym the
@@ -305,21 +328,24 @@ async function parseWithAi({
     const analysis = await runTextAiCall(
       { id: user.id, role: user.role, isGuest: user.isGuest },
       locale,
-      () => {
-        dispatched = true;
-        return parseShoppingListText({ apiKey, lines, categories, catalog });
-      },
+      () => parseShoppingListText({ apiKey, lines, categories, catalog, beforeCall }),
       { maxPromptTokens: estimateShoppingListPromptTokens({ lines, categories, catalog }) }
     );
-    if (analysis instanceof Response) return await refuse(analysis);
+    if (analysis instanceof Response) return dispatched ? analysis : await refuse(analysis);
 
-    const result = { products: analysis.products, shownIds: catalog.map((product) => product.id) };
-    await store.saveParse(result);
-    return result;
+    const { products } = analysis;
+    const parse = { products, shownIds: catalog.map((product) => product.id) };
+    return { parse, saved: await saveParse(step, parse) };
   } catch (error) {
-    if (!dispatched) await store.releaseParse();
-    if (!dispatched || error instanceof AiInputTooLargeError) throw error;
-    console.error('Import AI call ended without a result:', textAiErrorCode(error));
-    return 'unknown';
+    if (dispatched) {
+      console.error('Import AI call ended without a result:', textAiErrorCode(error));
+      return 'unknown';
+    }
+    if (!(error instanceof ParseTakenError)) {
+      console.error('Import AI call was not started:', textAiErrorCode(error));
+    }
+    const tooLarge = error instanceof AiInputTooLargeError;
+    const message = t(tooLarge ? 'api.import.payloadTooLarge' : 'api.import.aiUnavailable');
+    return refuse(NextResponse.json({ error: message }, { status: tooLarge ? 413 : 503 }));
   }
 }

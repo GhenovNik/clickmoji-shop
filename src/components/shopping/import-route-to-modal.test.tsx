@@ -51,6 +51,11 @@ vi.mock('@/lib/services/product-search', () => ({
   visibleProductCards: (input: { ids: string[]; userId: string }) =>
     state.catalog.search.visibleProductCards(input),
 }));
+// The cleanup is covered by the import tests; here only the quota is refunded with a raw query.
+vi.mock('@/lib/services/import-request-store', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/services/import-request-store')>()),
+  deleteExpiredImportSteps: async () => undefined,
+}));
 vi.mock('@/lib/prisma', () => ({
   prisma: new Proxy(
     {},

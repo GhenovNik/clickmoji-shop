@@ -34,7 +34,10 @@ vi.mock('@/lib/auth-security', async (importOriginal) => {
 });
 
 vi.mock('@/lib/services/ai-products', () => ({
-  parseShoppingListText: doubles.parseShoppingListText,
+  parseShoppingListText: async (input: { beforeCall?: () => Promise<void> }) => {
+    await input.beforeCall?.();
+    return doubles.parseShoppingListText(input);
+  },
   analyzeSmartProduct: doubles.analyzeSmartProduct,
   processProductBatch: doubles.processProductBatch,
 }));
@@ -56,11 +59,19 @@ vi.mock('@/lib/services/product-search', () => ({
   visibleProductCards: async () => new Map(),
 }));
 
-vi.mock('@/lib/prisma', () => ({
+// The cleanup is covered by the import tests; here only the quota is refunded with a raw query.
+vi.mock('@/lib/services/import-request-store', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/services/import-request-store')>()),
+  deleteExpiredImportSteps: async () => undefined,
+}));
+vi.mock('@/lib/prisma', async () => ({
   prisma: {
+    importRequest: (await import('@/test/fake-import-requests')).createFakeImportRequests()
+      .importRequest,
     // INSERT ... ON CONFLICT DO UPDATE ... WHERE ... RETURNING ...
     $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join('?');
+      if (sql.includes('import_requests')) return [{ steps: 0, bytes: 0, next: null }];
       if (sql.includes('ai_monthly_budgets')) {
         if (doubles.budget.fail) {
           throw new Error('relation "ai_monthly_budgets" does not exist');

@@ -77,7 +77,8 @@ vi.mock('@/lib/services/product-search', () => ({
     ),
 }));
 
-vi.mock('@/lib/prisma', () => {
+vi.mock('@/lib/prisma', async () => {
+  const { createFakeImportRequests } = await import('@/test/fake-import-requests');
   type Row = Record<string, unknown>;
   function matches(row: Row, where: Row): boolean {
     return Object.entries(where).every(([key, value]) => {
@@ -91,6 +92,7 @@ vi.mock('@/lib/prisma', () => {
   }
   return {
     prisma: {
+      importRequest: createFakeImportRequests().importRequest,
       user: {
         findUnique: async () => ({ ...state.user, createdProductsCount: 0 }),
         updateMany: async () => ({ count: 1 }),
@@ -99,7 +101,8 @@ vi.mock('@/lib/prisma', () => {
         findUnique: async ({ where }: { where: Row }) =>
           where.userId === state.listOwner ? { id: where.id } : null,
       },
-      $queryRaw: async () => [{ id: 'list-1' }],
+      // The locked list, and no stored import steps.
+      $queryRaw: async () => [{ id: 'list-1', steps: 0, bytes: 0 }],
       $executeRaw: async () => 1,
       async $transaction(run: (tx: unknown) => Promise<unknown>) {
         const before = [...state.products];

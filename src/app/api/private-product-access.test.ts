@@ -75,8 +75,10 @@ vi.mock('@/lib/services/product-search', () => {
   return search;
 });
 
-vi.mock('@/lib/prisma', () => ({
+vi.mock('@/lib/prisma', async () => ({
   prisma: {
+    importRequest: (await import('@/test/fake-import-requests')).createFakeImportRequests()
+      .importRequest,
     list: {
       findUnique: async () => ({ id: 'list-b', userId: 'user-b' }),
     },
@@ -94,8 +96,8 @@ vi.mock('@/lib/prisma', () => ({
       createManyAndReturn: async ({ data }: { data: Array<{ productId: string }> }) =>
         Promise.all(data.map((row) => doubles.createItem({ data: row }))),
     },
-    // List row lock taken before items are inserted (lockOwnedList).
-    $queryRaw: async () => [{ id: 'list-b', name: 'Покупки' }],
+    // List row lock taken before items are inserted (lockOwnedList), and no stored import steps.
+    $queryRaw: async () => [{ id: 'list-b', name: 'Покупки', steps: 0, bytes: 0 }],
     $executeRaw: async () => 1,
     $transaction: async (run: (tx: unknown) => unknown) => {
       const { prisma } = await import('@/lib/prisma');

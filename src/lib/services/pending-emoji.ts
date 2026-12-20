@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { activeImageModelSelection, resolveImagePricingConfig } from '@/lib/ai-pricing';
 import { prisma } from '@/lib/prisma';
 import { visibleProductsWhere } from '@/lib/product-visibility';
-import { sharedRedis as redis, sharedRedisConfigured } from './shared-redis';
 import { canonicalStoredImageKey } from './stored-image-references';
 
 const SCOPE_SECONDS = 7 * 24 * 60 * 60;
@@ -13,6 +12,32 @@ const scopeKey = (scope: string) => `pending-emoji:scope:${scope}`;
 const attemptKey = (id: string) => `pending-emoji:attempt:${id}`;
 
 type Scope = { userId: string; ids: string[]; listId?: string };
+
+function redisConfig() {
+  const url = process.env.UPSTASH_REDIS_REST_URL;
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
+  return url && token ? { url, token } : null;
+}
+
+// The shared Redis already used for rate limiting is required here. A local fallback would
+// let two server instances dispatch the same request.
+async function redis<T>(...command: Array<string | number>): Promise<T> {
+  const config = redisConfig();
+  if (!config) throw new Error('Shared attempt store unavailable');
+  const response = await fetch(config.url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${config.token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(command),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(3000),
+  });
+  if (!response.ok) throw new Error('Shared attempt store unavailable');
+  const data: { result: T; error?: unknown } = await response.json();
+  if (data.error || !Object.hasOwn(data, 'result')) {
+    throw new Error('Shared attempt store operation failed');
+  }
+  return data.result;
+}
 
 export function pendingEmojiProviderAvailable() {
   if (!process.env.GOOGLE_GENAI_API_KEY?.trim()) return false;
@@ -26,7 +51,7 @@ export function pendingEmojiProviderAvailable() {
 
 export async function offerPendingEmoji(userId: string, ids: string[], listId?: string) {
   const available = pendingEmojiProviderAvailable();
-  if (sharedRedisConfigured()) {
+  if (redisConfig()) {
     try {
       const scope = randomUUID();
       const created = await redis(
