@@ -1,6 +1,5 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import '@/test/available-ai-redis';
 import type { PrismaClient } from '@prisma/client';
 
 // No API answer shows the stored emoji of a product, a variant or a history snapshot (AGE-1979,

@@ -26,7 +26,7 @@ const instance = globalThis as typeof globalThis & { clickmojiRedisConfigWarned?
 class RedisConfigurationError extends Error {}
 class RedisResponseError extends Error {}
 
-function reportRedisFailure(error: unknown, action: string) {
+function reportRedisFailure(error: unknown) {
   // Node fetch wraps DNS errors in TypeError.cause. Never print the host or the raw error.
   const causes = [error, (error as Error | null)?.cause];
   const codes = causes.map((reason) => (reason as NodeJS.ErrnoException | null)?.code);
@@ -45,14 +45,14 @@ function reportRedisFailure(error: unknown, action: string) {
     console.warn(
       `Upstash Redis configuration error (${reason}): ` +
         'check UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN. ' +
-        'Rate limits fall back to memory; paid AI requires Redis.'
+        'Using per-instance memory for rate limits.'
     );
     return;
   }
   const knownCodes = ['EAI_AGAIN', 'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT'];
   const code = knownCodes.find((value) => codes.includes(value));
   const detail = error instanceof RedisResponseError ? error.message : (code ?? 'request failed');
-  console.error(action, detail);
+  console.error('Distributed rate limit failed, using memory fallback:', detail);
 }
 
 function cleanupRateLimitStore(now: number) {
@@ -124,7 +124,7 @@ function readPipelineCounter(body: unknown): { count: number; ttl: number } {
   return { count: count as number, ttl: ttl as number };
 }
 
-async function upstashPipeline(commands: (string | number)[][]): Promise<unknown> {
+async function checkRateLimitUpstash({ key, limit, windowMs }: RateLimitOptions) {
   if (!upstashUrl || !upstashToken) {
     throw new RedisConfigurationError('missing REST URL or token');
   }
@@ -135,7 +135,11 @@ async function upstashPipeline(commands: (string | number)[][]): Promise<unknown
       Authorization: `Bearer ${upstashToken}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify(commands),
+    body: JSON.stringify([
+      ['INCR', key],
+      ['PTTL', key],
+      ['PEXPIRE', key, windowMs, 'NX'],
+    ]),
     cache: 'no-store',
     // An address that does not answer must not hold every limited request (AGE-1542).
     signal: AbortSignal.timeout(1000),
@@ -147,36 +151,9 @@ async function upstashPipeline(commands: (string | number)[][]): Promise<unknown
   if (!response.ok) {
     throw new RedisResponseError(`HTTP ${response.status}`);
   }
-  return response.json();
-}
 
-// Do not consume an hourly unit or cache a successful check across paid operations.
-export async function isAiQuotaRedisAvailable(): Promise<boolean> {
-  try {
-    const body = await upstashPipeline([['PING']]);
-    if (
-      !Array.isArray(body) ||
-      body.length !== 1 ||
-      body[0]?.result !== 'PONG' ||
-      body[0].error !== undefined
-    ) {
-      throw new RedisResponseError('Invalid Redis PING reply');
-    }
-    return true;
-  } catch (error) {
-    reportRedisFailure(error, 'Redis unavailable, refusing paid AI');
-    return false;
-  }
-}
-
-async function checkRateLimitUpstash({ key, limit, windowMs }: RateLimitOptions) {
-  const body = await upstashPipeline([
-    ['INCR', key],
-    ['PTTL', key],
-    ['PEXPIRE', key, windowMs, 'NX'],
-  ]);
   // A pipeline answers HTTP 200 even when one of its commands failed.
-  const { count, ttl } = readPipelineCounter(body);
+  const { count, ttl } = readPipelineCounter(await response.json().catch(() => null));
   const now = Date.now();
   const resetAt = now + (ttl > 0 ? ttl : windowMs);
 
@@ -244,7 +221,7 @@ export async function checkRateLimit(options: RateLimitOptions) {
   try {
     return await checkRateLimitUpstash(options);
   } catch (error) {
-    reportRedisFailure(error, 'Distributed rate limit failed, using memory fallback');
+    reportRedisFailure(error);
     return checkRateLimitMemory(options);
   }
 }

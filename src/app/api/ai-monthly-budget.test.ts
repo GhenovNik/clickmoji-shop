@@ -44,11 +44,7 @@ vi.mock('@/lib/auth', () => ({
 
 vi.mock('@/lib/auth-security', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/auth-security')>();
-  return {
-    ...actual,
-    isAiQuotaRedisAvailable: async () => true,
-    checkRateLimit: async () => ({ allowed: true, remaining: 10, resetAt: 0 }),
-  };
+  return { ...actual, checkRateLimit: async () => ({ allowed: true, remaining: 10, resetAt: 0 }) };
 });
 
 vi.mock('@google/genai', () => ({

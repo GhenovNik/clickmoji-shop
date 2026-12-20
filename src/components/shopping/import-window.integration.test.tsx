@@ -1,12 +1,11 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import '@/test/available-ai-redis';
 import type { PrismaClient } from '@prisma/client';
 import { renderWithIntl } from '@/test/intl';
 
 // AC-17: the import window, the real POST /api/lists/import-text and a real PostgreSQL. Only the AI
-// provider, Redis, the session and the network between the window and the route are faked: the network
+// provider, the session and the network between the window and the route are faked: the network
 // carries a step out and loses its answer. Opt-in: set INTEGRATION_DATABASE_URL to a disposable,
 // migrated database.
 

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { getServerTranslator, isAiQuotaRedisAvailable } from '@/lib/auth-security';
+import { getServerTranslator } from '@/lib/auth-security';
 import type { Locale } from '@/i18n/config';
 import {
   AI_MONTHLY_BUDGET_USD_ENV,
@@ -17,16 +17,15 @@ import { AiCostUnboundedError } from '@/lib/services/emoji-errors';
 
 // Daily budget of paid AI calls per user, kept in PostgreSQL so that every server instance
 // shares it, plus a shared persistent monthly monetary cap across all users and instances.
-// Hourly limits can fall back to memory. Paid operations require a separate Redis check:
-// import-text takes its hourly unit only inside the dispatch claim, after both reservations.
+// The hourly `checkRateLimit` limits stay in front of it; without Upstash they are
+// counted per instance and reset on a cold start, so on their own they do not bound spend.
 //
 // A text unit is one successful logical operation (including retries/fallback and parsing);
 // text-ai-call compensates failed operations. Images keep one unit per paid attempt. The daily
 // window is the UTC calendar day; the monthly monetary window is the UTC calendar month.
 // Routes that take units:
 // - POST /api/lists/import-text: 1 (text analysis)
-// - POST /api/products/smart-create: 1 (text analysis)
-// - POST /api/admin/products/pending-emoji: 1 (image)
+// - POST /api/products/smart-create: 1 (text analysis) + 1 (custom image, only when needed)
 // - POST /api/emoji/generate (admin): 1 (image)
 // - POST /api/products/bulk-import (admin): 1 (text analysis of the whole batch)
 //
@@ -96,8 +95,9 @@ export async function reserveAiCall({
 /**
  * Route helper: null when the paid call may proceed, otherwise the response to return instead of
  * making it: 403 when paid AI is off for the role, 429 when today's call budget is used up,
- * 503 when Redis is unavailable or the shared cap is exhausted, misconfigured, or cannot be checked
- * (database error, migration not applied).
+ * 503 when the shared monthly monetary cap is exhausted, misconfigured, or cannot be checked
+ * (database error, migration not applied). A route that has already made a paid call may treat a
+ * non-null result as "skip the optional next call" instead (smart-create's image), see docs/ai.md.
  */
 export async function enforceAiQuota(
   user: { id: string; role: Role; isGuest?: boolean },
@@ -142,10 +142,6 @@ export async function enforceAiQuota(
       return NextResponse.json({ error: t('api.aiQuota.unavailable') }, { status: 503 });
     }
     throw error;
-  }
-
-  if (!(await isAiQuotaRedisAvailable())) {
-    return NextResponse.json({ error: t('api.aiQuota.checkFailed') }, { status: 503 });
   }
 
   let monthlyDecision: Awaited<ReturnType<typeof reserveMonthlyAiBudget>>;

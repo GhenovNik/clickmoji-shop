@@ -63,7 +63,7 @@ function barrier() {
   return { open, passed };
 }
 
-// These scenarios vary the hourly pipeline independently of the daily Redis preflight.
+// The only use of Redis by an import is the hourly limit: INCR, PTTL, PEXPIRE in one pipeline.
 const hourlyCounts = new Map<string, number>();
 const workingRedis = vi.fn(async (_url: string, init: { body: string }) => {
   const [[, key]] = JSON.parse(init.body) as string[][];
@@ -93,13 +93,10 @@ describe.skipIf(!url)('POST /api/lists/import-text on PostgreSQL', () => {
   let stranger: string;
   const clients: PrismaClient[] = [];
 
-  async function startInstance(healthyPreflight = true): Promise<Instance> {
+  async function startInstance(): Promise<Instance> {
     vi.resetModules();
-    const security = await import('@/lib/auth-security');
-    // The hourly tests simulate a later outage inside the claim, after a successful preflight.
-    if (healthyPreflight) vi.spyOn(security, 'isAiQuotaRedisAvailable').mockResolvedValue(true);
     const { POST } = await import('./route');
-    const { checkRateLimit } = security;
+    const { checkRateLimit } = await import('@/lib/auth-security');
     const { prisma, hooks } = (await import('@/lib/prisma')) as unknown as {
       prisma: PrismaClient;
       hooks: PrismaHooks;
@@ -280,16 +277,6 @@ describe.skipIf(!url)('POST /api/lists/import-text on PostgreSQL', () => {
     const list = await db.list.create({ data: { userId: stranger, name: 'Чужой' } });
     expect((await send({ text: milk, listId: list.id })).status).toBe(404);
     expect(await db.item.count({ where: { listId: list.id } })).toBe(0);
-  });
-
-  it('keeps catalogue writes but refuses paid lines when Redis is missing', async () => {
-    const unavailable = await startInstance(false);
-    const result = await send(mixed(), unavailable);
-    expect(result.status).toBe(200);
-    expect(result.unresolved).toMatchObject([{ text: soda, kind: 'unavailable' }]);
-    expect(await items()).toEqual(milkRow);
-    expect(provider.prompts).toEqual([]);
-    expect(await db.aiUsageCounter.count({ where: { userId: provider.userId } })).toBe(0);
   });
 
   const noRedis = { address: '', answer: undefined };

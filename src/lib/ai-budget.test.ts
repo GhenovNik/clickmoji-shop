@@ -1,6 +1,5 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import '@/test/available-ai-redis';
 
 const ZERO = BigInt(0);
 

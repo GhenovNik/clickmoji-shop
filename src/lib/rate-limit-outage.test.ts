@@ -12,7 +12,7 @@ const offline = new TypeError('fetch failed', {
 
 beforeEach(() => {
   vi.resetModules();
-  query.mockReset().mockResolvedValue([{ count: 1, reservedMicroUsd: 1, spentMicroUsd: 0 }]);
+  query.mockReset();
   vi.stubGlobal('clickmojiRedisConfigWarned', undefined);
   vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://redis.invalid');
   vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'synthetic-token');
@@ -42,14 +42,29 @@ describe('distributed rate limit outages', () => {
     expect(fetch).toHaveBeenCalledTimes(4);
   });
 
-  it('denies a daily reservation on ENOTFOUND even after a memory fallback', async () => {
+  it.each(['text', 'image'])('keeps %s AI on PostgreSQL during ENOTFOUND', async (kind) => {
     vi.mocked(fetch).mockRejectedValue(offline);
+    vi.stubEnv('AI_DAILY_CALLS_PER_USER', '1');
+    vi.stubEnv('AI_MONTHLY_BUDGET_USD', '10');
+    const balance = [{ reservedMicroUsd: 0, spentMicroUsd: 0 }];
+    query
+      .mockResolvedValueOnce(balance)
+      .mockResolvedValueOnce([{ count: 1 }])
+      .mockResolvedValueOnce(balance);
     const { checkRateLimit } = await import('./auth-security');
-    const { enforceAiQuota } = await import('./ai-quota');
+    const { runTextAiCall } = await import('./text-ai-call');
+    const { runImageAiCall } = await import('./image-ai-call');
+    const run = kind === 'text' ? runTextAiCall : runImageAiCall;
+    const operation = vi.fn(async () => 'ok');
     expect((await checkRateLimit(hourly)).allowed).toBe(true);
-    const denied = await enforceAiQuota({ id: 'user', role: 'USER' }, 'en');
-    expect(denied?.status).toBe(503);
-    expect(query).not.toHaveBeenCalled();
+    expect(await run({ id: 'user', role: 'USER' }, 'en', operation)).toBe('ok');
+    expect(operation).toHaveBeenCalledOnce();
+    expect(query.mock.calls.map(([sql]) => sql.join('?'))).toEqual([
+      expect.stringContaining('INSERT INTO ai_monthly_budgets'),
+      expect.stringContaining('INSERT INTO ai_usage_counters'),
+      expect.stringContaining('UPDATE ai_monthly_budgets'),
+    ]);
+    expect(fetch).toHaveBeenCalledOnce();
     expect(console.warn).toHaveBeenCalledTimes(1);
     expect(console.error).not.toHaveBeenCalled();
   });
@@ -65,20 +80,19 @@ describe('distributed rate limit outages', () => {
     expect(console.warn).toHaveBeenCalledTimes(1);
     expect(console.warn).toHaveBeenCalledWith(expect.stringContaining(String(status)));
     expect(console.error).toHaveBeenCalledTimes(2);
+    expect(console.error).toHaveBeenNthCalledWith(1, expect.any(String), 'EAI_AGAIN');
+    expect(console.error).toHaveBeenNthCalledWith(2, expect.any(String), 'HTTP 503');
   });
 
   it.each(['UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN'])(
-    'warns once and refuses paid AI without %s',
+    'warns once and counts in memory without %s',
     async (name) => {
       vi.stubEnv(name, '');
       const { checkRateLimit } = await import('./auth-security');
-      const { enforceAiQuota } = await import('./ai-quota');
       expect((await checkRateLimit(login)).allowed).toBe(true);
       expect((await checkRateLimit(login)).allowed).toBe(false);
-      const denied = await enforceAiQuota({ id: 'user', role: 'USER' }, 'en');
-      expect(denied?.status).toBe(503);
-      expect(query).not.toHaveBeenCalled();
       expect(console.warn).toHaveBeenCalledTimes(1);
+      expect(console.error).not.toHaveBeenCalled();
       expect(fetch).not.toHaveBeenCalled();
     }
   );

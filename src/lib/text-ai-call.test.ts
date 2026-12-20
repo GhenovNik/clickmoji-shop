@@ -1,6 +1,5 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import '@/test/available-ai-redis';
 
 const state = vi.hoisted(() => ({
   counters: new Map<string, number>(),

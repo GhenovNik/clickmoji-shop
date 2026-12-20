@@ -11,7 +11,6 @@
     "unavailable": "The recognition service is overloaded right now. Please try again in a minute."
   },
   "aiQuota": {
-    "checkFailed": "We could not check your daily AI limit. Please try again later.",
     "unavailable": "AI is temporarily unavailable. Please try again later.",
     "monthlyUnavailable": "AI features are temporarily unavailable. Please try again later.",
     "disabled": "AI features are turned off for this role.",

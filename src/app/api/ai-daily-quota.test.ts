@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { newImportRequestId } from '@/lib/import-request';
 
 // Paid text calls reachable by a regular user take a unit of the shared daily budget before
@@ -15,7 +15,6 @@ const doubles = vi.hoisted(() => ({
   generateAndUploadEmojiAsset: vi.fn(),
   createProduct: vi.fn(),
   budget: {
-    reservations: 0,
     used: 0,
     fail: false,
     failAfter: Infinity,
@@ -78,7 +77,6 @@ vi.mock('@/lib/prisma', async () => ({
           throw new Error('relation "ai_monthly_budgets" does not exist');
         }
         if (sql.includes('INSERT INTO ai_monthly_budgets')) {
-          doubles.budget.reservations += 1;
           if (doubles.budget.fail || doubles.budget.used >= doubles.budget.failAfter) {
             throw new Error('relation "ai_monthly_budgets" does not exist');
           }
@@ -154,8 +152,6 @@ vi.mock('@/lib/prisma', async () => ({
   },
 }));
 
-vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://redis.invalid');
-vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'synthetic-token');
 const importText = await import('@/app/api/lists/import-text/route');
 const smartCreate = await import('@/app/api/products/smart-create/route');
 const emojiGenerate = await import('@/app/api/emoji/generate/route');
@@ -163,7 +159,6 @@ const bulkImport = await import('@/app/api/products/bulk-import/route');
 const { prisma } = await import('@/lib/prisma');
 const { aiDailyLimit } = await import('@/lib/ai-quota');
 const { GoogleTextUnavailableError } = await import('@/lib/services/text-ai-errors');
-vi.unstubAllEnvs();
 
 const post = (body: unknown, locale = 'ru') =>
   new Request('http://localhost/', {
@@ -187,21 +182,14 @@ const runBulkImport = (locale = 'ru') =>
 const asAdmin = () =>
   doubles.requireUser.mockResolvedValue({ session: { user: { id: 'admin-1', role: 'ADMIN' } } });
 
-afterEach(() => vi.unstubAllGlobals());
-
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async () => Response.json([{ result: 'PONG' }]))
-  );
   doubles.analyzeSmartProduct.mockReset();
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   delete process.env.AI_DAILY_CALLS_PER_USER;
   delete process.env.AI_DAILY_CALLS_PER_ADMIN;
   delete process.env.AI_MONTHLY_BUDGET_USD;
   process.env.GOOGLE_GENAI_API_KEY = 'synthetic-google-genai-key-for-tests';
-  doubles.budget.reservations = 0;
   doubles.budget.used = 0;
   doubles.budget.monthlyReserved = BigInt(0);
   doubles.budget.monthlySpent = BigInt(0);
@@ -247,42 +235,6 @@ const textRoutes = [
   { name: 'smart-create', run: runSmartCreate, provider: doubles.analyzeSmartProduct },
   { name: 'bulk-import', run: runBulkImport, provider: doubles.processProductBatch },
 ];
-
-describe('daily AI budget requires Redis even when PostgreSQL is healthy', () => {
-  for (const route of textRoutes) {
-    it(`${route.name}: denies paid work before reservations and retries Redis`, async () => {
-      asAdmin();
-      vi.mocked(fetch).mockRejectedValueOnce(new TypeError('fetch failed'));
-      const denied = await route.run('en');
-      expect(denied.status).toBe(503);
-      expect(await denied.json()).toEqual({
-        error: 'We could not check your daily AI limit. Please try again later.',
-      });
-      expect(route.provider).not.toHaveBeenCalled();
-      expect(doubles.budget).toMatchObject({ reservations: 0, used: 0 });
-      expect((await route.run('en')).status).toBe(200);
-      expect(route.provider).toHaveBeenCalledTimes(1);
-      expect(doubles.budget.used).toBe(1);
-      expect(fetch).toHaveBeenCalledTimes(2);
-      expect(fetch).toHaveBeenCalledWith(
-        'https://redis.invalid/pipeline',
-        expect.objectContaining({ body: JSON.stringify([['PING']]), cache: 'no-store' })
-      );
-    });
-  }
-
-  it('refuses image generation on an HTTP 200 command error', async () => {
-    asAdmin();
-    vi.mocked(fetch).mockResolvedValueOnce(Response.json([{ error: 'unavailable' }]));
-    const denied = await runEmojiGenerate();
-    expect(denied.status).toBe(503);
-    expect(await denied.json()).toEqual({
-      error: 'Не удалось проверить дневной лимит AI-запросов. Попробуйте позже.',
-    });
-    expect(doubles.generateEmojiImage).not.toHaveBeenCalled();
-    expect(doubles.budget).toMatchObject({ reservations: 0, used: 0 });
-  });
-});
 
 describe('successful logical text operations', () => {
   it('allows a 60-second route duration for all three text operations', () => {
