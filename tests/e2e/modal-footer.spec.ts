@@ -51,6 +51,10 @@ async function goToLists(page: Page) {
   await expect(page).toHaveURL('/lists');
 }
 
+// The service worker claims the page while a test runs. In WebKit the requests of a claimed page
+// skip page.route and reach the real server.
+test.use({ serviceWorkers: 'block' });
+
 const browserErrors = new WeakMap<Page, string[]>();
 
 for (const height of [667, 812]) {
