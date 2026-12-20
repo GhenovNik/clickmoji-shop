@@ -355,16 +355,20 @@ not answer within one second or answers with something unusable, the request goe
 
 On one instance, whatever Redis does between the attempts, the same request returns the former
 result, a simultaneous copy does not start a second call, and the same id with another text is
-refused (`409`). With Redis the same holds for all instances. If a call was started, here or on
+refused (`409`). All copies on one instance wait for the same answer of Redis before any work, so none
+of them acts on a text that Redis may still refuse or an answer it may still return. With Redis the
+same holds for all instances: it keeps the text, what was written before the AI step, the parse and
+the final answer, and is asked again right before the write. If a call was started, here or on
 another instance, and its result cannot be read, the line is reported as `unknown` and the server
 does not call again. A request older than 24 hours is refused (`409`).
 
 The memory drops nothing before its time (48 hours): neither the text of a request, nor what it has
 written, nor its answer. A repeat therefore returns the stored answer and does not bring back a row
-that the person has removed since. The memory is bounded by refusing instead: a user with 1000 live
+that the person has removed since. Its growth is stopped by refusing instead: a user with 1000 live
 requests, or with 16 MB of stored (packed) answers, gets `429` for a new request before any search,
-write or AI call, until the oldest one expires. Repeats of known requests are not refused. For
-scale: one press in the window takes about 0.2 KB, a list of 30 lines about 30 KB, the largest text
+write or AI call, until the oldest one expires. Repeats of known requests are not refused. The 16 MB
+are a soft threshold checked when a new request is admitted, not a hard bound of the memory: no space
+is reserved, so requests admitted before may still store their answers above it. For scale: one press in the window takes about 0.2 KB, a list of 30 lines about 30 KB, the largest text
 allowed up to about 1 MB.
 
 These hold in every case, with or without a record:
@@ -376,6 +380,11 @@ These hold in every case, with or without a record:
 **Accepted limitation.** Without Redis the record is known to one instance only, and an instance may
 be restarted. A repeat that reaches another instance may therefore pay for a second parse. It
 still writes no row twice, but it does not know that the person has removed one and may add it again.
+The same applies to whatever was done while Redis did not answer, also after it is back.
+
+Even with Redis, the rows and the note about them are in two stores and cannot be committed together.
+Two copies on two instances never leave two rows. But if one copy commits, and the person removes the
+row between the last question of the other copy to Redis and its own write, the row comes back.
 
 ## Rate limits and daily budget
 

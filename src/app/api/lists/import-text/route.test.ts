@@ -69,7 +69,7 @@ vi.mock('@/lib/prisma', () => ({
 }));
 
 const { POST } = await import('./route');
-const { forgetImportRequests, MAX_LIVE_IMPORTS_PER_USER } =
+const { forgetImportRequests, importRequestStore, MAX_LIVE_IMPORTS_PER_USER } =
   await import('@/lib/services/import-request-store');
 
 type Body = {
@@ -80,8 +80,11 @@ type Body = {
   locale?: string;
 };
 
-async function send({ requestId = newImportRequestId(), locale = 'en', ...body }: Body) {
-  const response = await POST(
+async function send(
+  { requestId = newImportRequestId(), locale = 'en', ...body }: Body,
+  post = POST
+) {
+  const response = await post(
     new Request('http://localhost/api/lists/import-text', {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie: `NEXT_LOCALE=${locale}` },
@@ -567,6 +570,267 @@ describe('FR-10: the same request again', () => {
     expect(items()).toEqual([['milk', '2 л']]);
   });
 
+  /** The route with an empty memory of its own; the database and Redis stay shared. */
+  const otherInstance = async () => {
+    vi.resetModules();
+    return (await import('./route')).POST;
+  };
+  const lostParse = () => {
+    doubles.reply = () => {
+      throw new Error('socket closed');
+    };
+  };
+  const isOpening = ([name, key]: string[]) => name === 'SET' && key.includes(':request:');
+  const isReading = ([name, key]: string[]) => name === 'GET' && key.includes(':request:');
+  /** Holds the first matching command on its way to Redis. */
+  const holdRedis = (matches: (command: string[]) => boolean) => {
+    const reach = globalThis.fetch;
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const held = new Promise<void>((reached) => {
+      let waiting = false;
+      vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+        if (!waiting && matches(JSON.parse(String(init.body)).map(String))) {
+          waiting = true;
+          reached();
+          await released;
+        }
+        return reach(url, init);
+      });
+    });
+    return { held, release };
+  };
+  /** Lets everything run that does not wait for the held command. */
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+  describe('copies that arrive while Redis is still being asked about the request', () => {
+    const changed = 'яйца';
+    /** Answered by another instance, then the person removed the row; two copies arrive here. */
+    const twoCopies = async (
+      matches: (command: string[]) => boolean,
+      texts: [string | null, string | null]
+    ) => {
+      reply([tarragon]);
+      const request = mixed();
+      const former = await send(request);
+      doubles.catalog.state.items = [];
+      forgetImportRequests();
+      const transaction = vi.spyOn(doubles.catalog.prisma, '$transaction');
+      const searched = doubles.catalog.state.searched.length;
+      const { held, release } = holdRedis(matches);
+      const copy = (text: string | null) => send({ ...request, ...(text && { text }) });
+      const first = copy(texts[0]);
+      await held;
+      const second = copy(texts[1]);
+      await settle();
+      release();
+      const answers = await Promise.all([first, second]);
+      expect(transaction).not.toHaveBeenCalled();
+      expect(items()).toEqual([]);
+      expect(doubles.catalog.state.searched).toHaveLength(searched);
+      expect(doubles.prompts).toHaveLength(1);
+      expect(doubles.quota).toHaveBeenCalledTimes(1);
+      return { former, answers };
+    };
+    const reused = [409, 'IMPORT_REUSED'];
+
+    describe.each([
+      ['SET NX', isOpening],
+      ['the read', isReading],
+    ])('%s is slow', (_name, matches) => {
+      it('a finished request: both get its answer and the removed row stays removed', async () => {
+        const { former, answers } = await twoCopies(matches, [null, null]);
+        for (const { status, body } of answers) expect([status, body]).toEqual([200, former.body]);
+      });
+
+      it('another text in both: both are refused before any work', async () => {
+        const { answers } = await twoCopies(matches, [changed, changed]);
+        for (const { status, body } of answers) expect([status, body.code]).toEqual(reused);
+      });
+
+      it('another text only in the first: the second still gets the former answer', async () => {
+        const { former, answers } = await twoCopies(matches, [changed, null]);
+        expect([answers[0].status, answers[0].body.code]).toEqual(reused);
+        expect([answers[1].status, answers[1].body]).toEqual([200, former.body]);
+      });
+
+      it('another text only in the second: it is refused', async () => {
+        const { former, answers } = await twoCopies(matches, [null, changed]);
+        expect([answers[0].status, answers[0].body]).toEqual([200, former.body]);
+        expect([answers[1].status, answers[1].body.code]).toEqual(reused);
+      });
+    });
+
+    it('a new request and a hanging Redis: one write, one call, one timeout for both', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          (_url: string, init: RequestInit) =>
+            new Promise<Response>((_, reject) => {
+              init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+            })
+        )
+      );
+      reply([tarragon]);
+      const transaction = vi.spyOn(doubles.catalog.prisma, '$transaction');
+      const request = mixed();
+      const started = Date.now();
+      const first = send(request);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const answers = await Promise.all([first, send(request)]);
+      expect(Date.now() - started).toBeLessThan(1_450);
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+      expect(answers.map(({ status }) => status)).toEqual([200, 200]);
+      const outcomes = answers.map(({ unresolved }) => unresolved[0].kind);
+      expect(outcomes.sort()).toEqual(['new', 'unknown']);
+      expect(transaction).toHaveBeenCalledTimes(1);
+      expect(items()).toEqual([['milk', '2 л']]);
+      expect(doubles.prompts).toHaveLength(1);
+      expect(doubles.quota).toHaveBeenCalledTimes(1);
+    });
+
+    it('a failed admission fails its copies and leaves nothing behind', async () => {
+      const request = { requestId: newImportRequestId(), text: 'молоко' };
+      const former = await send(request);
+      let broken = true;
+      vi.doMock('node:zlib', async (importOriginal) => {
+        const actual = await importOriginal<typeof import('node:zlib')>();
+        const brotliCompressSync: typeof actual.brotliCompressSync = (...input) => {
+          if (broken) throw new Error('out of memory');
+          return actual.brotliCompressSync(...input);
+        };
+        return { ...actual, brotliCompressSync };
+      });
+      try {
+        const post = await otherInstance();
+        const failed = await Promise.all([send(request, post), send(request, post)]);
+        expect(failed.map(({ status }) => status)).toEqual([500, 500]);
+        broken = false;
+        expect((await send(request, post)).body).toEqual(former.body);
+      } finally {
+        vi.doUnmock('node:zlib');
+      }
+    });
+  });
+
+  describe('another instance, with Redis', () => {
+    const removeRows = () => (doubles.catalog.state.items = []);
+
+    it.each([
+      ['the outcome of the parse is unknown', 'unknown', lostParse],
+      [
+        'the AI step was refused',
+        'unavailable',
+        () => {
+          doubles.rateLimited = true;
+        },
+      ],
+      [
+        'the final answer was not stored',
+        'new',
+        () => {
+          reply([tarragon]);
+          redis.fail = ([name, key, value]) =>
+            name === 'SET' && key.includes(':request:') && value.includes('"response"');
+        },
+      ],
+    ])('%s: a repeat does not bring back a removed row', async (_name, kind, provider) => {
+      provider();
+      const request = mixed();
+      const first = await send(request);
+      expect(first.unresolved).toMatchObject([{ kind }]);
+      const calls = doubles.quota.mock.calls.length;
+      removeRows();
+      const post = await otherInstance();
+      const transaction = vi.spyOn(doubles.catalog.prisma, '$transaction');
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const repeat = await send(request, post);
+        expect([repeat.status, repeat.body]).toEqual([200, first.body]);
+      }
+      expect(transaction).not.toHaveBeenCalled();
+      expect(items()).toEqual([]);
+      expect(doubles.quota).toHaveBeenCalledTimes(calls);
+      expect((await send({ ...request, text: 'яйца' }, post)).body.code).toBe('IMPORT_REUSED');
+    });
+
+    it.each([
+      ['finished', 'new', () => reply([tarragon])],
+      ['ended with an unknown outcome', 'unknown', lostParse],
+    ])('a copy searched there while the first one %s: it writes nothing', async (...row) => {
+      const [, kind, provider] = row;
+      provider();
+      const request = mixed();
+      const post = await otherInstance();
+      const search = doubles.catalog.search.searchManyProducts;
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      const searching = new Promise<void>((reached) => {
+        vi.spyOn(doubles.catalog.search, 'searchManyProducts').mockImplementationOnce(
+          async (input) => {
+            reached();
+            await released;
+            return search(input);
+          }
+        );
+      });
+      const late = send(request, post);
+      await searching;
+      const first = await send(request);
+      expect(first.unresolved).toMatchObject([{ kind }]);
+      removeRows();
+      const transaction = vi.spyOn(doubles.catalog.prisma, '$transaction');
+      release();
+      expect((await late).body).toEqual(first.body);
+      expect(transaction).not.toHaveBeenCalled();
+      expect(items()).toEqual([]);
+      expect(doubles.quota).toHaveBeenCalledTimes(1);
+    });
+
+    it('a Redis that fails to store what was written does not stop the import', async () => {
+      reply([tarragon]);
+      redis.fail = ([, , value]) => Boolean(value?.includes('"written"'));
+      const result = await send(mixed());
+      expect(result.unresolved).toMatchObject([{ kind: 'new' }]);
+      expect(items()).toEqual([['milk', '2 л']]);
+      expect(doubles.prompts).toHaveLength(1);
+    });
+
+    it('a request admitted without Redis does not get the parse of another text', async () => {
+      const kefir = { line: 1, nameRu: 'Кефир', nameEn: 'Kefir', categoryName: 'Dairy' };
+      const request = { requestId: newImportRequestId(), text: 'тархун' };
+      reply([tarragon]);
+      await send(request);
+      const post = await otherInstance();
+      const other = { ...request, text: 'молоко\nкефир' };
+      redis.fail = () => true;
+      doubles.rateLimited = true;
+      expect((await send(other, post)).unresolved).toMatchObject([{ kind: 'unavailable' }]);
+      redis.fail = () => false;
+      doubles.rateLimited = false;
+      reply([kefir]);
+      expect((await send(other, post)).unresolved).toMatchObject([
+        { text: 'кефир', kind: 'new', draft: { nameEn: 'Kefir' } },
+      ]);
+      expect(doubles.prompts).toHaveLength(2);
+    });
+
+    it('a request admitted without Redis leaves the record of another text alone', async () => {
+      const request = { requestId: newImportRequestId(), text: 'молоко' };
+      await send(request);
+      const stored = [...redis.values];
+      const post = await otherInstance();
+      redis.fail = () => true;
+      doubles.catalog.state.failItem = () => true;
+      expect((await send({ ...request, text: 'яйца' }, post)).status).toBe(500);
+      redis.fail = () => false;
+      doubles.catalog.state.failItem = () => false;
+      expect((await send({ ...request, text: 'яйца' }, post)).status).toBe(200);
+      expect([...redis.values].filter(([key]) => key.includes(request.requestId))).toEqual(
+        stored.filter(([key]) => key.includes(request.requestId))
+      );
+    });
+  });
+
   describe('a copy that was still searching when the other one finished', () => {
     /** Starts one copy, holds it in its search, and lets `meanwhile` run in between. */
     const overtaken = async (request: Body, meanwhile: () => Promise<void>) => {
@@ -905,7 +1169,6 @@ describe('FR-10: the same request again', () => {
     const off = () => vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
     /** Enough to push anything out of a memory of 500 records. */
     const press = async (userId = 'user-b', count = 600) => {
-      const { importRequestStore } = await import('@/lib/services/import-request-store');
       for (let n = 0; n < count; n += 1) {
         await importRequestStore(userId, newImportRequestId()).open('text');
       }
@@ -1012,7 +1275,6 @@ describe('FR-10: the same request again', () => {
 
     it('the size of the stored answers has a limit too, and expired ones free it', async () => {
       off();
-      const { importRequestStore } = await import('@/lib/services/import-request-store');
       const { randomBytes } = await import('node:crypto');
       // Random text cannot be packed.
       const answer = randomBytes(1024 * 1024).toString('base64');
