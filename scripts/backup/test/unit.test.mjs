@@ -51,9 +51,11 @@ import {
   parseIdentities,
   parseMigration,
   ReportError,
+  RetentionListError,
+  retentionTableNames,
 } from '../compare.mjs';
-import * as compare from '../compare.mjs';
 import { formatStatusLine } from '../status.mjs';
+import { RETENTION_TABLES } from '../retention-tables.mjs';
 import { selectRetention, selectTransitionRetention } from '../retention.mjs';
 import { HERE, makeProjectRepo, makeSandbox, syntheticDatabase } from './helpers.mjs';
 
@@ -812,20 +814,16 @@ describe('list of tables with a retention period (AGE-1979)', () => {
     ...change,
   });
 
-  it('AC-4: the list in use is valid and holds import_requests for 48 hours', async () => {
-    const { RETENTION_TABLES } = await import('../retention-tables.mjs');
-    const names = compare.retentionTableNames(RETENTION_TABLES);
+  it('AC-4: the list in use is valid and holds import_requests for 48 hours', () => {
+    const names = retentionTableNames(RETENTION_TABLES);
     assert.equal(names.has('public.import_requests'), true);
     assert.equal(RETENTION_TABLES.find((e) => e.table === 'public.import_requests').hours, 48);
   });
 
   it('AC-4: accepts an empty list and names quoted as the reports quote them', () => {
-    assert.deepEqual([...compare.retentionTableNames([])], []);
+    assert.deepEqual([...retentionTableNames([])], []);
     const tables = ['public."User"', '"My schema"."a ""b"" c"', 'audit.event'];
-    assert.deepEqual(
-      [...compare.retentionTableNames(tables.map((table) => entry({ table })))],
-      tables
-    );
+    assert.deepEqual([...retentionTableNames(tables.map((table) => entry({ table })))], tables);
   });
 
   const malformed = [
@@ -852,7 +850,7 @@ describe('list of tables with a retention period (AGE-1979)', () => {
   ];
   for (const [label, entries] of malformed) {
     it(`AC-4: rejects ${label}`, () => {
-      assert.throws(() => compare.retentionTableNames(entries), { name: 'RetentionListError' });
+      assert.throws(() => retentionTableNames(entries), RetentionListError);
     });
   }
 
