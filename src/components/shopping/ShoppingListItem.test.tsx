@@ -16,13 +16,12 @@ const item: Item = {
     id: 'milk',
     name: 'Молоко',
     nameEn: 'Milk',
-    emoji: '🥛',
     isCustom: true,
     imageUrl: '/uploads/milk-ru.png',
     localizedImages: { en: '/uploads/milk-en.png' },
     category: { name: 'Молочное', nameEn: 'Dairy', emoji: '🥛', order: 1 },
   },
-  variant: { id: 'v-1', name: 'Обезжиренное', nameEn: 'Skimmed', emoji: '🥛' },
+  variant: { id: 'v-1', name: 'Обезжиренное', nameEn: 'Skimmed', imageUrl: null },
 };
 
 function renderItem(locale: 'ru' | 'en') {

@@ -12,14 +12,16 @@ export const e2eCategory = {
   imageUrl: null,
 };
 
+// A product as the API returns it; `match` and `matchedVariant` are what the search adds.
 export const e2eMilkProduct = {
   id: 'e2e-milk',
   name: 'Молоко',
   nameEn: 'Milk',
-  emoji: '🥛',
   isCustom: false,
-  imageUrl: null,
+  imageUrl: null as string | null,
   variants: [],
+  match: 'exact',
+  matchedVariant: null,
   category: e2eCategory,
 };
 
@@ -30,7 +32,6 @@ export type E2EShoppingItem = {
   product: {
     id: string;
     name: string;
-    emoji: string;
     isCustom: boolean;
     imageUrl: string | null;
     category: {
@@ -67,7 +68,6 @@ export function createShoppingItem(id: string, product = e2eMilkProduct): E2ESho
     product: {
       id: product.id,
       name: product.name,
-      emoji: product.emoji,
       isCustom: product.isCustom,
       imageUrl: product.imageUrl,
       category: {
@@ -180,8 +180,9 @@ async function fulfillApiRoute(route: Route, state: MockShoppingState) {
   }
 
   if (path === '/api/search') {
-    const query = url.searchParams.get('q')?.trim();
-    await route.fulfill(json(query ? [e2eMilkProduct] : []));
+    const query = url.searchParams.get('q')?.trim().toLowerCase();
+    const found = !!query && e2eMilkProduct.name.toLowerCase().includes(query);
+    await route.fulfill(json(found ? [e2eMilkProduct] : []));
     return;
   }
 

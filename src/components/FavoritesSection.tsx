@@ -2,6 +2,7 @@
 
 import { useRef, useState } from 'react';
 import Image from 'next/image';
+import { ProductPlaceholder } from '@/components/ui/ProductPlaceholder';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
 import { useLocale, useTranslations } from 'next-intl';
@@ -26,7 +27,6 @@ type FavoriteProduct = {
     id: string;
     name: string;
     nameEn?: string | null;
-    emoji: string;
     isCustom: boolean;
     imageUrl: string | null;
     imageTextLocale?: string | null;
@@ -237,7 +237,7 @@ export default function FavoritesSection() {
       )}
       <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-10 gap-3">
         {favorites.map((favorite) => {
-          const { entity, imageUrl, emoji } = favoriteDisplay(favorite, locale);
+          const { entity, imageUrl } = favoriteDisplay(favorite, locale);
           const name = localizedName(entity, locale);
           const state = activeListId ? feedback[addTargetKey(activeListId, favorite)] : undefined;
           return (
@@ -257,7 +257,7 @@ export default function FavoritesSection() {
                     className="w-12 h-12 sm:w-16 sm:h-16 object-contain mx-auto"
                   />
                 ) : (
-                  <div className="text-3xl sm:text-4xl">{emoji}</div>
+                  <ProductPlaceholder label={name} className="w-12 h-12 sm:w-16 sm:h-16 mx-auto" />
                 )}
               </button>
 

@@ -61,7 +61,7 @@ function renderPage() {
 }
 
 const pendingEdit = async (product: typeof apple) => {
-  const row = within(screen.getByRole('region', { name: 'Ждут emoji' }));
+  const row = within(screen.getByRole('region', { name: 'Ждут картинку' }));
   const name = await row.findByText(product.name);
   return within(name.parentElement!).getByRole('button');
 };

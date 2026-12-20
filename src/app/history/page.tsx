@@ -10,8 +10,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/query-keys';
 import { useRestoreHistory } from '@/hooks/useListMutations';
 import { localizedName, namesOf } from '@/lib/catalog-name';
+import { ProductPlaceholder } from '@/components/ui/ProductPlaceholder';
 import { LocalizedName } from '@/components/ui/LocalizedName';
-import { productImageUrl } from '@/lib/product-image';
+import { productImageUrl, type ProductPicture } from '@/lib/product-image';
 
 type HistoryItem = {
   id: string;
@@ -19,7 +20,6 @@ type HistoryItem = {
   variantId: string | null;
   productName: string;
   productNameEn?: string | null;
-  productEmoji: string;
   productImageUrl: string | null;
   imageTextLocale?: string | null;
   localizedImages?: unknown;
@@ -28,7 +28,7 @@ type HistoryItem = {
   isCustom: boolean;
   variantName: string | null;
   variantNameEn?: string | null;
-  variantEmoji: string | null;
+  variantPicture?: ProductPicture | null;
   note: string | null;
   isPurchased: boolean;
   addedAt: string;
@@ -224,20 +224,22 @@ export default function HistoryPage() {
                             name: item.productName,
                             nameEn: item.productNameEn,
                           });
-                          const imageUrl = productImageUrl(
-                            {
-                              imageUrl: item.productImageUrl,
-                              imageTextLocale: item.imageTextLocale,
-                              localizedImages: item.localizedImages,
-                            },
-                            locale
-                          );
+                          const imageUrl =
+                            (item.variantPicture && productImageUrl(item.variantPicture, locale)) ??
+                            productImageUrl(
+                              {
+                                imageUrl: item.productImageUrl,
+                                imageTextLocale: item.imageTextLocale,
+                                localizedImages: item.localizedImages,
+                              },
+                              locale
+                            );
                           return (
                             <div
                               key={item.id}
                               className="flex items-center gap-3 p-3 rounded-lg bg-gray-50"
                             >
-                              {item.isCustom && imageUrl ? (
+                              {imageUrl ? (
                                 <Image
                                   src={imageUrl}
                                   alt={productName}
@@ -246,7 +248,7 @@ export default function HistoryPage() {
                                   className="w-8 h-8 object-contain"
                                 />
                               ) : (
-                                <span className="text-2xl">{item.productEmoji}</span>
+                                <ProductPlaceholder className="w-8 h-8" />
                               )}
                               <div className="flex-1">
                                 <LocalizedName

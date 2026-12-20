@@ -32,7 +32,7 @@ function localizedError(body: unknown, status: number) {
 // A success report as the route sends it, with the given entries.
 function reportResponse(results: Record<string, unknown>) {
   return Response.json(
-    { message: 'ok', results: { added: [], created: [], skipped: [], failed: [], ...results } },
+    { message: 'ok', results: { added: [], created: [], unresolved: [], ...results } },
     { status: 200 }
   );
 }
@@ -169,32 +169,61 @@ describe.each([
   });
 
   it('shows a usable report when some entries are valid and others are null or malformed', async () => {
-    const unrecognized = messages[locale].lists.importModal.unrecognizedEntry;
+    const copy = messages[locale].lists.importModal;
+    const card = { id: 'milk', name: 'Молоко', nameEn: 'Milk', category: { name: 'Молочное' } };
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>
         reportResponse({
           added: [{ name: 'Молоко', category: 'Молочные продукты' }, null, 'bad'],
-          created: [null, { name: 'Сыр', category: 'Молочные продукты' }],
-          skipped: [42, { name: 'Хлеб', reason: 'Уже в списке' }],
-          failed: [null, { product: null, reason: 'Ошибка' }],
+          created: [null, { id: 'cheese', name: 'Сыр', category: 'Молочные продукты' }],
+          unresolved: [
+            null,
+            { text: 'хлеб', name: { text: 'x' }, kind: 'invented', cards: 'none' },
+            { text: 'масло', name: 'Масло', kind: 'new' },
+            { text: 'сок', name: 'Сок', kind: 'similar', cards: [null, { id: 7 }, card] },
+          ],
         })
       )
     );
     renderModal(locale);
     await submitText(LIST_TEXT);
-    // The valid entries are shown; both failed entries (a null and a product-less one) are kept
-    // and named with the fallback, so the failure count is not lost.
-    expect(screen.getAllByText(unrecognized, { exact: false })).toHaveLength(2);
+    // Every unresolved entry is kept, so the count of lines without a result is not lost; a draft
+    // that cannot be confirmed is an unrecognized line.
+    const lines = screen.getAllByRole('button', { name: copy.skipLine });
+    expect(lines).toHaveLength(4);
     expect(document.body.textContent).toContain('Сыр');
-    expect(document.body.textContent).toContain('Хлеб');
+    expect(screen.getByText('хлеб')).toBeVisible();
+    expect(screen.queryByRole('button', { name: copy.createOne })).toBeNull();
+    expect(screen.getAllByRole('button', { name: /Молоко|Milk/ })).toHaveLength(1);
+  });
+
+  it('tells a refusal from a lost answer', async () => {
+    const unknown = messages[locale].lists.importModal.outcomeUnknown;
+    const again = messages[locale].lists.importModal.parseAgain;
+    const refused = localizedError({ error: messages[locale].api.rateLimited }, 429);
+    const answers = [
+      () => Promise.reject(new TypeError('Failed to fetch')),
+      async () => Response.json({ error: 'Gateway Timeout' }, { status: 504 }),
+      async () => refused,
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => answers.shift()!())
+    );
+    renderModal(locale);
+    for (const lost of [true, true, false]) {
+      await submitText(LIST_TEXT);
+      expect(!!screen.queryByText(unknown)).toBe(lost);
+      expect(!!screen.queryByRole('button', { name: new RegExp(again) })).toBe(lost);
+    }
   });
 
   it('keeps a valid partial success visible when nothing failed', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>
-        reportResponse({ added: [{ name: 'Молоко', category: 'Молочные продукты' }] })
+        reportResponse({ added: [{ id: 'm', name: 'Молоко', category: 'Молочные продукты' }] })
       )
     );
     renderModal(locale);

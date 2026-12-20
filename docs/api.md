@@ -111,14 +111,14 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 ### `POST /api/products`
 
 - Auth: admin
-- Body: `name`, `nameEn`, `categoryId`, `emoji?`, `isCustom?`, `imageUrl?`, `imageTextLocale?`, `localizedImages?` (only the languages listed in `src/lib/image-languages.ts` are stored), `variants?`
-- Notes: `emoji` required when `isCustom` is false; can create variants in same request
+- Body: `name`, `nameEn`, `categoryId`, `isCustom?`, `imageUrl?`, `imageTextLocale?`, `localizedImages?` (only the languages listed in `src/lib/image-languages.ts` are stored), `variants?`
+- Notes: a product without a picture is allowed and shows the placeholder; can create variants in same request
 
 ### `PUT /api/products/:productId`
 
 - Auth: admin
-- Body: `name?`, `nameEn?`, `emoji?`, `categoryId?`, `isCustom?`, `imageUrl?`, `imageTextLocale?`, `localizedImages?`, `variants?`
-- Notes: upserts/deletes variants; keeps variants that are already used in items; `localizedImages` (`{"<language>": "<url>"}`) replaces the entries of the languages listed in `src/lib/image-languages.ts` (an absent one is removed) and keeps the entries of any other language; leaving it out keeps the dictionary; a replaced image stays in UploadThing; leftovers are removed by `npm run db:files`, which must run with the app stopped (with writers running it can delete a file attached during the run; a safe protocol is AGE-1472)
+- Body: `name?`, `nameEn?`, `categoryId?`, `isCustom?`, `imageUrl?`, `imageTextLocale?`, `localizedImages?`, `variants?`
+- Notes: never changes the stored `emoji` values; upserts/deletes variants; keeps variants that are already used in items; `localizedImages` (`{"<language>": "<url>"}`) replaces the entries of the languages listed in `src/lib/image-languages.ts` (an absent one is removed) and keeps the entries of any other language; leaving it out keeps the dictionary; a replaced image stays in UploadThing; leftovers are removed by `npm run db:files`, which must run with the app stopped (with writers running it can delete a file attached during the run; a safe protocol is AGE-1472)
 
 ### `DELETE /api/products/:productId`
 
@@ -129,13 +129,28 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 
 - Auth: admin
 - Body: `productNames: string[]` (1..50 items, <= 120 chars each, <= 2000 chars total; payload <= 32 KiB, `400`/`413`)
-- Notes: Gemini categorization + translation + emoji; skips duplicates; rate limited to 10 requests/hour per admin user and takes one unit of the admin daily AI budget plus a monthly monetary reservation before the analysis (`403` off, `429` daily used up, `503` monthly cap reached or unreadable budget; no provider call then); response includes `promptVersion` and `model`
+- Notes: Gemini categorization + translation; skips duplicates; rate limited to 10 requests/hour per admin user and takes one unit of the admin daily AI budget plus a monthly monetary reservation before the analysis (`403` off, `429` daily used up, `503` monthly cap reached or unreadable budget; no provider call then); response includes `promptVersion` and `model`
 
 ### `POST /api/products/smart-create`
 
 - Auth: signed in
-- Body: `productName` (<= 120 chars), `categoryId?` (`^[a-zA-Z0-9_-]{1,64}$`); payload <= 8 KiB (`400`/`413`)
-- Notes: Gemini analysis through the AI product service; rate limited to 20 requests/hour per user; the text analysis takes a unit of the daily AI budget and monthly monetary reservation first (`403` off, `429` daily used up, `503` monthly cap reached or unreadable budget; no provider call then); the custom image takes a second unit and monthly reservation after the analysis, and if that one is refused for any reason the product is still created with its Unicode emoji (see `docs/ai.md`); non-admin users are limited by `User.createdProductsCount` and create user-scoped products, while admins create global products. If a custom image is needed, the route calls the emoji asset service directly and does not self-call `/api/emoji/generate` or `/api/emoji/upload`. Response includes `promptVersion` and `model`.
+- Body: `productName` (<= 120 chars), `categoryId?` (`^[a-zA-Z0-9_-]{1,64}$`),
+  `draft?: { nameRu, nameEn, categoryId }`, `confirmation?: { name, rejected: string[], draft? }`;
+  payload <= 8 KiB (`400`/`413`)
+- Response: `{ exists: true, product }` for the single `exact` card (`product.matchedVariant` names
+  the variant, if any), or `{ product, emojiOffer, promptVersion?, model? }` for a created product
+- `409` when a person has to decide; nothing is created. `code` is `PRODUCT_CHOICE_REQUIRED` (with
+  `cards` and `canReject`) or `PRODUCT_CONFIRMATION_REQUIRED`; `draft` is returned when the AI has
+  already been paid for, and sending it back with a confirmation costs nothing more. `503`
+  `PRODUCT_SEARCH_FAILED` when the search failed
+- Notes: the existing cards are searched before any limit, budget or AI call; the AI is called only
+  for a confirmed name without a draft (see "Existing cards before paid AI" in `docs/ai.md`). Then
+  it is limited to 20 requests/hour per user and takes a unit of the daily AI budget and a monthly
+  monetary reservation (`403` off, `429` daily used up, `503` monthly cap reached or unreadable
+  budget; no provider call then). Non-admin users are limited by `User.createdProductsCount` and
+  create user-scoped products, while admins create global products. The route makes no picture and
+  does not self-call `/api/emoji/generate` or `/api/emoji/upload`: `emojiOffer` lets the creator
+  ask for one through `POST /api/admin/products/pending-emoji`
 
 ### `POST /api/products/move-category`
 
@@ -197,21 +212,33 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 ### `POST /api/lists/import-text`
 
 - Auth: signed in
-- Body: `text` (<= 2000 chars), `listId` (`^[a-zA-Z0-9_-]{1,64}$`); payload <= 16 KiB (`400`/`413`)
-- Notes: Gemini parses, creates missing products, adds items. The prompt carries the visible catalog
-  (id, name, nameEn, category; above 400 products only those sharing a word with the text) and the
-  model may return `existingProductId` instead of a new proposal; an id outside the visible catalog
-  is ignored. Before creating anything the server also compares normalised names (lowercase, ё→е,
-  quantities and units such as `20%`, `1 л`, `2 шт`, punctuation removed), so `Молоко 2.5%` reuses
-  the catalog `Молоко` whatever category the model chose. A Russian name is kept as written, only
-  cleaned and capitalised, never translated to English and back; quantities go to `note`. The model
-  is asked for the closest Unicode emoji (📦 only when nothing valid came back) and categories carry
-  a short hint so food never lands in pharmacy. A category (English name, Russian name or the
-  `English (Russian)` form of the prompt, any case, with or without the hint) is needed only to
-  create a missing product; an unusable entry in the AI response is reported in `results.failed` and
-  the rest is imported; rate limited to 10 requests/hour per user and takes one unit of the daily AI
-  budget before the analysis (`403` off, `429` used up, `503` unreadable; no provider call then);
-  response includes `promptVersion` and `model`
+- Body: `text` (<= 2000 chars), `listId` (`^[a-zA-Z0-9_-]{1,64}$`); payload <= 16 KiB (`400`/`413`),
+  plus `requestId` (made by `newImportRequestId()`) and optional `choices`
+- Notes: one line of the text is one product. Every line is searched first (see "Existing cards
+  before paid AI" in `docs/ai.md`). A line with one `exact` card is added without AI; quantities
+  such as `20%`, `1,5 л`, `2 шт` go to `note`. A line with a comma that is not between digits, or
+  with a semicolon, is also searched by parts and may come back as a question: one product or
+  several. All lines without a card go to the AI in one call, and its answer comes back as drafts.
+  Nothing is created, and no AI proposal is added, without a choice of the person
+- `choices`: at most one entry per line: `{ line, pick?, single?, draft?, confirmation?, note? }`.
+  `pick` is `{ productId, variantId }` of a visible card; `confirmation` is
+  `{ name, rejected, draft? }` as in `smart-create`. A malformed or repeated entry gets `400`
+- Response: `{ message, results: { added, created, unresolved, emojiOffer? } }`. Each entry of
+  `unresolved` has the line, its cards or draft, and a `kind`: `exact`, `similar`, `split`, `new`,
+  `unavailable` (not parsed yet: limit, budget, not configured, a failure before the call), `unknown`
+  (a call was started and its result is not there, for example after a `503` or a timeout of the
+  provider; the answer is `200` even when no line was added), `unrecognized`, `limit` (the user may not create more products)
+- Errors: `503` `IMPORT_SEARCH_FAILED` when a search failed (nothing is written); `409`
+  `IMPORT_EXPIRED` for a request older than 24 hours and `IMPORT_REUSED` for the same `requestId`
+  with another list, text or choices; `429` with `Retry-After` for a new request of a user with too
+  many stored ones (1000, or 16 MB as a soft threshold, within 48 hours), before anything is
+  searched or written; a refusal before the AI call (`403`, `429`, `503`) only when no line has anything
+  else to report, otherwise it is the `unavailable` kind of the lines. Once something is written, the
+  answer always names it
+- Repeats: the same request never writes or pays twice, on any server instance, and does not bring
+  back a row removed from the list. See "Repeating an import" in `docs/ai.md`
+- Limits: 10 AI calls/hour per user and one unit of the daily AI budget, only when the AI is called;
+  repeats and concurrent copies of a request take no further hourly unit
 
 ## History
 
@@ -265,8 +292,11 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 ### `GET /api/search`
 
 - Auth: public
-- Query: `q`
-- Notes: PostgreSQL `pg_trgm` similarity, returns top 10 matches
+- Query: `q`, `locale?`
+- Notes: returns the top 10 cards, best class first (`match`: `exact`, `words`, `fuzzy`). Searches
+  products and variants by `name` and `nameEn` in any word order, with the RU/EN/ES word groups and
+  `pg_trgm` similarity; `matchedVariant` is the variant that matched, or `null`. A signed-in user also
+  finds their own private products, an anonymous one only shared products
 
 ## Emoji
 
@@ -282,6 +312,16 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 - Body: `productName` (<= 120 chars), `description?` (<= 500 chars); payload <= 16 KiB (`400`/`413`)
 - Response: `{ base64, message, provider, model, promptVersion, cacheKey }`
 - Notes: provider selected by `AI_PROVIDER`; rate limited to 20 requests/hour per admin user and takes one unit of the admin daily AI budget plus a monthly monetary reservation before the provider call (`403` off, `429` daily used up, `503` monthly cap reached or unreadable budget; no provider call then)
+
+### `POST|PUT /api/admin/products/pending-emoji`
+
+- Auth: signed in, not a guest; the `GET` queue of the same path is for administrators only
+- Body: `scope` (from `emojiOffer` of the request that created the product), `productId`
+- Response: `{ imageUrl }`
+- Notes: `POST` makes one picture, `PUT` saves it to the product. A scope belongs to one user and
+  names only the products that user has just created; anything else gets `404`. One attempt per
+  product, 20 requests/hour per user, one unit of the daily AI budget and a monthly reservation.
+  Needs the shared Redis: without it there is no working offer, and products are created as usual
 
 ### `POST /api/emoji/upload`
 

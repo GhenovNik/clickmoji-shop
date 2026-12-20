@@ -31,7 +31,6 @@ const makeListData = (): ListData => ({
       product: {
         id: 'prod-1',
         name: 'Молоко',
-        emoji: '🥛',
         isCustom: false,
         imageUrl: null,
         category: { name: 'Молочные продукты', emoji: '🧀', order: 1 },
@@ -45,7 +44,6 @@ const makeListData = (): ListData => ({
       product: {
         id: 'prod-2',
         name: 'Хлеб',
-        emoji: '🍞',
         isCustom: false,
         imageUrl: null,
         category: { name: 'Выпечка', emoji: '🥐', order: 2 },
@@ -864,10 +862,7 @@ describe('row lock and terminal reload (AGE-1649)', () => {
     const dialogs = spyDialogs();
     enqueue('PUT', PUT_URL, [putRespond(401, 'unauthorized')]);
     enqueue('POST', IMPORT_URL, [
-      putRespond(
-        200,
-        JSON.stringify({ results: { added: [], created: [], skipped: [], failed: [] } })
-      ),
+      putRespond(200, JSON.stringify({ results: { added: [], created: [], unresolved: [] } })),
     ]);
     const rendered = renderHook(
       () => ({ list: useShoppingListItems('list-1'), importer: useImportListText() }),
@@ -883,7 +878,11 @@ describe('row lock and terminal reload (AGE-1649)', () => {
     const getsBeforeImport = getCount();
 
     await act(async () => {
-      await rendered.result.current.importer.mutateAsync({ listId: 'list-1', text: 'Молоко' });
+      await rendered.result.current.importer.mutateAsync({
+        listId: 'list-1',
+        requestId: 'request-1',
+        text: 'Молоко',
+      });
     });
     await step(0);
 
@@ -949,7 +948,6 @@ describe('row lock and terminal reload (AGE-1649)', () => {
       product: {
         id: 'prod-3',
         name: 'Сыр',
-        emoji: '🧀',
         isCustom: false,
         imageUrl: null,
         category: { name: 'Молочные продукты', emoji: '🧀', order: 1 },
@@ -1005,7 +1003,6 @@ describe('row lock and terminal reload (AGE-1649)', () => {
       product: {
         id: 'prod-3',
         name: 'Сыр',
-        emoji: '🧀',
         isCustom: false,
         imageUrl: null,
         category: { name: 'Молочные продукты', emoji: '🧀', order: 1 },
@@ -1073,7 +1070,6 @@ describe('F3/F4/F5 regressions (AGE-1649)', () => {
     product: {
       id: `prod-${id}`,
       name,
-      emoji: '🧀',
       isCustom: false,
       imageUrl: null,
       category: { name: 'Молочные продукты', emoji: '🧀', order: 1 },
@@ -1527,7 +1523,6 @@ describe('F5/F6 exact CODE r3 orders and ACK-before/after-GET coverage (AGE-1649
     product: {
       id: `prod-${id}`,
       name,
-      emoji: '🧀',
       isCustom: false,
       imageUrl: null,
       category: { name: 'Молочные продукты', emoji: '🧀', order: 1 },

@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { newImportRequestId } from '@/lib/import-request';
+import { createFakeCatalog } from '@/test/fake-catalog-db';
 
 // The shared daily AI budget is covered by src/app/api/ai-daily-quota.test.ts.
 vi.mock('@/lib/ai-quota', () => ({ enforceAiQuota: async () => null }));
@@ -66,8 +68,17 @@ vi.mock('@/lib/auth-guards', () => ({
   requireAdmin: doubles.requireUser,
 }));
 
-vi.mock('@/lib/prisma', () => ({
+// The search itself runs on PostgreSQL in product-search.integration.test.ts.
+vi.mock('@/lib/services/product-search', () => {
+  const { state, search } = createFakeCatalog();
+  state.products = PRODUCTS.map((product) => ({ ...product, categoryId: 'cat-dairy' }));
+  return search;
+});
+
+vi.mock('@/lib/prisma', async () => ({
   prisma: {
+    importRequest: (await import('@/test/fake-import-requests')).createFakeImportRequests()
+      .importRequest,
     list: {
       findUnique: async () => ({ id: 'list-b', userId: 'user-b' }),
     },
@@ -81,11 +92,13 @@ vi.mock('@/lib/prisma', () => ({
     productVariant: { findUnique: async () => null, findMany: async () => [] },
     item: {
       create: doubles.createItem,
+      findMany: async () => [],
       createManyAndReturn: async ({ data }: { data: Array<{ productId: string }> }) =>
         Promise.all(data.map((row) => doubles.createItem({ data: row }))),
     },
-    // List row lock taken before items are inserted (lockOwnedList).
-    $queryRaw: async () => [{ id: 'list-b', name: 'Покупки' }],
+    // List row lock taken before items are inserted (lockOwnedList), and no stored import steps.
+    $queryRaw: async () => [{ id: 'list-b', name: 'Покупки', steps: 0, bytes: 0 }],
+    $executeRaw: async () => 1,
     $transaction: async (run: (tx: unknown) => unknown) => {
       const { prisma } = await import('@/lib/prisma');
       return run(prisma);
@@ -93,9 +106,10 @@ vi.mock('@/lib/prisma', () => ({
     favorite: { upsert: doubles.upsertFavorite },
     user: {
       findUnique: async () => ({ id: 'user-b', role: 'USER', createdProductsCount: 0 }),
-      update: async () => ({}),
+      updateMany: async () => ({ count: 1 }),
     },
     category: {
+      findUnique: async () => ({ id: 'cat-1' }),
       findMany: async () => [{ id: 'cat-1', name: 'Молочное', nameEn: 'Dairy', order: 1 }],
     },
   },
@@ -191,12 +205,15 @@ describe('POST /api/favorites', () => {
 describe('POST /api/products/smart-create duplicate lookup', () => {
   function smartCreate(nameRu: string, nameEn: string) {
     doubles.analyzeSmartProduct.mockResolvedValue({
-      result: { nameRu, nameEn, categoryName: 'Dairy', emoji: '🧀', needsCustomEmoji: false },
+      result: { nameRu, nameEn, categoryName: 'Dairy' },
       promptVersion: 'test',
       model: 'test',
     });
     return smartCreateRoute.POST(
-      jsonRequest('http://localhost/api/products/smart-create', { productName: nameRu })
+      jsonRequest('http://localhost/api/products/smart-create', {
+        productName: nameRu,
+        confirmation: { name: nameRu, rejected: [] },
+      })
     );
   }
 
@@ -222,30 +239,60 @@ describe('POST /api/products/smart-create duplicate lookup', () => {
 });
 
 describe('POST /api/lists/import-text', () => {
-  function importText(nameRu: string, nameEn: string) {
+  const draft = { nameRu: 'Новый товар', nameEn: 'New product', categoryId: 'cat-1' };
+
+  function importText(text: string, choices?: unknown[]) {
     doubles.parseShoppingListText.mockResolvedValue({
-      products: [{ nameRu, nameEn, categoryName: 'Dairy', emoji: '🧀' }],
+      products: [
+        {
+          line: 1,
+          nameRu: text,
+          nameEn: 'New',
+          categoryName: 'Dairy',
+          existingProductId: 'private-a',
+        },
+      ],
       invalid: [],
       promptVersion: 'test',
       model: 'test',
     });
     return importTextRoute.POST(
-      jsonRequest('http://localhost/api/lists/import-text', { text: nameRu, listId: 'list-b' })
+      jsonRequest('http://localhost/api/lists/import-text', {
+        text,
+        listId: 'list-b',
+        requestId: newImportRequestId(),
+        choices,
+      })
     );
   }
+  const createDraft = () =>
+    importText(draft.nameRu, [
+      { line: 0, draft, confirmation: { name: draft.nameRu, rejected: [], draft } },
+    ]);
 
-  it("does not add another user's private product matched by name", async () => {
-    const response = await importText('Сыр бабушки Ани', 'Grandma Anya cheese');
+  it("does not add or show another user's private product, typed or named by the AI", async () => {
+    const response = await importText('Сыр бабушки Ани');
 
     expect(response.status).toBe(200);
-    expect(doubles.createItem).not.toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ productId: 'private-a' }) })
+    expect(JSON.stringify(await response.json())).not.toContain('private-a');
+    expect(JSON.stringify(doubles.parseShoppingListText.mock.calls[0][0].catalog)).not.toContain(
+      'private-a'
     );
-    expect(doubles.createProduct).toHaveBeenCalledTimes(1);
+    expect(doubles.createItem).not.toHaveBeenCalled();
+    expect(doubles.createProduct).not.toHaveBeenCalled();
   });
 
-  it('creates a missing product as private to a regular user, like smart-create', async () => {
-    await importText('Новый товар', 'New product');
+  it("refuses another user's private product picked by id", async () => {
+    const response = await importText('Что-то', [
+      { line: 0, pick: { productId: 'private-a', variantId: null } },
+    ]);
+
+    expect(JSON.stringify(await response.json())).not.toContain('private-a');
+    expect(doubles.createItem).not.toHaveBeenCalled();
+  });
+
+  it('creates a confirmed product as private to a regular user, like smart-create', async () => {
+    await createDraft();
 
     expect(doubles.createProduct).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -254,10 +301,10 @@ describe('POST /api/lists/import-text', () => {
     );
   });
 
-  it('creates a missing product as global for an administrator', async () => {
+  it('creates a confirmed product as global for an administrator', async () => {
     doubles.requireUser.mockResolvedValue({ session: { user: { id: 'admin-1', role: 'ADMIN' } } });
 
-    await importText('Новый товар', 'New product');
+    await createDraft();
 
     expect(doubles.createProduct).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -267,7 +314,7 @@ describe('POST /api/lists/import-text', () => {
   });
 
   it('reuses a visible product matched by name', async () => {
-    await importText('Молоко', 'Milk');
+    await importText('Молоко');
 
     expect(doubles.createProduct).not.toHaveBeenCalled();
     expect(doubles.createItem).toHaveBeenCalledWith(

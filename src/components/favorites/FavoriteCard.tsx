@@ -4,6 +4,7 @@ import Image from 'next/image';
 import { useLocale, useTranslations } from 'next-intl';
 import type { FavoriteProduct } from '@/hooks/useFavorites';
 import { productNameClassName } from '@/components/products/product-name';
+import { ProductPlaceholder } from '@/components/ui/ProductPlaceholder';
 import { LocalizedName } from '@/components/ui/LocalizedName';
 import { localizedName, namesOf } from '@/lib/catalog-name';
 import { favoriteDisplay, favoriteKey } from '@/lib/favorites';
@@ -24,7 +25,7 @@ export default function FavoriteCard({
   const t = useTranslations('catalog.shared');
   const locale = useLocale();
   // A starred variant shows its own name and picture.
-  const { entity, imageUrl, emoji } = favoriteDisplay(favorite, locale);
+  const { entity, imageUrl } = favoriteDisplay(favorite, locale);
   const name = localizedName(entity, locale);
 
   const handleRemoveClick = (e: React.MouseEvent) => {
@@ -52,7 +53,7 @@ export default function FavoriteCard({
                 className="h-14 w-14 md:h-20 md:w-20 object-contain"
               />
             ) : (
-              <span className="text-4xl md:text-6xl leading-none">{emoji}</span>
+              <ProductPlaceholder className="h-14 w-14 md:h-20 md:w-20" />
             )}
           </div>
           <LocalizedName

@@ -104,7 +104,7 @@ describe('resolveGoogleTextModelFallback', () => {
   const services = [
     () => analyzeSmartProduct({ apiKey: 'synthetic', productName: 'Milk', categories: [] }),
     () => processProductBatch({ apiKey: 'synthetic', productNames: ['Milk'], categories: [] }),
-    () => parseShoppingListText({ apiKey: 'synthetic', text: 'Milk', categories: [] }),
+    () => parseShoppingListText({ apiKey: 'synthetic', lines: ['Milk'], categories: [] }),
   ];
 
   it.each(services)('rejects an invalid fallback before creating any SDK client', async (run) => {

@@ -13,6 +13,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import type { Item } from '@/hooks/useShoppingListItems';
 import type { ShoppingView } from '@/hooks/useShoppingListPresentation';
 import { localizedName, namesOf } from '@/lib/catalog-name';
+import { ProductPlaceholder } from '@/components/ui/ProductPlaceholder';
 import { LocalizedName } from '@/components/ui/LocalizedName';
 import { productImageUrl } from '@/lib/product-image';
 import { cn } from '@/lib/utils';
@@ -56,7 +57,9 @@ export default function ShoppingListItem({
   const t = useTranslations('lists');
   const locale = useLocale();
   const productName = localizedName(item.product, locale);
-  const imageUrl = productImageUrl(item.product, locale);
+  const imageUrl =
+    (item.variant && productImageUrl(item.variant, locale)) ??
+    productImageUrl(item.product, locale);
 
   useEffect(() => {
     if (isConfirmingRemoval) cancelRemovalRef.current?.focus();
@@ -128,7 +131,7 @@ export default function ShoppingListItem({
           item.isPurchased && 'scale-90'
         )}
       >
-        {item.product.isCustom && imageUrl ? (
+        {imageUrl ? (
           <Image
             src={imageUrl}
             alt={productName}
@@ -137,11 +140,7 @@ export default function ShoppingListItem({
             className={cn('w-8 h-8 object-contain', view === 'grid' && 'w-6 h-6')}
           />
         ) : (
-          <span
-            className={cn('text-3xl leading-none drop-shadow-sm', view === 'grid' && 'text-2xl')}
-          >
-            {item.product.emoji}
-          </span>
+          <ProductPlaceholder className={cn('w-8 h-8', view === 'grid' && 'w-6 h-6')} />
         )}
       </div>
 

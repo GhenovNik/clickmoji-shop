@@ -50,7 +50,7 @@ describe('AI service hardening contract', () => {
     );
   });
 
-  it('validates smart product AI JSON shape', async () => {
+  it('validates smart product AI JSON shape and ignores an emoji in the answer', async () => {
     expect(existsSync(aiProductsServicePath)).toBe(true);
     if (!existsSync(aiProductsServicePath)) return;
 
@@ -65,8 +65,6 @@ describe('AI service hardening contract', () => {
       nameRu: 'Молоко',
       nameEn: 'Milk',
       categoryName: 'Dairy',
-      emoji: '🥛',
-      needsCustomEmoji: false,
     });
 
     expect(() => parseSmartProductResponse('{"nameRu":"Молоко"}')).toThrow(

@@ -1,753 +1,1218 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LOCALIZED_API_ERROR_HEADER, LOCALIZED_API_ERROR_VALUE } from '@/lib/api-error-source';
+import {
+  IMPORT_REQUEST_TTL_MS,
+  newImportRequestId,
+  type ImportIssue,
+  type ImportLineChoice,
+} from '@/lib/import-request';
+import { createFakeCatalog, fakeVariant } from '@/test/fake-catalog-db';
 
-// Owner report: pasting products that all exist in the catalog does not fill the list. The route
-// and the AI response parsing run for real here; only the @google/genai SDK and the database are
-// faked. The same scenarios run against PostgreSQL in import-text.integration.test.ts.
+// The route, the FR-6 table and the AI response parsing run for real; the @google/genai SDK, the
+// database and the search are faked. The same flow runs against
+// PostgreSQL in import-text.integration.test.ts.
 
-type Row = Record<string, unknown>;
-
-const state = vi.hoisted(() => ({
-  reply: '',
+const doubles = vi.hoisted(() => ({
+  catalog: null as unknown as ReturnType<typeof import('@/test/fake-catalog-db').createFakeCatalog>,
   prompts: [] as string[],
-  products: [] as Row[],
-  items: [] as Row[],
-  failCatalog: false,
-  failCreate: false,
-  failItem: false,
+  reply: (() => '[]') as (prompt: string) => string | Promise<string>,
+  user: { id: 'user-b', role: 'USER' } as { id: string; role: string; isGuest?: boolean },
   rateLimited: false,
-  role: 'USER',
+  rateChecks: 0,
+  quota: vi.fn(),
   offerPendingEmoji: vi.fn(),
   record: vi.fn(),
 }));
 
 vi.mock('@/lib/funnel', () => ({
   getGuestIdFromRequest: () => null,
-  recordFunnelEvent: state.record,
+  recordFunnelEvent: doubles.record,
 }));
-
 vi.mock('@google/genai', () => ({
   GoogleGenAI: class {
     models = {
       generateContent: async ({ contents }: { contents: string }) => {
-        state.prompts.push(contents);
-        return { text: state.reply };
+        doubles.prompts.push(contents);
+        return { text: await doubles.reply(contents) };
       },
     };
   },
 }));
-
 vi.mock('@/lib/auth-guards', () => ({
-  requireUser: async () => ({ session: { user: { id: 'user-b', role: state.role } } }),
+  requireUser: async () => ({ session: { user: doubles.user } }),
 }));
-
-vi.mock('@/lib/services/pending-emoji', () => ({ offerPendingEmoji: state.offerPendingEmoji }));
-
+vi.mock('@/lib/services/pending-emoji', () => ({ offerPendingEmoji: doubles.offerPendingEmoji }));
 vi.mock('@/lib/auth-security', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/auth-security')>();
   return {
     ...actual,
-    checkRateLimit: async () =>
-      state.rateLimited
+    checkRateLimit: async () => {
+      doubles.rateChecks += 1;
+      return doubles.rateLimited
         ? { allowed: false, remaining: 0, resetAt: Date.now() + 60_000 }
-        : { allowed: true, remaining: 1, resetAt: 0 },
-  };
-});
-
-// The daily AI budget is covered by src/app/api/ai-daily-quota.test.ts.
-vi.mock('@/lib/ai-quota', () => ({ enforceAiQuota: async () => null }));
-
-vi.mock('@/lib/prisma', () => {
-  // Prisma `where` subset used by the route: equality, `equals` with mode, OR and AND.
-  const matches = (row: Row, where: Row): boolean =>
-    Object.entries(where).every(([key, value]) => {
-      if (key === 'OR') return (value as Row[]).some((clause) => matches(row, clause));
-      if (key === 'AND') return (value as Row[]).every((clause) => matches(row, clause));
-      if (value && typeof value === 'object' && 'equals' in value) {
-        const fold = (v: unknown) =>
-          (value as Row).mode === 'insensitive' ? String(v).toLowerCase() : v;
-        return fold(row[key]) === fold((value as Row).equals);
-      }
-      return row[key] === value;
-    });
-  let sequence = 0;
-  return {
-    prisma: {
-      list: { findUnique: async () => ({ id: 'list-b', userId: 'user-b' }) },
-      category: {
-        findMany: async () => [
-          { id: 'cat-dairy', name: 'Молочные продукты', nameEn: 'Dairy', order: 1 },
-          { id: 'cat-bakery', name: 'Хлеб и выпечка', nameEn: 'Bread & Bakery', order: 2 },
-        ],
-      },
-      product: {
-        findFirst: async ({ where }: { where: Row }) =>
-          state.products.find((row) => matches(row, where)) ?? null,
-        findMany: async ({ where }: { where: Row }) => {
-          if (state.failCatalog) throw new Error('catalog read failed');
-          return state.products.filter((row) => matches(row, where));
-        },
-        create: async ({ data }: { data: Row }) => {
-          if (state.failCreate) throw new Error('insert refused');
-          const row = { id: `new-${++sequence}`, ...data };
-          state.products.push(row);
-          return row;
-        },
-      },
-      item: {
-        create: async ({ data }: { data: Row }) => {
-          if (state.failItem && data.productId === 'eggs') throw new Error('insert refused');
-          state.items.push(data);
-          return data;
-        },
-      },
+        : { allowed: true, remaining: 1, resetAt: 0 };
     },
   };
 });
+// The daily AI budget is covered by src/app/api/ai-daily-quota.test.ts.
+vi.mock('@/lib/ai-quota', () => ({ enforceAiQuota: doubles.quota }));
+vi.mock('@/lib/services/product-search', () => ({
+  searchManyProducts: (input: { terms: string[]; userId: string | null }) =>
+    doubles.catalog.search.searchManyProducts(input),
+  visibleProductCards: (input: { ids: string[]; userId: string }) =>
+    doubles.catalog.search.visibleProductCards(input),
+}));
+vi.mock('@/lib/prisma', () => ({
+  prisma: new Proxy({}, { get: (_, key) => Reflect.get(doubles.catalog.prisma, key) }),
+}));
 
 const { POST } = await import('./route');
+const { MAX_LIVE_IMPORT_BYTES_PER_USER, MAX_LIVE_IMPORTS_PER_USER } =
+  await import('@/lib/services/import-request-store');
 
-const catalogProduct = (id: string, name: string, nameEn: string, categoryId: string) => ({
+type Body = {
+  requestId?: string;
+  text: string;
+  choices?: ImportLineChoice[];
+  listId?: string;
+  locale?: string;
+};
+
+async function send(
+  { requestId = newImportRequestId(), locale = 'en', ...body }: Body,
+  post = POST
+) {
+  const response = await post(
+    new Request('http://localhost/api/lists/import-text', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: `NEXT_LOCALE=${locale}` },
+      body: JSON.stringify({ listId: 'list-b', requestId, ...body }),
+    })
+  );
+  const json = await response.json();
+  const unresolved: ImportIssue[] = json.results?.unresolved ?? [];
+  return { status: response.status, headers: response.headers, body: json, unresolved };
+}
+
+const reply = (entries: unknown[]) => {
+  doubles.reply = () => JSON.stringify(entries);
+};
+const items = () =>
+  doubles.catalog.state.items.map(({ productId, variantId, note }) => [
+    variantId ?? productId,
+    note,
+  ]);
+const ownProducts = () =>
+  doubles.catalog.state.products.filter((product) => product.createdById === 'user-b');
+const kinds = (issues: ImportIssue[]) => issues.map(({ text, kind }) => [text, kind]);
+const cardIds = (issue: ImportIssue) =>
+  issue.cards.map((card) => card.matchedVariant?.id ?? card.id);
+
+/** What the window sends when the person presses "this is another product" on an issue. */
+const confirm = (issue: ImportIssue): ImportLineChoice => ({
+  line: 0,
+  ...(issue.single && { single: true }),
+  ...(issue.draft && { draft: issue.draft }),
+  ...(issue.note && { note: issue.note }),
+  confirmation: {
+    name: issue.name,
+    rejected: [...issue.rejected, ...cardIds(issue)],
+    ...(issue.draft && { draft: issue.draft }),
+  },
+});
+
+const product = (id: string, name: string, nameEn: string, categoryId = 'cat-dairy') => ({
   id,
   name,
   nameEn,
   categoryId,
   isGlobal: true,
   createdById: null,
-  createdAt: new Date('2026-01-01T00:00:00Z'),
 });
-
-async function runImportText(reply: string, text = 'Молоко\nЯйца\nХлеб белый', cookie?: string) {
-  state.reply = reply;
-  const response = await POST(
-    new Request('http://localhost/api/lists/import-text', {
-      method: 'POST',
-      // Without a cookie the server answers in its default language, English.
-      headers: {
-        'content-type': 'application/json',
-        ...(cookie ? { cookie } : {}),
-      },
-      body: JSON.stringify({ text, listId: 'list-b' }),
-    })
-  );
-  return {
-    status: response.status,
-    body: await response.json(),
-    addedProductIds: state.items.map((item) => item.productId),
-    itemNotes: state.items.map((item) => item.note),
-    createdProducts: state.products.filter((row) => row.createdById === 'user-b').length,
-    prompt: state.prompts.at(-1) ?? '',
-  };
-}
-
-const runImport = (reply: unknown[], text?: string) => runImportText(JSON.stringify(reply), text);
-
-const milk = { nameRu: 'Молоко', nameEn: 'Milk', categoryName: 'Dairy', emoji: '🥛' };
-const eggs = { nameRu: 'Яйца', nameEn: 'Eggs', categoryName: 'Dairy', emoji: '🥚' };
-const bread = {
-  nameRu: 'Хлеб белый',
-  nameEn: 'White Bread',
-  categoryName: 'Bread & Bakery',
-  emoji: '🍞',
-};
+const tarragon = { line: 1, nameRu: 'Тархун', nameEn: 'Tarragon soda', categoryName: 'Dairy' };
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
-  process.env.GOOGLE_GENAI_API_KEY = 'synthetic-google-genai-key-for-tests';
-  state.prompts = [];
-  state.items = [];
-  state.failCatalog = false;
-  state.failCreate = false;
-  state.failItem = false;
-  state.rateLimited = false;
-  state.role = 'USER';
-  state.offerPendingEmoji
+  vi.stubEnv('GOOGLE_GENAI_API_KEY', 'synthetic-google-genai-key-for-tests');
+  doubles.catalog = createFakeCatalog();
+  doubles.catalog.state.products = [
+    product('milk', 'Молоко', 'Milk'),
+    product('oat-milk', 'Овсяное молоко', 'Oat milk'),
+    product('eggs', 'Яйца', 'Eggs'),
+    product('bread', 'Хлеб белый', 'White bread', 'cat-bakery'),
+    {
+      ...product('apple', 'Яблоко', 'Apple'),
+      variants: [fakeVariant('honeycrisp', 'Ханикрисп', 'Honeycrisp')],
+    },
+  ];
+  doubles.prompts = [];
+  doubles.reply = () => '[]';
+  doubles.user = { id: 'user-b', role: 'USER' };
+  doubles.rateLimited = false;
+  doubles.rateChecks = 0;
+  doubles.quota.mockReset().mockResolvedValue(null);
+  doubles.offerPendingEmoji
     .mockReset()
     .mockResolvedValue({ scope: 'batch-scope', available: true, reason: null });
-  state.record.mockReset().mockResolvedValue(true);
-  state.products = [
-    catalogProduct('milk', 'Молоко', 'Milk', 'cat-dairy'),
-    catalogProduct('eggs', 'Яйца', 'Eggs', 'cat-dairy'),
-    catalogProduct('bread', 'Хлеб белый', 'White Bread', 'cat-bakery'),
-  ];
+  doubles.record.mockReset().mockResolvedValue(true);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
-describe('POST /api/lists/import-text with products that exist in the catalog', () => {
-  it('adds them when the model echoes the catalog names exactly', async () => {
-    const result = await runImport([milk, eggs, bread]);
+function expectNoAiCall() {
+  expect(doubles.prompts).toEqual([]);
+  expect(doubles.quota).not.toHaveBeenCalled();
+  expect(doubles.rateChecks).toBe(0);
+}
 
+describe('FR-6 for the import: lines without an AI call', () => {
+  it('2: adds single exact cards and variants with their notes', async () => {
+    const result = await send({
+      text: '- МОЛОКО 2 л\nяйца 10 шт (мелкие)\nханикрисп яблоко\nmanzana',
+    });
     expect(result.status).toBe(200);
-    expect(result.addedProductIds).toEqual(['milk', 'eggs', 'bread']);
-    expect(result.createdProducts).toBe(0);
-  });
-
-  it('adds them when the category comes back in the form the prompt lists it', async () => {
-    const result = await runImport([
-      { ...milk, categoryName: 'Dairy (Молочные продукты)' },
-      { ...eggs, categoryName: 'dairy' },
-      { ...bread, categoryName: 'Хлеб и выпечка' },
+    expect(items()).toEqual([
+      ['milk', '2 л'],
+      ['eggs', '10 шт, мелкие'],
+      ['honeycrisp', null],
+      ['apple', null],
     ]);
-
-    expect(result.status).toBe(200);
-    expect(result.body.results.failed).toEqual([]);
-    expect(result.addedProductIds).toEqual(['milk', 'eggs', 'bread']);
+    expect(result.body.results.added[2]).toEqual({
+      id: 'apple',
+      name: 'Apple (Honeycrisp)',
+      category: 'Dairy',
+    });
+    expect(result.unresolved).toEqual([]);
+    expectNoAiCall();
   });
 
-  it('adds an existing product whose category the model got wrong', async () => {
-    const result = await runImport([{ ...milk, categoryName: 'Beverages' }]);
-
-    expect(result.addedProductIds).toEqual(['milk']);
-    expect(result.createdProducts).toBe(0);
-  });
-
-  it('reuses the catalog product despite different letter case or spaces', async () => {
-    const result = await runImport([{ ...milk, nameRu: ' молоко ', nameEn: 'MILK' }]);
-
-    expect(result.addedProductIds).toEqual(['milk']);
-    expect(result.createdProducts).toBe(0);
-  });
-
-  it('still matches a numbered name approximately against the existing catalog', async () => {
-    state.products.push(catalogProduct('vitamin', 'Витамин B6', 'Vitamin B6', 'cat-dairy'));
-    const result = await runImport(
-      [{ nameRu: 'Витамин B12', nameEn: 'Vitamin B12', categoryName: 'Dairy', emoji: '📦' }],
-      'Vitamin B12'
-    );
-
-    expect(result.status).toBe(200);
-    expect(result.addedProductIds).toEqual(['vitamin']);
-    expect(result.createdProducts).toBe(0);
-  });
-
-  it('keeps the valid entries and reports a malformed one as failed', async () => {
-    const result = await runImport([
-      milk,
-      { nameRu: '???', nameEn: '', categoryName: 'Dairy', emoji: '' },
-      eggs,
-    ]);
-
-    expect(result.status).toBe(200);
-    expect(result.addedProductIds).toEqual(['milk', 'eggs']);
-    expect(result.body.results.failed).toEqual([
-      {
-        product: { nameRu: '???', nameEn: '' },
-        reason: 'The AI returned an entry it could not recognise',
-      },
+  it('lines with one text and different choices are told apart by their number', async () => {
+    const pick = { productId: 'oat-milk', variantId: null };
+    const result = await send({
+      text: 'овсяное\nовсяное\nовсяное',
+      choices: [
+        { line: 0, note: '1 л', pick },
+        { line: 2, note: '2 л' },
+      ],
+    });
+    expect(items()).toEqual([['oat-milk', '1 л']]);
+    expect(result.unresolved.map(({ line, note }) => [line, note])).toEqual([
+      [1, undefined],
+      [2, '2 л'],
     ]);
   });
 
-  it('reports malformed entries as a strings-only DTO with fallback names', async () => {
-    const result = await runImport([
-      milk,
-      { nameRu: { text: 'Сыр' }, nameEn: ['Cheese'], categoryName: 'Dairy', emoji: 7 },
-      'just a string',
-    ]);
+  it('1: a failed search of one line writes nothing at all', async () => {
+    doubles.catalog.state.failSearch = (term) => term === 'Яйца';
+    const result = await send({ text: 'молоко\nяйца' });
+    expect(result.status).toBe(503);
+    expect(result.body.code).toBe('IMPORT_SEARCH_FAILED');
+    expect(result.headers.get(LOCALIZED_API_ERROR_HEADER)).toBe(LOCALIZED_API_ERROR_VALUE);
+    expect(items()).toEqual([]);
+    expectNoAiCall();
+  });
 
-    expect(result.status).toBe(200);
-    expect(result.addedProductIds).toEqual(['milk']);
-    const unrecognized = {
-      product: { nameRu: 'Unrecognized item', nameEn: '' },
-      reason: 'The AI returned an entry it could not recognise',
+  it('1: a failed search of one part of a composite line writes nothing at all', async () => {
+    doubles.catalog.state.failSearch = (term) => term === 'Тархун';
+    const result = await send({ text: 'яйца\nмолоко, тархун' });
+    expect(result.status).toBe(503);
+    expect(items()).toEqual([]);
+    expectNoAiCall();
+  });
+
+  it('3: several exact cards wait for a choice; taking one adds it', async () => {
+    doubles.catalog.state.products.push(product('milk-2', 'Молоко', 'Milk'));
+    const { unresolved } = await send({ text: 'молоко 2 л' });
+    expect(kinds(unresolved)).toEqual([['молоко 2 л', 'exact']]);
+    expect(cardIds(unresolved[0])).toEqual(['milk', 'milk-2']);
+    expect(items()).toEqual([]);
+
+    const pick = { productId: 'milk-2', variantId: null };
+    await send({ text: 'молоко 2 л', choices: [{ line: 0, pick }] });
+    expect(items()).toEqual([['milk-2', '2 л']]);
+    expectNoAiCall();
+  });
+
+  it('3: a confirmation cannot reject exact cards', async () => {
+    doubles.catalog.state.products.push(product('milk-2', 'Молоко', 'Milk'));
+    const confirmation = { name: 'молоко', rejected: ['milk', 'milk-2'] };
+    const { unresolved } = await send({ text: 'молоко', choices: [{ line: 0, confirmation }] });
+    expect(kinds(unresolved)).toEqual([['молоко', 'exact']]);
+    expectNoAiCall();
+  });
+
+  it('5: similar cards wait for a choice', async () => {
+    const { unresolved } = await send({ text: 'хлеб\nмолоко' });
+    expect(kinds(unresolved)).toEqual([['хлеб', 'similar']]);
+    expect(cardIds(unresolved[0])).toEqual(['bread']);
+    expect(items()).toEqual([['milk', null]]);
+    expectNoAiCall();
+  });
+
+  it('8: a draft without its confirmation waits', async () => {
+    const draft = { nameRu: 'Тархун', nameEn: 'Tarragon soda', categoryId: 'cat-dairy' };
+    const { unresolved } = await send({
+      text: 'тархун',
+      choices: [{ line: 0, draft, confirmation: { name: 'тархун', rejected: [] } }],
+    });
+    expect(unresolved).toMatchObject([{ kind: 'new', draft, category: 'Dairy' }]);
+    expect(ownProducts()).toEqual([]);
+    expectNoAiCall();
+  });
+
+  it.each([
+    ['a category that does not exist', { categoryId: 'gone' }, 200],
+    ['an empty name', { nameRu: ' ' }, 400],
+    ['a name over the limit', { nameEn: 'a'.repeat(121) }, 400],
+  ])('creates nothing from a draft with %s', async (_name, wrong, status) => {
+    const draft = {
+      nameRu: 'Тархун',
+      nameEn: 'Tarragon soda',
+      categoryId: 'cat-dairy',
+      ...wrong,
     };
-    expect(result.body.results.failed).toEqual([unrecognized, unrecognized]);
+    const confirmation = { name: 'тархун', rejected: [], draft };
+    const result = await send({ text: 'тархун', choices: [{ line: 0, draft, confirmation }] });
+    expect(result.status).toBe(status);
+    expect(ownProducts()).toEqual([]);
+    expect(items()).toEqual([]);
+    expectNoAiCall();
+  });
+
+  it('refuses a list of another user before it reads or writes anything', async () => {
+    doubles.catalog.state.lists.push({ id: 'list-a', name: 'Чужой', userId: 'user-a' });
+    expect((await send({ text: 'молоко', listId: 'list-a' })).status).toBe(404);
+    expect(doubles.catalog.state.searched).toEqual([]);
+    expect(doubles.catalog.steps.rows.size).toBe(0);
+    expect(items()).toEqual([]);
+  });
+
+  it('does not take a card of another user', async () => {
+    doubles.catalog.state.products.push({
+      ...product('secret', 'Тархун', 'Tarragon'),
+      isGlobal: false,
+      createdById: 'user-a',
+    });
+    const pick = { productId: 'secret', variantId: null };
+    const result = await send({ text: 'тархун', choices: [{ line: 0, pick }] });
+    expect(JSON.stringify(result.body)).not.toContain('secret');
+    expect(doubles.prompts[0]).not.toContain('secret');
+    expect(items()).toEqual([]);
   });
 });
 
-describe('POST /api/lists/import-text with unknown products', () => {
-  it.each([
-    ['Свёкла', 'Beetroot', 'Свекла', 'Beetroot', [null, null]],
-    ['Кока-кола', 'Coca-Cola', 'Кока кола', 'coca  cola', [null, null]],
-    ['Свекла.', 'Beetroot.', 'Свекла', 'Beetroot', [null, null]],
-    ['Кефир 1 л', 'Kefir 1 L', 'Кефир 2 л', 'Kefir 2 L', ['1 л', '2 л']],
-    ['Кефир', 'Kefir (1.5 L)', 'Кефир', 'Kefir 2L', [null, null]],
-    ['Кефир (в стекле)', 'Kefir', 'Кефир', 'Kefir', ['в стекле', null]],
-    ['Рис (1 кг)', 'Rice', 'Рис', 'Rice', ['1 кг', null]],
-    ['Рис1 кг', 'Rice', 'Рис', 'Rice', ['1 кг', null]],
-    ['Рис (2 упаковки)', 'Rice', 'Рис', 'Rice', ['2 упаковки', null]],
-    ['Рис', 'Rice (2 packs)', 'Рис', 'Rice', [null, null]],
-    ['Кефир', 'Kefir (1 liter)', 'Кефир', 'Kefir', [null, null]],
-    ['Кефир', 'Kefir 1 liter', 'Кефир', 'Kefir', [null, null]],
-    ['Кефир', 'Kefir (2 litres)', 'Кефир', 'Kefir 250 millilitres', [null, null]],
-    ['Рис', 'Rice (500 grams)', 'Рис', 'Rice', [null, null]],
-    ['Рис', 'Rice (2 lbs)', 'Рис', 'Rice', [null, null]],
-    ['Рис', 'Rice (1 pound)', 'Рис', 'Rice 2 kilograms', [null, null]],
-    ['Вода', 'Water (6 cans)', 'Вода', 'Water', [null, null]],
-    ['Вода', 'Water (1 bottle)', 'Вода', 'Water 12 ounces', [null, null]],
-    ['Пиво (3 банки)', 'Beer', 'Пиво', 'Beer', ['3 банки', null]],
-    ['Пиво 3 банки', 'Beer', 'Пиво', 'Beer', [null, null]],
-    [
-      'Сливки (жирность 3,2%, 2 уп)',
-      'Cream',
-      'Сливки (3.2%)',
-      'Cream',
-      ['3,2%, 2 уп, жирность 3,2%, 2 уп', '3.2%'],
-    ],
-  ])(
-    'reuses the product for %s (%s) and %s (%s)',
-    async (nameRu, nameEn, otherRu, otherEn, notes) => {
-      state.role = 'ADMIN';
-      const first = { nameRu, nameEn, categoryName: 'Dairy', emoji: '📦' };
-      const result = await runImport(
-        [first, { ...first, nameRu: otherRu, nameEn: otherEn }],
-        `${nameRu}\n${otherRu}`
-      );
-
-      expect(result.status).toBe(200);
-      expect(result.createdProducts).toBe(1);
-      const createdId = state.products.at(-1)?.id;
-      expect(result.addedProductIds).toEqual([createdId, createdId]);
-      expect(result.itemNotes).toEqual(notes);
-      expect(result.body.results).toEqual({
-        created: [{ name: nameEn, category: 'Dairy', note: notes[0] ?? undefined }],
-        added: notes.map((note) => ({ name: nameEn, category: 'Dairy', note: note ?? undefined })),
-        skipped: [],
-        failed: [],
-        emojiOffer: { scope: 'batch-scope', available: true, reason: null },
-      });
-      expect(state.offerPendingEmoji).toHaveBeenCalledExactlyOnceWith(
-        'user-b',
-        [createdId],
-        'list-b'
-      );
-    }
-  );
-
-  it.each([
-    ['Витамин B6', 'Vitamin B6', 'Витамин B12', 'Vitamin B12'],
-    ['Витамин (B6)', 'Vitamin (B6)', 'Витамин (B12)', 'Vitamin (B12)'],
-    ['Витамин B6G', 'Vitamin B6G', 'Витамин B12G', 'Vitamin B12G'],
-    ['Витамин (B6)', 'Vitamin', 'Витамин (B12)', 'Vitamin'],
-    ['Молоко (3,2%)', 'Milk', 'Молоко (1,5%)', 'Milk'],
-    ['Добавка (Omega-3)', 'Supplement', 'Добавка (Omega-6)', 'Supplement'],
-  ])(
-    'keeps %s (%s) distinct from %s (%s) and reuses the first product',
-    async (ru6, en6, ru12, en12) => {
-      state.role = 'ADMIN';
-      state.products = [];
-      const b6 = { nameRu: ru6, nameEn: en6, categoryName: 'Dairy', emoji: '📦' };
-      const b12 = { ...b6, nameRu: ru12, nameEn: en12 };
-
-      const result = await runImport(
-        [
-          b6,
-          b12,
-          {
-            ...b6,
-            nameRu: ru6.toLowerCase().replace(' ', '   '),
-            nameEn: en6.toUpperCase(),
-            note: '2 pcs',
-          },
-        ],
-        `${en6}\n${en12}\n${en6}, 2 pcs`
-      );
-
-      expect(result.status).toBe(200);
-      expect(result.createdProducts).toBe(2);
-      const [b6Id, b12Id] = state.products.slice(-2).map(({ id }) => id);
-      expect(result.addedProductIds).toEqual([b6Id, b12Id, b6Id]);
-      expect(result.itemNotes[2]).toContain('2 pcs');
-      expect(result.body.results).toMatchObject({
-        created: [{ name: en6 }, { name: en12 }],
-        added: [{ name: en6 }, { name: en12 }, { name: en6 }],
-        failed: [],
-        emojiOffer: { scope: 'batch-scope', available: true, reason: null },
-      });
-      expect(state.offerPendingEmoji).toHaveBeenCalledExactlyOnceWith(
-        'user-b',
-        [b6Id, b12Id],
-        'list-b'
-      );
-    }
-  );
-  it('does not reuse a batch ID for ambiguous numeric qualifiers, even when repeated', async () => {
-    state.role = 'ADMIN';
-    const plain = { nameRu: 'Рис', nameEn: 'Rice', categoryName: 'Dairy', emoji: '📦' };
-    const ambiguous = { ...plain, nameRu: 'Рис (12)' };
-    const result = await runImport([plain, ambiguous, ambiguous, plain], 'Рис\nРис (12)');
-
-    expect(result.status).toBe(200);
-    expect(result.createdProducts).toBe(3);
-    const [plainId, firstAmbiguousId, secondAmbiguousId] = state.products
-      .slice(-3)
-      .map(({ id }) => id);
-    expect(result.addedProductIds).toEqual([plainId, firstAmbiguousId, secondAmbiguousId, plainId]);
-    expect(result.body.results.created).toEqual([
-      { name: 'Rice', category: 'Dairy' },
-      { name: 'Rice', category: 'Dairy', note: '12', possibleDuplicate: true },
-      { name: 'Rice', category: 'Dairy', note: '12', possibleDuplicate: true },
+describe('FR-6 rule 4a: a composite line', () => {
+  it('adds every part when each has exactly one exact card', async () => {
+    const result = await send({ text: 'молоко; яйца 2 шт' });
+    expect(result.unresolved).toEqual([]);
+    expect(items()).toEqual([
+      ['milk', null],
+      ['eggs', '2 шт'],
     ]);
-    expect(state.offerPendingEmoji).toHaveBeenCalledExactlyOnceWith(
+    expectNoAiCall();
+  });
+
+  it.each([
+    ['a part without a card', 'молоко, тархун'],
+    ['a part with a similar card', 'молоко, хлеб'],
+    ['a part with several exact cards', 'яйца, сметана'],
+  ])('asks one or several for %s, with 0 records and 0 calls', async (_name, text) => {
+    doubles.catalog.state.products.push(
+      product('cream-1', 'Сметана', 'Sour cream'),
+      product('cream-2', 'Сметана', 'Sour cream')
+    );
+    const { unresolved } = await send({ text });
+    expect(unresolved).toMatchObject([{ text, kind: 'split', parts: text.split(', ') }]);
+    expect(items()).toEqual([]);
+    expectNoAiCall();
+  });
+
+  it('sends the line to one parse when neither it nor its parts have cards', async () => {
+    reply([
+      tarragon,
+      { line: 1, nameRu: 'Лимонад', nameEn: 'Lemonade', categoryName: 'Dairy', note: '2 шт' },
+    ]);
+    const { unresolved } = await send({ text: 'тархун, лимонад 2 шт' });
+    expect(doubles.prompts).toHaveLength(1);
+    expect(unresolved).toMatchObject([
+      { text: 'тархун', kind: 'new', draft: { nameRu: 'Тархун' } },
+      { text: 'лимонад 2 шт', note: '2 шт', kind: 'new', draft: { nameRu: 'Лимонад' } },
+    ]);
+    expect(items()).toEqual([]);
+  });
+
+  it('"these are different products": the parts go through the table as lines, also repeated', async () => {
+    const { unresolved } = await send({ text: 'молоко, тархун' });
+    reply([tarragon]);
+    const again = { requestId: newImportRequestId(), text: unresolved[0].parts!.join('\n') };
+    const first = await send(again);
+    const second = await send(again);
+    expect(second.body).toEqual(first.body);
+    expect(first.unresolved).toMatchObject([{ text: 'тархун', kind: 'new' }]);
+    expect(items()).toEqual([['milk', null]]);
+    expect(ownProducts()).toEqual([]);
+    expect(doubles.prompts).toHaveLength(1);
+  });
+
+  it('"this is one product": it is parsed whole, and created only after a confirmation', async () => {
+    const text = 'молоко, топлёное';
+    reply([{ line: 1, nameRu: 'Топлёное молоко', nameEn: 'Baked milk', categoryName: 'Dairy' }]);
+    const asOne = {
+      requestId: newImportRequestId(),
+      text,
+      choices: [{ line: 0, single: true as const }],
+    };
+    const first = await send(asOne);
+    expect((await send(asOne)).body).toEqual(first.body);
+    expect(doubles.prompts).toHaveLength(1);
+    expect(first.unresolved).toMatchObject([{ text, single: true, draft: expect.anything() }]);
+    expect(ownProducts()).toEqual([]);
+    expect(items()).toEqual([]);
+
+    // Still no confirmation: the draft alone creates nothing.
+    const { draft } = first.unresolved[0];
+    await send({ text, choices: [{ line: 0, single: true, draft }] });
+    expect(ownProducts()).toEqual([]);
+
+    const create = {
+      requestId: newImportRequestId(),
+      text,
+      choices: [confirm(first.unresolved[0])],
+    };
+    const created = await send(create);
+    expect((await send(create)).body).toEqual(created.body);
+    expect(ownProducts()).toHaveLength(1);
+    expect(items()).toHaveLength(1);
+    expect(doubles.prompts).toHaveLength(1);
+  });
+});
+
+describe('FR-6 for the import: lines for the AI', () => {
+  it('6: one call for all unmatched lines, without the matched ones, and only drafts', async () => {
+    reply([
+      { ...tarragon, note: 'холодный' },
+      { line: 2, nameRu: 'Сметана', nameEn: 'Sour cream', categoryName: 'Dairy', note: '20%' },
+    ]);
+    const result = await send({ text: 'молоко\nтархун 2 л\nяйца\nсметана 20%' });
+    expect(doubles.prompts).toHaveLength(1);
+    const lines = doubles.prompts[0].split('"""')[1].trim();
+    expect(lines).toBe('1. тархун 2 л\n2. сметана 20%');
+    expect(items()).toEqual([
+      ['milk', null],
+      ['eggs', null],
+    ]);
+    expect(result.unresolved).toMatchObject([
+      { line: 1, text: 'тархун 2 л', kind: 'new', note: '2 л, холодный', category: 'Dairy' },
+      { line: 3, text: 'сметана 20%', kind: 'new', note: '20%' },
+    ]);
+    expect(result.unresolved[0]).not.toHaveProperty('emoji');
+    expect(ownProducts()).toEqual([]);
+  });
+
+  it('9: creates the confirmed drafts privately, without an emoji and without a second call', async () => {
+    reply([tarragon]);
+    const { unresolved } = await send({ text: 'тархун 2 л' });
+    const result = await send({ text: 'тархун 2 л', choices: [confirm(unresolved[0])] });
+    expect(doubles.prompts).toHaveLength(1);
+    expect(ownProducts()).toMatchObject([
+      { name: 'Тархун', nameEn: 'Tarragon soda', emoji: '', isGlobal: false },
+    ]);
+    const [created] = ownProducts();
+    expect(items()).toEqual([[created.id, '2 л']]);
+    const row = { id: created.id, name: 'Tarragon soda', category: 'Dairy', note: '2 л' };
+    expect(result.body.results).toEqual({
+      added: [row],
+      created: [row],
+      unresolved: [],
+      emojiOffer: { scope: 'batch-scope', available: true, reason: null },
+    });
+    expect(doubles.offerPendingEmoji).toHaveBeenCalledExactlyOnceWith(
       'user-b',
-      [plainId, firstAmbiguousId, secondAmbiguousId],
+      [created.id],
       'list-b'
     );
   });
 
-  it('creates only the unknown product, privately, and adds all of them', async () => {
-    const result = await runImport([
-      milk,
-      { nameRu: 'Тархун', nameEn: 'Tarragon soda', categoryName: 'Dairy', emoji: '🥤', note: '2' },
-    ]);
-
-    expect(result.status).toBe(200);
-    const created = state.products.at(-1);
-    expect(created).toMatchObject({ name: 'Тархун', isGlobal: false, createdById: 'user-b' });
-    expect(result.addedProductIds).toEqual(['milk', created?.id]);
-    expect(result.createdProducts).toBe(1);
+  it('4: a draft the AI renamed into an existing product is a choice, never added', async () => {
+    reply([{ line: 1, nameRu: 'Молоко', nameEn: 'Milk', categoryName: 'Dairy' }]);
+    const { unresolved } = await send({ text: 'молочко' });
+    expect(unresolved).toMatchObject([{ kind: 'exact', draft: { nameRu: 'Молоко' } }]);
+    expect(cardIds(unresolved[0])).toEqual(['milk']);
+    const forced = await send({ text: 'молочко', choices: [confirm(unresolved[0])] });
+    expect(forced.unresolved).toMatchObject([{ kind: 'exact' }]);
+    expect(items()).toEqual([]);
+    expect(ownProducts()).toEqual([]);
   });
 
-  it('reports an unknown product with an unknown category as failed and adds the rest', async () => {
-    const result = await runImport([
-      milk,
-      { nameRu: 'Тархун', nameEn: 'Tarragon soda', categoryName: 'Beverages', emoji: '🥤' },
-    ]);
-
-    expect(result.addedProductIds).toEqual(['milk']);
-    // Failed valid entries use the same strings-only DTO: no emoji, note or category echoed.
-    expect(result.body.results.failed).toEqual([
+  it('5: a catalogue product the AI points at is only a suggestion', async () => {
+    reply([
       {
-        product: { nameRu: 'Тархун', nameEn: 'Tarragon soda' },
-        reason: 'Category "Beverages" not found',
+        line: 1,
+        existingProductId: 'bread',
+        nameRu: 'Буханка',
+        nameEn: 'Loaf',
+        categoryName: 'Bread & Bakery',
       },
     ]);
-  });
-});
+    const { unresolved } = await send({ text: 'буханка' });
+    expect(unresolved).toMatchObject([{ kind: 'similar', draft: { nameRu: 'Буханка' } }]);
+    expect(cardIds(unresolved[0])).toEqual(['bread']);
+    expect(items()).toEqual([]);
 
-describe('catalog-aware text import prompt', () => {
-  it('shows the visible catalog and the category hints without a translate-to-Russian task', async () => {
-    const result = await runImport([milk]);
-
-    expect(result.prompt).toContain('- milk | Молоко | Milk | Молочные продукты');
-    expect(result.prompt).toContain('existingProductId');
-    expect(result.prompt).toContain('Dairy (Молочные продукты) — milk, cream, sour cream');
-    expect(result.prompt).toContain('food and drinks never belong to a pharmacy');
-    expect(result.prompt).toMatch(/сметана, сливки, кефир -> 🥛/);
-    expect(result.prompt).not.toMatch(/translate each product/i);
-    expect(result.prompt).not.toContain(
-      'Translate each product to Russian (nameRu) and English (nameEn)'
-    );
+    await send({ text: 'буханка', choices: [confirm(unresolved[0])] });
+    expect(ownProducts()).toMatchObject([{ name: 'Буханка' }]);
+    expect(doubles.prompts).toHaveLength(1);
   });
 
-  it('reuses the catalog product returned by id', async () => {
-    const result = await runImport([{ existingProductId: 'bread', note: '1 батон' }], 'Хлеб');
-
-    expect(result.status).toBe(200);
-    expect(result.addedProductIds).toEqual(['bread']);
-    expect(result.itemNotes).toEqual(['1 батон']);
-    expect(result.createdProducts).toBe(0);
-  });
-
-  it('ignores an id outside the visible catalog and matches the name instead', async () => {
-    const result = await runImport([{ existingProductId: 'ghost-id', nameRu: 'Молоко' }], 'Молоко');
-
-    expect(result.status).toBe(200);
-    expect(result.addedProductIds).toEqual(['milk']);
-    expect(result.createdProducts).toBe(0);
-  });
-});
-
-describe('no double translation and quantity notes', () => {
-  it('creates "сметана 20%" as "Сметана" with the closest dairy emoji 🥛 and the note "20%"', async () => {
-    const result = await runImport(
-      [{ nameRu: 'сметана 20%', nameEn: 'Sour cream', categoryName: 'Dairy', emoji: '🥛' }],
-      'сметана 20%'
-    );
-
-    expect(result.status).toBe(200);
-    expect(result.createdProducts).toBe(1);
-    const created = state.products.at(-1);
-    expect(created).toMatchObject({
-      name: 'Сметана',
-      nameEn: 'Sour cream',
-      emoji: '🥛',
-      categoryId: 'cat-dairy',
+  it('ignores an id the model was not shown', async () => {
+    doubles.catalog.state.products.push({
+      ...product('secret', 'Секрет', 'Secret'),
+      isGlobal: false,
+      createdById: 'user-a',
     });
-    expect(result.itemNotes).toEqual(['20%']);
-    expect(result.addedProductIds).toEqual([created?.id]);
+    reply([{ ...tarragon, existingProductId: 'secret' }]);
+    const result = await send({ text: 'тархун' });
+    expect(result.unresolved).toMatchObject([{ kind: 'new', cards: [] }]);
+    expect(JSON.stringify(result.body)).not.toContain('secret');
   });
 
-  it('turns "сливки 33%" into "Сливки" with note "33%", never "Крем"', async () => {
-    const result = await runImport(
-      [{ nameRu: 'сливки 33%', nameEn: 'Cream', categoryName: 'Dairy', emoji: '🥛' }],
-      'сливки 33%'
-    );
+  it('7: after a rejection the AI is asked without the rejected product', async () => {
+    const { unresolved } = await send({ text: 'хлеб' });
+    reply([
+      { line: 1, nameRu: 'Хлеб', nameEn: 'Bread', categoryName: 'Bread & Bakery', emoji: '🍞' },
+    ]);
+    const second = await send({ text: 'хлеб', choices: [confirm(unresolved[0])] });
+    expect(doubles.prompts).toHaveLength(1);
+    expect(doubles.prompts[0]).not.toContain('- bread |');
+    expect(second.unresolved).toMatchObject([
+      { kind: 'new', rejected: ['bread'], draft: { nameRu: 'Хлеб' } },
+    ]);
+    expect(ownProducts()).toEqual([]);
 
-    const created = state.products.at(-1);
-    expect(created).toMatchObject({ name: 'Сливки', categoryId: 'cat-dairy' });
-    expect(created?.name).not.toBe('Крем');
-    expect(result.itemNotes).toEqual(['33%']);
+    await send({ text: 'хлеб', choices: [confirm(second.unresolved[0])] });
+    expect(ownProducts()).toMatchObject([{ name: 'Хлеб' }]);
   });
 
-  it('reuses the catalog "Молоко" when the model writes "Молоко 2.5%"', async () => {
-    const result = await runImport(
-      [{ nameRu: 'Молоко 2.5%', nameEn: 'Milk', categoryName: 'Dairy', emoji: '🥛' }],
-      'Молоко 2.5%'
-    );
-
-    expect(result.status).toBe(200);
-    expect(result.addedProductIds).toEqual(['milk']);
-    expect(result.itemNotes).toEqual(['2.5%']);
-    expect(result.createdProducts).toBe(0);
-  });
-
-  it('keeps the box placeholder only when the model returned no valid emoji', async () => {
-    const result = await runImport(
-      [{ nameRu: 'сметана', nameEn: 'Sour cream', categoryName: 'Dairy', emoji: 'not-an-emoji' }],
-      'сметана'
-    );
-
-    expect(state.products.at(-1)).toMatchObject({ emoji: '📦' });
-    expect(result.createdProducts).toBe(1);
-  });
-});
-
-describe('import failure paths', () => {
-  it('answers 500 without a provider call when the visible catalog cannot be read', async () => {
-    state.failCatalog = true;
-
-    const result = await runImport([milk]);
-
-    expect(result.status).toBe(500);
-    expect(state.prompts).toEqual([]);
-    expect(state.items).toEqual([]);
-  });
-
-  it('reports a provider reply that is not a JSON array as 500 and adds nothing', async () => {
-    const result = await runImportText('not-json');
-
-    expect(result.status).toBe(500);
-    expect(state.items).toEqual([]);
-  });
-
-  it('reports a refused product insert for that entry and keeps the rest', async () => {
-    state.failCreate = true;
-
-    const result = await runImport(
-      [{ nameRu: 'Сметана', nameEn: 'Sour cream', categoryName: 'Dairy', emoji: '🥛' }, milk],
-      'сметана\nМолоко'
-    );
-
-    expect(result.status).toBe(200);
-    expect(result.addedProductIds).toEqual(['milk']);
-    expect(result.body.results.failed).toEqual([
-      {
-        product: { nameRu: 'Сметана', nameEn: 'Sour cream' },
-        // The raw database error stays in the server log.
-        reason: 'Could not add the item',
-      },
+  it('keeps a line the AI said nothing usable about', async () => {
+    reply([
+      { line: 1, nameRu: { text: 'Сыр' }, nameEn: 'Cheese', categoryName: 'Dairy' },
+      'just a string',
+      { line: 2, nameRu: 'Тархун', nameEn: 'Tarragon', categoryName: 'Nowhere' },
+      { line: 9, nameRu: 'Лишнее', nameEn: 'Extra', categoryName: 'Dairy' },
+    ]);
+    const { unresolved } = await send({ text: 'абв\nтархун\nгде' });
+    expect(kinds(unresolved)).toEqual([
+      ['абв', 'unrecognized'],
+      ['тархун', 'unrecognized'],
+      ['где', 'unrecognized'],
     ]);
   });
-});
 
-describe('import messages follow the request language', () => {
-  async function tooLong(headers: Record<string, string>) {
-    const response = await POST(
-      new Request('http://localhost/api/lists/import-text', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', ...headers },
-        body: JSON.stringify({ text: 'x'.repeat(2001), listId: 'list-b' }),
-      })
-    );
-    return { status: response.status, body: await response.json() };
-  }
-
-  it('answers in Russian for the Russian interface', async () => {
-    expect(await tooLong({ cookie: 'NEXT_LOCALE=ru' })).toEqual({
-      status: 400,
-      body: { error: 'Текст слишком длинный: не больше 2000 символов' },
+  it('creates one product for two confirmed drafts with one name', async () => {
+    const draft = { nameRu: 'Тархун', nameEn: 'Tarragon soda', categoryId: 'cat-dairy' };
+    const choice = (line: number): ImportLineChoice => ({
+      line,
+      draft,
+      confirmation: { name: 'тархун', rejected: [], draft },
     });
+    await send({ text: 'тархун 1 л\nтархун 2 л', choices: [choice(0), choice(1)] });
+    expect(ownProducts()).toHaveLength(1);
+    expect(items().map(([, note]) => note)).toEqual(['1 л', '2 л']);
   });
 
-  it('answers in English for the English interface', async () => {
-    expect(await tooLong({ cookie: 'NEXT_LOCALE=en' })).toEqual({
-      status: 400,
-      body: { error: 'The text is too long: at most 2000 characters' },
+  it('stops at the creation limit and keeps the rest', async () => {
+    doubles.catalog.state.users[0].createdProductsCount = 9;
+    const choice = (line: number, name: string): ImportLineChoice => {
+      const draft = { nameRu: name, nameEn: name, categoryId: 'cat-dairy' };
+      return { line, draft, confirmation: { name, rejected: [], draft } };
+    };
+    const { unresolved } = await send({
+      text: 'тархун\nситро\nмолоко',
+      choices: [choice(0, 'тархун'), choice(1, 'ситро')],
     });
+    expect(kinds(unresolved)).toEqual([['ситро', 'limit']]);
+    expect(ownProducts()).toHaveLength(1);
+    expect(items()).toHaveLength(2);
   });
 
-  it('rejects invalid JSON (400), invalid listId (400), and oversized payload (413) in the request language without calling AI', async () => {
-    const badJsonMarker = 'secret-import-body-snippet';
-    const invalidJsonRes = await POST(
-      new Request('http://localhost/api/lists/import-text', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', cookie: 'NEXT_LOCALE=ru' },
-        body: `{"text":"Молоко", "bad": "${badJsonMarker}`,
-      })
-    );
-    expect(invalidJsonRes.status).toBe(400);
-    expect(await invalidJsonRes.json()).toEqual({ error: 'Некорректный запрос' });
-    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(badJsonMarker);
-
-    const invalidListIdRes = await POST(
-      new Request('http://localhost/api/lists/import-text', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', cookie: 'NEXT_LOCALE=en' },
-        body: JSON.stringify({ text: 'Milk', listId: 'bad list id!' }),
-      })
-    );
-    expect(invalidListIdRes.status).toBe(400);
-    expect(await invalidListIdRes.json()).toEqual({ error: 'Invalid request' });
-
-    const oversizedRes = await POST(
-      new Request('http://localhost/api/lists/import-text', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', cookie: 'NEXT_LOCALE=en' },
-        body: JSON.stringify({ text: 'Milk', listId: 'list-b', extra: 'x'.repeat(20_000) }),
-      })
-    );
-    expect(oversizedRes.status).toBe(413);
-    expect(await oversizedRes.json()).toEqual({ error: 'Request payload is too large' });
-    expect(oversizedRes.headers.get(LOCALIZED_API_ERROR_HEADER)).toBe(LOCALIZED_API_ERROR_VALUE);
-    expect(invalidJsonRes.headers.get(LOCALIZED_API_ERROR_HEADER)).toBe(LOCALIZED_API_ERROR_VALUE);
-    expect(state.prompts).toEqual([]);
+  it('writes nothing when one insert fails', async () => {
+    doubles.catalog.state.failItem = (id) => id === 'eggs';
+    expect((await send({ text: 'молоко\nяйца' })).status).toBe(500);
+    expect(items()).toEqual([]);
+    expect(doubles.record).not.toHaveBeenCalled();
   });
 });
 
-describe('import report names follow the request language', () => {
-  it('names a malformed entry in Russian with the Russian fallback', async () => {
-    const result = await runImportText(
-      JSON.stringify([
-        milk,
-        { nameRu: { text: 'Сыр' }, nameEn: ['Cheese'], categoryName: 'Dairy' },
-      ]),
-      'Молоко\nСыр',
-      'NEXT_LOCALE=ru'
-    );
-
-    expect(result.body.results.failed).toEqual([
-      {
-        product: { nameRu: 'Нераспознанная позиция', nameEn: '' },
-        reason: 'ИИ вернул нераспознанную строку',
-      },
-    ]);
-  });
-
-  it('names a malformed entry in English and never invents an English product name', async () => {
-    const result = await runImportText(
-      JSON.stringify([milk, { nameRu: '???', nameEn: '', categoryName: 'Dairy', emoji: '' }]),
-      'Молоко\n???',
-      'NEXT_LOCALE=en'
-    );
-
-    expect(result.status).toBe(200);
-    expect(result.body.results.failed).toEqual([
-      {
-        product: { nameRu: '???', nameEn: '' },
-        reason: 'The AI returned an entry it could not recognise',
-      },
-    ]);
-  });
-
-  it('keeps a Russian product without an English name empty in English, not "Unrecognized item"', async () => {
-    const result = await runImportText(
-      JSON.stringify([
-        milk,
-        { nameRu: 'Хлеб бородинский', nameEn: '', categoryName: '', emoji: '' },
-      ]),
-      'Молоко\nХлеб бородинский',
-      'NEXT_LOCALE=en'
-    );
-
-    expect(result.status).toBe(200);
-    expect(result.body.results.failed).toEqual([
-      {
-        product: { nameRu: 'Хлеб бородинский', nameEn: '' },
-        reason: 'The AI returned an entry it could not recognise',
-      },
-    ]);
-    expect(JSON.stringify(result.body)).not.toContain('Unrecognized item');
-  });
-
-  it('names a malformed entry with the English fallback when the names are not strings', async () => {
-    const result = await runImportText(
-      JSON.stringify([
-        milk,
-        { nameRu: { text: 'Сыр' }, nameEn: ['Cheese'], categoryName: 'Dairy' },
-      ]),
-      'Молоко\nСыр',
-      'NEXT_LOCALE=en'
-    );
-
-    expect(result.body.results.failed).toEqual([
-      {
-        product: { nameRu: 'Unrecognized item', nameEn: '' },
-        reason: 'The AI returned an entry it could not recognise',
-      },
-    ]);
-  });
-
-  it('answers 429 with the rate-limit text in the request language', async () => {
-    state.rateLimited = true;
-    for (const [cookie, error] of [
-      ['NEXT_LOCALE=en', 'Too many attempts. Please try again later.'],
-      ['NEXT_LOCALE=ru', 'Слишком много попыток. Попробуйте позже.'],
-    ] as const) {
-      const response = await POST(
-        new Request('http://localhost/api/lists/import-text', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', cookie },
-          body: JSON.stringify({ text: 'Milk', listId: 'list-b' }),
-        })
-      );
-      expect(response.status).toBe(429);
-      expect(await response.json()).toEqual({ error });
+describe('FR-10: what a step has done is known to every instance', () => {
+  const unknown = 'It is not known whether the recognition finished';
+  const mixed = () => ({ requestId: newImportRequestId(), text: 'молоко 2 л\nтархун' });
+  const milkRow = [['milk', '2 л']];
+  const steps = () => doubles.catalog.steps;
+  /** Starts of a write, also of one that adds nothing. */
+  const writes = () => vi.spyOn(doubles.catalog.prisma.importRequest, 'createMany');
+  const atTime = async <T>(now: number, run: () => Promise<T>) => {
+    vi.useFakeTimers({ toFake: ['Date'], now });
+    try {
+      return await run();
+    } finally {
+      vi.useRealTimers();
     }
-    expect(state.prompts).toEqual([]);
+  };
+  const loseParse = () => {
+    doubles.reply = () => {
+      throw new Error('socket closed');
+    };
+  };
+  /** Holds the provider until the test answers for it. */
+  const holdProvider = () => {
+    let answer!: (entries: unknown[]) => void;
+    const called = new Promise<void>((started) => {
+      doubles.reply = () => {
+        started();
+        return new Promise((resolve) => (answer = (value) => resolve(JSON.stringify(value))));
+      };
+    });
+    return { called, answer: (entries: unknown[]) => answer(entries) };
+  };
+
+  // Redis is configured here, and any use of it would be seen.
+  beforeEach(() => {
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://redis.invalid');
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'synthetic-token');
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('no network in this test')));
+  });
+  afterEach(() => expect(fetch).not.toHaveBeenCalled());
+
+  describe.each([
+    ['the same instance', async () => POST],
+    [
+      'another instance',
+      async () => {
+        vi.resetModules();
+        const other = (await import('./route')).POST;
+        expect(other).not.toBe(POST);
+        return other;
+      },
+    ],
+  ])('repeated on %s', (_name, instance) => {
+    let again: typeof POST;
+    beforeEach(async () => {
+      again = await instance();
+    });
+
+    it('admission: a step older than 24 h is refused, with its row and after the cleanup', async () => {
+      const request = { requestId: newImportRequestId(), text: 'молоко' };
+      await send(request);
+      const start = Date.now();
+      for (const age of [IMPORT_REQUEST_TTL_MS + 1_000, 2 * IMPORT_REQUEST_TTL_MS + 1_000]) {
+        await atTime(start + age, async () => {
+          const late = await send(request, again);
+          expect([late.status, late.body.code]).toEqual([409, 'IMPORT_EXPIRED']);
+          expect(items()).toEqual([['milk', null]]);
+          expect(steps().rows.size).toBe(1);
+          if (age < 2 * IMPORT_REQUEST_TTL_MS) return;
+          // A new import passes and removes the expired row; the old step stays refused.
+          expect((await send({ text: 'яйца' }, again)).status).toBe(200);
+          expect([...steps().rows.keys()].join()).not.toContain(request.requestId);
+          expect((await send(request, again)).body.code).toBe('IMPORT_EXPIRED');
+        });
+      }
+      expect(items()).toEqual([
+        ['milk', null],
+        ['eggs', null],
+      ]);
+      expectNoAiCall();
+    });
+
+    describe('admission: the same id with one difference', () => {
+      const draft = { nameRu: 'Тархун', nameEn: 'Tarragon soda', categoryId: 'cat-dairy' };
+      const confirmed = { name: 'тархун', rejected: ['oat-milk'], draft };
+      const base = (): Body => ({
+        requestId: newImportRequestId(),
+        text: 'молоко\nтархун',
+        choices: [
+          { line: 0, pick: { productId: 'milk', variantId: null }, note: '1 л' },
+          { line: 1, draft, confirmation: confirmed },
+        ],
+      });
+      const [first, second] = base().choices!;
+      const withDraft = (change: Partial<typeof draft>) => {
+        const other = { ...draft, ...change };
+        return { choices: [first, { ...second, draft: other }] };
+      };
+      const differences: Array<[string, Partial<Body>]> = [
+        ['the list', { listId: 'list-2' }],
+        ['a line', { text: 'молоко\nкефир' }],
+        ['one more line', { text: 'молоко\nтархун\nяйца' }],
+        [
+          'the card',
+          { choices: [{ ...first, pick: { productId: 'eggs', variantId: null } }, second] },
+        ],
+        ['"one product"', { choices: [first, { ...second, single: true }] }],
+        ['the note', { choices: [{ ...first, note: '2 л' }, second] }],
+        [
+          'the confirmed name',
+          { choices: [first, { ...second, confirmation: { ...confirmed, name: 'эстрагон' } }] },
+        ],
+        [
+          'the rejected cards',
+          { choices: [first, { ...second, confirmation: { ...confirmed, rejected: [] } }] },
+        ],
+        ['the Russian name of the draft', withDraft({ nameRu: 'Эстрагон' })],
+        ['the English name of the draft', withDraft({ nameEn: 'Estragon' })],
+        ['the category of the draft', withDraft({ categoryId: 'cat-bakery' })],
+      ];
+
+      it.each(differences)('%s', async (_difference, change) => {
+        doubles.catalog.state.lists.push({ id: 'list-2', name: 'Дача', userId: 'user-b' });
+        const request = base();
+        const answer = await send(request);
+        expect(answer.body.results.added).toHaveLength(2);
+        const searched = doubles.catalog.state.searched.length;
+        const write = writes();
+        const other = await send({ ...request, ...change }, again);
+        expect([other.status, other.body.code]).toEqual([409, 'IMPORT_REUSED']);
+        expect(doubles.catalog.state.searched).toHaveLength(searched);
+        expect((await send(request, again)).body).toEqual(answer.body);
+        expect(write).not.toHaveBeenCalled();
+
+        // At the same time: one of them writes, the other is refused.
+        const both = base();
+        const rows = items().length;
+        const results = await Promise.all([send(both), send({ ...both, ...change }, again)]);
+        expect(results.map(({ status }) => status).sort()).toEqual([200, 409]);
+        const { added } = results.find(({ status }) => status === 200)!.body.results;
+        expect(items()).toHaveLength(rows + added.length);
+        expectNoAiCall();
+      });
+    });
+
+    it.each([
+      ['the number of steps', MAX_LIVE_IMPORTS_PER_USER, null],
+      ['the size of what is stored', 1, 'x'.repeat(MAX_LIVE_IMPORT_BYTES_PER_USER)],
+    ])('admission: %s is limited for new steps only', async (_limit, count, response) => {
+      const known = { requestId: newImportRequestId(), text: 'молоко' };
+      const first = await send(known);
+      const [row] = steps().rows.values();
+      for (let n = 0; n < count; n += 1) {
+        steps().rows.set(`user-b:${n}`, { ...row, requestId: `${n}`, response });
+      }
+      const searched = doubles.catalog.state.searched.length;
+      const refused = await send({ text: 'яйца\nтархун' }, again);
+      expect([refused.status, refused.body]).toEqual([
+        429,
+        { error: 'Too many attempts. Please try again later.' },
+      ]);
+      expect(Number(refused.headers.get('Retry-After'))).toBeGreaterThan(0);
+      expect(refused.headers.get(LOCALIZED_API_ERROR_HEADER)).toBe(LOCALIZED_API_ERROR_VALUE);
+      expect(doubles.catalog.state.searched).toHaveLength(searched);
+      expect((await send(known, again)).body).toEqual(first.body);
+      expect(items()).toEqual([['milk', null]]);
+      expectNoAiCall();
+
+      doubles.user = { id: 'user-c', role: 'USER' };
+      doubles.catalog.state.lists.push({ id: 'list-c', name: 'Покупки', userId: 'user-c' });
+      expect((await send({ text: 'яйца', listId: 'list-c' }, again)).status).toBe(200);
+
+      // Expired rows are not counted, even before they are removed.
+      doubles.user = { id: 'user-b', role: 'USER' };
+      for (const stored of steps().rows.values()) stored.expiresAt = new Date(Date.now() - 1);
+      expect((await send({ text: 'яйца' }, again)).status).toBe(200);
+    });
+
+    it('search: after an error the step starts anew', async () => {
+      reply([tarragon]);
+      doubles.catalog.state.failSearch = () => true;
+      const request = mixed();
+      const failed = await send(request);
+      expect([failed.status, failed.body.code]).toEqual([503, 'IMPORT_SEARCH_FAILED']);
+      expect([items(), steps().rows.size]).toEqual([[], 0]);
+      expectNoAiCall();
+      doubles.catalog.state.failSearch = () => false;
+      expect((await send(request, again)).unresolved).toMatchObject([{ kind: 'new' }]);
+      expect(items()).toEqual(milkRow);
+      expect(doubles.prompts).toHaveLength(1);
+    });
+
+    it('write: a failure leaves nothing, for a concurrent copy too; a repeat writes once', async () => {
+      reply([tarragon]);
+      doubles.catalog.state.failItem = () => true;
+      const request = mixed();
+      const failed = await Promise.all([send(request), send(request, again)]);
+      expect(failed.map(({ status }) => status)).toEqual([500, 500]);
+      expect([items(), ownProducts(), steps().rows.size]).toEqual([[], [], 0]);
+      expectNoAiCall();
+
+      doubles.catalog.state.failItem = () => false;
+      const copies = await Promise.all([send(request), send(request, again)]);
+      for (const { status, body } of copies) {
+        expect([status, body.results.added.length]).toEqual([200, 1]);
+      }
+      expect(items()).toEqual(milkRow);
+      expect(doubles.prompts).toHaveLength(1);
+    });
+
+    it('write done, but the answer of the database is lost: the import goes on', async () => {
+      reply([tarragon]);
+      const { $transaction } = doubles.catalog.prisma;
+      vi.spyOn(doubles.catalog.prisma, '$transaction').mockImplementationOnce(async (run) => {
+        await $transaction(run);
+        throw new Error('connection lost');
+      });
+      const request = mixed();
+      const first = await send(request);
+      expect([first.status, first.body.results.added.length]).toEqual([200, 1]);
+      expect((await send(request, again)).body).toEqual(first.body);
+      expect(items()).toEqual(milkRow);
+      expect(doubles.prompts).toHaveLength(1);
+    });
+
+    it('write done, then a break before the AI call: one call and no write', async () => {
+      reply([tarragon]);
+      // The first copy never gets further than this, like a process that was stopped.
+      doubles.quota.mockImplementationOnce(() => new Promise(() => undefined));
+      const request = mixed();
+      void send(request);
+      await vi.waitFor(() => expect(doubles.quota).toHaveBeenCalled());
+      expect(items()).toEqual(milkRow);
+      doubles.catalog.state.items = [];
+      const write = writes();
+      const repeat = await send(request, again);
+      expect(repeat.body.results.added).toMatchObject([{ id: 'milk', note: '2 л' }]);
+      expect(repeat.unresolved).toMatchObject([{ text: 'тархун', kind: 'new' }]);
+      expect((await send(request, again)).body).toEqual(repeat.body);
+      expect(write).not.toHaveBeenCalled();
+      expect(items()).toEqual([]);
+      expect(doubles.prompts).toHaveLength(1);
+    });
+
+    it.each([
+      ['the hourly limit', () => (doubles.rateLimited = true)],
+      [
+        'the daily quota',
+        () =>
+          doubles.quota.mockImplementation(async () =>
+            Response.json({ error: 'used up' }, { status: 429 })
+          ),
+      ],
+      [
+        'the monthly budget',
+        () =>
+          doubles.quota.mockImplementation(async () =>
+            Response.json({ error: 'paused' }, { status: 503 })
+          ),
+      ],
+      ['a claim that the database did not take', () => (steps().fail = (op) => op === 'claim')],
+    ])('before the provider: refused by %s', async (_refusal, refuse) => {
+      reply([tarragon]);
+      refuse();
+      const request = mixed();
+      const first = await send(request);
+      const write = writes();
+      doubles.catalog.state.items = [];
+      for (const { status, body, unresolved } of [first, await send(request, again)]) {
+        expect(status).toBe(200);
+        expect(body.results.added).toMatchObject([{ id: 'milk', note: '2 л' }]);
+        expect(unresolved).toMatchObject([{ text: 'тархун', kind: 'unavailable' }]);
+      }
+      expect(doubles.prompts).toEqual([]);
+
+      doubles.rateLimited = false;
+      doubles.quota.mockResolvedValue(null);
+      steps().fail = () => false;
+      const lifted = await send(request, again);
+      expect(lifted.body.results.added).toEqual(first.body.results.added);
+      expect(lifted.unresolved).toMatchObject([{ text: 'тархун', kind: 'new' }]);
+      expect((await send(request, again)).body).toEqual(lifted.body);
+      expect(doubles.prompts).toHaveLength(1);
+      expect(write).not.toHaveBeenCalled();
+      expect(items()).toEqual([]);
+    });
+
+    describe.each([
+      ['a mixed list', 'молоко 2 л\nтархун', 1],
+      ['a list without a match', 'тархун', 0],
+    ])('provider: %s', (_list, text, added) => {
+      it.each([
+        ['503', () => Object.assign(new Error('synthetic'), { status: 503 })],
+        ['504', () => Object.assign(new Error('synthetic'), { status: 504 })],
+        ['a timeout', () => new DOMException('synthetic', 'TimeoutError')],
+        ['a broken connection', () => new TypeError('fetch failed')],
+        // Not paid for, but the call was started and there is no result all the same.
+        ['a refused key', () => Object.assign(new Error('synthetic'), { status: 403 })],
+      ])('one request and the same unknown outcome after %s', async (_error, error) => {
+        doubles.reply = () => {
+          throw error();
+        };
+        const request = { requestId: newImportRequestId(), text };
+        const first = await send(request);
+        expect(first.status).toBe(200);
+        expect(first.body.results.added).toHaveLength(added);
+        expect(first.unresolved).toMatchObject([
+          { text: 'тархун', kind: 'unknown', message: unknown },
+        ]);
+        // The provider is healthy again, and still only a new step may ask it.
+        reply([tarragon]);
+        expect((await send(request, again)).body).toEqual(first.body);
+        expect((await send(request, again)).body).toEqual(first.body);
+        expect(doubles.prompts).toHaveLength(1);
+        expect((await send({ text: 'тархун' }, again)).unresolved).toMatchObject([{ kind: 'new' }]);
+        expect(doubles.prompts).toHaveLength(2);
+      });
+    });
+
+    it('provider: a refusal that is never paid for is tried again in the same step', async () => {
+      doubles.reply = () => {
+        if (doubles.prompts.length > 1) return JSON.stringify([tarragon]);
+        throw Object.assign(new Error('synthetic'), { status: 429 });
+      };
+      const request = mixed();
+      const first = await send(request);
+      expect(first.unresolved).toMatchObject([{ kind: 'new' }]);
+      expect((await send(request, again)).body).toEqual(first.body);
+      expect(doubles.prompts).toHaveLength(2);
+    });
+
+    it('a claim whose commit got no answer: both the first copy and the repeat say unknown', async () => {
+      const { $transaction } = doubles.catalog.prisma;
+      vi.spyOn(doubles.catalog.prisma, '$transaction')
+        .mockImplementationOnce($transaction)
+        .mockImplementationOnce(async (run) => {
+          await $transaction(run);
+          throw new Error('connection lost');
+        });
+      const request = mixed();
+      const first = await send(request);
+      expect(first.unresolved).toMatchObject([{ kind: 'unknown', message: unknown }]);
+      expect((await send(request, again)).body).toEqual(first.body);
+      expect(doubles.prompts).toEqual([]);
+    });
+
+    it('a result that could neither be saved nor shown is unknown for every copy', async () => {
+      reply([tarragon]);
+      steps().fail = (operation) => operation === 'parse';
+      const { searchManyProducts } = doubles.catalog.search;
+      vi.spyOn(doubles.catalog.search, 'searchManyProducts')
+        .mockImplementationOnce(searchManyProducts)
+        .mockImplementationOnce(searchManyProducts)
+        .mockRejectedValueOnce(new Error('search failed'));
+      const request = { requestId: newImportRequestId(), text: 'тархун' };
+      const first = await send(request);
+      expect([first.status, first.unresolved[0]?.kind]).toEqual([200, 'unknown']);
+      steps().fail = () => false;
+      expect((await send(request, again)).body).toEqual(first.body);
+      expect(doubles.prompts).toHaveLength(1);
+    });
+
+    it('a failure before the provider leaves the step unclaimed and the hourly limit untouched', async () => {
+      vi.stubEnv('GOOGLE_TEXT_MODEL', 'not-a-model');
+      const request = mixed();
+      expect((await send(request)).unresolved).toMatchObject([{ kind: 'unavailable' }]);
+      expect([doubles.prompts, doubles.rateChecks]).toEqual([[], 0]);
+      vi.stubEnv('GOOGLE_TEXT_MODEL', undefined);
+      reply([tarragon]);
+      expect((await send(request, again)).unresolved).toMatchObject([{ kind: 'new' }]);
+      expect([doubles.prompts.length, doubles.rateChecks]).toEqual([1, 1]);
+    });
+
+    it('a step takes one unit of the hourly limit, whatever its copies and refusals', async () => {
+      reply([tarragon]);
+      const request = mixed();
+      doubles.quota.mockResolvedValueOnce(Response.json({ error: 'used up' }, { status: 429 }));
+      expect((await send(request)).unresolved).toMatchObject([{ kind: 'unavailable' }]);
+      // Both copies have passed the quota before one of them goes on.
+      let arrived = 0;
+      doubles.quota.mockImplementation(async () => {
+        arrived += 1;
+        await vi.waitFor(() => expect(arrived).toBeGreaterThan(1));
+        return null;
+      });
+      await Promise.all([send(request), send(request, again)]);
+      expect((await send(request, again)).unresolved).toMatchObject([{ kind: 'new' }]);
+      expect([doubles.prompts.length, doubles.rateChecks]).toEqual([1, 1]);
+    });
+
+    it('provider: a break after sending stays unknown until a new step', async () => {
+      loseParse();
+      const request = mixed();
+      const first = await send(request);
+      doubles.catalog.state.items = [];
+      const write = writes();
+      for (const { status, body, unresolved } of [first, await send(request, again)]) {
+        expect([status, body.results.added.length]).toEqual([200, 1]);
+        expect(unresolved).toMatchObject([{ text: 'тархун', kind: 'unknown', message: unknown }]);
+      }
+      expect(doubles.prompts).toHaveLength(1);
+      expect(doubles.quota).toHaveBeenCalledTimes(1);
+      expect(write).not.toHaveBeenCalled();
+
+      // "Parse again" is a new step for the remaining line only.
+      reply([tarragon]);
+      const anew = await send({ text: 'тархун' }, again);
+      expect(anew.unresolved).toMatchObject([{ kind: 'new' }]);
+      expect(doubles.prompts).toHaveLength(2);
+      expect(items()).toEqual([]);
+    });
+
+    it('after the provider: a saved result whose answer was not saved is shown again', async () => {
+      reply([tarragon]);
+      steps().fail = (operation) => operation === 'response';
+      const request = mixed();
+      const first = await send(request);
+      expect(first.unresolved).toMatchObject([{ kind: 'new' }]);
+      doubles.catalog.state.items = [];
+      const write = writes();
+      expect((await send(request, again)).body).toEqual(first.body);
+      steps().fail = () => false;
+      expect((await send(request, again)).body).toEqual(first.body);
+      expect((await send(request, again)).body).toEqual(first.body);
+      expect(write).not.toHaveBeenCalled();
+      expect(items()).toEqual([]);
+      expect(doubles.prompts).toHaveLength(1);
+    });
+
+    it('after the provider: a result that cannot be saved is shown once, then unknown', async () => {
+      reply([tarragon]);
+      steps().fail = (operation) => operation === 'parse';
+      const request = mixed();
+      expect((await send(request)).unresolved).toMatchObject([{ kind: 'new' }]);
+      steps().fail = () => false;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const { unresolved } = await send(request, again);
+        expect(unresolved).toMatchObject([{ kind: 'unknown', message: unknown }]);
+      }
+      expect(items()).toEqual(milkRow);
+      expect(doubles.prompts).toHaveLength(1);
+    });
+
+    it('after the provider: a failed search keeps the added lines and the paid result', async () => {
+      reply([tarragon]);
+      const { searchManyProducts } = doubles.catalog.search;
+      vi.spyOn(doubles.catalog.search, 'searchManyProducts')
+        .mockImplementationOnce(searchManyProducts)
+        .mockImplementationOnce(searchManyProducts)
+        .mockRejectedValueOnce(new Error('search failed'));
+      const request = mixed();
+      const first = await send(request);
+      expect([first.status, first.body.results.added.length]).toEqual([200, 1]);
+      expect(first.unresolved).toMatchObject([{ text: 'тархун', kind: 'unavailable' }]);
+      expect((await send(request, again)).unresolved).toMatchObject([{ kind: 'new' }]);
+      expect(items()).toEqual(milkRow);
+      expect(doubles.prompts).toHaveLength(1);
+    });
+
+    it('parse in progress: a copy says unknown, and later gets the finished answer', async () => {
+      const provider = holdProvider();
+      const request = mixed();
+      const first = send(request);
+      await provider.called;
+      const copy = await send(request, again);
+      expect(copy.body.results.added).toHaveLength(1);
+      expect(copy.unresolved).toMatchObject([{ kind: 'unknown', message: unknown }]);
+      provider.answer([tarragon]);
+      const { body, unresolved } = await first;
+      expect(unresolved).toMatchObject([{ kind: 'new' }]);
+      expect((await send(request, again)).body).toEqual(body);
+      expect(items()).toEqual(milkRow);
+      expect(doubles.prompts).toHaveLength(1);
+    });
+
+    it.each([
+      ['finished', 'new', () => reply([tarragon])],
+      ['ended with an unknown outcome', 'unknown', loseParse],
+    ])('a copy still searching when the first one %s writes nothing', async (...row) => {
+      const [, kind, provider] = row;
+      provider();
+      const { searchManyProducts } = doubles.catalog.search;
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      const searching = new Promise<void>((reached) => {
+        vi.spyOn(doubles.catalog.search, 'searchManyProducts').mockImplementationOnce(
+          async (input) => {
+            reached();
+            await released;
+            return searchManyProducts(input);
+          }
+        );
+      });
+      const request = mixed();
+      const late = send(request, again);
+      await searching;
+      const first = await send(request);
+      expect(first.unresolved).toMatchObject([{ kind }]);
+      doubles.catalog.state.items = [];
+      release();
+      expect((await late).body).toEqual(first.body);
+      expect(items()).toEqual([]);
+      expect(doubles.quota).toHaveBeenCalledTimes(1);
+    });
+
+    it('cleanup: expired rows go, live ones stay, and its failure does not stop an import', async () => {
+      const live = { requestId: newImportRequestId(), text: 'молоко' };
+      const first = await send(live);
+      const [row] = steps().rows.values();
+      steps().rows.set('user-c:old', { ...row, userId: 'user-c', expiresAt: new Date(0) });
+      steps().fail = (operation) => operation === 'cleanup';
+      expect((await send({ text: 'яйца' }, again)).status).toBe(200);
+      expect(steps().rows.has('user-c:old')).toBe(true);
+      steps().fail = () => false;
+      expect((await send({ text: 'яйца' }, again)).status).toBe(200);
+      expect(steps().rows.has('user-c:old')).toBe(false);
+      expect((await send(live, again)).body).toEqual(first.body);
+    });
+  });
+
+  it.each([
+    ['as old as the limit', -IMPORT_REQUEST_TTL_MS + 5_000, 200],
+    ['older than the limit', -IMPORT_REQUEST_TTL_MS - 5_000, 409],
+    ['from a clock ahead by more than the limit', IMPORT_REQUEST_TTL_MS + 5_000, 409],
+  ])('a step %s', async (_name, shift, status) => {
+    const result = await send({
+      requestId: newImportRequestId(Date.now() + shift),
+      text: 'молоко',
+    });
+    expect(result.status).toBe(status);
+    if (status === 409) {
+      expect(result.body.code).toBe('IMPORT_EXPIRED');
+      expect(items()).toEqual([]);
+    }
+  });
+
+  it('keeps a row for as long as its id can be accepted', async () => {
+    const before = Date.now();
+    await send({ text: 'молоко' });
+    const [row] = steps().rows.values();
+    expect(row.expiresAt.getTime()).toBeGreaterThanOrEqual(before + 2 * IMPORT_REQUEST_TTL_MS);
   });
 });
 
-describe('import funnel recording', () => {
-  it('records once when a partial import persists an item', async () => {
-    state.failItem = true;
-    const result = await runImport([milk, eggs]);
-    expect(result.addedProductIds).toEqual(['milk']);
-    expect(result.body.results.failed).toHaveLength(1);
-    expect(state.record).toHaveBeenCalledOnce();
-    expect(state.record).toHaveBeenCalledWith({
+describe('a refused AI call', () => {
+  it.each([
+    ['the daily quota', 429],
+    ['the monthly budget', 503],
+  ])('%s: the provider is not called', async (_name, status) => {
+    doubles.quota.mockImplementation(async () =>
+      Response.json({ error: 'refused' }, { status: status as number })
+    );
+    expect((await send({ text: 'тархун' })).status).toBe(status);
+    expect(doubles.prompts).toEqual([]);
+    expect(ownProducts()).toEqual([]);
+  });
+
+  it('is the whole answer when there is nothing else, and may be repeated', async () => {
+    doubles.quota.mockResolvedValueOnce(Response.json({ error: 'used up' }, { status: 429 }));
+    const request = { requestId: newImportRequestId(), text: 'тархун' };
+    const refused = await send(request);
+    expect(refused.status).toBe(429);
+    expect(refused.body).toEqual({ error: 'used up' });
+    expect(refused.headers.get(LOCALIZED_API_ERROR_HEADER)).toBe(LOCALIZED_API_ERROR_VALUE);
+
+    reply([tarragon]);
+    expect((await send(request)).unresolved).toMatchObject([{ kind: 'new' }]);
+  });
+
+  it('keeps what was added and shows the reason on the remaining lines', async () => {
+    doubles.quota.mockResolvedValueOnce(Response.json({ error: 'used up' }, { status: 429 }));
+    const result = await send({ text: 'молоко\nтархун' });
+    expect(result.status).toBe(200);
+    expect(items()).toEqual([['milk', null]]);
+    expect(result.unresolved).toMatchObject([
+      { text: 'тархун', kind: 'unavailable', message: 'used up' },
+    ]);
+  });
+
+  it.each([
+    ['en', 'Too many attempts. Please try again later.'],
+    ['ru', 'Слишком много попыток. Попробуйте позже.'],
+  ])('answers 429 in the request language (%s)', async (locale, error) => {
+    doubles.rateLimited = true;
+    const result = await send({ text: 'тархун', locale });
+    expect(result.status).toBe(429);
+    expect(result.body).toEqual({ error });
+    expect(doubles.prompts).toEqual([]);
+  });
+});
+
+describe('malformed requests', () => {
+  const raw = (body: string, locale = 'en') =>
+    POST(
+      new Request('http://localhost/api/lists/import-text', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie: `NEXT_LOCALE=${locale}` },
+        body,
+      })
+    );
+
+  it.each([
+    ['ru', 'Текст слишком длинный: не больше 2000 символов'],
+    ['en', 'The text is too long: at most 2000 characters'],
+  ])('names the text limit in the request language (%s)', async (locale, error) => {
+    const result = await send({ text: 'м'.repeat(2001), locale });
+    expect(result).toMatchObject({ status: 400, body: { error } });
+    expect((await send({ text: 'м'.repeat(2000), locale })).status).not.toBe(400);
+  });
+
+  it('rejects invalid JSON, a bad list id and an oversized payload without quoting them', async () => {
+    const marker = 'secret-import-body-snippet';
+    const invalid = await raw(`{"text":"Молоко", "bad": "${marker}`, 'ru');
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toEqual({ error: 'Некорректный запрос' });
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(marker);
+
+    expect(await send({ text: 'Milk', listId: 'bad list id!' })).toMatchObject({
+      status: 400,
+      body: { error: 'Invalid request' },
+    });
+
+    const oversized = await raw(JSON.stringify({ text: 'Milk', extra: 'x'.repeat(70_000) }));
+    expect(oversized.status).toBe(413);
+    expect(await oversized.json()).toEqual({ error: 'Request payload is too large' });
+    expect(doubles.prompts).toEqual([]);
+  });
+
+  it.each([
+    ['no request id', { requestId: undefined }],
+    ['a request id without a time', { requestId: 'a'.repeat(32) }],
+    ['choices that are not a list', { choices: {} }],
+    ['a choice for a line that is not there', { choices: [{ line: 1 }] }],
+    ['two choices for one line', { choices: [{ line: 0 }, { line: 0 }] }],
+    ['a pick without a product', { choices: [{ line: 0, pick: null }] }],
+    ['a note that is not text', { choices: [{ line: 0, note: 5 }] }],
+  ])('rejects %s', async (_name, wrong) => {
+    const body = { listId: 'list-b', text: 'молоко', requestId: newImportRequestId(), ...wrong };
+    expect((await raw(JSON.stringify(body))).status).toBe(400);
+    expect(items()).toEqual([]);
+  });
+
+  it('refuses a guest', async () => {
+    doubles.user = { id: 'user-b', role: 'USER', isGuest: true };
+    expect((await send({ text: 'молоко' })).status).toBe(403);
+    expect(items()).toEqual([]);
+  });
+});
+
+describe('the prompt and the funnel', () => {
+  it('shows the visible catalogue and asks for no emoji', async () => {
+    reply([tarragon]);
+    await send({ text: 'тархун' });
+    expect(doubles.prompts[0]).toContain('- milk | Молоко | Milk | Молочные продукты');
+    expect(doubles.prompts[0]).toContain('- Dairy (Молочные продукты)');
+    expect(doubles.prompts[0]).not.toMatch(/emoji|\p{Extended_Pictographic}/iu);
+  });
+
+  it('records an addition once and survives a failed recording', async () => {
+    doubles.record.mockRejectedValueOnce(new Error('record failed'));
+    expect((await send({ text: 'молоко\nяйца' })).status).toBe(200);
+    expect(doubles.record).toHaveBeenCalledExactlyOnceWith({
       type: 'ITEM_ADD',
       userId: 'user-b',
       guestId: null,
     });
-  });
-
-  it('does not record when no item persists', async () => {
-    state.failItem = true;
-    const result = await runImport([eggs]);
-    expect(result.addedProductIds).toEqual([]);
-    expect(state.record).not.toHaveBeenCalled();
-  });
-
-  it('preserves success if recording fails', async () => {
-    state.record.mockRejectedValueOnce(new Error('record failed'));
-    const result = await runImport([milk]);
-    expect(result.status).toBe(200);
-    expect(result.body.results.added).toHaveLength(1);
-  });
-});
-
-describe('private catalog isolation', () => {
-  it('does not expose or reuse user A’s private product for user B', async () => {
-    state.products.push({
-      ...catalogProduct('private-a', 'Тархун', 'Tarragon soda', 'cat-dairy'),
-      isGlobal: false,
-      createdById: 'user-a',
-    });
-    const result = await runImport(
-      [
-        {
-          existingProductId: 'private-a',
-          nameRu: 'Тархун',
-          nameEn: 'Tarragon soda',
-          categoryName: 'Dairy',
-          emoji: '🥤',
-        },
-      ],
-      'Тархун'
-    );
-    expect(result.status).toBe(200);
-    expect(result.prompt).not.toContain('private-a');
-    expect(result.addedProductIds).not.toContain('private-a');
-    expect(state.products.at(-1)).toMatchObject({ createdById: 'user-b', isGlobal: false });
+    await send({ text: 'хлеб' });
+    expect(doubles.record).toHaveBeenCalledTimes(1);
   });
 });

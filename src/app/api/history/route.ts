@@ -67,12 +67,28 @@ export async function GET(request?: Request) {
       snapshotVariantIds
     );
 
+    // A snapshot stores the product's picture only; the picture of the variant is the current one.
+    const variantPictures = new Map(
+      visibleVariantIds.size > 0
+        ? (
+            await prisma.productVariant.findMany({
+              where: { id: { in: [...visibleVariantIds.keys()] } },
+              select: { id: true, imageUrl: true, imageTextLocale: true, localizedImages: true },
+            })
+          ).map(({ id, ...picture }) => [id, picture])
+        : []
+    );
+
     return NextResponse.json(
       history.map((entry) => ({
         ...entry,
         items: entry.items
           .filter((item) => !!item.productId && visibleIds.has(item.productId))
-          .map((item) => keepSnapshotVariant(item, visibleVariantIds)),
+          .map((item) => {
+            const kept = keepSnapshotVariant(item, visibleVariantIds);
+            const variantPicture = kept.variantId ? variantPictures.get(kept.variantId) : undefined;
+            return { ...kept, variantPicture: variantPicture ?? null };
+          }),
       }))
     );
   } catch (error) {
@@ -119,12 +135,13 @@ export async function POST(request: Request) {
         where: { listId: list.id },
         include: {
           product: {
-            omit: PRODUCT_OMIT,
+            // The snapshot keeps copying the stored emoji for the account export; it is not returned.
+            omit: { ...PRODUCT_OMIT, emoji: false },
             include: {
               category: true,
             },
           },
-          variant: { omit: VARIANT_OMIT },
+          variant: { omit: { ...VARIANT_OMIT, emoji: false } },
         },
       });
 

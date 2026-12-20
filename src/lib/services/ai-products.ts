@@ -1,7 +1,7 @@
 import { AI_INPUT_LIMITS, AiInputTooLargeError } from '@/lib/ai-input-validation';
 import { generateGoogleText } from '@/lib/services/google-text-generation';
 
-export const AI_PRODUCTS_PROMPT_VERSION = 'ai-products-v3';
+export const AI_PRODUCTS_PROMPT_VERSION = 'ai-products-v4';
 
 export type ProductCategory = {
   id: string;
@@ -22,8 +22,6 @@ export type SmartProductResult = {
   nameRu: string;
   nameEn: string;
   categoryName: string;
-  emoji: string;
-  needsCustomEmoji: boolean;
   reasoning?: string;
 };
 
@@ -31,15 +29,15 @@ export type ProcessedProduct = {
   nameRu: string;
   nameEn: string;
   categoryName: string;
-  emoji: string;
 };
 
 export type ParsedShoppingListProduct = {
+  /** The number of the source line in the prompt, from 1; null when the model gave none. */
+  line: number | null;
   existingProductId?: string;
   nameRu: string;
   nameEn: string;
   categoryName: string;
-  emoji: string;
   note?: string;
 };
 
@@ -75,9 +73,7 @@ export function parseSmartProductResponse(responseText: string): SmartProductRes
   if (
     !assertString(parsed.nameRu) ||
     !assertString(parsed.nameEn) ||
-    !assertString(parsed.categoryName) ||
-    !assertString(parsed.emoji) ||
-    typeof parsed.needsCustomEmoji !== 'boolean'
+    !assertString(parsed.categoryName)
   ) {
     throw new Error('Invalid smart product AI response');
   }
@@ -86,8 +82,6 @@ export function parseSmartProductResponse(responseText: string): SmartProductRes
     nameRu: parsed.nameRu,
     nameEn: parsed.nameEn,
     categoryName: parsed.categoryName,
-    emoji: parsed.emoji,
-    needsCustomEmoji: parsed.needsCustomEmoji,
     ...(assertString(parsed.reasoning) ? { reasoning: parsed.reasoning } : {}),
   };
 }
@@ -98,8 +92,7 @@ function isProcessedProduct(value: unknown): value is ProcessedProduct {
     !!product &&
     assertString(product.nameRu) &&
     assertString(product.nameEn) &&
-    assertString(product.categoryName) &&
-    typeof product.emoji === 'string'
+    assertString(product.categoryName)
   );
 }
 
@@ -108,11 +101,11 @@ export function parseProcessedProductsResponse(responseText: string): ProcessedP
   if (!Array.isArray(parsed) || !parsed.every(isProcessedProduct)) {
     throw new Error('Invalid bulk product AI response');
   }
-  return parsed;
+  return parsed.map(({ nameRu, nameEn, categoryName }) => ({ nameRu, nameEn, categoryName }));
 }
 
-// A parser entry is either a reference to a visible catalog product (`existingProductId`) or a
-// complete new-product proposal. Fields that are absent are kept as empty strings so the route can
+// A parser entry names the source line and either refers to a visible catalog product
+// (`existingProductId`) or is a complete new-product proposal, or both. Fields that are absent are kept as empty strings so the route can
 // still report the entry; it validates the id against the catalog and cleans the proposal.
 function parseShoppingListEntry(value: unknown): ParsedShoppingListProduct | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -123,19 +116,18 @@ function parseShoppingListEntry(value: unknown): ParsedShoppingListProduct | nul
   const nameRu = assertString(entry.nameRu) ? entry.nameRu.trim() : '';
   const nameEn = assertString(entry.nameEn) ? entry.nameEn.trim() : '';
   const categoryName = assertString(entry.categoryName) ? entry.categoryName.trim() : '';
-  const emoji = typeof entry.emoji === 'string' ? entry.emoji.trim() : '';
+  const line = Number.isSafeInteger(entry.line) ? (entry.line as number) : null;
   const note = assertString(entry.note) ? entry.note.trim() : undefined;
 
-  const completeNewProduct =
-    !!nameRu && !!nameEn && !!categoryName && typeof entry.emoji === 'string';
+  const completeNewProduct = !!nameRu && !!nameEn && !!categoryName;
   if (!existingProductId && !completeNewProduct) return null;
 
   return {
+    line,
     ...(existingProductId ? { existingProductId } : {}),
     nameRu,
     nameEn,
     categoryName,
-    emoji,
     ...(note ? { note } : {}),
   };
 }
@@ -227,21 +219,10 @@ Tasks:
 1. Set nameRu to the shopper's own name, cleaned only: remove quantities, units and punctuation and capitalise the first letter. If the name is Russian, keep the Russian word(s) — never translate Russian to English and back. If it is not Russian, give its Russian name.
 2. Set nameEn to the English product name; this field only. If the name is English, keep the shopper's English word(s), cleaned the same way — never translate English to Russian and back.
 3. Assign it to the MOST appropriate category from the available list; food and drinks never belong to a pharmacy category.
-4. Suggest the closest single Unicode emoji by meaning (сметана, сливки, кефир -> 🥛; специи -> 🧂); never use the 📦 placeholder, return "" only if no emoji exists.
-5. Determine if a custom AI-generated emoji would be better (needsCustomEmoji: true/false)
-
-IMPORTANT: Be generous with custom emoji - when in doubt, use custom.
-
-Set needsCustomEmoji to TRUE for brand names, specific varieties, specialized prepared foods,
-specific baby/kids brand items, missing exact Unicode emoji, or generic Unicode emoji that is not
-distinctive enough.
-
-Set needsCustomEmoji to FALSE for generic common products with a perfect distinctive Unicode emoji.
 
 Rules:
 - Use exact category names from the list
 - Do not rename or "correct" a name that is already Russian
-- Choose the closest, most recognizable emoji
 - If suggesting a category, explain why briefly
 
 Respond ONLY with valid JSON in this exact format:
@@ -249,9 +230,7 @@ Respond ONLY with valid JSON in this exact format:
   "nameRu": "Манго",
   "nameEn": "Mango",
   "categoryName": "Fruits",
-  "emoji": "🥭",
-  "needsCustomEmoji": false,
-  "reasoning": "Mango has a perfect Unicode emoji and belongs to Fruits category"
+  "reasoning": "Mango belongs to the Fruits category"
 }`;
 }
 
@@ -263,7 +242,7 @@ export function buildBulkProductsPrompt({
   categories: ProductCategory[];
 }) {
   return `Prompt version: ${AI_PRODUCTS_PROMPT_VERSION}
-You are a grocery categorization assistant. Given a list of product names, assign each one to the most appropriate category and suggest a Unicode emoji if one exists.
+You are a grocery categorization assistant. Given a list of product names, assign each one to the most appropriate category.
 
 Available categories:
 ${categoriesPrompt(categories)}
@@ -272,8 +251,7 @@ Rules:
 1. nameRu is the shopper's own name, cleaned only: remove quantities, units and punctuation and capitalise the first letter. If the name is Russian, keep the Russian word(s) — never translate Russian to English and back. If it is not Russian, give its Russian name.
 2. nameEn is the English product name; this field only. If the name is English, keep the shopper's English word(s), cleaned the same way — never translate English to Russian and back.
 3. Assign each product to the MOST appropriate category from the list above; food and drinks never belong to a pharmacy category.
-4. Suggest the closest single Unicode emoji by meaning (сметана, сливки, кефир -> 🥛; специи -> 🧂); never use the 📦 placeholder. If NO suitable emoji exists, use an empty string ""
-5. Be precise with categories - use exact names from the list
+4. Be precise with categories - use exact names from the list
 
 Input products:
 ${productNames.map((name, index) => `${index + 1}. ${name}`).join('\n')}
@@ -283,23 +261,22 @@ Respond ONLY with valid JSON array in this exact format:
   {
     "nameRu": "Яблоко",
     "nameEn": "Apple",
-    "categoryName": "Fruits",
-    "emoji": "🍎"
+    "categoryName": "Fruits"
   }
 ]`;
 }
 
 export function buildShoppingListPrompt({
-  text,
+  lines,
   categories,
   catalog = [],
 }: {
-  text: string;
+  lines: string[];
   categories: ProductCategory[];
   catalog?: CatalogProductPromptEntry[];
 }) {
   return `Prompt version: ${AI_PRODUCTS_PROMPT_VERSION}
-You are a shopping list parser. Parse the following shopping list text into structured product data.
+You are a shopping list parser. Parse the following numbered shopping list lines into structured product data.
 
 Available categories (use the exact English name in categoryName):
 ${categoriesPrompt(categories)}
@@ -307,34 +284,27 @@ ${categoriesPrompt(categories)}
 Catalog products visible to this shopper (id | Russian name | English name | category):
 ${catalogPrompt(catalog)}
 
-Shopping list text:
+Shopping list lines:
 """
-${text}
+${lines.map((line, index) => `${index + 1}. ${compactField(line)}`).join('\n')}
 """
 
 Tasks:
-1. Extract each product from the text; skip empty lines and non-product text, and combine duplicates.
-2. If a line is the same product as a catalog entry above, return only that entry's id:
-   { "existingProductId": "<id copied exactly from the catalog>", "note": "<quantity or attribute>" }
-   Never invent an id and never rename or translate a catalog product.
-3. Otherwise return a new product proposal:
+1. Return one entry for each product of each line, with "line" set to the number of that line. A line usually names one product; return several entries with the same "line" only when it clearly lists several. Skip lines without a product. Never combine different lines.
+2. Each entry describes the product:
    - nameRu: the shopper's own word(s), cleaned only — remove quantities, units and punctuation and capitalise the first letter. If the input is Russian, keep the Russian word(s): never translate them to English and back. If the input is not Russian, give its Russian name.
    - nameEn: the English product name; this field only. If the input is English, keep the shopper's English word(s), cleaned the same way — never translate English to Russian and back.
    - categoryName: the exact English category name from the list above; food and drinks never belong to a pharmacy category.
-   - emoji: the closest single Unicode emoji by meaning (сметана, сливки, кефир -> 🥛; специи -> 🧂). Never use the 📦 placeholder; return "" only if no emoji exists.
    - note: every quantity or attribute removed from the name ("20%", "2 шт", "1 л", "2L"), not part of nameRu.
+3. If the line is the same product as a catalog entry above, also add "existingProductId" with that entry's id, copied exactly from the catalog. Never invent an id. The other fields still describe the shopper's own words.
 
 Rules:
 - Use exact category names from the list
 - Do not translate, rename or "correct" the shopper's own word in either language
-- Skip empty lines or non-product text
-- Combine duplicate products
 
-Respond ONLY with valid JSON array. Examples:
-Existing catalog product:
-[{ "existingProductId": "catalog-id", "note": "2 шт" }]
-New product:
-[{ "nameRu": "Сметана", "nameEn": "Sour cream", "categoryName": "Dairy", "emoji": "🥛", "note": "20%" }]`;
+Respond ONLY with valid JSON array. Example:
+[{ "line": 1, "nameRu": "Сметана", "nameEn": "Sour cream", "categoryName": "Dairy", "note": "20%" },
+ { "line": 2, "existingProductId": "catalog-id", "nameRu": "Буханка", "nameEn": "Loaf", "categoryName": "Bakery", "note": "2 шт" }]`;
 }
 
 function assertPromptWithinLimit(prompt: string) {
@@ -408,21 +378,24 @@ export async function processProductBatch({
 
 export async function parseShoppingListText({
   apiKey,
-  text,
+  lines,
   categories,
   catalog = [],
+  claim,
 }: {
   apiKey: string;
-  text: string;
+  lines: string[];
   categories: ProductCategory[];
   catalog?: CatalogProductPromptEntry[];
+  /** See generateGoogleText: at most one request that may be billed. */
+  claim?: () => Promise<void>;
 }) {
-  if (text.length > AI_INPUT_LIMITS.MAX_IMPORT_TEXT_CHARS) {
+  if (lines.join('\n').length > AI_INPUT_LIMITS.MAX_IMPORT_TEXT_CHARS) {
     throw new AiInputTooLargeError('Shopping list text exceeds maximum length');
   }
-  const prompt = buildShoppingListPrompt({ text, categories, catalog });
+  const prompt = buildShoppingListPrompt({ lines, categories, catalog });
   assertPromptWithinLimit(prompt);
-  const { text: responseText, model } = await generateGoogleText({ apiKey, prompt });
+  const { text: responseText, model } = await generateGoogleText({ apiKey, prompt, claim });
   return {
     ...parseShoppingListResponse(responseText),
     promptVersion: AI_PRODUCTS_PROMPT_VERSION,

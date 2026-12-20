@@ -866,11 +866,11 @@ describe('cost calculation & provider reconciliation', () => {
       nameEn: `Product ${i} Dairy`,
       categoryName: `Категория ${i % 20}`,
     }));
-    const listText = 'Молоко 2л\nХлеб белый\nЯйца 10 шт';
-    const listPrompt = buildShoppingListPrompt({ text: listText, categories, catalog });
-    expect(
-      estimateShoppingListPromptTokens({ text: listText, categories, catalog })
-    ).toBeGreaterThanOrEqual(promptTokenUpperBound(listPrompt, TEXT_PROMPT_FRAMING_TOKEN_OVERHEAD));
+    const lines = ['Молоко 2л', 'Хлеб белый', 'Яйца 10 шт'];
+    const listPrompt = buildShoppingListPrompt({ lines, categories, catalog });
+    expect(estimateShoppingListPromptTokens({ lines, categories, catalog })).toBeGreaterThanOrEqual(
+      promptTokenUpperBound(listPrompt, TEXT_PROMPT_FRAMING_TOKEN_OVERHEAD)
+    );
   });
 
   it('reconciles full actual spend and fails closed with MonthlyBudgetAccountingError when mocked Gemini image provider emits missing, partial, multi-image, or overspend usage', async () => {

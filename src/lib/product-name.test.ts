@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   cleanProductName,
   extractProductNote,
-  isValidEmoji,
   mergeNotes,
   normalizeProductName,
   selectCatalogForPrompt,
@@ -44,20 +43,6 @@ describe('quantity notes and cleaned names', () => {
     expect(extractProductNote('Сыр 2 шт. (50%)')).toBe('2 шт, 50%');
     expect(mergeNotes('33%', undefined, ' 33% ', '2 шт')).toBe('33%, 2 шт');
     expect(mergeNotes(undefined, ' ')).toBeUndefined();
-  });
-});
-
-describe('isValidEmoji', () => {
-  it('accepts one Unicode emoji, including modifiers and ZWJ sequences', () => {
-    for (const value of ['🥛', '🧂', '📦', '👍🏽', '👨‍👩‍👧', '❤️']) {
-      expect(isValidEmoji(value)).toBe(true);
-    }
-  });
-
-  it('rejects empty, textual and multi-part values', () => {
-    for (const value of ['', 'milk', '🥛 milk', '📦📦', 'not-an-emoji', 7, null]) {
-      expect(isValidEmoji(value)).toBe(false);
-    }
   });
 });
 

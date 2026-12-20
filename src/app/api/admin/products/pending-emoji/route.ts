@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { AI_INPUT_LIMITS, readBoundedJsonBody } from '@/lib/ai-input-validation';
 import { estimateEmojiPromptTokens } from '@/lib/ai-pricing';
-import { requireAdmin } from '@/lib/auth-guards';
+import { requireAdmin, requireUser } from '@/lib/auth-guards';
 import {
   checkRateLimit,
   getRequestLocale,
@@ -58,11 +58,19 @@ function failure(
   return NextResponse.json({ error: t(`api.pendingEmoji.${key}`) }, { status });
 }
 
+// An administrator and the owner of a private product take the same steps: a scope belongs to one
+// user and names only the products that user has just created. The queue (GET) stays with admins.
 async function change(request: Request, action: 'generate' | 'save') {
-  const guard = await requireAdmin();
+  const guard = await requireUser();
   if (guard instanceof Response) return guard;
   const user = guard.session.user;
   const locale = getRequestLocale(request);
+  if (user.isGuest) {
+    return NextResponse.json(
+      { error: getServerTranslator(locale)('api.aiQuota.guestDisabled') },
+      { status: 403 }
+    );
+  }
   const body = await readBoundedJsonBody({
     request,
     maxBytes: AI_INPUT_LIMITS.EMOJI_GENERATE_BODY_MAX_BYTES,
@@ -122,13 +130,16 @@ async function change(request: Request, action: 'generate' | 'save') {
     }
 
     const preview = await uploadEmojiImage({ imageBuffer: generated.imageBuffer, productName });
-    // Keep the picture in the library even if the admin closes the page before saving.
-    await recordEmojiLibraryItem({
-      ...preview,
-      name: productName,
-      nameEn: product.nameEn,
-      source: 'generated',
-    });
+    // Keep the picture in the library even if the admin closes the page before saving. A private
+    // product does not enter the shared library: its name belongs to its owner only.
+    if (user.role === 'ADMIN') {
+      await recordEmojiLibraryItem({
+        ...preview,
+        name: productName,
+        nameEn: product.nameEn,
+        source: 'generated',
+      });
+    }
     await storeEmojiPreview(productId, preview.imageUrl);
     return NextResponse.json({ imageUrl: preview.imageUrl });
   } catch (error) {

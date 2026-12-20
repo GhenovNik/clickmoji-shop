@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { newImportRequestId } from '@/lib/import-request';
 
 const doubles = vi.hoisted(() => ({
   requireUser: vi.fn(),
@@ -102,10 +103,19 @@ vi.mock('@/lib/services/emoji-library', () => ({
   recordEmojiLibraryItem: async () => ({ id: 'lib-1' }),
 }));
 
-vi.mock('@/lib/prisma', () => ({
+// Nothing in the catalogue matches: the real search runs in the *.integration.test.ts files.
+vi.mock('@/lib/services/product-search', () => ({
+  searchManyProducts: async ({ terms }: { terms: string[] }) => terms.map(() => []),
+  visibleProductCards: async () => new Map(),
+}));
+
+vi.mock('@/lib/prisma', async () => ({
   prisma: {
+    importRequest: (await import('@/test/fake-import-requests')).createFakeImportRequests()
+      .importRequest,
     $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join('?');
+      if (sql.includes('import_requests')) return [{ steps: 0, bytes: 0, next: null }];
       if (sql.includes('ai_monthly_budgets')) {
         if (doubles.failBudgetDb) {
           throw new Error('relation "ai_monthly_budgets" does not exist');
@@ -155,6 +165,7 @@ vi.mock('@/lib/prisma', () => ({
           return [next];
         }
       }
+      if (sql.includes('lists')) return [{ id: 'list-1' }];
       if (sql.includes('ai_usage_counters')) {
         const key = `${values[0]}:${(values[1] as Date).toISOString()}`;
         const limit = Number(values[values.length - 1]);
@@ -165,6 +176,9 @@ vi.mock('@/lib/prisma', () => ({
       }
       throw new Error(`Unexpected SQL: ${sql}`);
     }),
+    $transaction(run: (tx: unknown) => Promise<unknown>) {
+      return run(this);
+    },
     $executeRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join('?');
       if (sql.includes('ai_usage_counters')) {
@@ -181,10 +195,11 @@ vi.mock('@/lib/prisma', () => ({
     },
     category: {
       findMany: async () => doubles.categories,
+      findUnique: async () => doubles.categories[0],
     },
     user: {
       findUnique: async () => ({ id: 'user-1', role: 'USER', createdProductsCount: 0 }),
-      update: async () => ({}),
+      updateMany: async () => ({ count: 1 }),
     },
     product: {
       findFirst: async () => null,
@@ -196,6 +211,7 @@ vi.mock('@/lib/prisma', () => ({
       },
     },
     item: {
+      findMany: async () => [],
       create: async ({ data }: { data: Record<string, unknown> }) => data,
     },
   },
@@ -238,6 +254,12 @@ function jsonReq(
   });
 }
 
+// The person has seen that nothing similar exists and asked for a new product.
+const confirmed = (productName: string) => ({
+  productName,
+  confirmation: { name: productName, rejected: [] },
+});
+
 function formatUsd(micro: bigint): string {
   const whole = micro / BigInt(1_000_000);
   const frac = String(micro % BigInt(1_000_000)).padStart(6, '0');
@@ -278,17 +300,13 @@ beforeEach(() => {
   doubles.textBehavior.mockImplementation(async (params: { contents: string }) => {
     if (params.contents.includes('shopping list parser')) {
       return {
-        text: JSON.stringify([
-          { nameRu: 'Молоко', nameEn: 'Milk', categoryName: 'Dairy', emoji: '🥛' },
-        ]),
+        text: JSON.stringify([{ nameRu: 'Молоко', nameEn: 'Milk', categoryName: 'Dairy' }]),
         usageMetadata: { promptTokenCount: 200, candidatesTokenCount: 40 },
       };
     }
     if (params.contents.includes('Given a list of product names')) {
       return {
-        text: JSON.stringify([
-          { nameRu: 'Молоко', nameEn: 'Milk', categoryName: 'Dairy', emoji: '🥛' },
-        ]),
+        text: JSON.stringify([{ nameRu: 'Молоко', nameEn: 'Milk', categoryName: 'Dairy' }]),
         usageMetadata: { promptTokenCount: 200, candidatesTokenCount: 40 },
       };
     }
@@ -297,8 +315,6 @@ beforeEach(() => {
         nameRu: 'Тархун',
         nameEn: 'Tarragon soda',
         categoryName: 'Dairy',
-        emoji: '🥤',
-        needsCustomEmoji: true,
       }),
       usageMetadata: { promptTokenCount: 150, candidatesTokenCount: 50 },
     };
@@ -336,7 +352,7 @@ describe('monthly AI budget across all HTTP AI entry points', () => {
   it('enforces exact boundary at ceiling vs ceiling - 1 across text and image routes', async () => {
     const textCeiling = estimateTextCallCeilingMicroUsd({
       maxPromptTokens: estimateShoppingListPromptTokens({
-        text: 'Молоко',
+        lines: ['Молоко'],
         categories: doubles.categories,
         catalog: [],
       }),
@@ -344,7 +360,11 @@ describe('monthly AI budget across all HTTP AI entry points', () => {
     process.env[AI_MONTHLY_BUDGET_USD_ENV] = formatUsd(textCeiling - BigInt(1));
 
     const deniedImport = await importTextRoute.POST(
-      jsonReq('/api/lists/import-text', { text: 'Молоко', listId: 'list-1' })
+      jsonReq('/api/lists/import-text', {
+        text: 'Молоко',
+        listId: 'list-1',
+        requestId: newImportRequestId(),
+      })
     );
     expect(deniedImport.status).toBe(503);
     expect(doubles.textCalls).toHaveLength(0);
@@ -352,7 +372,11 @@ describe('monthly AI budget across all HTTP AI entry points', () => {
     // Exact ceiling passes.
     process.env[AI_MONTHLY_BUDGET_USD_ENV] = formatUsd(textCeiling);
     const allowedImport = await importTextRoute.POST(
-      jsonReq('/api/lists/import-text', { text: 'Молоко', listId: 'list-1' })
+      jsonReq('/api/lists/import-text', {
+        text: 'Молоко',
+        listId: 'list-1',
+        requestId: newImportRequestId(),
+      })
     );
     expect(allowedImport.status).toBe(200);
     expect(doubles.textCalls).toHaveLength(1);
@@ -380,7 +404,7 @@ describe('monthly AI budget across all HTTP AI entry points', () => {
   it('enforces atomic concurrent reservations across routes without over-allocating', async () => {
     const textCeiling = estimateTextCallCeilingMicroUsd({
       maxPromptTokens: estimateShoppingListPromptTokens({
-        text: 'Молоко',
+        lines: ['Молоко'],
         categories: doubles.categories,
         catalog: [],
       }),
@@ -406,10 +430,34 @@ describe('monthly AI budget across all HTTP AI entry points', () => {
     });
 
     const requests = [
-      importTextRoute.POST(jsonReq('/api/lists/import-text', { text: 'Молоко', listId: 'list-1' })),
-      importTextRoute.POST(jsonReq('/api/lists/import-text', { text: 'Сыр', listId: 'list-1' })),
-      importTextRoute.POST(jsonReq('/api/lists/import-text', { text: 'Кефир', listId: 'list-1' })),
-      importTextRoute.POST(jsonReq('/api/lists/import-text', { text: 'Хлеб', listId: 'list-1' })),
+      importTextRoute.POST(
+        jsonReq('/api/lists/import-text', {
+          text: 'Молоко',
+          listId: 'list-1',
+          requestId: newImportRequestId(),
+        })
+      ),
+      importTextRoute.POST(
+        jsonReq('/api/lists/import-text', {
+          text: 'Сыр',
+          listId: 'list-1',
+          requestId: newImportRequestId(),
+        })
+      ),
+      importTextRoute.POST(
+        jsonReq('/api/lists/import-text', {
+          text: 'Кефир',
+          listId: 'list-1',
+          requestId: newImportRequestId(),
+        })
+      ),
+      importTextRoute.POST(
+        jsonReq('/api/lists/import-text', {
+          text: 'Хлеб',
+          listId: 'list-1',
+          requestId: newImportRequestId(),
+        })
+      ),
     ];
 
     await twoInFlight;
@@ -427,12 +475,13 @@ describe('monthly AI budget across all HTTP AI entry points', () => {
     const routes = [
       () =>
         importTextRoute.POST(
-          jsonReq('/api/lists/import-text', { text: 'Молоко', listId: 'list-1' }, 'ru')
+          jsonReq(
+            '/api/lists/import-text',
+            { text: 'Молоко', listId: 'list-1', requestId: newImportRequestId() },
+            'ru'
+          )
         ),
-      () =>
-        smartCreateRoute.POST(
-          jsonReq('/api/products/smart-create', { productName: 'Тархун' }, 'ru')
-        ),
+      () => smartCreateRoute.POST(jsonReq('/api/products/smart-create', confirmed('Тархун'), 'ru')),
       () =>
         bulkImportRoute.POST(
           jsonReq('/api/products/bulk-import', { productNames: ['Молоко'] }, 'ru')
@@ -447,7 +496,11 @@ describe('monthly AI budget across all HTTP AI entry points', () => {
     }
 
     const enRes = await importTextRoute.POST(
-      jsonReq('/api/lists/import-text', { text: 'Milk', listId: 'list-1' }, 'en')
+      jsonReq(
+        '/api/lists/import-text',
+        { text: 'Milk', listId: 'list-1', requestId: newImportRequestId() },
+        'en'
+      )
     );
     expect(enRes.status).toBe(503);
     expect(await enRes.json()).toEqual({
@@ -487,11 +540,11 @@ describe('monthly AI budget across all HTTP AI entry points', () => {
     process.env[AI_MONTHLY_BUDGET_USD_ENV] = formatUsd(textCeiling);
     doubles.failBudgetAfterReservations = 1;
     const smartRes = await smartCreateRoute.POST(
-      jsonReq('/api/products/smart-create', { productName: 'Тархун' }, 'en')
+      jsonReq('/api/products/smart-create', confirmed('Тархун'), 'en')
     );
     expect(smartRes.status).toBe(200);
     const smartBody = await smartRes.json();
-    expect(smartBody).toMatchObject({ customEmojiGenerated: false, needsCustomEmoji: true });
+    expect(smartBody).toMatchObject({ product: { id: 'prod-1' } });
     expect(doubles.textCalls).toHaveLength(1);
     expect(doubles.googleImageCalls).toHaveLength(0);
   });
@@ -521,13 +574,10 @@ describe('monthly AI budget across all HTTP AI entry points', () => {
 
     // Smart-create uses bounded Gemini text independently of the configured image provider.
     const smartRes = await smartCreateRoute.POST(
-      jsonReq('/api/products/smart-create', { productName: 'Тархун' }, 'en')
+      jsonReq('/api/products/smart-create', confirmed('Тархун'), 'en')
     );
     expect(smartRes.status).toBe(200);
-    expect(await smartRes.json()).toMatchObject({
-      customEmojiGenerated: false,
-      needsCustomEmoji: true,
-    });
+    expect(await smartRes.json()).toMatchObject({ product: { id: 'prod-1' } });
     expect(doubles.textCalls).toHaveLength(1);
     expect(doubles.openaiImageCalls).toHaveLength(0);
     expect(doubles.uploadCalls).toBe(0);
@@ -540,6 +590,7 @@ describe('server-side input bounds before providers (400/413)', () => {
       jsonReq('/api/lists/import-text', {
         text: 'a'.repeat(AI_INPUT_LIMITS.MAX_IMPORT_TEXT_CHARS),
         listId: 'list-1',
+        requestId: newImportRequestId(),
       })
     );
     expect(okRes.status).toBe(200);
@@ -551,6 +602,7 @@ describe('server-side input bounds before providers (400/413)', () => {
       jsonReq('/api/lists/import-text', {
         text: 'a'.repeat(AI_INPUT_LIMITS.MAX_IMPORT_TEXT_CHARS + 1),
         listId: 'list-1',
+        requestId: newImportRequestId(),
       })
     );
     expect(tooLong.status).toBe(400);
@@ -559,6 +611,7 @@ describe('server-side input bounds before providers (400/413)', () => {
       jsonReq('/api/lists/import-text', {
         text: 'Молоко',
         listId: 'bad list id\n'.repeat(10),
+        requestId: newImportRequestId(),
       })
     );
     expect(badListId.status).toBe(400);
@@ -629,9 +682,10 @@ describe('server-side input bounds before providers (400/413)', () => {
 
     // Exact boundary (120 chars) passes.
     const exactOk = await smartCreateRoute.POST(
-      jsonReq('/api/products/smart-create', {
-        productName: 'x'.repeat(AI_INPUT_LIMITS.MAX_PRODUCT_NAME_LENGTH),
-      })
+      jsonReq(
+        '/api/products/smart-create',
+        confirmed('x'.repeat(AI_INPUT_LIMITS.MAX_PRODUCT_NAME_LENGTH))
+      )
     );
     expect(exactOk.status).toBe(200);
     expect(doubles.textCalls).toHaveLength(1);
@@ -714,9 +768,18 @@ describe('server-side input bounds before providers (400/413)', () => {
     doubles.forceZeroReconcileRows = true;
 
     const importRes = await importTextRoute.POST(
-      jsonReq('/api/lists/import-text', { text: 'Молоко', listId: 'list-1' }, 'en')
+      jsonReq(
+        '/api/lists/import-text',
+        { text: 'Молоко', listId: 'list-1', requestId: newImportRequestId() },
+        'en'
+      )
     );
-    expect(importRes.status).toBe(500);
+    // The call was made and its result is not used: the line says so, and nothing is created.
+    expect(importRes.status).toBe(200);
+    expect((await importRes.json()).results).toMatchObject({
+      created: [],
+      unresolved: [{ kind: 'unknown' }],
+    });
 
     const bulkRes = await bulkImportRoute.POST(
       jsonReq('/api/products/bulk-import', { productNames: ['Молоко'] }, 'en')
@@ -724,7 +787,7 @@ describe('server-side input bounds before providers (400/413)', () => {
     expect(bulkRes.status).toBe(500);
 
     const smartRes = await smartCreateRoute.POST(
-      jsonReq('/api/products/smart-create', { productName: 'Тархун' }, 'en')
+      jsonReq('/api/products/smart-create', confirmed('Тархун'), 'en')
     );
     expect(smartRes.status).toBe(500);
 
@@ -805,7 +868,7 @@ describe('server-side input bounds before providers (400/413)', () => {
       ['en', 'Request payload is too large'],
     ] as const) {
       const res = await smartCreateRoute.POST(
-        jsonReq('/api/products/smart-create', { productName: 'Молоко' }, locale)
+        jsonReq('/api/products/smart-create', confirmed('Молоко'), locale)
       );
       expect(res.status).toBe(413);
       expect(await res.json()).toEqual({ error: expected });
@@ -836,7 +899,11 @@ describe('server-side input bounds before providers (400/413)', () => {
       ['en', 'Request payload is too large'],
     ] as const) {
       const res = await importTextRoute.POST(
-        jsonReq('/api/lists/import-text', { text: 'Молоко', listId: 'list-1' }, locale)
+        jsonReq(
+          '/api/lists/import-text',
+          { text: 'Молоко', listId: 'list-1', requestId: newImportRequestId() },
+          locale
+        )
       );
       expect(res.status).toBe(413);
       expect(await res.json()).toEqual({ error: expected });
@@ -849,7 +916,11 @@ describe('server-side input bounds before providers (400/413)', () => {
     // Daily limit still blocks before assembling/running when exhausted.
     process.env.AI_DAILY_CALLS_PER_ADMIN = '0';
     const disabledRes = await importTextRoute.POST(
-      jsonReq('/api/lists/import-text', { text: 'Молоко', listId: 'list-1' }, 'en')
+      jsonReq(
+        '/api/lists/import-text',
+        { text: 'Молоко', listId: 'list-1', requestId: newImportRequestId() },
+        'en'
+      )
     );
     delete process.env.AI_DAILY_CALLS_PER_ADMIN;
     expect(disabledRes.status).toBe(403);
@@ -907,9 +978,7 @@ describe('server-side input bounds before providers (400/413)', () => {
     doubles.monthlyRows.clear();
     doubles.dailyCounts.clear();
     doubles.textBehavior.mockResolvedValueOnce({
-      text: JSON.stringify([
-        { nameRu: 'Молоко', nameEn: 'Milk', categoryName: 'Dairy', emoji: '🥛' },
-      ]),
+      text: JSON.stringify([{ nameRu: 'Молоко', nameEn: 'Milk', categoryName: 'Dairy' }]),
       usageMetadata: {
         promptTokenCount: 50_000,
         candidatesTokenCount: 10_000,
@@ -917,9 +986,18 @@ describe('server-side input bounds before providers (400/413)', () => {
       },
     });
     const importOverspendRes = await importTextRoute.POST(
-      jsonReq('/api/lists/import-text', { text: 'Молоко', listId: 'list-1' }, 'en')
+      jsonReq(
+        '/api/lists/import-text',
+        { text: 'Молоко', listId: 'list-1', requestId: newImportRequestId() },
+        'en'
+      )
     );
-    expect(importOverspendRes.status).toBe(500);
+    // The call was made and its result is not used: the line says so, and nothing is created.
+    expect(importOverspendRes.status).toBe(200);
+    expect((await importOverspendRes.json()).results).toMatchObject({
+      created: [],
+      unresolved: [{ kind: 'unknown' }],
+    });
     const [textMonthRow] = [...doubles.monthlyRows.values()];
     expect(textMonthRow.reservedMicroUsd).toBe(BigInt(0));
     expect(textMonthRow.spentMicroUsd).toBe(

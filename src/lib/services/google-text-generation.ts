@@ -100,8 +100,22 @@ async function generateAttempt(
   }
 }
 
-/** Shared text-only policy; image generation deliberately does not use these retries. */
-export async function generateGoogleText({ apiKey, prompt }: { apiKey: string; prompt: string }) {
+/**
+ * Shared text-only policy; image generation deliberately does not use these retries.
+ *
+ * `claim` is for a caller that may pay for at most one request. It runs right before the first
+ * attempt, after every check, and may refuse by throwing. With it, only an attempt that is surely
+ * not billed is followed by another one, on either model.
+ */
+export async function generateGoogleText({
+  apiKey,
+  prompt,
+  claim,
+}: {
+  apiKey: string;
+  prompt: string;
+  claim?: () => Promise<void>;
+}) {
   // Validate both settings before constructing the SDK, even when primary would succeed.
   let primary: string;
   let fallback: string | undefined;
@@ -150,6 +164,7 @@ export async function generateGoogleText({ apiKey, prompt }: { apiKey: string; p
   // Enabling client-level retryOptions (even attempts: 1) instead erases HTTP status on failures.
   // Keep it unset; the real-SDK transport regression tests guard this as well as the request hint.
   const client = new GoogleGenAI({ apiKey });
+  await claim?.();
   const deadline = Date.now() + TOTAL_BUDGET_MS;
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
@@ -170,6 +185,7 @@ export async function generateGoogleText({ apiKey, prompt }: { apiKey: string; p
       const code = textAiErrorCode(error);
       console.info({ code, attempt });
       if (!isTransientTextAiErrorCode(code)) throw error;
+      if (claim && !NON_BILLABLE_ERROR_CODES.has(code)) throw new GoogleTextUnavailableError();
       if (attempt === MAX_ATTEMPTS) throw new GoogleTextUnavailableError();
     }
     // Equal jitter: [500, 1000) ms then [1000, 2000) ms, never a post-exhaustion sleep.

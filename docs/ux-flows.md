@@ -49,7 +49,8 @@
 1. Sign in
 2. Open import modal
 3. Paste list text
-4. AI maps products, creates missing products if needed, and adds items
+4. Lines with an exact card are added at once; AI reads the rest and proposes new products
+5. Choose a card or confirm a new product for each line that still waits
 
 ## E2E smoke contract
 

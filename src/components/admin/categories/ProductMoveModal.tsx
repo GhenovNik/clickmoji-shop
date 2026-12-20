@@ -4,6 +4,7 @@ import Image from 'next/image';
 import { useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { localizedName, namesOf } from '@/lib/catalog-name';
+import { ProductPlaceholder } from '@/components/ui/ProductPlaceholder';
 import { LocalizedName } from '@/components/ui/LocalizedName';
 import { productImageUrl } from '@/lib/product-image';
 import Modal, { ModalBody, ModalFooter } from '@/components/ui/Modal';
@@ -12,7 +13,6 @@ interface Product {
   id: string;
   name: string;
   nameEn: string;
-  emoji: string;
   isCustom: boolean;
   imageUrl: string | null;
   imageTextLocale?: string | null;
@@ -132,7 +132,7 @@ export default function ProductMoveModal({
                 }`}
               >
                 <div className="text-center">
-                  {product.isCustom && productImageUrl(product, locale) ? (
+                  {productImageUrl(product, locale) ? (
                     <Image
                       src={productImageUrl(product, locale)!}
                       alt={localizedName(product, locale)}
@@ -142,7 +142,7 @@ export default function ProductMoveModal({
                       unoptimized
                     />
                   ) : (
-                    <div className="text-3xl mb-2">{product.emoji}</div>
+                    <ProductPlaceholder className="w-12 h-12 mx-auto mb-2" />
                   )}
                   <LocalizedName
                     names={namesOf(product)}

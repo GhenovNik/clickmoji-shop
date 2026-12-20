@@ -152,6 +152,11 @@ export async function tapWithoutScroll(page: Page, button: Locator, scrollY: num
 }
 
 export async function openModal(page: Page, opener: Locator, title: string | RegExp) {
+  // Providers mount the page anew once the session arrives, so an opener found earlier may leave the
+  // document and measure as zero. The bottom nav shows the account item in the same commit.
+  await expect(
+    page.getByRole('navigation').getByRole('link', { name: 'Аккаунт', exact: true })
+  ).toBeVisible();
   const scrollY = await page.evaluate(() => window.scrollY);
   await tapWithoutScroll(page, opener, scrollY);
   await expect(page.getByRole('heading', { level: 2, name: title })).toHaveCount(1);

@@ -6,6 +6,7 @@ const attempt: CatalogAddAttempt = {
   listId: 'list-A',
   query: 'milk',
   productId: 'milk',
+  variantId: null,
   exists: false,
   status: 'pending',
 };

@@ -64,9 +64,18 @@ vi.mock('@/lib/services/ai-products', () => ({
   analyzeSmartProduct: doubles.analyzeSmartProduct,
 }));
 
+vi.mock('@/lib/services/product-search', () => ({
+  searchManyProducts: async ({ terms }: { terms: string[] }) => terms.map(() => []),
+  visibleProductCards: async () => new Map(),
+}));
+
 vi.mock('@/lib/prisma', () => ({
   prisma: {
-    user: { findUnique: doubles.findUnique, update: doubles.updateUser },
+    $transaction(run: (tx: unknown) => Promise<unknown>) {
+      return run(this);
+    },
+    $executeRaw: async () => 1,
+    user: { findUnique: doubles.findUnique, updateMany: doubles.updateUser },
     category: { findMany: doubles.findCategories },
     product: { findFirst: doubles.findProduct, create: doubles.createProduct },
   },
@@ -120,7 +129,7 @@ function smartCreateRequest(productName = 'молоко') {
   return new Request('http://localhost:3000/api/products/smart-create', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ productName }),
+    body: JSON.stringify({ productName, confirmation: { name: productName, rejected: [] } }),
   });
 }
 
@@ -139,6 +148,7 @@ beforeEach(() => {
   doubles.requireUser.mockResolvedValue({ session: { user: { id: 'user-1', email: 'u@e.test' } } });
   doubles.checkRateLimit.mockResolvedValue({ allowed: true, remaining: 19, resetAt: 0 });
   doubles.findUnique.mockResolvedValue({ id: 'user-1', role: 'USER', createdProductsCount: 0 });
+  doubles.updateUser.mockResolvedValue({ count: 1 });
   doubles.findCategories.mockResolvedValue([CATEGORY]);
   doubles.findProduct.mockResolvedValue(null);
   doubles.analyzeSmartProduct.mockResolvedValue({

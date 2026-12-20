@@ -52,3 +52,8 @@ export function localizedNamePair(entity: LocalizedName, locale: CatalogLocale):
 export function localizedName(entity: LocalizedName, locale: CatalogLocale) {
   return localizedNamePair(entity, locale).primary;
 }
+
+/** The name of a product that is only proposed so far. */
+export function draftName(draft: { nameRu: string; nameEn: string }, locale: CatalogLocale) {
+  return localizedName({ name: draft.nameRu, nameEn: draft.nameEn }, locale);
+}

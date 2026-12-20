@@ -36,30 +36,27 @@ const p1: Product = {
   id: 'p1',
   name: 'Молоко',
   nameEn: 'Milk',
-  emoji: '🥛',
   isCustom: false,
   imageUrl: null,
-  variants: [{ id: 'v1', name: 'Обезжиренное', nameEn: 'Skim', emoji: '' }],
+  variants: [{ id: 'v1', name: 'Обезжиренное', nameEn: 'Skim' }],
   category,
 };
 const p2: Product = {
   id: 'p2',
   name: 'Сыр',
   nameEn: 'Cheese',
-  emoji: '🧀',
   isCustom: false,
   imageUrl: null,
-  variants: [{ id: 'v2', name: 'Копчёный', nameEn: 'Smoked', emoji: '' }],
+  variants: [{ id: 'v2', name: 'Копчёный', nameEn: 'Smoked' }],
   category,
 };
 const p3: Product = {
   id: 'p3',
   name: 'Кефир',
   nameEn: 'Kefir',
-  emoji: '🥛',
   isCustom: false,
   imageUrl: null,
-  variants: [{ id: 'v3', name: 'Обезжиренный', nameEn: 'Skim', emoji: '' }],
+  variants: [{ id: 'v3', name: 'Обезжиренный', nameEn: 'Skim' }],
   category,
 };
 

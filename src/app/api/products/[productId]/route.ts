@@ -33,7 +33,6 @@ export async function PUT(
     const {
       name,
       nameEn,
-      emoji,
       categoryId,
       isCustom,
       imageUrl,
@@ -131,7 +130,6 @@ export async function PUT(
         data: {
           ...(name && { name }),
           ...(nameEn && { nameEn }),
-          ...(emoji && { emoji }),
           ...(categoryId && { categoryId }),
           ...mainImageData,
           ...pictureData,
@@ -151,7 +149,6 @@ export async function PUT(
             id: variant.id as string | undefined,
             name: variant.name as string,
             nameEn: variant.nameEn as string,
-            emoji: variant.emoji as string | undefined,
           }));
 
         const incomingIds = new Set(incoming.map((variant) => variant.id).filter(Boolean));
@@ -171,7 +168,6 @@ export async function PUT(
               data: {
                 name: variant.name,
                 nameEn: variant.nameEn,
-                emoji: variant.emoji || '📦',
               },
             });
           } else {
@@ -179,7 +175,7 @@ export async function PUT(
               data: {
                 name: variant.name,
                 nameEn: variant.nameEn,
-                emoji: variant.emoji || '📦',
+                emoji: '',
                 productId,
               },
             });

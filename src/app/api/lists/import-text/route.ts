@@ -8,7 +8,6 @@ import {
 import { estimateShoppingListPromptTokens } from '@/lib/ai-pricing';
 import { prisma } from '@/lib/prisma';
 import { getGuestIdFromRequest, recordFunnelEvent } from '@/lib/funnel';
-import { localizedName } from '@/lib/catalog-name';
 import { requireUser } from '@/lib/auth-guards';
 import { visibleProductsWhere } from '@/lib/product-visibility';
 import {
@@ -18,27 +17,51 @@ import {
   rateLimitResponse,
 } from '@/lib/auth-security';
 import { markLocalizedApiError } from '@/lib/api-error-source';
+import { parseImportText } from '@/lib/import-lines';
+import {
+  IMPORT_REQUEST_TTL_MS,
+  importRequestAge,
+  type ImportIssue,
+  type ImportReport,
+} from '@/lib/import-request';
+import { selectCatalogForPrompt } from '@/lib/product-name';
 import { runTextAiCall } from '@/lib/text-ai-call';
 import { textAiErrorCode } from '@/lib/services/text-ai-errors';
-import {
-  parseShoppingListText,
-  type CatalogProductPromptEntry,
-  type ParsedShoppingListProduct,
-} from '@/lib/services/ai-products';
-import {
-  batchProductKey,
-  isValidEmoji,
-  mergeNotes,
-  normalizeProductName,
-  selectCatalogForPrompt,
-  splitProductNameAndNote,
-} from '@/lib/product-name';
+import { parseShoppingListText, type ParsedShoppingListProduct } from '@/lib/services/ai-products';
 import { offerPendingEmoji } from '@/lib/services/pending-emoji';
+import {
+  claimParse,
+  deleteExpiredImportSteps,
+  importFingerprint,
+  ImportReusedError,
+  importStorageFullUntil,
+  ParseTakenError,
+  readImportStep,
+  saveParse,
+  saveResponse,
+  type SavedParse,
+  type StoredStep,
+} from '@/lib/services/import-request-store';
+import {
+  type ImportContext,
+  ImportListGoneError,
+  lineTasks,
+  type LineTask,
+  planLines,
+  proposeParsed,
+  readLineChoices,
+  unanswered,
+  writePlan,
+} from '@/lib/services/text-import';
 
 export const maxDuration = 60;
 
-type CatalogProduct = CatalogProductPromptEntry & { categoryId: string };
-type ImportedProduct = Pick<CatalogProduct, 'id' | 'name' | 'nameEn' | 'categoryId'>;
+/** The hourly limit does not allow the call. */
+class HourlyLimitError extends Error {
+  constructor(readonly resetAt: number) {
+    super();
+  }
+}
 
 // Every error this handler returns (guard, body limits, rate limit, AI quota, its own checks) is
 // marked, so the import window can tell them from a gateway's JSON error.
@@ -50,14 +73,16 @@ async function importListText(request: Request) {
   const locale = getRequestLocale(request);
   // Every message the import window shows is in the request's language.
   const t = getServerTranslator(locale);
-  // Fallback for an entry without a usable name, in the request language.
-  const unrecognizedName = t('api.import.unrecognizedName');
-  const failedRow = (entry: unknown, reason: string) =>
-    failedEntry(entry, reason, unrecognizedName);
+  const conflict = (code: string, key: 'requestExpired' | 'requestReused') =>
+    NextResponse.json({ code, error: t(`api.import.${key}`) }, { status: 409 });
   try {
     const guard = await requireUser();
     if (guard instanceof Response) return guard;
-    const { session } = guard;
+    const { user } = guard.session;
+
+    if (user.isGuest) {
+      return NextResponse.json({ error: t('api.aiQuota.guestDisabled') }, { status: 403 });
+    }
 
     const parsedBody = await readBoundedJsonBody({
       request,
@@ -67,12 +92,11 @@ async function importListText(request: Request) {
     });
     if (!parsedBody.ok) return parsedBody.response;
 
-    const { text: rawText, listId: rawListId } = parsedBody.body;
+    const { text, listId: rawListId, requestId, choices: rawChoices } = parsedBody.body;
 
-    if (typeof rawText !== 'string' || rawText.trim().length === 0) {
+    if (typeof text !== 'string' || text.trim().length === 0) {
       return NextResponse.json({ error: t('api.import.textRequired') }, { status: 400 });
     }
-    const text = rawText;
 
     if (text.length > AI_INPUT_LIMITS.MAX_IMPORT_TEXT_CHARS) {
       return NextResponse.json(
@@ -85,234 +109,96 @@ async function importListText(request: Request) {
       return NextResponse.json({ error: t('api.import.listIdRequired') }, { status: 400 });
     }
     const listId = rawListId.trim();
-    if (!CATEGORY_ID_PATTERN.test(listId)) {
+    const lineCount = parseImportText(text).length;
+    const choices = readLineChoices(rawChoices, lineCount);
+    const age = importRequestAge(requestId);
+    if (!CATEGORY_ID_PATTERN.test(listId) || choices === null || age === null) {
       return NextResponse.json({ error: t('api.import.invalidRequest') }, { status: 400 });
     }
-
-    if (session.user.isGuest) {
-      return NextResponse.json({ error: t('api.aiQuota.guestDisabled') }, { status: 403 });
+    if (lineCount === 0) {
+      return NextResponse.json({ error: t('api.import.noProductsFound') }, { status: 400 });
     }
 
-    const userLimit = await checkRateLimit({
-      key: `ai:import:${session.user.id}`,
-      limit: 10,
-      windowMs: 60 * 60 * 1000, // 10 requests per hour
-    });
-    if (!userLimit.allowed) {
-      return rateLimitResponse(userLimit.resetAt, locale);
-    }
+    if (Math.abs(age) > IMPORT_REQUEST_TTL_MS) return conflict('IMPORT_EXPIRED', 'requestExpired');
+
+    const tasks = lineTasks(text, choices);
+    const step = {
+      userId: user.id,
+      requestId: requestId as string,
+      fingerprint: importFingerprint(listId, tasks),
+    };
+    const stored = await readImportStep(step);
+    if (stored?.response) return NextResponse.json(stored.response);
 
     // Verify list belongs to user
-    const list = await prisma.list.findUnique({
-      where: {
-        id: listId,
-        userId: session.user.id,
-      },
-    });
-
+    const list = await prisma.list.findUnique({ where: { id: listId, userId: user.id } });
     if (!list) {
       return NextResponse.json({ error: t('api.import.listNotFound') }, { status: 404 });
     }
-
-    // Check for API key
-    const apiKey = process.env.GOOGLE_GENAI_API_KEY || process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      return NextResponse.json({ error: t('api.import.aiNotConfigured') }, { status: 500 });
+    if (!stored) {
+      const fullUntil = await importStorageFullUntil(user.id);
+      if (fullUntil !== null) return rateLimitResponse(fullUntil, locale);
     }
 
-    // Fetch existing categories
     const categories = await prisma.category.findMany({
       select: { id: true, name: true, nameEn: true, order: true },
       orderBy: { order: 'asc' },
     });
-
-    if (categories.length === 0) {
-      return NextResponse.json({ error: t('api.import.noCategories') }, { status: 400 });
-    }
-
-    const categoryNameOf = new Map(categories.map((category) => [category.id, category.name]));
-    // The report shows names in the language of the request.
-    const categoryById = new Map(categories.map((category) => [category.id, category]));
-    const reportCategory = (categoryId: string) => {
-      const category = categoryById.get(categoryId);
-      return category ? localizedName(category, locale) : '';
-    };
-
-    // The model can only reuse products it was shown. Every visible product stays available for
-    // server-side matching; the prompt gets a bounded, text-relevant subset.
-    const visibleProducts = await prisma.product.findMany({
-      where: visibleProductsWhere(session.user.id),
-      select: { id: true, name: true, nameEn: true, categoryId: true },
-      orderBy: { createdAt: 'asc' },
-    });
-    const catalog: CatalogProduct[] = visibleProducts.map((product) => ({
-      id: product.id,
-      name: product.name,
-      nameEn: product.nameEn,
-      categoryId: product.categoryId,
-      categoryName: categoryNameOf.get(product.categoryId) ?? '',
-    }));
-
-    const promptCatalog = selectCatalogForPrompt(catalog, text);
-
-    const analysis = await runTextAiCall(
-      session.user,
+    const context: ImportContext = {
+      user: { id: user.id, role: user.role },
+      listId,
+      step,
       locale,
-      () => parseShoppingListText({ apiKey, text, categories, catalog: promptCatalog }),
-      {
-        maxPromptTokens: estimateShoppingListPromptTokens({
-          text,
-          categories,
-          catalog: promptCatalog,
-        }),
-      }
-    );
-    if (analysis instanceof Response) return analysis;
-    const { products: parsedProducts, invalid: invalidEntries, promptVersion, model } = analysis;
-
-    if (!Array.isArray(parsedProducts) || parsedProducts.length === 0) {
-      return NextResponse.json(
-        { error: t('api.import.noProductsFound'), parsedData: parsedProducts },
-        { status: 400 }
-      );
-    }
-
-    // Process each product
-    const createdIds: string[] = [];
-    const results = {
-      added: [] as Array<{ name: string; category: string; note?: string }>,
-      created: [] as Array<{
-        name: string;
-        category: string;
-        note?: string;
-        possibleDuplicate?: true;
-      }>,
-      skipped: [] as Array<{ name: string; reason: string }>,
-      failed: [] as FailedEntry[],
+      categories,
     };
 
-    for (const entry of invalidEntries) {
-      results.failed.push(failedRow(entry, t('api.import.unrecognizedEntry')));
-    }
+    // The existing cards and confirmed products are committed before the AI is called.
+    const done = stored ?? (await writeStep(context, tasks));
+    if (done instanceof Response) return done;
+    if (done.response) return NextResponse.json(done.response);
 
-    // Ids the model was shown are trusted only when they belong to the catalog in its prompt;
-    // names are compared with the full visible catalog after normalisation.
-    const catalogById = new Map(promptCatalog.map((product) => [product.id, product]));
-    const catalogByName = new Map<string, CatalogProduct>();
-    for (const catalogProduct of catalog) {
-      for (const value of [catalogProduct.name, catalogProduct.nameEn]) {
-        const key = normalizeProductName(value);
-        if (key && !catalogByName.has(key)) catalogByName.set(key, catalogProduct);
-      }
-    }
-
-    const findCatalogMatch = (product: ParsedShoppingListProduct): CatalogProduct | null => {
-      if (product.existingProductId) {
-        const byId = catalogById.get(product.existingProductId);
-        if (byId) return byId;
-      }
-      for (const value of [product.nameRu, product.nameEn]) {
-        const key = normalizeProductName(value);
-        const byName = key ? catalogByName.get(key) : undefined;
-        if (byName) return byName;
-      }
-      return null;
-    };
-
-    const createdByName = new Map<string, ImportedProduct>();
-
-    for (const product of parsedProducts) {
-      try {
-        const { name: cleanedName, note: nameNote } = splitProductNameAndNote(product.nameRu);
-        const note = mergeNotes(product.note, nameNote);
-        const nameRu = cleanedName || product.nameRu.trim();
-        const nameEn = product.nameEn.trim();
-        const batchKey = batchProductKey(nameRu, product.nameRu, nameEn);
-        let dbProduct =
-          findCatalogMatch(product) ??
-          (batchKey === null ? undefined : createdByName.get(batchKey));
-
-        // A category is needed only to create a missing product.
-        if (!dbProduct) {
-          if (!nameRu || !nameEn || !product.categoryName.trim()) {
-            results.failed.push(
-              failedRow(
-                product,
-                product.existingProductId
-                  ? t('api.import.unknownProductReference')
-                  : t('api.import.unrecognizedEntry')
-              )
-            );
-            continue;
-          }
-
-          const category = findCategory(categories, product.categoryName);
-
-          if (!category) {
-            results.failed.push(
-              failedRow(
-                product,
-                t('api.import.categoryNotFound', { category: product.categoryName })
-              )
-            );
-            continue;
-          }
-
-          // A missing product is created like in smart-create: private to a regular user and
-          // global only when an administrator imports it. The placeholder is used only when the
-          // model returned nothing that is a single Unicode emoji.
-          dbProduct = await prisma.product.create({
-            data: {
-              name: nameRu,
-              nameEn,
-              emoji: isValidEmoji(product.emoji) ? product.emoji : '📦',
-              categoryId: category.id,
-              isCustom: false,
-              imageUrl: null,
-              emojiPending: true,
-              isGlobal: session.user.role === 'ADMIN',
-              createdById: session.user.id,
-            },
-          });
-
-          createdIds.push(dbProduct.id);
-          if (batchKey !== null) createdByName.set(batchKey, dbProduct);
-
-          results.created.push({
-            name: localizedName(dbProduct, locale),
-            category: localizedName(category, locale),
-            note,
-            ...(batchKey === null && { possibleDuplicate: true }),
-          });
+    // From here on the list may have new rows, so no failure may hide them behind a general error.
+    const { report } = done.written;
+    const waiting = done.written.waiting.map((index) => tasks[index]);
+    const onlyAi = report.added.length === 0 && report.unresolved.length === 0;
+    // An answer with a refusal or an unknown outcome is not the last one.
+    let final = waiting.length === 0;
+    if (waiting.length > 0) {
+      const parsed = await parseWithAi({ request, user, context, tasks: waiting, stored: done });
+      if (parsed instanceof Response) {
+        // Nothing else to report: the refusal itself is the answer, as it always was.
+        if (onlyAi) return parsed;
+        const body: { error?: unknown } = await parsed.json();
+        const message = typeof body.error === 'string' ? body.error : t('api.import.aiUnavailable');
+        report.unresolved.push(...unanswered(waiting, 'unavailable', message));
+      } else if (parsed === 'unknown') {
+        report.unresolved.push(...unanswered(waiting, 'unknown', t('api.import.aiUnknown')));
+      } else {
+        try {
+          const shownIds = new Set(parsed.parse.shownIds);
+          report.unresolved.push(
+            ...(await proposeParsed(context, waiting, parsed.parse.products, shownIds))
+          );
+          final = parsed.saved;
+        } catch (error) {
+          // With a saved result a repeat of the step shows it, and the window keeps the id.
+          if (onlyAi && parsed.saved) throw error;
+          console.error('Error searching for the parsed lines:', textAiErrorCode(error));
+          report.unresolved.push(
+            ...(parsed.saved
+              ? unanswered(waiting, 'unavailable', t('api.import.aiUnavailable'))
+              : unanswered(waiting, 'unknown', t('api.import.aiUnknown')))
+          );
         }
-
-        // Add to list (duplicates are now allowed)
-        await prisma.item.create({
-          data: {
-            listId: listId,
-            productId: dbProduct.id,
-            note: note || null,
-            isPurchased: false,
-          },
-        });
-
-        results.added.push({
-          name: localizedName(dbProduct, locale),
-          category: reportCategory(dbProduct.categoryId),
-          note,
-        });
-      } catch (error) {
-        // Log only an allowlisted code, never prompts or upstream error details.
-        console.error('Error importing a list entry:', textAiErrorCode(error));
-        results.failed.push(failedRow(product, t('api.import.entryFailed')));
       }
     }
+    report.unresolved.sort((a, b) => a.line - b.line);
 
-    if (results.added.length > 0) {
+    if (done.ownWrite && report.added.length > 0) {
       try {
         await recordFunnelEvent({
           type: 'ITEM_ADD',
-          userId: session.user.id,
+          userId: user.id,
           guestId: getGuestIdFromRequest(request),
         });
       } catch {
@@ -320,64 +206,160 @@ async function importListText(request: Request) {
       }
     }
 
-    return NextResponse.json({
+    const createdIds = report.created.map((product) => product.id);
+    const response = {
       message: t('api.import.summary', {
-        added: results.added.length,
-        created: results.created.length,
-        skipped: results.skipped.length,
-        failed: results.failed.length,
+        added: report.added.length,
+        created: report.created.length,
+        unresolved: report.unresolved.length,
       }),
-      promptVersion,
-      model,
       results: {
-        ...results,
-        ...(session.user.role === 'ADMIN' &&
-          createdIds.length > 0 && {
-            emojiOffer: await offerPendingEmoji(session.user.id, createdIds, listId),
-          }),
+        ...report,
+        ...(createdIds.length > 0 && {
+          emojiOffer: await offerPendingEmoji(user.id, createdIds, listId),
+        }),
       },
-    });
+    };
+    if (final) await saveResponse(step, response);
+    return NextResponse.json(response);
   } catch (error) {
-    if (error instanceof AiInputTooLargeError) {
-      return NextResponse.json({ error: t('api.import.payloadTooLarge') }, { status: 413 });
+    if (error instanceof ImportReusedError) return conflict('IMPORT_REUSED', 'requestReused');
+    if (error instanceof ImportListGoneError) {
+      return NextResponse.json({ error: t('api.import.listNotFound') }, { status: 404 });
     }
     console.error('Error importing list:', textAiErrorCode(error));
     return NextResponse.json({ error: t('api.import.importFailed') }, { status: 500 });
   }
 }
 
-const normalized = (value: string) => value.trim().toLocaleLowerCase('ru');
-
-// The prompt lists a category with its English name, its local name and a hint; accept the English
-// name, the local name or that listed form (with or without the hint), ignoring case and spaces.
-function findCategory<T extends { name: string; nameEn: string }>(
-  categories: T[],
-  categoryName: string
-): T | undefined {
-  const wanted = normalized(categoryName.replace(/\s+—.*$/u, ''));
-  return categories.find((c) =>
-    [c.nameEn, c.name, `${c.nameEn} (${c.name})`].some((form) => normalized(form) === wanted)
-  );
+/** Searches for the lines and writes what may be written; the first step that can change the list. */
+async function writeStep(
+  context: ImportContext,
+  tasks: LineTask[]
+): Promise<StoredStep | Response> {
+  let searched = false;
+  try {
+    const plan = await planLines(context, tasks);
+    searched = true;
+    const written = await writePlan(prisma, context, plan);
+    if (written.ownWrite) await deleteExpiredImportSteps();
+    return written;
+  } catch (error) {
+    // The step may be written all the same: by another copy, or when the answer to COMMIT was lost.
+    const stored = await readImportStep(context.step).catch((reason: unknown) => {
+      if (reason instanceof ImportReusedError) throw reason;
+      return null;
+    });
+    if (stored) return stored;
+    if (searched) throw error;
+    console.error('Error searching for the imported lines:', textAiErrorCode(error));
+    const t = getServerTranslator(context.locale);
+    return NextResponse.json(
+      { code: 'IMPORT_SEARCH_FAILED', error: t('api.import.searchFailed') },
+      { status: 503 }
+    );
+  }
 }
 
-// What the client gets for an entry that was not added: two strings, never the raw AI output, so
-// the import report can always be rendered. Missing, empty or non-string names get a fallback.
-type FailedEntry = { product: { nameRu: string; nameEn: string }; reason: string };
+/**
+ * At most one paid request for all lines without a match; never throws. A `Response` is a refusal
+ * before the provider; `unknown` means that a call was started and its result is not available.
+ */
+async function parseWithAi({
+  request,
+  user,
+  context,
+  tasks,
+  stored,
+}: {
+  request: Request;
+  user: { id: string; role?: string | null; isGuest?: boolean };
+  context: ImportContext;
+  tasks: LineTask[];
+  stored: StoredStep;
+}): Promise<{ parse: SavedParse; saved: boolean } | Response | 'unknown'> {
+  const { categories, step, locale } = context;
+  const t = getServerTranslator(locale);
 
-function failedEntry(entry: unknown, reason: string, unrecognizedName: string): FailedEntry {
-  const { nameRu, nameEn } = (entry && typeof entry === 'object' ? entry : {}) as Record<
-    string,
-    unknown
-  >;
-  const text = (value: unknown, fallback: string) =>
-    typeof value === 'string' && value.trim() ? value.trim() : fallback;
-  return {
-    product: {
-      // An English name is never invented: an empty one stays empty and the report falls back to
-      // the Russian name, as in the rest of the catalog.
-      nameRu: text(nameRu, unrecognizedName),
-      nameEn: text(nameEn, ''),
-    },
-    reason,
+  const known = ({ parse, parseStarted }: StoredStep) =>
+    parse ? { parse, saved: true } : parseStarted ? ('unknown' as const) : null;
+  const before = known(stored);
+  if (before) return before;
+
+  /** Nobody was called by this copy. Another one may have started the call meanwhile. */
+  const refuse = async (response: Response) => {
+    const now = await readImportStep(step).catch(() => null);
+    return (now && known(now)) ?? response;
   };
+  let dispatched = false;
+  // The quota and the budget have agreed by now; without the claim both are given back. The hourly
+  // limit cannot give a unit back, so it is asked last and only by the copy that makes the call.
+  const claim = async () => {
+    await claimParse(step, async () => {
+      const hourly = await checkRateLimit({
+        key: `ai:import:${user.id}`,
+        limit: 10,
+        windowMs: 60 * 60 * 1000, // 10 AI calls per hour
+      });
+      if (!hourly.allowed) throw new HourlyLimitError(hourly.resetAt);
+    });
+    dispatched = true;
+  };
+  try {
+    const apiKey = process.env.GOOGLE_GENAI_API_KEY || process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      return NextResponse.json({ error: t('api.import.aiNotConfigured') }, { status: 500 });
+    }
+    if (categories.length === 0) {
+      return NextResponse.json({ error: t('api.import.noCategories') }, { status: 400 });
+    }
+
+    // The model may point at a catalogue product it was shown, for example by a synonym the
+    // dictionary lacks. A card the person has just rejected is not shown to it again.
+    const rejected = new Set(tasks.flatMap(({ choice }) => choice?.confirmation?.rejected ?? []));
+    const categoryName = new Map(categories.map((category) => [category.id, category.name]));
+    const visible = await prisma.product.findMany({
+      where: visibleProductsWhere(user.id),
+      select: { id: true, name: true, nameEn: true, categoryId: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const lines = tasks.map(({ line }) => line.text);
+    const catalog = selectCatalogForPrompt(
+      visible
+        .filter((product) => !rejected.has(product.id))
+        .map(({ categoryId, ...product }) => ({
+          ...product,
+          categoryName: categoryName.get(categoryId) ?? '',
+        })),
+      lines.join('\n')
+    );
+
+    const analysis = await runTextAiCall(
+      { id: user.id, role: user.role, isGuest: user.isGuest },
+      locale,
+      () => parseShoppingListText({ apiKey, lines, categories, catalog, claim }),
+      { maxPromptTokens: estimateShoppingListPromptTokens({ lines, categories, catalog }) }
+    );
+    if (analysis instanceof Response) return dispatched ? 'unknown' : await refuse(analysis);
+
+    const { products } = analysis;
+    const parse = { products, shownIds: catalog.map((product) => product.id) };
+    return { parse, saved: await saveParse(step, parse) };
+  } catch (error) {
+    if (dispatched) {
+      console.error('Import AI call ended without a result:', textAiErrorCode(error));
+      return 'unknown';
+    }
+    if (error instanceof HourlyLimitError) {
+      return refuse(rateLimitResponse(error.resetAt, locale));
+    }
+    if (error instanceof ParseTakenError) {
+      const now = await readImportStep(step).catch(() => null);
+      return (now && known(now)) ?? 'unknown';
+    }
+    console.error('Import AI call was not started:', textAiErrorCode(error));
+    const tooLarge = error instanceof AiInputTooLargeError;
+    const message = t(tooLarge ? 'api.import.payloadTooLarge' : 'api.import.aiUnavailable');
+    return refuse(NextResponse.json({ error: message }, { status: tooLarge ? 413 : 503 }));
+  }
 }

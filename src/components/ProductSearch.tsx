@@ -11,35 +11,18 @@ import { useLocale, useTranslations } from 'next-intl';
 import { listsQueryKey, useActiveList } from '@/hooks/useListsQuery';
 import { queryKeys } from '@/lib/query-keys';
 import { refreshQueryCache } from '@/lib/refresh-query-cache';
-import { localizedName, namesOf } from '@/lib/catalog-name';
+import { draftName, localizedName, namesOf } from '@/lib/catalog-name';
 import { LocalizedName } from '@/components/ui/LocalizedName';
-import { productImageUrl } from '@/lib/product-image';
+import { cardId, cardImageUrl, cardName, type ProductCard } from '@/lib/product-card';
+import { ServerMessageError, smartCreate, type CreateChoice } from '@/lib/smart-create';
+import { ProductCardList } from '@/components/products/ProductCardList';
+import { ProductPlaceholder } from '@/components/ui/ProductPlaceholder';
 import { cn } from '@/lib/utils';
 import type { PendingEmojiOffer } from '@/lib/pending-emoji-offer';
 import { PendingEmojiActions } from '@/components/products/PendingEmojiActions';
 import { settleCatalogAddAttempt, type CatalogAddAttempt } from '@/lib/catalog-add-attempt';
 
-type SearchProduct = {
-  id: string;
-  name: string;
-  nameEn: string;
-  emoji: string;
-  isCustom: boolean;
-  imageUrl: string | null;
-  imageTextLocale?: string | null;
-  localizedImages?: unknown;
-  variants?: { id: string; name: string; nameEn: string; emoji: string }[];
-  category: {
-    id: string;
-    name: string;
-    nameEn?: string | null;
-    emoji: string;
-    isCustom: boolean;
-    imageUrl: string | null;
-  };
-};
-
-const searchProductsAPI = async (query: string, locale: string): Promise<SearchProduct[]> => {
+const searchProductsAPI = async (query: string, locale: string): Promise<ProductCard[]> => {
   if (!query.trim()) return [];
   // The language is sent explicitly, so a response always matches the key it is cached under.
   const res = await fetch(
@@ -65,26 +48,6 @@ const addProductToListAPI = async (
   return res.json();
 };
 
-// A message the server wrote for the request language. Any other failure (a page that is not JSON,
-// a network error) has no text the user can read, so it gets the localized fallback instead.
-class ServerMessageError extends Error {}
-
-const createSmartProductAPI = async (productName: string) => {
-  const res = await fetch('/api/products/smart-create', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ productName }),
-  });
-  if (!res.ok) {
-    const error: { error?: unknown } | null = await res.json().catch(() => null);
-    if (typeof error?.error === 'string' && error.error.trim()) {
-      throw new ServerMessageError(error.error);
-    }
-    throw new Error('Failed to create product');
-  }
-  return res.json();
-};
-
 export default function ProductSearch({ compact = false }: { compact?: boolean }) {
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -103,6 +66,8 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
     listId: string;
     added: boolean;
   } | null>(null);
+  // The server's answer to "create"; it belongs to the query it was given for.
+  const [answer, setAnswer] = useState<(CreateChoice & { query: string }) | null>(null);
   const nextAttemptId = useRef(0);
   const operationPending = useRef(false);
   const targetVersion = useRef(0);
@@ -140,11 +105,24 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
   }, [query]);
 
   // Search query
-  const { data: results = [], isLoading } = useQuery({
+  const {
+    data: results = [],
+    isLoading,
+    isSuccess,
+    isFetching,
+    refetch,
+  } = useQuery({
     queryKey: queryKeys.searchQuery(debouncedQuery, locale),
     queryFn: () => searchProductsAPI(debouncedQuery, locale),
     enabled: debouncedQuery.trim().length > 0 && !sessionPending,
   });
+
+  const choice = answer?.query === query ? answer : null;
+  // "Nothing found" is only true for the query as it is typed now.
+  const isSearching =
+    isLoading ||
+    sessionPending ||
+    (results.length === 0 && (query !== debouncedQuery || (isFetching && !isSuccess)));
 
   // Show dropdown when there are results or loading
   useEffect(() => {
@@ -182,7 +160,7 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
     },
   });
 
-  const handleAddProduct = async (product: SearchProduct) => {
+  const handleAddProduct = async (product: ProductCard) => {
     if (operationPending.current) return;
     setAddError('');
     if (!session?.user) {
@@ -198,7 +176,7 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
     const version = targetVersion.current;
     operationPending.current = true;
     try {
-      const variantId = selectedVariants[product.id] || product.variants?.[0]?.id || null;
+      const variantId = product.matchedVariant?.id ?? selectedVariants[product.id] ?? null;
 
       await addProductMutation.mutateAsync({
         listId: activeListId,
@@ -250,25 +228,35 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
 
     try {
       if (!catalogProduct) {
-        const createResult = await createSmartProductAPI(query.trim());
+        const result = await smartCreate({
+          name: query.trim(),
+          shown: choice?.cards ?? [],
+          draft: choice?.draft,
+        });
         // The catalog write completed, but do not add an obsolete query to any list.
         if (version !== targetVersion.current) return;
-        offer = createResult.emojiOffer
-          ? {
-              offer: createResult.emojiOffer,
-              id: createResult.product.id,
-              name: localizedName(createResult.product, locale),
-              listId: activeListId,
-              added: false,
-            }
-          : null;
+        if (result.kind === 'choice') {
+          setAnswer({ ...result.choice, query });
+          return;
+        }
+        offer =
+          result.kind === 'created' && result.emojiOffer
+            ? {
+                offer: result.emojiOffer,
+                id: result.product.id,
+                name: localizedName(result.product, locale),
+                listId: activeListId,
+                added: false,
+              }
+            : null;
         setEmojiTarget(offer);
         catalogProduct = {
           attemptId,
           listId: activeListId,
           query,
-          productId: createResult.product.id,
-          exists: Boolean(createResult.exists),
+          productId: result.kind === 'exists' ? result.card.id : result.product.id,
+          variantId: result.kind === 'exists' ? (result.card.matchedVariant?.id ?? null) : null,
+          exists: result.kind === 'exists',
           status: 'pending',
         };
       }
@@ -278,6 +266,7 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
       await addProductMutation.mutateAsync({
         listId: activeListId,
         productId: catalogProduct.productId,
+        variantId: catalogProduct.variantId,
       });
       // Record the committed write even when its navigation/query effects are stale.
       setCreatedProduct((current) => settleCatalogAddAttempt(current, attemptId, 'succeeded'));
@@ -339,6 +328,7 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
             setCreatedProduct(null);
             setEmojiTarget(null);
             setFeedback(null);
+            setAnswer(null);
           }}
           placeholder={t('search.placeholder')}
           className={cn(
@@ -368,12 +358,44 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
       {/* Results Dropdown */}
       {isOpen && (
         <div className="absolute z-10 w-full mt-2 bg-white rounded-xl shadow-lg max-h-96 overflow-y-auto">
-          {isLoading ? (
+          {isSearching ? (
             <div className="p-4 text-center text-gray-500">{t('search.searching')}</div>
-          ) : results.length === 0 ? (
+          ) : !isSuccess && results.length === 0 ? (
+            <div className="p-4 text-center">
+              <p role="alert" className="mb-3 text-red-600">
+                {t('shared.searchFailed')}
+              </p>
+              <button
+                type="button"
+                onClick={() => void refetch()}
+                className="min-h-11 text-blue-600 underline"
+              >
+                {t('shared.searchRetry')}
+              </button>
+            </div>
+          ) : choice || results.length === 0 ? (
             <div className="p-4">
-              <p className="text-center text-gray-500 mb-3">{t('search.noResults')}</p>
-              {!retryProduct && (
+              {choice ? (
+                <div className="mb-3 space-y-3 text-sm text-gray-700">
+                  <p role="status">
+                    {choice.canReject || choice.cards.length === 0
+                      ? choice.message
+                      : t('shared.exactExists')}
+                  </p>
+                  <ProductCardList
+                    cards={choice.cards}
+                    label={t('shared.existingCards')}
+                    disabled={isCreating || addProductMutation.isPending}
+                    onPick={(card) => void handleAddProduct(card)}
+                  />
+                  {choice.draft && choice.canReject && (
+                    <p>{t('shared.newProduct', { name: draftName(choice.draft, locale) })}</p>
+                  )}
+                </div>
+              ) : (
+                <p className="text-center text-gray-500 mb-3">{t('search.noResults')}</p>
+              )}
+              {!retryProduct && (!choice || choice.canReject || choice.cards.length === 0) && (
                 <button
                   onClick={handleCreateWithAI}
                   disabled={isCreating || !query.trim()}
@@ -387,7 +409,9 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
                   ) : (
                     <>
                       <span>✨</span>
-                      <span>{t('search.createWithAi')}</span>
+                      <span>
+                        {t(choice?.canReject ? 'shared.notThisProduct' : 'search.createWithAi')}
+                      </span>
                     </>
                   )}
                 </button>
@@ -401,16 +425,16 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
           ) : (
             <div className="py-2">
               {results.map((product) => {
-                const name = localizedName(product, locale);
-                const imageUrl = productImageUrl(product, locale);
+                const name = cardName(product, locale);
+                const imageUrl = cardImageUrl(product, locale);
                 return (
                   <button
-                    key={product.id}
+                    key={cardId(product)}
                     onClick={() => handleAddProduct(product)}
                     disabled={addProductMutation.isPending}
                     className="w-full px-4 py-3 hover:bg-gray-100 flex items-center gap-3 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    {product.isCustom && imageUrl ? (
+                    {imageUrl ? (
                       <Image
                         src={imageUrl}
                         alt={name}
@@ -419,13 +443,18 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
                         className="w-12 h-12 object-contain"
                       />
                     ) : (
-                      <span className="text-3xl">{product.emoji}</span>
+                      <ProductPlaceholder className="h-12 w-12" />
                     )}
                     <div className="flex-1 text-left">
                       <LocalizedName
                         names={namesOf(product)}
                         locale={locale}
                         primaryClassName="font-medium text-gray-900"
+                        suffix={
+                          product.matchedVariant
+                            ? ` (${localizedName(product.matchedVariant, locale)})`
+                            : undefined
+                        }
                       />
                       <p className="text-sm text-gray-500 flex items-center gap-1">
                         {product.category.isCustom && product.category.imageUrl ? (
@@ -445,7 +474,7 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
                           primaryOnly
                         />
                       </p>
-                      {product.variants && product.variants.length > 0 && (
+                      {!product.matchedVariant && product.variants.length > 0 && (
                         <div className="mt-2">
                           <select
                             value={selectedVariants[product.id] || ''}
@@ -462,7 +491,6 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
                             <option value="">{t('shared.noVariant')}</option>
                             {product.variants.map((variant) => (
                               <option key={variant.id} value={variant.id}>
-                                {variant.emoji ? `${variant.emoji} ` : ''}
                                 {localizedName(variant, locale)}
                               </option>
                             ))}

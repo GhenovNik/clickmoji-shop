@@ -14,7 +14,6 @@ export type Product = {
   id: string;
   name: string;
   nameEn: string;
-  emoji: string;
   isCustom: boolean;
   imageUrl: string | null;
   imageTextLocale?: string | null;
@@ -23,7 +22,6 @@ export type Product = {
     id: string;
     name: string;
     nameEn: string;
-    emoji: string;
     imageUrl?: string | null;
     imageTextLocale?: string | null;
     localizedImages?: unknown;

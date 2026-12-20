@@ -2,7 +2,6 @@
 
 import { useRef, useState } from 'react';
 import Image from 'next/image';
-import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import type { PendingEmojiOffer } from '@/lib/pending-emoji-offer';
 
@@ -18,35 +17,6 @@ function Unavailable({ reason }: { reason: PendingEmojiOffer['reason'] }) {
     <span className="text-sm text-gray-700">
       {t(reason === 'scope' ? 'unavailable' : 'providerUnavailable')}
     </span>
-  );
-}
-
-export function PendingEmojiLink({
-  offer,
-  onClick,
-}: {
-  offer: PendingEmojiOffer;
-  onClick?: () => void;
-}) {
-  const t = useTranslations('common.pendingEmoji');
-  if (offer.scope && offer.available) {
-    return (
-      <Link
-        className={actionClass}
-        href={`/admin/products?emojiScope=${encodeURIComponent(offer.scope)}`}
-        onClick={onClick}
-      >
-        {t('generate')}
-      </Link>
-    );
-  }
-  return (
-    <>
-      <button type="button" className={actionClass} disabled>
-        {t('generate')}
-      </button>
-      <Unavailable reason={offer.reason} />
-    </>
   );
 }
 
