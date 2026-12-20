@@ -80,11 +80,21 @@ describe('email rejected by Resend', () => {
     vi.resetModules();
   });
 
+  // An answer wrapped in this is thrown by the SDK instead of returned.
+  class Thrown {
+    constructor(readonly value: unknown) {}
+  }
+
   // Resolves to the error the caller sees, or to undefined when the email counts as sent.
-  async function failureFor(result: unknown, kind: 'verification' | 'reset' = 'verification') {
+  async function failureFor(answer: unknown, kind: 'verification' | 'reset' = 'verification') {
     vi.doMock('resend', () => ({
       Resend: class {
-        emails = { send: async () => result };
+        emails = {
+          send: async () => {
+            if (answer instanceof Thrown) throw answer.value;
+            return answer;
+          },
+        };
       },
     }));
     vi.stubEnv('RESEND_API_KEY', 'fixture');
@@ -117,6 +127,16 @@ describe('email rejected by Resend', () => {
       expect(error?.cause).toBeUndefined();
     }
   );
+
+  it.each([
+    [new TypeError(`fetch ${request.email} ${request.token}`), 'TypeError'],
+    [Object.assign(new Error('x'), { name: `Bad ${request.email}` }), 'unknown'],
+    [`${request.email} ${request.token}`, 'unknown'],
+  ])('replaces an exception of the SDK by its name only (%#)', async (thrown, name) => {
+    const error = await failureFor(new Thrown(thrown));
+    expect(error?.message).toBe(`Resend request failed (${name})`);
+    expect(error?.cause).toBeUndefined();
+  });
 
   it('does not repeat an unexpected error name or status', async () => {
     const error = await failureFor({

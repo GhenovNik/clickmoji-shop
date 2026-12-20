@@ -89,12 +89,20 @@ async function send(email: string, content: EmailContent) {
 
   const configuredSender = resendFromEmail.trim();
   const address = configuredSender.match(/<([^<>]+)>$/)?.[1] ?? configuredSender;
+  let result: Awaited<ReturnType<typeof resend.emails.send>>;
+  try {
+    result = await resend.emails.send({
+      from: `ClickMoji <${address}>`,
+      to: email,
+      ...content,
+    });
+  } catch (thrown) {
+    // The message of the exception may quote the request, so only its name goes on.
+    const name = thrown instanceof Error ? thrown.name : '';
+    throw new Error(`Resend request failed (${/^[A-Za-z]+$/.test(name) ? name : 'unknown'})`);
+  }
   // Resend reports a refusal in `error` and does not throw.
-  const { data, error } = await resend.emails.send({
-    from: `ClickMoji <${address}>`,
-    to: email,
-    ...content,
-  });
+  const { data, error } = result;
   if (error || !data?.id) {
     // Callers log this error: Resend's own message may quote the recipient, so it is left out.
     const name = /^[a-z_]+$/.test(error?.name ?? '') ? error?.name : 'unknown';

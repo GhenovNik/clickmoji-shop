@@ -28,7 +28,6 @@
     "verificationNotRequired": "Подтверждение электронной почты не требуется",
     "emailRequired": "Электронная почта обязательна",
     "emailSentIfExists": "Если адрес существует, письмо отправлено",
-    "emailSent": "Письмо отправлено",
     "emailSendFailed": "Не удалось отправить письмо",
     "resetFieldsRequired": "Электронная почта, token и пароль обязательны",
     "resetLinkInvalid": "Ссылка для сброса недействительна.",

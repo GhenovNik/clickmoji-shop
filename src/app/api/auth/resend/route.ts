@@ -51,13 +51,20 @@ export async function POST(request: Request) {
     }
 
     const delivery = await createRecoveryVerificationToken(normalizedEmail);
-    if (!delivery) {
-      return NextResponse.json({ message: t('api.auth.emailSentIfExists') });
+    if (delivery) {
+      try {
+        await sendVerificationEmail({ ...delivery, locale });
+      } catch (sendError) {
+        // The answer must not depend on whether the account exists, so only the log tells them apart.
+        // Errors of the email module carry no address or token; a stack is not needed here.
+        console.error(
+          'Verification email was not resent:',
+          sendError instanceof Error ? sendError.message : 'unknown'
+        );
+      }
     }
 
-    await sendVerificationEmail({ ...delivery, locale });
-
-    return NextResponse.json({ message: t('api.auth.emailSent') });
+    return NextResponse.json({ message: t('api.auth.emailSentIfExists') });
   } catch (error) {
     console.error('Resend verification error:', error);
     return NextResponse.json({ error: t('api.auth.emailSendFailed') }, { status: 500 });
