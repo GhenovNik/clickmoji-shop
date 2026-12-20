@@ -226,17 +226,19 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 - Response: `{ message, results: { added, created, unresolved, emojiOffer? } }`. Each entry of
   `unresolved` has the line, its cards or draft, and a `kind`: `exact`, `similar`, `split`, `new`,
   `unavailable` (not parsed yet: limit, budget, not configured, a failure before the call), `unknown`
-  (a call was started and its result is not there), `unrecognized`, `limit` (the user may not create more products)
+  (a call was started and its result is not there, for example after a `503` or a timeout of the
+  provider; the answer is `200` even when no line was added), `unrecognized`, `limit` (the user may not create more products)
 - Errors: `503` `IMPORT_SEARCH_FAILED` when a search failed (nothing is written); `409`
   `IMPORT_EXPIRED` for a request older than 24 hours and `IMPORT_REUSED` for the same `requestId`
   with another list, text or choices; `429` with `Retry-After` for a new request of a user with too
   many stored ones (1000, or 16 MB as a soft threshold, within 48 hours), before anything is
-  searched or written; a refusal of the AI step (`403`, `429`, `503`) only when no line has anything
+  searched or written; a refusal before the AI call (`403`, `429`, `503`) only when no line has anything
   else to report, otherwise it is the `unavailable` kind of the lines. Once something is written, the
   answer always names it
 - Repeats: the same request never writes or pays twice, on any server instance, and does not bring
   back a row removed from the list. See "Repeating an import" in `docs/ai.md`
-- Limits: 10 AI calls/hour per user and one unit of the daily AI budget, only when the AI is called
+- Limits: 10 AI calls/hour per user and one unit of the daily AI budget, only when the AI is called;
+  repeats and concurrent copies of a request take no further hourly unit
 
 ## History
 

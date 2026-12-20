@@ -28,7 +28,7 @@ vi.mock('@google/genai', () => ({
         state.attempts += 1;
         if (state.transientRemaining > 0) {
           state.transientRemaining -= 1;
-          throw Object.assign(new Error('synthetic transient'), { status: 503 });
+          throw Object.assign(new Error('synthetic transient'), { status: 429 });
         }
         if (state.overloaded) throw Object.assign(new Error('synthetic overload'), { status: 503 });
         return { text: state.reply };
@@ -160,7 +160,7 @@ describe('import report from the real route', () => {
     expect(items()).toEqual([]);
   });
 
-  it('real service retries remain inside a single text quota reservation', async () => {
+  it('retries after refusals that are not billed remain inside a single text quota reservation', async () => {
     vi.useFakeTimers();
     state.transientRemaining = 2;
     state.reply = JSON.stringify([kvass]);
@@ -174,28 +174,37 @@ describe('import report from the real route', () => {
     expect(state.refund).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ['ru', 'Сервис распознавания сейчас перегружен, попробуйте через минуту'],
-    ['en', 'The recognition service is overloaded right now. Please try again in a minute.'],
-  ] as const)('shows %s overload inline, preserves text and allows retry', async (locale, text) => {
-    vi.useFakeTimers();
-    state.overloaded = true;
-    openWindow(locale);
-    const alert = vi.spyOn(window, 'alert').mockImplementation(() => undefined);
-    importText('квас');
-    await act(() => vi.advanceTimersByTimeAsync(3_000));
-    expect(screen.getByRole('alert').textContent).toBe(text);
-    expect(screen.getByRole('textbox')).toHaveValue('квас');
-    expect(items()).toEqual([]);
+  describe.each([
+    ['ru', 'Неизвестно, завершился ли разбор', 'Разобрать ещё раз', 'Создать'],
+    ['en', 'It is not known whether the recognition finished', 'Recognize again', 'Create'],
+  ] as const)('an overloaded provider (%s)', (locale, message, again, create) => {
+    it.each([
+      ['a mixed list', 'Молоко 2 л\nквас', ['milk']],
+      ['a list without a match', 'квас', []],
+    ])('%s: one request, then a new step with the rest on a press', async (_, text, added) => {
+      vi.useFakeTimers();
+      state.overloaded = true;
+      openWindow(locale);
+      importText(text);
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(state.attempts).toBe(1);
+      expect(screen.getByText(message)).toBeVisible();
+      expect(items()).toEqual(added);
 
-    state.overloaded = false;
-    state.reply = JSON.stringify([kvass]);
-    importText('квас');
-    await act(() => vi.advanceTimersByTimeAsync(10));
-    expect(
-      screen.getByRole('button', { name: locale === 'ru' ? 'Создать' : 'Create' })
-    ).toBeEnabled();
-    expect(alert).not.toHaveBeenCalled();
+      state.overloaded = false;
+      state.reply = JSON.stringify([kvass]);
+      fireEvent.click(screen.getByRole('button', { name: again }));
+      await act(() => vi.advanceTimersByTimeAsync(10));
+      expect(screen.getByRole('button', { name: create })).toBeEnabled();
+      expect(state.attempts).toBe(2);
+      expect(items()).toEqual(added);
+      const sent = vi
+        .mocked(fetch)
+        .mock.calls.filter(([url]) => url === '/api/lists/import-text')
+        .map(([, init]) => JSON.parse(String(init?.body)));
+      expect(sent.map((body) => body.text)).toEqual([text, 'квас']);
+      expect(sent[1].requestId).not.toBe(sent[0].requestId);
+    });
   });
 
   it('adds the known product, proposes the new one and creates it only on a press', async () => {

@@ -34,8 +34,8 @@ vi.mock('@/lib/auth-security', async (importOriginal) => {
 });
 
 vi.mock('@/lib/services/ai-products', () => ({
-  parseShoppingListText: async (input: { beforeCall?: () => Promise<void> }) => {
-    await input.beforeCall?.();
+  parseShoppingListText: async (input: { claim?: () => Promise<void> }) => {
+    await input.claim?.();
     return doubles.parseShoppingListText(input);
   },
   analyzeSmartProduct: doubles.analyzeSmartProduct,
@@ -248,14 +248,21 @@ describe('successful logical text operations', () => {
       ['ru', 'Сервис распознавания сейчас перегружен, попробуйте через минуту'],
       ['en', 'The recognition service is overloaded right now. Please try again in a minute.'],
     ])(
-      `${route.name}: overload is a localized %s 503 with a retry hint and no charge`,
+      `${route.name}: overload is ${route.name === 'import-text' ? 'an unknown outcome (%s)' : 'a localized %s 503 with a retry hint'} and no charge`,
       async (locale, message) => {
         asAdmin();
         route.provider.mockRejectedValueOnce(new GoogleTextUnavailableError());
         const response = await route.run(locale);
-        expect(response.status).toBe(503);
-        expect(response.headers.get('Retry-After')).toBe('60');
-        expect(await response.json()).toEqual({ error: message });
+        if (route.name === 'import-text') {
+          // The call was started, so the outcome of its lines is unknown, now and for a repeat.
+          expect(response.status).toBe(200);
+          const { unresolved } = (await response.json()).results;
+          expect(unresolved).toMatchObject([{ kind: 'unknown' }]);
+        } else {
+          expect(response.status).toBe(503);
+          expect(response.headers.get('Retry-After')).toBe('60');
+          expect(await response.json()).toEqual({ error: message });
+        }
         expect(doubles.budget.used).toBe(0);
         expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
         expect(route.provider).toHaveBeenCalledTimes(1);

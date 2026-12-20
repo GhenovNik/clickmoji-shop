@@ -97,13 +97,27 @@ export async function finishImportWrite(
   });
 }
 
-/** True for exactly one caller of a step. Call it right before the provider, after every refusal. */
-export async function claimParse(step: ImportStep): Promise<boolean> {
-  const { count } = await prisma.importRequest.updateMany({
-    where: { ...keyOf(step), parseStartedAt: null },
-    data: { parseStartedAt: new Date() },
-  });
-  return count === 1;
+/** Another copy of the step has started the parse. */
+export class ParseTakenError extends Error {}
+
+/**
+ * Takes the right to call the provider, for exactly one caller of a step. `allow` asks the last
+ * limit and refuses by throwing, which leaves the step unclaimed. A concurrent copy waits here, so
+ * it never asks the limit for a step that is already claimed. The transaction ends before the call.
+ */
+export async function claimParse(step: ImportStep, allow: () => Promise<void>) {
+  await prisma.$transaction(
+    async (tx) => {
+      const { count } = await tx.importRequest.updateMany({
+        where: { ...keyOf(step), parseStartedAt: null },
+        data: { parseStartedAt: new Date() },
+      });
+      if (count === 0) throw new ParseTakenError();
+      await allow();
+    },
+    // The limit waits for Redis up to a second, and copies wait for each other.
+    { timeout: 10_000, maxWait: 10_000 }
+  );
 }
 
 /** Saving may fail: the person still gets the result, and a repeat reports it as unknown. */

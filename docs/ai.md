@@ -360,9 +360,16 @@ The order is: age of the id and fingerprint, search, write, AI parse of the rema
 
 - **Write.** The row of the step appears in the same transaction as the list rows and products. A
   concurrent copy waits for that transaction and takes its result, or writes itself after a rollback.
-- **Parse.** `parseStartedAt` is set by exactly one copy right before the provider is called, after
-  the limits and the budget have agreed. No transaction is open during the call. Nothing clears the
-  mark: if the result was lost, the lines stay `unknown` and only a new step may pay again.
+- **Parse.** `parseStartedAt` is set by exactly one copy right before the first request to the
+  provider, after the daily quota and the monthly budget have agreed. The hourly limit is asked last,
+  in the short transaction that sets the mark: copies wait for it, so a step takes one unit at most,
+  and a refusal leaves the step unclaimed. No transaction is open during the call.
+- **One paid request.** After an attempt that may be billed (503, other 5xx, timeout, broken
+  connection) there is no further attempt and no fallback model. Only refusals that are surely not
+  billed and temporary (429) are tried again, up to three attempts. Once the call was started and
+  there is no result, the first answer and every repeat are the same: `200`, the added lines, and
+  `unknown` for the rest, also when nothing was added. Nothing clears the mark: only a new step
+  ("Recognize again" in the window) may pay again.
 - **Answer.** An answer is stored as final when no line needed the AI or its result is stored. An
   answer with a refusal or an unknown outcome is not final: a repeat makes the one call as soon as
   the refusal is gone.
@@ -419,6 +426,8 @@ The text service's total retry/fallback budget is 30 seconds; all three text rou
 `maxDuration = 60`. Exhausted temporary availability is HTTP 503 with `Retry-After: 60` and a
 localized overload message (`api.aiText.unavailable`). The existing list import modal renders the
 message inline and preserves the text for retry. Hourly throttles remain unchanged.
+`import-text` is the exception: it makes at most one request that may be billed and reports a lost
+outcome on the lines instead of a `503`, see "Repeating an import".
 
 Compensation is a single atomic conditional decrement of the captured user's original UTC day,
 with `count > 0`, in one private catch; there is no public repeatable refund operation and no DB

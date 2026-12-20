@@ -555,6 +555,90 @@ describe.skipIf(!url)('POST /api/lists/import-text on PostgreSQL', () => {
       }
     );
 
+    describe('one unit of the hourly limit for a step', () => {
+      const options = () => ({
+        key: `ai:import:${provider.userId}`,
+        limit: 10,
+        windowMs: 60 * 60 * 1000,
+      });
+      const shared = instances === 1 || answer === workingRedis;
+      const limiters = shared ? [() => a] : [() => a, () => b];
+      const use = async (units: number) => {
+        for (const limiter of limiters) {
+          for (let n = 0; n < units; n += 1) await limiter().checkRateLimit(options());
+        }
+      };
+      /** Takes what is left and so tells how much the steps have used. */
+      const used = async () => {
+        let left = 0;
+        for (const limiter of limiters) {
+          while ((await limiter().checkRateLimit(options())).allowed) left += 1;
+        }
+        return limiters.length * 10 - left;
+      };
+      /** Two copies that have both passed everything before the budget of the day. */
+      const race = async (request: Body) => {
+        let arrived = 0;
+        const both = barrier();
+        for (const { hooks } of [a, b]) {
+          hooks.before = async (query) => {
+            if (!query.includes('INSERT INTO ai_usage_counters')) return;
+            if ((arrived += 1) === 2) both.open();
+            // One copy may have been refused before it comes here.
+            await Promise.race([both.passed, new Promise((resolve) => setTimeout(resolve, 500))]);
+          };
+        }
+        const copies = await Promise.all([send(request, a), send(request, b)]);
+        for (const { hooks } of [a, b]) hooks.before = work;
+        return copies;
+      };
+
+      it('two copies and repeats', async () => {
+        const request = mixed();
+        await race(request);
+        for (const instance of [a, b]) {
+          expect((await send(request, instance)).unresolved).toMatchObject([{ kind: 'new' }]);
+        }
+        expect(provider.prompts).toHaveLength(1);
+        expect(await used()).toBe(1);
+      });
+
+      it('copies at the limit leave the last unit to another import', async () => {
+        await use(8);
+        await race(mixed());
+        expect((await send({ text: soda }, a)).unresolved).toMatchObject([{ kind: 'new' }]);
+        if (shared) expect((await send({ text: soda }, b)).status).toBe(429);
+        expect(provider.prompts).toHaveLength(2);
+      });
+
+      it('a copy of the step that takes the last unit is not refused', async () => {
+        await use(9);
+        const request = mixed();
+        const kinds = (await race(request)).map(({ unresolved }) => unresolved[0].kind);
+        expect(kinds).toContain('new');
+        expect(kinds).not.toContain('unavailable');
+        expect((await send(request, b)).unresolved).toMatchObject([{ kind: 'new' }]);
+        expect(provider.prompts).toHaveLength(1);
+      });
+
+      it.each([
+        ['the daily quota', 'AI_DAILY_CALLS_PER_USER', '0', undefined],
+        ['the monthly budget', 'AI_MONTHLY_BUDGET_USD', 'broken', '1000000'],
+      ])('refusals by %s, then one call', async (_name, env, refusing, normal) => {
+        const request = mixed();
+        vi.stubEnv(env, refusing);
+        for (const instance of [a, b, a]) {
+          expect((await send(request, instance)).unresolved).toMatchObject([
+            { kind: 'unavailable' },
+          ]);
+        }
+        vi.stubEnv(env, normal);
+        expect((await send(request, b)).unresolved).toMatchObject([{ kind: 'new' }]);
+        expect(provider.prompts).toHaveLength(1);
+        expect(await used()).toBe(1);
+      });
+    });
+
     it('provider: a break after sending stays unknown until a new step', async () => {
       loseParse();
       const request = mixed();
@@ -639,6 +723,33 @@ describe.skipIf(!url)('POST /api/lists/import-text on PostgreSQL', () => {
       });
       expect(charged._sum.count).toBe(1);
     });
+  });
+
+  it('a Redis that hangs inside the claim: one call, one unit, no lost copy', async () => {
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://redis.invalid');
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'synthetic-token');
+    vi.stubGlobal(
+      'fetch',
+      (_url: string, { signal }: RequestInit) =>
+        new Promise((_resolve, reject) =>
+          signal!.addEventListener('abort', () => reject(signal!.reason))
+        )
+    );
+    try {
+      const [a, b] = [await startInstance(), await startInstance()];
+      const request = mixed();
+      const copies = await Promise.all([a, b, a, b].map((instance) => send(request, instance)));
+      for (const { status, unresolved } of copies) {
+        expect(status).toBe(200);
+        expect(['new', 'unknown']).toContain(unresolved[0].kind);
+      }
+      expect((await send(request, b)).unresolved).toMatchObject([{ kind: 'new' }]);
+      expect(provider.prompts).toHaveLength(1);
+      expect(await items()).toEqual(milkRow);
+    } finally {
+      vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
+      vi.unstubAllGlobals();
+    }
   });
 
   describe('the table', () => {

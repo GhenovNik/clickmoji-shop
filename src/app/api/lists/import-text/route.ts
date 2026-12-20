@@ -35,6 +35,7 @@ import {
   importFingerprint,
   ImportReusedError,
   importStorageFullUntil,
+  ParseTakenError,
   readImportStep,
   saveParse,
   saveResponse,
@@ -55,8 +56,12 @@ import {
 
 export const maxDuration = 60;
 
-/** Another copy of the step calls the provider. */
-class ParseTakenError extends Error {}
+/** The hourly limit does not allow the call. */
+class HourlyLimitError extends Error {
+  constructor(readonly resetAt: number) {
+    super();
+  }
+}
 
 // Every error this handler returns (guard, body limits, rate limit, AI quota, its own checks) is
 // marked, so the import window can tell them from a gateway's JSON error.
@@ -176,10 +181,13 @@ async function importListText(request: Request) {
           );
           final = parsed.saved;
         } catch (error) {
-          if (onlyAi) throw error;
+          // With a saved result a repeat of the step shows it, and the window keeps the id.
+          if (onlyAi && parsed.saved) throw error;
           console.error('Error searching for the parsed lines:', textAiErrorCode(error));
           report.unresolved.push(
-            ...unanswered(waiting, 'unavailable', t('api.import.aiUnavailable'))
+            ...(parsed.saved
+              ? unanswered(waiting, 'unavailable', t('api.import.aiUnavailable'))
+              : unanswered(waiting, 'unknown', t('api.import.aiUnknown')))
           );
         }
       }
@@ -254,8 +262,8 @@ async function writeStep(
 }
 
 /**
- * One paid call for all lines without a match; never throws. A `Response` is a refusal before or by
- * the provider; `unknown` means that a call was started and its result is not available.
+ * At most one paid request for all lines without a match; never throws. A `Response` is a refusal
+ * before the provider; `unknown` means that a call was started and its result is not available.
  */
 async function parseWithAi({
   request,
@@ -284,19 +292,20 @@ async function parseWithAi({
     return (now && known(now)) ?? response;
   };
   let dispatched = false;
-  // The quota and the budget have agreed by now; without the claim both are given back.
-  const beforeCall = async () => {
-    if (!(await claimParse(step))) throw new ParseTakenError();
+  // The quota and the budget have agreed by now; without the claim both are given back. The hourly
+  // limit cannot give a unit back, so it is asked last and only by the copy that makes the call.
+  const claim = async () => {
+    await claimParse(step, async () => {
+      const hourly = await checkRateLimit({
+        key: `ai:import:${user.id}`,
+        limit: 10,
+        windowMs: 60 * 60 * 1000, // 10 AI calls per hour
+      });
+      if (!hourly.allowed) throw new HourlyLimitError(hourly.resetAt);
+    });
     dispatched = true;
   };
   try {
-    const userLimit = await checkRateLimit({
-      key: `ai:import:${user.id}`,
-      limit: 10,
-      windowMs: 60 * 60 * 1000, // 10 AI calls per hour
-    });
-    if (!userLimit.allowed) return await refuse(rateLimitResponse(userLimit.resetAt, locale));
-
     const apiKey = process.env.GOOGLE_GENAI_API_KEY || process.env.GEMINI_API_KEY;
     if (!apiKey) {
       return NextResponse.json({ error: t('api.import.aiNotConfigured') }, { status: 500 });
@@ -328,10 +337,10 @@ async function parseWithAi({
     const analysis = await runTextAiCall(
       { id: user.id, role: user.role, isGuest: user.isGuest },
       locale,
-      () => parseShoppingListText({ apiKey, lines, categories, catalog, beforeCall }),
+      () => parseShoppingListText({ apiKey, lines, categories, catalog, claim }),
       { maxPromptTokens: estimateShoppingListPromptTokens({ lines, categories, catalog }) }
     );
-    if (analysis instanceof Response) return dispatched ? analysis : await refuse(analysis);
+    if (analysis instanceof Response) return dispatched ? 'unknown' : await refuse(analysis);
 
     const { products } = analysis;
     const parse = { products, shownIds: catalog.map((product) => product.id) };
@@ -341,9 +350,14 @@ async function parseWithAi({
       console.error('Import AI call ended without a result:', textAiErrorCode(error));
       return 'unknown';
     }
-    if (!(error instanceof ParseTakenError)) {
-      console.error('Import AI call was not started:', textAiErrorCode(error));
+    if (error instanceof HourlyLimitError) {
+      return refuse(rateLimitResponse(error.resetAt, locale));
     }
+    if (error instanceof ParseTakenError) {
+      const now = await readImportStep(step).catch(() => null);
+      return (now && known(now)) ?? 'unknown';
+    }
+    console.error('Import AI call was not started:', textAiErrorCode(error));
     const tooLarge = error instanceof AiInputTooLargeError;
     const message = t(tooLarge ? 'api.import.payloadTooLarge' : 'api.import.aiUnavailable');
     return refuse(NextResponse.json({ error: message }, { status: tooLarge ? 413 : 503 }));

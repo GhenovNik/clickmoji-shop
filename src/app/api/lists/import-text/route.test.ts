@@ -552,7 +552,8 @@ describe('FR-10: what a step has done is known to every instance', () => {
   const mixed = () => ({ requestId: newImportRequestId(), text: 'молоко 2 л\nтархун' });
   const milkRow = [['milk', '2 л']];
   const steps = () => doubles.catalog.steps;
-  const transactions = () => vi.spyOn(doubles.catalog.prisma, '$transaction');
+  /** Starts of a write, also of one that adds nothing. */
+  const writes = () => vi.spyOn(doubles.catalog.prisma.importRequest, 'createMany');
   const atTime = async <T>(now: number, run: () => Promise<T>) => {
     vi.useFakeTimers({ toFake: ['Date'], now });
     try {
@@ -672,12 +673,12 @@ describe('FR-10: what a step has done is known to every instance', () => {
         const answer = await send(request);
         expect(answer.body.results.added).toHaveLength(2);
         const searched = doubles.catalog.state.searched.length;
-        const transaction = transactions();
+        const write = writes();
         const other = await send({ ...request, ...change }, again);
         expect([other.status, other.body.code]).toEqual([409, 'IMPORT_REUSED']);
         expect(doubles.catalog.state.searched).toHaveLength(searched);
         expect((await send(request, again)).body).toEqual(answer.body);
-        expect(transaction).not.toHaveBeenCalled();
+        expect(write).not.toHaveBeenCalled();
 
         // At the same time: one of them writes, the other is refused.
         const both = base();
@@ -779,12 +780,12 @@ describe('FR-10: what a step has done is known to every instance', () => {
       await vi.waitFor(() => expect(doubles.quota).toHaveBeenCalled());
       expect(items()).toEqual(milkRow);
       doubles.catalog.state.items = [];
-      const transaction = transactions();
+      const write = writes();
       const repeat = await send(request, again);
       expect(repeat.body.results.added).toMatchObject([{ id: 'milk', note: '2 л' }]);
       expect(repeat.unresolved).toMatchObject([{ text: 'тархун', kind: 'new' }]);
       expect((await send(request, again)).body).toEqual(repeat.body);
-      expect(transaction).not.toHaveBeenCalled();
+      expect(write).not.toHaveBeenCalled();
       expect(items()).toEqual([]);
       expect(doubles.prompts).toHaveLength(1);
     });
@@ -811,7 +812,7 @@ describe('FR-10: what a step has done is known to every instance', () => {
       refuse();
       const request = mixed();
       const first = await send(request);
-      const transaction = transactions();
+      const write = writes();
       doubles.catalog.state.items = [];
       for (const { status, body, unresolved } of [first, await send(request, again)]) {
         expect(status).toBe(200);
@@ -828,8 +829,111 @@ describe('FR-10: what a step has done is known to every instance', () => {
       expect(lifted.unresolved).toMatchObject([{ text: 'тархун', kind: 'new' }]);
       expect((await send(request, again)).body).toEqual(lifted.body);
       expect(doubles.prompts).toHaveLength(1);
-      expect(transaction).not.toHaveBeenCalled();
+      expect(write).not.toHaveBeenCalled();
       expect(items()).toEqual([]);
+    });
+
+    describe.each([
+      ['a mixed list', 'молоко 2 л\nтархун', 1],
+      ['a list without a match', 'тархун', 0],
+    ])('provider: %s', (_list, text, added) => {
+      it.each([
+        ['503', () => Object.assign(new Error('synthetic'), { status: 503 })],
+        ['504', () => Object.assign(new Error('synthetic'), { status: 504 })],
+        ['a timeout', () => new DOMException('synthetic', 'TimeoutError')],
+        ['a broken connection', () => new TypeError('fetch failed')],
+        // Not paid for, but the call was started and there is no result all the same.
+        ['a refused key', () => Object.assign(new Error('synthetic'), { status: 403 })],
+      ])('one request and the same unknown outcome after %s', async (_error, error) => {
+        doubles.reply = () => {
+          throw error();
+        };
+        const request = { requestId: newImportRequestId(), text };
+        const first = await send(request);
+        expect(first.status).toBe(200);
+        expect(first.body.results.added).toHaveLength(added);
+        expect(first.unresolved).toMatchObject([
+          { text: 'тархун', kind: 'unknown', message: unknown },
+        ]);
+        // The provider is healthy again, and still only a new step may ask it.
+        reply([tarragon]);
+        expect((await send(request, again)).body).toEqual(first.body);
+        expect((await send(request, again)).body).toEqual(first.body);
+        expect(doubles.prompts).toHaveLength(1);
+        expect((await send({ text: 'тархун' }, again)).unresolved).toMatchObject([{ kind: 'new' }]);
+        expect(doubles.prompts).toHaveLength(2);
+      });
+    });
+
+    it('provider: a refusal that is never paid for is tried again in the same step', async () => {
+      doubles.reply = () => {
+        if (doubles.prompts.length > 1) return JSON.stringify([tarragon]);
+        throw Object.assign(new Error('synthetic'), { status: 429 });
+      };
+      const request = mixed();
+      const first = await send(request);
+      expect(first.unresolved).toMatchObject([{ kind: 'new' }]);
+      expect((await send(request, again)).body).toEqual(first.body);
+      expect(doubles.prompts).toHaveLength(2);
+    });
+
+    it('a claim whose commit got no answer: both the first copy and the repeat say unknown', async () => {
+      const { $transaction } = doubles.catalog.prisma;
+      vi.spyOn(doubles.catalog.prisma, '$transaction')
+        .mockImplementationOnce($transaction)
+        .mockImplementationOnce(async (run) => {
+          await $transaction(run);
+          throw new Error('connection lost');
+        });
+      const request = mixed();
+      const first = await send(request);
+      expect(first.unresolved).toMatchObject([{ kind: 'unknown', message: unknown }]);
+      expect((await send(request, again)).body).toEqual(first.body);
+      expect(doubles.prompts).toEqual([]);
+    });
+
+    it('a result that could neither be saved nor shown is unknown for every copy', async () => {
+      reply([tarragon]);
+      steps().fail = (operation) => operation === 'parse';
+      const { searchManyProducts } = doubles.catalog.search;
+      vi.spyOn(doubles.catalog.search, 'searchManyProducts')
+        .mockImplementationOnce(searchManyProducts)
+        .mockImplementationOnce(searchManyProducts)
+        .mockRejectedValueOnce(new Error('search failed'));
+      const request = { requestId: newImportRequestId(), text: 'тархун' };
+      const first = await send(request);
+      expect([first.status, first.unresolved[0]?.kind]).toEqual([200, 'unknown']);
+      steps().fail = () => false;
+      expect((await send(request, again)).body).toEqual(first.body);
+      expect(doubles.prompts).toHaveLength(1);
+    });
+
+    it('a failure before the provider leaves the step unclaimed and the hourly limit untouched', async () => {
+      vi.stubEnv('GOOGLE_TEXT_MODEL', 'not-a-model');
+      const request = mixed();
+      expect((await send(request)).unresolved).toMatchObject([{ kind: 'unavailable' }]);
+      expect([doubles.prompts, doubles.rateChecks]).toEqual([[], 0]);
+      vi.stubEnv('GOOGLE_TEXT_MODEL', undefined);
+      reply([tarragon]);
+      expect((await send(request, again)).unresolved).toMatchObject([{ kind: 'new' }]);
+      expect([doubles.prompts.length, doubles.rateChecks]).toEqual([1, 1]);
+    });
+
+    it('a step takes one unit of the hourly limit, whatever its copies and refusals', async () => {
+      reply([tarragon]);
+      const request = mixed();
+      doubles.quota.mockResolvedValueOnce(Response.json({ error: 'used up' }, { status: 429 }));
+      expect((await send(request)).unresolved).toMatchObject([{ kind: 'unavailable' }]);
+      // Both copies have passed the quota before one of them goes on.
+      let arrived = 0;
+      doubles.quota.mockImplementation(async () => {
+        arrived += 1;
+        await vi.waitFor(() => expect(arrived).toBeGreaterThan(1));
+        return null;
+      });
+      await Promise.all([send(request), send(request, again)]);
+      expect((await send(request, again)).unresolved).toMatchObject([{ kind: 'new' }]);
+      expect([doubles.prompts.length, doubles.rateChecks]).toEqual([1, 1]);
     });
 
     it('provider: a break after sending stays unknown until a new step', async () => {
@@ -837,14 +941,14 @@ describe('FR-10: what a step has done is known to every instance', () => {
       const request = mixed();
       const first = await send(request);
       doubles.catalog.state.items = [];
-      const transaction = transactions();
+      const write = writes();
       for (const { status, body, unresolved } of [first, await send(request, again)]) {
         expect([status, body.results.added.length]).toEqual([200, 1]);
         expect(unresolved).toMatchObject([{ text: 'тархун', kind: 'unknown', message: unknown }]);
       }
       expect(doubles.prompts).toHaveLength(1);
       expect(doubles.quota).toHaveBeenCalledTimes(1);
-      expect(transaction).not.toHaveBeenCalled();
+      expect(write).not.toHaveBeenCalled();
 
       // "Parse again" is a new step for the remaining line only.
       reply([tarragon]);
@@ -861,12 +965,12 @@ describe('FR-10: what a step has done is known to every instance', () => {
       const first = await send(request);
       expect(first.unresolved).toMatchObject([{ kind: 'new' }]);
       doubles.catalog.state.items = [];
-      const transaction = transactions();
+      const write = writes();
       expect((await send(request, again)).body).toEqual(first.body);
       steps().fail = () => false;
       expect((await send(request, again)).body).toEqual(first.body);
       expect((await send(request, again)).body).toEqual(first.body);
-      expect(transaction).not.toHaveBeenCalled();
+      expect(write).not.toHaveBeenCalled();
       expect(items()).toEqual([]);
       expect(doubles.prompts).toHaveLength(1);
     });
