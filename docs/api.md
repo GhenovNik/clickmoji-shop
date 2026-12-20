@@ -29,7 +29,7 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 
 - Auth: public
 - Body: `email`
-- Response: generic success message to avoid account enumeration
+- Response: the same 200 and `{ message }` whether or not the account exists and the email went out; a failed send is only logged
 - Notes: uses IP/email rate limits
 
 ### `POST /api/auth/reset-password`
@@ -49,7 +49,7 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 
 - Auth: public
 - Body: `email`
-- Response: generic or success message
+- Response: the same 200 and `{ message }` whether or not the account exists and the email went out; a failed send is only logged
 - Notes: only active when email verification is required; uses IP/email rate limits
 
 ## Users (admin)

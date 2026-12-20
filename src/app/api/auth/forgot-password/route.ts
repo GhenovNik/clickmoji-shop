@@ -48,7 +48,16 @@ export async function POST(request: Request) {
 
     const delivery = await createPasswordResetToken(normalizedEmail);
     if (delivery) {
-      await sendPasswordResetEmail({ ...delivery, locale });
+      try {
+        await sendPasswordResetEmail({ ...delivery, locale });
+      } catch (sendError) {
+        // The answer must not depend on whether the account exists, so only the log tells them apart.
+        // Errors of the email module carry no address or token; a stack is not needed here.
+        console.error(
+          'Password reset email was not sent:',
+          sendError instanceof Error ? sendError.message : 'unknown'
+        );
+      }
     }
 
     return NextResponse.json({ message: t('api.auth.emailSentIfExists') });

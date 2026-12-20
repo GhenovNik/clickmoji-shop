@@ -28,7 +28,6 @@
     "verificationNotRequired": "Email confirmation is not required",
     "emailRequired": "Email is required",
     "emailSentIfExists": "If the address exists, the email has been sent",
-    "emailSent": "Email sent",
     "emailSendFailed": "Could not send the email",
     "resetFieldsRequired": "Email, token and password are required",
     "resetLinkInvalid": "The reset link is invalid.",

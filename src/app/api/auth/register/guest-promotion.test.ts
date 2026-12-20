@@ -31,7 +31,7 @@ const db = vi.hoisted(() => ({
   userCreates: 0,
   emailGate: null as null | Promise<void>,
   emailError: null as null | Error,
-  verificationRequired: false,
+  emailRejection: null as null | { name: string; statusCode: number; message: string },
   mailSent: 0,
   seq: 0,
 }));
@@ -196,12 +196,22 @@ const fakePrisma = vi.hoisted(() => {
 
 vi.mock('@/lib/prisma', () => ({ prisma: fakePrisma }));
 vi.mock('bcryptjs', () => ({ default: { hash: async (value: string) => `hashed:${value}` } }));
-vi.mock('@/lib/email', () => ({
-  isEmailVerificationRequired: () => db.verificationRequired,
-  sendVerificationEmail: async () => {
-    if (db.emailGate) await db.emailGate;
-    if (db.emailError) throw db.emailError;
-    db.mailSent += 1;
+// The real email.ts runs; it reads these two when it is imported.
+vi.hoisted(() => {
+  process.env.RESEND_API_KEY = 'fixture';
+  process.env.RESEND_FROM_EMAIL = 'sender@example.com';
+});
+vi.mock('resend', () => ({
+  Resend: class {
+    emails = {
+      send: async () => {
+        if (db.emailGate) await db.emailGate;
+        if (db.emailError) throw db.emailError;
+        if (db.emailRejection) return { data: null, error: db.emailRejection, headers: null };
+        db.mailSent += 1;
+        return { data: { id: 'email-1' }, error: null, headers: null };
+      },
+    };
   },
 }));
 vi.mock('@/lib/auth-tokens', () => ({ createEmailVerificationToken: async () => 'verify-token' }));
@@ -218,6 +228,11 @@ const { GUEST_EMAIL_DOMAIN } = await import('@/lib/guest');
 const SECRET = 'test-auth-secret-for-guest-promotion';
 const GUEST_CREATED_AT = new Date('2026-11-20T10:00:00.000Z');
 const FUNNEL_GUEST = 'funnel-guest-0123456789ab';
+const RESEND_REJECTION = {
+  name: 'validation_error',
+  statusCode: 422,
+  message: 'The recipient was refused',
+};
 
 function addGuest(id: string, overrides: Partial<Row> = {}): Row {
   const row: Row = {
@@ -283,7 +298,8 @@ beforeEach(() => {
   db.userCreates = 0;
   db.emailGate = null;
   db.emailError = null;
-  db.verificationRequired = false;
+  vi.stubEnv('AUTH_REQUIRE_EMAIL_VERIFICATION', 'false');
+  db.emailRejection = null;
   db.mailSent = 0;
 });
 
@@ -340,7 +356,7 @@ describe('POST /api/auth/register with a guest session', () => {
   });
 
   it('keeps the account unverified and reports the email when verification is required', async () => {
-    db.verificationRequired = true;
+    vi.stubEnv('AUTH_REQUIRE_EMAIL_VERIFICATION', 'true');
     addGuest('guest-4');
 
     const response = await register({ email: 'four@example.com' }, await guestCookie('guest-4'));
@@ -418,7 +434,7 @@ describe('POST /api/auth/register with a guest session', () => {
   });
 
   it('with verification required, promotes without a session and clears the guest cookie', async () => {
-    db.verificationRequired = true;
+    vi.stubEnv('AUTH_REQUIRE_EMAIL_VERIFICATION', 'true');
     addGuest('guest-v');
 
     const response = await register({ email: 'v@example.com' }, await guestCookie('guest-v'));
@@ -431,7 +447,7 @@ describe('POST /api/auth/register with a guest session', () => {
   });
 
   it('an email taken by another account sends no verification mail and promotes nothing', async () => {
-    db.verificationRequired = true;
+    vi.stubEnv('AUTH_REQUIRE_EMAIL_VERIFICATION', 'true');
     addGuest('guest-t');
     addGuest('owner', { email: 'busy@example.com', isGuest: false, password: 'hashed:x' });
 
@@ -443,7 +459,7 @@ describe('POST /api/auth/register with a guest session', () => {
   });
 
   it('never deletes the guest when the verification email fails; the guest stays a guest', async () => {
-    db.verificationRequired = true;
+    vi.stubEnv('AUTH_REQUIRE_EMAIL_VERIFICATION', 'true');
     db.emailError = new Error('SMTP down');
     addGuest('guest-7');
 
@@ -463,6 +479,44 @@ describe('POST /api/auth/register with a guest session', () => {
     const retry = await register({ email: 'seven@example.com' }, await guestCookie('guest-7'));
     expect(retry.status).toBe(201);
     expect(userRows()[0]).toMatchObject({ id: 'guest-7', isGuest: false });
+  });
+
+  it('treats an email rejected by Resend as not sent: 503, guest and cookie kept', async () => {
+    vi.stubEnv('AUTH_REQUIRE_EMAIL_VERIFICATION', 'true');
+    db.emailRejection = RESEND_REJECTION;
+    addGuest('guest-r');
+
+    const response = await register({ email: 'r@example.com' }, await guestCookie('guest-r'));
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      error: 'Не удалось отправить письмо подтверждения. Попробуйте позже.',
+    });
+    expect(response.headers.get('set-cookie')).toBeNull();
+    expect(db.deletedUserIds).toEqual([]);
+    expect(userRows()).toEqual([
+      expect.objectContaining({
+        id: 'guest-r',
+        isGuest: true,
+        password: null,
+        email: `guest_guest-r@${GUEST_EMAIL_DOMAIN}`,
+      }),
+    ]);
+  });
+
+  it('refuses an ordinary registration whose email Resend rejected and keeps no account', async () => {
+    vi.stubEnv('AUTH_REQUIRE_EMAIL_VERIFICATION', 'true');
+    db.emailRejection = RESEND_REJECTION;
+
+    const response = await register({ email: 'rejected@example.com' });
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      error: 'Не удалось отправить письмо подтверждения. Попробуйте позже.',
+    });
+    expect(db.userCreates).toBe(1);
+    expect(userRows()).toEqual([]);
+    expect(db.listCreates).toBe(0);
   });
 
   it('a retry with the same cookie after success creates no second account', async () => {
@@ -517,7 +571,7 @@ describe('POST /api/auth/register with a guest session', () => {
     db.emailGate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    db.verificationRequired = true;
+    vi.stubEnv('AUTH_REQUIRE_EMAIL_VERIFICATION', 'true');
 
     const pending = register({ email: 'ten@example.com' }, await guestCookie('guest-10'));
 

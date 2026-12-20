@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getRequestLocale, rateLimitResponse } from './auth-security';
 
 const withHeaders = (headers: Record<string, string>) =>
@@ -56,5 +56,84 @@ describe('checkRateLimit', () => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+});
+
+describe('checkRateLimit with an HTTP 200 answer from Upstash', () => {
+  const key = 'auth:register:email:person@example.test';
+  const providerText = `ERR provider detail for ${key}`;
+  const options = { key, limit: 2, windowMs: 60_000 };
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  async function limiterAnswering(body: string) {
+    vi.resetModules();
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://redis.invalid');
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'synthetic-token');
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.stubGlobal('fetch', async () => new Response(body, { status: 200 }));
+    const { checkRateLimit } = await import('./auth-security');
+    return { checkRateLimit, log };
+  }
+
+  const incr = { result: 1 };
+  const pttl = { result: 60_000 };
+  const pexpire = { result: 0 };
+  const failed = { error: providerText };
+
+  it.each<[string, unknown]>([
+    ['INCR failed', [failed, pttl, pexpire]],
+    ['PTTL failed', [incr, failed, pexpire]],
+    ['PEXPIRE failed', [incr, pttl, failed]],
+    ['an error stands beside a result', [{ ...incr, ...failed }, pttl, pexpire]],
+    ['the body is not an array', failed],
+    ['the body is null', null],
+    ['an answer is missing', [incr, pttl]],
+    ['an answer is null', [incr, pttl, null]],
+    ['INCR is text', [{ result: '1' }, pttl, pexpire]],
+    ['INCR is zero', [{ result: 0 }, pttl, pexpire]],
+    ['INCR is a fraction', [{ result: 1.5 }, pttl, pexpire]],
+    ['INCR has no result', [{}, pttl, pexpire]],
+    ['PTTL is null', [incr, { result: null }, pexpire]],
+    ['PEXPIRE has no result', [incr, pttl, {}]],
+  ])('counts in memory and logs no key when %s', async (_name, body) => {
+    const { checkRateLimit, log } = await limiterAnswering(JSON.stringify(body));
+
+    const allowed = [];
+    for (let i = 0; i < 3; i += 1) allowed.push((await checkRateLimit(options)).allowed);
+
+    expect(allowed).toEqual([true, true, false]);
+    const logged = log.mock.calls.flat().map(String).join('\n');
+    expect(logged).toContain('using memory fallback');
+    expect(logged).not.toContain('person@example.test');
+    expect(logged).not.toContain('provider detail');
+    expect(logged).not.toContain('synthetic-token');
+  });
+
+  it('counts in memory and does not quote a body that is not JSON', async () => {
+    const { checkRateLimit, log } = await limiterAnswering('person@example.test');
+    const allowed = [];
+    for (let i = 0; i < 3; i += 1) allowed.push((await checkRateLimit(options)).allowed);
+    expect(allowed).toEqual([true, true, false]);
+    expect(log.mock.calls.flat().map(String).join('\n')).not.toContain('person@');
+  });
+
+  it.each([
+    ['first request: no TTL yet, PEXPIRE sets it', 1, -1, 1, true],
+    ['last allowed request: PEXPIRE NX leaves the TTL', 2, 30_000, 0, true],
+    ['first refused request', 3, 30_000, 0, false],
+  ])('uses the Redis counter (%s)', async (_name, count, ttl, expire, allowed) => {
+    const { checkRateLimit, log } = await limiterAnswering(
+      JSON.stringify([{ result: count }, { result: ttl }, { result: expire }])
+    );
+    expect(await checkRateLimit(options)).toMatchObject({
+      allowed,
+      remaining: Math.max(2 - count, 0),
+    });
+    expect(log).not.toHaveBeenCalled();
   });
 });

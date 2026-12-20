@@ -1,5 +1,5 @@
 import { createUploadthing, type FileRouter } from 'uploadthing/next';
-import { auth } from '@/lib/auth';
+import { requireAdmin } from '@/lib/auth-guards';
 
 const f = createUploadthing();
 
@@ -7,13 +7,13 @@ export const ourFileRouter = {
   // Custom product and category images are restricted to administrators.
   productImage: f({ image: { maxFileSize: '2MB', maxFileCount: 1 } })
     .middleware(async () => {
-      const session = await auth();
+      const guard = await requireAdmin();
 
-      if (!session || session.user.role !== 'ADMIN') {
+      if (guard instanceof Response) {
         throw new Error('Unauthorized: Admin access required');
       }
 
-      return { userId: session.user.id };
+      return { userId: guard.session.user.id };
     })
     .onUploadComplete(async ({ file }) => {
       return { url: file.ufsUrl };
