@@ -24,8 +24,7 @@ const dataset: EmojiEntry[] = (ruData as EmojiEntry[])
     return {
       emoji: ruItem.emoji,
       label: ruItem.label || enItem.label || '',
-      // Both labels are kept; the search runs over the merged one, the answer shows the label of
-      // the request language.
+      // The search runs over both labels, the answer shows the one of the request language.
       labelEn: enItem.label || ruItem.label || '',
       group: ruItem.group ?? enItem.group,
       tags: ruItem.tags || enItem.tags || [],
@@ -38,6 +37,7 @@ const dataset: EmojiEntry[] = (ruData as EmojiEntry[])
 const fuse = new Fuse(dataset, {
   keys: [
     { name: 'label', weight: 0.6 },
+    { name: 'labelEn', weight: 0.6 },
     { name: 'tags', weight: 0.25 },
     { name: 'shortcodes', weight: 0.15 },
   ],

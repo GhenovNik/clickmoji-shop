@@ -151,9 +151,10 @@ export async function POST(request: Request) {
         continue;
       }
 
-      // Check if product already exists (by name or nameEn)
+      // Only the shared catalogue counts: a user's private product must not block a shared one.
       const existingProduct = await prisma.product.findFirst({
         where: {
+          isGlobal: true,
           OR: [{ name: product.nameRu }, { nameEn: product.nameEn }],
         },
       });
