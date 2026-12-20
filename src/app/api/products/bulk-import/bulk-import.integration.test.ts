@@ -17,19 +17,18 @@ vi.mock('@/lib/prisma', async () => {
   };
 });
 const admin = vi.hoisted(() => ({ user: { id: '', role: 'ADMIN' } }));
+const category = vi.hoisted(() => ({ name: '' }));
 vi.mock('@/lib/auth-guards', () => ({ requireAdmin: async () => ({ session: admin }) }));
+// The monthly AI budget is one row for the whole database, so this test must not spend it.
+vi.mock('@/lib/text-ai-call', () => ({
+  runTextAiCall: async (_user: unknown, _locale: unknown, call: () => Promise<unknown>) => call(),
+}));
 vi.mock('@/lib/services/ai-products', () => ({
-  processProductBatch: async ({
-    productNames,
-    categories,
-  }: {
-    productNames: string[];
-    categories: Array<{ name: string }>;
-  }) => ({
+  processProductBatch: async ({ productNames }: { productNames: string[] }) => ({
     products: productNames.map((name) => ({
       nameRu: name,
       nameEn: `${name} en`,
-      categoryName: categories.find((category) => category.name.startsWith('Импорт '))!.name,
+      categoryName: category.name,
     })),
     promptVersion: 'test',
     model: 'fake',
@@ -59,7 +58,8 @@ describe.skipIf(!url)('bulk import next to private products on PostgreSQL', () =
     ({ prisma: db } = (await import('@/lib/prisma')) as unknown as { prisma: PrismaClient });
     admin.user.id = (await db.user.create({ data: { email: `import-${tag}@example.test` } })).id;
     const order = 600000 + Math.floor(Math.random() * 90000);
-    const data = { name: `Импорт ${tag}`, nameEn: `Import ${tag}`, emoji: '🧺', order };
+    category.name = `Импорт ${tag}`;
+    const data = { name: category.name, nameEn: `Import ${tag}`, emoji: '🧺', order };
     categoryId = (await db.category.create({ data })).id;
   });
   afterAll(async () => {

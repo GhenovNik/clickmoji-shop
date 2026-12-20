@@ -23,8 +23,10 @@ vi.mock('@/lib/auth-guards', () => ({
 
 describe.skipIf(!url)('category order on PostgreSQL', () => {
   let db: PrismaClient;
-  // Positions above those of the other integration tests, so a shift here moves only these rows.
-  const base = 2_000_000 + Math.floor(Math.random() * 1_000_000);
+  // Set above every stored position, because an insert moves each category from its position up.
+  let base: number;
+  // Below every stored position.
+  let negative: number;
   const tag = Math.random().toString(36).slice(2, 10);
   const name = (id: string) => `${id}-${tag}`;
 
@@ -39,6 +41,11 @@ describe.skipIf(!url)('category order on PostgreSQL', () => {
   const request = (method: string, body: unknown) =>
     new Request('http://localhost/api/categories', { method, body: JSON.stringify(body) });
   async function post(id: string, order: number) {
+    const foreign = await db.category.findFirst({
+      where: { order: { gte: order }, NOT: { name: { endsWith: tag } } },
+    });
+    if (foreign)
+      throw new Error(`Refusing to insert at ${order}: it would move a foreign category`);
     const { POST } = await import('./route');
     return POST(request('POST', { name: name(id), nameEn: name(id), emoji: '🧺', order }));
   }
@@ -78,6 +85,12 @@ describe.skipIf(!url)('category order on PostgreSQL', () => {
 
   beforeAll(async () => {
     ({ prisma: db } = (await import('@/lib/prisma')) as unknown as { prisma: PrismaClient });
+    const { _min, _max } = await db.category.aggregate({
+      _min: { order: true },
+      _max: { order: true },
+    });
+    base = Math.max(2_000_000, (_max.order ?? 0) + 1_000) + Math.floor(Math.random() * 1_000_000);
+    negative = Math.min(0, _min.order ?? 0) - 7;
   });
   beforeEach(async () => {
     await db.category.deleteMany({ where: { name: { endsWith: tag } } });
@@ -102,12 +115,16 @@ describe.skipIf(!url)('category order on PostgreSQL', () => {
   it('swaps positions while another category holds a negative one', async () => {
     await add('a', base + 1);
     await add('b', base + 2);
-    await db.category.deleteMany({ where: { order: -1 } });
-    await add('n', -1);
+    // A category of somebody else on -1 serves as well as our own; it is only read.
+    const holder = () => db.category.findUnique({ where: { order: -1 } });
+    if (!(await holder())) await add('n', -1);
+    const before = await holder();
+    expect(before).not.toBeNull();
 
     expect((await put('a', { order: base + 2 })).status).toBe(200);
 
-    expect(await state()).toEqual({ a: 2, b: 1, n: -1 - base });
+    expect(await state()).toMatchObject({ a: 2, b: 1 });
+    expect(await holder()).toEqual(before);
   });
 
   it.each([
@@ -115,7 +132,7 @@ describe.skipIf(!url)('category order on PostgreSQL', () => {
     ['2, 1', ['b', 'a']],
   ])('inserts at a taken position when rows were stored as %s', async (_order, ids) => {
     await add('low', base);
-    await add('n', -7 - Math.floor(Math.random() * 1_000_000));
+    await add('n', negative);
     for (const id of ids) await add(id, base + (id === 'a' ? 1 : 2));
     const before = await state();
 

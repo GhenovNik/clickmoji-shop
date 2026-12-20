@@ -129,6 +129,19 @@ describe('PUT /api/products/:productId variants', () => {
     expect(rows()).toHaveLength(2);
   });
 
+  it.each([false, true])(
+    'keeps a variant removed and added again by name in one save (in a list: %s)',
+    async (used) => {
+      const picture = { imageUrl: 'https://utfs.io/f/gold' };
+      state.variants = [{ ...stored('v1'), ...picture }, stored('v2', green)];
+      if (used) state.used.add('v1');
+
+      await save([{ id: 'v2', ...green }, gold]);
+
+      expect(state.variants).toEqual([{ ...stored('v1'), ...picture }, stored('v2', green)]);
+    }
+  );
+
   it('matches only on both names and only inside the product', async () => {
     state.variants = [stored('v1', { name: 'Голд', nameEn: 'Golden' }), stored('x', gold, 'p2')];
 

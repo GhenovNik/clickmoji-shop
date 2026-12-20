@@ -86,6 +86,59 @@ describe.skipIf(!url)('repeated save of product variants on PostgreSQL', () => {
     expect(await db.variantFavorite.findMany({ where: { userId, variantId } })).toEqual([favorite]);
   });
 
+  // FR-9: the form drops the stored variant and adds a new one with the same names in one save. The
+  // body is the same as that of a repeated save, so the stored variant stays.
+  it.each([
+    { inList: false, withNeighbour: false },
+    { inList: true, withNeighbour: false },
+    { inList: false, withNeighbour: true },
+    { inList: true, withNeighbour: true },
+  ])(
+    'keeps a variant removed and added again by name (list: $inList, neighbour: $withNeighbour)',
+    async ({ inList, withNeighbour }) => {
+      const variant = await db.productVariant.create({
+        data: {
+          ...gold,
+          productId,
+          emoji: '🫐',
+          imageUrl: 'https://utfs.io/f/gold-ru',
+          imageUrlEn: 'https://utfs.io/f/gold-en',
+          imageTextLocale: 'ru',
+          localizedImages: { en: 'https://utfs.io/f/gold-en' },
+        },
+      });
+      const favorite = await db.variantFavorite.create({
+        data: { userId, variantId: variant.id, usageCount: 3 },
+      });
+      const items = () => db.item.findMany({ where: { productId } });
+      if (inList) {
+        await db.list.create({
+          data: {
+            name: 'Список',
+            userId,
+            items: { create: { productId, variantId: variant.id } },
+          },
+        });
+      }
+      const itemsBefore = await items();
+      expect(itemsBefore).toHaveLength(inList ? 1 : 0);
+      const neighbour = withNeighbour
+        ? await db.productVariant.create({ data: { ...green, productId, emoji: '' } })
+        : null;
+
+      await save([...(neighbour ? [{ id: neighbour.id, ...green }] : []), gold]);
+
+      const stored = await db.productVariant.findMany({ where: { productId } });
+      expect(stored).toHaveLength(neighbour ? 2 : 1);
+      expect(stored.filter(({ name }) => name === gold.name)).toEqual([variant]);
+      if (neighbour) expect(stored.map(({ id }) => id)).toContain(neighbour.id);
+      expect(await db.variantFavorite.findMany({ where: { variantId: variant.id } })).toEqual([
+        favorite,
+      ]);
+      expect(await items()).toEqual(itemsBefore);
+    }
+  );
+
   it('keeps two equal variants as two rows and deletes one left out of the body', async () => {
     await save([gold, gold, green]);
     const first = await rows();
