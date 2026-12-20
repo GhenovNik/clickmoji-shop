@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import '@/test/available-ai-redis';
 import type { PrismaClient } from '@prisma/client';
 
 // Checks the conditional upsert of the daily AI budget on a real PostgreSQL. Opt-in like

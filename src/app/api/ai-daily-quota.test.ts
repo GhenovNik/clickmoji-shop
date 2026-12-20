@@ -191,7 +191,10 @@ afterEach(() => vi.unstubAllGlobals());
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json([{ result: 'PONG' }])));
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json([{ result: 'PONG' }]))
+  );
   doubles.analyzeSmartProduct.mockReset();
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   delete process.env.AI_DAILY_CALLS_PER_USER;
@@ -260,6 +263,11 @@ describe('daily AI budget requires Redis even when PostgreSQL is healthy', () =>
       expect((await route.run('en')).status).toBe(200);
       expect(route.provider).toHaveBeenCalledTimes(1);
       expect(doubles.budget.used).toBe(1);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(fetch).toHaveBeenCalledWith(
+        'https://redis.invalid/pipeline',
+        expect.objectContaining({ body: JSON.stringify([['PING']]), cache: 'no-store' })
+      );
     });
   }
 
