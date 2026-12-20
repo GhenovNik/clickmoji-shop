@@ -49,9 +49,15 @@ function randomRecipient() {
 
 // Initializes an isolated synthetic project repository in a temp directory so tests exercise the
 // real git/project-identity guards without ever touching the real clickmoji-shop checkout or backups.
+// The copied scripts get `retentionTables` as their list, so no test depends on the real entries.
 export function makeProjectRepo(
   repoDir,
-  { gitignore = '/backups/\n', projectName = PROJECT_NAME, copyScripts = true } = {}
+  {
+    gitignore = '/backups/\n',
+    projectName = PROJECT_NAME,
+    copyScripts = true,
+    retentionTables = [],
+  } = {}
 ) {
   mkdirSync(repoDir, { recursive: true });
   if (spawnSync('git', ['init', '-q', repoDir]).status !== 0) {
@@ -69,6 +75,10 @@ export function makeProjectRepo(
       recursive: true,
       filter: (src) => path.basename(src) !== 'test',
     });
+    writeFileSync(
+      path.join(destScripts, 'retention-tables.mjs'),
+      `export const RETENTION_TABLES = ${JSON.stringify(retentionTables)};\n`
+    );
     toAdd.push('scripts/backup');
   }
   if (spawnSync('git', ['-C', repoDir, 'add', ...toAdd]).status !== 0) {
@@ -97,11 +107,11 @@ export function makeProjectRepo(
   };
 }
 
-export function makeSandbox() {
+export function makeSandbox({ retentionTables = [] } = {}) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'clickmoji-backup-test-'));
   const tmp = path.join(root, 'tmp');
   mkdirSync(tmp);
-  const repoInfo = makeProjectRepo(path.join(root, 'repo'));
+  const repoInfo = makeProjectRepo(path.join(root, 'repo'), { retentionTables });
   const recipientFile = path.join(root, 'recipient.txt');
   writeFileSync(recipientFile, `# test recipient\n${randomRecipient()}\n`);
   return {
@@ -194,6 +204,7 @@ export function startLockedRun({
   confirmFile = null,
   confirmSha256 = null,
   projectRoot,
+  retentionTables = [],
 }) {
   const child = launchLocked(backupDir, [process.execPath, RUN_LOCKED], {
     env,
@@ -215,6 +226,7 @@ export function startLockedRun({
       confirmFile,
       confirmSha256,
       projectRoot,
+      retentionTables,
     })
   );
   const done = new Promise((resolve, reject) => {
@@ -238,7 +250,7 @@ export function runWithFake(
   db,
   extra = {},
   now = NOW,
-  { allowRowDrop = false, projectRoot = sandbox.repo } = {}
+  { allowRowDrop = false, projectRoot = sandbox.repo, retentionTables = [] } = {}
 ) {
   const env = envFor(sandbox, db, extra);
   return startLockedRun({
@@ -248,6 +260,7 @@ export function runWithFake(
     tempRoot: sandbox.tmp,
     allowRowDrop,
     projectRoot,
+    retentionTables,
   }).done;
 }
 
