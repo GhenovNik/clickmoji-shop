@@ -409,14 +409,16 @@ describe('a paid parse starts only from a press', () => {
     expect(imports()[2]).toEqual(imports()[1]);
   });
 
-  const refusal = (status: number) => () =>
+  const refusal = (status: number, code?: string) => () =>
     Response.json(
-      { error: 'Отказ' },
+      { error: 'Отказ', code },
       { status, headers: { [LOCALIZED_API_ERROR_HEADER]: LOCALIZED_API_ERROR_VALUE } }
     );
   it.each([
     ['500, which does not say whether the step was written', [refusal(500)], true],
     ['a lost answer and then a refusal', [lost, refusal(429)], true],
+    ['a lost answer and then a search failure', [lost, refusal(503, 'IMPORT_SEARCH_FAILED')], true],
+    ['a lost answer and then an AI-only failure', [lost, refusal(503, 'IMPORT_AI_FAILED')], false],
     ['a refusal', [refusal(429)], false],
     ['a lost answer and then an id that is not accepted', [lost, refusal(409)], false],
   ])('the next press after %s', async (_name, before, same) => {

@@ -100,6 +100,7 @@
     "requestExpired": "This import has expired. Please start again.",
     "requestReused": "The text or the choice has changed. Send it as a new request.",
     "aiUnavailable": "Text recognition is unavailable right now",
+    "aiFailed": "Could not recognize the list. Please try again later.",
     "aiUnknown": "It is not known whether the recognition finished"
   },
   "errors": {

@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { resolveLocale } from '@/i18n/config';
+import esApi from '@/i18n/messages/es/api.json';
 import {
   AI_INPUT_LIMITS,
   AiInputTooLargeError,
@@ -14,6 +16,7 @@ import {
   checkRateLimit,
   getRequestLocale,
   getServerTranslator,
+  localePreferences,
   rateLimitResponse,
 } from '@/lib/auth-security';
 import { markLocalizedApiError } from '@/lib/api-error-source';
@@ -67,6 +70,14 @@ class HourlyLimitError extends Error {
 // marked, so the import window can tell them from a gateway's JSON error.
 export async function POST(request: Request) {
   return markLocalizedApiError(await importListText(request));
+}
+
+function recognitionFailed(request: Request) {
+  // Spanish is available for this error, not for the rest of the import UI.
+  const locale = resolveLocale(...localePreferences(request.headers), ['es']);
+  const error =
+    locale === 'es' ? esApi.import.aiFailed : getServerTranslator(locale)('api.import.aiFailed');
+  return NextResponse.json({ code: 'IMPORT_AI_FAILED', error }, { status: 503 });
 }
 
 async function importListText(request: Request) {
@@ -172,6 +183,9 @@ async function importListText(request: Request) {
         const message = typeof body.error === 'string' ? body.error : t('api.import.aiUnavailable');
         report.unresolved.push(...unanswered(waiting, 'unavailable', message));
       } else if (parsed === 'unknown') {
+        // A claimed call without a result cannot be retried under this id. Only return a
+        // report if it also contains items or decisions from the non-AI step.
+        if (onlyAi) return recognitionFailed(request);
         report.unresolved.push(...unanswered(waiting, 'unknown', t('api.import.aiUnknown')));
       } else {
         try {
@@ -184,6 +198,7 @@ async function importListText(request: Request) {
           // With a saved result a repeat of the step shows it, and the window keeps the id.
           if (onlyAi && parsed.saved) throw error;
           console.error('Error searching for the parsed lines:', textAiErrorCode(error));
+          if (onlyAi) return recognitionFailed(request);
           report.unresolved.push(
             ...(parsed.saved
               ? unanswered(waiting, 'unavailable', t('api.import.aiUnavailable'))
