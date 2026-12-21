@@ -618,7 +618,9 @@ for (const height of [667, 812]) {
 
 // Browser-owned native confirm call sites are intentionally outside the DOM-modal
 // geometry contract: list delete (useListsManagement), clear-all (useShoppingListItems),
-// history delete (history/page), admin category/product/user delete (useCategories,
-// useProducts, useUsers). At this baseline there are six confirm() source calls;
-// alerts (including bulk-import and move results) are also browser-owned, not a
-// seventh DOM modal. The representative delete test verifies native cancel + accept.
+// admin category/product/user delete (useCategories, useProducts, useUsers).
+// At this baseline there are five delete/clear-all confirm() source calls (plus
+// unsaved-changes discard confirmation in ProductForm); alerts (including bulk-import
+// and move results) are also browser-owned, not a seventh DOM modal. The representative
+// delete test verifies native cancel + accept. The history delete dialog has its own
+// mobile and focus checks in history.spec.ts.

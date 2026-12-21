@@ -63,6 +63,23 @@ for (const locale of ['ru', 'en'] as const) {
       });
 
       await namedCard.click();
+      const search = page.getByRole('searchbox');
+      await search.fill('неделю');
+      await expect(page.getByRole('heading', { name: date, exact: true })).toHaveCount(0);
+      await expect(namedCard).toBeVisible();
+      const remove = page.getByRole('button', {
+        name: locale === 'ru' ? 'Удалить' : 'Delete',
+        exact: true,
+      });
+      await remove.click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toContainText('На неделю');
+      await expect(
+        dialog.getByRole('button', { name: locale === 'ru' ? 'Отмена' : 'Cancel' })
+      ).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await expect(remove).toBeFocused();
       await page
         .getByRole('button', {
           name: locale === 'ru' ? 'Восстановить в новый список' : 'Restore to a new list',

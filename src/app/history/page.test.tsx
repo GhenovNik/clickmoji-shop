@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderWithIntl } from '@/test/intl';
 import HistoryPage from './page';
@@ -18,6 +18,15 @@ const completedAt = '2026-10-01T10:00:00.000Z';
 let queryClient: QueryClient;
 let restoreBody: unknown;
 
+function showPage(locale: 'ru' | 'en' = 'ru') {
+  return renderWithIntl(
+    <QueryClientProvider client={queryClient}>
+      <HistoryPage />
+    </QueryClientProvider>,
+    { locale }
+  );
+}
+
 function renderHistory(listName: string | null | undefined, locale: 'ru' | 'en' = 'ru') {
   vi.stubGlobal(
     'fetch',
@@ -32,12 +41,7 @@ function renderHistory(listName: string | null | undefined, locale: 'ru' | 'en' 
       throw new Error(`Unexpected request: ${url}`);
     })
   );
-  return renderWithIntl(
-    <QueryClientProvider client={queryClient}>
-      <HistoryPage />
-    </QueryClientProvider>,
-    { locale }
-  );
+  return showPage(locale);
 }
 
 function completionDate(locale: 'ru' | 'en') {
@@ -70,6 +74,78 @@ it('waits for the session before redirecting a direct history visit', () => {
 
   expect(router.push).not.toHaveBeenCalled();
 });
+
+it('filters whole snapshots by list, bilingual product, variant or note without requesting more data', async () => {
+  const orders = [
+    {
+      id: 'a',
+      completedAt,
+      listName: 'Weekend',
+      items: [
+        {
+          productName: 'Молоко',
+          productNameEn: 'Milk',
+          variantName: 'Нежирное',
+          variantNameEn: 'Skimmed',
+          note: '2 cartons',
+        },
+      ],
+    },
+    { id: 'b', completedAt, listName: null, items: [] },
+  ];
+  const get = vi.fn().mockResolvedValue(Response.json(orders));
+  vi.stubGlobal('fetch', get);
+  showPage('en');
+  const input = await screen.findByRole('searchbox');
+  const search = (value: string) => fireEvent.change(input, { target: { value } });
+  for (const term of ['  WEEKend ', 'молок', 'MILK', 'нежир', 'skim', 'carton']) {
+    search(term);
+    expect(screen.getByText('Weekend')).toBeVisible();
+    expect(screen.queryByText('0 items')).not.toBeInTheDocument();
+  }
+  search('rice');
+  expect(screen.queryByText('Weekend')).not.toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent('No matching lists');
+  fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+  expect(screen.getByText('0 items')).toBeVisible();
+  expect(screen.getByText('Weekend')).toBeVisible();
+  expect(get).toHaveBeenCalledTimes(1);
+});
+
+it.each([200, 404])(
+  'allows cancel, reports delete failure and removes only the confirmed list on retry (%i)',
+  async (status) => {
+    const first = { id: 'a', completedAt, listName: 'Для дома', items: [] };
+    const second = { id: 'b', completedAt, listName: 'Пикник', items: [] };
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json([first, second]))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(null, { status }))
+      .mockResolvedValueOnce(Response.json([second]));
+    vi.stubGlobal('fetch', request);
+    showPage();
+    fireEvent.click(await screen.findByText('Для дома'));
+    const remove = screen.getByRole('button', { name: 'Удалить' });
+    fireEvent.click(remove);
+    const cancel = within(screen.getByRole('dialog')).getByRole('button', { name: 'Отмена' });
+    expect(cancel).toHaveFocus();
+    fireEvent.click(cancel);
+    expect(remove).toHaveFocus();
+    expect(request).toHaveBeenCalledTimes(1);
+    fireEvent.click(remove);
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByText('Для дома')).toBeVisible();
+    fireEvent.click(dialog.getByRole('button', { name: 'Удалить' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Не удалось');
+    expect(request).toHaveBeenNthCalledWith(2, '/api/history/a', { method: 'DELETE' });
+    fireEvent.click(dialog.getByRole('button', { name: 'Удалить' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.queryByText('Для дома')).not.toBeInTheDocument();
+    expect(screen.getByText('Пикник')).toBeVisible();
+    expect(request).toHaveBeenNthCalledWith(3, '/api/history/a', { method: 'DELETE' });
+  }
+);
 
 it('redirects a confirmed unauthenticated visitor to login', async () => {
   auth.data = null;
