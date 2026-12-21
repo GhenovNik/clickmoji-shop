@@ -148,6 +148,7 @@ migrated database on `127.0.0.1`. Set `STORED_IMAGE_TEST_DATABASE_URL` to the UR
 With PostgreSQL 17 tools on PATH, the maintenance suite creates
 and stops its own local clusters via
 `AGE_1896_LOCAL_POSTGRES=1 npx vitest run src/test/db-maintenance.integration.test.ts`.
+
 ## CI
 
 [The workflow](.github/workflows/ci.yml) targets pulls and pushes to `master` and `develop`.

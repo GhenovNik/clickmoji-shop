@@ -113,8 +113,10 @@ test('AI partial success retries only list add, not successful catalog creation'
   });
   await page.goto(`/categories?listId=${list.id}`);
   // A cold WebKit visit can display the input before the session has settled.
-  // Wait for the authenticated category view so mounting it cannot discard the text.
-  await expect(page.locator('header a[href="/account"]')).toBeVisible();
+  // At 375 px (#213), the bottom nav renders the account link once authenticated.
+  await expect(
+    page.getByRole('navigation').getByRole('link', { name: 'Аккаунт', exact: true })
+  ).toBeVisible();
   await expect(page.getByTestId('category-link').first()).toBeVisible();
   await page.getByPlaceholder('Поиск товаров...').fill('AI partial fixture');
   await page.getByRole('button', { name: /Создать через AI/ }).tap();
