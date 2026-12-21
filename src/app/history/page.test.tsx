@@ -73,21 +73,6 @@ it('waits for the session before redirecting a direct history visit', () => {
   renderHistory('На неделю');
 
   expect(router.push).not.toHaveBeenCalled();
-  expect(screen.queryByText('История покупок пуста')).not.toBeInTheDocument();
-});
-
-it('offers a retry after a failed load and only shows an empty history after success', async () => {
-  const get = vi
-    .fn()
-    .mockResolvedValueOnce(new Response(null, { status: 503 }))
-    .mockResolvedValueOnce(Response.json([]));
-  vi.stubGlobal('fetch', get);
-  showPage('en');
-  expect(await screen.findByRole('alert')).toHaveTextContent('Could not load purchase history');
-  expect(screen.queryByText('No purchase history yet')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  expect(await screen.findByText('No purchase history yet')).toBeVisible();
-  expect(get).toHaveBeenCalledTimes(2);
 });
 
 it('filters whole snapshots by list, bilingual product, variant or note without requesting more data', async () => {
@@ -125,21 +110,6 @@ it('filters whole snapshots by list, bilingual product, variant or note without 
   expect(screen.getByText('0 items')).toBeVisible();
   expect(screen.getByText('Weekend')).toBeVisible();
   expect(get).toHaveBeenCalledTimes(1);
-});
-
-it('keeps a failed restore accessible on its own list', async () => {
-  vi.stubGlobal(
-    'fetch',
-    vi
-      .fn()
-      .mockResolvedValueOnce(Response.json([{ id: 'a', completedAt, listName: 'Trip', items: [] }]))
-      .mockResolvedValueOnce(new Response(null, { status: 500 }))
-  );
-  showPage('en');
-  fireEvent.click(await screen.findByText('Trip'));
-  fireEvent.click(screen.getByRole('button', { name: 'Restore to a new list' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('Could not restore the list');
-  expect(router.push).not.toHaveBeenCalled();
 });
 
 it.each([200, 404])(

@@ -3,8 +3,6 @@
     "backHome": "Home",
     "title": "Purchase history",
     "subtitle": "Your completed shopping lists",
-    "loadFailed": "Could not load purchase history.",
-    "retry": "Try again",
     "search": "Search recent lists, items and notes",
     "searchHint": "Search recent lists",
     "noMatches": "No matching lists",
