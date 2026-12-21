@@ -30,9 +30,9 @@ AI_PROVIDER="gemini" # or "gpt-image"; anything else falls back to the gemini br
 GOOGLE_GENAI_API_KEY="your-google-api-key"
 OPENAI_API_KEY="your-openai-api-key"
 
-# Optional text model override for product automation. Unset/empty/whitespace = gemini-3.8-flash.
+# Optional text model override for product automation. Unset/empty/whitespace = gemini-helium.
 # Must be one of the exact text-generation IDs in docs/ai.md#text-model-selection.
-# GOOGLE_TEXT_MODEL="gemini-3.8-flash"
+# GOOGLE_TEXT_MODEL="gemini-helium"
 
 # Optional image model overrides. Leave them unset to use the defaults (see docs/ai.md).
 # Uncomment a line only to switch the model on purpose; copied as they are, they keep the defaults:

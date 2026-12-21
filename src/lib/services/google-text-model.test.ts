@@ -43,7 +43,7 @@ afterEach(() => {
 
 describe('resolveGoogleTextModel', () => {
   it('uses the default when the variable is unset, empty or whitespace', () => {
-    expect(DEFAULT_GOOGLE_TEXT_MODEL).toBe('gemini-3.8-flash');
+    expect(DEFAULT_GOOGLE_TEXT_MODEL).toBe('gemini-helium');
 
     expect(resolveGoogleTextModel()).toBe(DEFAULT_GOOGLE_TEXT_MODEL);
     process.env[GOOGLE_TEXT_MODEL_ENV] = '';
@@ -53,8 +53,8 @@ describe('resolveGoogleTextModel', () => {
   });
 
   it('returns the trimmed override', () => {
-    process.env[GOOGLE_TEXT_MODEL_ENV] = '  gemini-3.8-flash\n';
-    expect(resolveGoogleTextModel()).toBe('gemini-3.8-flash');
+    process.env[GOOGLE_TEXT_MODEL_ENV] = '  gemini-helium\n';
+    expect(resolveGoogleTextModel()).toBe('gemini-helium');
   });
 
   const rejected = [
@@ -95,10 +95,10 @@ describe('resolveGoogleTextModelFallback', () => {
   });
 
   it('trims the fallback independently of the primary', () => {
-    process.env[GOOGLE_TEXT_MODEL_ENV] = 'gemini-3.8-flash';
+    process.env[GOOGLE_TEXT_MODEL_ENV] = 'gemini-helium';
     process.env[GOOGLE_TEXT_MODEL_FALLBACK_ENV] = '  gemini-2.5-flash\n';
     expect(resolveGoogleTextModelFallback()).toBe('gemini-2.5-flash');
-    expect(resolveGoogleTextModel()).toBe('gemini-3.8-flash');
+    expect(resolveGoogleTextModel()).toBe('gemini-helium');
   });
 
   const services = [

@@ -27,7 +27,7 @@ vi.mock('@google/genai', async (importOriginal) => ({
 const { analyzeSmartProduct, processProductBatch, parseShoppingListText } =
   await import('./ai-products');
 
-const PRIMARY = 'gemini-3.8-flash';
+const PRIMARY = 'gemini-helium';
 const FALLBACK = 'gemini-2.5-flash';
 // Deliberately synthetic markers: never send a real API key or private prompt to the SDK.
 const API_KEY = 'synthetic-key-do-not-log';
