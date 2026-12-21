@@ -13,9 +13,13 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createPrismaPgAdapter } from '../../src/lib/prisma-adapter';
+import { databaseTargetSha256 } from '../backup/database-target.mjs';
+import { libpqEnv } from '../backup/config.mjs';
 import { main as apply } from '../emoji-import';
 import { main as retain } from '../age-1919-retain-category-images';
 import { libraryTags, type ManifestBatch } from '../../src/lib/services/emoji-batch-import';
+import ConnectionParameters from 'pg/lib/connection-parameters';
 
 const { db, upload } = vi.hoisted(() => ({
   db: {
@@ -569,4 +573,475 @@ it('rejects unsupported batch syntax before touching the ordinary catalogue', as
   await expect(apply()).rejects.toThrow(/Неизвестный аргумент/);
   expect(db.category.findMany).not.toHaveBeenCalled();
   expectNoEffects();
+});
+
+function runTarget() {
+  process.argv = ['node', 'test', 'target'];
+  return retain();
+}
+
+function writeProofForDsn(targetDsn: string) {
+  const url = new URL(targetDsn);
+  const dbName = decodeURIComponent(url.pathname.slice(1));
+  const rawHash = sha256(
+    JSON.stringify([
+      'clickmoji-db-v1',
+      url.hostname
+        .toLowerCase()
+        .replace(/^(ep-[a-z0-9-]+)-pooler(?=\.[a-z0-9.-]+\.neon\.tech$)/, '$1'),
+      url.port || '5432',
+      dbName,
+      'public',
+    ])
+  );
+  const auth = readFileSync(authPath);
+  const approval = JSON.parse(readFileSync(approvalPath, 'utf8'));
+  const nextApproval = JSON.stringify({ ...approval, databaseSha256: rawHash });
+  writeFileSync(approvalPath, nextApproval);
+  const metadataPath = join(backupDir, 'meta', `${backupName}.json`);
+  const metadata = JSON.parse(readFileSync(metadataPath, 'utf8'));
+  writeFileSync(metadataPath, JSON.stringify({ ...metadata, databaseSha256: rawHash }));
+  const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
+  writeFileSync(
+    receiptPath,
+    JSON.stringify(
+      {
+        ...receipt,
+        databaseSha256: rawHash,
+        approvalSha256: sha256(nextApproval),
+        authSha256: sha256(auth),
+      },
+      null,
+      2
+    ) + '\n'
+  );
+  return { rawHash, dbName };
+}
+
+// AGE-1929 B1: rejected DSN forms (new failures vs controls already refused on 010136f3).
+it.each([
+  ['localhost', 'postgresql://localhost/fixture', {}, 'host.docker.internal', 'localhost'],
+  ['127.0.0.1', 'postgresql://127.0.0.1/fixture', {}, 'host.docker.internal', '127.0.0.1'],
+  ['127.0.0.2', 'postgresql://127.0.0.2/fixture', {}, '127.0.0.2', '127.0.0.2'],
+  ['ipv6 loopback', 'postgresql://[::1]/fixture', {}, '::1', '::1'],
+  [
+    'host.docker.internal',
+    'postgresql://host.docker.internal/fixture',
+    {},
+    'host.docker.internal',
+    'host.docker.internal',
+  ],
+  ['arbitrary IPv4', 'postgresql://10.0.0.1/fixture', {}, '10.0.0.1', '10.0.0.1'],
+  [
+    'non-Neon hostname',
+    'postgresql://db.example.test/fixture',
+    {},
+    'db.example.test',
+    'db.example.test',
+  ],
+  [
+    'encoded multi-host',
+    'postgresql://ep-fixture.region.aws.neon.tech%2Cep-other.region.aws.neon.tech/fixture',
+    {},
+    null,
+    null,
+  ],
+  ['trailing dot', 'postgresql://ep-fixture.region.aws.neon.tech./fixture', {}, null, null],
+  [
+    'non-5432 port',
+    'postgresql://ep-fixture.region.aws.neon.tech:6543/fixture',
+    {},
+    'ep-fixture.region.aws.neon.tech',
+    'ep-fixture.region.aws.neon.tech',
+  ],
+  [
+    'double pooler',
+    'postgresql://ep-fixture-pooler-pooler.region.aws.neon.tech/fixture',
+    {},
+    null,
+    null,
+  ],
+  ['percent-encoded socket', 'postgresql://%2Fvar%2Frun%2Fpostgresql/fixture', {}, null, null],
+  [
+    'PGPORT override on default-port Neon DSN',
+    'postgresql://ep-fixture.region.aws.neon.tech/fixture',
+    { PGPORT: '6543' },
+    'ep-fixture.region.aws.neon.tech',
+    'ep-fixture.region.aws.neon.tech',
+  ],
+  [
+    'PGHOST override',
+    'postgresql://ep-fixture.region.aws.neon.tech/fixture',
+    { PGHOST: 'other.example.test' },
+    null,
+    null,
+  ],
+  [
+    'PGHOSTADDR override',
+    'postgresql://ep-fixture.region.aws.neon.tech/fixture',
+    { PGHOSTADDR: '127.0.0.1' },
+    null,
+    null,
+  ],
+  [
+    'PGDATABASE override',
+    'postgresql://ep-fixture.region.aws.neon.tech/fixture',
+    { PGDATABASE: 'other' },
+    null,
+    null,
+  ],
+  [
+    'PGSERVICE override',
+    'postgresql://ep-fixture.region.aws.neon.tech/fixture',
+    { PGSERVICE: 'prod' },
+    null,
+    null,
+  ],
+  [
+    'PGSERVICEFILE override',
+    'postgresql://ep-fixture.region.aws.neon.tech/fixture',
+    { PGSERVICEFILE: '/tmp/pg_service.conf' },
+    null,
+    null,
+  ],
+] as const)(
+  'B1 rejects %s in target, pin, apply and verify even with matching old proof',
+  async (_label, badDsn, envOverrides, expectedBackupHost, expectedPrismaHost) => {
+    // Check effective addresses directly on both sides where applicable.
+    if (expectedBackupHost) {
+      expect(libpqEnv(badDsn).PGHOST).toBe(expectedBackupHost);
+    }
+    if (expectedPrismaHost) {
+      const prevEnv = { ...process.env };
+      try {
+        Object.assign(process.env, envOverrides);
+        const params = new ConnectionParameters({ connectionString: badDsn });
+        expect(params.host).toBe(expectedPrismaHost);
+        if (envOverrides.PGPORT) expect(params.port).toBe(Number(envOverrides.PGPORT));
+      } finally {
+        for (const key of Object.keys(envOverrides)) {
+          if (key in prevEnv) process.env[key] = prevEnv[key];
+          else delete process.env[key];
+        }
+      }
+    }
+
+    vi.stubEnv('DATABASE_URL', badDsn);
+    for (const [key, value] of Object.entries(envOverrides)) vi.stubEnv(key, value);
+    writeProofForDsn(badDsn);
+
+    await expect(runTarget()).rejects.toThrow(/поддерживаемую цель AGE-1919/);
+    await expect(runPin()).rejects.toThrow(/поддерживаемую цель AGE-1919/);
+    await expect(runApply()).rejects.toThrow(/поддерживаемую цель AGE-1919/);
+    await expect(runVerify()).rejects.toThrow(/поддерживаемую цель AGE-1919/);
+
+    expect(createPrismaPgAdapter).not.toHaveBeenCalled();
+    expect(db.$queryRaw).not.toHaveBeenCalled();
+    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(http).not.toHaveBeenCalled();
+    expectNoEffects();
+  }
+);
+
+// AGE-1929 B1 control forms (already rejected on 010136f3).
+it.each([
+  [
+    'control: query host param',
+    'postgresql://ep-fixture.region.aws.neon.tech/fixture?host=other.test',
+    {},
+  ],
+  [
+    'control: query port param',
+    'postgresql://ep-fixture.region.aws.neon.tech:5432/fixture?port=6543',
+    {},
+  ],
+  [
+    'control: query hostaddr param',
+    'postgresql://ep-fixture.region.aws.neon.tech/fixture?hostaddr=127.0.0.1',
+    {},
+  ],
+  [
+    'control: query options param',
+    'postgresql://ep-fixture.region.aws.neon.tech/fixture?options=-csearch_path%3Dother',
+    {},
+  ],
+  ['control: unix socket query', 'postgresql:///fixture?host=/var/run/postgresql', {}],
+  [
+    'control: PGOPTIONS override',
+    'postgresql://ep-fixture.region.aws.neon.tech/fixture',
+    { PGOPTIONS: '-csearch_path=other' },
+  ],
+] as const)('B1 %s stops before any DB, HTTP or upload', async (_label, badDsn, envOverrides) => {
+  vi.stubEnv('DATABASE_URL', badDsn);
+  for (const [key, value] of Object.entries(envOverrides)) vi.stubEnv(key, value);
+
+  await expect(runTarget()).rejects.toThrow(/поддерживаемую цель AGE-1919/);
+  await expect(runPin()).rejects.toThrow(/поддерживаемую цель AGE-1919/);
+  await expect(runApply()).rejects.toThrow(/поддерживаемую цель AGE-1919/);
+  await expect(runVerify()).rejects.toThrow(/поддерживаемую цель AGE-1919/);
+  expect(createPrismaPgAdapter).not.toHaveBeenCalled();
+  expect(db.$queryRaw).not.toHaveBeenCalled();
+  expect(http).not.toHaveBeenCalled();
+  expectNoEffects();
+});
+
+it('B1 accepts a direct Neon backup for a pooler write and rejects another endpoint', async () => {
+  const direct = 'postgresql://ep-fixture.region.aws.neon.tech:5432/fixture?sslmode=require';
+  const pooler = 'postgresql://ep-fixture-pooler.region.aws.neon.tech/fixture?sslmode=require';
+  const other = 'postgresql://ep-other-pooler.region.aws.neon.tech/fixture?sslmode=require';
+
+  expect(libpqEnv(direct).PGHOST).toBe('ep-fixture.region.aws.neon.tech');
+  expect(libpqEnv(direct).PGPORT).toBe('5432');
+  expect(databaseTargetSha256(direct, 'fixture', 'public')).toBe(databaseSha256);
+  expect(databaseTargetSha256(pooler, 'fixture', 'public')).toBe(databaseSha256);
+  expect(databaseTargetSha256(other, 'fixture', 'public')).not.toBe(databaseSha256);
+
+  // Another Neon endpoint must be refused even though the format is valid.
+  vi.stubEnv('DATABASE_URL', other);
+  await expect(runPin()).rejects.toThrow(/другая целевая БД|verified backup/i);
+  await expect(runApply()).rejects.toThrow(/другая целевая БД|verified backup/i);
+  expectNoEffects();
+
+  // Direct backup + pooler write passes and passes the exact pooler DSN to Prisma.
+  vi.stubEnv('DATABASE_URL', pooler);
+  await expect(runApply()).resolves.toBeUndefined();
+  expect(createPrismaPgAdapter).toHaveBeenCalledWith(pooler);
+  expect(upload).toHaveBeenCalledTimes(19);
+  expect(db.category.updateMany).toHaveBeenCalledTimes(19);
+});
+
+// AGE-1929 B2: first apply verifies all 19 new bytes and 5 old URLs before committing.
+it.each(['new wrong bytes', 'new 404', 'old 404', 'old changed bytes'] as const)(
+  'B2 first apply writes nothing when %s',
+  async (variant) => {
+    const newUrl = appliedLibrary().at(-1)!.imageUrl;
+    const oldUrl = pins.at(-1)!.url.split('#')[0];
+    const fetchFixture = http.getMockImplementation()!;
+    http.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (variant === 'new wrong bytes' && url === newUrl) {
+        return imageResponse(webps[0], init?.method);
+      }
+      if (variant === 'new 404' && url === newUrl) {
+        return new Response(null, { status: 404 });
+      }
+      if (variant === 'old 404' && url === oldUrl) {
+        return new Response(null, { status: 404 });
+      }
+      if (variant === 'old changed bytes' && url === oldUrl) {
+        return imageResponse(webps[1], init?.method);
+      }
+      return fetchFixture(input, init);
+    });
+
+    await expect(runApply()).rejects.toThrow(
+      variant.startsWith('old') ? /прежн/i : /новая картинка/i
+    );
+    expect(db.category.updateMany).not.toHaveBeenCalled();
+    expect(db.emojiLibraryItem.create).not.toHaveBeenCalled();
+    expect(db.emojiLibraryItem.createMany).not.toHaveBeenCalled();
+    if (variant.startsWith('old')) {
+      expect(upload).not.toHaveBeenCalled();
+    } else {
+      expect(upload).toHaveBeenCalledTimes(19);
+    }
+  }
+);
+
+it('B2 reports unbound uploads and never runs uploads or HTTP inside the transaction', async () => {
+  let inTransaction = false;
+  const uploadInTx: boolean[] = [];
+  const httpInTx: boolean[] = [];
+  const precheckLockQueries: string[] = [];
+
+  db.$transaction.mockImplementation(async (work) => {
+    inTransaction = true;
+    try {
+      return await work(db);
+    } finally {
+      inTransaction = false;
+    }
+  });
+  const baseQueryRaw = db.$queryRaw.getMockImplementation()!;
+  db.$queryRaw.mockImplementation(async (strings: TemplateStringsArray) => {
+    const query = strings.join(' ');
+    if (!inTransaction && (query.includes('FOR UPDATE') || query.includes('FOR SHARE'))) {
+      precheckLockQueries.push(query);
+    }
+    return baseQueryRaw(strings);
+  });
+  const baseUpload = upload.getMockImplementation()!;
+  upload.mockImplementation(async (args) => {
+    uploadInTx.push(inTransaction);
+    return baseUpload(args);
+  });
+  const baseHttp = http.getMockImplementation()!;
+  http.mockImplementation(async (input, init) => {
+    httpInTx.push(inTransaction);
+    return baseHttp(input, init);
+  });
+
+  const lastUrl = appliedLibrary().at(-1)!.imageUrl;
+  http.mockImplementation(async (input, init) => {
+    httpInTx.push(inTransaction);
+    if (String(input) === lastUrl) return new Response(null, { status: 404 });
+    return baseHttp(input, init);
+  });
+
+  await expect(runApply()).rejects.toThrow(/загружено файлов без привязки: 19/);
+  expect(uploadInTx).toHaveLength(19);
+  expect(uploadInTx.every((flag) => flag === false)).toBe(true);
+  expect(httpInTx.length).toBeGreaterThanOrEqual(24);
+  expect(httpInTx.every((flag) => flag === false)).toBe(true);
+  expect(precheckLockQueries).toEqual([]);
+  expect(db.category.updateMany).not.toHaveBeenCalled();
+  expect(db.emojiLibraryItem.create).not.toHaveBeenCalled();
+});
+
+it.each(['category changed', 'archive missing', 'library cell appeared'] as const)(
+  'B2 cancels the entire write when %s during preparation (controlled order)',
+  async (mutation) => {
+    let uploadCount = 0;
+    const baseUpload = upload.getMockImplementation()!;
+    upload.mockImplementation(async (args) => {
+      const result = await baseUpload(args);
+      uploadCount += 1;
+      if (uploadCount === 19) {
+        if (mutation === 'category changed') rows[0].imageUrl = image('concurrent-edit-key');
+        if (mutation === 'archive missing') archiveEvidence = pins.slice(0, 4);
+        if (mutation === 'library cell appeared') library = [appliedLibrary().at(-1)!];
+      }
+      return result;
+    });
+
+    await expect(runApply()).rejects.toThrow(
+      mutation === 'category changed'
+        ? /первой записи/
+        : mutation === 'archive missing'
+          ? /независимой ссылки/
+          : /первой записи/
+    );
+    expect(db.category.updateMany).not.toHaveBeenCalled();
+    expect(db.emojiLibraryItem.create).not.toHaveBeenCalled();
+  }
+);
+
+it('B2 publishes the exact URL and key returned by the uploader and verified by HTTP', async () => {
+  const customUrl = (i: number) => `https://3kv5vvupx6.ufs.sh/f/verified-upload-key-${i}`;
+  const fetchedUrls: string[] = [];
+  const writtenLibraryUrls: string[] = [];
+  const writtenCategoryUrls: string[] = [];
+
+  upload.mockImplementation(async ({ productName }) => {
+    const i = cells.findIndex(({ cell }) => cell.name === productName);
+    return { imageUrl: customUrl(i) };
+  });
+  http.mockImplementation(async (input, init) => {
+    const url = String(input);
+    fetchedUrls.push(url);
+    const match = /verified-upload-key-(\d+)$/.exec(url);
+    if (match) return imageResponse(webps[Number(match[1])], init?.method);
+    if (pins.some(({ url: archived }) => archived.split('#')[0] === url)) {
+      return imageResponse(webps[0], init?.method);
+    }
+    return new Response(null, { status: 404 });
+  });
+  db.emojiLibraryItem.create.mockImplementation(async ({ data }) => {
+    writtenLibraryUrls.push(data.imageUrl);
+    const row = { ...data, id: `stored-${data.sourceRef}` };
+    library.push(row);
+    return row;
+  });
+  db.category.updateMany.mockImplementation(async ({ where, data }) => {
+    writtenCategoryUrls.push(data.imageUrl);
+    const row = rows.find(({ id }) => where.id === id);
+    Object.assign(row!, data);
+    return { count: 1 };
+  });
+
+  await expect(runApply()).resolves.toBeUndefined();
+  const expected = cells.map((_, i) => customUrl(i));
+  for (const url of expected) {
+    expect(fetchedUrls).toContain(url);
+  }
+  expect(writtenLibraryUrls).toEqual(expected);
+  expect(writtenCategoryUrls).toEqual(expected);
+});
+
+it('B2 does not adopt or update a competing library row inserted after recheck', async () => {
+  const competing = {
+    ...appliedLibrary()[0],
+    id: 'foreign-row',
+    imageUrl: image('foreign-key-00001'),
+  };
+  const updateSpy = vi.fn();
+  (db.emojiLibraryItem as Record<string, unknown>).updateMany = updateSpy;
+  db.emojiLibraryItem.create.mockImplementationOnce(async () => {
+    library.push(competing);
+    const error = Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
+    throw error;
+  });
+
+  await expect(runApply()).rejects.toThrow(/P2002|Unique|загружено файлов без привязки/);
+  expect(updateSpy).not.toHaveBeenCalled();
+  expect(db.category.updateMany).not.toHaveBeenCalled();
+});
+
+it('FR-6 refuses combining AGE-2039 plan flags with AGE-1919 batches before any effect', async () => {
+  const missingPlan = join(temp, 'does-not-exist-plan.json');
+  process.argv = [
+    'node',
+    'test',
+    '--dir',
+    kit,
+    '--out',
+    join(temp, 'out'),
+    '--apply',
+    '--batch',
+    batches.join(','),
+    '--replace-auth',
+    authPath,
+    '--age-1919-approval',
+    approvalPath,
+    '--age-1919-receipt',
+    receiptPath,
+    '--expected-plan',
+    missingPlan,
+    '--expected-plan-sha256',
+    '0'.repeat(64),
+  ];
+  await expect(apply()).rejects.toThrow(/AGE-2039.*AGE-1919/);
+  expect(createPrismaPgAdapter).not.toHaveBeenCalled();
+  expect(db.$queryRaw).not.toHaveBeenCalled();
+  expect(http).not.toHaveBeenCalled();
+  expectNoEffects();
+
+  process.argv = [
+    'node',
+    'test',
+    '--dir',
+    kit,
+    '--out',
+    join(temp, 'out'),
+    '--check-catalog',
+    '--batch',
+    batches[0],
+    '--plan-out',
+    join(temp, 'plan.json'),
+  ];
+  await expect(apply()).rejects.toThrow(/AGE-2039.*AGE-1919/);
+  expect(existsSync(join(temp, 'plan.json'))).toBe(false);
+  expectNoEffects();
+});
+
+it('B2 refuses duplicate or old storage keys returned by the uploader before writing', async () => {
+  upload.mockImplementation(async ({ productName }) => {
+    const i = cells.findIndex(({ cell }) => cell.name === productName);
+    return {
+      imageUrl: i === 1 ? image('new-image-key-for-0') : image(`new-image-key-for-${i}`),
+    };
+  });
+  await expect(runApply()).rejects.toThrow(/недопустимый или повторяющийся URL\/ключ/);
+  expect(db.category.updateMany).not.toHaveBeenCalled();
+  expect(db.emojiLibraryItem.create).not.toHaveBeenCalled();
 });
