@@ -35,11 +35,10 @@ type TokenRatesPerMillionUsd = {
 /**
  * Conservative standard paid-tier rates per 1M tokens (including thinking tokens in output),
  * aligned with https://ai.google.dev/gemini-api/docs/pricing.
- * `gemini-3.8-flash` uses standard post-introductory pricing ($1.50 / $7.50; intro $0.75 / $3.75
- * through 2026-12-31) so reservations never undercount across calendar boundaries.
+ * Helium Standard: https://aistudio.google.com/docs/pricing#gemini-helium
  */
 const TEXT_MODEL_RATES: Record<string, TokenRatesPerMillionUsd> = {
-  'gemini-3.8-flash': { inputUsdPerMillion: 1.5, outputUsdPerMillion: 7.5 },
+  'gemini-helium': { inputUsdPerMillion: 1.5, outputUsdPerMillion: 7.5 },
   'gemini-3.5-flash-lite': { inputUsdPerMillion: 0.3, outputUsdPerMillion: 2.5 },
   'gemini-2.5-flash': { inputUsdPerMillion: 0.3, outputUsdPerMillion: 2.5 },
 };

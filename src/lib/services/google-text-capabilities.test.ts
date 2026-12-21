@@ -12,24 +12,25 @@ vi.mock('@google/genai', () => ({
   },
 }));
 
-const PRIMARY = 'gemini-3.8-flash';
+const PRIMARY = 'gemini-helium';
 // Deliberately exact IDs, not a gemini-* shape or a denylist of special suffixes.
 const TEXT_MODELS = [PRIMARY, 'gemini-3.5-flash-lite', 'gemini-2.5-flash'];
 const UNSUPPORTED = [
   'gemini-embedding-001',
   'gemini-embedding-2',
-  'gemini-3.8-flash-tts',
+  'gemini-helium-tts',
   'gemini-2.5-flash-preview-tts',
   'gemini-2.5-pro-preview-tts',
   'gemini-3.1-flash-image',
   'gemini-2.5-flash-image-preview',
-  'gemini-3.8-live',
+  'gemini-helium-live',
   'gemini-3.1-flash-live-preview',
   'gemini-2.5-flash-native-audio-preview-09-2025',
   'gemini-3.5-transcribe',
   'gemini-omni-1.1-flash',
   'gemini-99-flash',
-  'gemini-3.8-flash-unverified',
+  'gemini-helium-unverified',
+  'gemini-4-helium',
 ];
 const ENVS = ['GOOGLE_TEXT_MODEL', 'GOOGLE_TEXT_MODEL_FALLBACK'] as const;
 const run = () =>
