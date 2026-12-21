@@ -12,17 +12,17 @@ AI is used for emoji generation and product automation. Providers can be switche
 
 The text model used by product automation (smart-create, bulk import, list import from free text)
 is configuration, not code. Unset, empty or whitespace-only `GOOGLE_TEXT_MODEL` uses the operator
-default `gemini-3.8-flash` (decision 2026-10-30). Both `GOOGLE_TEXT_MODEL` and optional
+default `gemini-helium` (decision 2026-12-20). Both `GOOGLE_TEXT_MODEL` and optional
 `GOOGLE_TEXT_MODEL_FALLBACK` are trimmed and checked against the same closed, exact-ID allowlist in
 `SUPPORTED_GOOGLE_TEXT_MODELS` (`src/lib/services/google-text-model.ts`):
 
 | Allowed ID              | Capability source                                                                           |
 | ----------------------- | ------------------------------------------------------------------------------------------- |
-| `gemini-3.8-flash`      | [Google model documentation](https://aistudio.google.com/docs/models/gemini-3.8-flash)      |
+| `gemini-helium`         | [Google model documentation](https://aistudio.google.com/docs/models/gemini-helium)         |
 | `gemini-3.5-flash-lite` | [Google model documentation](https://aistudio.google.com/docs/models/gemini-3.5-flash-lite) |
 | `gemini-2.5-flash`      | [Google model documentation](https://aistudio.google.com/docs/models/gemini-2.5-flash)      |
 
-These model pages document text output and structured outputs; checked on 2026-11-03. The existing
+These model pages document text output and structured outputs. The existing
 [generateContent API](https://aistudio.google.com/api-reference/generate-content) JSON path is retained.
 Name grammar is **not** capability evidence: embedding, image, TTS, live/audio, unknown models and
 unreviewed aliases/suffixes fail closed before SDK construction, even if their name starts with

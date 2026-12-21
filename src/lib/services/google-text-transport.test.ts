@@ -5,7 +5,7 @@ import { GoogleTextUnavailableError } from './text-ai-errors';
 
 // Exercise the installed SDK, not an SDK double: request-level retryOptions alone must not give
 // false assurance about transport attempts or erase the structured status needed by our policy.
-const PRIMARY = 'gemini-3.8-flash';
+const PRIMARY = 'gemini-helium';
 const FALLBACK = 'gemini-2.5-flash';
 const PRIVATE = 'synthetic-private-do-not-log';
 const successfulReply = () =>

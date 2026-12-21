@@ -1,7 +1,7 @@
 export const GOOGLE_TEXT_MODEL_ENV = 'GOOGLE_TEXT_MODEL';
 export const GOOGLE_TEXT_MODEL_FALLBACK_ENV = 'GOOGLE_TEXT_MODEL_FALLBACK';
 
-export const DEFAULT_GOOGLE_TEXT_MODEL = 'gemini-3.8-flash';
+export const DEFAULT_GOOGLE_TEXT_MODEL = 'gemini-helium';
 
 // Reviewed text-output / structured-output models for this generateContent JSON path.
 // Exact membership is intentional: Gemini naming grammar does not establish capability.
