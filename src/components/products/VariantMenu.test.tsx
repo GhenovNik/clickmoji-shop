@@ -9,13 +9,12 @@ const product: Product = {
   id: 'milk',
   name: 'Молоко',
   nameEn: 'Milk',
-  emoji: '🥛',
   isCustom: true,
   imageUrl: '/uploads/milk-ru.png',
   localizedImages: { en: '/uploads/milk-en.png' },
   variants: [
-    { id: 'skimmed', name: 'Обезжиренное', nameEn: 'Skimmed', emoji: '' },
-    { id: 'whole', name: 'Цельное', nameEn: 'Whole', emoji: '🐄' },
+    { id: 'skimmed', name: 'Обезжиренное', nameEn: 'Skimmed' },
+    { id: 'whole', name: 'Цельное', nameEn: 'Whole' },
   ],
   category: {
     id: 'dairy',
@@ -184,7 +183,7 @@ describe('VariantMenu keyboard lifecycle', () => {
       const onDismiss = vi.fn();
       renderWithIntl(<MenuHarness onDismiss={onDismiss} />, { locale: 'en' });
       const { opener, dialog } = openMenu();
-      const variant = within(dialog).getByRole('button', { name: '🐄 Whole' });
+      const variant = within(dialog).getByRole('button', { name: /Whole/ });
       variant.focus();
 
       if (dismissal === 'Escape') fireEvent.keyDown(variant, { key: 'Escape' });
@@ -211,35 +210,41 @@ describe('VariantMenu localized images', () => {
         id: 'english-only',
         name: 'Обезжиренное',
         nameEn: 'Skimmed',
-        emoji: '🍼',
         imageUrl: null,
         localizedImages: { en: '/uploads/skimmed-en.png' },
       },
     ],
   };
 
-  it('shows an English-only variant image ahead of its emoji and the product image', () => {
+  it('shows an English-only variant image ahead of the product image', () => {
     renderWithIntl(<MenuHarness item={englishOnly} />, { locale: 'en' });
     openMenu();
 
     expect(pictureSrc('Skimmed')).toContain('/uploads/skimmed-en.png');
-    expect(screen.queryByText('🍼')).toBeNull();
   });
 
-  it('does not show an English-only image in Russian', () => {
+  it('shows the product image in Russian when the variant has only an English one', () => {
     renderWithIntl(<MenuHarness item={englishOnly} />);
     const opener = screen.getByRole('button', { name: 'Open variants' });
     fireEvent.click(opener);
 
-    expect(screen.queryByRole('img', { name: 'Обезжиренное' })).toBeNull();
-    expect(screen.getByText('🍼')).toBeTruthy();
+    expect(pictureSrc('Обезжиренное')).toContain('/uploads/milk-ru.png');
   });
 
-  it('falls back to the product image when the variant has no local image or emoji', () => {
+  it('falls back to the product image when the variant has no image of its own', () => {
     renderWithIntl(<MenuHarness />, { locale: 'en' });
     openMenu();
 
     expect(pictureSrc('Skimmed')).toContain('/uploads/milk-en.png');
-    expect(screen.getByText('🐄')).toBeTruthy();
+    expect(pictureSrc('Whole')).toContain('/uploads/milk-en.png');
+  });
+
+  it('shows the placeholder when neither the variant nor the product has an image', () => {
+    const item = { ...product, imageUrl: null, localizedImages: null };
+    renderWithIntl(<MenuHarness item={item} />, { locale: 'en' });
+    const { dialog } = openMenu();
+
+    expect(within(dialog).queryByRole('img')).toBeNull();
+    expect(within(dialog).getAllByTestId('product-placeholder')).toHaveLength(2);
   });
 });

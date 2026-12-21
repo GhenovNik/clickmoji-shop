@@ -19,6 +19,15 @@
     "signInMethodGoogle": "Google",
     "signInMethodGuest": "Guest"
   },
+  "google": {
+    "link": "Link Google",
+    "linked": "Google is linked",
+    "expired": "This linking request expired or your session changed. Sign in again and retry.",
+    "unverified": "Use a Google account with a verified email address.",
+    "emailMismatch": "Use the Google account with the same email address as this account.",
+    "conflict": "Google couldn’t be linked because an account already has a conflicting link.",
+    "failed": "Google couldn’t be linked. Try again."
+  },
   "password": {
     "title": "Change password",
     "description": "Enter your current password and choose a new password.",
@@ -41,12 +50,13 @@
     "passwordPlaceholder": "Enter your current password",
     "phrasePrompt": "Type {word} to confirm.",
     "phraseLabel": "Confirmation word",
-    "phraseWord": "DELETE",
+    "phraseWord": "delete",
     "submit": "Delete account permanently",
     "submitting": "Deleting...",
     "deletedTitle": "Account deleted",
     "deletedBody": "Your account and data have been deleted. You are signed out.",
     "toHome": "Go to home",
+    "onlyAdmin": "You can’t delete the only administrator",
     "toLogin": "Sign in again"
   }
 }

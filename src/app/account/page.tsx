@@ -3,13 +3,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { signOut, useSession } from 'next-auth/react';
+import { getProviders, signIn, signOut, useSession } from 'next-auth/react';
+import { GOOGLE_LINK_START_FIELD, GOOGLE_LINK_START_VALUE } from '@/lib/google-link-intent';
 import { useFormatter, useTranslations } from 'next-intl';
 import { Eye, EyeOff, KeyRound, ShieldAlert, Trash2, UserCheck } from 'lucide-react';
 import {
   getPasswordIssue,
   PASSWORD_MESSAGE_VALUES,
   PASSWORD_MIN_LENGTH,
+  type PasswordIssue,
 } from '@/lib/validation/password';
 
 type AccountProfile = {
@@ -19,8 +21,61 @@ type AccountProfile = {
   role: 'USER' | 'ADMIN';
   createdAt: string;
   hasPassword: boolean;
+  hasGoogle: boolean;
   isGuest: boolean;
+  isOnlyAdmin?: boolean;
 };
+
+// Codes the account API sends next to its message. The page keeps the code, not the text, and
+// translates it on every render, so an error already on screen follows a language switch.
+const SERVER_ERROR_CODES = [
+  'UNAUTHORIZED',
+  'INVALID_REQUEST',
+  'PASSWORD_REQUIRED',
+  'INCORRECT_PASSWORD',
+  'INCORRECT_CURRENT_PASSWORD',
+  'CURRENT_PASSWORD_REQUIRED',
+  'CONFIRMATION_REQUIRED',
+  'GUEST_ACCOUNT',
+  'LAST_ADMIN',
+  'CONCURRENT_CHANGE',
+  'NO_LOCAL_PASSWORD',
+  'FETCH_FAILED',
+  'DELETE_FAILED',
+  'PASSWORD_UPDATE_FAILED',
+] as const;
+type ServerErrorCode = (typeof SERVER_ERROR_CODES)[number];
+const PASSWORD_ISSUES: readonly PasswordIssue[] = [
+  'required',
+  'tooShort',
+  'tooLong',
+  'noLetter',
+  'noDigit',
+];
+
+type AccountError =
+  | { code: ServerErrorCode | 'RATE_LIMITED' | 'PASSWORDS_MISMATCH' | 'LOAD_FAILED' }
+  | { code: 'PASSWORD_INVALID'; issue: PasswordIssue };
+
+// The code of a failed response: the one the server sent, 429 as a rate limit, or the fallback
+// for anything else, including a body that is not JSON or a code this page does not know.
+async function readAccountError(res: Response, fallback: AccountError): Promise<AccountError> {
+  let body: { code?: unknown; issue?: unknown } = {};
+  try {
+    body = ((await res.json()) ?? {}) as typeof body;
+  } catch {
+    // Not JSON: decided by the status below.
+  }
+  const code = body.code;
+  if (code === 'PASSWORD_INVALID') {
+    const issue = PASSWORD_ISSUES.find((known) => known === body.issue);
+    return issue ? { code, issue } : fallback;
+  }
+  const known = SERVER_ERROR_CODES.find((value) => value === code);
+  if (known) return { code: known };
+  if (res.status === 429) return { code: 'RATE_LIMITED' };
+  return fallback;
+}
 
 export default function AccountPage() {
   const router = useRouter();
@@ -28,11 +83,15 @@ export default function AccountPage() {
   const t = useTranslations('account');
   const tAuth = useTranslations('auth');
   const tCommon = useTranslations('common');
+  const tApi = useTranslations('api');
   const format = useFormatter();
 
   const [profile, setProfile] = useState<AccountProfile | null>(null);
   const [loadingProfile, setLoadingProfile] = useState(true);
-  const [profileError, setProfileError] = useState('');
+  const [profileError, setProfileError] = useState<AccountError | null>(null);
+  const [googleEnabled, setGoogleEnabled] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [googleResult, setGoogleResult] = useState<string | null>(null);
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -41,41 +100,115 @@ export default function AccountPage() {
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [passwordLoading, setPasswordLoading] = useState(false);
-  const [passwordError, setPasswordError] = useState('');
+  const [passwordError, setPasswordError] = useState<AccountError | null>(null);
   const [passwordSuccess, setPasswordSuccess] = useState('');
 
   const [deleteInput, setDeleteInput] = useState('');
   const [showDeletePassword, setShowDeletePassword] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState(false);
-  const [deleteError, setDeleteError] = useState('');
+  const [deleteError, setDeleteError] = useState<AccountError | null>(null);
   const [accountDeleted, setAccountDeleted] = useState(false);
 
   const routerRef = useRef(router);
   routerRef.current = router;
-  const tRef = useRef(t);
-  tRef.current = t;
+
+  function errorText(error: AccountError): string {
+    switch (error.code) {
+      case 'UNAUTHORIZED':
+        return tApi('errors.unauthorized');
+      case 'INVALID_REQUEST':
+        return tApi('errors.invalidRequest');
+      case 'RATE_LIMITED':
+        return tApi('rateLimited');
+      case 'PASSWORD_REQUIRED':
+        return tApi('account.passwordRequiredToDelete');
+      case 'INCORRECT_PASSWORD':
+      case 'INCORRECT_CURRENT_PASSWORD':
+        return tApi('account.incorrectCurrentPassword');
+      case 'CURRENT_PASSWORD_REQUIRED':
+        return t('password.currentRequired');
+      case 'CONFIRMATION_REQUIRED':
+        return tApi('account.deleteConfirmationRequired', { word: t('delete.phraseWord') });
+      case 'GUEST_ACCOUNT':
+        return tApi('account.guestDeleteForbidden');
+      case 'LAST_ADMIN':
+        return tApi('account.lastAdminDeleteForbidden');
+      case 'CONCURRENT_CHANGE':
+        return tApi('account.passwordChangedConcurrently');
+      case 'NO_LOCAL_PASSWORD':
+        return tApi('account.noLocalPassword');
+      case 'FETCH_FAILED':
+        return tApi('account.fetchFailed');
+      case 'DELETE_FAILED':
+        return tApi('account.deleteFailed');
+      case 'PASSWORD_UPDATE_FAILED':
+        return tApi('account.passwordUpdateFailed');
+      case 'PASSWORDS_MISMATCH':
+        return tAuth('common.passwordsMismatch');
+      case 'PASSWORD_INVALID':
+        return tAuth(`password.${error.issue}`, PASSWORD_MESSAGE_VALUES);
+      case 'LOAD_FAILED':
+        return t('page.loadError');
+    }
+  }
 
   const loadProfile = useCallback(async () => {
     setLoadingProfile(true);
-    setProfileError('');
+    setProfileError(null);
     try {
       const res = await fetch('/api/account', { cache: 'no-store' });
       if (res.status === 401) {
         routerRef.current.push('/login');
         return;
       }
-      const data = (await res.json()) as { user?: AccountProfile; error?: string };
-      if (!res.ok || !data.user) {
-        setProfileError(data.error || tRef.current('page.loadError'));
+      if (!res.ok) {
+        setProfileError(await readAccountError(res, { code: 'LOAD_FAILED' }));
+        return;
+      }
+      const data = (await res.json()) as { user?: AccountProfile };
+      if (!data.user) {
+        setProfileError({ code: 'LOAD_FAILED' });
         return;
       }
       setProfile(data.user);
     } catch {
-      setProfileError(tRef.current('page.loadError'));
+      setProfileError({ code: 'LOAD_FAILED' });
     } finally {
       setLoadingProfile(false);
     }
   }, []);
+
+  useEffect(() => {
+    setGoogleResult(new URLSearchParams(window.location.search).get('google'));
+    let active = true;
+    async function loadProviders() {
+      try {
+        const providers = await getProviders();
+        if (active) setGoogleEnabled(Boolean(providers?.google));
+      } catch {
+        if (active) setGoogleEnabled(false);
+      }
+    }
+    void loadProviders();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleGoogleLink() {
+    setGoogleResult(null);
+    setGoogleLoading(true);
+    try {
+      await signIn('google', {
+        callbackUrl: '/account',
+        [GOOGLE_LINK_START_FIELD]: GOOGLE_LINK_START_VALUE,
+      });
+    } catch {
+      setGoogleResult('failed');
+    } finally {
+      setGoogleLoading(false);
+    }
+  }
 
   useEffect(() => {
     if (accountDeleted) return;
@@ -90,22 +223,22 @@ export default function AccountPage() {
 
   async function handlePasswordSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setPasswordError('');
+    setPasswordError(null);
     setPasswordSuccess('');
 
     if (!currentPassword) {
-      setPasswordError(t('password.currentRequired'));
+      setPasswordError({ code: 'CURRENT_PASSWORD_REQUIRED' });
       return;
     }
 
     if (newPassword !== confirmPassword) {
-      setPasswordError(tAuth('common.passwordsMismatch'));
+      setPasswordError({ code: 'PASSWORDS_MISMATCH' });
       return;
     }
 
     const issue = getPasswordIssue(newPassword);
     if (issue) {
-      setPasswordError(tAuth(`password.${issue}`, PASSWORD_MESSAGE_VALUES));
+      setPasswordError({ code: 'PASSWORD_INVALID', issue });
       return;
     }
 
@@ -116,18 +249,18 @@ export default function AccountPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ currentPassword, newPassword }),
       });
-      const data = (await res.json()) as { error?: string; message?: string };
       if (!res.ok) {
-        setPasswordError(data.error || t('page.loadError'));
+        setPasswordError(await readAccountError(res, { code: 'PASSWORD_UPDATE_FAILED' }));
         return;
       }
+      const data = (await res.json()) as { message?: string };
 
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
       setPasswordSuccess(data.message || t('password.success'));
     } catch {
-      setPasswordError(t('page.loadError'));
+      setPasswordError({ code: 'PASSWORD_UPDATE_FAILED' });
     } finally {
       setPasswordLoading(false);
     }
@@ -137,7 +270,7 @@ export default function AccountPage() {
     event.preventDefault();
     if (!profile) return;
 
-    setDeleteError('');
+    setDeleteError(null);
     setDeleteLoading(true);
     try {
       const payload = profile.hasPassword
@@ -148,9 +281,8 @@ export default function AccountPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = (await res.json()) as { error?: string; success?: boolean };
       if (!res.ok) {
-        setDeleteError(data.error || t('page.loadError'));
+        setDeleteError(await readAccountError(res, { code: 'DELETE_FAILED' }));
         return;
       }
 
@@ -163,7 +295,7 @@ export default function AccountPage() {
       router.push('/login?deleted=true');
       router.refresh();
     } catch {
-      setDeleteError(t('page.loadError'));
+      setDeleteError({ code: 'DELETE_FAILED' });
     } finally {
       setDeleteLoading(false);
     }
@@ -206,7 +338,9 @@ export default function AccountPage() {
     return (
       <div className="py-8 sm:py-12">
         <div className="max-w-xl mx-auto bg-card border border-border rounded-3xl shadow-soft p-6 sm:p-8 space-y-4 text-center">
-          <p className="text-sm sm:text-base text-red-600">{profileError || t('page.loadError')}</p>
+          <p className="text-sm sm:text-base text-red-600">
+            {errorText(profileError ?? { code: 'LOAD_FAILED' })}
+          </p>
           <div className="flex justify-center gap-3">
             <button
               type="button"
@@ -295,6 +429,27 @@ export default function AccountPage() {
               <dd className="font-medium text-foreground mt-0.5">{createdDate}</dd>
             </div>
           </dl>
+          {!profile.isGuest && (profile.hasGoogle || googleEnabled) && (
+            <div className="space-y-2">
+              {profile.hasGoogle ? (
+                <p className="text-sm text-muted-foreground">{t('google.linked')}</p>
+              ) : (
+                <button
+                  type="button"
+                  disabled={googleLoading}
+                  onClick={handleGoogleLink}
+                  className="px-4 py-2 rounded-xl border border-border text-sm font-semibold hover:bg-muted disabled:opacity-50"
+                >
+                  {t('google.link')}
+                </button>
+              )}
+              {googleResult === 'expired' && <p role="alert">{t('google.expired')}</p>}
+              {googleResult === 'unverified' && <p role="alert">{t('google.unverified')}</p>}
+              {googleResult === 'email-mismatch' && <p role="alert">{t('google.emailMismatch')}</p>}
+              {googleResult === 'conflict' && <p role="alert">{t('google.conflict')}</p>}
+              {googleResult === 'failed' && <p role="alert">{t('google.failed')}</p>}
+            </div>
+          )}
         </section>
 
         {profile.isGuest && (
@@ -429,7 +584,7 @@ export default function AccountPage() {
 
                   {passwordError && (
                     <div className="bg-red-50 text-red-700 px-4 py-3 rounded-xl text-sm">
-                      {passwordError}
+                      {errorText(passwordError)}
                     </div>
                   )}
 
@@ -459,8 +614,19 @@ export default function AccountPage() {
           </section>
         )}
 
+        {/* The only active administrator keeps the account: the shop needs one. The server
+            refuses the deletion as well; this only replaces a form that cannot succeed. */}
+        {!profile.isGuest && profile.isOnlyAdmin && (
+          <section className="bg-card border border-border rounded-3xl shadow-soft p-5 sm:p-6">
+            <p className="flex items-center gap-2 text-sm text-muted-foreground">
+              <ShieldAlert className="w-5 h-5 shrink-0" aria-hidden="true" />
+              <span>{t('delete.onlyAdmin')}</span>
+            </p>
+          </section>
+        )}
+
         {/* Delete Account: a guest is removed by cleanup, not from this page */}
-        {!profile.isGuest && (
+        {!profile.isGuest && !profile.isOnlyAdmin && (
           <section className="bg-card border border-red-200 rounded-3xl shadow-soft p-5 sm:p-6 space-y-4">
             <div className="flex items-center gap-2 text-red-700">
               <ShieldAlert className="w-5 h-5 shrink-0" aria-hidden="true" />
@@ -526,7 +692,7 @@ export default function AccountPage() {
 
               {deleteError && (
                 <div className="bg-red-50 text-red-700 px-4 py-3 rounded-xl text-sm">
-                  {deleteError}
+                  {errorText(deleteError)}
                 </div>
               )}
 

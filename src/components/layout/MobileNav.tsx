@@ -20,14 +20,22 @@ const anonymousNavItems = [
   { href: '/login', label: 'login', icon: LogIn, emoji: '🔐' },
 ] as const;
 
+// Pages that render no bottom navigation at any width.
+const PATHS_WITHOUT_MOBILE_NAV = ['/login', '/register', '/forgot-password', '/reset-password'];
+
+// Whether MobileNav renders on this page. Where it does, it is visible below `sm` only
+// (the `sm:hidden` class below), and the header leaves the account link to it there.
+export function isMobileNavShown(pathname: string | null) {
+  return pathname === null || !PATHS_WITHOUT_MOBILE_NAV.includes(pathname);
+}
+
 export default function MobileNav() {
   const pathname = usePathname();
   const t = useTranslations('nav');
   const { data: session } = useSession();
   const navItems = session?.user ? authenticatedNavItems : anonymousNavItems;
 
-  // Don't show nav on login/register pages
-  if (['/login', '/register', '/forgot-password', '/reset-password'].includes(pathname)) {
+  if (!isMobileNavShown(pathname)) {
     return null;
   }
 

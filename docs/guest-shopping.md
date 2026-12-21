@@ -222,7 +222,26 @@ recovers an account.
 
 ## Inactive guest cleanup
 
-No schedule is added to the repository. Run it on demand, or from an external scheduler:
+`.github/workflows/guest-cleanup.yml` runs `scripts/guest-cleanup.ts` on `master` once a day at
+03:17 UTC (`17 3 * * *`) and supports manual `workflow_dispatch` runs (with no inputs), using
+`secrets.PROD_DATABASE_URL` and the script's default 30-day inactivity threshold.
+
+- **Dry-run by default.** Both scheduled and manual runs pass `--dry-run` unless the repository
+  variable `GUEST_CLEANUP_DELETE` is set to the exact string `true`.
+- **Turning deletion on and off.** In GitHub repository settings (**Settings → Secrets and
+  variables → Actions → Variables**), set `GUEST_CLEANUP_DELETE=true` to delete eligible guests;
+  delete the variable or set any other value (including empty, `false`, `TRUE`, or `1`) to return
+  to `--dry-run` without changing code.
+- **Where counts appear.** Each run logs the selected mode (`dry-run` or `delete`) and the script's
+  single JSON line (`action`, `dryRun`, `inactiveDays`, `cutoff`, `matchedCount`, `deletedCount`),
+  and writes them to the run's GitHub Actions step summary (`$GITHUB_STEP_SUMMARY`). On failure, the
+  workflow prints only a fixed message so database details are never exposed in public logs.
+- **Why GitHub Actions and not Vercel Cron.** Vercel Cron requires adding a public HTTP endpoint on
+  production and configuring a new `CRON_SECRET` in Vercel env. GitHub Actions reuses the existing
+  `PROD_DATABASE_URL` secret, runs `scripts/guest-cleanup.ts` unchanged, adds no HTTP surface, and
+  needs no new secrets or Vercel env changes.
+
+To run it manually against a local or configured database:
 
 ```sh
 npm run db:cleanup-guests -- --dry-run            # count only

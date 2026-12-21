@@ -5,7 +5,7 @@ import { GoogleTextUnavailableError } from './text-ai-errors';
 
 // Exercise the installed SDK, not an SDK double: request-level retryOptions alone must not give
 // false assurance about transport attempts or erase the structured status needed by our policy.
-const PRIMARY = 'gemini-3.8-flash';
+const PRIMARY = 'gemini-helium';
 const FALLBACK = 'gemini-2.5-flash';
 const PRIVATE = 'synthetic-private-do-not-log';
 const successfulReply = () =>
@@ -13,13 +13,13 @@ const successfulReply = () =>
     JSON.stringify({ candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] } }] }),
     { status: 200, headers: { 'Content-Type': 'application/json' } }
   );
-const unavailableReply = (status: number) =>
+const unavailableReply = (status: number, message = PRIVATE) =>
   new Response(
     JSON.stringify({
       error: {
         code: status,
         status: status === 429 ? 'RESOURCE_EXHAUSTED' : 'UNAVAILABLE',
-        message: PRIVATE,
+        message,
       },
     }),
     { status, headers: { 'Content-Type': 'application/json' } }
@@ -41,6 +41,28 @@ afterEach(() => {
 });
 
 describe('real Google SDK transport retry boundary (no network)', () => {
+  it('keeps server deadlines inside the budget and logs the last rejection before stopping', async () => {
+    const deadlines: string[] = [];
+    const message = 'The model is overloaded. Please try again later.';
+    const fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      deadlines.push(new Headers(init?.headers).get('X-Server-Timeout')!);
+      // After 750 ms jitter the retry has 14.5 s left. No third attempt can fit.
+      await new Promise((resolve) => setTimeout(resolve, deadlines.length === 1 ? 14_750 : 5_000));
+      return unavailableReply(503, message);
+    });
+    vi.stubGlobal('fetch', fetch);
+    const pending = expect(run()).rejects.toBeInstanceOf(GoogleTextUnavailableError);
+    await vi.runAllTimersAsync();
+    await pending;
+    expect(deadlines).toEqual(['15', '14']);
+    expect(console.info).toHaveBeenLastCalledWith({
+      code: '503',
+      attempt: 2,
+      status: 'UNAVAILABLE',
+      message,
+    });
+  });
+
   it.each([503, 429])(
     'caps HTTP %i at three actual fetches and returns safe 503',
     async (status) => {
@@ -51,6 +73,12 @@ describe('real Google SDK transport retry boundary (no network)', () => {
       await pending;
       expect(fetch).toHaveBeenCalledTimes(3);
       expect(console.info).toHaveBeenCalledTimes(3);
+      expect(console.info).toHaveBeenLastCalledWith({
+        code: String(status),
+        attempt: 3,
+        status: status === 429 ? 'RESOURCE_EXHAUSTED' : 'UNAVAILABLE',
+        message: '[redacted]',
+      });
       expect(JSON.stringify(vi.mocked(console.info).mock.calls)).not.toContain(PRIVATE);
     }
   );
@@ -90,5 +118,71 @@ describe('real Google SDK transport retry boundary (no network)', () => {
     await vi.runAllTimersAsync();
     await pending;
     expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  describe('for a caller that may pay for one request only', () => {
+    const claim = vi.fn(async () => undefined);
+    const runClaimed = () =>
+      generateGoogleText({ apiKey: 'synthetic-sdk-transport-key', prompt: PRIVATE, claim });
+    beforeEach(() => {
+      claim.mockReset().mockResolvedValue(undefined);
+      vi.stubEnv('GOOGLE_TEXT_MODEL_FALLBACK', FALLBACK);
+    });
+
+    it.each([
+      ['HTTP 503', async () => unavailableReply(503)],
+      ['HTTP 504', async () => unavailableReply(504)],
+      ['no answer in time', () => new Promise<Response>(() => undefined)],
+      [
+        'a connection timeout',
+        async () => {
+          throw new TypeError('fetch failed', { cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } });
+        },
+      ],
+      [
+        'a reset connection',
+        async () => {
+          throw new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } });
+        },
+      ],
+    ])('one fetch after %s, without the fallback', async (_name, answer) => {
+      const fetch = vi.fn(answer);
+      vi.stubGlobal('fetch', fetch);
+      const pending = expect(runClaimed()).rejects.toThrow();
+      await vi.runAllTimersAsync();
+      await pending;
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(claim).toHaveBeenCalledTimes(1);
+    });
+
+    it('repeats a 429 under one claim, but stops at the first outcome that may be billed', async () => {
+      const replies = [429, 503, 200];
+      const fetch = vi.fn(async () => unavailableReply(replies.shift()!));
+      vi.stubGlobal('fetch', fetch);
+      const pending = expect(runClaimed()).rejects.toBeInstanceOf(GoogleTextUnavailableError);
+      await vi.runAllTimersAsync();
+      await pending;
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(claim).toHaveBeenCalledTimes(1);
+      expect(console.info).toHaveBeenLastCalledWith({
+        code: '503',
+        attempt: 2,
+        status: 'UNAVAILABLE',
+        message: '[redacted]',
+      });
+    });
+
+    it('a refused claim or a wrong setting sends nothing', async () => {
+      const fetch = vi.fn();
+      vi.stubGlobal('fetch', fetch);
+      claim.mockRejectedValueOnce(new Error('taken'));
+      await expect(runClaimed()).rejects.toThrow('taken');
+      claim.mockClear();
+      vi.stubEnv('GOOGLE_TEXT_MODEL', 'not-a-model');
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      await expect(runClaimed()).rejects.toThrow();
+      expect(claim).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    });
   });
 });

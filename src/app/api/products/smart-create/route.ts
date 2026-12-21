@@ -1,9 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { isValidEmoji } from '@/lib/product-name';
-import { PRODUCT_OMIT } from '@/lib/catalog-omit';
 import { requireUser } from '@/lib/auth-guards';
-import { visibleProductsWhere } from '@/lib/product-visibility';
 import {
   checkRateLimit,
   getRequestLocale,
@@ -17,10 +14,20 @@ import {
   readBoundedJsonBody,
 } from '@/lib/ai-input-validation';
 import { estimateSmartProductPromptTokens } from '@/lib/ai-pricing';
+import type { Decision, ProductDraft } from '@/lib/product-choice';
 import { runTextAiCall } from '@/lib/text-ai-call';
-import { textAiErrorCode } from '@/lib/services/text-ai-errors';
+import { textAiErrorCode, textAiErrorLog } from '@/lib/services/text-ai-errors';
 import { analyzeSmartProduct } from '@/lib/services/ai-products';
 import { offerPendingEmoji } from '@/lib/services/pending-emoji';
+import {
+  createProductFromDraft,
+  decideByName,
+  lockProductCreation,
+  PRODUCT_CREATION_LIMIT,
+  ProductCreationLimitError,
+  readConfirmation,
+  readDraft,
+} from '@/lib/services/product-creation';
 
 export const maxDuration = 60;
 
@@ -43,14 +50,6 @@ export async function POST(request: Request) {
 
     if (dbUser.isGuest || session.user.isGuest) {
       return NextResponse.json({ error: t('api.aiQuota.guestDisabled') }, { status: 403 });
-    }
-
-    const GENERATION_LIMIT = 10;
-    if (dbUser.role !== 'ADMIN' && dbUser.createdProductsCount >= GENERATION_LIMIT) {
-      return NextResponse.json(
-        { error: t('api.products.creationLimitReached', { limit: GENERATION_LIMIT }) },
-        { status: 403 }
-      );
     }
 
     const parsedBody = await readBoundedJsonBody({
@@ -80,6 +79,91 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: t('api.products.invalidCategoryId') }, { status: 400 });
       }
       categoryId = rawCategoryId.trim();
+    }
+
+    const draft = readDraft(parsedBody.body.draft);
+    if (draft === null) {
+      return NextResponse.json({ error: t('api.products.invalidRequest') }, { status: 400 });
+    }
+    const confirmation = readConfirmation(parsedBody.body.confirmation);
+
+    // What was asked for but not created: the cards to choose from, or a request to confirm.
+    const answer = (decision: Decision, shownDraft?: ProductDraft) => {
+      if (decision.action === 'use') {
+        return NextResponse.json({
+          exists: true,
+          product: decision.card,
+          message: t('api.products.alreadyExists'),
+        });
+      }
+      const choose = decision.action === 'choose';
+      return NextResponse.json(
+        {
+          code: choose ? 'PRODUCT_CHOICE_REQUIRED' : 'PRODUCT_CONFIRMATION_REQUIRED',
+          error: t(choose ? 'api.products.choiceRequired' : 'api.products.confirmationRequired'),
+          cards: choose ? decision.cards : [],
+          // Exact cards cannot be rejected: the person takes one or renames.
+          canReject: choose && decision.reason === 'similar',
+          ...(shownDraft && { draft: shownDraft }),
+        },
+        { status: 409 }
+      );
+    };
+    const search = { name: productName, userId: dbUser.id, locale };
+    let first: Decision;
+    try {
+      first = await decideByName({ ...search, draft, confirmation });
+    } catch (error) {
+      // Rule 1: "the search failed" is never read as "nothing found".
+      console.error('Error searching before a product creation:', textAiErrorCode(error));
+      return NextResponse.json(
+        { code: 'PRODUCT_SEARCH_FAILED', error: t('api.products.searchFailed') },
+        { status: 503 }
+      );
+    }
+    const confirmed =
+      first.action === 'create' || (first.action === 'analyze' && first.confirmed === true);
+    if (!confirmed) return answer(first, draft);
+
+    if (dbUser.role !== 'ADMIN' && dbUser.createdProductsCount >= PRODUCT_CREATION_LIMIT) {
+      throw new ProductCreationLimitError('Product creation limit reached');
+    }
+
+    // Searches once more under the lock: the AI names may match a card, and another request may
+    // have created the same product since the first search.
+    const create = async (
+      confirmedDraft: ProductDraft,
+      ai?: { promptVersion: string; model: string }
+    ) => {
+      const outcome = await prisma.$transaction(async (tx) => {
+        await lockProductCreation(tx, dbUser);
+        const decision = await decideByName({
+          ...search,
+          draft: confirmedDraft,
+          confirmation: confirmation && { ...confirmation, draft: confirmedDraft },
+          db: tx,
+        });
+        if (decision.action !== 'create') return { decision };
+        return { product: await createProductFromDraft(tx, dbUser, confirmedDraft) };
+      });
+      if (!outcome.product) return answer(outcome.decision, confirmedDraft);
+      return NextResponse.json({
+        product: outcome.product,
+        emojiOffer: await offerPendingEmoji(dbUser.id, [outcome.product.id]),
+        ...ai,
+        message: t('api.products.created'),
+      });
+    };
+
+    if (draft) {
+      const draftCategory = await prisma.category.findUnique({
+        where: { id: draft.categoryId },
+        select: { id: true },
+      });
+      if (!draftCategory) {
+        return NextResponse.json({ error: t('api.products.invalidCategoryId') }, { status: 400 });
+      }
+      return await create(draft);
     }
 
     const userLimit = await checkRateLimit({
@@ -128,87 +212,25 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error: t('api.products.categoryNotFound', { category: aiResult.categoryName }),
-          aiSuggestion: aiResult,
         },
         { status: 400 }
       );
     }
 
-    // Check if a product visible to this user already exists; another user's private product
-    // must not be returned (it would leak its id and creator).
-    const existingProduct = await prisma.product.findFirst({
-      where: {
-        AND: [
-          visibleProductsWhere(dbUser.id),
-          {
-            OR: [
-              { name: aiResult.nameRu },
-              { nameEn: aiResult.nameEn },
-              { name: productName },
-              { nameEn: productName },
-            ],
-          },
-        ],
-      },
-      omit: PRODUCT_OMIT,
-      include: {
-        category: true,
-      },
-    });
-
-    if (existingProduct) {
-      return NextResponse.json({
-        exists: true,
-        product: existingProduct,
-        promptVersion,
-        model,
-        message: t('api.products.alreadyExists'),
-      });
-    }
-
-    const isGlobal = dbUser.role === 'ADMIN';
-
-    // Create the product
-    const newProduct = await prisma.product.create({
-      data: {
-        name: aiResult.nameRu,
-        nameEn: aiResult.nameEn,
-        emoji: isValidEmoji(aiResult.emoji) ? aiResult.emoji : '📦',
-        categoryId: category.id,
-        isCustom: false,
-        imageUrl: null,
-        emojiPending: true,
-        isGlobal: isGlobal,
-        createdById: dbUser.id,
-      },
-      omit: PRODUCT_OMIT,
-      include: {
-        category: true,
-      },
-    });
-
-    if (dbUser.role !== 'ADMIN') {
-      await prisma.user.update({
-        where: { id: dbUser.id },
-        data: { createdProductsCount: { increment: 1 } },
-      });
-    }
-
-    return NextResponse.json({
-      product: newProduct,
-      aiSuggestion: aiResult,
-      needsCustomEmoji: aiResult.needsCustomEmoji,
-      customEmojiGenerated: false,
-      ...(isGlobal && { emojiOffer: await offerPendingEmoji(dbUser.id, [newProduct.id]) }),
-      promptVersion,
-      model,
-      message: t('api.products.created'),
-    });
+    const aiDraft = readDraft({ ...aiResult, categoryId: category.id });
+    if (!aiDraft) throw new Error('Unusable smart product names');
+    return await create(aiDraft, { promptVersion, model });
   } catch (error) {
     if (error instanceof AiInputTooLargeError) {
       return NextResponse.json({ error: t('api.products.payloadTooLarge') }, { status: 413 });
     }
-    console.error('Error in smart product creation:', textAiErrorCode(error));
+    if (error instanceof ProductCreationLimitError) {
+      return NextResponse.json(
+        { error: t('api.products.creationLimitReached', { limit: PRODUCT_CREATION_LIMIT }) },
+        { status: 403 }
+      );
+    }
+    console.error('Error in smart product creation:', textAiErrorLog(error));
     return NextResponse.json({ error: t('api.products.createFailed') }, { status: 500 });
   }
 }

@@ -33,7 +33,6 @@ export async function PUT(
     const {
       name,
       nameEn,
-      emoji,
       categoryId,
       isCustom,
       imageUrl,
@@ -68,7 +67,7 @@ export async function PUT(
     const product = await prisma.$transaction(async (tx) => {
       let pictureData: Prisma.ProductUpdateInput = {};
       let mainImageData: Prisma.ProductUpdateInput = {};
-      if (versionedImage || legacyImage || editsDictionary) {
+      if (versionedImage || legacyImage || editsDictionary || Array.isArray(variants)) {
         await tx.$queryRaw`SELECT id FROM products WHERE id = ${productId} FOR UPDATE`;
         const stored = await tx.product.findUnique({
           where: { id: productId },
@@ -131,7 +130,6 @@ export async function PUT(
         data: {
           ...(name && { name }),
           ...(nameEn && { nameEn }),
-          ...(emoji && { emoji }),
           ...(categoryId && { categoryId }),
           ...mainImageData,
           ...pictureData,
@@ -142,7 +140,8 @@ export async function PUT(
       if (Array.isArray(variants)) {
         const existingVariants = await tx.productVariant.findMany({
           where: { productId },
-          select: { id: true },
+          select: { id: true, name: true, nameEn: true },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         });
 
         const incoming = variants
@@ -151,27 +150,40 @@ export async function PUT(
             id: variant.id as string | undefined,
             name: variant.name as string,
             nameEn: variant.nameEn as string,
-            emoji: variant.emoji as string | undefined,
           }));
 
-        const incomingIds = new Set(incoming.map((variant) => variant.id).filter(Boolean));
-        const toDelete = existingVariants.filter((variant) => !incomingIds.has(variant.id));
+        // The form sends a new variant without an id, so a repeated save names a row that is
+        // already stored only by its names. Rows named by id are taken first; then each variant
+        // without an id takes one free row with the same names. Removing a variant and adding one
+        // with the same names in one save sends the same body, so by rule the stored variant stays
+        // with its id, picture and favorites. To replace it, the removal is saved first.
+        const unclaimed = new Map(existingVariants.map((variant) => [variant.id, variant]));
+        for (const variant of incoming) {
+          if (variant.id) unclaimed.delete(variant.id);
+        }
+        const toSave = incoming.filter((variant) => {
+          if (variant.id) return true;
+          const stored = [...unclaimed.values()].find(
+            ({ name, nameEn }) => name === variant.name && nameEn === variant.nameEn
+          );
+          // A matched row already holds both names: there is nothing to write.
+          return !(stored && unclaimed.delete(stored.id));
+        });
 
-        for (const variant of toDelete) {
+        for (const variant of unclaimed.values()) {
           const usedCount = await tx.item.count({ where: { variantId: variant.id } });
           if (usedCount === 0) {
             await tx.productVariant.delete({ where: { id: variant.id } });
           }
         }
 
-        for (const variant of incoming) {
+        for (const variant of toSave) {
           if (variant.id) {
             await tx.productVariant.updateMany({
               where: { id: variant.id, productId },
               data: {
                 name: variant.name,
                 nameEn: variant.nameEn,
-                emoji: variant.emoji || '📦',
               },
             });
           } else {
@@ -179,7 +191,7 @@ export async function PUT(
               data: {
                 name: variant.name,
                 nameEn: variant.nameEn,
-                emoji: variant.emoji || '📦',
+                emoji: '',
                 productId,
               },
             });

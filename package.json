@@ -31,6 +31,7 @@
     "test:account-delete-postgres": "tsx scripts/test-account-delete-postgres.ts",
     "test:legacy-locales-postgres": "tsx scripts/test-emoji-legacy-ru-locales-postgres.ts",
     "test:localized-pictures-postgres": "tsx scripts/test-localized-pictures-backfill-postgres.ts",
+    "test:category-sections-postgres": "tsx scripts/test-category-sections-postgres.ts",
     "test:queue-replace-postgres": "tsx scripts/test-emoji-queue-replace-postgres.ts",
     "test:items-postgres": "tsx scripts/test-item-duplicates-postgres.ts",
     "test:repair-postgres": "tsx scripts/test-item-repair-postgres.ts",
@@ -54,6 +55,7 @@
     "audit:prod": "npm audit --omit=dev --audit-level=high",
     "audit:all": "tsx scripts/audit-check.ts",
     "audit:catalog-images": "tsx scripts/audit-catalog-images.ts",
+    "report:missing-pictures": "tsx scripts/report-missing-pictures.ts",
     "db:repair-catalog-images": "tsx scripts/repair-catalog-images.ts",
     "test:repair-catalog-postgres": "tsx scripts/test-catalog-image-repair-postgres.ts",
     "check": "prisma generate && npm run typecheck && npm run lint && npm run test",
@@ -91,7 +93,7 @@
     "mysql2": "^3.24.4"
   },
   "dependencies": {
-    "@google/genai": "^1.52.0",
+    "@google/genai": "^3.9.0",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "@tanstack/react-query": "^5.108.4",
@@ -99,7 +101,7 @@
     "@uploadthing/react": "^7.3.3",
     "bcryptjs": "^3.0.3",
     "clsx": "^2.1.1",
-    "dotenv": "^17.3.1",
+    "dotenv": "^18.0.10",
     "emojibase": "^17.0.0",
     "emojibase-data": "^17.0.0",
     "fuse.js": "^7.5.0",

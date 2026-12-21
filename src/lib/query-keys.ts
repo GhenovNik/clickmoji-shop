@@ -1,7 +1,7 @@
 const listPrefix = () => ['list'] as const;
 
 // React Query keys for server state, in one place so that a mutation and the queries it changes
-// cannot drift apart. Prefix keys (`products()`, `search()`) match every query below them.
+// cannot drift apart. Prefix keys (`products()`, `categoryProducts()`, `search()`) match every query below them.
 export const queryKeys = {
   lists: () => ['lists'] as const,
   listPrefix,
@@ -11,6 +11,9 @@ export const queryKeys = {
   categories: () => ['categories'] as const,
   products: () => ['products'] as const,
   categoryProducts: (categoryId: string) => ['products', categoryId] as const,
+  // The server sorts by the interface language, so a fetched order belongs to one language.
+  categoryProductsIn: (categoryId: string, locale: string) =>
+    ['products', categoryId, locale] as const,
   search: () => ['search'] as const,
   // Search ranks by the interface language, so results are cached per language.
   searchQuery: (query: string, locale: string) => ['search', query, locale] as const,

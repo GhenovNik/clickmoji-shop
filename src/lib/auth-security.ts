@@ -17,8 +17,43 @@ type RateLimitOptions = {
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const rateLimitStore = new Map<string, RateLimitEntry>();
 let lastCleanup = Date.now();
-const upstashUrl = process.env.UPSTASH_REDIS_REST_URL;
-const upstashToken = process.env.UPSTASH_REDIS_REST_TOKEN;
+const upstashUrl = process.env.UPSTASH_REDIS_REST_URL?.trim();
+const upstashToken = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
+
+// Route bundles can load separate copies of this module in the same server instance.
+const instance = globalThis as typeof globalThis & { clickmojiRedisConfigWarned?: boolean };
+
+class RedisConfigurationError extends Error {}
+class RedisResponseError extends Error {}
+
+function reportRedisFailure(error: unknown) {
+  // Node fetch wraps DNS errors in TypeError.cause. Never print the host or the raw error.
+  const causes = [error, (error as Error | null)?.cause];
+  const codes = causes.map((reason) => (reason as NodeJS.ErrnoException | null)?.code);
+  const dnsFailure =
+    codes.includes('ENOTFOUND') ||
+    causes.some(
+      (reason) =>
+        reason instanceof Error &&
+        !(reason instanceof SyntaxError) &&
+        /\bENOTFOUND\b/.test(reason.message)
+    );
+  if (error instanceof RedisConfigurationError || dnsFailure) {
+    if (instance.clickmojiRedisConfigWarned) return;
+    instance.clickmojiRedisConfigWarned = true;
+    const reason = error instanceof RedisConfigurationError ? error.message : 'ENOTFOUND';
+    console.warn(
+      `Upstash Redis configuration error (${reason}): ` +
+        'check UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN. ' +
+        'Using per-instance memory for rate limits.'
+    );
+    return;
+  }
+  const knownCodes = ['EAI_AGAIN', 'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT'];
+  const code = knownCodes.find((value) => codes.includes(value));
+  const detail = error instanceof RedisResponseError ? error.message : (code ?? 'request failed');
+  console.error('Distributed rate limit failed, using memory fallback:', detail);
+}
 
 function cleanupRateLimitStore(now: number) {
   if (now - lastCleanup < 60_000) {
@@ -63,9 +98,35 @@ export function getClientIp(request: Request): string {
   return 'unknown';
 }
 
+/**
+ * Reads the INCR, PTTL, PEXPIRE answers and throws on anything else. A failed PEXPIRE counts too:
+ * without it the key never expires. The messages are logged, so they carry neither the key (it
+ * holds an email or an IP) nor the text of Upstash.
+ */
+function readPipelineCounter(body: unknown): { count: number; ttl: number } {
+  if (!Array.isArray(body) || body.length !== 3) {
+    throw new RedisResponseError('Upstash rate limit answer is not three command results');
+  }
+  const answers = body as Array<{ result?: unknown; error?: unknown } | null>;
+  if (answers.some((answer) => !answer || answer.error !== undefined)) {
+    throw new RedisResponseError('Upstash rate limit command failed');
+  }
+  const [count, ttl, expirySet] = answers.map((answer) => answer?.result);
+  if (
+    !Number.isSafeInteger(count) ||
+    (count as number) < 1 ||
+    !Number.isFinite(ttl) ||
+    // 0 is normal: NX leaves the expiry a key already has.
+    (expirySet !== 0 && expirySet !== 1)
+  ) {
+    throw new RedisResponseError('Upstash rate limit answer has unusable values');
+  }
+  return { count: count as number, ttl: ttl as number };
+}
+
 async function checkRateLimitUpstash({ key, limit, windowMs }: RateLimitOptions) {
   if (!upstashUrl || !upstashToken) {
-    return null;
+    throw new RedisConfigurationError('missing REST URL or token');
   }
 
   const response = await fetch(`${upstashUrl}/pipeline`, {
@@ -80,15 +141,19 @@ async function checkRateLimitUpstash({ key, limit, windowMs }: RateLimitOptions)
       ['PEXPIRE', key, windowMs, 'NX'],
     ]),
     cache: 'no-store',
+    // An address that does not answer must not hold every limited request (AGE-1542).
+    signal: AbortSignal.timeout(1000),
   });
 
+  if (response.status === 401 || response.status === 403) {
+    throw new RedisConfigurationError(`HTTP ${response.status}`);
+  }
   if (!response.ok) {
-    throw new Error(`Upstash rate limit request failed with status ${response.status}`);
+    throw new RedisResponseError(`HTTP ${response.status}`);
   }
 
-  const data = (await response.json()) as Array<{ result?: number; error?: string }>;
-  const count = Number(data[0]?.result ?? 0);
-  const ttl = Number(data[1]?.result ?? -1);
+  // A pipeline answers HTTP 200 even when one of its commands failed.
+  const { count, ttl } = readPipelineCounter(await response.json().catch(() => null));
   const now = Date.now();
   const resetAt = now + (ttl > 0 ? ttl : windowMs);
 
@@ -139,12 +204,16 @@ export function getRequestLocale(request: Request): Locale {
 
 /** The same resolution from request headers alone (cookie, then Accept-Language). */
 export function localeFromHeaders(headers: Pick<Headers, 'get'>): Locale {
+  return resolveLocale(...localePreferences(headers));
+}
+
+export function localePreferences(headers: Pick<Headers, 'get'>) {
   const saved = (headers.get('cookie') ?? '')
     .split(';')
     .map((part) => part.trim())
     .find((part) => part.startsWith(`${LOCALE_COOKIE}=`))
     ?.slice(LOCALE_COOKIE.length + 1);
-  return resolveLocale(saved, headers.get('accept-language'));
+  return [saved, headers.get('accept-language')] as const;
 }
 
 /** A translator over every namespace for code that runs outside React (routes, emails). */
@@ -154,15 +223,11 @@ export function getServerTranslator(locale: Locale) {
 
 export async function checkRateLimit(options: RateLimitOptions) {
   try {
-    const distributed = await checkRateLimitUpstash(options);
-    if (distributed) {
-      return distributed;
-    }
+    return await checkRateLimitUpstash(options);
   } catch (error) {
-    console.error('Distributed rate limit failed, using memory fallback:', error);
+    reportRedisFailure(error);
+    return checkRateLimitMemory(options);
   }
-
-  return checkRateLimitMemory(options);
 }
 
 // Callers that do not pass a locale yet keep the Russian text they always got.

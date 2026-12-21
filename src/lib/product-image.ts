@@ -47,7 +47,7 @@ export function localizedImagesOf(raw: unknown, languages?: readonly string[]): 
  * 2. the main picture, when it has no text or its text is in this language;
  * 3. the fallback language's entry (or its main picture, when that is in the fallback language);
  * 4. the main picture, whatever its text;
- * 5. no candidate: the caller shows the emoji.
+ * 5. no candidate: the caller shows the placeholder.
  */
 export function productPictureChoices(picture: ProductPicture, locale: string) {
   const main = filledUrl(picture.imageUrl);
@@ -82,7 +82,7 @@ export function productPictureUrls(picture: ProductPicture): string[] {
 }
 
 /**
- * The picture to show for `locale`, or null for the emoji. With `isAvailable`, the chain is
+ * The picture to show for `locale`, or null for the placeholder. With `isAvailable`, the chain is
  * filtered to available pictures; when none of them is available, any available picture of the
  * product is used; when none is, the result is null.
  */

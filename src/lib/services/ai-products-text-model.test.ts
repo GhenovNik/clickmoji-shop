@@ -62,7 +62,7 @@ const SERVICES = [
     run: () =>
       parseShoppingListText({
         apiKey: 'synthetic-key',
-        text: 'Milk 2L',
+        lines: ['Milk 2L'],
         categories: CATEGORIES,
       }),
   },
@@ -87,19 +87,19 @@ afterEach(() => {
 describe('text services pass the resolved model to the SDK', () => {
   for (const service of SERVICES) {
     it(`${service.name} uses GOOGLE_TEXT_MODEL and requests JSON output`, async () => {
-      process.env[GOOGLE_TEXT_MODEL_ENV] = 'gemini-3.8-flash';
+      process.env[GOOGLE_TEXT_MODEL_ENV] = 'gemini-3.5-flash-lite';
       sdk.responseText = service.responseText;
 
       const result = await service.run();
 
       expect(sdk.calls).toHaveLength(1);
-      expect(sdk.calls[0]?.model).toBe('gemini-3.8-flash');
+      expect(sdk.calls[0]?.model).toBe('gemini-3.5-flash-lite');
       expect(sdk.calls[0]?.config).toMatchObject({
         responseMimeType: 'application/json',
-        httpOptions: { timeout: 8_000, retryOptions: { attempts: 1 } },
+        httpOptions: { timeout: 15_000, retryOptions: { attempts: 1 } },
         abortSignal: { aborted: false },
       });
-      expect(result.model).toBe('gemini-3.8-flash');
+      expect(result.model).toBe('gemini-3.5-flash-lite');
     });
 
     it(`${service.name} falls back to the default model`, async () => {

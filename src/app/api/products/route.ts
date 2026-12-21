@@ -90,7 +90,6 @@ export async function POST(request: Request) {
     const {
       name,
       nameEn,
-      emoji,
       categoryId,
       isCustom,
       imageUrl,
@@ -99,17 +98,9 @@ export async function POST(request: Request) {
       variants,
     } = body;
 
-    // An emoji is required unless a custom image is supplied.
     if (!name || !nameEn || !categoryId) {
       return NextResponse.json(
         { error: await apiText(request, 'productFieldsRequired') },
-        { status: 400 }
-      );
-    }
-
-    if (!isCustom && !emoji) {
-      return NextResponse.json(
-        { error: await apiText(request, 'productEmojiRequired') },
         { status: 400 }
       );
     }
@@ -120,7 +111,7 @@ export async function POST(request: Request) {
       data: {
         name,
         nameEn,
-        emoji,
+        emoji: '',
         categoryId,
         isCustom: isCustom || false,
         imageUrl: imageUrl || null,
@@ -134,7 +125,7 @@ export async function POST(request: Request) {
                 .map((variant) => ({
                   name: variant.name,
                   nameEn: variant.nameEn,
-                  emoji: variant.emoji || '📦',
+                  emoji: '',
                 })),
             }
           : undefined,

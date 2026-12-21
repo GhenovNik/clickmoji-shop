@@ -1,0 +1,52 @@
+import { localizedName } from '@/lib/catalog-name';
+import { productImageUrl, type CatalogLocale } from '@/lib/product-image';
+
+// The one shape of an existing product or variant in hints and answers (AGE-1979). The picture is
+// chosen from the stored fields by `productImageUrl`; a stored Unicode emoji is never a part of it.
+
+/** `exact`: the same words; `words`: every typed word is in the name; `fuzzy`: only similar. */
+export type CardMatch = 'exact' | 'words' | 'fuzzy';
+
+export type CardVariant = {
+  id: string;
+  name: string;
+  nameEn: string;
+  imageUrl: string | null;
+  imageTextLocale: string | null;
+  localizedImages: unknown;
+};
+
+export type ProductCard = CardVariant & {
+  isCustom: boolean;
+  category: {
+    id: string;
+    name: string;
+    nameEn: string;
+    emoji: string;
+    isCustom: boolean;
+    imageUrl: string | null;
+  };
+  variants: CardVariant[];
+  match: CardMatch;
+  /** The variant whose name matched, or null when the product itself did. */
+  matchedVariant: CardVariant | null;
+};
+
+/** The id a person accepts or rejects: the variant's when the card is a variant. */
+export function cardId(card: Pick<ProductCard, 'id' | 'matchedVariant'>): string {
+  return card.matchedVariant?.id ?? card.id;
+}
+
+/** "Product" or "Product (Variant)" in the interface language. */
+export function cardName(card: ProductCard, locale: CatalogLocale): string {
+  const product = localizedName(card, locale);
+  return card.matchedVariant
+    ? `${product} (${localizedName(card.matchedVariant, locale)})`
+    : product;
+}
+
+/** The variant's own picture, then the product's, then null for the placeholder. */
+export function cardImageUrl(card: ProductCard, locale: CatalogLocale): string | null {
+  const own = card.matchedVariant && productImageUrl(card.matchedVariant, locale);
+  return own || productImageUrl(card, locale);
+}

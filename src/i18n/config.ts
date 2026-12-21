@@ -10,8 +10,15 @@ export function isLocale(value: unknown): value is Locale {
   return typeof value === 'string' && (locales as readonly string[]).includes(value);
 }
 
-export function resolveLocale(cookieValue: string | undefined, acceptLanguage: string | null) {
-  if (isLocale(cookieValue)) return cookieValue;
+// A single API message can support more languages than the full application.
+export function resolveLocale<T extends string = never>(
+  cookieValue: string | undefined,
+  acceptLanguage: string | null,
+  extra: readonly T[] = []
+): Locale | T {
+  const supported = (value: string | undefined): value is Locale | T =>
+    isLocale(value) || extra.some((language) => language === value);
+  if (supported(cookieValue)) return cookieValue;
 
   const preferred = (acceptLanguage ?? '')
     .split(',')
@@ -26,5 +33,5 @@ export function resolveLocale(cookieValue: string | undefined, acceptLanguage: s
     .filter((entry) => entry.language && !Number.isNaN(entry.q) && entry.q > 0)
     .sort((a, b) => b.q - a.q);
 
-  return preferred.map((entry) => entry.language).find(isLocale) ?? defaultLocale;
+  return preferred.map((entry) => entry.language).find(supported) ?? defaultLocale;
 }

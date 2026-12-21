@@ -36,30 +36,27 @@ const p1: Product = {
   id: 'p1',
   name: 'Молоко',
   nameEn: 'Milk',
-  emoji: '🥛',
   isCustom: false,
   imageUrl: null,
-  variants: [{ id: 'v1', name: 'Обезжиренное', nameEn: 'Skim', emoji: '' }],
+  variants: [{ id: 'v1', name: 'Обезжиренное', nameEn: 'Skim' }],
   category,
 };
 const p2: Product = {
   id: 'p2',
   name: 'Сыр',
   nameEn: 'Cheese',
-  emoji: '🧀',
   isCustom: false,
   imageUrl: null,
-  variants: [{ id: 'v2', name: 'Копчёный', nameEn: 'Smoked', emoji: '' }],
+  variants: [{ id: 'v2', name: 'Копчёный', nameEn: 'Smoked' }],
   category,
 };
 const p3: Product = {
   id: 'p3',
   name: 'Кефир',
   nameEn: 'Kefir',
-  emoji: '🥛',
   isCustom: false,
   imageUrl: null,
-  variants: [{ id: 'v3', name: 'Обезжиренный', nameEn: 'Skim', emoji: '' }],
+  variants: [{ id: 'v3', name: 'Обезжиренный', nameEn: 'Skim' }],
   category,
 };
 
@@ -290,6 +287,115 @@ describe('guest selection saved before sign-in', () => {
     const view = mount();
     await waitFor(() => expect(view.result.current.products).toHaveLength(2));
     expect(() => view.result.current.saveSelectionForLogin()).not.toThrow();
+    view.unmount();
+  });
+});
+
+// AGE-1899 (finding 22): the server sorts by the language of the request cookie, so the order
+// belongs to a language. Switching it must fetch that order without losing the marks or the page.
+describe('switching the interface language on an open category', () => {
+  const banana: Product = { ...p1, id: 'banana', name: 'Банан', nameEn: 'Banana' };
+  const apple: Product = { ...p1, id: 'apple', name: 'Яблоко', nameEn: 'Apple' };
+  // Not sorted by any name, so an order made in the browser cannot pass for the stored one.
+  const last: Product = { ...p1, id: 'last', name: 'Авокадо', nameEn: 'Zucchini' };
+  const russianOrder = ['banana', 'apple', 'last'];
+  const englishOrder = ['apple', 'banana', 'last'];
+  let locale: 'ru' | 'en';
+  let failing: boolean;
+
+  beforeEach(() => {
+    locale = 'ru';
+    failing = false;
+    queryClient = new QueryClient({
+      // The staleTime of the application: a cached answer is not fetched again on its own.
+      defaultOptions: { queries: { retry: false, staleTime: 5 * 60 * 1000 } },
+    });
+    fetchMock = vi.fn(async () => {
+      if (failing) throw new Error('network down');
+      return Response.json(locale === 'en' ? [apple, banana, last] : [banana, apple, last]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  function mountSwitchable() {
+    const seen: Array<{ loading: boolean; count: number }> = [];
+    const view = renderHook(
+      () => {
+        const value = useProductSelection('c1');
+        seen.push({ loading: value.loading, count: value.products.length });
+        return value;
+      },
+      {
+        wrapper: ({ children }) => (
+          <NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="UTC">
+            <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+          </NextIntlClientProvider>
+        ),
+      }
+    );
+    const switchTo = (next: 'ru' | 'en') => {
+      locale = next;
+      view.rerender();
+    };
+    const order = () => view.result.current.products.map(({ id }) => id);
+    return { view, seen, switchTo, order };
+  }
+
+  it('shows the order of the new language, keeps the marks and never empties the page', async () => {
+    const { view, seen, switchTo, order } = mountSwitchable();
+    await waitFor(() => expect(order()).toEqual(russianOrder));
+    act(() => view.result.current.selectVariant(banana, 'v1'));
+    seen.length = 0;
+
+    switchTo('en');
+    await waitFor(() => expect(order()).toEqual(englishOrder));
+    expect(view.result.current.selectedProducts).toEqual(new Set(['banana']));
+    expect(view.result.current.selectedVariants).toEqual({ banana: 'v1' });
+
+    switchTo('ru');
+    await waitFor(() => expect(order()).toEqual(russianOrder));
+    expect(view.result.current.selectedProducts).toEqual(new Set(['banana']));
+    expect(view.result.current.selectedVariants).toEqual({ banana: 'v1' });
+    expect(seen.every(({ loading, count }) => !loading && count === 3)).toBe(true);
+    view.unmount();
+  });
+
+  it('keeps the products on the page when the new order cannot be fetched', async () => {
+    const { view, switchTo, order } = mountSwitchable();
+    await waitFor(() => expect(order()).toEqual(russianOrder));
+    act(() => view.result.current.toggleProduct(banana));
+
+    failing = true;
+    switchTo('en');
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(order()).toEqual(russianOrder);
+    expect(view.result.current.loading).toBe(false);
+    expect(view.result.current.selectedProducts).toEqual(new Set(['banana']));
+    view.unmount();
+
+    // The kept order is not mistaken for a fresh English answer.
+    failing = false;
+    const again = mountSwitchable();
+    await waitFor(() => expect(again.order()).toEqual(englishOrder));
+    again.view.unmount();
+  });
+
+  it.each([
+    ['the category', () => queryKeys.categoryProducts('c1')],
+    ['all products', () => queryKeys.products()],
+  ])('refetches both languages after a change of %s', async (_name, key) => {
+    const { view, switchTo, order } = mountSwitchable();
+    await waitFor(() => expect(order()).toEqual(russianOrder));
+    switchTo('en');
+    await waitFor(() => expect(order()).toEqual(englishOrder));
+    const before = fetchMock.mock.calls.length;
+
+    await act(() => queryClient.invalidateQueries({ queryKey: key() }));
+    expect(fetchMock).toHaveBeenCalledTimes(before + 1);
+    switchTo('ru');
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(before + 2));
+    await waitFor(() => expect(order()).toEqual(russianOrder));
     view.unmount();
   });
 });

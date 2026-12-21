@@ -130,7 +130,6 @@ export async function POST(request: Request) {
         id: string;
         name: string;
         nameEn: string;
-        emoji: string;
         category: string;
       }>,
       failed: [] as Array<{ product: ProcessedProduct; reason: string }>,
@@ -152,9 +151,10 @@ export async function POST(request: Request) {
         continue;
       }
 
-      // Check if product already exists (by name or nameEn)
+      // Only the shared catalogue counts: a user's private product must not block a shared one.
       const existingProduct = await prisma.product.findFirst({
         where: {
+          isGlobal: true,
           OR: [{ name: product.nameRu }, { nameEn: product.nameEn }],
         },
       });
@@ -173,7 +173,7 @@ export async function POST(request: Request) {
           data: {
             name: product.nameRu,
             nameEn: product.nameEn,
-            emoji: product.emoji || '📦',
+            emoji: '',
             categoryId: category.id,
             isCustom: false,
             imageUrl: null,
@@ -184,7 +184,6 @@ export async function POST(request: Request) {
           id: createdProduct.id,
           name: createdProduct.name,
           nameEn: createdProduct.nameEn,
-          emoji: createdProduct.emoji,
           // The report is read in the interface language, like the import-text report.
           category: localizedName(category, getRequestLocale(request)),
         });

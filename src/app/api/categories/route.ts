@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
 import { prisma } from '@/lib/prisma';
 import { requireAdmin } from '@/lib/auth-guards';
+import { freeCategoryPosition, lockCategoryOrder } from '@/lib/services/category-order';
 
 export async function GET(request?: Request) {
   try {
@@ -53,19 +54,8 @@ export async function POST(request: Request) {
 
     // Shift existing positions and create the category atomically.
     const category = await prisma.$transaction(async (tx) => {
-      // Check whether the requested position is already occupied.
-      const existingCategory = await tx.category.findFirst({
-        where: { order },
-      });
-
-      if (existingCategory) {
-        // Shift categories at and after the requested position.
-        await tx.$executeRaw`
-          UPDATE categories
-          SET "order" = "order" + 1
-          WHERE "order" >= ${order}
-        `;
-      }
+      await lockCategoryOrder(tx);
+      await freeCategoryPosition(tx, order);
 
       // Create the category at its final position.
       return await tx.category.create({

@@ -54,7 +54,6 @@ test.describe('Client state ownership', () => {
             id: 'product-1',
             name: 'Молоко',
             nameEn: 'Milk',
-            emoji: '🥛',
             isCustom: false,
             imageUrl: null,
             variants: [],

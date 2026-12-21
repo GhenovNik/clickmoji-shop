@@ -10,6 +10,7 @@ datasource db {
 model User {
   id                   String    @id @default(cuid())
   email                String    @unique
+  googleSubject        String?   @unique
   name                 String?
   password             String?
   image                String?
@@ -27,6 +28,7 @@ model User {
   createdProducts  Product[]         @relation("UserCreatedProducts")
   aiUsage          AiUsageCounter[]
   funnelEvents     FunnelEvent[]
+  importRequests   ImportRequest[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -67,6 +69,30 @@ model AiUsageCounter {
 
   @@id([userId, windowStart])
   @@map("ai_usage_counters")
+}
+
+// What one step of the text import has already done (AGE-1979): a repeat of the step on any server
+// instance neither writes nor pays again. Temporary: expired rows are deleted by later imports.
+model ImportRequest {
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Made by the import window for one step; contains the time it was made.
+  requestId      String
+  // Hash of the list, the lines and every choice of the person: another content is another step.
+  fingerprint    String
+  // The report of the write; committed together with the list items and products it names.
+  written        Json?     @db.Json
+  // Set right before the provider is called and never cleared: no second paid call for this step.
+  parseStartedAt DateTime?
+  // The answer of the provider.
+  parse          Json?     @db.Json
+  // The final response of the step.
+  response       Json?     @db.Json
+  expiresAt      DateTime
+
+  @@id([userId, requestId])
+  @@index([expiresAt])
+  @@map("import_requests")
 }
 
 // Shared monthly monetary AI spend across all users and instances (src/lib/ai-budget.ts).

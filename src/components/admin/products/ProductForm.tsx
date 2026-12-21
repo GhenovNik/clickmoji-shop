@@ -16,7 +16,6 @@ interface Product {
   id: string;
   name: string;
   nameEn: string;
-  emoji: string;
   isCustom: boolean;
   imageUrl: string | null;
   imageTextLocale?: string | null;
@@ -30,7 +29,6 @@ interface ProductVariant {
   id?: string;
   name: string;
   nameEn: string;
-  emoji: string;
 }
 
 interface Category {
@@ -58,7 +56,6 @@ export interface ProductFormHandle {
 type FormState = {
   name: string;
   nameEn: string;
-  emoji: string;
   categoryId: string;
   isCustom: boolean;
   imageUrl: string;
@@ -112,7 +109,6 @@ export default function ProductForm({
   const [initialData] = useState<FormState>(() => ({
     name: product?.name || '',
     nameEn: product?.nameEn || '',
-    emoji: product?.emoji || '',
     categoryId: product?.categoryId || '',
     isCustom: product?.isCustom || false,
     imageUrl: product?.imageUrl || '',
@@ -156,7 +152,6 @@ export default function ProductForm({
         hasNewPicture ||
         formData.name !== initialData.name ||
         formData.nameEn !== initialData.nameEn ||
-        formData.emoji !== initialData.emoji ||
         formData.categoryId !== initialData.categoryId ||
         formData.isCustom !== initialData.isCustom ||
         formData.imageTextLocale !== initialData.imageTextLocale ||
@@ -378,7 +373,7 @@ export default function ProductForm({
 
   const addVariant = () => {
     const updated = [...(formData.variants || [])];
-    updated.push({ name: '', nameEn: '', emoji: '' });
+    updated.push({ name: '', nameEn: '' });
     setFormData({ ...formData, variants: updated });
   };
 
@@ -493,12 +488,9 @@ export default function ProductForm({
         {/* INV-1: starting AI is a selection action; its answer applies only if no other action
             happened after it was requested. */}
         <EmojiPicker
-          value={formData.emoji}
-          onChange={(emoji) => setFormData({ ...formData, emoji })}
           productName={formData.name}
           productNameEn={formData.nameEn}
           productDescription={generationDescription}
-          isRequired={!formData.isCustom}
           onGenerateStart={() => {
             selectionSeq.current += 1;
             aiRequestSeq.current = selectionSeq.current;
@@ -712,7 +704,7 @@ export default function ProductForm({
         ) : (
           <div className="space-y-3">
             {(formData.variants || []).map((variant, index) => (
-              <div key={variant.id || index} className="grid grid-cols-1 md:grid-cols-4 gap-3">
+              <div key={variant.id || index} className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <input
                   type="text"
                   placeholder={t('shared.nameRu')}
@@ -725,13 +717,6 @@ export default function ProductForm({
                   placeholder={t('shared.nameEn')}
                   value={variant.nameEn}
                   onChange={(e) => updateVariant(index, 'nameEn', e.target.value)}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-gray-900"
-                />
-                <input
-                  type="text"
-                  placeholder="Emoji"
-                  value={variant.emoji}
-                  onChange={(e) => updateVariant(index, 'emoji', e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg text-gray-900"
                 />
                 <button

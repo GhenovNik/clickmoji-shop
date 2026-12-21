@@ -4,10 +4,10 @@
     "save": "Save image",
     "saved": "Image saved.",
     "generating": "Generating…",
-    "providerUnavailable": "Emoji generation is unavailable because Gemini image generation is unconfigured.",
+    "providerUnavailable": "Picture generation is not available right now.",
     "unavailable": "The generation request is temporarily unavailable.",
-    "attempted": "Generation has already been requested. Check the emoji library or open the product in the queue.",
-    "requestFailed": "The emoji request failed."
+    "attempted": "A picture for this item has already been requested. It cannot be requested again.",
+    "requestFailed": "The picture request failed."
   },
   "loading": "Loading...",
   "save": "Save",

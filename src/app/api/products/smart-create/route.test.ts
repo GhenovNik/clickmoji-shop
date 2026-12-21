@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CardMatch, ProductCard } from '@/lib/product-card';
 
 vi.mock('@/lib/ai-quota', () => ({ enforceAiQuota: doubles.enforceAiQuota }));
 
@@ -11,7 +12,8 @@ const doubles = vi.hoisted(() => ({
   findUnique: vi.fn(),
   updateUser: vi.fn(),
   findCategories: vi.fn(),
-  findProduct: vi.fn(),
+  findCategory: vi.fn(),
+  search: vi.fn(),
   createProduct: vi.fn(),
   analyzeSmartProduct: vi.fn(),
   generateAndUploadEmojiAsset: vi.fn(),
@@ -67,21 +69,22 @@ vi.mock('@/lib/services/ai-products', () => ({
   analyzeSmartProduct: doubles.analyzeSmartProduct,
 }));
 
-vi.mock('@/lib/prisma', () => ({
-  prisma: {
-    user: {
-      findUnique: doubles.findUnique,
-      update: doubles.updateUser,
-    },
-    category: {
-      findMany: doubles.findCategories,
-    },
-    product: {
-      findFirst: doubles.findProduct,
-      create: doubles.createProduct,
-    },
-  },
+// The search itself runs on PostgreSQL in smart-create.integration.test.ts.
+vi.mock('@/lib/services/product-search', () => ({
+  searchManyProducts: ({ terms, ...options }: { terms: string[] }) =>
+    Promise.all(terms.map((term) => doubles.search(term, options))),
 }));
+
+vi.mock('@/lib/prisma', () => {
+  const prisma = {
+    user: { findUnique: doubles.findUnique, updateMany: doubles.updateUser },
+    category: { findMany: doubles.findCategories, findUnique: doubles.findCategory },
+    product: { create: doubles.createProduct },
+    $executeRaw: async () => 1,
+    $transaction: (run: (tx: unknown) => unknown) => run(prisma),
+  };
+  return { prisma };
+});
 
 vi.mock('@/lib/auth-guards', () => ({
   requireUser: doubles.requireUser,
@@ -97,12 +100,49 @@ const { POST } = await import('@/app/api/products/smart-create/route');
 
 const CATEGORY = { id: 'cat-1', name: 'Молочное', nameEn: 'Dairy', order: 1 };
 
-function smartCreateRequest(productName = 'молоко') {
+const DRAFT = { nameRu: 'Молоко', nameEn: 'Milk', categoryId: 'cat-1' };
+
+// By default the person has pressed "nothing similar, create a new one".
+function smartCreateRequest(body: Record<string, unknown> = {}) {
+  const productName = 'молоко';
   return new Request('http://localhost:3000/api/products/smart-create', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ productName }),
+    body: JSON.stringify({
+      productName,
+      confirmation: { name: productName, rejected: [] },
+      ...body,
+    }),
   });
+}
+
+function card(id: string, match: CardMatch, variant?: string): ProductCard {
+  const names = { name: id, nameEn: id, imageUrl: null, imageTextLocale: null };
+  return {
+    ...names,
+    id,
+    localizedImages: null,
+    isCustom: false,
+    category: { ...CATEGORY, emoji: '🥛', isCustom: false, imageUrl: null },
+    variants: [],
+    match,
+    matchedVariant: variant ? { ...names, id: variant, localizedImages: null } : null,
+  };
+}
+
+const found = (byTerm: Record<string, ProductCard[]>) =>
+  doubles.search.mockImplementation(async (term: string) => byTerm[term] ?? []);
+
+/** Nothing was paid for, reserved or written. */
+function expectNothingSpent() {
+  expect(doubles.analyzeSmartProduct).not.toHaveBeenCalled();
+  expect(doubles.enforceAiQuota).not.toHaveBeenCalled();
+  expect(doubles.checkRateLimit).not.toHaveBeenCalled();
+  expectNothingCreated();
+}
+function expectNothingCreated() {
+  expect(doubles.createProduct).not.toHaveBeenCalled();
+  expect(doubles.updateUser).not.toHaveBeenCalled();
 }
 
 beforeEach(() => {
@@ -112,7 +152,8 @@ beforeEach(() => {
     doubles.findUnique,
     doubles.updateUser,
     doubles.findCategories,
-    doubles.findProduct,
+    doubles.findCategory,
+    doubles.search,
     doubles.createProduct,
     doubles.analyzeSmartProduct,
     doubles.generateAndUploadEmojiAsset,
@@ -133,14 +174,16 @@ beforeEach(() => {
   doubles.findUnique.mockResolvedValue({ id: 'user-1', role: 'USER', createdProductsCount: 0 });
   doubles.checkRateLimit.mockResolvedValue({ allowed: true, remaining: 19, resetAt: 0 });
   doubles.findCategories.mockResolvedValue([CATEGORY]);
-  doubles.findProduct.mockResolvedValue(null);
+  doubles.findCategory.mockResolvedValue({ id: 'cat-1' });
+  doubles.search.mockResolvedValue([]);
+  doubles.updateUser.mockResolvedValue({ count: 1 });
   doubles.analyzeSmartProduct.mockResolvedValue({
     result: {
       nameRu: 'Молоко',
       nameEn: 'Milk',
       categoryName: 'Dairy',
+      // A model that still answers with an emoji is ignored.
       emoji: '🥛',
-      needsCustomEmoji: true,
     },
     promptVersion: 'ai-products-v1',
     model: 'gemini-3.1-flash',
@@ -161,50 +204,197 @@ afterEach(() => {
   delete process.env.GOOGLE_GENAI_API_KEY;
 });
 
-describe('POST /api/products/smart-create Unicode creation contract', () => {
-  it('creates the product with a Unicode emoji and no custom image', async () => {
+describe('POST /api/products/smart-create after a confirmation', () => {
+  it('logs the Gemini deadline rejection without exposing request or provider details', async () => {
+    const message = 'Manually set deadline 8s is too short. Minimum allowed deadline is 10s.';
+    const error = { code: 400, status: 'INVALID_ARGUMENT', message, details: [marker] };
+    doubles.analyzeSmartProduct.mockRejectedValueOnce(new Error(JSON.stringify({ error })));
+
+    const response = await POST(smartCreateRequest());
+
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain(message);
+    expect(console.error).toHaveBeenCalledWith('Error in smart product creation:', {
+      code: '400',
+      status: 'INVALID_ARGUMENT',
+      message,
+    });
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(marker);
+  });
+
+  it('rule 7: creates a private product without a Unicode emoji and offers its picture', async () => {
     const response = await POST(smartCreateRequest());
     const body = await response.json();
 
     expect(response.status).toBe(200);
-    expect(body.customEmojiGenerated).toBe(false);
-    expect(body.needsCustomEmoji).toBe(true);
+    expect(body).not.toHaveProperty('aiSuggestion');
+    expect(body.emojiOffer).toEqual({ scope: null, available: false, reason: 'scope' });
     expect(doubles.createProduct).toHaveBeenCalledTimes(1);
-    const createArgs = doubles.createProduct.mock.calls[0]?.[0] as {
-      data: Record<string, unknown>;
-    };
-    expect(createArgs.data).toMatchObject({
-      name: 'Молоко',
-      nameEn: 'Milk',
-      emoji: '🥛',
-      categoryId: 'cat-1',
-      isCustom: false,
-      imageUrl: null,
-      emojiPending: true,
-      isGlobal: false,
-      createdById: 'user-1',
+    expect(doubles.createProduct.mock.calls[0][0]).toMatchObject({
+      data: {
+        name: 'Молоко',
+        nameEn: 'Milk',
+        emoji: '',
+        categoryId: 'cat-1',
+        isCustom: false,
+        imageUrl: null,
+        emojiPending: true,
+        isGlobal: false,
+        createdById: 'user-1',
+      },
+      omit: { emoji: true, imageUrlEn: true },
     });
-    expect(doubles.uploadEmojiImage).not.toHaveBeenCalled();
-    expect(doubles.uploadEmojiBase64Image).not.toHaveBeenCalled();
+    expect(doubles.analyzeSmartProduct).toHaveBeenCalledTimes(1);
+    expect(doubles.generateAndUploadEmojiAsset).not.toHaveBeenCalled();
     expect(doubles.sdkCalls).toHaveLength(0);
+  });
+
+  it('rule 9: creates from the confirmed draft without an AI call', async () => {
+    const confirmation = { name: 'молоко', rejected: ['oat'], draft: DRAFT };
+    found({ Milk: [card('oat', 'words')] });
+    const response = await POST(smartCreateRequest({ draft: DRAFT, confirmation }));
+    expect(response.status).toBe(200);
+    expect(doubles.createProduct).toHaveBeenCalledTimes(1);
+    expect(doubles.analyzeSmartProduct).not.toHaveBeenCalled();
+    expect(doubles.checkRateLimit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no draft name', { ...DRAFT, nameRu: ' ' }, 400],
+    ['a draft name over the limit', { ...DRAFT, nameEn: 'a'.repeat(121) }, 400],
+    ['a malformed category', { ...DRAFT, categoryId: '../x' }, 400],
+    ['a list instead of a draft', [], 400],
+  ])('rejects a draft with %s', async (_name, draft, status) => {
+    const confirmation = { name: 'молоко', rejected: [], draft };
+    const response = await POST(smartCreateRequest({ draft, confirmation }));
+    expect(response.status).toBe(status);
+    expectNothingSpent();
+  });
+
+  it('accepts draft names of exactly the maximum length', async () => {
+    const draft = { ...DRAFT, nameEn: 'a'.repeat(120) };
+    const confirmation = { name: 'молоко', rejected: [], draft };
+    expect((await POST(smartCreateRequest({ draft, confirmation }))).status).toBe(200);
+  });
+
+  it('rejects a draft of a category that no longer exists', async () => {
+    doubles.findCategory.mockResolvedValue(null);
+    const confirmation = { name: 'молоко', rejected: [], draft: DRAFT };
+    const response = await POST(smartCreateRequest({ draft: DRAFT, confirmation }));
+    expect(response.status).toBe(400);
+    expectNothingSpent();
   });
 });
 
-describe('AGE-1667 Ya3 the legacy English column stays out of the product it returns', () => {
-  it('omits it on the created product and on an existing one', async () => {
-    await POST(smartCreateRequest());
-    expect(doubles.createProduct.mock.calls[0]?.[0]).toMatchObject({
-      omit: { imageUrlEn: true },
-      include: { category: true },
-    });
-
-    doubles.findProduct.mockResolvedValue({ id: 'product-0', category: CATEGORY });
+describe('FR-6: what stops a creation', () => {
+  it('1: a failed search is an error, not an empty result', async () => {
+    doubles.search.mockRejectedValue(new Error('connection lost'));
     const response = await POST(smartCreateRequest());
-    expect((await response.json()).exists).toBe(true);
-    expect(doubles.findProduct.mock.calls[0]?.[0]).toMatchObject({
-      omit: { imageUrlEn: true },
-      include: { category: true },
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ code: 'PRODUCT_SEARCH_FAILED' });
+    expectNothingSpent();
+  });
+
+  it('2: returns the only exact card, with its variant, without an AI call', async () => {
+    const exact = card('apple', 'exact', 'honeycrisp');
+    found({ молоко: [exact, card('other', 'words')] });
+    const response = await POST(smartCreateRequest());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ exists: true, product: exact });
+    expectNothingSpent();
+  });
+
+  it('3: two exact cards and a fuzzy one are a choice between the exact ones', async () => {
+    found({ молоко: [card('a', 'exact'), card('b', 'exact'), card('c', 'fuzzy')] });
+    const confirmation = { name: 'молоко', rejected: ['a', 'b', 'c'] };
+    const response = await POST(smartCreateRequest({ confirmation }));
+    expect(response.status).toBe(409);
+    const body = await response.json();
+    expect(body).toMatchObject({ code: 'PRODUCT_CHOICE_REQUIRED', canReject: false });
+    expect(body.error).toEqual(expect.any(String));
+    expect(body.cards.map(({ id }: { id: string }) => id)).toEqual(['a', 'b']);
+    expectNothingSpent();
+  });
+
+  it('4: a product the AI renamed into an existing one is a choice with the draft', async () => {
+    found({ Молоко: [card('milk', 'exact')] });
+    const response = await POST(
+      smartCreateRequest({
+        productName: 'молочко',
+        confirmation: { name: 'молочко', rejected: [] },
+      })
+    );
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      code: 'PRODUCT_CHOICE_REQUIRED',
+      canReject: false,
+      cards: [{ id: 'milk' }],
+      draft: DRAFT,
     });
+    expect(doubles.analyzeSmartProduct).toHaveBeenCalledTimes(1);
+    expectNothingCreated();
+  });
+
+  it('5: shows a similar card, accepts its rejection, and asks again about AI names', async () => {
+    found({ молоко: [card('oat', 'words')], Milk: [card('almond', 'words')] });
+    const unconfirmed = await POST(smartCreateRequest({ confirmation: undefined }));
+    expect(unconfirmed.status).toBe(409);
+    expect(await unconfirmed.json()).toMatchObject({
+      code: 'PRODUCT_CHOICE_REQUIRED',
+      canReject: true,
+      cards: [{ id: 'oat' }],
+    });
+    expectNothingSpent();
+
+    const confirmation = { name: 'молоко', rejected: ['oat'] };
+    const renamed = await POST(smartCreateRequest({ confirmation }));
+    expect(renamed.status).toBe(409);
+    const body = await renamed.json();
+    expect(body).toMatchObject({ canReject: true, draft: DRAFT });
+    expect(body.cards.map(({ id }: { id: string }) => id)).toEqual(['almond', 'oat']);
+    expect(doubles.analyzeSmartProduct).toHaveBeenCalledTimes(1);
+    expectNothingCreated();
+  });
+
+  it('5: an empty rejection does not cover a card that appeared after it', async () => {
+    found({ молоко: [card('new', 'fuzzy')] });
+    const response = await POST(smartCreateRequest());
+    expect(response.status).toBe(409);
+    expectNothingSpent();
+  });
+
+  it.each([
+    ['no confirmation', undefined],
+    ['a confirmation of the former name', { name: 'кефир', rejected: [] }],
+    ['a malformed confirmation', { name: 'молоко', rejected: 'all' }],
+    ['a confirmation with a foreign id type', { name: 'молоко', rejected: [1] }],
+  ])('6: asks to confirm an unknown name with %s', async (_name, confirmation) => {
+    const response = await POST(smartCreateRequest({ confirmation }));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      code: 'PRODUCT_CONFIRMATION_REQUIRED',
+      cards: [],
+    });
+    expectNothingSpent();
+  });
+
+  it('8: a draft with a confirmation given before it is not created', async () => {
+    const response = await POST(smartCreateRequest({ draft: DRAFT }));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      code: 'PRODUCT_CONFIRMATION_REQUIRED',
+      draft: DRAFT,
+    });
+    expectNothingSpent();
+  });
+
+  it('searches again before the write: a product created meanwhile is returned', async () => {
+    const created = card('milk', 'exact');
+    doubles.search.mockResolvedValueOnce([]).mockImplementation(async () => [created]);
+    const response = await POST(smartCreateRequest());
+    expect(await response.json()).toMatchObject({ exists: true, product: { id: 'milk' } });
+    expect(doubles.analyzeSmartProduct).toHaveBeenCalledTimes(1);
+    expectNothingCreated();
   });
 });
 
@@ -213,7 +403,10 @@ describe('smart-create messages follow the request language', () => {
     return new Request('http://localhost:3000/api/products/smart-create', {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie },
-      body: JSON.stringify({ productName: 'Молоко' }),
+      body: JSON.stringify({
+        productName: 'Молоко',
+        confirmation: { name: 'Молоко', rejected: [] },
+      }),
     });
   }
 
@@ -245,49 +438,48 @@ describe('smart-create messages follow the request language', () => {
 });
 
 describe('visibility and generation limits', () => {
-  it('queries only global and user B products and creates a private pending product', async () => {
+  it('searches with the rights of the account and takes one unit for the text only', async () => {
     doubles.findUnique.mockResolvedValue({ id: 'user-b', role: 'USER', createdProductsCount: 0 });
-    doubles.requireUser.mockResolvedValue({ session: { user: { id: 'user-b' } } });
-    doubles.findProduct.mockImplementation(async ({ where }) => {
-      expect(where.AND[0]).toEqual({ OR: [{ isGlobal: true }, { createdById: 'user-b' }] });
-      return null; // A matching private product owned by user A is outside this filter.
-    });
-    doubles.generateAndUploadEmojiAsset.mockResolvedValue({
-      imageUrl: 'https://example.test/image.png',
-    });
     const response = await POST(smartCreateRequest());
     expect(response.status).toBe(200);
-    expect(doubles.generateAndUploadEmojiAsset).not.toHaveBeenCalled();
-    expect(await response.json()).not.toHaveProperty('emojiOffer');
-    expect(doubles.createProduct).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          createdById: 'user-b',
-          isGlobal: false,
-          isCustom: false,
-          imageUrl: null,
-          emojiPending: true,
-        }),
-      })
-    );
-    expect(doubles.updateUser).toHaveBeenCalledOnce();
-  });
-
-  it('only consumes the quota for text analysis', async () => {
-    doubles.enforceAiQuota
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce(new Response(null, { status: 429 }));
-
-    const response = await POST(smartCreateRequest());
-
-    expect(response.status).toBe(200);
+    for (const [, options] of doubles.search.mock.calls) {
+      expect(options).toMatchObject({ userId: 'user-b' });
+    }
     expect(doubles.enforceAiQuota).toHaveBeenCalledTimes(1);
     expect(doubles.generateAndUploadEmojiAsset).not.toHaveBeenCalled();
-    expect(doubles.createProduct).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ emoji: '🥛', imageUrl: null, isCustom: false }),
-      })
-    );
+    expect(doubles.updateUser).toHaveBeenCalledExactlyOnceWith({
+      where: { id: 'user-b', createdProductsCount: { lt: 10 } },
+      data: { createdProductsCount: { increment: 1 } },
+    });
+  });
+
+  it('still returns an existing card to a user at the creation limit', async () => {
+    doubles.findUnique.mockResolvedValue({ id: 'user-1', role: 'USER', createdProductsCount: 10 });
+    found({ молоко: [card('milk', 'exact')] });
+    expect((await POST(smartCreateRequest())).status).toBe(200);
+    expectNothingSpent();
+  });
+
+  it('writes nothing when a concurrent request took the last creation', async () => {
+    doubles.findUnique.mockResolvedValue({ id: 'user-1', role: 'USER', createdProductsCount: 9 });
+    doubles.updateUser.mockResolvedValue({ count: 0 });
+    const response = await POST(smartCreateRequest());
+    expect(response.status).toBe(403);
+    expect(doubles.createProduct).not.toHaveBeenCalled();
+  });
+
+  it('creates a shared product for an administrator and leaves the counter alone', async () => {
+    doubles.findUnique.mockResolvedValue({ id: 'admin', role: 'ADMIN', createdProductsCount: 99 });
+    expect((await POST(smartCreateRequest())).status).toBe(200);
+    expect(doubles.createProduct.mock.calls[0][0].data).toMatchObject({ isGlobal: true });
+    expect(doubles.updateUser).not.toHaveBeenCalled();
+  });
+
+  it('refuses a guest before searching', async () => {
+    doubles.findUnique.mockResolvedValue({ id: 'g', role: 'USER', isGuest: true });
+    expect((await POST(smartCreateRequest())).status).toBe(403);
+    expect(doubles.search).not.toHaveBeenCalled();
+    expectNothingSpent();
   });
 
   it('blocks a non-admin at the product generation limit before any generation or write', async () => {

@@ -320,7 +320,7 @@ async function setup(page: Page, context: BrowserContext, locale: Locale, scenar
         return importError('import.payloadTooLarge', 413);
       }
       if (scenario.importText === 'result') return json(importResult(locale));
-      return json({ message: '', results: { added: [], created: [], skipped: [], failed: [] } });
+      return json({ message: '', results: { added: [], created: [], unresolved: [] } });
     }
     if (url.pathname === '/api/products/smart-create' && scenario.smartCreate === 'html') {
       return route.fulfill({

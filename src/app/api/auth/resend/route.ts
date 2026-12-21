@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
-import { createEmailVerificationToken } from '@/lib/auth-tokens';
+import { createRecoveryVerificationToken } from '@/lib/auth-tokens';
 import { isEmailVerificationRequired, sendVerificationEmail } from '@/lib/email';
 import { isGuestEmail } from '@/lib/guest';
 import {
@@ -51,16 +50,21 @@ export async function POST(request: Request) {
       return NextResponse.json({ message: t('api.auth.emailSentIfExists') });
     }
 
-    const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-
-    if (!user || user.isGuest || user.emailVerified) {
-      return NextResponse.json({ message: t('api.auth.emailSentIfExists') });
+    const delivery = await createRecoveryVerificationToken(normalizedEmail);
+    if (delivery) {
+      try {
+        await sendVerificationEmail({ ...delivery, locale });
+      } catch (sendError) {
+        // The answer must not depend on whether the account exists, so only the log tells them apart.
+        // Errors of the email module carry no address or token; a stack is not needed here.
+        console.error(
+          'Verification email was not resent:',
+          sendError instanceof Error ? sendError.message : 'unknown'
+        );
+      }
     }
 
-    const token = await createEmailVerificationToken(normalizedEmail);
-    await sendVerificationEmail({ email: normalizedEmail, token, locale });
-
-    return NextResponse.json({ message: t('api.auth.emailSent') });
+    return NextResponse.json({ message: t('api.auth.emailSentIfExists') });
   } catch (error) {
     console.error('Resend verification error:', error);
     return NextResponse.json({ error: t('api.auth.emailSendFailed') }, { status: 500 });

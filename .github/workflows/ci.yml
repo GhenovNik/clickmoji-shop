@@ -26,7 +26,7 @@ concurrency:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/clickmoji_ci
       AUTH_SECRET: ci-auth-secret

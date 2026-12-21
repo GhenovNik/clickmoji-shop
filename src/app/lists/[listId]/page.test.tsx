@@ -100,8 +100,7 @@ beforeEach(() => {
           results: {
             added: [{ name: 'Молоко', category: 'Молочное' }],
             created: [],
-            skipped: [],
-            failed: [],
+            unresolved: [],
           },
         });
       }
@@ -124,7 +123,7 @@ describe('an empty list', () => {
 
     expect(await screen.findByText('Импорт завершён!')).toBeTruthy();
 
-    await waitFor(() => expect(screen.getByText('Молоко')).toBeTruthy());
+    await screen.findByRole('button', { name: 'Куплено: Молоко' });
     expect(screen.queryByText('Покупки пуст')).toBeNull();
     expect(listRequests).toBeGreaterThanOrEqual(2);
   });
@@ -1227,8 +1226,7 @@ describe('F7 malformed list GET page regressions (AGE-1649)', () => {
         results: {
           added: [{ name: 'Сыр', category: 'Молочное' }],
           created: [],
-          skipped: [],
-          failed: [],
+          unresolved: [],
         },
       })
     );
@@ -1349,8 +1347,7 @@ describe('F7 malformed list GET page regressions (AGE-1649)', () => {
         results: {
           added: [{ name: 'Сыр', category: 'Молочное' }],
           created: [],
-          skipped: [],
-          failed: [],
+          unresolved: [],
         },
       })
     );

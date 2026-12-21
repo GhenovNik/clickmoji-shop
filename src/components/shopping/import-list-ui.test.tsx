@@ -16,7 +16,6 @@ const { useShoppingListItems } = await import('@/hooks/useShoppingListItems');
 const milk = {
   id: 'milk',
   name: 'Молоко',
-  emoji: '🥛',
   isCustom: false,
   imageUrl: null,
   category: { name: 'Молочное', emoji: '🥛', order: 1 },
@@ -49,10 +48,9 @@ beforeEach(() => {
         server.items.push({ id: 'item-1', isPurchased: false, product: milk });
         return Response.json({
           results: {
-            added: [{ name: 'Молоко', category: 'Молочное' }],
+            added: [{ id: 'milk', name: 'Молоко', category: 'Молочное' }],
             created: [],
-            skipped: [],
-            failed: [],
+            unresolved: [],
           },
         });
       }
@@ -81,43 +79,5 @@ describe('import list from text, as the shopper sees it', () => {
     await screen.findByText('Импорт завершён!');
 
     await waitFor(() => expect(list.textContent).toContain('Молоко'), { timeout: 1500 });
-  });
-});
-
-describe('import result report', () => {
-  it('still renders when a failed entry carries a non-string product name', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () =>
-        Response.json({
-          results: {
-            added: [{ name: 'Молоко', category: 'Молочное' }],
-            created: [],
-            skipped: [],
-            failed: [{ product: { nameRu: { text: 'Сыр' } }, reason: 'Unrecognized entry' }],
-          },
-        })
-      )
-    );
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    renderWithIntl(
-      <QueryClientProvider client={new QueryClient()}>
-        <ImportListModal listId="list-1" isOpen onClose={vi.fn()} />
-      </QueryClientProvider>
-    );
-
-    fireEvent.change(screen.getByLabelText('Вставьте список покупок'), {
-      target: { value: 'Молоко, сыр' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: /Импортировать/ }));
-
-    expect(await screen.findByText('Импорт выполнен частично')).toBeTruthy();
-    expect(screen.getByText(/Нераспознанная позиция: Unrecognized entry/)).toBeTruthy();
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Проверить и повторить неудавшиеся позиции' })
-    );
-    expect((screen.getByLabelText('Вставьте список покупок') as HTMLTextAreaElement).value).toBe(
-      'Нераспознанная позиция'
-    );
   });
 });

@@ -5,7 +5,8 @@ import { getServerTranslator } from '@/lib/auth-security';
 export const AI_INPUT_LIMITS = {
   SMART_CREATE_BODY_MAX_BYTES: 8_192,
   EMOJI_GENERATE_BODY_MAX_BYTES: 16_384,
-  IMPORT_TEXT_BODY_MAX_BYTES: 16_384,
+  // The text plus, for every line, the draft and the ids of the cards the person rejected.
+  IMPORT_TEXT_BODY_MAX_BYTES: 65_536,
   BULK_IMPORT_BODY_MAX_BYTES: 32_768,
   MAX_PRODUCT_NAME_LENGTH: 120,
   MAX_CATEGORY_ID_LENGTH: 64,

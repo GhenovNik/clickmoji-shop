@@ -1,9 +1,13 @@
 import { act, fireEvent, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderWithIntl } from '@/test/intl';
 import AddProductModal from '@/components/products/AddProductModal';
 import BulkImportModal from '@/components/admin/products/BulkImportModal';
 
+vi.mock('next-auth/react', () => ({
+  useSession: () => ({ data: null, status: 'unauthenticated' }),
+}));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
 afterEach(() => {
@@ -19,8 +23,10 @@ for (const route of ['smart-create', 'bulk-import'] as const) {
     ] as const)(
       'shows %s 503 inline without clearing input or opening an alert',
       async (locale, message) => {
-        const fetch = vi.fn(
-          async () => new Response(JSON.stringify({ error: message }), { status: 503 })
+        const fetch = vi.fn(async (url: string) =>
+          url.startsWith('/api/search')
+            ? Response.json([])
+            : new Response(JSON.stringify({ error: message }), { status: 503 })
         );
         vi.stubGlobal('fetch', fetch);
         const alert = vi.spyOn(window, 'alert').mockImplementation(() => undefined);
@@ -28,13 +34,15 @@ for (const route of ['smart-create', 'bulk-import'] as const) {
         const onSuccess = vi.fn();
         renderWithIntl(
           route === 'smart-create' ? (
-            <AddProductModal
-              isOpen
-              categoryId="dairy"
-              categoryName="Dairy"
-              onClose={onClose}
-              onSuccess={onSuccess}
-            />
+            <QueryClientProvider client={new QueryClient()}>
+              <AddProductModal
+                isOpen
+                categoryId="dairy"
+                categoryName="Dairy"
+                onClose={onClose}
+                onSuccess={onSuccess}
+              />
+            </QueryClientProvider>
           ) : (
             <BulkImportModal onClose={onClose} onImportComplete={onSuccess} />
           ),
@@ -42,6 +50,9 @@ for (const route of ['smart-create', 'bulk-import'] as const) {
         );
         const input = screen.getByRole('textbox');
         fireEvent.change(input, { target: { value: 'Milk' } });
+        if (route === 'smart-create') {
+          await screen.findByRole('button', { name: /Создать новый|Create a new one/ });
+        }
         await act(async () => {
           if (route === 'smart-create') fireEvent.submit(input.closest('form')!);
           else fireEvent.click(screen.getByRole('button', { name: /Импортировать|Import/ }));
@@ -52,7 +63,7 @@ for (const route of ['smart-create', 'bulk-import'] as const) {
         expect(input).toBeEnabled();
         expect(onClose).not.toHaveBeenCalled();
         expect(onSuccess).not.toHaveBeenCalled();
-        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(fetch.mock.calls.filter(([url]) => !url.startsWith('/api/search'))).toHaveLength(1);
       }
     );
   });

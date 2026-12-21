@@ -30,9 +30,9 @@ AI_PROVIDER="gemini" # or "gpt-image"; anything else falls back to the gemini br
 GOOGLE_GENAI_API_KEY="your-google-api-key"
 OPENAI_API_KEY="your-openai-api-key"
 
-# Optional text model override for product automation. Unset/empty/whitespace = gemini-3.8-flash.
+# Optional text model override for product automation. Unset/empty/whitespace = gemini-helium.
 # Must be one of the exact text-generation IDs in docs/ai.md#text-model-selection.
-# GOOGLE_TEXT_MODEL="gemini-3.8-flash"
+# GOOGLE_TEXT_MODEL="gemini-helium"
 
 # Optional image model overrides. Leave them unset to use the defaults (see docs/ai.md).
 # Uncomment a line only to switch the model on purpose; copied as they are, they keep the defaults:
@@ -57,11 +57,16 @@ it inline, preserves the entered list and lets the shopper retry; it never opens
 Hourly abuse throttles are unchanged and still count requests, including failed ones.
 
 Every runtime text entry point, including `scripts/db-products.ts import`, uses the shared text
-policy: at most three attempts, an 8-second hard timeout per attempt, exponential equal jitter
-of [500, 1000) then [1000, 2000) milliseconds. Only 503/429, canonical `UNAVAILABLE`/
+policy: at most three attempts, a 15-second hard timeout per attempt and exponential equal jitter
+of [500, 1000) then [1000, 2000) milliseconds. The SDK deadline and local timer both use the
+remaining budget capped at 15 seconds and rounded down to whole seconds to match the server
+header. No attempt starts with less than Gemini's 10-second
+minimum left. Only 503/429, canonical `UNAVAILABLE`/
 `RESOURCE_EXHAUSTED` and network timeouts retry; other 4xx never retry. Optional
 `GOOGLE_TEXT_MODEL_FALLBACK` selects the third attempt's model; unset/blank keeps the primary.
-Both model settings are validated before any SDK request. Each attempt logs only code and number.
+Both model settings are validated before any SDK request. Each attempt logs its code and number.
+Failed attempts and the smart-create and list import error handlers also log allowlisted Gemini
+statuses and message templates. Unrecognized message text is redacted, never logged as a raw SDK error.
 Primary and fallback share an exact allowlist (`SUPPORTED_GOOGLE_TEXT_MODELS`); a `gemini-*` name
 alone proves no capability. Embedding, image, TTS, live/audio and unknown IDs are refused before
 SDK construction. Configuration diagnostics name the env and `UNSUPPORTED_TEXT_MODEL`, not its raw
@@ -75,8 +80,7 @@ Daily text accounting is **one unit per successful logical text operation**, inc
 retries, fallback and AI response parsing, not one unit per provider attempt. The shared PostgreSQL
 budget is reserved immediately before the operation; failed generation or AI parsing compensates
 one unit before the route returns an error. A successful AI result remains charged even if product
-persistence, category matching or later list writes fail. Image reservations (including smart-create's
-optional image) keep their previous attempt-based behavior and are not compensated here.
+persistence, category matching or later list writes fail. Image reservations keep their previous attempt-based behavior and are not compensated here.
 
 Reservation failure denies the operation without contacting the provider. Compensation is one atomic
 conditional UPDATE of the original user's original UTC-day counter (`count > 0`), not a read/modify/
@@ -99,8 +103,8 @@ anything other than `"gpt-image"`) production uses Google `gemini-3.1-flash-imag
 as `gpt-image-2.5-flare`, `gpt-image-2.5-sunburst`, `gpt-image-2`, or `gpt-image-1.5`) is rejected
 fail-closed **before** reserving budget or calling OpenAI because OpenAI `images.generate` lacks a
 documented fixed per-image price or enforceable output-token ceiling; `POST /api/emoji/generate`
-returns `503` (`api.aiQuota.unavailable`) and `POST /api/products/smart-create` falls back to the
-Unicode emoji while preserving bounded Gemini text analysis. Explicit unproven or retired Google
+returns `503` (`api.aiQuota.unavailable`), while the Gemini text analysis of smart-create and the
+imports keeps working. Explicit unproven or retired Google
 models (e.g. `gemini-3.1-flash-lite-image`, `imagen-4.0-*`) also fail closed before reservation or SDK dispatch.
 
 - Before any change, write down the current values and whether each of `AI_PROVIDER`,
@@ -283,7 +287,7 @@ Verified production backups run via `npm run db:backup:verified` (`node scripts/
 
 - **Row-count drop guard (>20%) and single-run confirmation:**
   - Each verified restore compares exact row counts per table against the **latest accepted copy of any age** (even if that previous accepted copy is older than 2 days).
-  - A drop greater than **20%** on any table rejects the new copy, preserves all existing copies intact, and writes the failure reason to `BACKUP_STATUS_FILE`.
+  - A drop greater than **20%** on any table, except a table with a retention period (below), rejects the new copy, preserves all existing copies intact, and writes the failure reason to `BACKUP_STATUS_FILE`.
   - Legitimate bulk deletions (such as cleaning test data) can trigger this guard. Once you confirm the deletion is intentional, run **one explicit single-run confirmation** with the standard CLI flag:
 
     ```sh
@@ -291,6 +295,19 @@ Verified production backups run via `npm run db:backup:verified` (`node scripts/
     ```
 
     (or `node scripts/backup/cli.mjs --allow-row-drop` with the same environment variables). Do not put `--allow-row-drop` in scheduled jobs. It still runs the full dump, temporary PostgreSQL 17 restore, schema identity, and migration checks, publishes the copy with `verify=ok`, and updates the comparison baseline for subsequent runs.
+
+- **Tables with a retention period:**
+  - `scripts/backup/retention-tables.mjs` lists the tables whose rows are deleted on schedule. Losing rows there, even all of them, is not a drop: the copy is published without `--allow-row-drop`, and the table is not recorded in `confirmedRowDrops`. It is still dumped, restored, checked and counted in `meta/<copy>.json` like any other table. The guard therefore does not notice a real loss of data in a listed table; list only data you can afford to lose.
+  - To add a table, first apply its migration to the database, then add one entry. All three fields are required:
+    - `table`: the name with its schema, spelled as a key of `counts` in `meta/<copy>.json`, for example `audit.event` or `public."User"`. Only this exact name is matched.
+    - `hours`: the retention period, a positive whole number. It documents the rule; the backup does not check that rows are deleted on time.
+    - `spec`: an `https://` link to the spec that sets the period.
+  - **Configuration error:** a listed table that the dumped database does not have, or a malformed or repeated entry, fails the run with `сбой: ошибка в списке таблиц со сроком хранения`. Nothing is published, existing copies stay as they are, and `--allow-row-drop` does not bypass it. Correct the list, or apply the missing migration, and run the backup again.
+  - **Rollout order for `import_requests`** (the scheduled job runs the code of the main checkout `~/Projects/clickmoji-shop`, which a merge to `master` does not update):
+    1. Merge the PR that adds this list.
+    2. Merge [PR #221](https://github.com/GhenovNik/clickmoji-shop/pull/221), run **Production migration** and verify that the table exists.
+    3. The curator or the operator updates the main checkout. Earlier, every scheduled copy would fail with the configuration error. Until then the job keeps running the previous code.
+    4. Merge [PR #220](https://github.com/GhenovNik/clickmoji-shop/pull/220). If the main checkout were still on the previous code, the normal clean-up could reject copies as a row drop.
 
 - **Choosing between retained copies and Neon PITR:**
   - Always check the actual `createdAt` timestamps in `meta/<copy>.json` against the time of corruption or bad migration.
@@ -980,10 +997,11 @@ Each encrypted copy has a record `meta/<copy>.json` written next to it. Its fiel
 
 - `name`: the copy's file name.
 - `createdAt`: the UTC start of the backup run, written before the dump was taken. This is the copy's recovery point.
-- `verify`: `ok` for an accepted copy (including one accepted via `--allow-row-drop`). Copies with a >20% table row drop without `--allow-row-drop` are rejected before publishing; legacy records may carry `suspicious`, which is an operator decision, not a pass.
+- `verify`: `ok` for an accepted copy (including one accepted via `--allow-row-drop`). Copies with a >20% table row drop without `--allow-row-drop` are rejected before publishing, unless every such table has a retention period; legacy records may carry `suspicious`, which is an operator decision, not a pass.
 - `migration`: the latest applied migration of the copied database.
 - `counts`: exact `count(*)` per table, keyed `schema.table`.
 - `flagged`: tables flagged as suspicious.
+- `confirmedRowDrops`: the tables whose >20% row drop was accepted via `--allow-row-drop`; absent when there were none. A table with a retention period is never listed here: its lost rows show only in `counts`.
 
 Read them without printing the whole record:
 
@@ -2020,6 +2038,52 @@ Execute using `tsx`:
 - Users: `npx tsx scripts/db-users.ts --help`
 - Products: `npx tsx scripts/db-products.ts --help`
 - Categories: `npx tsx scripts/db-categories.ts --help`
+  - `add-age-2039-categories` adds the AGE-2039 sections (Автотовары, Сад и двор, Праздники,
+    Спорт и фитнес; Unicode emoji icons). A plan places them right after the highest order of the
+    other categories (max + 1 … max + 4; 20–23 on the verified copy). Their Spanish names live only
+    in `AGE_2039_CATEGORIES` and in the import kit manifest: the schema has no Spanish column. The
+    address comes only from `AGE2039_DATABASE_URL`. Every run uses its own folder (`--run DIR`):
+    1. Without `--apply` the command plans inside a read-only transaction and writes
+       `categories-preview.json`: the exact plan and its SHA-256, the target (as a hash), a run id,
+       the rollback dump SHA-256 and the prior wave reports.
+    2. `age-2039-confirm --run DIR` reads the preview bytes once, shows them, and records the
+       operator's `YES` for the SHA-256 of exactly those bytes in `categories-approval.json`. If
+       the file changed after it was shown, nothing is approved and a new run is needed.
+    3. `--apply` refuses unless the preview and the approval exist for this target, this run and
+       (production) this rollback copy and these wave reports. It then locks `categories`, plans
+       again and writes only if the plan hash equals the approved one. Every missing section is
+       created in one transaction, or none. A changed catalog needs a new run and preview. A name,
+       English name or order used by another category rolls the transaction back. A later run on
+       an unchanged catalog reports `created 0, unchanged 4`.
+  - `--target local-copy` accepts only loopback or Unix-socket addresses (rehearsal on a restored
+    copy). `--target production` refuses local addresses. It also refuses to run until the latest
+    import reports of the first (594) and second (360) AGE-1465 waves are confirmed. A pinned,
+    SHA-256-checked rollback dump must exist, and the address must match the endpoint of the
+    read-only backup role.
+  - Production write: `bash scripts/age-2039-categories.sh <kit-folder>`. It asks for the address
+    with hidden input, takes a fresh verified backup with `scripts/backup/run-scheduled.sh`, and
+    pins the dump into `categories-run.*/rollback/`. Then it previews, asks for `YES`, and writes
+    `categories-run.*/categories-report.json`. To roll back, restore the pinned dump as described
+    in "Direct restore commands".
+- Approved emoji import plan (AGE-2039; without these flags `scripts/emoji-import.ts` is
+  unchanged):
+  - `--check-catalog --plan-out FILE` also writes the exact plan of the preview: every cell with
+    its catalogue action (create in a section, link, ...), the library records under its reference,
+    the SHA-256 of its normalized pictures, and the SHA-256 of every sheet read.
+  - `--apply --expected-plan FILE --expected-plan-sha256 HEX` runs only that plan. The file must
+    have the approved SHA-256. Every sheet is checked as it is read, and the whole plan is compared
+    before the first upload or database write. Each cell is then planned again inside its own
+    transaction under `LOCK TABLE categories, products, product_variants, emoji_library_items`
+    before its upload and write. Any difference stops the run: an approved create never becomes a
+    link. `--check-catalog --expected-plan ...` runs the same checks without writing.
+  - A create is decided by one rule, `approvedCreate` in `scripts/lib/import-plan-binding.ts`. It
+    allows the create only when the section exists exactly once and no global product or variant of
+    a global product has the same Russian or English name. No library record may exist under the
+    cell's references either. It also builds every stored value of the product and its library
+    records: `categoryId`, `emoji`, names, flags and the uploaded pictures. The plan hash covers
+    that payload. Under the lock the write stores exactly the payload it checked
+    (`writeApprovedCreate`). The readback (`createdDeviations`) checks the same conditions and
+    values for each product. The AGE-2039 kit's catalogue check and readback call these functions.
 - Lists: `npx tsx scripts/db-lists.ts --help`
 - Files: `npx tsx scripts/db-files.ts --help`
 - Transfer: `npx tsx scripts/db-transfer.ts --help`
@@ -2033,6 +2097,7 @@ Execute using `tsx`:
     without changing the catalogue.
 
 - Primary catalog image audit: `vercel env run -e production -- npm run audit:catalog-images` (read-only DB check + actual HTTP `GET` image verification within bounded time/bytes, rejecting non-200, `HEAD`/`GET` mismatches, and non-image/HTML payloads; prints only item names, HTTP/status codes, and aggregate counts)
+- Report of shared products and variants without an own picture: `vercel env run -e production -- npm run --silent report:missing-pictures > report.md` (Markdown totals and a list by category; runs in a `READ ONLY` transaction, reads the address only from `DATABASE_URL`, never prints it, and exits with code 1 when the report is incomplete; a variant that shows its product's picture is still listed)
 - Primary catalog image repair: `vercel env run -e production -- npm run db:repair-catalog-images -- --plan <plan.json>` (dry-run by default; validates replacement URLs against the storefront `next.config.ts` `remotePatterns` contract before HTTP/DB, requires proven `404`/`410` absence on old URLs and `GET` 200 image bytes on new URLs, and treats `429`/`503`/ambiguous states as `UNKNOWN`; add `--apply` for atomic `Serializable` update)
 
 ### Managed local database targets

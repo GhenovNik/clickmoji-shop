@@ -27,21 +27,20 @@ vi.mock('@google/genai', async (importOriginal) => ({
 const { analyzeSmartProduct, processProductBatch, parseShoppingListText } =
   await import('./ai-products');
 
-const PRIMARY = 'gemini-3.8-flash';
+const PRIMARY = 'gemini-helium';
 const FALLBACK = 'gemini-2.5-flash';
 // Deliberately synthetic markers: never send a real API key or private prompt to the SDK.
 const API_KEY = 'synthetic-key-do-not-log';
 const PRIVATE_PROMPT = 'private-shopping-text-do-not-log';
 const PRIVATE_ERROR = 'provider-private-details-do-not-log';
 const CATEGORIES = [{ id: 'dairy', name: 'Молочное', nameEn: 'Dairy' }];
-const PRODUCT = { nameRu: 'Молоко', nameEn: 'Milk', categoryName: 'Dairy', emoji: '🥛' };
-const SMART_PRODUCT = { ...PRODUCT, needsCustomEmoji: false };
+const PRODUCT = { nameRu: 'Молоко', nameEn: 'Milk', categoryName: 'Dairy' };
 
 const SERVICES = [
   {
     name: 'analyzeSmartProduct',
-    response: JSON.stringify(SMART_PRODUCT),
-    expected: { result: SMART_PRODUCT },
+    response: JSON.stringify(PRODUCT),
+    expected: { result: PRODUCT },
     run: () =>
       analyzeSmartProduct({ apiKey: API_KEY, productName: PRIVATE_PROMPT, categories: CATEGORIES }),
   },
@@ -61,7 +60,7 @@ const SERVICES = [
     response: JSON.stringify([PRODUCT]),
     expected: { products: [PRODUCT], invalid: [] },
     run: () =>
-      parseShoppingListText({ apiKey: API_KEY, text: PRIVATE_PROMPT, categories: CATEGORIES }),
+      parseShoppingListText({ apiKey: API_KEY, lines: [PRIVATE_PROMPT], categories: CATEGORIES }),
   },
 ];
 
@@ -190,7 +189,7 @@ for (const service of SERVICES) {
         ...(config.httpOptions as Record<string, unknown> | undefined),
       };
       expect(config).toMatchObject({ responseMimeType: 'application/json' });
-      expect(httpOptions).toMatchObject({ retryOptions: { attempts: 1 }, timeout: 8_000 });
+      expect(httpOptions).toMatchObject({ retryOptions: { attempts: 1 }, timeout: 15_000 });
       expect(config.abortSignal).toMatchObject({ aborted: false });
       expect(typeof (config.abortSignal as AbortSignal).addEventListener).toBe('function');
     });
@@ -290,7 +289,36 @@ describe('retry limits, clocks and safe observability', () => {
     }
   );
 
-  it('settles a hard-hung SDK within 30 seconds, aborting each attempt at 8 seconds', async () => {
+  it.each([
+    { remaining: 10_000, deadlines: [15_000, 15_000, 10_000] },
+    { remaining: 9_999, deadlines: [15_000, 15_000] },
+  ])(
+    'respects the Gemini floor with $remaining ms left after jitter',
+    async ({ remaining, deadlines }) => {
+      vi.stubEnv('GOOGLE_TEXT_MODEL_FALLBACK', FALLBACK);
+      const rejectAfter = (ms: number) => () =>
+        new Promise<never>((_, reject) => setTimeout(() => reject(unavailable()), ms));
+      // Two slow responses plus the deterministic 750 ms and 1500 ms backoffs.
+      sdk.generate
+        .mockImplementationOnce(rejectAfter(10_000))
+        .mockImplementationOnce(rejectAfter(30_000 - 10_000 - 750 - 1_500 - remaining));
+
+      const outcome = await finish(SERVICES[0].run());
+
+      expect(sdk.calls).toHaveLength(deadlines.length);
+      for (const [i, timeout] of deadlines.entries()) {
+        expect(sdk.calls[i].params.config).toMatchObject({ httpOptions: { timeout } });
+      }
+      if (remaining >= 10_000) {
+        expect(outcome).toMatchObject({ ok: true, value: { model: FALLBACK } });
+      } else {
+        expect(outcome.ok).toBe(false);
+        if (!outcome.ok) assertSafeUnavailable(outcome.error);
+      }
+    }
+  );
+
+  it('aborts a hung SDK at 15 seconds and caps the retry at the total 30-second budget', async () => {
     vi.stubEnv('GOOGLE_TEXT_MODEL_FALLBACK', FALLBACK);
     // Intentionally ignores abortSignal, so merely passing a timeout to the SDK is insufficient.
     sdk.generate.mockImplementation(() => new Promise(() => {}));
@@ -302,14 +330,14 @@ describe('retry limits, clocks and safe observability', () => {
       if (readOutcome() && settledAt === undefined) settledAt = Date.now();
     };
 
-    await vi.advanceTimersByTimeAsync(7_999);
+    await vi.advanceTimersByTimeAsync(14_999);
     expect(sdk.calls).toHaveLength(1);
     expect(readOutcome()).toBeUndefined();
     await vi.advanceTimersByTimeAsync(1);
     const firstConfig = sdk.calls[0].params.config as { abortSignal?: AbortSignal };
     expect(firstConfig.abortSignal?.aborted).toBe(true);
 
-    await vi.advanceTimersByTimeAsync(22_000);
+    await vi.advanceTimersByTimeAsync(15_000);
     settle();
     const outcome = readOutcome();
     expect(
@@ -319,7 +347,8 @@ describe('retry limits, clocks and safe observability', () => {
     expect(outcome?.ok).toBe(false);
     if (outcome && !outcome.ok) assertSafeUnavailable(outcome.error);
     expect(settledAt! - started).toBeLessThanOrEqual(30_000);
-    expect(sdk.calls.map(({ params }) => params.model)).toEqual([PRIMARY, PRIMARY, FALLBACK]);
+    expect(sdk.calls.map(({ params }) => params.model)).toEqual([PRIMARY, PRIMARY]);
+    expect(sdk.calls[1].params.config).toMatchObject({ httpOptions: { timeout: 14_000 } });
     for (const call of sdk.calls) {
       expect((call.params.config as { abortSignal: AbortSignal }).abortSignal.aborted).toBe(true);
     }

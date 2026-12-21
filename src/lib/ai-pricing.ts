@@ -35,11 +35,10 @@ type TokenRatesPerMillionUsd = {
 /**
  * Conservative standard paid-tier rates per 1M tokens (including thinking tokens in output),
  * aligned with https://ai.google.dev/gemini-api/docs/pricing.
- * `gemini-3.8-flash` uses standard post-introductory pricing ($1.50 / $7.50; intro $0.75 / $3.75
- * through 2026-12-31) so reservations never undercount across calendar boundaries.
+ * Helium Standard: https://aistudio.google.com/docs/pricing#gemini-helium
  */
 const TEXT_MODEL_RATES: Record<string, TokenRatesPerMillionUsd> = {
-  'gemini-3.8-flash': { inputUsdPerMillion: 1.5, outputUsdPerMillion: 7.5 },
+  'gemini-helium': { inputUsdPerMillion: 1.5, outputUsdPerMillion: 7.5 },
   'gemini-3.5-flash-lite': { inputUsdPerMillion: 0.3, outputUsdPerMillion: 2.5 },
   'gemini-2.5-flash': { inputUsdPerMillion: 0.3, outputUsdPerMillion: 2.5 },
 };
@@ -295,11 +294,11 @@ export function estimateBulkProductsPromptTokens({
 }
 
 export function estimateShoppingListPromptTokens({
-  text,
+  lines,
   categories,
   catalog,
 }: {
-  text: string;
+  lines: string[];
   categories: Array<{ name: string; nameEn: string }>;
   catalog: Array<{ id: string; name: string; nameEn: string; categoryName: string }>;
 }): number {
@@ -321,7 +320,9 @@ export function estimateShoppingListPromptTokens({
       32,
     0
   );
-  const inputBytes = Buffer.byteLength(text, 'utf8') + categoryBytes + catalogBytes + 2_500;
+  // Each line also carries its number, a separator and a line break.
+  const lineBytes = lines.reduce((sum, line) => sum + Buffer.byteLength(line, 'utf8') + 16, 0);
+  const inputBytes = lineBytes + categoryBytes + catalogBytes + 3_500;
   return promptTokenUpperBoundFromBytes(inputBytes, TEXT_PROMPT_FRAMING_TOKEN_OVERHEAD);
 }
 

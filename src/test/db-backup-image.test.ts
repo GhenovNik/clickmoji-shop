@@ -10,12 +10,13 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 const root = process.cwd();
-const tsxBin = resolve(root, 'node_modules', '.bin', 'tsx');
+const tsxCli = createRequire(import.meta.url).resolve('tsx/cli');
 const backupScript = resolve(root, 'scripts', 'db-backup.ts');
 const restoreScript = resolve(root, 'scripts', 'db-restore.ts');
 const transferScript = resolve(root, 'scripts', 'db-transfer.ts');
@@ -33,7 +34,8 @@ function runScript(
   args: string[],
   overrides: Record<string, string | undefined> = {}
 ) {
-  return spawnSync(tsxBin, [script, ...args], {
+  // Use Vitest's Node so the isolated environment needs no PATH shim configuration.
+  return spawnSync(process.execPath, [tsxCli, script, ...args], {
     cwd: workDir,
     env: { ...env, ...overrides } as NodeJS.ProcessEnv,
     encoding: 'utf8',

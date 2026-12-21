@@ -332,11 +332,62 @@ describe('exact boundary & accounting failure behavior', () => {
   });
 });
 
+describe('text model pricing and historical spend', () => {
+  // Historical usage only: the retired model must never be eligible for new calls.
+  const historicalAttempt = {
+    model: 'gemini-3.8-flash',
+    promptChars: 200,
+    outcome: 'ok' as const,
+    usageMetadata: { promptTokenCount: 200, candidatesTokenCount: 20, thoughtsTokenCount: 40 },
+  };
+
+  it('charges Helium Standard rates for input, output and thinking', () => {
+    expect(estimateTextAttemptCeilingMicroUsd('gemini-helium', 200)).toBe(BigInt(31_020));
+    expect(calculateTextAttemptCostMicroUsd({ ...historicalAttempt, model: 'gemini-helium' })).toBe(
+      BigInt(750)
+    );
+  });
+
+  it('counts earlier text spend against the same monthly cap after switching models', async () => {
+    const spentMicroUsd = calculateTextOperationCostMicroUsd({
+      attempts: [historicalAttempt],
+      succeeded: true,
+    });
+    expect(spentMicroUsd).toBe(BigInt(750));
+    expect(() => estimateTextAttemptCeilingMicroUsd(historicalAttempt.model, 200)).toThrow(
+      'Unsupported text model for pricing'
+    );
+    const now = new Date('2026-12-20T12:00:00Z');
+    dbState.rows.set(startOfUtcMonth(now).toISOString(), { reservedMicroUsd: ZERO, spentMicroUsd });
+    process.env[AI_MONTHLY_BUDGET_USD_ENV] = '0.031020';
+    const ceilingMicroUsd = estimateTextAttemptCeilingMicroUsd('gemini-helium', 200);
+    expect(await reserveMonthlyAiBudget({ ceilingMicroUsd, now })).toMatchObject({
+      allowed: false,
+      reason: 'exhausted',
+    });
+  });
+
+  it.each(['GOOGLE_TEXT_MODEL', 'GOOGLE_TEXT_MODEL_FALLBACK'])(
+    'rejects the historical model in %s before calling the SDK',
+    async (env) => {
+      process.env[env] = `  ${historicalAttempt.model}  `;
+      dbState.sdkTextBehavior.mockResolvedValue({ text: '[]' });
+      await expect(
+        generateGoogleText({ apiKey: 'synthetic-google-key', prompt: 'Milk' })
+      ).rejects.toMatchObject({
+        code: 'UNSUPPORTED_TEXT_MODEL',
+        env,
+      });
+      expect(dbState.sdkTextCalls).toHaveLength(0);
+    }
+  );
+});
+
 describe('cost calculation & provider reconciliation', () => {
   it('reconciles multi-attempt text fallback using actual usageMetadata and ignores non-billable 429 rejections', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-11-20T10:00:00Z'));
-    vi.stubEnv('GOOGLE_TEXT_MODEL', 'gemini-3.8-flash');
+    vi.stubEnv('GOOGLE_TEXT_MODEL', 'gemini-helium');
     vi.stubEnv('GOOGLE_TEXT_MODEL_FALLBACK', 'gemini-2.5-flash');
     vi.stubEnv(AI_MONTHLY_BUDGET_USD_ENV, '2.00');
 
@@ -364,8 +415,8 @@ describe('cost calculation & provider reconciliation', () => {
 
     expect(res).toEqual({ text: '{"ok":true}', model: 'gemini-2.5-flash' });
     expect(dbState.sdkTextCalls.map((c) => c.model)).toEqual([
-      'gemini-3.8-flash',
-      'gemini-3.8-flash',
+      'gemini-helium',
+      'gemini-helium',
       'gemini-2.5-flash',
     ]);
 
@@ -377,7 +428,7 @@ describe('cost calculation & provider reconciliation', () => {
   it('treats ambiguous upstream 503/408/TIMEOUT failures as potentially billed within reserved ceiling', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-11-20T10:00:00Z'));
-    vi.stubEnv('GOOGLE_TEXT_MODEL', 'gemini-3.8-flash');
+    vi.stubEnv('GOOGLE_TEXT_MODEL', 'gemini-helium');
     vi.stubEnv('GOOGLE_TEXT_MODEL_FALLBACK', 'gemini-2.5-flash');
     vi.stubEnv(AI_MONTHLY_BUDGET_USD_ENV, '2.00');
 
@@ -415,7 +466,7 @@ describe('cost calculation & provider reconciliation', () => {
     await pending;
 
     const expectedTwoPrimaryFailures =
-      BigInt(2) * estimateTextAttemptCeilingMicroUsd('gemini-3.8-flash', promptTokens);
+      BigInt(2) * estimateTextAttemptCeilingMicroUsd('gemini-helium', promptTokens);
     const expectedThirdAttempt = BigInt(Math.ceil(20 * 0.3) + Math.ceil(10 * 2.5));
     const expectedTotal = expectedTwoPrimaryFailures + expectedThirdAttempt;
     expect(expectedTotal).toBeLessThanOrEqual(reservedCeiling);
@@ -428,13 +479,13 @@ describe('cost calculation & provider reconciliation', () => {
     const prompt = 'Молоко🥛'; // 14 UTF-8 bytes vs 8 UTF-16 chars
     const promptBytes = Buffer.byteLength(prompt, 'utf8');
     const cleanMissing = calculateTextAttemptCostMicroUsd({
-      model: 'gemini-3.8-flash',
+      model: 'gemini-helium',
       promptChars: prompt.length,
       promptBytes,
       outcome: 'ok',
     });
     const corrupted = calculateTextAttemptCostMicroUsd({
-      model: 'gemini-3.8-flash',
+      model: 'gemini-helium',
       promptChars: prompt.length,
       promptBytes,
       outcome: 'ok',
@@ -445,7 +496,7 @@ describe('cost calculation & provider reconciliation', () => {
       },
     });
     const expectedMissing = estimateTextAttemptCeilingMicroUsd(
-      'gemini-3.8-flash',
+      'gemini-helium',
       promptBytes + TEXT_PROMPT_FRAMING_TOKEN_OVERHEAD
     );
     expect(cleanMissing).toBe(expectedMissing);
@@ -454,7 +505,7 @@ describe('cost calculation & provider reconciliation', () => {
     // Partial usage: candidatesTokenCount missing on 'ok' with known thoughtsTokenCount uses the
     // remaining combined output bound (max(0, 4096 - 300) = 3796, total 4096), never exceeding reserved ceiling.
     const partialWithoutTotal = calculateTextAttemptCostMicroUsd({
-      model: 'gemini-3.8-flash',
+      model: 'gemini-helium',
       promptChars: prompt.length,
       promptBytes,
       outcome: 'ok',
@@ -468,14 +519,14 @@ describe('cost calculation & provider reconciliation', () => {
     expect(partialWithoutTotal).toBe(BigInt(Math.ceil(75 * 1.5) + Math.ceil(4096 * 7.5)));
     expect(partialWithoutTotal).toBeLessThanOrEqual(
       estimateTextAttemptCeilingMicroUsd(
-        'gemini-3.8-flash',
+        'gemini-helium',
         promptBytes + TEXT_PROMPT_FRAMING_TOKEN_OVERHEAD
       )
     );
 
     // If reported thoughts ever exceed MAX_TEXT_OUTPUT_TOKENS, remaining combined bound clamps to 0.
     const thoughtsExceedingMax = calculateTextAttemptCostMicroUsd({
-      model: 'gemini-3.8-flash',
+      model: 'gemini-helium',
       promptChars: prompt.length,
       promptBytes,
       outcome: 'ok',
@@ -488,7 +539,7 @@ describe('cost calculation & provider reconciliation', () => {
 
     // When totalTokenCount is also present and exceeds input + 4096, residual accounts for the excess.
     const partialWithResidual = calculateTextAttemptCostMicroUsd({
-      model: 'gemini-3.8-flash',
+      model: 'gemini-helium',
       promptChars: prompt.length,
       promptBytes,
       outcome: 'ok',
@@ -628,7 +679,7 @@ describe('cost calculation & provider reconciliation', () => {
     // Analogous text estimator regressions:
     // (a) missing promptTokenCount & thoughtsTokenCount with known candidatesTokenCount & totalTokenCount
     const textFullConsistentCost = calculateTextAttemptCostMicroUsd({
-      model: 'gemini-3.8-flash',
+      model: 'gemini-helium',
       promptChars: longPrompt.length,
       promptBytes: longPromptBytes,
       outcome: 'ok',
@@ -640,7 +691,7 @@ describe('cost calculation & provider reconciliation', () => {
       },
     });
     const textPartialMissingPromptAndThoughts = calculateTextAttemptCostMicroUsd({
-      model: 'gemini-3.8-flash',
+      model: 'gemini-helium',
       promptChars: longPrompt.length,
       promptBytes: longPromptBytes,
       outcome: 'ok',
@@ -652,14 +703,14 @@ describe('cost calculation & provider reconciliation', () => {
     expect(textPartialMissingPromptAndThoughts).toBeGreaterThanOrEqual(textFullConsistentCost);
     expect(textPartialMissingPromptAndThoughts).toBeLessThanOrEqual(
       estimateTextAttemptCeilingMicroUsd(
-        'gemini-3.8-flash',
+        'gemini-helium',
         longPromptBytes + TEXT_PROMPT_FRAMING_TOKEN_OVERHEAD
       )
     );
 
     // (b) missing thoughtsTokenCount & totalTokenCount with known candidatesTokenCount
     const textMissingThoughtsWithoutTotal = calculateTextAttemptCostMicroUsd({
-      model: 'gemini-3.8-flash',
+      model: 'gemini-helium',
       promptChars: longPrompt.length,
       promptBytes: longPromptBytes,
       outcome: 'ok',
@@ -671,7 +722,7 @@ describe('cost calculation & provider reconciliation', () => {
     expect(textMissingThoughtsWithoutTotal).toBeGreaterThanOrEqual(textFullConsistentCost);
     expect(textMissingThoughtsWithoutTotal).toBeLessThanOrEqual(
       estimateTextAttemptCeilingMicroUsd(
-        'gemini-3.8-flash',
+        'gemini-helium',
         longPromptBytes + TEXT_PROMPT_FRAMING_TOKEN_OVERHEAD
       )
     );
@@ -760,7 +811,7 @@ describe('cost calculation & provider reconciliation', () => {
 
     expect(dbState.rows.get('2026-11-01T00:00:00.000Z')).toEqual({
       reservedMicroUsd: ZERO,
-      spentMicroUsd: BigInt(900), // gemini-3.8-flash standard: 100*1.5 + 100*7.5
+      spentMicroUsd: BigInt(900), // gemini-helium standard: 100*1.5 + 100*7.5
     });
     expect(dbState.rows.has('2026-12-01T00:00:00.000Z')).toBe(false);
   });
@@ -866,11 +917,11 @@ describe('cost calculation & provider reconciliation', () => {
       nameEn: `Product ${i} Dairy`,
       categoryName: `Категория ${i % 20}`,
     }));
-    const listText = 'Молоко 2л\nХлеб белый\nЯйца 10 шт';
-    const listPrompt = buildShoppingListPrompt({ text: listText, categories, catalog });
-    expect(
-      estimateShoppingListPromptTokens({ text: listText, categories, catalog })
-    ).toBeGreaterThanOrEqual(promptTokenUpperBound(listPrompt, TEXT_PROMPT_FRAMING_TOKEN_OVERHEAD));
+    const lines = ['Молоко 2л', 'Хлеб белый', 'Яйца 10 шт'];
+    const listPrompt = buildShoppingListPrompt({ lines, categories, catalog });
+    expect(estimateShoppingListPromptTokens({ lines, categories, catalog })).toBeGreaterThanOrEqual(
+      promptTokenUpperBound(listPrompt, TEXT_PROMPT_FRAMING_TOKEN_OVERHEAD)
+    );
   });
 
   it('reconciles full actual spend and fails closed with MonthlyBudgetAccountingError when mocked Gemini image provider emits missing, partial, multi-image, or overspend usage', async () => {
@@ -1098,7 +1149,7 @@ describe('cost calculation & provider reconciliation', () => {
     const out = await runMonthlyBudgetedTextAiCall({ prompt: 'Import milk' }, () =>
       generateGoogleText({ apiKey: 'synthetic-google-key', prompt: 'Import milk' })
     );
-    expect(out).toEqual({ text: '[]', model: 'gemini-3.8-flash' });
+    expect(out).toEqual({ text: '[]', model: 'gemini-helium' });
     const monthKey = startOfUtcMonth(new Date()).toISOString();
     expect(dbState.rows.get(monthKey)).toEqual({
       reservedMicroUsd: ZERO,

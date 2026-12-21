@@ -5,19 +5,19 @@ import { useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { localizedName, namesOf } from '@/lib/catalog-name';
 import { productImageUrl } from '@/lib/product-image';
+import { ProductPlaceholder } from '@/components/ui/ProductPlaceholder';
 import { LocalizedName } from '@/components/ui/LocalizedName';
 
 interface Product {
   id: string;
   name: string;
   nameEn: string;
-  emoji: string;
   isCustom: boolean;
   imageUrl: string | null;
   imageTextLocale?: string | null;
   localizedImages?: unknown;
   categoryId: string;
-  variants?: { id: string; name: string; nameEn: string; emoji: string }[];
+  variants?: { id: string; name: string; nameEn: string }[];
   category: {
     id: string;
     name: string;
@@ -111,7 +111,7 @@ export default function ProductsTable({ products, onEdit, onDelete }: ProductsTa
                   className="hover:bg-gray-50 transition-all"
                 >
                   <td className="px-4 py-4 align-top whitespace-nowrap">
-                    {product.isCustom && productImageUrl(product, locale) ? (
+                    {productImageUrl(product, locale) ? (
                       <Image
                         src={productImageUrl(product, locale)!}
                         alt={localizedName(product, locale)}
@@ -121,7 +121,7 @@ export default function ProductsTable({ products, onEdit, onDelete }: ProductsTa
                         unoptimized
                       />
                     ) : (
-                      <span className="text-3xl">{product.emoji}</span>
+                      <ProductPlaceholder className="w-12 h-12" />
                     )}
                   </td>
                   <td className="px-4 py-4 align-top min-w-45">
@@ -187,7 +187,7 @@ export default function ProductsTable({ products, onEdit, onDelete }: ProductsTa
           >
             <div className="flex items-start gap-4 mb-3">
               <div className="shrink-0">
-                {product.isCustom && productImageUrl(product, locale) ? (
+                {productImageUrl(product, locale) ? (
                   <Image
                     src={productImageUrl(product, locale)!}
                     alt={localizedName(product, locale)}
@@ -197,7 +197,7 @@ export default function ProductsTable({ products, onEdit, onDelete }: ProductsTa
                     unoptimized
                   />
                 ) : (
-                  <span className="text-5xl">{product.emoji}</span>
+                  <ProductPlaceholder className="w-16 h-16" />
                 )}
               </div>
               <div className="flex-1 min-w-0">

@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderWithIntl } from '@/test/intl';
 import { queryKeys } from '@/lib/query-keys';
+import { cardVariant, productCard } from '@/test/product-cards';
 
 // Search results show the product, its category and its variants in the active language.
 
@@ -18,11 +19,12 @@ const result = {
   id: 'milk',
   name: 'Молоко',
   nameEn: 'Milk',
-  emoji: '🥛',
   isCustom: true,
   imageUrl: '/uploads/milk-ru.png',
   localizedImages: { en: '/uploads/milk-en.png' },
-  variants: [{ id: 'v-1', name: 'Обезжиренное', nameEn: 'Skimmed', emoji: '' }],
+  variants: [{ id: 'v-1', name: 'Обезжиренное', nameEn: 'Skimmed' }],
+  match: 'exact',
+  matchedVariant: null,
   category: {
     id: 'dairy',
     name: 'Молочное',
@@ -170,5 +172,117 @@ describe('product search', () => {
       .filter((url) => url.startsWith('/api/search'));
     expect(searchUrls.at(-1)).toBe('/api/search?q=milk&locale=en');
     expect(queryKeys.searchQuery('milk', 'en')).not.toEqual(queryKeys.searchQuery('milk', 'ru'));
+  });
+});
+
+describe('an existing card instead of a new product (AGE-1979)', () => {
+  const apple = productCard('apple', 'Яблоко', 'Apple', 'exact', {
+    matchedVariant: cardVariant('honeycrisp', 'Ханикрисп', 'Honeycrisp'),
+    variants: [cardVariant('honeycrisp', 'Ханикрисп', 'Honeycrisp')],
+  });
+  const oatMilk = productCard('oat-milk', 'Овсяное молоко', 'Oat milk', 'words');
+  const draft = { nameRu: 'Молоко овсяное', nameEn: 'Oat milk', categoryId: 'dairy' };
+  let search: () => Response;
+  let create: () => Response;
+  let network: ReturnType<typeof vi.fn<(url: string, init?: RequestInit) => Promise<Response>>>;
+  const bodies = (path: string) =>
+    network.mock.calls
+      .filter(([url, init]) => url.startsWith(path) && init?.method === 'POST')
+      .map(([, init]) => JSON.parse(String(init?.body)));
+
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    search = () => Response.json([]);
+    network = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.startsWith('/api/search')) return search();
+      if (url === '/api/lists') return Response.json([{ id: 'list-1', isActive: true }]);
+      if (url === '/api/products/smart-create') return create();
+      if (url === '/api/lists/list-1/items' && init) return Response.json({});
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    vi.stubGlobal('fetch', network);
+    renderSearch('ru');
+  });
+  const type = (value: string) =>
+    fireEvent.change(screen.getByPlaceholderText('Поиск товаров...'), { target: { value } });
+  const pressCreate = async () =>
+    fireEvent.click(await screen.findByRole('button', { name: /Создать через AI/ }));
+
+  it('adds the found variant without a select, and a product without a silent variant', async () => {
+    const plain = productCard('milk', 'Молоко', 'Milk', 'words', { variants: apple.variants });
+    search = () => Response.json([apple, plain]);
+    type('ханикрисп');
+    const card = await screen.findByRole('button', { name: /Яблоко \(Ханикрисп\)/ });
+    expect(within(card).queryByRole('combobox')).toBeNull();
+    expect(within(card).getByTestId('product-placeholder')).toBeInTheDocument();
+    await waitFor(() => expect(network).toHaveBeenCalledWith('/api/lists'));
+    fireEvent.click(card);
+    await waitFor(() => expect(bodies('/api/lists/')).toHaveLength(1));
+    type('молоко');
+    const product = await screen.findByRole('button', { name: /^Молоко/ });
+    await waitFor(() => expect(product).toBeEnabled());
+    fireEvent.click(product);
+    await waitFor(() => expect(bodies('/api/lists/')).toHaveLength(2));
+    expect(bodies('/api/lists/').map(({ items }) => items[0])).toEqual([
+      { productId: 'apple', variantId: 'honeycrisp' },
+      { productId: 'milk', variantId: null },
+    ]);
+  });
+
+  it('rule 2: passes the variant the server found to the list', async () => {
+    create = () => Response.json({ exists: true, product: apple });
+    type('ханикрисп');
+    await pressCreate();
+    await waitFor(() => expect(bodies('/api/lists/')).toHaveLength(1));
+    expect(bodies('/api/lists/')).toEqual([
+      { items: [{ productId: 'apple', variantId: 'honeycrisp' }] },
+    ]);
+  });
+
+  it('409: shows the cards and creates only after they are rejected', async () => {
+    create = () =>
+      Response.json(
+        { error: 'Похожие товары уже есть.', cards: [oatMilk], canReject: true, draft },
+        { status: 409 }
+      );
+    type('тархун');
+    await pressCreate();
+    expect(await screen.findByRole('button', { name: /^Овсяное молоко/ })).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText('Новый товар: Молоко овсяное')).toBeVisible();
+
+    create = () => Response.json({ product: { id: 'new', name: 'Молоко овсяное', nameEn: 'x' } });
+    fireEvent.click(screen.getByRole('button', { name: /Нет, это другой товар/ }));
+    await waitFor(() => expect(bodies('/api/lists/')).toHaveLength(1));
+    expect(bodies('/api/products/smart-create')).toEqual([
+      { productName: 'тархун', confirmation: { name: 'тархун', rejected: [] } },
+      {
+        productName: 'тархун',
+        draft,
+        confirmation: { name: 'тархун', rejected: ['oat-milk'], draft },
+      },
+    ]);
+  });
+
+  it('409 with an exact card: the card can be taken and nothing can be created', async () => {
+    create = () => Response.json({ error: 'x', cards: [apple], canReject: false }, { status: 409 });
+    type('тархун');
+    await pressCreate();
+    const card = await screen.findByRole('button', { name: /Яблоко \(Ханикрисп\)/ });
+    expect(screen.queryByRole('button', { name: /другой товар|Создать/ })).toBeNull();
+    fireEvent.click(card);
+    await waitFor(() => expect(bodies('/api/lists/')).toHaveLength(1));
+    expect(bodies('/api/lists/')[0].items[0].variantId).toBe('honeycrisp');
+  });
+
+  it('a failed search is not "nothing found": it can be repeated, not skipped', async () => {
+    search = () => Response.json({ error: 'x' }, { status: 500 });
+    type('тархун');
+    const again = await screen.findByRole('button', { name: 'Проверить ещё раз' });
+    expect(screen.queryByText('Ничего не найдено')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Создать/ })).toBeNull();
+    search = () => Response.json([]);
+    fireEvent.click(again);
+    expect(await screen.findByRole('button', { name: /Создать через AI/ })).toBeEnabled();
   });
 });

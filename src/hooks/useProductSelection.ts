@@ -5,7 +5,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
 import { useSessionVerificationPending } from '@/providers/QueryProvider';
 import { useRouter } from 'next/navigation';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { listsQueryKey, useActiveList } from './useListsQuery';
 import { queryKeys } from '@/lib/query-keys';
 import { refreshQueryCache } from '@/lib/refresh-query-cache';
@@ -14,7 +14,6 @@ export type Product = {
   id: string;
   name: string;
   nameEn: string;
-  emoji: string;
   isCustom: boolean;
   imageUrl: string | null;
   imageTextLocale?: string | null;
@@ -23,7 +22,6 @@ export type Product = {
     id: string;
     name: string;
     nameEn: string;
-    emoji: string;
     imageUrl?: string | null;
     imageTextLocale?: string | null;
     localizedImages?: unknown;
@@ -120,6 +118,7 @@ export function useProductSelection(categoryId: string) {
   const { activeListId } = useActiveList();
   const queryClient = useQueryClient();
   const t = useTranslations('catalog.shared');
+  const locale = useLocale();
 
   const [selectedProducts, setSelectedProducts] = useState<Set<string>>(new Set());
   const [selectedVariants, setSelectedVariants] = useState<Record<string, string | null>>({});
@@ -134,8 +133,16 @@ export function useProductSelection(categoryId: string) {
     isLoading: productsLoading,
     isError: productsError,
   } = useQuery({
-    queryKey: queryKeys.categoryProducts(categoryId),
+    queryKey: queryKeys.categoryProductsIn(categoryId, locale),
     queryFn: () => fetchProductsByCategoryAPI(categoryId),
+    // After a language switch the same products stay on the page, in the old order, until the order
+    // of the new language arrives, and also if it never does. Time 0 marks them as stale, so they
+    // are always fetched again.
+    initialData: () =>
+      queryClient
+        .getQueriesData<Product[]>({ queryKey: queryKeys.categoryProducts(categoryId) })
+        .find(([, data]) => data)?.[1],
+    initialDataUpdatedAt: 0,
     enabled: !!categoryId && !sessionPending,
   });
   const loading = productsLoading || sessionPending;

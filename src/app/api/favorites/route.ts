@@ -24,7 +24,6 @@ const variantSelect = {
   id: true,
   name: true,
   nameEn: true,
-  emoji: true,
   imageUrl: true,
   imageTextLocale: true,
   localizedImages: true,

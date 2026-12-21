@@ -7,6 +7,7 @@ import { localizedName, namePair, namesOf } from '@/lib/catalog-name';
 import { productImageUrl } from '@/lib/product-image';
 import { productNameClassName } from './product-name';
 import Modal, { ModalBody, ModalFooter } from '@/components/ui/Modal';
+import { ProductPlaceholder } from '@/components/ui/ProductPlaceholder';
 import { LocalizedName } from '@/components/ui/LocalizedName';
 
 interface VariantMenuProps {
@@ -35,7 +36,7 @@ export default function VariantMenu({
   const tCommon = useTranslations('common');
   const locale = useLocale();
   const productName = localizedName(product, locale);
-  const productImage = product.isCustom ? productImageUrl(product, locale) : null;
+  const productImage = productImageUrl(product, locale);
 
   return (
     <Modal
@@ -63,7 +64,7 @@ export default function VariantMenu({
           {(product.variants ?? []).map((variant) => {
             const name = localizedName(variant, locale);
             const hasSecondary = namePair(namesOf(variant), locale).secondary !== undefined;
-            // A variant without a picture or emoji of its own shows the product's.
+            // A variant without a picture of its own shows the product's.
             const variantImage = productImageUrl(
               {
                 imageUrl: variant.imageUrl ?? null,
@@ -72,8 +73,7 @@ export default function VariantMenu({
               },
               locale
             );
-            const image = variantImage || (variant.emoji ? null : productImage);
-            const emoji = variant.emoji || product.emoji;
+            const image = variantImage || productImage;
             const picked = variant.id === pickedVariantId;
             const starred = favoriteVariantIds?.has(variant.id) ?? false;
 
@@ -99,7 +99,7 @@ export default function VariantMenu({
                         className="h-12 w-12 object-contain"
                       />
                     ) : (
-                      <span className="text-4xl leading-none">{emoji}</span>
+                      <ProductPlaceholder className="h-12 w-12" />
                     )}
                   </div>
                   <div className="flex h-[44px] items-center justify-center">

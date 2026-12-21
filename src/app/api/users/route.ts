@@ -3,7 +3,7 @@ import { apiText } from '@/lib/api-messages';
 import { prisma } from '@/lib/prisma';
 import { requireAdmin } from '@/lib/auth-guards';
 import bcrypt from 'bcryptjs';
-import { getRequestLocale } from '@/lib/auth-security';
+import { getRequestLocale, normalizeEmail } from '@/lib/auth-security';
 import { getPasswordValidationError } from '@/lib/validation/password';
 
 export async function GET(request?: Request) {
@@ -61,7 +61,8 @@ export async function POST(request: Request) {
     if (guard instanceof Response) return guard;
 
     const body = await request.json();
-    const { email, name, password, role } = body;
+    const { name, password, role } = body;
+    const email = typeof body.email === 'string' ? normalizeEmail(body.email) : '';
 
     if (!email || !password) {
       return NextResponse.json(
@@ -75,12 +76,11 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: passwordError }, { status: 400 });
     }
 
-    // Reject duplicate email addresses.
-    const existingUser = await prisma.user.findUnique({
-      where: { email },
-    });
+    const existingUsers = await prisma.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM users WHERE lower(email) = ${email} LIMIT 1
+    `;
 
-    if (existingUser) {
+    if (existingUsers.length > 0) {
       return NextResponse.json({ error: await apiText(request, 'userExists') }, { status: 400 });
     }
 

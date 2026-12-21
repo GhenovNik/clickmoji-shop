@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
 import { prisma } from '@/lib/prisma';
 import { requireAdmin } from '@/lib/auth-guards';
+import { lockCategoryOrder, swapCategoryPosition } from '@/lib/services/category-order';
 
 // Replaced or deleted pictures are not removed from UploadThing here: between checking that
 // nothing shows a file and deleting it, another request could attach the same URL again. A
@@ -20,56 +21,24 @@ export async function PUT(
     const body = await request.json();
     const { name, nameEn, emoji, order, isCustom, imageUrl } = body;
 
-    // Resolve position conflicts before updating the unique order field.
-    if (order !== undefined) {
-      const currentCategory = await prisma.category.findUnique({
-        where: { id: categoryId },
-      });
-
-      if (currentCategory && currentCategory.order !== order) {
-        // Swap category positions atomically.
-        await prisma.$transaction(async (tx) => {
-          // Find the category currently occupying the requested position.
-          const conflictingCategory = await tx.category.findFirst({
-            where: {
-              order,
-              id: { not: categoryId },
-            },
-          });
-
-          if (conflictingCategory) {
-            // Use a temporary negative value to avoid the unique constraint during the swap.
-            await tx.category.update({
-              where: { id: categoryId },
-              data: { order: -1 },
-            });
-
-            // Move the conflicting category to the previous position.
-            await tx.category.update({
-              where: { id: conflictingCategory.id },
-              data: { order: currentCategory.order },
-            });
-
-            // Move the current category into the requested position.
-            await tx.category.update({
-              where: { id: categoryId },
-              data: { order },
-            });
-          }
-        });
+    // One transaction: a failed save (a taken name) leaves every category where it was.
+    const category = await prisma.$transaction(async (tx) => {
+      if (order !== undefined) {
+        await lockCategoryOrder(tx);
+        await swapCategoryPosition(tx, categoryId, order);
       }
-    }
 
-    const category = await prisma.category.update({
-      where: { id: categoryId },
-      data: {
-        ...(name && { name }),
-        ...(nameEn && { nameEn }),
-        ...(emoji && { emoji }),
-        ...(order !== undefined && { order }),
-        ...(isCustom !== undefined && { isCustom }),
-        ...(imageUrl !== undefined && { imageUrl }),
-      },
+      return tx.category.update({
+        where: { id: categoryId },
+        data: {
+          ...(name && { name }),
+          ...(nameEn && { nameEn }),
+          ...(emoji && { emoji }),
+          ...(order !== undefined && { order }),
+          ...(isCustom !== undefined && { isCustom }),
+          ...(imageUrl !== undefined && { imageUrl }),
+        },
+      });
     });
 
     return NextResponse.json(category);

@@ -3,6 +3,7 @@ export type CatalogAddAttempt = {
   listId: string;
   query: string;
   productId: string;
+  variantId: string | null;
   exists: boolean;
   status: 'pending' | 'failed';
 };
