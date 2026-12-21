@@ -2,7 +2,13 @@
   "page": {
     "backHome": "Home",
     "title": "Purchase history",
-    "subtitle": "Your completed shopping lists"
+    "subtitle": "Your completed shopping lists",
+    "loadFailed": "Could not load purchase history.",
+    "retry": "Try again",
+    "search": "Search recent lists, items and notes",
+    "searchHint": "Search recent lists",
+    "noMatches": "No matching lists",
+    "clearSearch": "Clear search"
   },
   "empty": {
     "title": "No purchase history yet",
@@ -17,6 +23,7 @@
     "signInToRestore": "Sign in to restore the list",
     "restoreFailed": "Could not restore the list",
     "deleteConfirm": "Delete this list from history?",
+    "deleting": "Deleting…",
     "deleteFailed": "Could not delete the history entry"
   }
 }
