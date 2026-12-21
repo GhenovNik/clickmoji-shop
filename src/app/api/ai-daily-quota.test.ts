@@ -247,34 +247,33 @@ describe('successful logical text operations', () => {
     it.each([
       ['ru', 'Сервис распознавания сейчас перегружен, попробуйте через минуту'],
       ['en', 'The recognition service is overloaded right now. Please try again in a minute.'],
-    ])(
-      `${route.name}: overload is ${route.name === 'import-text' ? 'an unknown outcome (%s)' : 'a localized %s 503 with a retry hint'} and no charge`,
-      async (locale, message) => {
-        asAdmin();
-        route.provider.mockRejectedValueOnce(new GoogleTextUnavailableError());
-        const response = await route.run(locale);
-        if (route.name === 'import-text') {
-          // The call was started, so the outcome of its lines is unknown, now and for a repeat.
-          expect(response.status).toBe(200);
-          const { unresolved } = (await response.json()).results;
-          expect(unresolved).toMatchObject([{ kind: 'unknown' }]);
-        } else {
-          expect(response.status).toBe(503);
-          expect(response.headers.get('Retry-After')).toBe('60');
-          expect(await response.json()).toEqual({ error: message });
-        }
-        expect(doubles.budget.used).toBe(0);
-        expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
-        expect(route.provider).toHaveBeenCalledTimes(1);
+    ])(`${route.name}: overload is a localized %s 503 and no charge`, async (locale, message) => {
+      asAdmin();
+      route.provider.mockRejectedValueOnce(new GoogleTextUnavailableError());
+      const response = await route.run(locale);
+      expect(response.status).toBe(503);
+      if (route.name === 'import-text') {
+        expect(await response.json()).toEqual({
+          code: 'IMPORT_AI_FAILED',
+          error:
+            locale === 'ru'
+              ? 'Не удалось распознать список. Попробуйте ещё раз позже.'
+              : 'Could not recognize the list. Please try again later.',
+        });
+      } else {
+        expect(response.headers.get('Retry-After')).toBe('60');
+        expect(await response.json()).toEqual({ error: message });
       }
-    );
+      expect(doubles.budget.used).toBe(0);
+      expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+      expect(route.provider).toHaveBeenCalledTimes(1);
+    });
 
     it(`${route.name}: fully failed provider operation leaves no daily charge`, async () => {
       asAdmin();
       route.provider.mockRejectedValueOnce(new Error('synthetic provider failure'));
       const response = await route.run();
-      // The import reports an unknown outcome for its lines instead of failing the whole request.
-      expect(response.status).toBe(route.name === 'import-text' ? 200 : 500);
+      expect(response.status).toBe(route.name === 'import-text' ? 503 : 500);
       expect(doubles.createProduct).not.toHaveBeenCalled();
       expect(doubles.budget.used).toBe(0);
       expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);

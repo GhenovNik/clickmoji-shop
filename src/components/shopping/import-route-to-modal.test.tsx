@@ -13,7 +13,9 @@ import { renderWithIntl } from '@/test/intl';
 const state = vi.hoisted(() => ({
   catalog: null as unknown as ReturnType<typeof import('@/test/fake-catalog-db').createFakeCatalog>,
   reply: '',
+  pending: null as Promise<void> | null,
   overloaded: false,
+  rejected: false,
   locale: 'ru',
   transientRemaining: 0,
   attempts: 0,
@@ -26,6 +28,8 @@ vi.mock('@google/genai', () => ({
     models = {
       generateContent: async () => {
         state.attempts += 1;
+        if (state.pending) await state.pending;
+        if (state.rejected) throw Object.assign(new Error('synthetic rejection'), { status: 400 });
         if (state.transientRemaining > 0) {
           state.transientRemaining -= 1;
           throw Object.assign(new Error('synthetic transient'), { status: 429 });
@@ -79,8 +83,10 @@ beforeEach(() => {
   vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
   Object.assign(state, {
     catalog: createFakeCatalog(),
+    pending: null,
     reply: '[]',
     overloaded: false,
+    rejected: false,
     locale: 'ru',
     transientRemaining: 0,
     attempts: 0,
@@ -152,8 +158,8 @@ describe('import report from the real route', () => {
   it('a reply that cannot be parsed compensates the reservation and has no known result', async () => {
     state.reply = 'synthetic invalid JSON';
     const response = await post('квас');
-    expect(response.status).toBe(200);
-    expect((await response.json()).results.unresolved).toMatchObject([{ kind: 'unknown' }]);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ code: 'IMPORT_AI_FAILED' });
     expect(enforceAiQuota).toHaveBeenCalledTimes(1);
     expect(state.refund).toHaveBeenCalledTimes(1);
     expect(state.attempts).toBe(1);
@@ -174,6 +180,55 @@ describe('import report from the real route', () => {
     expect(state.refund).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['ru', 'Не удалось распознать список. Попробуйте ещё раз позже.'],
+    ['en', 'Could not recognize the list. Please try again later.'],
+    ['es', 'No se pudo reconocer la lista. Inténtalo de nuevo más tarde.'],
+  ] as const)('shows a Gemini 400 inline in %s and keeps the text', async (locale, message) => {
+    state.rejected = true;
+    openWindow(locale === 'es' ? 'en' : locale);
+    state.locale = locale;
+    importText('квас');
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByRole('textbox')).toHaveValue('квас');
+    expect(state.attempts).toBe(1);
+    expect(items()).toEqual([]);
+  });
+
+  it('recovers a lost response even when the first retry arrives during recognition', async () => {
+    let release!: () => void;
+    state.pending = new Promise<void>((resolve) => (release = resolve));
+    state.reply = JSON.stringify([kvass]);
+    const submit = route.POST;
+    let original!: Promise<Response>;
+    const drop = vi.spyOn(route, 'POST').mockImplementationOnce(async (request) => {
+      original = submit(request);
+      throw new TypeError('connection lost');
+    });
+    try {
+      openWindow();
+      importText('квас');
+      const retry = await screen.findByRole('button', { name: /Разобрать ещё раз/ });
+      await waitFor(() => expect(state.attempts).toBe(1));
+      fireEvent.click(retry);
+      await screen.findByText('Неизвестно, завершился ли разбор');
+      release();
+      expect((await original).status).toBe(200);
+      state.reply = '[]';
+      fireEvent.click(screen.getByRole('button', { name: /Импортировать|Разобрать ещё раз/ }));
+      expect(await screen.findByRole('button', { name: 'Создать' })).toBeEnabled();
+      const ids = vi
+        .mocked(fetch)
+        .mock.calls.filter(([url]) => url === '/api/lists/import-text')
+        .map(([, init]) => JSON.parse(String(init?.body)).requestId);
+      expect(ids).toEqual([ids[0], ids[0], ids[0]]);
+      expect(state.attempts).toBe(1);
+    } finally {
+      release();
+      drop.mockRestore();
+    }
+  });
+
   describe.each([
     ['ru', 'Неизвестно, завершился ли разбор', 'Разобрать ещё раз', 'Создать'],
     ['en', 'It is not known whether the recognition finished', 'Recognize again', 'Create'],
@@ -188,12 +243,15 @@ describe('import report from the real route', () => {
       importText(text);
       await act(() => vi.advanceTimersByTimeAsync(60_000));
       expect(state.attempts).toBe(1);
-      expect(screen.getByText(message)).toBeVisible();
+      if (added.length) expect(screen.getByText(message)).toBeVisible();
+      else expect(screen.getByRole('alert')).toBeVisible();
       expect(items()).toEqual(added);
 
       state.overloaded = false;
       state.reply = JSON.stringify([kvass]);
-      fireEvent.click(screen.getByRole('button', { name: again }));
+      fireEvent.click(
+        screen.getByRole('button', { name: added.length ? again : /Импортировать|Import$/ })
+      );
       await act(() => vi.advanceTimersByTimeAsync(10));
       expect(screen.getByRole('button', { name: create })).toBeEnabled();
       expect(state.attempts).toBe(2);

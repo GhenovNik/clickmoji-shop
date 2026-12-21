@@ -549,6 +549,7 @@ describe('FR-6 for the import: lines for the AI', () => {
 
 describe('FR-10: what a step has done is known to every instance', () => {
   const unknown = 'It is not known whether the recognition finished';
+  const failed = 'Could not recognize the list. Please try again later.';
   const mixed = () => ({ requestId: newImportRequestId(), text: 'молоко 2 л\nтархун' });
   const milkRow = [['milk', '2 л']];
   const steps = () => doubles.catalog.steps;
@@ -586,6 +587,39 @@ describe('FR-10: what a step has done is known to every instance', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('no network in this test')));
   });
   afterEach(() => expect(fetch).not.toHaveBeenCalled());
+
+  it.each([
+    ['ru', 'Не удалось распознать список. Попробуйте ещё раз позже.'],
+    ['en', failed],
+    ['es', 'No se pudo reconocer la lista. Inténtalo de nuevo más tarde.'],
+  ])('a Gemini 400 is a localized %s service error, not an empty report', async (locale, error) => {
+    doubles.reply = () => {
+      throw Object.assign(new Error('synthetic provider details'), { status: 400 });
+    };
+    const result = await send({ text: 'тархун', locale });
+    expect(result.status).toBe(503);
+    expect(result.headers.get(LOCALIZED_API_ERROR_HEADER)).toBe(LOCALIZED_API_ERROR_VALUE);
+    expect(result.body).toEqual({ code: 'IMPORT_AI_FAILED', error });
+    expect(items()).toEqual([]);
+    expect(doubles.prompts).toHaveLength(1);
+  });
+
+  it.each([
+    ['', 'es-MX, en;q=0.7', 'No se pudo reconocer la lista. Inténtalo de nuevo más tarde.'],
+    ['NEXT_LOCALE=en', 'es-ES', failed],
+    ['', 'es;q=0, en', failed],
+  ])('chooses the recognition error for %s and %s', async (cookie, languages, error) => {
+    loseParse();
+    const response = await POST(
+      new Request('http://localhost/api/lists/import-text', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie, 'accept-language': languages },
+        body: JSON.stringify({ listId: 'list-b', text: 'тархун', requestId: newImportRequestId() }),
+      })
+    );
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ code: 'IMPORT_AI_FAILED', error });
+  });
 
   describe.each([
     ['the same instance', async () => POST],
@@ -838,6 +872,7 @@ describe('FR-10: what a step has done is known to every instance', () => {
       ['a list without a match', 'тархун', 0],
     ])('provider: %s', (_list, text, added) => {
       it.each([
+        ['400', () => Object.assign(new Error('synthetic'), { status: 400 })],
         ['503', () => Object.assign(new Error('synthetic'), { status: 503 })],
         ['504', () => Object.assign(new Error('synthetic'), { status: 504 })],
         ['a timeout', () => new DOMException('synthetic', 'TimeoutError')],
@@ -850,17 +885,26 @@ describe('FR-10: what a step has done is known to every instance', () => {
         };
         const request = { requestId: newImportRequestId(), text };
         const first = await send(request);
-        expect(first.status).toBe(200);
-        expect(first.body.results.added).toHaveLength(added);
-        expect(first.unresolved).toMatchObject([
-          { text: 'тархун', kind: 'unknown', message: unknown },
-        ]);
+        if (added) {
+          expect(first.status).toBe(200);
+          expect(first.body.results.added).toHaveLength(added);
+          expect(first.unresolved).toMatchObject([
+            { text: 'тархун', kind: 'unknown', message: unknown },
+          ]);
+        } else {
+          expect(first.status).toBe(503);
+          expect(first.body).toEqual({ code: 'IMPORT_AI_FAILED', error: failed });
+        }
         // The provider is healthy again, and still only a new step may ask it.
         reply([tarragon]);
-        expect((await send(request, again)).body).toEqual(first.body);
-        expect((await send(request, again)).body).toEqual(first.body);
+        for (const copy of [await send(request, again), await send(request, again)]) {
+          expect(copy.status).toBe(first.status);
+          expect(copy.body).toEqual(first.body);
+        }
         expect(doubles.prompts).toHaveLength(1);
-        expect((await send({ text: 'тархун' }, again)).unresolved).toMatchObject([{ kind: 'new' }]);
+        const retry = await send({ text: 'тархун' }, again);
+        expect(retry.status).toBe(200);
+        expect(retry.unresolved).toMatchObject([{ kind: 'new' }]);
         expect(doubles.prompts).toHaveLength(2);
       });
     });
@@ -873,7 +917,8 @@ describe('FR-10: what a step has done is known to every instance', () => {
         );
       };
       const result = await send({ text: 'тархун' });
-      expect(result.unresolved).toMatchObject([{ kind: 'unknown' }]);
+      expect(result.status).toBe(503);
+      expect(result.body).toEqual({ code: 'IMPORT_AI_FAILED', error: failed });
       expect(console.error).toHaveBeenCalledWith('Import AI call ended without a result:', {
         code: '400',
         status: 'INVALID_ARGUMENT',
@@ -921,9 +966,43 @@ describe('FR-10: what a step has done is known to every instance', () => {
         .mockRejectedValueOnce(new Error('search failed'));
       const request = { requestId: newImportRequestId(), text: 'тархун' };
       const first = await send(request);
-      expect([first.status, first.unresolved[0]?.kind]).toEqual([200, 'unknown']);
+      expect(first.status).toBe(503);
+      expect(first.body).toEqual({ code: 'IMPORT_AI_UNKNOWN', error: unknown });
       steps().fail = () => false;
       expect((await send(request, again)).body).toEqual(first.body);
+      expect(doubles.prompts).toHaveLength(1);
+    });
+
+    it('does not confirm an AI-only failure if its outcome could not be saved', async () => {
+      const request = { requestId: newImportRequestId(), text: 'тархун' };
+      steps().fail = (operation) => operation === 'parse';
+      loseParse();
+      const first = await send(request);
+      expect(first.status).toBe(503);
+      expect(first.body).toEqual({ code: 'IMPORT_AI_UNKNOWN', error: unknown });
+      steps().fail = () => false;
+      expect((await send(request, again)).body).toEqual(first.body);
+      expect(doubles.prompts).toHaveLength(1);
+    });
+
+    it('a competing claim is not a terminal AI-only failure', async () => {
+      const request = { requestId: newImportRequestId(), text: 'тархун' };
+      const provider = holdProvider();
+      // Pause the first copy before its claim until the other one has taken it.
+      doubles.quota.mockImplementationOnce(async () => {
+        await provider.called;
+        return null;
+      });
+      const late = send(request, again);
+      await vi.waitFor(() => expect(doubles.quota).toHaveBeenCalledTimes(1));
+      const owner = send(request);
+      const copy = await late;
+      provider.answer([tarragon]);
+      const result = await owner;
+      expect(copy.status).toBe(503);
+      expect(copy.body).toEqual({ code: 'IMPORT_AI_UNKNOWN', error: unknown });
+      expect(result.unresolved).toMatchObject([{ kind: 'new' }]);
+      expect((await send(request, again)).body).toEqual(result.body);
       expect(doubles.prompts).toHaveLength(1);
     });
 

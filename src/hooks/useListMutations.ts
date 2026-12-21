@@ -23,15 +23,16 @@ import { refreshQueryCache } from '@/lib/refresh-query-cache';
 export type ImportResults = ImportReport & { emojiOffer?: PendingEmojiOffer };
 
 /**
- * A failed import request. `answered` is true only when the app itself refused it, so nothing of it
- * is still running. Otherwise the outcome is unknown: the same request may be sent again only by
+ * A failed import request. `answered` is true only for an error marked by the app itself.
+ * Otherwise the outcome is unknown: the same request may be sent again only by
  * the person, and with the same id, so the server can recognise it (AGE-1979, FR-10).
  */
 export class ImportRequestError extends Error {
   constructor(
     message: string,
     readonly answered: boolean,
-    readonly status?: number
+    readonly status?: number,
+    readonly code?: string
   ) {
     super(message);
   }
@@ -163,7 +164,10 @@ export function useImportListText() {
         throw new ImportRequestError(
           message ?? t('importMutation.failed'),
           message !== null,
-          res.status
+          res.status,
+          message !== null && isRecord(data) && typeof data.code === 'string'
+            ? data.code
+            : undefined
         );
       }
       if (!isImportResponse(data)) {

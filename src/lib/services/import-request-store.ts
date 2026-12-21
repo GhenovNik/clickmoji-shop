@@ -21,10 +21,12 @@ const CLEANUP_BATCH = 100;
 export type ImportStep = { userId: string; requestId: string; fingerprint: string };
 export type WrittenLines = { report: ImportReport; waiting: number[] };
 export type SavedParse = { products: ParsedShoppingListProduct[]; shownIds: string[] };
+// A missing parse after a claim does not prove failure: its owner may still be working.
+type ParseOutcome = SavedParse | { failed: true };
 export type StoredStep = {
   written: WrittenLines;
   parseStarted: boolean;
-  parse: SavedParse | null;
+  parse: ParseOutcome | null;
   response: object | null;
   /** This copy has just written the step itself. */
   ownWrite?: true;
@@ -55,7 +57,7 @@ export async function readImportStep(
   return {
     written: row.written as unknown as WrittenLines,
     parseStarted: row.parseStartedAt !== null,
-    parse: row.parse as unknown as SavedParse | null,
+    parse: row.parse as unknown as ParseOutcome | null,
     response: row.response as object | null,
   };
 }
@@ -129,7 +131,7 @@ async function save(step: ImportStep, data: Prisma.ImportRequestUpdateManyMutati
     return false;
   }
 }
-export const saveParse = (step: ImportStep, parse: SavedParse) =>
+export const saveParse = (step: ImportStep, parse: ParseOutcome) =>
   save(step, { parse: asJson(parse) });
 export const saveResponse = (step: ImportStep, response: object) =>
   save(step, { response: asJson(response) });

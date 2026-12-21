@@ -774,11 +774,10 @@ describe('server-side input bounds before providers (400/413)', () => {
         'en'
       )
     );
-    // The call was made and its result is not used: the line says so, and nothing is created.
-    expect(importRes.status).toBe(200);
-    expect((await importRes.json()).results).toMatchObject({
-      created: [],
-      unresolved: [{ kind: 'unknown' }],
+    expect(importRes.status).toBe(503);
+    expect(await importRes.json()).toEqual({
+      code: 'IMPORT_AI_FAILED',
+      error: 'Could not recognize the list. Please try again later.',
     });
 
     const bulkRes = await bulkImportRoute.POST(
@@ -974,7 +973,7 @@ describe('server-side input bounds before providers (400/413)', () => {
     expect(doubles.dailyCounts.size).toBe(0);
 
     // Text route overspend (e.g. provider returns token counts above reserved text ceiling):
-    // records full actual spend, keeps daily limit intact, and fails closed with HTTP 500.
+    // records full actual spend, keeps daily limit intact, and fails closed with HTTP 503.
     doubles.monthlyRows.clear();
     doubles.dailyCounts.clear();
     doubles.textBehavior.mockResolvedValueOnce({
@@ -992,11 +991,10 @@ describe('server-side input bounds before providers (400/413)', () => {
         'en'
       )
     );
-    // The call was made and its result is not used: the line says so, and nothing is created.
-    expect(importOverspendRes.status).toBe(200);
-    expect((await importOverspendRes.json()).results).toMatchObject({
-      created: [],
-      unresolved: [{ kind: 'unknown' }],
+    expect(importOverspendRes.status).toBe(503);
+    expect(await importOverspendRes.json()).toEqual({
+      code: 'IMPORT_AI_FAILED',
+      error: 'Could not recognize the list. Please try again later.',
     });
     const [textMonthRow] = [...doubles.monthlyRows.values()];
     expect(textMonthRow.reservedMicroUsd).toBe(BigInt(0));

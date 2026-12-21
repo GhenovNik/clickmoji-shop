@@ -204,12 +204,16 @@ export function getRequestLocale(request: Request): Locale {
 
 /** The same resolution from request headers alone (cookie, then Accept-Language). */
 export function localeFromHeaders(headers: Pick<Headers, 'get'>): Locale {
+  return resolveLocale(...localePreferences(headers));
+}
+
+export function localePreferences(headers: Pick<Headers, 'get'>) {
   const saved = (headers.get('cookie') ?? '')
     .split(';')
     .map((part) => part.trim())
     .find((part) => part.startsWith(`${LOCALE_COOKIE}=`))
     ?.slice(LOCALE_COOKIE.length + 1);
-  return resolveLocale(saved, headers.get('accept-language'));
+  return [saved, headers.get('accept-language')] as const;
 }
 
 /** A translator over every namespace for code that runs outside React (routes, emails). */

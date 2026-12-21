@@ -142,13 +142,16 @@ export default function ImportListModal({
       return results;
     } catch (error) {
       setError(error instanceof Error ? error.message : t('importMutation.failed'));
-      const { answered, status } =
-        error instanceof ImportRequestError ? error : { answered: true, status: undefined };
+      const { answered, status, code } =
+        error instanceof ImportRequestError ? error : { answered: true };
       if (!answered) setLostRequest(wholeText);
       // A refusal ends a step, but says nothing about an earlier copy whose answer was lost; 500
       // does not say whether the step was written. 409 means that this id is of no use any more.
-      if (!answered || status === 500) known.lost = true;
-      if (!known.lost || status === 409) requestIds.current.delete(key);
+      if (!answered || status === 500 || code === 'IMPORT_AI_UNKNOWN') known.lost = true;
+      // Only a recorded failure, not an in-flight claim, ends a lost AI-only step.
+      if (!known.lost || status === 409 || code === 'IMPORT_AI_FAILED') {
+        requestIds.current.delete(key);
+      }
       return null;
     }
   };
