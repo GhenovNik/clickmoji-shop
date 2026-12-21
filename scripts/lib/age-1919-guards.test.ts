@@ -358,7 +358,10 @@ it('rejects an archive row visible only after the lock read', async () => {
     strings.join(' ').includes('FOR SHARE') ? archiveEvidence.slice(0, 4) : read(strings)
   );
   await expect(runApply()).rejects.toThrow(/независимой ссылки/);
-  expectNoEffects();
+  // Under B2 uploads happen outside the lock; the recheck under FOR SHARE still blocks all DB writes.
+  expect(db.emojiLibraryItem.create).not.toHaveBeenCalled();
+  expect(db.emojiLibraryItem.createMany).not.toHaveBeenCalled();
+  expect(db.category.updateMany).not.toHaveBeenCalled();
 });
 
 it('rejects approval of a different preview', async () => {
@@ -425,8 +428,10 @@ it('applies the 19 approved cells with stubs and verifies the complete result', 
   await runApply();
   expect(upload).toHaveBeenCalledTimes(19);
   expect(db.category.updateMany).toHaveBeenCalledTimes(19);
-  await expect(runVerify()).resolves.toBeUndefined();
+  // First apply now verifies all 5 old URLs and 19 new objects before committing.
   expect(http.mock.calls.filter(([, init]) => init?.method === 'GET')).toHaveLength(24);
+  await expect(runVerify()).resolves.toBeUndefined();
+  expect(http.mock.calls.filter(([, init]) => init?.method === 'GET')).toHaveLength(48);
 });
 
 it('an explicitly requested replay checks all bindings and performs no upload or database write', async () => {

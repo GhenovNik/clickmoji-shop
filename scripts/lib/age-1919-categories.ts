@@ -36,7 +36,7 @@ export function stopAge1919(message: string): never {
   throw new SafeOperationalError('AGE_1919_RETENTION', message);
 }
 
-function storageKey(url: string | null) {
+export function storageKey(url: string | null) {
   const key = url && canonicalStoredImageKey(url);
   return key && isClaimableStoredFileKey(key) ? key : null;
 }
@@ -298,13 +298,20 @@ export function archiveRows(context: Age1919Context, categories: Categories) {
   }));
 }
 
-export async function readArchiveEvidence(db: Db, context: Age1919Context, categories: Categories) {
+export async function readArchiveEvidence(
+  db: Db,
+  context: Age1919Context,
+  categories: Categories,
+  lock = true
+) {
   const archives = archiveRows(context, categories);
   const keys = context.pins.map(({ key }) => key);
   const refs = archives.map(({ sourceRef }) => sourceRef);
   // Keep the independent archive rows protected through the category updates.
-  const locked = await db.$queryRaw<Array<{ id: string }>>`SELECT id FROM emoji_library_items
-    WHERE "sourceRef" IN (${Prisma.join(refs)}) ORDER BY id FOR SHARE`;
+  const locked = lock
+    ? await db.$queryRaw<Array<{ id: string }>>`SELECT id FROM emoji_library_items
+        WHERE "sourceRef" IN (${Prisma.join(refs)}) ORDER BY id FOR SHARE`
+    : null;
   const unavailable = await db.storedImageFile.count({
     where: { key: { in: keys }, state: { not: 'active' } },
   });
@@ -324,7 +331,12 @@ export async function readArchiveEvidence(db: Db, context: Age1919Context, categ
     const ref = references.find(
       (item) => item.sourceRef === sourceRef && item.url === imageUrl && item.key === key
     );
-    if (unavailable || !named.has(key) || !ref || !locked.some(({ id }) => id === ref.id)) {
+    if (
+      unavailable ||
+      !named.has(key) ||
+      !ref ||
+      (locked && !locked.some(({ id }) => id === ref.id))
+    ) {
       stopAge1919(`${name}: нет подтверждённой независимой ссылки библиотеки`);
     }
     return { name, sourceRef, libraryId: ref.id, categoryId: sourceRef.slice(TAG.length + 1) };
@@ -335,9 +347,10 @@ export async function checkArchiveReceipt(
   db: Db,
   context: Age1919Context,
   categories: Categories,
-  receipt: RetentionReceipt
+  receipt: RetentionReceipt,
+  lock = true
 ) {
-  const evidence = await readArchiveEvidence(db, context, categories);
+  const evidence = await readArchiveEvidence(db, context, categories, lock);
   if (
     evidence.some(({ name, sourceRef, libraryId, categoryId }, i) => {
       const row = receipt.retained[i];
