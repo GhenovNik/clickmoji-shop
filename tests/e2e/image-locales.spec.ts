@@ -78,7 +78,8 @@ async function downloadReport(page: Page) {
 }
 
 async function installBrowserSelector(page: Page) {
-  // Check the Spanish picture independently while the shopper interface stays in English.
+  // Compile the exact selector used by ProductCard to browser modules. The interface
+  // locale settings only allow ru/en, so exercise an explicit es through the same selector.
   for (const name of ['product-image', 'image-languages']) {
     const source = await readFile(`src/lib/${name}.ts`, 'utf8');
     const { outputText } = ts.transpileModule(source, {

@@ -70,14 +70,7 @@ const browserErrors = new WeakMap<Page, string[]>();
 
 for (const height of [667, 812]) {
   test.describe(`AGE-1541 modal footer 375x${height}`, () => {
-    // The fixture owns API responses, including the simulated overload and retry.
-    // Service worker lifecycle and caching have their own browser spec.
-    test.use({
-      viewport: { width: 375, height },
-      hasTouch: true,
-      isMobile: true,
-      serviceWorkers: 'block',
-    });
+    test.use({ viewport: { width: 375, height }, hasTouch: true, isMobile: true });
 
     test.beforeEach(async ({ baseURL, page }) => {
       // In particular, never send the test-only admin JWT to a deployed application.
