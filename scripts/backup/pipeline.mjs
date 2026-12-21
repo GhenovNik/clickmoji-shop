@@ -402,7 +402,12 @@ async function executeBackup({
   const databaseSha256 = ['categories', 'emoji_library_items', 'stored_image_files'].every(
     (table) => identities.has(`public.${table}`) && counts.has(`public.${table}`)
   )
-    ? databaseTargetSha256(config.containerEnv.DATABASE_URL, archiveDatabase, 'public')
+    ? databaseTargetSha256(
+        config.containerEnv.DATABASE_URL,
+        archiveDatabase,
+        'public',
+        config.containerEnv
+      )
     : null;
   const meta = {
     name,

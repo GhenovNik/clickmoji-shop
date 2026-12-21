@@ -80,22 +80,48 @@ const tempLeft = () =>
   readdirSync(sandbox.tmp).filter((name) => name.startsWith('clickmoji-backup-'));
 
 describe('successful run', () => {
-  it('binds a verified backup to the database in the actual archive and covered public tables', async () => {
+  it('binds a verified Neon backup to the database in the actual archive and covered public tables', async () => {
+    const neonHost = 'ep-fixture.region.aws.neon.tech';
+    const neonDb = {
+      ...db,
+      host: neonHost,
+      url: db.url.replace(db.host, neonHost),
+    };
     const tables = ['public.categories', 'public.emoji_library_items', 'public.stored_image_files'];
     const extra = {
       FAKE_IDENTITIES: tables.map((table) => `${table}\tid int4 NO`).join('\n'),
       FAKE_COUNTS: JSON.stringify(Object.fromEntries(tables.map((table) => [table, 19]))),
     };
-    const result = await runWithFake(sandbox, db, extra);
+    const result = await runWithFake(sandbox, neonDb, extra);
     assert.equal(result.exit, EXIT.ok);
     const meta = JSON.parse(
       readFileSync(path.join(sandbox.backupDir, 'meta', `${result.name}.json`), 'utf8')
     );
     const expected = crypto
       .createHash('sha256')
-      .update(JSON.stringify(['clickmoji-db-v1', db.host, '5432', 'clickmoji', 'public']))
+      .update(JSON.stringify(['clickmoji-db-v1', neonHost, '5432', 'clickmoji', 'public']))
       .digest('hex');
     assert.equal(meta.databaseSha256, expected);
+  });
+
+  it('keeps local and non-Neon verified backups succeeding without databaseSha256', async () => {
+    const tables = ['public.categories', 'public.emoji_library_items', 'public.stored_image_files'];
+    const extra = {
+      FAKE_IDENTITIES: tables.map((table) => `${table}\tid int4 NO`).join('\n'),
+      FAKE_COUNTS: JSON.stringify(Object.fromEntries(tables.map((table) => [table, 19]))),
+    };
+    const localDb = {
+      ...db,
+      host: 'localhost',
+      url: db.url.replace(db.host, 'localhost'),
+    };
+    const localResult = await runWithFake(sandbox, localDb, extra);
+    assert.equal(localResult.exit, EXIT.ok);
+    const localMeta = JSON.parse(
+      readFileSync(path.join(sandbox.backupDir, 'meta', `${localResult.name}.json`), 'utf8')
+    );
+    assert.equal(localMeta.databaseSha256, undefined);
+    assert.equal(localMeta.verify, 'ok');
   });
 
   it('omits the target proof if the archive header describes a different database', async () => {

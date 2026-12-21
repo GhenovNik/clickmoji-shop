@@ -135,10 +135,10 @@ type Db = Prisma.TransactionClient;
 export function configuredAge1919Target() {
   const dsn = process.env.DATABASE_URL;
   let databaseSha256: string | null = null;
-  if (dsn && !process.env.PGOPTIONS?.trim()) {
+  if (dsn) {
     try {
       const name = decodeURIComponent(new URL(dsn).pathname.slice(1));
-      databaseSha256 = databaseTargetSha256(dsn, name, 'public');
+      databaseSha256 = databaseTargetSha256(dsn, name, 'public', process.env);
     } catch {
       // Never include the connection string in diagnostics.
     }
@@ -166,7 +166,8 @@ export async function checkAge1919Target(
   if (
     row?.schema !== 'public' ||
     row.publicRelations !== true ||
-    databaseTargetSha256(target.dsn, row.database, row.schema) !== target.databaseSha256
+    databaseTargetSha256(target.dsn, row.database, row.schema, process.env) !==
+      target.databaseSha256
   ) {
     stopAge1919('Цель не подтверждена: фактическая БД или схема расходится с ожидаемой');
   }
