@@ -12,6 +12,9 @@ const name = 'Груша для проверки вкладок';
 const imageUrl = 'https://utfs.io/f/age1908-browser-pear.webp';
 const englishUrl = 'https://utfs.io/f/age1908-browser-pear-en.webp';
 
+// The synthetic image must reach the route fixture even in the second tab.
+test.use({ serviceWorkers: 'block' });
+
 test('an open product form preserves a label saved in another tab', async ({ page }) => {
   test.setTimeout(60_000);
   const url = requireModalFooterDatabaseUrl(process.env[MODAL_FOOTER_DB_ENV]);
@@ -55,8 +58,12 @@ test('an open product form preserves a label saved in another tab', async ({ pag
         route.fulfill({ path: 'public/icon.svg', contentType: 'image/svg+xml' })
       );
       await report.goto('/admin/image-locales');
+      await expect(report.getByRole('button', { name: 'Выйти' })).toBeVisible();
       const item = report.locator('details').filter({ hasText: name });
       await item.locator('summary').click();
+      await expect
+        .poll(() => item.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth))
+        .toBeGreaterThan(0);
       await item.getByRole('button', { name: 'Без текста' }).click();
       await expect.poll(async () => (await read()).imageTextLocale).toBe('none');
     } finally {

@@ -28,11 +28,14 @@ describe.skipIf(!url)('reserveAiCall on PostgreSQL', () => {
     ({ reserveAiCall } = await import('./ai-quota'));
     const suffix = Math.random().toString(36).slice(2, 10);
     userId = (await db.user.create({ data: { email: `quota-${suffix}@example.test` } })).id;
-    process.env.AI_DAILY_CALLS_PER_USER = '30';
+    vi.stubEnv('AI_DAILY_CALLS_PER_USER', '30');
+    // The 24 concurrent simulated calls must fit the shared cap to test daily refunds.
+    // The separate monthly-budget integration suite exercises monetary denials.
+    vi.stubEnv('AI_MONTHLY_BUDGET_USD', '1000');
   });
 
   afterAll(async () => {
-    delete process.env.AI_DAILY_CALLS_PER_USER;
+    vi.unstubAllEnvs();
     if (!db) return;
     await db.user.deleteMany({ where: { id: userId } });
     expect(await db.aiUsageCounter.count({ where: { userId } })).toBe(0);

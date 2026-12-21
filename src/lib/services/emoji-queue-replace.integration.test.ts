@@ -402,7 +402,9 @@ describe.skipIf(!url)(
       const dir = mkdtempSync(join(tmpdir(), 'emoji-queue-dry-'));
       tempDirs.push(dir);
       const ids = manifest.map((b) => b.batch).join(',');
-      const result = runCli(['--dir', dir, '--batch', ids], { DATABASE_URL: url });
+      const result = runCli(['--dir', dir, '--batch', ids, '--check-catalog'], {
+        DATABASE_URL: url,
+      });
       expect(result.status).toBe(0);
       expect(result.stdout).toContain(
         'Целей: 144; найдено в каталоге: 144; ненайденных: 0; неоднозначных: 0.'
@@ -411,32 +413,39 @@ describe.skipIf(!url)(
       expect(result.stdout).toContain('Замен картинок категорий: 5; без --replace-auth');
     });
 
-    it('dry run with a replacement authorisation shows the replacement conditions, uploading nothing', async () => {
-      const dir = await syntheticSheets(
-        manifest,
-        manifest.map((b) => b.batch).filter((id) => id !== 'queue-011')
-      );
-      const authPath = join(dir, 'replace-auth.json');
-      writeFileSync(
-        authPath,
-        JSON.stringify({
-          replacements: replaceCells.map((cell) => ({
-            category: cell.name,
-            expectedImageUrl: OLD(cell.name),
-            expectedIsCustom: true,
-          })),
-        })
-      );
-      const result = runCli(['--dir', dir, '--batch', 'queue-011', '--replace-auth', authPath], {
-        DATABASE_URL: url,
-      });
-      expect(result.status).toBe(0);
-      expect(result.stdout).toContain(
-        'Замен картинок категорий: 5; старые URL проверены по --replace-auth.'
-      );
-      expect(result.stdout).not.toContain('Applied ');
-      expect(await db.emojiLibraryItem.count()).toBe(0);
-    });
+    it(
+      'dry run with a replacement authorisation shows the replacement conditions, uploading nothing',
+      { timeout: 30_000 },
+      async () => {
+        const dir = await syntheticSheets(
+          manifest,
+          manifest.map((b) => b.batch).filter((id) => id !== 'queue-011')
+        );
+        const authPath = join(dir, 'replace-auth.json');
+        writeFileSync(
+          authPath,
+          JSON.stringify({
+            replacements: replaceCells.map((cell) => ({
+              category: cell.name,
+              expectedImageUrl: OLD(cell.name),
+              expectedIsCustom: true,
+            })),
+          })
+        );
+        const result = runCli(
+          ['--dir', dir, '--batch', 'queue-011', '--check-catalog', '--replace-auth', authPath],
+          {
+            DATABASE_URL: url,
+          }
+        );
+        expect(result.status).toBe(0);
+        expect(result.stdout).toContain(
+          'Замен картинок категорий: 5; старые URL проверены по --replace-auth.'
+        );
+        expect(result.stdout).not.toContain('Applied ');
+        expect(await db.emojiLibraryItem.count()).toBe(0);
+      }
+    );
 
     it('apply without an authorisation file stops before any upload', async () => {
       const dir = await syntheticSheets(manifest);

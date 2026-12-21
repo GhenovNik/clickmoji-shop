@@ -157,6 +157,7 @@ test.describe('Public categories flows', () => {
 
   test('category headings stay one line and expose the full localized name @smoke', async ({
     page,
+    baseURL,
   }) => {
     const short = { name: 'Молочные продукты', nameEn: 'Dairy' };
     const long = {
@@ -171,9 +172,7 @@ test.describe('Public categories flows', () => {
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 844 });
       for (const locale of ['ru', 'en']) {
-        await page
-          .context()
-          .addCookies([{ name: 'NEXT_LOCALE', value: locale, url: 'http://localhost:3000' }]);
+        await page.context().addCookies([{ name: 'NEXT_LOCALE', value: locale, url: baseURL! }]);
         for (const names of [short, long]) {
           category = { ...category, ...names };
           const name = locale === 'ru' ? names.name : names.nameEn;

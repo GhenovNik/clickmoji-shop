@@ -10,6 +10,7 @@ import {
 
 test('mobile variant selection adds to the list without visiting history @smoke', async ({
   browser,
+  baseURL,
 }) => {
   test.setTimeout(60_000);
   const proxyRequests: string[] = [];
@@ -26,7 +27,7 @@ test('mobile variant selection adds to the list without visiting history @smoke'
   let context: BrowserContext | undefined;
   try {
     context = await browser.newContext({
-      baseURL: 'http://localhost:3000',
+      baseURL,
       locale: 'ru-RU',
       hasTouch: true,
       viewport: { width: 375, height: 812 },

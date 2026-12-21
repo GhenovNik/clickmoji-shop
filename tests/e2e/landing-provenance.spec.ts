@@ -13,9 +13,10 @@ import {
 for (const locale of LANDING_LOCALES) {
   test(`captures and converts landing showcase source screens in ${locale} @smoke`, async ({
     browser,
+    baseURL,
   }, testInfo) => {
     const context = await browser.newContext({
-      baseURL: 'http://localhost:3000',
+      baseURL,
       locale: locale === 'ru' ? 'ru-RU' : 'en-US',
       viewport: LANDING_VIEWPORT,
       deviceScaleFactor: LANDING_DEVICE_SCALE_FACTOR,
