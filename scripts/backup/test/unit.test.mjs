@@ -17,6 +17,7 @@ import {
   parseRetentionCount,
   REPO_ROOT,
 } from '../config.mjs';
+import { databaseTargetSha256 } from '../database-target.mjs';
 import { Ledger, LedgerError } from '../ledger.mjs';
 import { DockerRunner } from '../docker.mjs';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, symlinkSync } from 'node:fs';
@@ -1052,5 +1053,92 @@ describe('the ledger reads an older name-only file as pending (round 6)', () => 
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('databaseTargetSha256 (AGE-1929 B1)', () => {
+  const direct = 'postgresql://ep-fixture.region.aws.neon.tech/fixture';
+  const directPort = 'postgresql://ep-fixture.region.aws.neon.tech:5432/fixture';
+  const pooler = 'postgresql://ep-fixture-pooler.region.aws.neon.tech/fixture';
+  const expected = crypto
+    .createHash('sha256')
+    .update(
+      JSON.stringify([
+        'clickmoji-db-v1',
+        'ep-fixture.region.aws.neon.tech',
+        '5432',
+        'fixture',
+        'public',
+      ])
+    )
+    .digest('hex');
+
+  it('produces the exact same clickmoji-db-v1 hash for Neon direct, :5432 and -pooler', () => {
+    assert.equal(databaseTargetSha256(direct, 'fixture', 'public'), expected);
+    assert.equal(databaseTargetSha256(directPort, 'fixture', 'public'), expected);
+    assert.equal(databaseTargetSha256(pooler, 'fixture', 'public'), expected);
+    assert.equal(libpqEnv(direct).PGHOST, 'ep-fixture.region.aws.neon.tech');
+    assert.equal(libpqEnv(pooler).PGHOST, 'ep-fixture-pooler.region.aws.neon.tech');
+    assert.equal(
+      databaseTargetSha256(
+        'postgresql://ep-other.region.aws.neon.tech/fixture',
+        'fixture',
+        'public'
+      ) === expected,
+      false
+    );
+  });
+
+  it('returns null for local, rewritable, IP, multi-host, non-Neon, non-5432 and socket DSNs', () => {
+    for (const bad of [
+      'postgresql://localhost/fixture',
+      'postgresql://127.0.0.1/fixture',
+      'postgresql://127.0.0.2/fixture',
+      'postgresql://[::1]/fixture',
+      'postgresql://host.docker.internal/fixture',
+      'postgresql://10.0.0.1/fixture',
+      'postgresql://synthetic-db.test.invalid/fixture',
+      'postgresql://ep-fixture.region.aws.neon.tech%2Cep-other.region.aws.neon.tech/fixture',
+      'postgresql://ep-fixture.region.aws.neon.tech,ep-other.region.aws.neon.tech/fixture',
+      'postgresql://ep-fixture.region.aws.neon.tech./fixture',
+      'postgresql://ep-fixture.region.aws.neon.tech:6543/fixture',
+      'postgresql://ep-fixture-pooler-pooler.region.aws.neon.tech/fixture',
+      'postgresql:///fixture?host=/var/run/postgresql',
+      'postgresql://%2Fvar%2Frun%2Fpostgresql/fixture',
+      'postgresql://ep-fixture.region.aws.neon.tech/fixture?host=other.test',
+      'postgresql://ep-fixture.region.aws.neon.tech/fixture?port=6543',
+      'postgresql://ep-fixture.region.aws.neon.tech/fixture?hostaddr=127.0.0.1',
+      'postgresql://ep-fixture.region.aws.neon.tech/fixture?options=-csearch_path%3Dother',
+    ]) {
+      assert.equal(databaseTargetSha256(bad, 'fixture', 'public'), null, `must reject ${bad}`);
+    }
+    assert.equal(libpqEnv('postgresql://localhost/fixture').PGHOST, 'host.docker.internal');
+    assert.equal(libpqEnv('postgresql://127.0.0.1/fixture').PGHOST, 'host.docker.internal');
+  });
+
+  it('returns null when environment variables can redirect host, port, database or options', () => {
+    for (const env of [
+      { PGPORT: '6543' },
+      { PGHOST: 'other.test' },
+      { PGHOSTADDR: '127.0.0.1' },
+      { PGDATABASE: 'other' },
+      { PGOPTIONS: '-csearch_path=other' },
+      { PGSERVICE: 'prod' },
+      { PGSERVICEFILE: '/tmp/pg_service.conf' },
+    ]) {
+      assert.equal(
+        databaseTargetSha256(direct, 'fixture', 'public', env),
+        null,
+        `must reject ${JSON.stringify(env)}`
+      );
+    }
+    assert.equal(
+      databaseTargetSha256(direct, 'fixture', 'public', {
+        PGHOST: 'ep-fixture.region.aws.neon.tech',
+        PGPORT: '5432',
+        PGDATABASE: 'fixture',
+      }),
+      expected
+    );
   });
 });

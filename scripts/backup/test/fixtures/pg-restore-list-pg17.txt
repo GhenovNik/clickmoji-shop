@@ -1,0 +1,15 @@
+# LC_ALL=C pg_restore --list test.dump | head -14, PostgreSQL 17.12 (Homebrew), isolated local cluster
+;
+; Archive created at 2026-12-10 13:31:49 PST
+;     dbname: postgres
+;     TOC Entries: 5
+;     Compression: gzip
+;     Dump Version: 1.16-0
+;     Format: CUSTOM
+;     Integer: 4 bytes
+;     Offset: 8 bytes
+;     Dumped from database version: 17.12 (Homebrew)
+;     Dumped by pg_dump version: 17.12 (Homebrew)
+;
+;
+; Selected TOC Entries:

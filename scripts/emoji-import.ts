@@ -2,6 +2,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { PrismaClient } from '@prisma/client';
+import { applyAge1919 } from './lib/age-1919-apply';
+import { AGE1919_BATCHES, AGE1919_DIR, stopAge1919 } from './lib/age-1919-categories';
+import { SafeOperationalError, safeErrorTag } from '../src/lib/services/catalog-image-http';
 import {
   DEFAULT_DETAIL_THRESHOLD_BYTES,
   DEFAULT_STYLE_REFS_DIR,
@@ -54,6 +57,8 @@ import {
 //       opt-in C6 reconciliation with a local database; fails closed without DATABASE_URL.
 //   DATABASE_URL=... UPLOADTHING_TOKEN=... npx tsx scripts/emoji-import.ts --apply ...   (implies --check-catalog)
 //   ... --replace-auth <file.json>   the old URLs of the replaced categories (required for --apply)
+// AGE-1919 writes require the exact selection, operator approval and retention receipt described in
+// docs/emoji-batches/age-1919/README.md.
 //   ... --check-catalog --plan-out <file.json>   also writes the exact plan for approval (AGE-2039)
 //   ... --expected-plan <file.json> --expected-plan-sha256 <hex>   runs only that approved plan:
 //       every input file and the plan are checked before the first upload or database write, and
@@ -63,7 +68,11 @@ import {
 // DATABASE_URL is read from the environment only, never from .env. The replacement file is never
 // committed: it lists the picture URL the operator saw on each replaced category, see the README.
 
-const MANIFESTS = ['docs/emoji-batches/manifest.json', 'docs/emoji-batches/queue-manifest.json'];
+const MANIFESTS = [
+  'docs/emoji-batches/manifest.json',
+  'docs/emoji-batches/queue-manifest.json',
+  `${AGE1919_DIR}/manifest.json`,
+];
 
 // A rebuild that was killed, or a recovery that has not finished, leaves .emoji-rebuild.lock behind. The
 // manifest it leaves may mix two generations, so nothing is read from it until the recovery has run
@@ -76,14 +85,35 @@ export function assertNoPendingRebuild(root: string = process.cwd()) {
   }
 }
 
-function argument(name: string) {
-  const index = process.argv.indexOf(name);
-  if (index < 0) return undefined;
-  const value = process.argv[index + 1];
-  if (!value || value.startsWith('--')) {
-    throw new Error(`Флаг ${name} требует значение`);
+function parseImportArgs(args: string[]) {
+  const switches = new Set(['--apply', '--check-catalog', '--age-1919-replay']);
+  const valueFlags = new Set([
+    '--dir',
+    '--out',
+    '--batch',
+    '--detail-threshold',
+    '--style-refs',
+    '--replace-auth',
+    '--age-1919-approval',
+    '--age-1919-receipt',
+    '--plan-out',
+    '--expected-plan',
+    '--expected-plan-sha256',
+  ]);
+  const options = new Map<string, string>();
+  for (let index = 0; index < args.length; index++) {
+    const flag = args[index];
+    if (!switches.has(flag) && !valueFlags.has(flag)) {
+      throw new Error('Неизвестный аргумент. Используй форму --флаг значение');
+    }
+    if (options.has(flag)) throw new Error(`Флаг ${flag} допускается только один раз`);
+    const value = switches.has(flag) ? 'true' : args[++index];
+    if (!value?.trim() || value.startsWith('--')) {
+      throw new Error(`Флаг ${flag} требует значение`);
+    }
+    options.set(flag, value);
   }
-  return value;
+  return options;
 }
 
 function expandHome(path: string) {
@@ -302,23 +332,28 @@ function plannedOutputNames(batches: ManifestBatch[]) {
 }
 
 // Opens the catalogue only when the operator asked for it (C6 reconciliation or --apply).
-async function openCatalog(): Promise<PrismaClient> {
+async function openCatalog(dsn?: string): Promise<PrismaClient> {
   const prismaModule = await import('@prisma/client');
   const { createPrismaPgAdapter } = await import('../src/lib/prisma-adapter');
-  return new prismaModule.PrismaClient({ adapter: createPrismaPgAdapter() });
+  return new prismaModule.PrismaClient({ adapter: createPrismaPgAdapter(dsn) });
 }
 
 export async function main() {
-  const dir = resolve(expandHome(argument('--dir') ?? '~/Downloads/clickmoji-batches'));
-  const out = resolve(expandHome(argument('--out') ?? join(dir, 'preview')));
-  const only = argument('--batch') ? argumentBatches(argument('--batch')!) : undefined;
-  const apply = process.argv.includes('--apply');
-  const checkCatalog = apply || process.argv.includes('--check-catalog');
-  const threshold = parseDetailThreshold(argument('--detail-threshold'));
-  const styleRefsDir = argument('--style-refs') ?? DEFAULT_STYLE_REFS_DIR;
-  const planOut = argument('--plan-out');
-  const expectedPlanPath = argument('--expected-plan');
-  const expectedPlanSha = argument('--expected-plan-sha256');
+  const options = parseImportArgs(process.argv.slice(2));
+  const dir = resolve(expandHome(options.get('--dir') ?? '~/Downloads/clickmoji-batches'));
+  const out = resolve(expandHome(options.get('--out') ?? join(dir, 'preview')));
+  const batchArgument = options.get('--batch');
+  const only = batchArgument ? argumentBatches(batchArgument) : undefined;
+  const apply = options.has('--apply');
+  const checkCatalog = apply || options.has('--check-catalog');
+  const threshold = parseDetailThreshold(options.get('--detail-threshold'));
+  const styleRefsDir = options.get('--style-refs') ?? DEFAULT_STYLE_REFS_DIR;
+  const authPath = options.get('--replace-auth');
+  const planOut = options.get('--plan-out');
+  const expectedPlanPath = options.get('--expected-plan');
+  const expectedPlanSha = options.get('--expected-plan-sha256');
+  const hasPlanFlags =
+    planOut !== undefined || expectedPlanPath !== undefined || expectedPlanSha !== undefined;
 
   if (apply && (!process.env.DATABASE_URL || !process.env.UPLOADTHING_TOKEN)) {
     throw new Error('--apply needs DATABASE_URL and UPLOADTHING_TOKEN in the environment');
@@ -340,17 +375,11 @@ export async function main() {
       '--plan-out is for the preview only; it cannot be combined with --apply or --expected-plan'
     );
   }
-  // The approved plan is read once, from the exact bytes whose SHA-256 the operator approved.
-  const expectedPlan: ImportPlan | undefined = expectedPlanPath
-    ? parseImportPlan(readFileSync(resolve(expandHome(expectedPlanPath))), expectedPlanSha!)
-    : undefined;
-  const bindPlan = expectedPlan !== undefined || planOut !== undefined;
 
   assertNoPendingRebuild();
   const manifest = MANIFESTS.flatMap(
     (path) => JSON.parse(readFileSync(path, 'utf8')) as ManifestBatch[]
   );
-  const batches = manifest.filter((batch) => !only || only.includes(batch.batch));
   // A requested batch that the manifest lacks (an old manifest after the historical generator ran)
   // would otherwise give an empty preview and an empty apply, with no warning (AGE-1465).
   const unknownBatches = (only ?? []).filter((id) => !manifest.some((batch) => batch.batch === id));
@@ -363,6 +392,53 @@ export async function main() {
   // Before any read of a picture and before any write: the sources and every planned output stay apart.
   const batchFilesById = new Map(
     manifest.map((batch) => [batch.batch, findBatchFiles(dir, batch.batch)] as const)
+  );
+  const age1919Flags = ['--age-1919-approval', '--age-1919-receipt', '--age-1919-replay'];
+  const age1919Requested =
+    age1919Flags.some((flag) => options.has(flag)) ||
+    only?.some((id) => AGE1919_BATCHES.includes(id));
+  const implicitAge1919 =
+    !only &&
+    AGE1919_BATCHES.some((id) => {
+      const files = batchFilesById.get(id);
+      return files && (files.sheet || files.sheetEn || files.cells.size > 0);
+    });
+  // Refuse mixing AGE-2039 plan flags with AGE-1919 before reading the plan file or touching any
+  // external system; otherwise one of the two approvals would be silently ignored.
+  if (hasPlanFlags && (age1919Requested || implicitAge1919)) {
+    stopAge1919('План AGE-2039 нельзя совмещать с пачками или флагами AGE-1919');
+  }
+  if (apply && (age1919Requested || implicitAge1919)) {
+    if (only?.length !== 3 || !AGE1919_BATCHES.every((id) => only.includes(id))) {
+      stopAge1919('Укажи явно все три пачки AGE-1919 одним --batch');
+    }
+    const approvalPath = options.get('--age-1919-approval');
+    const receiptPath = options.get('--age-1919-receipt');
+    if (!approvalPath || !receiptPath || !authPath) {
+      stopAge1919('AGE-1919 требует --age-1919-approval, --age-1919-receipt и --replace-auth');
+    }
+    try {
+      return await applyAge1919({
+        approvalPath: expandHome(approvalPath),
+        receiptPath: expandHome(receiptPath),
+        authPath: expandHome(authPath),
+        files: batchFilesById,
+        replay: options.has('--age-1919-replay'),
+        openCatalog,
+      });
+    } catch (error) {
+      if (error instanceof SafeOperationalError) throw error;
+      stopAge1919(`Остановка у куратора (${safeErrorTag(error)})`);
+    }
+  }
+  // The approved plan is read once, from the exact bytes whose SHA-256 the operator approved.
+  const expectedPlan: ImportPlan | undefined = expectedPlanPath
+    ? parseImportPlan(readFileSync(resolve(expandHome(expectedPlanPath))), expectedPlanSha!)
+    : undefined;
+  const bindPlan = expectedPlan !== undefined || planOut !== undefined;
+  // The ordinary write path never handles an AGE-1919 batch.
+  const batches = manifest.filter(
+    ({ batch }) => (!only || only.includes(batch)) && (!apply || !AGE1919_BATCHES.includes(batch))
   );
   const canonicalOut = canonicalPath(out);
   if (manifest.some((batch) => isPathInside(canonicalPath(join(dir, batch.batch)), canonicalOut))) {
@@ -390,7 +466,6 @@ export async function main() {
   });
 
   // Checked before any file is read or uploaded: a replacement without an exact authorisation stops here.
-  const authPath = argument('--replace-auth');
   let authorization: ReturnType<typeof parseReplacementAuthorization> | undefined;
   if (authPath) {
     const file = resolve(expandHome(authPath));
