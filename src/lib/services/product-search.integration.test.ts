@@ -59,6 +59,88 @@ describe.skipIf(!url)('searchProducts on PostgreSQL', () => {
     expect(en.filter((p) => p.name.endsWith(suffix))[0]?.nameEn).toBe(`Mint${suffix}`);
   });
 
+  it('matches mixed-case Cyrillic and Spanish names and treats underscores as literal text', async () => {
+    const ruTag = [...suffix]
+      .map((ch) => String.fromCharCode(0x0430 + (ch.charCodeAt(0) % 26)))
+      .join('');
+    const russian = await db.product.create({
+      data: {
+        name: `ЁЖ_СЫР${ruTag}`,
+        nameEn: `Cheese${ruTag}`,
+        categoryId,
+        emoji: '🧀',
+        isGlobal: true,
+      },
+    });
+    const spanishAccented = await db.product.create({
+      data: {
+        name: `Йогурт${ruTag}`,
+        nameEn: `LÁCTEO`,
+        categoryId,
+        emoji: '🥛',
+        isGlobal: true,
+      },
+    });
+    const spanishDecoy = await db.product.create({
+      data: {
+        name: `Кефир${ruTag}`,
+        nameEn: `LÍCTEO`,
+        categoryId,
+        emoji: '🥛',
+        isGlobal: true,
+      },
+    });
+    const spanishNye = await db.product.create({
+      data: {
+        name: `Ананас${ruTag}`,
+        nameEn: `PIÑA`,
+        categoryId,
+        emoji: '🍍',
+        isGlobal: true,
+      },
+    });
+    const spanishPlain = await db.product.create({
+      data: {
+        name: `Соус${ruTag}`,
+        nameEn: `PINA`,
+        categoryId,
+        emoji: '🍍',
+        isGlobal: true,
+      },
+    });
+
+    const ruIds = async (term: string) =>
+      (await searchProducts({ term, locale: 'ru', userId: null })).map((p) => p.id);
+    const enIds = async (term: string) =>
+      (await searchProducts({ term, locale: 'en', userId: null })).map((p) => p.id);
+
+    // Pure-Cyrillic mixed-case search must work without relying on ASCII trigrams.
+    expect(await ruIds(`ёж_Сыр${ruTag}`)).toContain(russian.id);
+
+    // Spanish uppercase accented letters (Á, Ñ) must rank exact/prefix matches above decoys.
+    const lacteoResults = await enIds('lácteo');
+    expect(lacteoResults.indexOf(spanishAccented.id)).toBeGreaterThanOrEqual(0);
+    expect(
+      lacteoResults.indexOf(spanishDecoy.id) === -1 ||
+        lacteoResults.indexOf(spanishAccented.id) < lacteoResults.indexOf(spanishDecoy.id)
+    ).toBe(true);
+    expect(await enIds('la\u0301cteo')).toContain(spanishAccented.id);
+    expect((await enIds('piña'))[0]).toBe(spanishNye.id);
+    expect(await enIds('pina')).not.toContain(spanishNye.id);
+    expect((await enIds('pina'))[0]).toBe(spanishPlain.id);
+
+    const literal = await searchProducts({ term: '_', locale: 'ru', userId: null });
+    expect(literal.map((p) => p.id)).toContain(russian.id);
+    expect(
+      literal.every(
+        ({ name, nameEn, matchedVariant }) =>
+          name.includes('_') ||
+          nameEn.includes('_') ||
+          Boolean(matchedVariant?.name.includes('_') || matchedVariant?.nameEn.includes('_'))
+      )
+    ).toBe(true);
+  });
+
   it('finds a product by the other language too', async () => {
     const russianQueryInEnglishUi = await searchProducts({
       term: `кабачок${suffix}`,

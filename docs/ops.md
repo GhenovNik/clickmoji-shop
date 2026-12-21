@@ -164,6 +164,16 @@ models (e.g. `gemini-3.1-flash-lite-image`, `imagen-4.0-*`) also fail closed bef
 - Before a production migration, create and verify a fresh backup, run `prisma migrate deploy` with
   a direct/unpooled database URL, and confirm `prisma migrate status` afterwards.
 
+### PostgreSQL locale for search
+
+Use UTF-8 with a locale that handles Cyrillic case conversion. For example, an ICU database
+with locale `und` on PostgreSQL 17 supports the multilingual search tests. Check
+`SELECT lower('МОЛОКО') = 'молоко'` on a new target before importing data.
+On databases with the plain `C` locale, product name search also folds Russian and Spanish
+uppercase letters for substring, prefix, and word matches (and keeps Russian and Spanish letters
+when splitting words). This fallback does not change the database locale or how `pg_trgm` handles
+misspellings. Keep Unicode case conversion for new databases.
+
 ### Deploy schema changes before dependent code
 
 During development, operator decision B42 (25 November 2026), alongside B35 for retained local

@@ -60,6 +60,15 @@ function wordPattern(word: string): string {
   return ` (${[word, ...synonymsOf(word).map((synonym) => `${synonym} `)].join('|')})`;
 }
 
+// PostgreSQL's C locale only lowercases ASCII. The condition is constant for
+// the database, so Unicode-aware installations keep their native lower().
+function lowerName(value: Prisma.Sql) {
+  return Prisma.sql`CASE WHEN lower('ЁÑ') = 'ёñ' THEN lower(${value})
+    ELSE translate(lower(${value}),
+      'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯÁÉÍÓÚÜÑ',
+      'абвгдеёжзийклмнопрстуфхцчшщъыьэюяáéíóúüñ') END`;
+}
+
 // Reads a superset of the matches in one statement; `classOf` decides what each one is.
 async function findCandidates(
   db: SearchDb,
@@ -71,20 +80,23 @@ async function findCandidates(
     terms.map(({ text, index }) => ({
       term: index,
       text,
-      prefix: `${text}%`,
-      contains: `%${text}%`,
       patterns: productWords(text).map(wordPattern),
     }))
   );
   const names = (alias: string) => {
     const [own, other] = locale === 'en' ? ['nameEn', 'name'] : ['name', 'nameEn'];
-    return Prisma.raw(`${alias}."${own}" AS "primary", ${alias}."${other}" AS secondary`);
+    const ownCol = Prisma.raw(`${alias}."${own}"`);
+    const otherCol = Prisma.raw(`${alias}."${other}"`);
+    return Prisma.sql`${ownCol} AS "primary", ${otherCol} AS secondary,
+      ${lowerName(ownCol)} AS "primaryLower", ${lowerName(otherCol)} AS "secondaryLower"`;
   };
+  // In PostgreSQL's C locale, [:alnum:] matches ASCII only, so keep Russian and Spanish letters.
+  const nonWord = Prisma.sql`CASE WHEN lower('ЁÑ') = 'ёñ' THEN '[^[:alnum:]]+' ELSE '[^[:alnum:]а-яёñáéíóúü]+' END`;
   // Must give the same words as productWords: both read the folding table of that module.
   const words = (value: Prisma.Sql) =>
     Prisma.sql`' ' || regexp_replace(
-      translate(lower(normalize(${value}, NFC)), ${FOLDED_LETTERS}, ${FOLDED_TO}),
-      '[^[:alnum:]]+', ' ', 'g') || ' '`;
+      translate(${lowerName(Prisma.sql`normalize(${value}, NFC)`)}, ${FOLDED_LETTERS}, ${FOLDED_TO}),
+      ${nonWord}, ' ', 'g') || ' '`;
 
   return db.$queryRaw<Candidate[]>`
     WITH cards AS MATERIALIZED (
@@ -103,13 +115,13 @@ async function findCandidates(
     ),
     terms AS (
       SELECT * FROM jsonb_to_recordset(${input}::jsonb)
-        AS t(term int, text text, prefix text, contains text, patterns text[])
+        AS t(term int, text text, patterns text[])
     ),
     found AS (
       SELECT t.term, c."productId", c."variantId", c.name, c."nameEn", c."primary" AS "primaryName",
         c."productName", c."productNameEn",
         (
-          c."primary" ILIKE t.contains OR c.secondary ILIKE t.contains
+          strpos(c."primaryLower", t.text) > 0 OR strpos(c."secondaryLower", t.text) > 0
           OR similarity(c."primary", t.text) > 0.3 OR similarity(c.secondary, t.text) > 0.3
         ) AS named,
         (cardinality(t.patterns) > 0 AND c.words ~ ALL(t.patterns)) AS worded,
@@ -118,10 +130,10 @@ async function findCandidates(
           similarity(c.secondary, t.text) * 0.9
         )::float8 AS sim_score,
         CASE
-          WHEN LOWER(c."primary") LIKE t.prefix THEN 6
-          WHEN LOWER(c.secondary) LIKE t.prefix THEN 5
-          WHEN LOWER(c."primary") LIKE t.contains THEN 4
-          WHEN LOWER(c.secondary) LIKE t.contains THEN 3
+          WHEN starts_with(c."primaryLower", t.text) THEN 6
+          WHEN starts_with(c."secondaryLower", t.text) THEN 5
+          WHEN strpos(c."primaryLower", t.text) > 0 THEN 4
+          WHEN strpos(c."secondaryLower", t.text) > 0 THEN 3
           ELSE 1
         END AS match_priority
       FROM terms t CROSS JOIN cards c
@@ -203,7 +215,7 @@ export async function searchManyProducts({
   locale: CatalogLocale;
   db?: SearchDb;
 }): Promise<ProductCard[][]> {
-  const cleaned = terms.map((term) => term.toLowerCase().trim());
+  const cleaned = terms.map((term) => term.normalize('NFC').toLowerCase().trim());
   const unique = [...new Set(cleaned)].filter(Boolean);
   const rankedByTerm = new Map<string, RankedCard[]>();
   for (let start = 0; start < unique.length; start += TERMS_PER_QUERY) {
