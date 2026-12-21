@@ -26,7 +26,7 @@ import {
 } from '@/lib/import-request';
 import { selectCatalogForPrompt } from '@/lib/product-name';
 import { runTextAiCall } from '@/lib/text-ai-call';
-import { textAiErrorCode } from '@/lib/services/text-ai-errors';
+import { textAiErrorCode, textAiErrorLog } from '@/lib/services/text-ai-errors';
 import { parseShoppingListText, type ParsedShoppingListProduct } from '@/lib/services/ai-products';
 import { offerPendingEmoji } from '@/lib/services/pending-emoji';
 import {
@@ -347,7 +347,7 @@ async function parseWithAi({
     return { parse, saved: await saveParse(step, parse) };
   } catch (error) {
     if (dispatched) {
-      console.error('Import AI call ended without a result:', textAiErrorCode(error));
+      console.error('Import AI call ended without a result:', textAiErrorLog(error));
       return 'unknown';
     }
     if (error instanceof HourlyLimitError) {
@@ -357,7 +357,7 @@ async function parseWithAi({
       const now = await readImportStep(step).catch(() => null);
       return (now && known(now)) ?? 'unknown';
     }
-    console.error('Import AI call was not started:', textAiErrorCode(error));
+    console.error('Import AI call was not started:', textAiErrorLog(error));
     const tooLarge = error instanceof AiInputTooLargeError;
     const message = t(tooLarge ? 'api.import.payloadTooLarge' : 'api.import.aiUnavailable');
     return refuse(NextResponse.json({ error: message }, { status: tooLarge ? 413 : 503 }));

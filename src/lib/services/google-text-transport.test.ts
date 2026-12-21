@@ -41,6 +41,14 @@ afterEach(() => {
 });
 
 describe('real Google SDK transport retry boundary (no network)', () => {
+  it('sends a 15-second server deadline on the wire', async () => {
+    const fetch = vi.fn(async (_url: unknown, _init?: RequestInit) => successfulReply());
+    vi.stubGlobal('fetch', fetch);
+    await run();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(new Headers(fetch.mock.calls[0][1]?.headers).get('X-Server-Timeout')).toBe('15');
+  });
+
   it.each([503, 429])(
     'caps HTTP %i at three actual fetches and returns safe 503',
     async (status) => {

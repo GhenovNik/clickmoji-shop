@@ -16,7 +16,7 @@ import {
 import { estimateSmartProductPromptTokens } from '@/lib/ai-pricing';
 import type { Decision, ProductDraft } from '@/lib/product-choice';
 import { runTextAiCall } from '@/lib/text-ai-call';
-import { textAiErrorCode } from '@/lib/services/text-ai-errors';
+import { textAiErrorCode, textAiErrorLog } from '@/lib/services/text-ai-errors';
 import { analyzeSmartProduct } from '@/lib/services/ai-products';
 import { offerPendingEmoji } from '@/lib/services/pending-emoji';
 import {
@@ -230,7 +230,7 @@ export async function POST(request: Request) {
         { status: 403 }
       );
     }
-    console.error('Error in smart product creation:', textAiErrorCode(error));
+    console.error('Error in smart product creation:', textAiErrorLog(error));
     return NextResponse.json({ error: t('api.products.createFailed') }, { status: 500 });
   }
 }

@@ -865,6 +865,25 @@ describe('FR-10: what a step has done is known to every instance', () => {
       });
     });
 
+    it('logs the provider status but never an echoed prompt or key', async () => {
+      doubles.reply = (prompt) => {
+        const message = `Invalid argument: ${prompt} key=synthetic-google-genai-key-for-tests`;
+        throw new Error(
+          JSON.stringify({ error: { code: 400, status: 'INVALID_ARGUMENT', message } })
+        );
+      };
+      const result = await send({ text: 'тархун' });
+      expect(result.unresolved).toMatchObject([{ kind: 'unknown' }]);
+      expect(console.error).toHaveBeenCalledWith('Import AI call ended without a result:', {
+        code: '400',
+        status: 'INVALID_ARGUMENT',
+        message: '[redacted]',
+      });
+      const logs = JSON.stringify(vi.mocked(console.error).mock.calls);
+      expect(logs).not.toContain('тархун');
+      expect(logs).not.toContain('synthetic-google-genai-key-for-tests');
+    });
+
     it('provider: a refusal that is never paid for is tried again in the same step', async () => {
       doubles.reply = () => {
         if (doubles.prompts.length > 1) return JSON.stringify([tarragon]);

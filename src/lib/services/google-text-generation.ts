@@ -22,7 +22,9 @@ import {
 } from '@/lib/services/text-ai-errors';
 
 const MAX_ATTEMPTS = 3;
-const ATTEMPT_TIMEOUT_MS = 8_000;
+const ATTEMPT_TIMEOUT_MS = 15_000;
+// Gemini rejects shorter server deadlines with INVALID_ARGUMENT.
+const MIN_DEADLINE_MS = 10_000;
 const TOTAL_BUDGET_MS = 30_000;
 
 // Only explicit client/validation/auth/rate-limit rejections are guaranteed non-billed.
@@ -64,7 +66,7 @@ async function generateAttempt(
           responseMimeType: 'application/json',
           maxOutputTokens: MAX_TEXT_OUTPUT_TOKENS,
           abortSignal: controller.signal,
-          httpOptions: { timeout: ATTEMPT_TIMEOUT_MS, retryOptions: { attempts: 1 } },
+          httpOptions: { timeout: timeoutMs, retryOptions: { attempts: 1 } },
         },
       }),
       timeout,
@@ -169,7 +171,7 @@ export async function generateGoogleText({
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     const remaining = deadline - Date.now();
-    if (remaining <= 0) throw new GoogleTextUnavailableError();
+    if (remaining < MIN_DEADLINE_MS) throw new GoogleTextUnavailableError();
     const model = attempt === MAX_ATTEMPTS ? (fallback ?? primary) : primary;
     try {
       const text = await generateAttempt(
@@ -191,9 +193,8 @@ export async function generateGoogleText({
     // Equal jitter: [500, 1000) ms then [1000, 2000) ms, never a post-exhaustion sleep.
     const baseDelay = 500 * 2 ** (attempt - 1);
     const delay = Math.floor(baseDelay * (1 + Math.random()));
-    await new Promise<void>((resolve) =>
-      setTimeout(resolve, Math.min(delay, Math.max(0, deadline - Date.now())))
-    );
+    if (deadline - Date.now() - delay < MIN_DEADLINE_MS) throw new GoogleTextUnavailableError();
+    await new Promise<void>((resolve) => setTimeout(resolve, delay));
   }
   throw new GoogleTextUnavailableError();
 }
