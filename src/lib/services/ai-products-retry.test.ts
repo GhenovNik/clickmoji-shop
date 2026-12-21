@@ -348,7 +348,7 @@ describe('retry limits, clocks and safe observability', () => {
     if (outcome && !outcome.ok) assertSafeUnavailable(outcome.error);
     expect(settledAt! - started).toBeLessThanOrEqual(30_000);
     expect(sdk.calls.map(({ params }) => params.model)).toEqual([PRIMARY, PRIMARY]);
-    expect(sdk.calls[1].params.config).toMatchObject({ httpOptions: { timeout: 14_250 } });
+    expect(sdk.calls[1].params.config).toMatchObject({ httpOptions: { timeout: 14_000 } });
     for (const call of sdk.calls) {
       expect((call.params.config as { abortSignal: AbortSignal }).abortSignal.aborted).toBe(true);
     }

@@ -59,13 +59,14 @@ Hourly abuse throttles are unchanged and still count requests, including failed 
 Every runtime text entry point, including `scripts/db-products.ts import`, uses the shared text
 policy: at most three attempts, a 15-second hard timeout per attempt and exponential equal jitter
 of [500, 1000) then [1000, 2000) milliseconds. The SDK deadline and local timer both use the
-remaining budget capped at 15 seconds. No attempt starts with less than Gemini's 10-second
+remaining budget capped at 15 seconds and rounded down to whole seconds to match the server
+header. No attempt starts with less than Gemini's 10-second
 minimum left. Only 503/429, canonical `UNAVAILABLE`/
 `RESOURCE_EXHAUSTED` and network timeouts retry; other 4xx never retry. Optional
 `GOOGLE_TEXT_MODEL_FALLBACK` selects the third attempt's model; unset/blank keeps the primary.
-Both model settings are validated before any SDK request. Each attempt logs only code and number.
-Smart-create and list import also log allowlisted Gemini statuses and message templates on
-provider rejection. Unrecognized message text is redacted, never logged as a raw SDK error.
+Both model settings are validated before any SDK request. Each attempt logs its code and number.
+Failed attempts and the smart-create and list import error handlers also log allowlisted Gemini
+statuses and message templates. Unrecognized message text is redacted, never logged as a raw SDK error.
 Primary and fallback share an exact allowlist (`SUPPORTED_GOOGLE_TEXT_MODELS`); a `gemini-*` name
 alone proves no capability. Embedding, image, TTS, live/audio and unknown IDs are refused before
 SDK construction. Configuration diagnostics name the env and `UNSUPPORTED_TEXT_MODEL`, not its raw
