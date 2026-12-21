@@ -205,6 +205,23 @@ afterEach(() => {
 });
 
 describe('POST /api/products/smart-create after a confirmation', () => {
+  it('logs the Gemini deadline rejection without exposing request or provider details', async () => {
+    const message = 'Manually set deadline 8s is too short. Minimum allowed deadline is 10s.';
+    const error = { code: 400, status: 'INVALID_ARGUMENT', message, details: [marker] };
+    doubles.analyzeSmartProduct.mockRejectedValueOnce(new Error(JSON.stringify({ error })));
+
+    const response = await POST(smartCreateRequest());
+
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain(message);
+    expect(console.error).toHaveBeenCalledWith('Error in smart product creation:', {
+      code: '400',
+      status: 'INVALID_ARGUMENT',
+      message,
+    });
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(marker);
+  });
+
   it('rule 7: creates a private product without a Unicode emoji and offers its picture', async () => {
     const response = await POST(smartCreateRequest());
     const body = await response.json();

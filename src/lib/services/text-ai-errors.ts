@@ -34,7 +34,7 @@ function errorDetails(error: unknown): Record<string, unknown>[] {
       try {
         pending.push(JSON.parse(detail.message));
       } catch {
-        // Free-form messages are never classified or logged.
+        // Not a nested error envelope.
       }
     }
   }
@@ -56,7 +56,10 @@ function httpStatus(value: unknown): number | undefined {
 
 /** An allowlisted summary only; never returns arbitrary strings supplied by the provider. */
 export function textAiErrorCode(error: unknown): string {
-  const details = errorDetails(error);
+  return classify(errorDetails(error));
+}
+
+function classify(details: Record<string, unknown>[]): string {
   const statuses = details.flatMap((detail) =>
     [detail.status, detail.statusCode, detail.code]
       .map(httpStatus)
@@ -87,6 +90,43 @@ export function textAiErrorCode(error: unknown): string {
     return 'TIMEOUT';
   }
   return 'UNKNOWN';
+}
+
+const GOOGLE_STATUSES = new Set([
+  'INVALID_ARGUMENT',
+  'FAILED_PRECONDITION',
+  'UNAUTHENTICATED',
+  'PERMISSION_DENIED',
+  'NOT_FOUND',
+  'RESOURCE_EXHAUSTED',
+  'INTERNAL',
+  'UNAVAILABLE',
+  'DEADLINE_EXCEEDED',
+]);
+
+// Provider messages can echo credentials or arbitrary input. Only pass complete safe templates.
+const SAFE_MESSAGES = [
+  /^Manually set deadline \d{1,3}s is too short\. Minimum allowed deadline is \d{1,3}s\.$/,
+  /^Request contains an invalid argument\.$/,
+  /^API key not valid\. Please pass a valid API key\.$/,
+  /^The model is overloaded\. Please try again later\.$/,
+];
+
+export function textAiErrorLog(error: unknown) {
+  const details = errorDetails(error);
+  const code = classify(details);
+  for (const { status, message } of details) {
+    if (typeof status !== 'string' || !GOOGLE_STATUSES.has(status)) continue;
+    return {
+      code,
+      status,
+      message:
+        typeof message === 'string' && SAFE_MESSAGES.some((pattern) => pattern.test(message))
+          ? message
+          : '[redacted]',
+    };
+  }
+  return code;
 }
 
 export function isTransientTextAiErrorCode(code: string): boolean {

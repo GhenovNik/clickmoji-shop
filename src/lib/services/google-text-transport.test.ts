@@ -13,13 +13,13 @@ const successfulReply = () =>
     JSON.stringify({ candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] } }] }),
     { status: 200, headers: { 'Content-Type': 'application/json' } }
   );
-const unavailableReply = (status: number) =>
+const unavailableReply = (status: number, message = PRIVATE) =>
   new Response(
     JSON.stringify({
       error: {
         code: status,
         status: status === 429 ? 'RESOURCE_EXHAUSTED' : 'UNAVAILABLE',
-        message: PRIVATE,
+        message,
       },
     }),
     { status, headers: { 'Content-Type': 'application/json' } }
@@ -41,6 +41,28 @@ afterEach(() => {
 });
 
 describe('real Google SDK transport retry boundary (no network)', () => {
+  it('keeps server deadlines inside the budget and logs the last rejection before stopping', async () => {
+    const deadlines: string[] = [];
+    const message = 'The model is overloaded. Please try again later.';
+    const fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      deadlines.push(new Headers(init?.headers).get('X-Server-Timeout')!);
+      // After 750 ms jitter the retry has 14.5 s left. No third attempt can fit.
+      await new Promise((resolve) => setTimeout(resolve, deadlines.length === 1 ? 14_750 : 5_000));
+      return unavailableReply(503, message);
+    });
+    vi.stubGlobal('fetch', fetch);
+    const pending = expect(run()).rejects.toBeInstanceOf(GoogleTextUnavailableError);
+    await vi.runAllTimersAsync();
+    await pending;
+    expect(deadlines).toEqual(['15', '14']);
+    expect(console.info).toHaveBeenLastCalledWith({
+      code: '503',
+      attempt: 2,
+      status: 'UNAVAILABLE',
+      message,
+    });
+  });
+
   it.each([503, 429])(
     'caps HTTP %i at three actual fetches and returns safe 503',
     async (status) => {
@@ -51,6 +73,12 @@ describe('real Google SDK transport retry boundary (no network)', () => {
       await pending;
       expect(fetch).toHaveBeenCalledTimes(3);
       expect(console.info).toHaveBeenCalledTimes(3);
+      expect(console.info).toHaveBeenLastCalledWith({
+        code: String(status),
+        attempt: 3,
+        status: status === 429 ? 'RESOURCE_EXHAUSTED' : 'UNAVAILABLE',
+        message: '[redacted]',
+      });
       expect(JSON.stringify(vi.mocked(console.info).mock.calls)).not.toContain(PRIVATE);
     }
   );
@@ -136,6 +164,12 @@ describe('real Google SDK transport retry boundary (no network)', () => {
       await pending;
       expect(fetch).toHaveBeenCalledTimes(2);
       expect(claim).toHaveBeenCalledTimes(1);
+      expect(console.info).toHaveBeenLastCalledWith({
+        code: '503',
+        attempt: 2,
+        status: 'UNAVAILABLE',
+        message: '[redacted]',
+      });
     });
 
     it('a refused claim or a wrong setting sends nothing', async () => {

@@ -96,7 +96,7 @@ describe('text services pass the resolved model to the SDK', () => {
       expect(sdk.calls[0]?.model).toBe('gemini-3.8-flash');
       expect(sdk.calls[0]?.config).toMatchObject({
         responseMimeType: 'application/json',
-        httpOptions: { timeout: 8_000, retryOptions: { attempts: 1 } },
+        httpOptions: { timeout: 15_000, retryOptions: { attempts: 1 } },
         abortSignal: { aborted: false },
       });
       expect(result.model).toBe('gemini-3.8-flash');

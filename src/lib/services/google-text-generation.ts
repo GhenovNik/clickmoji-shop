@@ -19,10 +19,13 @@ import {
   GoogleTextUnavailableError,
   isTransientTextAiErrorCode,
   textAiErrorCode,
+  textAiErrorLog,
 } from '@/lib/services/text-ai-errors';
 
 const MAX_ATTEMPTS = 3;
-const ATTEMPT_TIMEOUT_MS = 8_000;
+const ATTEMPT_TIMEOUT_MS = 15_000;
+// Gemini rejects shorter server deadlines with INVALID_ARGUMENT.
+const MIN_DEADLINE_MS = 10_000;
 const TOTAL_BUDGET_MS = 30_000;
 
 // Only explicit client/validation/auth/rate-limit rejections are guaranteed non-billed.
@@ -64,7 +67,7 @@ async function generateAttempt(
           responseMimeType: 'application/json',
           maxOutputTokens: MAX_TEXT_OUTPUT_TOKENS,
           abortSignal: controller.signal,
-          httpOptions: { timeout: ATTEMPT_TIMEOUT_MS, retryOptions: { attempts: 1 } },
+          httpOptions: { timeout: timeoutMs, retryOptions: { attempts: 1 } },
         },
       }),
       timeout,
@@ -160,30 +163,29 @@ export async function generateGoogleText({
     }
   }
 
-  // In SDK 1.52 the no-client-retryOptions path performs exactly one fetch and preserves ApiError.
-  // Enabling client-level retryOptions (even attempts: 1) instead erases HTTP status on failures.
-  // Keep it unset; the real-SDK transport regression tests guard this as well as the request hint.
+  // Leave client-level retryOptions unset. Transport tests guard one fetch per attempt
+  // and preservation of the structured HTTP status needed by the retry policy.
   const client = new GoogleGenAI({ apiKey });
   await claim?.();
   const deadline = Date.now() + TOTAL_BUDGET_MS;
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     const remaining = deadline - Date.now();
-    if (remaining <= 0) throw new GoogleTextUnavailableError();
+    // The SDK rounds X-Server-Timeout up to whole seconds. Round down first so even
+    // the server deadline fits the budget, and use the same duration for local abort.
+    const timeoutMs = Math.floor(Math.min(ATTEMPT_TIMEOUT_MS, remaining) / 1_000) * 1_000;
+    if (timeoutMs < MIN_DEADLINE_MS) throw new GoogleTextUnavailableError();
     const model = attempt === MAX_ATTEMPTS ? (fallback ?? primary) : primary;
     try {
-      const text = await generateAttempt(
-        client,
-        prompt,
-        promptBytes,
-        model,
-        Math.min(ATTEMPT_TIMEOUT_MS, remaining)
-      );
+      const text = await generateAttempt(client, prompt, promptBytes, model, timeoutMs);
       console.info({ code: 'OK', attempt });
       return { text, model };
     } catch (error) {
-      const code = textAiErrorCode(error);
-      console.info({ code, attempt });
+      // Transient failures become a generic 503 before either route's catch runs.
+      const failure = textAiErrorLog(error);
+      const diagnostic = typeof failure === 'string' ? { code: failure } : failure;
+      console.info({ ...diagnostic, attempt });
+      const { code } = diagnostic;
       if (!isTransientTextAiErrorCode(code)) throw error;
       if (claim && !NON_BILLABLE_ERROR_CODES.has(code)) throw new GoogleTextUnavailableError();
       if (attempt === MAX_ATTEMPTS) throw new GoogleTextUnavailableError();
@@ -191,9 +193,8 @@ export async function generateGoogleText({
     // Equal jitter: [500, 1000) ms then [1000, 2000) ms, never a post-exhaustion sleep.
     const baseDelay = 500 * 2 ** (attempt - 1);
     const delay = Math.floor(baseDelay * (1 + Math.random()));
-    await new Promise<void>((resolve) =>
-      setTimeout(resolve, Math.min(delay, Math.max(0, deadline - Date.now())))
-    );
+    if (deadline - Date.now() - delay < MIN_DEADLINE_MS) throw new GoogleTextUnavailableError();
+    await new Promise<void>((resolve) => setTimeout(resolve, delay));
   }
   throw new GoogleTextUnavailableError();
 }
