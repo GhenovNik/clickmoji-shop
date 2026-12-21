@@ -720,9 +720,10 @@ it.each([
       const prevEnv = { ...process.env };
       try {
         Object.assign(process.env, envOverrides);
-        const params = new ConnectionParameters({ connectionString: badDsn });
+        const params = new ConnectionParameters({ connectionString: badDsn } as never);
         expect(params.host).toBe(expectedPrismaHost);
-        if (envOverrides.PGPORT) expect(params.port).toBe(Number(envOverrides.PGPORT));
+        const pgPortOverride = (envOverrides as Record<string, string | undefined>).PGPORT;
+        if (pgPortOverride) expect(params.port).toBe(Number(pgPortOverride));
       } finally {
         for (const key of Object.keys(envOverrides)) {
           if (key in prevEnv) process.env[key] = prevEnv[key];

@@ -45,6 +45,13 @@ function hasConflictingRoutingEnv(env, expectedHost, expectedDatabase) {
   return false;
 }
 
+/**
+ * @param {string} connectionString
+ * @param {string} database
+ * @param {string} schema
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {string | null}
+ */
 export function databaseTargetSha256(connectionString, database, schema, env = undefined) {
   try {
     if (
@@ -93,7 +100,10 @@ export function databaseTargetSha256(connectionString, database, schema, env = u
     const endpointLabel = endpointMatch[1];
     if (endpointLabel.endsWith('-pooler')) {
       const directLabel = endpointLabel.slice(0, -'-pooler'.length);
-      if (!/^ep-[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(directLabel) || directLabel.endsWith('-pooler')) {
+      if (
+        !/^ep-[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(directLabel) ||
+        directLabel.endsWith('-pooler')
+      ) {
         return null;
       }
     }
