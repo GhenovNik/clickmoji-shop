@@ -13,6 +13,14 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 
 ## Auth
 
+### `POST /api/auth/guest`
+
+- Auth: public; starts a guest account/session (`201`) or reuses an existing live session (`200`)
+
+### `POST /api/auth/guest-upgrade`
+
+- Auth: live guest; sets a short-lived signed cookie to arm an explicit Google upgrade (`409` if expired)
+
 ### `POST /api/auth/register`
 
 - Auth: public
@@ -52,7 +60,29 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 - Response: the same 200 and `{ message }` whether or not the account exists and the email went out; a failed send is only logged
 - Notes: only active when email verification is required; uses IP/email rate limits
 
+## Account
+
+### `GET /api/account`
+
+- Auth: signed in; returns the current account profile under `user`
+
+### `DELETE /api/account`
+
+- Auth: signed in, not a guest; deletes the account after password or confirmation phrase check
+
+### `GET /api/account/export`
+
+- Auth: signed in; downloads the caller's account data as a JSON attachment
+
+### `POST /api/account/password`
+
+- Auth: signed in; sets or updates the account password
+
 ## Users (admin)
+
+### `GET /api/admin/funnel`
+
+- Auth: admin; returns funnel conversion report metrics
 
 ### `GET /api/users`
 
@@ -300,6 +330,10 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 
 ## Emoji
 
+### `GET /api/emoji/library`
+
+- Auth: admin; searches saved images in the emoji library
+
 ### `GET /api/emoji/search`
 
 - Auth: public
@@ -313,7 +347,7 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 - Response: `{ base64, message, provider, model, promptVersion, cacheKey }`
 - Notes: provider selected by `AI_PROVIDER`; rate limited to 20 requests/hour per admin user and takes one unit of the admin daily AI budget plus a monthly monetary reservation before the provider call (`403` off, `429` daily used up, `503` monthly cap reached or unreadable budget; no provider call then)
 
-### `POST|PUT /api/admin/products/pending-emoji`
+### `GET|POST|PUT /api/admin/products/pending-emoji`
 
 - Auth: signed in, not a guest; the `GET` queue of the same path is for administrators only
 - Body: `scope` (from `emojiOffer` of the request that created the product), `productId`

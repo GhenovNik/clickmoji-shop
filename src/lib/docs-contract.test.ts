@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -7,6 +7,29 @@ function read(relativePath: string) {
 }
 
 describe('documentation contract', () => {
+  it('lists every exported route method once in the API reference', () => {
+    const root = path.join(process.cwd(), 'src/app/api');
+    const handlers = readdirSync(root, { recursive: true, encoding: 'utf8' })
+      .filter((file) => path.basename(file) === 'route.ts')
+      .flatMap((file) => {
+        const route = path
+          .dirname(file)
+          .split(path.sep)
+          .join('/')
+          .replace(/\[(\w+)\]/g, ':$1');
+        const source = readFileSync(path.join(root, file), 'utf8');
+        const methods = source.matchAll(
+          /^export (?:async function|function|const) (GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b/gm
+        );
+        return Array.from(methods, ([, verb]) => `${verb} /api/${route}`);
+      });
+    const sections = read('docs/api.md').matchAll(/^### `([A-Z|]+) (\/api\/[^\s`]+)`/gm);
+    const documented = Array.from(sections, ([, methods, route]) =>
+      methods.split('|').map((verb) => `${verb} ${route}`)
+    ).flat();
+    expect(documented.sort()).toEqual(handlers.sort());
+  });
+
   it('documents current AI route auth and service boundaries', () => {
     const api = read('docs/api.md');
     const architecture = read('docs/architecture.md');
