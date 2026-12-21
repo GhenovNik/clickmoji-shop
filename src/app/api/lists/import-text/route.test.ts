@@ -967,9 +967,42 @@ describe('FR-10: what a step has done is known to every instance', () => {
       const request = { requestId: newImportRequestId(), text: 'тархун' };
       const first = await send(request);
       expect(first.status).toBe(503);
-      expect(first.body).toEqual({ code: 'IMPORT_AI_FAILED', error: failed });
+      expect(first.body).toEqual({ code: 'IMPORT_AI_UNKNOWN', error: unknown });
       steps().fail = () => false;
       expect((await send(request, again)).body).toEqual(first.body);
+      expect(doubles.prompts).toHaveLength(1);
+    });
+
+    it('does not confirm an AI-only failure if its outcome could not be saved', async () => {
+      const request = { requestId: newImportRequestId(), text: 'тархун' };
+      steps().fail = (operation) => operation === 'parse';
+      loseParse();
+      const first = await send(request);
+      expect(first.status).toBe(503);
+      expect(first.body).toEqual({ code: 'IMPORT_AI_UNKNOWN', error: unknown });
+      steps().fail = () => false;
+      expect((await send(request, again)).body).toEqual(first.body);
+      expect(doubles.prompts).toHaveLength(1);
+    });
+
+    it('a competing claim is not a terminal AI-only failure', async () => {
+      const request = { requestId: newImportRequestId(), text: 'тархун' };
+      const provider = holdProvider();
+      // Pause the first copy before its claim until the other one has taken it.
+      doubles.quota.mockImplementationOnce(async () => {
+        await provider.called;
+        return null;
+      });
+      const late = send(request, again);
+      await vi.waitFor(() => expect(doubles.quota).toHaveBeenCalledTimes(1));
+      const owner = send(request);
+      const copy = await late;
+      provider.answer([tarragon]);
+      const result = await owner;
+      expect(copy.status).toBe(503);
+      expect(copy.body).toEqual({ code: 'IMPORT_AI_UNKNOWN', error: unknown });
+      expect(result.unresolved).toMatchObject([{ kind: 'new' }]);
+      expect((await send(request, again)).body).toEqual(result.body);
       expect(doubles.prompts).toHaveLength(1);
     });
 

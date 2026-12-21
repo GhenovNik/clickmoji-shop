@@ -72,12 +72,14 @@ export async function POST(request: Request) {
   return markLocalizedApiError(await importListText(request));
 }
 
-function recognitionFailed(request: Request) {
-  // Spanish is available for this error, not for the rest of the import UI.
+function recognitionError(request: Request, outcome: 'failed' | 'unknown') {
+  // Spanish is available for these errors, not for the rest of the import UI.
   const locale = resolveLocale(...localePreferences(request.headers), ['es']);
+  const code = outcome === 'failed' ? 'IMPORT_AI_FAILED' : 'IMPORT_AI_UNKNOWN';
+  const key = outcome === 'failed' ? 'aiFailed' : 'aiUnknown';
   const error =
-    locale === 'es' ? esApi.import.aiFailed : getServerTranslator(locale)('api.import.aiFailed');
-  return NextResponse.json({ code: 'IMPORT_AI_FAILED', error }, { status: 503 });
+    locale === 'es' ? esApi.import[key] : getServerTranslator(locale)(`api.import.${key}`);
+  return NextResponse.json({ code, error }, { status: 503 });
 }
 
 async function importListText(request: Request) {
@@ -175,17 +177,15 @@ async function importListText(request: Request) {
     // An answer with a refusal or an unknown outcome is not the last one.
     let final = waiting.length === 0;
     if (waiting.length > 0) {
-      const parsed = await parseWithAi({ request, user, context, tasks: waiting, stored: done });
+      const parsed = await parseWithAi({ onlyAi, user, context, tasks: waiting, stored: done });
       if (parsed instanceof Response) {
         // Nothing else to report: the refusal itself is the answer, as it always was.
         if (onlyAi) return parsed;
         const body: { error?: unknown } = await parsed.json();
         const message = typeof body.error === 'string' ? body.error : t('api.import.aiUnavailable');
         report.unresolved.push(...unanswered(waiting, 'unavailable', message));
-      } else if (parsed === 'unknown') {
-        // A claimed call without a result cannot be retried under this id. Only return a
-        // report if it also contains items or decisions from the non-AI step.
-        if (onlyAi) return recognitionFailed(request);
+      } else if (parsed === 'unknown' || parsed === 'failed') {
+        if (onlyAi) return recognitionError(request, parsed);
         report.unresolved.push(...unanswered(waiting, 'unknown', t('api.import.aiUnknown')));
       } else {
         try {
@@ -198,7 +198,7 @@ async function importListText(request: Request) {
           // With a saved result a repeat of the step shows it, and the window keeps the id.
           if (onlyAi && parsed.saved) throw error;
           console.error('Error searching for the parsed lines:', textAiErrorCode(error));
-          if (onlyAi) return recognitionFailed(request);
+          if (onlyAi) return recognitionError(request, 'unknown');
           report.unresolved.push(
             ...(parsed.saved
               ? unanswered(waiting, 'unavailable', t('api.import.aiUnavailable'))
@@ -278,28 +278,35 @@ async function writeStep(
 
 /**
  * At most one paid request for all lines without a match; never throws. A `Response` is a refusal
- * before the provider; `unknown` means that a call was started and its result is not available.
+ * before the provider. Only a recorded terminal failure lets the window retire a lost request id.
  */
 async function parseWithAi({
-  request,
+  onlyAi,
   user,
   context,
   tasks,
   stored,
 }: {
-  request: Request;
+  onlyAi: boolean;
   user: { id: string; role?: string | null; isGuest?: boolean };
   context: ImportContext;
   tasks: LineTask[];
   stored: StoredStep;
-}): Promise<{ parse: SavedParse; saved: boolean } | Response | 'unknown'> {
+}): Promise<{ parse: SavedParse; saved: boolean } | Response | 'unknown' | 'failed'> {
   const { categories, step, locale } = context;
   const t = getServerTranslator(locale);
 
-  const known = ({ parse, parseStarted }: StoredStep) =>
-    parse ? { parse, saved: true } : parseStarted ? ('unknown' as const) : null;
+  const known = ({ parse, parseStarted }: StoredStep) => {
+    if (!parse) return parseStarted ? ('unknown' as const) : null;
+    return 'failed' in parse ? ('failed' as const) : { parse, saved: true };
+  };
   const before = known(stored);
   if (before) return before;
+
+  // Only the claim owner can record a terminal outcome. Never promote an ambiguous save
+  // to failure: a repeat must still be able to pick up the original result.
+  const failed = async (): Promise<'failed' | 'unknown'> =>
+    onlyAi && (await saveParse(step, { failed: true })) ? 'failed' : 'unknown';
 
   /** Nobody was called by this copy. Another one may have started the call meanwhile. */
   const refuse = async (response: Response) => {
@@ -355,7 +362,7 @@ async function parseWithAi({
       () => parseShoppingListText({ apiKey, lines, categories, catalog, claim }),
       { maxPromptTokens: estimateShoppingListPromptTokens({ lines, categories, catalog }) }
     );
-    if (analysis instanceof Response) return dispatched ? 'unknown' : await refuse(analysis);
+    if (analysis instanceof Response) return dispatched ? failed() : await refuse(analysis);
 
     const { products } = analysis;
     const parse = { products, shownIds: catalog.map((product) => product.id) };
@@ -363,7 +370,7 @@ async function parseWithAi({
   } catch (error) {
     if (dispatched) {
       console.error('Import AI call ended without a result:', textAiErrorLog(error));
-      return 'unknown';
+      return failed();
     }
     if (error instanceof HourlyLimitError) {
       return refuse(rateLimitResponse(error.resetAt, locale));

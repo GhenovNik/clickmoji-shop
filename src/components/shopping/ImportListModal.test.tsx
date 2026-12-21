@@ -419,6 +419,7 @@ describe('a paid parse starts only from a press', () => {
     ['a lost answer and then a refusal', [lost, refusal(429)], true],
     ['a lost answer and then a search failure', [lost, refusal(503, 'IMPORT_SEARCH_FAILED')], true],
     ['a lost answer and then an AI-only failure', [lost, refusal(503, 'IMPORT_AI_FAILED')], false],
+    ['an unconfirmed AI outcome', [refusal(503, 'IMPORT_AI_UNKNOWN')], true],
     ['a refusal', [refusal(429)], false],
     ['a lost answer and then an id that is not accepted', [lost, refusal(409)], false],
   ])('the next press after %s', async (_name, before, same) => {

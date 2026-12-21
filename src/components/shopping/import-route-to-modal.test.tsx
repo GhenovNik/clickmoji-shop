@@ -13,6 +13,7 @@ import { renderWithIntl } from '@/test/intl';
 const state = vi.hoisted(() => ({
   catalog: null as unknown as ReturnType<typeof import('@/test/fake-catalog-db').createFakeCatalog>,
   reply: '',
+  pending: null as Promise<void> | null,
   overloaded: false,
   rejected: false,
   locale: 'ru',
@@ -27,6 +28,7 @@ vi.mock('@google/genai', () => ({
     models = {
       generateContent: async () => {
         state.attempts += 1;
+        if (state.pending) await state.pending;
         if (state.rejected) throw Object.assign(new Error('synthetic rejection'), { status: 400 });
         if (state.transientRemaining > 0) {
           state.transientRemaining -= 1;
@@ -81,6 +83,7 @@ beforeEach(() => {
   vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
   Object.assign(state, {
     catalog: createFakeCatalog(),
+    pending: null,
     reply: '[]',
     overloaded: false,
     rejected: false,
@@ -190,6 +193,40 @@ describe('import report from the real route', () => {
     expect(screen.getByRole('textbox')).toHaveValue('квас');
     expect(state.attempts).toBe(1);
     expect(items()).toEqual([]);
+  });
+
+  it('recovers a lost response even when the first retry arrives during recognition', async () => {
+    let release!: () => void;
+    state.pending = new Promise<void>((resolve) => (release = resolve));
+    state.reply = JSON.stringify([kvass]);
+    const submit = route.POST;
+    let original!: Promise<Response>;
+    const drop = vi.spyOn(route, 'POST').mockImplementationOnce(async (request) => {
+      original = submit(request);
+      throw new TypeError('connection lost');
+    });
+    try {
+      openWindow();
+      importText('квас');
+      const retry = await screen.findByRole('button', { name: /Разобрать ещё раз/ });
+      await waitFor(() => expect(state.attempts).toBe(1));
+      fireEvent.click(retry);
+      await screen.findByText('Неизвестно, завершился ли разбор');
+      release();
+      expect((await original).status).toBe(200);
+      state.reply = '[]';
+      fireEvent.click(screen.getByRole('button', { name: /Импортировать|Разобрать ещё раз/ }));
+      expect(await screen.findByRole('button', { name: 'Создать' })).toBeEnabled();
+      const ids = vi
+        .mocked(fetch)
+        .mock.calls.filter(([url]) => url === '/api/lists/import-text')
+        .map(([, init]) => JSON.parse(String(init?.body)).requestId);
+      expect(ids).toEqual([ids[0], ids[0], ids[0]]);
+      expect(state.attempts).toBe(1);
+    } finally {
+      release();
+      drop.mockRestore();
+    }
   });
 
   describe.each([

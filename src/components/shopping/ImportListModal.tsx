@@ -147,8 +147,8 @@ export default function ImportListModal({
       if (!answered) setLostRequest(wholeText);
       // A refusal ends a step, but says nothing about an earlier copy whose answer was lost; 500
       // does not say whether the step was written. 409 means that this id is of no use any more.
-      if (!answered || status === 500) known.lost = true;
-      // An AI-only failure confirms this step wrote no items, even if its first answer was lost.
+      if (!answered || status === 500 || code === 'IMPORT_AI_UNKNOWN') known.lost = true;
+      // Only a recorded failure, not an in-flight claim, ends a lost AI-only step.
       if (!known.lost || status === 409 || code === 'IMPORT_AI_FAILED') {
         requestIds.current.delete(key);
       }
