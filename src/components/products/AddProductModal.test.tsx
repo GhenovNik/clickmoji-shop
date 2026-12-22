@@ -75,6 +75,28 @@ beforeEach(() => {
       return search(new URL(url, 'http://localhost').searchParams.get('q') ?? '');
     }
     if (url === '/api/products/smart-create') return create();
+    if (url === '/api/categories') {
+      return Response.json([
+        {
+          id: 'c1',
+          name: 'Молочное',
+          nameEn: 'Dairy',
+          emoji: '🥛',
+          isCustom: false,
+          imageUrl: null,
+          order: 1,
+        },
+        {
+          id: 'dairy',
+          name: 'Молочное',
+          nameEn: 'Dairy',
+          emoji: '🥛',
+          isCustom: false,
+          imageUrl: null,
+          order: 2,
+        },
+      ]);
+    }
     if (url === '/api/lists/list-1/items') return addItem();
     if (url === '/api/admin/products/pending-emoji') return picture();
     throw new Error(`unexpected fetch ${url}`);
@@ -280,6 +302,55 @@ describe('the server asks for a choice (409)', () => {
     expect(button(CREATE)).toBeNull();
     submitByEnter();
     expect(creations()).toHaveLength(1);
+  });
+
+  it('AC-6: shows the proposed draft in the modal and saves nothing before confirm (cancel drops it)', async () => {
+    const draft = { nameRu: 'Комб', nameEn: 'Kombucha', categoryId: 'c1' };
+    create = () =>
+      Response.json(
+        {
+          code: 'PRODUCT_CONFIRMATION_REQUIRED',
+          error: 'Подтвердите создание нового товара.',
+          cards: [],
+          canReject: false,
+          draft,
+        },
+        { status: 409 }
+      );
+    open();
+    type('Комб');
+    fireEvent.click(await screen.findByRole('button', { name: CREATE }));
+
+    const draftGroup = await screen.findByRole('group', { name: 'Новый товар' });
+    expect(field().value).toBe('Комб');
+    expect(within(draftGroup).getByText('Новый товар: Комб')).toBeVisible();
+    expect(within(draftGroup).getByLabelText<HTMLSelectElement>('Категория').value).toBe('c1');
+    expect(creations()).toEqual([
+      {
+        productName: 'Комб',
+        categoryId: 'c1',
+        confirmation: { name: 'Комб', rejected: [] },
+      },
+    ]);
+
+    // Cancel inside the draft form sends nothing and keeps the product unsaved.
+    fireEvent.click(within(draftGroup).getByRole('button', { name: 'Отмена' }));
+    expect(screen.queryByRole('group', { name: 'Новый товар' })).toBeNull();
+    expect(creations()).toHaveLength(1);
+    expect(screen.queryByText(/создан!/)).toBeNull();
+
+    // Pressing create again and then confirming saves exactly the shown draft.
+    fireEvent.click(await screen.findByRole('button', { name: CREATE }));
+    const reopened = await screen.findByRole('group', { name: 'Новый товар' });
+    create = () => Response.json({ product: { id: 'new', name: 'Комб', nameEn: 'Kombucha' } });
+    fireEvent.click(within(reopened).getByRole('button', { name: 'Создать товар' }));
+    expect(await screen.findByText('Товар "Комб" создан!')).toBeVisible();
+    expect(creations()[2]).toEqual({
+      productName: 'Комб',
+      categoryId: 'c1',
+      draft,
+      confirmation: { name: 'Комб', rejected: [], draft },
+    });
   });
 
   it('a changed name drops the choice and its draft', async () => {

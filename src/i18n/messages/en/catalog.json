@@ -83,5 +83,15 @@
     "created": "The item \"{name}\" has been created!",
     "createFailed": "Could not create the item",
     "added": "The item \"{name}\" has been added to the list"
+  },
+  "createForm": {
+    "title": "New item",
+    "nameLabel": "Item name",
+    "categoryLabel": "Category",
+    "nameChanged": "The name changed. Check the new name before saving.",
+    "confirm": "Create item",
+    "updateProposal": "Check new name",
+    "cancel": "Cancel",
+    "loadingCategories": "Loading categories..."
   }
 }

@@ -196,6 +196,28 @@ describe('an existing card instead of a new product (AGE-1979)', () => {
     network = vi.fn(async (url: string, init?: RequestInit) => {
       if (url.startsWith('/api/search')) return search();
       if (url === '/api/lists') return Response.json([{ id: 'list-1', isActive: true }]);
+      if (url === '/api/categories') {
+        return Response.json([
+          {
+            id: 'dairy',
+            name: 'Молочное',
+            nameEn: 'Dairy',
+            emoji: '🥛',
+            isCustom: false,
+            imageUrl: null,
+            order: 1,
+          },
+          {
+            id: 'drinks',
+            name: 'Напитки',
+            nameEn: 'Drinks',
+            emoji: '🥤',
+            isCustom: false,
+            imageUrl: null,
+            order: 2,
+          },
+        ]);
+      }
       if (url === '/api/products/smart-create') return create();
       if (url === '/api/lists/list-1/items' && init) return Response.json({});
       throw new Error(`unexpected fetch ${url}`);
@@ -273,6 +295,143 @@ describe('an existing card instead of a new product (AGE-1979)', () => {
     fireEvent.click(card);
     await waitFor(() => expect(bodies('/api/lists/')).toHaveLength(1));
     expect(bodies('/api/lists/')[0].items[0].variantId).toBe('honeycrisp');
+  });
+
+  it('AC-3: pressing create opens a prefilled form with name and category without creating or adding to list', async () => {
+    const proposal = { nameRu: 'Комб', nameEn: 'Kombucha', categoryId: 'drinks' };
+    create = () =>
+      Response.json(
+        {
+          code: 'PRODUCT_CONFIRMATION_REQUIRED',
+          error: 'Подтвердите создание нового товара.',
+          cards: [],
+          canReject: false,
+          draft: proposal,
+        },
+        { status: 409 }
+      );
+    type('Комб');
+    await pressCreate();
+
+    const nameField = await screen.findByLabelText<HTMLInputElement>('Название товара');
+    expect(nameField.value).toBe('Комб');
+    const categoryField = screen.getByLabelText<HTMLSelectElement>('Категория');
+    expect(categoryField.value).toBe('drinks');
+    expect(
+      await within(categoryField).findByRole('option', { name: 'Напитки' })
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Создать товар' })).toBeEnabled();
+    expect(bodies('/api/products/smart-create').filter((body) => body.draft)).toEqual([]);
+    expect(bodies('/api/lists/')).toEqual([]);
+  });
+
+  it('AC-4: cancelling the draft form sends no draft create request and adds nothing to the list', async () => {
+    const proposal = { nameRu: 'Комб', nameEn: 'Kombucha', categoryId: 'drinks' };
+    create = () =>
+      Response.json(
+        {
+          code: 'PRODUCT_CONFIRMATION_REQUIRED',
+          error: 'Подтвердите создание нового товара.',
+          cards: [],
+          canReject: false,
+          draft: proposal,
+        },
+        { status: 409 }
+      );
+    type('Комб');
+    await pressCreate();
+
+    await screen.findByLabelText('Название товара');
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }));
+
+    expect(screen.queryByLabelText('Название товара')).toBeNull();
+    expect(bodies('/api/products/smart-create').filter((body) => body.draft)).toEqual([]);
+    expect(bodies('/api/lists/')).toEqual([]);
+  });
+
+  it('AC-5: confirming sends the shown draft (with changed category) and adds the product to the active list', async () => {
+    const proposal = { nameRu: 'Комб', nameEn: 'Kombucha', categoryId: 'drinks' };
+    create = () =>
+      Response.json(
+        {
+          code: 'PRODUCT_CONFIRMATION_REQUIRED',
+          error: 'Подтвердите создание нового товара.',
+          cards: [],
+          canReject: false,
+          draft: proposal,
+        },
+        { status: 409 }
+      );
+    type('Комб');
+    await pressCreate();
+
+    const categoryField = await screen.findByLabelText<HTMLSelectElement>('Категория');
+    await within(categoryField).findByRole('option', { name: 'Молочное' });
+    fireEvent.change(categoryField, { target: { value: 'dairy' } });
+    const expectedDraft = { ...proposal, categoryId: 'dairy' };
+
+    create = () =>
+      Response.json({
+        product: { id: 'komb-1', name: 'Комб', nameEn: 'Kombucha' },
+      });
+    fireEvent.click(screen.getByRole('button', { name: 'Создать товар' }));
+
+    await waitFor(() => expect(bodies('/api/lists/')).toHaveLength(1));
+    expect(bodies('/api/products/smart-create')).toEqual([
+      { productName: 'Комб', confirmation: { name: 'Комб', rejected: [] } },
+      {
+        productName: 'Комб',
+        draft: expectedDraft,
+        confirmation: { name: 'Комб', rejected: [], draft: expectedDraft },
+      },
+    ]);
+    expect(bodies('/api/lists/')).toEqual([{ items: [{ productId: 'komb-1', variantId: null }] }]);
+  });
+
+  it('editing the name disables confirmation until a fresh proposal is requested', async () => {
+    const initialDraft = { nameRu: 'Комб', nameEn: 'Kombucha', categoryId: 'drinks' };
+    const updatedDraft = { nameRu: 'Комбуча', nameEn: 'Kombucha', categoryId: 'drinks' };
+    create = () =>
+      Response.json(
+        {
+          code: 'PRODUCT_CONFIRMATION_REQUIRED',
+          error: 'Подтвердите создание нового товара.',
+          cards: [],
+          canReject: false,
+          draft: initialDraft,
+        },
+        { status: 409 }
+      );
+    type('Комб');
+    await pressCreate();
+
+    const nameField = await screen.findByLabelText<HTMLInputElement>('Название товара');
+    fireEvent.change(nameField, { target: { value: 'Комбуча' } });
+
+    expect(screen.queryByRole('button', { name: 'Создать товар' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Проверить новое название' })).toBeEnabled();
+    expect(screen.getByLabelText('Категория')).toBeDisabled();
+
+    create = () =>
+      Response.json(
+        {
+          code: 'PRODUCT_CONFIRMATION_REQUIRED',
+          error: 'Подтвердите создание нового товара.',
+          cards: [],
+          canReject: false,
+          draft: updatedDraft,
+        },
+        { status: 409 }
+      );
+    fireEvent.click(screen.getByRole('button', { name: 'Проверить новое название' }));
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Создать товар' })).toBeEnabled()
+    );
+    expect(bodies('/api/products/smart-create')).toEqual([
+      { productName: 'Комб', confirmation: { name: 'Комб', rejected: [] } },
+      { productName: 'Комбуча', confirmation: { name: 'Комбуча', rejected: [] } },
+    ]);
   });
 
   it('a failed search is not "nothing found": it can be repeated, not skipped', async () => {

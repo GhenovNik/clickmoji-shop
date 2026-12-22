@@ -76,7 +76,10 @@ vi.mock('@/lib/prisma', () => ({
     },
     $executeRaw: async () => 1,
     user: { findUnique: doubles.findUnique, updateMany: doubles.updateUser },
-    category: { findMany: doubles.findCategories },
+    category: {
+      findMany: doubles.findCategories,
+      findUnique: async () => ({ id: 'cat-1' }),
+    },
     product: { findFirst: doubles.findProduct, create: doubles.createProduct },
   },
 }));
@@ -130,6 +133,19 @@ function smartCreateRequest(productName = 'молоко') {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ productName, confirmation: { name: productName, rejected: [] } }),
+  });
+}
+
+function smartCreateConfirmRequest(productName = 'молоко') {
+  const draft = { nameRu: 'Молоко', nameEn: 'Milk', categoryId: 'cat-1' };
+  return new Request('http://localhost:3000/api/products/smart-create', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      productName,
+      draft,
+      confirmation: { name: productName, rejected: [], draft },
+    }),
   });
 }
 
@@ -330,7 +346,7 @@ describe('Н-02 safe diagnostics outside image generation', () => {
     doubles.createProduct.mockRejectedValue(prismaFailure);
     const records = captureLoggers();
 
-    const response = await smartCreate(smartCreateRequest());
+    const response = await smartCreate(smartCreateConfirmRequest());
     const body = await response.json();
 
     expect(response.status).toBe(500);

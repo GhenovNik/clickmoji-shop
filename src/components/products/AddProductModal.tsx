@@ -7,10 +7,12 @@ import { useSession } from 'next-auth/react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useAddCardToList } from '@/hooks/useAddCardToList';
 import { useCardSearch } from '@/hooks/useCardSearch';
+import { useCatalogCategories } from '@/hooks/useCatalogCategories';
 import { useActiveList } from '@/hooks/useListsQuery';
-import { draftName, localizedName } from '@/lib/catalog-name';
+import { localizedName } from '@/lib/catalog-name';
 import type { PendingEmojiOffer } from '@/lib/pending-emoji-offer';
 import { cardName, type ProductCard } from '@/lib/product-card';
+import type { ProductDraft } from '@/lib/product-choice';
 import {
   ServerMessageError,
   smartCreate,
@@ -19,6 +21,7 @@ import {
 } from '@/lib/smart-create';
 import { PendingEmojiActions } from './PendingEmojiActions';
 import { ProductCardList } from './ProductCardList';
+import { ProductCreateDraftForm } from './ProductCreateDraftForm';
 import Modal, { ModalBody, ModalFooter } from '@/components/ui/Modal';
 
 interface AddProductModalProps {
@@ -52,6 +55,7 @@ export default function AddProductModal({
     name: string;
   } | null>(null);
   const pending = useRef(false);
+  const draftRequestId = useRef(0);
   const router = useRouter();
   const { data: session } = useSession();
   const { activeListId } = useActiveList();
@@ -61,14 +65,16 @@ export default function AddProductModal({
   const locale = useLocale();
   const name = productName.trim();
   const search = useCardSearch(isOpen ? productName : '');
-
-  if (!isOpen) return null;
-
   const choice = answer?.name === name ? answer : null;
   const cards = choice?.cards ?? search.cards;
   const hasExact = choice
     ? choice.cards.length > 0 && !choice.canReject
     : cards.some(({ match }) => match === 'exact');
+  const hasDraftForm = Boolean(choice?.draft && !hasExact);
+  const categoriesQuery = useCatalogCategories({ enabled: isOpen && hasDraftForm });
+
+  if (!isOpen) return null;
+
   // Nobody may create before the search has answered for this very name.
   const canCreate = !!choice || search.status === 'ready';
 
@@ -105,41 +111,105 @@ export default function AddProductModal({
     }
   };
 
+  const runSmartCreate = async ({
+    targetName,
+    shown,
+    draft,
+    targetCategoryId,
+  }: {
+    targetName: string;
+    shown: ProductCard[];
+    draft?: ProductDraft;
+    targetCategoryId: string;
+  }) => {
+    const result = await smartCreate({
+      name: targetName,
+      shown,
+      draft,
+      categoryId: targetCategoryId,
+    });
+    if (result.kind === 'choice') {
+      setAnswer(result.choice);
+      return;
+    }
+    if (result.kind === 'exists') {
+      setAnswer({ name: targetName, message: '', cards: [result.card], canReject: false });
+      return;
+    }
+    const createdName = localizedName(result.product, locale);
+    if (result.emojiOffer) {
+      setEmojiTarget({ offer: result.emojiOffer, id: result.product.id, name: createdName });
+    }
+    // The model's own `reasoning` is free English text whatever the interface language, so it
+    // stays a diagnostic field of the response and is not shown to the shopper.
+    setStatus(t('addProduct.created', { name: createdName }));
+    setProductName('');
+    setAnswer(null);
+    refreshCatalog(result.product);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !canCreate || hasExact) return;
+    if (!name || !canCreate || hasExact || hasDraftForm) return;
     void run('create', async () => {
       try {
-        const result = await smartCreate({
-          name,
-          shown: cards,
-          draft: choice?.draft,
-          categoryId,
-        });
-        if (result.kind === 'choice') {
-          setAnswer(result.choice);
-          return;
-        }
-        if (result.kind === 'exists') {
-          setAnswer({ name, message: '', cards: [result.card], canReject: false });
-          return;
-        }
-        const createdName = localizedName(result.product, locale);
-        if (result.emojiOffer) {
-          setEmojiTarget({ offer: result.emojiOffer, id: result.product.id, name: createdName });
-        }
-        // The model's own `reasoning` is free English text whatever the interface language, so it
-        // stays a diagnostic field of the response and is not shown to the shopper.
-        setStatus(t('addProduct.created', { name: createdName }));
-        setProductName('');
-        setAnswer(null);
-        refreshCatalog(result.product);
+        await runSmartCreate({ targetName: name, shown: cards, targetCategoryId: categoryId });
       } catch (error) {
         setError(
           error instanceof ServerMessageError ? error.message : t('addProduct.createFailed')
         );
       }
     });
+  };
+
+  const handleConfirmDraft = (confirmedDraft: ProductDraft) => {
+    if (!choice) return;
+    void run('create', async () => {
+      try {
+        await runSmartCreate({
+          targetName: choice.name,
+          shown: cards,
+          draft: confirmedDraft,
+          targetCategoryId: categoryId,
+        });
+      } catch (error) {
+        setError(
+          error instanceof ServerMessageError ? error.message : t('addProduct.createFailed')
+        );
+      }
+    });
+  };
+
+  const handleRequestDraft = (newName: string) => {
+    const trimmed = newName.trim();
+    if (!trimmed) return;
+    const requestId = ++draftRequestId.current;
+    void run('create', async () => {
+      try {
+        const result = await smartCreate({ name: trimmed, shown: [], categoryId });
+        if (requestId !== draftRequestId.current) return;
+        setProductName(trimmed);
+        if (result.kind === 'choice') {
+          setAnswer(result.choice);
+          return;
+        }
+        if (result.kind === 'exists') {
+          setAnswer({ name: trimmed, message: '', cards: [result.card], canReject: false });
+        }
+      } catch (error) {
+        if (requestId !== draftRequestId.current) return;
+        setError(
+          error instanceof ServerMessageError ? error.message : t('addProduct.createFailed')
+        );
+      }
+    });
+  };
+
+  const handleCancelDraft = () => {
+    if (pending.current) return;
+    draftRequestId.current += 1;
+    setAnswer(null);
+    setError('');
   };
 
   const handlePick = (card: ProductCard) => {
@@ -166,6 +236,7 @@ export default function AddProductModal({
   };
 
   const handleClose = () => {
+    draftRequestId.current += 1;
     setProductName('');
     setError('');
     setStatus('');
@@ -212,6 +283,7 @@ export default function AddProductModal({
               id="productName"
               value={productName}
               onChange={(e) => {
+                draftRequestId.current += 1;
                 setProductName(e.target.value);
                 setError('');
               }}
@@ -261,12 +333,23 @@ export default function AddProductModal({
                 disabled={!!busy}
                 onPick={handlePick}
               />
-              {choice?.draft && !hasExact && (
-                <p>
-                  {t('shared.newProduct', {
-                    name: draftName(choice.draft, locale),
-                  })}
-                </p>
+              {hasDraftForm && choice?.draft && (
+                <ProductCreateDraftForm
+                  key={`${choice.name}:${choice.draft.nameRu}:${choice.draft.nameEn}:${choice.draft.categoryId}`}
+                  initialName={choice.name}
+                  draft={choice.draft}
+                  categories={categoriesQuery.data ?? []}
+                  categoriesLoading={categoriesQuery.isLoading}
+                  fallbackCategoryName={
+                    choice.draft.categoryId === categoryId ? categoryName : undefined
+                  }
+                  showNameInput={false}
+                  confirmLabel={choice.cards.length > 0 ? t('shared.notThisProduct') : undefined}
+                  busy={!!busy}
+                  onConfirm={handleConfirmDraft}
+                  onRequestDraft={handleRequestDraft}
+                  onCancel={handleCancelDraft}
+                />
               )}
             </div>
           )}
@@ -306,7 +389,8 @@ export default function AddProductModal({
               {t('shared.searchRetry')}
             </button>
           ) : (
-            !hasExact && (
+            !hasExact &&
+            !hasDraftForm && (
               <button type="submit" disabled={!!busy || !canCreate} className={primaryButton}>
                 {busy === 'create' && <span className="animate-spin">⏳</span>}
                 <span>

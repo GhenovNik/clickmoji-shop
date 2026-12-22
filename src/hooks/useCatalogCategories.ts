@@ -21,6 +21,10 @@ async function fetchCatalogCategories(): Promise<CatalogCategory[]> {
   return categories;
 }
 
-export function useCatalogCategories() {
-  return useQuery({ queryKey: queryKeys.categories(), queryFn: fetchCatalogCategories });
+export function useCatalogCategories(options?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: queryKeys.categories(),
+    queryFn: fetchCatalogCategories,
+    enabled: options?.enabled ?? true,
+  });
 }

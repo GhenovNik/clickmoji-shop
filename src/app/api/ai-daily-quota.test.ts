@@ -134,6 +134,7 @@ vi.mock('@/lib/prisma', async () => ({
     }),
     list: { findUnique: async () => ({ id: 'list-b', userId: 'user-b' }) },
     category: {
+      findUnique: async () => ({ id: 'cat-1' }),
       findMany: async () => [{ id: 'cat-1', name: 'Напитки', nameEn: 'Drinks', order: 1 }],
     },
     user: {
@@ -298,7 +299,16 @@ describe('successful logical text operations', () => {
         });
       }
       const response = await route.run();
-      expect(response.status).toBe(200);
+      if (route.name === 'smart-create') {
+        expect(response.status).toBe(409);
+        const body = await response.json();
+        expect(body).toMatchObject({
+          code: 'PRODUCT_CONFIRMATION_REQUIRED',
+          draft: { nameRu: 'Тархун', nameEn: 'Soda', categoryId: 'cat-1' },
+        });
+      } else {
+        expect(response.status).toBe(200);
+      }
       expect(doubles.budget.used).toBe(1);
       expect(route.provider).toHaveBeenCalledTimes(1);
       expect(prisma.$executeRaw).not.toHaveBeenCalled();
@@ -358,8 +368,16 @@ describe('daily budget of paid AI calls', () => {
   it('creates without a picture when only one text unit is available', async () => {
     process.env.AI_DAILY_CALLS_PER_USER = '1';
 
-    const response = await runSmartCreate();
+    const proposal = await runSmartCreate();
+    expect(proposal.status).toBe(409);
+    const { draft } = await proposal.json();
+    expect(doubles.analyzeSmartProduct).toHaveBeenCalledTimes(1);
+    expect(doubles.generateAndUploadEmojiAsset).not.toHaveBeenCalled();
+    expect(doubles.createProduct).not.toHaveBeenCalled();
 
+    const response = await smartCreate.POST(
+      post({ productName: 'Тархун', draft, confirmation: { name: 'Тархун', rejected: [], draft } })
+    );
     expect(response.status).toBe(200);
     expect(doubles.analyzeSmartProduct).toHaveBeenCalledTimes(1);
     expect(doubles.generateAndUploadEmojiAsset).not.toHaveBeenCalled();
@@ -373,8 +391,13 @@ describe('daily budget of paid AI calls', () => {
   it('finishes creation after the text reservation', async () => {
     doubles.budget.failAfter = 1;
 
-    const response = await runSmartCreate();
+    const proposal = await runSmartCreate();
+    expect(proposal.status).toBe(409);
+    const { draft } = await proposal.json();
 
+    const response = await smartCreate.POST(
+      post({ productName: 'Тархун', draft, confirmation: { name: 'Тархун', rejected: [], draft } })
+    );
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ product: { id: 'new-product' } });
     expect(doubles.analyzeSmartProduct).toHaveBeenCalledTimes(1);
@@ -382,8 +405,14 @@ describe('daily budget of paid AI calls', () => {
   });
 
   it('takes one unit for the analysis even when the image would be allowed', async () => {
-    const response = await runSmartCreate();
+    const proposal = await runSmartCreate();
+    expect(proposal.status).toBe(409);
+    const { draft } = await proposal.json();
+    expect(doubles.budget.used).toBe(1);
 
+    const response = await smartCreate.POST(
+      post({ productName: 'Тархун', draft, confirmation: { name: 'Тархун', rejected: [], draft } })
+    );
     expect(response.status).toBe(200);
     expect(doubles.generateAndUploadEmojiAsset).not.toHaveBeenCalled();
     expect(doubles.budget.used).toBe(1);

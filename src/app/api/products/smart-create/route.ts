@@ -131,10 +131,7 @@ export async function POST(request: Request) {
 
     // Searches once more under the lock: the AI names may match a card, and another request may
     // have created the same product since the first search.
-    const create = async (
-      confirmedDraft: ProductDraft,
-      ai?: { promptVersion: string; model: string }
-    ) => {
+    const create = async (confirmedDraft: ProductDraft) => {
       const outcome = await prisma.$transaction(async (tx) => {
         await lockProductCreation(tx, dbUser);
         const decision = await decideByName({
@@ -150,7 +147,6 @@ export async function POST(request: Request) {
       return NextResponse.json({
         product: outcome.product,
         emojiOffer: await offerPendingEmoji(dbUser.id, [outcome.product.id]),
-        ...ai,
         message: t('api.products.created'),
       });
     };
@@ -198,7 +194,7 @@ export async function POST(request: Request) {
       { maxPromptTokens: estimateSmartProductPromptTokens({ productName, categoryId, categories }) }
     );
     if (analysis instanceof Response) return analysis;
-    const { result: aiResult, promptVersion, model } = analysis;
+    const { result: aiResult } = analysis;
 
     // Find the category
     const category = categories.find(
@@ -219,7 +215,16 @@ export async function POST(request: Request) {
 
     const aiDraft = readDraft({ ...aiResult, categoryId: category.id });
     if (!aiDraft) throw new Error('Unusable smart product names');
-    return await create(aiDraft, { promptVersion, model });
+    // Never create from a request without a draft: return matching cards or ask to confirm the draft.
+    const afterAi = await decideByName({
+      ...search,
+      draft: aiDraft,
+      confirmation: confirmation && { ...confirmation, draft: aiDraft },
+    });
+    if (afterAi.action === 'use' || afterAi.action === 'choose') {
+      return answer(afterAi, aiDraft);
+    }
+    return answer({ action: 'confirm' }, aiDraft);
   } catch (error) {
     if (error instanceof AiInputTooLargeError) {
       return NextResponse.json({ error: t('api.products.payloadTooLarge') }, { status: 413 });
