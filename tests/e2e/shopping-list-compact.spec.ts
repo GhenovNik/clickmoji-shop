@@ -13,7 +13,7 @@ type View = 'list' | 'grid';
 // The mobile scenarios include many native touch/keyboard actions and layout reads.
 test.setTimeout(60_000);
 const purchasedName = /^Куплено \(1\)/;
-const purchasedVegetablesName = /^🥬 Овощи \(1\)/;
+const purchasedVegetablesName = /^Овощи \(1\)/;
 
 function item(page: Page, id: string) {
   return page.locator(`[data-testid="shopping-item"][data-item-id="${id}"]`);
@@ -454,11 +454,11 @@ test.describe('Compact touch and keyboard behavior', () => {
           .toEqual([{ itemId: id, body: { isPurchased: !initiallyPurchased } }]);
         const toBuy = page.getByRole('region', { name: 'Купить', exact: true });
         if (initiallyPurchased) {
-          await expect(toBuy.getByRole('button', { name: /^🥬 Овощи \(4\)/ })).toBeVisible();
+          await expect(toBuy.getByRole('button', { name: /^Овощи \(4\)/ })).toBeVisible();
           await expect(toBuy.getByTestId('shopping-item')).toHaveCount(8);
         } else {
-          await expect(toBuy.getByRole('button', { name: /^🥩 Мясо \(2\)/ })).toBeVisible();
-          await expect(page.getByRole('button', { name: /^🥩 Мясо \(1\)/ })).toBeVisible();
+          await expect(toBuy.getByRole('button', { name: /^Мясо \(2\)/ })).toBeVisible();
+          await expect(page.getByRole('button', { name: /^Мясо \(1\)/ })).toBeVisible();
           await expect(page.getByRole('button', { name: /^Куплено \(2\)/ })).toBeVisible();
           await expect(toBuy.getByTestId('shopping-item')).toHaveCount(6);
         }
@@ -553,7 +553,7 @@ test.describe('Compact touch and keyboard behavior', () => {
       'aria-expanded',
       'true'
     );
-    await expect(page.getByRole('button', { name: /^🥬 Vegetables \(3\)/ })).toHaveAttribute(
+    await expect(page.getByRole('button', { name: /^Vegetables \(3\)/ })).toHaveAttribute(
       'aria-expanded',
       'true'
     );
