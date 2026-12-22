@@ -393,7 +393,7 @@ describe('AC-3: priority matrix for direct exact by the user words', () => {
   const draftCard = makeCard('draft-hit', 'Другой', 'Other', 'exact');
   const draft = { nameRu: 'Другой', nameEn: 'Other', categoryId: 'cat-dairy' };
 
-  it('первичный поиск: smart-create and import-text take direct exact before AI and draft', async () => {
+  it('primary search: smart-create and import-text take direct exact before AI and draft', async () => {
     doubles.searchOverride = (term) => (term === 'Товар' ? [directCard] : [draftCard]);
 
     const sc = await postSmartCreate({
@@ -414,7 +414,7 @@ describe('AC-3: priority matrix for direct exact by the user words', () => {
     expect(doubles.importPrompts).toEqual([]);
   });
 
-  it('после AI: smart-create (с категорией) отдаёт прямой exact выше черновика', async () => {
+  it('after AI: smart-create (with category) prefers direct exact over draft', async () => {
     let calls = 0;
     doubles.searchOverride = (term) => {
       calls += 1;
@@ -435,7 +435,7 @@ describe('AC-3: priority matrix for direct exact by the user words', () => {
     expect(sc.body).toMatchObject({ exists: true, product: { id: 'direct' } });
   });
 
-  it('после AI: smart-create (без категории) отдаёт прямой exact выше черновика', async () => {
+  it('after AI: smart-create (without category) prefers direct exact over draft', async () => {
     let calls = 0;
     doubles.searchOverride = (term) => {
       calls += 1;
@@ -456,7 +456,7 @@ describe('AC-3: priority matrix for direct exact by the user words', () => {
     expect(sc.body).toMatchObject({ exists: true, product: { id: 'direct' } });
   });
 
-  it('после AI: import-text (proposeParsed) отдаёт прямой exact выше черновика без автозаписи', async () => {
+  it('after AI: import-text (proposeParsed) prefers direct exact over draft without auto-adding', async () => {
     let step = 0;
     doubles.searchOverride = (term) => {
       step += 1;
@@ -473,7 +473,7 @@ describe('AC-3: priority matrix for direct exact by the user words', () => {
     expect(cardIds(imp.unresolved[0].cards)).toEqual(['direct']);
   });
 
-  it('перед записью (под блокировкой): smart-create при подтверждённом сохранении отдаёт прямой exact', async () => {
+  it('before write (under lock): smart-create prefers direct exact on confirmed save', async () => {
     let calls = 0;
     doubles.searchOverride = (term) => {
       calls += 1;
@@ -492,7 +492,7 @@ describe('AC-3: priority matrix for direct exact by the user words', () => {
     expect(doubles.catalog.state.products.filter((p) => p.createdById === 'user-m')).toEqual([]);
   });
 
-  it('перед записью (под блокировкой): import-text при подтверждённом сохранении добавляет прямой exact', async () => {
+  it('before write (under lock): import-text adds direct exact on confirmed save', async () => {
     let calls = 0;
     doubles.searchOverride = (term) => {
       calls += 1;

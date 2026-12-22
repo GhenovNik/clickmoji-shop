@@ -63,6 +63,10 @@ describe.skipIf(!url)('AGE-1979 product matching on PostgreSQL', () => {
   const tag = randomBytes(4).toString('hex');
   const ids = new Map<string, string>();
   const createdUsers: string[] = [];
+  const createdProductsCount = () =>
+    db.product.count({
+      where: { createdById: doubles.userId, id: { notIn: [...ids.values()] } },
+    });
 
   const postSmartCreate = async (body: Record<string, unknown>) => {
     const res = await smartCreate(
@@ -110,17 +114,37 @@ describe.skipIf(!url)('AGE-1979 product matching on PostgreSQL', () => {
     categoryId = (
       await db.category.create({
         data: {
-          name: `Тест совпадений ${tag}`,
+          name: `MatchCat ${tag}`,
           nameEn: categoryNameEn,
           emoji: '🧪',
           order: 700000 + Math.floor(Math.random() * 50000),
         },
       })
     ).id;
+  });
 
+  beforeEach(async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.stubEnv('AI_DAILY_CALLS_PER_USER', undefined);
+    vi.stubEnv('AI_MONTHLY_BUDGET_USD', '1000000');
+    doubles.smartCalls = 0;
+    doubles.importPrompts = [];
+    doubles.importReply = async () => '[]';
+    const user = await db.user.create({
+      data: { email: `match-${randomBytes(5).toString('hex')}-${tag}@example.test` },
+    });
+    createdUsers.push(user.id);
+    doubles.userId = user.id;
+    listId = (await db.list.create({ data: { userId: user.id, name: 'List' } })).id;
+
+    // Seed each test's catalog privately for its own user so parallel integration tests
+    // (such as product-search.integration.test.ts) never see these unsuffixed dictionary words.
+    // Appending a tag to the words would break whole-word dictionary synonyms, and adding a
+    // shared tag word would artificially raise pg_trgm similarity above 0.3 for unrelated pairs.
+    ids.clear();
     const seed = async (key: string, name: string, nameEn: string) => {
       const product = await db.product.create({
-        data: { name, nameEn, emoji: '', categoryId, isGlobal: true },
+        data: { name, nameEn, emoji: '', categoryId, isGlobal: false, createdById: user.id },
       });
       ids.set(key, product.id);
     };
@@ -142,7 +166,8 @@ describe.skipIf(!url)('AGE-1979 product matching on PostgreSQL', () => {
         nameEn: 'Apple',
         emoji: '',
         categoryId,
-        isGlobal: true,
+        isGlobal: false,
+        createdById: user.id,
         variants: {
           create: { name: 'Ханикрисп', nameEn: 'Honeycrisp', emoji: '' },
         },
@@ -151,21 +176,6 @@ describe.skipIf(!url)('AGE-1979 product matching on PostgreSQL', () => {
     });
     ids.set('apple', apple.id);
     ids.set('honeycrisp', apple.variants[0].id);
-  });
-
-  beforeEach(async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    vi.stubEnv('AI_DAILY_CALLS_PER_USER', undefined);
-    vi.stubEnv('AI_MONTHLY_BUDGET_USD', '1000000');
-    doubles.smartCalls = 0;
-    doubles.importPrompts = [];
-    doubles.importReply = async () => '[]';
-    const user = await db.user.create({
-      data: { email: `match-${randomBytes(5).toString('hex')}-${tag}@example.test` },
-    });
-    createdUsers.push(user.id);
-    doubles.userId = user.id;
-    listId = (await db.list.create({ data: { userId: user.id, name: 'Список' } })).id;
   });
 
   afterEach(async () => {
@@ -277,12 +287,19 @@ describe.skipIf(!url)('AGE-1979 product matching on PostgreSQL', () => {
       ['Honeycrisp apple', 'apple', 'honeycrisp'],
       ['Green onion', 'green-onion', null],
     ])('"%s" stays exact', async (term, productKey, variantKey) => {
-      const [first] = await searchProducts({ term, userId: doubles.userId, locale: 'ru' });
-      expect(first).toMatchObject({
+      const results = await searchProducts({ term, userId: doubles.userId, locale: 'ru' });
+      const expected = {
         match: 'exact',
         id: ids.get(productKey)!,
         matchedVariant: variantKey ? { id: ids.get(variantKey)! } : null,
-      });
+      };
+      if (productKey === 'apple' && variantKey === null) {
+        // product-search.integration.test.ts also creates a global Apple product when run in parallel.
+        expect(results[0]?.match).toBe('exact');
+        expect(results.find((c) => c.id === ids.get('apple')!)).toMatchObject(expected);
+        return;
+      }
+      expect(results[0]).toMatchObject(expected);
     });
   });
 
@@ -294,23 +311,57 @@ describe.skipIf(!url)('AGE-1979 product matching on PostgreSQL', () => {
       }
     });
 
+    const wordTag = [...tag]
+      .map((ch) => String.fromCharCode(97 + (parseInt(ch, 16) % 26)))
+      .join('');
+
     it('third word order and duplicate same order return multiple exact choices (no create)', async () => {
       const a = await db.product.create({
-        data: { name: 'Набор альфа бета', nameEn: 'Alpha beta kit', emoji: '', categoryId },
+        data: {
+          name: `KitA${wordTag}`,
+          nameEn: `Alpha${wordTag} beta${wordTag} kit${wordTag}`,
+          emoji: '',
+          categoryId,
+          isGlobal: false,
+          createdById: doubles.userId,
+        },
       });
       const b = await db.product.create({
-        data: { name: 'Набор бета альфа', nameEn: 'Beta alpha kit', emoji: '', categoryId },
+        data: {
+          name: `KitB${wordTag}`,
+          nameEn: `Beta${wordTag} alpha${wordTag} kit${wordTag}`,
+          emoji: '',
+          categoryId,
+          isGlobal: false,
+          createdById: doubles.userId,
+        },
       });
       const c = await db.product.create({
-        data: { name: 'Одинаковый порядок раз', nameEn: 'Same order duo', emoji: '', categoryId },
+        data: {
+          name: `DuoA${wordTag}`,
+          nameEn: `Same${wordTag} order${wordTag} duo${wordTag}`,
+          emoji: '',
+          categoryId,
+          isGlobal: false,
+          createdById: doubles.userId,
+        },
       });
       const d = await db.product.create({
-        data: { name: 'Одинаковый порядок два', nameEn: 'Same order duo', emoji: '', categoryId },
+        data: {
+          name: `DuoB${wordTag}`,
+          nameEn: `Same${wordTag} order${wordTag} duo${wordTag}`,
+          emoji: '',
+          categoryId,
+          isGlobal: false,
+          createdById: doubles.userId,
+        },
       });
       extraProductIds.push(a.id, b.id, c.id, d.id);
 
       // Third order: neither a nor b keeps "kit alpha beta".
-      const third = await postSmartCreate({ productName: 'kit alpha beta' });
+      const third = await postSmartCreate({
+        productName: `kit${wordTag} alpha${wordTag} beta${wordTag}`,
+      });
       expect(third.status).toBe(409);
       expect(third.body).toMatchObject({ code: 'PRODUCT_CHOICE_REQUIRED', canReject: false });
       expect(third.body.cards.map((card: { id: string }) => card.id).sort()).toEqual(
@@ -318,7 +369,9 @@ describe.skipIf(!url)('AGE-1979 product matching on PostgreSQL', () => {
       );
 
       // Two cards with the exact same order.
-      const dup = await postSmartCreate({ productName: 'Same order duo' });
+      const dup = await postSmartCreate({
+        productName: `Same${wordTag} order${wordTag} duo${wordTag}`,
+      });
       expect(dup.status).toBe(409);
       expect(dup.body).toMatchObject({ code: 'PRODUCT_CHOICE_REQUIRED', canReject: false });
       expect(dup.body.cards.map((card: { id: string }) => card.id).sort()).toEqual(
@@ -332,22 +385,31 @@ describe.skipIf(!url)('AGE-1979 product matching on PostgreSQL', () => {
       for (let i = 0; i < 10; i += 1) {
         const p = await db.product.create({
           data: {
-            name: `Зета омега ${i}`,
-            nameEn: 'Zeta omega',
+            name: `Zeta${wordTag} ${i}`,
+            nameEn: `Zeta${wordTag} omega${wordTag}`,
             emoji: '',
             categoryId,
+            isGlobal: false,
+            createdById: doubles.userId,
           },
         });
         extraProductIds.push(p.id);
       }
       const swapped = await db.product.create({
-        data: { name: 'Яяя омега зета', nameEn: 'Omega zeta', emoji: '', categoryId },
+        data: {
+          name: `Zzz${wordTag}`,
+          nameEn: `Omega${wordTag} zeta${wordTag}`,
+          emoji: '',
+          categoryId,
+          isGlobal: false,
+          createdById: doubles.userId,
+        },
       });
       extraProductIds.push(swapped.id);
 
       // Unique order match past index 10 still wins cleanly.
       const exactSwapped = await searchProducts({
-        term: 'Omega zeta',
+        term: `Omega${wordTag} zeta${wordTag}`,
         userId: doubles.userId,
         locale: 'en',
       });
@@ -357,7 +419,7 @@ describe.skipIf(!url)('AGE-1979 product matching on PostgreSQL', () => {
 
       // All 10 matching "Zeta omega" stay exact (no automatic single choice).
       const tie = await searchProducts({
-        term: 'Zeta omega',
+        term: `Zeta${wordTag} omega${wordTag}`,
         userId: doubles.userId,
         locale: 'en',
       });
@@ -519,7 +581,7 @@ describe.skipIf(!url)('AGE-1979 product matching on PostgreSQL', () => {
       expect(step2.status).toBe(200);
       expect(doubles.importPrompts).toHaveLength(2);
       expect(doubles.importPrompts[1].split('"""')[1].trim()).toBe('1. горошек');
-      expect(await db.product.count({ where: { createdById: doubles.userId } })).toBe(1);
+      expect(await createdProductsCount()).toBe(1);
 
       // Repeat step 2: idempotent.
       expect(
@@ -532,7 +594,7 @@ describe.skipIf(!url)('AGE-1979 product matching on PostgreSQL', () => {
         ).body
       ).toEqual(step2.body);
       expect(doubles.importPrompts).toHaveLength(2);
-      expect(await db.product.count({ where: { createdById: doubles.userId } })).toBe(1);
+      expect(await createdProductsCount()).toBe(1);
 
       // Step 3: confirm ready draft for the green-peas line -> no new AI call.
       const peasDraft = step2.unresolved.find((i) => i.name.toLowerCase() === 'горошек')!.draft!;
@@ -548,7 +610,7 @@ describe.skipIf(!url)('AGE-1979 product matching on PostgreSQL', () => {
       });
       expect(step3.status).toBe(200);
       expect(doubles.importPrompts).toHaveLength(2);
-      expect(await db.product.count({ where: { createdById: doubles.userId } })).toBe(2);
+      expect(await createdProductsCount()).toBe(2);
     });
   });
 });
