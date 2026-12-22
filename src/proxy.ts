@@ -186,6 +186,6 @@ async function recordEntryVisit(request: NextRequest, userId: string | null) {
 
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|icon.svg|manifest.json|sw.js|offline.html|robots.txt|sitemap.xml|icons/icon-192\\.png$|icons/icon-512\\.png$|apple-touch-icon\\.png$).*)',
+    '/((?!_next/static|_next/image|ocr-v7/|favicon.ico|icon.svg|manifest.json|sw.js|offline.html|robots.txt|sitemap.xml|icons/icon-192\\.png$|icons/icon-512\\.png$|apple-touch-icon\\.png$).*)',
   ],
 };

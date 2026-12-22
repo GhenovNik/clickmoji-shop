@@ -18,6 +18,7 @@ history, product variants, and optional AI-assisted catalog tools.
 - Credentials authentication with email verification and password reset
 - Optional Google OAuth sign-in
 - Multiple shopping lists with notes, variants, and purchased-item tracking
+- List import from text, or from a photo or a screenshot read on the device
 - Favorites ranked by usage and persisted shopping history
 - Administrator tools for users, categories, products, and bulk catalog operations
 - Optional Gemini and GPT Image integrations for product analysis and custom emoji assets
@@ -101,7 +102,7 @@ deployments should configure Upstash so rate limits are shared across server ins
 npm run dev                 # Start the development server
 npm run format:check        # Check repository formatting
 npm run check               # Generate Prisma client, typecheck, lint, and run unit tests
-npm run build               # Create a production build
+npm run build               # Copy the text recognizer to public/, create a production build
 npm run test:coverage       # Run unit tests with coverage output
 npm run test:e2e:smoke      # Run deterministic browser smoke tests without PostgreSQL
 npm run test:e2e            # Run the full browser suite; requires a prepared database

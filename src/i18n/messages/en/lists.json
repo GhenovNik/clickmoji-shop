@@ -80,7 +80,19 @@
     "editLine": "Change the text",
     "editLabel": "Line text",
     "checkLine": "Check",
-    "skipLine": "Skip"
+    "skipLine": "Skip",
+    "picture": "Photo or screenshot",
+    "pictureLanguage": "Language of the picture",
+    "pictureStays": "The picture stays on this device.",
+    "pictureReading": "Reading the text on this device. The first time takes longer: the recognizer is loading.",
+    "pictureStop": "Stop reading",
+    "pictureDone": "The text of the picture is added. Check the items and quantities before importing.",
+    "pictureFailed": {
+      "picture": "Could not open the picture. Choose a PNG, JPEG or WebP up to {megabytes} MB and {megapixels} megapixels.",
+      "recognizer": "The text recognizer did not load or does not work in this browser. Check the connection and try again, or type the text.",
+      "reading": "Could not read the picture. Try again, choose another picture or type the text.",
+      "empty": "No text was found in the picture. Check the language or choose another picture."
+    }
   },
   "item": {
     "purchased": "Purchased: {name}",

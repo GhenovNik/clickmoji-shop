@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { unstable_doesMiddlewareMatch as proxyRuns } from 'next/experimental/testing/server';
 import { NextRequest } from 'next/server';
 
 const { getTokenMock, findUserMock } = vi.hoisted(() => ({
@@ -24,7 +25,7 @@ vi.mock('@/lib/funnel', () => ({
   verifyGuestToken: () => 'g',
 }));
 
-import proxy from './proxy';
+import proxy, { config } from './proxy';
 
 const NOW = Date.now();
 const validToken = {
@@ -126,6 +127,17 @@ describe('proxy session handling', () => {
     getTokenMock.mockResolvedValue({ ...validToken, role: 'ADMIN' });
 
     expect(redirectLocation(await proxy(get('/admin')))).toBeNull();
+  });
+});
+
+describe('proxy matcher', () => {
+  it('leaves the files of the text recognizer alone and still covers every page', () => {
+    for (const url of ['/ocr-v7/worker.min.js', '/ocr-v7/rus.traineddata.gz']) {
+      expect(proxyRuns({ config, nextConfig: {}, url }), url).toBe(false);
+    }
+    for (const url of ['/ocr-v7', '/ocr-v7x', '/lists/ocr-v7/x', '/lists', '/admin', '/']) {
+      expect(proxyRuns({ config, nextConfig: {}, url }), url).toBe(true);
+    }
   });
 });
 

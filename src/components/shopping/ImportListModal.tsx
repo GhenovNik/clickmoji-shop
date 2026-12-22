@@ -5,6 +5,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useAddCardToList } from '@/hooks/useAddCardToList';
 import { ImportRequestError, useImportListText } from '@/hooks/useListMutations';
+import { usePictureText } from '@/hooks/usePictureText';
+import type { Locale } from '@/i18n/config';
 import { PendingEmojiActions } from '@/components/products/PendingEmojiActions';
 import Modal, { ModalBody, ModalFooter } from '@/components/ui/Modal';
 import { importLineAt, parseImportText, withoutImportLine } from '@/lib/import-lines';
@@ -13,10 +15,12 @@ import {
   type ImportedProduct,
   type ImportLineChoice,
 } from '@/lib/import-request';
+import { MAX_FILE_BYTES, MAX_PICTURE_PIXELS } from '@/lib/picture-text';
 import type { PendingEmojiOffer } from '@/lib/pending-emoji-offer';
 import { cardId, cardName, type ProductCard } from '@/lib/product-card';
 import { ImportLineHints, type LinePlace } from './ImportLineHints';
 import { ImportLineIssue, type OpenLine } from './ImportLineIssue';
+import { PictureTextControls } from './PictureTextControls';
 
 interface ImportListModalProps {
   listId: string;
@@ -91,11 +95,29 @@ export default function ImportListModal({
   const importMutation = useImportListText();
   const addCard = useAddCardToList();
   const isImporting = importMutation.isPending;
-  const busy = isImporting || addCard.isPending;
+  const adding = isImporting || addCard.isPending;
   const t = useTranslations('lists');
   const tCatalog = useTranslations('catalog');
   const tCommon = useTranslations('common');
   const locale = useLocale();
+  const [chosenLanguage, setChosenLanguage] = useState<Locale | null>(null);
+  const pictureLanguage = chosenLanguage ?? locale;
+  const picture = usePictureText({
+    listId,
+    isOpen,
+    // Typing goes on during the reading, so the text is added to what the field holds by then.
+    onText: (found) =>
+      setText((typed) => [typed.trimEnd(), found].filter((part) => part !== '').join('\n')),
+    onFailure: (reason) =>
+      setError(
+        t(`importModal.pictureFailed.${reason}`, {
+          megabytes: MAX_FILE_BYTES / 1024 / 1024,
+          megapixels: MAX_PICTURE_PIXELS / 1_000_000,
+        })
+      ),
+  });
+  // Nothing is sent or added while a picture is read; only closing the window is free then.
+  const busy = adding || picture.state === 'reading';
 
   useEffect(
     () => () => {
@@ -109,6 +131,7 @@ export default function ImportListModal({
   const handleClose = () => {
     if (pending.current) return;
     if (closeTimer.current) clearTimeout(closeTimer.current);
+    picture.cancel();
     requestIds.current.clear();
     setText('');
     setCaret(0);
@@ -155,6 +178,13 @@ export default function ImportListModal({
       }
       return null;
     }
+  };
+
+  const readPicture = (file: File) => {
+    if (pending.current || picture.state === 'reading') return;
+    setError('');
+    setHinted('');
+    void picture.read(file, pictureLanguage);
   };
 
   /** Sends lines and puts what the server answered in their place. */
@@ -209,6 +239,7 @@ export default function ImportListModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     if (text.trim()) void submit(text.trim());
     else setError(t('importModal.emptyText'));
   };
@@ -273,14 +304,14 @@ export default function ImportListModal({
     <Modal
       label={t('importModal.title')}
       onClose={handleClose}
-      closeDisabled={busy}
+      closeDisabled={adding}
       className="max-w-2xl"
     >
       <div className="modal-header flex justify-between items-center">
         <h2 className="text-2xl font-bold text-gray-900">{t('importModal.title')}</h2>
         <button
           onClick={handleClose}
-          disabled={busy}
+          disabled={adding}
           aria-label={tCommon('close')}
           className="text-gray-400 hover:text-gray-600 text-2xl leading-none"
         >
@@ -305,12 +336,27 @@ export default function ImportListModal({
                   setHinted('');
                 }}
                 onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+                onPaste={(e) => {
+                  // Office apps put a picture of the copied text beside it; the text is better.
+                  const [file] = e.clipboardData.files;
+                  if (!file || e.clipboardData.getData('text/plain')) return;
+                  e.preventDefault();
+                  readPicture(file);
+                }}
                 placeholder={t('importModal.textPlaceholder')}
                 className="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-gray-900 font-mono text-sm"
                 rows={6}
                 autoFocus
                 disabled={isImporting}
                 readOnly={addCard.isPending}
+              />
+              <PictureTextControls
+                state={picture.state}
+                language={pictureLanguage}
+                disabled={adding}
+                onLanguage={setChosenLanguage}
+                onFile={readPicture}
+                onCancel={picture.cancel}
               />
               {error && (
                 <p role="alert" className="text-red-500 text-sm mt-2">
@@ -351,7 +397,7 @@ export default function ImportListModal({
             <button
               type="button"
               onClick={handleClose}
-              disabled={busy}
+              disabled={adding}
               className="flex-1 px-4 py-3 border-2 border-gray-300 text-gray-700 rounded-lg font-semibold hover:bg-gray-50 transition-colors disabled:opacity-50"
             >
               {t('importModal.cancel')}

@@ -12,6 +12,7 @@ const eslintConfig = [
       'playwright-report/**',
       'test-results/**',
       'node_modules/**',
+      'public/ocr-v7/**',
       '*.config.js',
       'prisma/migrations/**',
     ],

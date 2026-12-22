@@ -49,6 +49,11 @@ export default defineConfig({
       testMatch: 'modal-footer.spec.ts',
       use: { browserName: 'webkit' },
     },
+    {
+      name: 'picture-webkit',
+      testMatch: 'picture-import.spec.ts',
+      use: { browserName: 'webkit' },
+    },
   ],
 
   webServer: {

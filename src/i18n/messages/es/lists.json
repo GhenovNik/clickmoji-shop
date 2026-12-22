@@ -80,7 +80,19 @@
     "editLine": "Cambiar el texto",
     "editLabel": "Texto de la línea",
     "checkLine": "Comprobar",
-    "skipLine": "Omitir"
+    "skipLine": "Omitir",
+    "picture": "Foto o captura",
+    "pictureLanguage": "Idioma de la imagen",
+    "pictureStays": "La imagen no sale de este dispositivo.",
+    "pictureReading": "Leyendo el texto en este dispositivo. La primera vez tarda más: se está cargando el lector.",
+    "pictureStop": "Detener la lectura",
+    "pictureDone": "Se ha añadido el texto de la imagen. Revisa los productos y las cantidades antes de importar.",
+    "pictureFailed": {
+      "picture": "No se pudo abrir la imagen. Elige un archivo PNG, JPEG o WebP de hasta {megabytes} MB y {megapixels} megapíxeles.",
+      "recognizer": "El lector de texto no se cargó o no funciona en este navegador. Comprueba la conexión e inténtalo de nuevo, o escribe el texto.",
+      "reading": "No se pudo leer la imagen. Inténtalo de nuevo, elige otra imagen o escribe el texto.",
+      "empty": "No se encontró texto en la imagen. Comprueba el idioma o elige otra imagen."
+    }
   },
   "item": {
     "purchased": "Comprado: {name}",

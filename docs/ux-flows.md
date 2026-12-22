@@ -44,13 +44,16 @@
 3. Tap to add to list
 4. Remove from favorites if needed
 
-## Import from text
+## Import from text, a photo or a screenshot
 
 1. Sign in
 2. Open import modal
-3. Paste list text
-4. Lines with an exact card are added at once; AI reads the rest and proposes new products
-5. Choose a card or confirm a new product for each line that still waits
+3. Type or paste list text, or choose (or paste) a photo or a screenshot and the language on it.
+   The picture is read on the device and is never sent; its text is added to the field. Reading can
+   be stopped at any time, and a picture that cannot be read leaves the typed text as it was
+4. Check and edit the text, then press the import button. Nothing is sent before that
+5. Lines with an exact card are added at once; AI reads the rest and proposes new products
+6. Choose a card or confirm a new product for each line that still waits
 
 ## E2E smoke contract
 
