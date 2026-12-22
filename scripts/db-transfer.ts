@@ -32,8 +32,15 @@ const categoryFields = {
   products: { select: productFields },
 } as const satisfies Prisma.CategorySelect;
 
-type SourceCategory = Prisma.CategoryGetPayload<{ select: typeof categoryFields }>;
-type Product = Omit<SourceCategory['products'][number], 'localizedImages'> & {
+// Absent when the source has no Spanish column: the target then keeps the name it has.
+type SpanishName = { nameEs?: string | null };
+type SourceProduct = Prisma.ProductGetPayload<{ select: typeof productFields }> & SpanishName;
+type SourceCategory = Omit<
+  Prisma.CategoryGetPayload<{ select: typeof categoryFields }>,
+  'products'
+> &
+  SpanishName & { products: SourceProduct[] };
+type Product = Omit<SourceProduct, 'localizedImages'> & {
   localizedImages: Record<string, string> | null;
 };
 type Catalogue = (Omit<SourceCategory, 'products'> & { products: Product[] })[];
@@ -43,8 +50,21 @@ class TransferError extends Error {}
 const commands = ['export-neon', 'import-to-local', 'migrate-data'];
 const exportPath = () => join(process.cwd(), 'neon-export.json');
 
-function readCatalogue(source: PrismaClient): Promise<SourceCategory[]> {
-  return source.category.findMany({ select: categoryFields, orderBy: { order: 'asc' } });
+async function readCatalogue(source: PrismaClient): Promise<SourceCategory[]> {
+  // A source from before AGE-2095 has no Spanish columns, and asking for one fails the read.
+  const spanish = await source.$queryRaw<{ table: string }[]>`
+    SELECT table_name AS table FROM information_schema.columns
+    WHERE table_schema = current_schema() AND column_name = 'nameEs'
+      AND table_name IN ('categories', 'products')`;
+  const has = (name: string) => spanish.some(({ table }) => table === name);
+  return source.category.findMany({
+    select: {
+      ...categoryFields,
+      ...(has('categories') && { nameEs: true }),
+      products: { select: { ...productFields, ...(has('products') && { nameEs: true }) } },
+    },
+    orderBy: { order: 'asc' },
+  });
 }
 
 function exportRow(value: unknown): Record<string, unknown> {
@@ -55,19 +75,28 @@ function exportRow(value: unknown): Record<string, unknown> {
 }
 
 function catalogueFields(row: Record<string, unknown>) {
-  const { id, name, nameEn, emoji, imageUrl, isCustom } = row;
+  const { id, name, nameEn, nameEs, emoji, imageUrl, isCustom } = row;
   if (
     typeof id !== 'string' ||
     !id ||
     typeof name !== 'string' ||
     typeof nameEn !== 'string' ||
+    (nameEs !== undefined && nameEs !== null && typeof nameEs !== 'string') ||
     typeof emoji !== 'string' ||
     (imageUrl !== null && typeof imageUrl !== 'string') ||
     typeof isCustom !== 'boolean'
   ) {
     throw new TransferError('Invalid catalogue fields in export');
   }
-  return { id, name, nameEn, emoji, imageUrl, isCustom };
+  return {
+    id,
+    name,
+    nameEn,
+    ...(nameEs !== undefined && { nameEs }),
+    emoji,
+    imageUrl,
+    isCustom,
+  };
 }
 
 function isLocalizedImageMap(value: unknown): value is Record<string, string> {
