@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { queryKeys } from '@/lib/query-keys';
 import { useRestoreHistory } from '@/hooks/useListMutations';
-import { localizedName, namesOf } from '@/lib/catalog-name';
+import { namePair, namesOf, spanishName, type NamesByLocale } from '@/lib/catalog-name';
 import { ProductImage } from '@/components/ui/ProductImage';
 import { LocalizedName } from '@/components/ui/LocalizedName';
 import { productImageUrl, type ProductPicture } from '@/lib/product-image';
@@ -31,14 +31,17 @@ type HistoryItem = {
   variantId: string | null;
   productName: string;
   productNameEn?: string | null;
+  productNameEs?: string | null;
   productImageUrl: string | null;
   imageTextLocale?: string | null;
   localizedImages?: unknown;
   categoryName: string;
   categoryNameEn?: string | null;
+  categoryNameEs?: string | null;
   isCustom: boolean;
   variantName: string | null;
   variantNameEn?: string | null;
+  variantNameEs?: string | null;
   // The current pictures of the product and the variant; the snapshot fields above are the
   // fallback for a product that has none now.
   productPicture?: ProductPicture | null;
@@ -61,18 +64,22 @@ const fetchHistory = async (): Promise<HistoryList[]> => {
   return res.json();
 };
 
+const productNamesOf = (item: HistoryItem) =>
+  namesOf({ name: item.productName, nameEn: item.productNameEn, nameEs: item.productNameEs });
+const variantNamesOf = (item: HistoryItem) =>
+  namesOf({ name: item.variantName ?? '', nameEn: item.variantNameEn, nameEs: item.variantNameEs });
+
 // Filter whole lists: restoring a match always restores the original snapshot.
 function matchesHistory(list: HistoryList, term: string) {
   const matches = (value?: string | null) => value?.toLowerCase().includes(term);
+  // The Spanish name a person reads may come from the dictionary, not from the snapshot.
+  const matchesName = (names: NamesByLocale) =>
+    matches(names.ru) || matches(names.en) || matches(spanishName(names));
   return (
     matches(list.listName) ||
     list.items.some(
       (item) =>
-        matches(item.productName) ||
-        matches(item.productNameEn) ||
-        matches(item.variantName) ||
-        matches(item.variantNameEn) ||
-        matches(item.note)
+        matchesName(productNamesOf(item)) || matchesName(variantNamesOf(item)) || matches(item.note)
     )
   );
 }
@@ -284,14 +291,8 @@ export default function HistoryPage() {
                       {/* Items List */}
                       <div className="space-y-2">
                         {list.items.map((item) => {
-                          const productName = localizedName(
-                            { name: item.productName, nameEn: item.productNameEn },
-                            locale
-                          );
-                          const productNames = namesOf({
-                            name: item.productName,
-                            nameEn: item.productNameEn,
-                          });
+                          const productNames = productNamesOf(item);
+                          const productName = namePair(productNames, locale).primary;
                           const imageUrl =
                             (item.variantPicture && productImageUrl(item.variantPicture, locale)) ||
                             (item.productPicture && productImageUrl(item.productPicture, locale)) ||
@@ -322,10 +323,7 @@ export default function HistoryPage() {
                                 />
                                 {item.variantName && (
                                   <LocalizedName
-                                    names={namesOf({
-                                      name: item.variantName,
-                                      nameEn: item.variantNameEn,
-                                    })}
+                                    names={variantNamesOf(item)}
                                     locale={locale}
                                     className="text-sm text-gray-600"
                                   />
@@ -334,6 +332,7 @@ export default function HistoryPage() {
                                   names={namesOf({
                                     name: item.categoryName,
                                     nameEn: item.categoryNameEn,
+                                    nameEs: item.categoryNameEs,
                                   })}
                                   locale={locale}
                                   primaryOnly

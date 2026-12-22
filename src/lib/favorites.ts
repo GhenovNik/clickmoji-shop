@@ -4,6 +4,7 @@ export type FavoriteVariant = {
   id: string;
   name: string;
   nameEn?: string | null;
+  nameEs?: string | null;
   imageUrl: string | null;
   imageTextLocale?: string | null;
   localizedImages?: unknown;
@@ -13,6 +14,7 @@ type FavoriteProductFields = {
   id: string;
   name: string;
   nameEn?: string | null;
+  nameEs?: string | null;
   isCustom: boolean;
   imageUrl: string | null;
   imageTextLocale?: string | null;

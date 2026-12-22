@@ -57,7 +57,7 @@ export async function GET(request: Request) {
     const locale = getRequestLocale(request);
     const results = fuse.search(query.toLowerCase(), { limit: 5 }).map(({ item }) => ({
       emoji: item.emoji,
-      label: locale === 'en' ? item.labelEn || item.label : item.label,
+      label: locale === 'ru' ? item.label : item.labelEn || item.label,
       group: item.group,
       shortcodes: item.shortcodes,
       // twemojiUrl could be added here if needed using item.hexcode

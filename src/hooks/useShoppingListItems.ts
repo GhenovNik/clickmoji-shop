@@ -24,6 +24,7 @@ export type Item = {
     id: string;
     name: string;
     nameEn?: string | null;
+    nameEs?: string | null;
     isCustom: boolean;
     imageUrl: string | null;
     imageTextLocale?: string | null;
@@ -31,6 +32,7 @@ export type Item = {
     category: {
       name: string;
       nameEn?: string | null;
+      nameEs?: string | null;
       emoji: string;
       order: number;
       imageUrl?: string | null;
@@ -41,6 +43,7 @@ export type Item = {
     id: string;
     name: string;
     nameEn: string;
+    nameEs?: string | null;
     imageUrl: string | null;
     imageTextLocale?: string | null;
     localizedImages?: unknown;

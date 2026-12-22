@@ -5,6 +5,7 @@ export type CatalogCategory = {
   id: string;
   name: string;
   nameEn: string;
+  nameEs?: string | null;
   emoji: string;
   isCustom: boolean;
   imageUrl: string | null;

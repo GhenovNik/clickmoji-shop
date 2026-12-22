@@ -580,6 +580,7 @@ describe('AccountPage: confirmation word hint (AGE-1977)', () => {
   it.each([
     ['ru', 'удалить', 'УДАЛИТЬ'],
     ['en', 'delete', 'DELETE'],
+    ['es', 'eliminar', 'ELIMINAR'],
   ] as const)('asks for the word without capitals in %s', async (locale, word, capitals) => {
     vi.stubGlobal('fetch', accountFetch({ role: 'USER', isOnlyAdmin: false, hasPassword: false }));
     renderWithIntl(<AccountPage />, { locale });

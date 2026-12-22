@@ -114,7 +114,13 @@ export default function ShoppingListPage({ params }: { params: Promise<{ listId:
       {} as Record<
         string,
         {
-          category: { name: string; nameEn?: string | null; emoji: string; order: number };
+          category: {
+            name: string;
+            nameEn?: string | null;
+            nameEs?: string | null;
+            emoji: string;
+            order: number;
+          };
           items: typeof items;
         }
       >

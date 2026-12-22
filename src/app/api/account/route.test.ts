@@ -852,7 +852,12 @@ const passwordRoute = await import('@/app/api/account/password/route');
 const exportRoute = await import('@/app/api/account/export/route');
 const resetPasswordRoute = await import('@/app/api/auth/reset-password/route');
 
-function jsonRequest(url: string, method: string, body?: unknown, locale: 'ru' | 'en' = 'ru') {
+function jsonRequest(
+  url: string,
+  method: string,
+  body?: unknown,
+  locale: 'ru' | 'en' | 'es' = 'ru'
+) {
   return new Request(url, {
     method,
     headers: {
@@ -2558,6 +2563,7 @@ describe('account API error codes and the confirmation word (AGE-1977)', () => {
   it.each([
     ['ru', 'Введите слово «удалить» для подтверждения удаления'],
     ['en', 'Type "delete" to confirm account deletion'],
+    ['es', 'Escribe «eliminar» para confirmar la eliminación de la cuenta'],
   ] as const)('asks for the confirmation word in lowercase in %s', async (locale, text) => {
     doubles.requireUser.mockResolvedValue({
       session: { user: { id: 'user-google', email: 'google@example.com', role: 'USER' } },
@@ -2568,7 +2574,7 @@ describe('account API error codes and the confirmation word (AGE-1977)', () => {
     expect((await res.json()).error).toBe(text);
   });
 
-  it.each(['удалить', 'Удалить', 'УдАлИтЬ', 'delete', 'Delete', 'DeLeTe', '  DELETE  '])(
+  it.each(['удалить', 'Удалить', 'УдАлИтЬ', 'delete', 'DeLeTe', '  DELETE  ', 'Eliminar'])(
     'accepts the confirmation word %j in any case',
     async (confirmation) => {
       doubles.requireUser.mockResolvedValue({
