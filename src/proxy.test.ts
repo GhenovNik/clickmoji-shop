@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 const { getTokenMock, findUserMock } = vi.hoisted(() => ({
@@ -116,7 +116,13 @@ describe('proxy session handling', () => {
   });
 
   it('lets a current administrator into /admin', async () => {
-    findUserMock.mockResolvedValue({ createdAt: new Date(NOW - 120_000), role: 'ADMIN' });
+    // AGE-2094: the administrator must also be the configured owner.
+    vi.stubEnv('ADMIN_OWNER_ID', 'user_current');
+    findUserMock.mockResolvedValue({
+      id: 'user_current',
+      createdAt: new Date(NOW - 120_000),
+      role: 'ADMIN',
+    });
     getTokenMock.mockResolvedValue({ ...validToken, role: 'ADMIN' });
 
     expect(redirectLocation(await proxy(get('/admin')))).toBeNull();
@@ -210,5 +216,112 @@ describe('proxy and jwt agree on a promoted guest (AGE-1667)', () => {
     findUserMock.mockResolvedValue(promotedRow);
 
     expect(redirectLocation(await proxy(get('/login')))).toBe('http://localhost/');
+  });
+});
+
+describe('proxy owner-only administration (AGE-2094)', () => {
+  const adminRow = (id: string, isGuest = false) => ({
+    id,
+    createdAt: new Date(NOW - 120_000),
+    role: 'ADMIN',
+    isGuest,
+  });
+  const tokenFor = (id: string) => ({ ...validToken, id, sub: id, role: 'ADMIN' });
+  const withCookies = (path: string, cookie: string) =>
+    new NextRequest(`http://localhost${path}`, { headers: { accept: 'text/html', cookie } });
+  const forwardedCookies = (response: Response) =>
+    response.headers.get('x-middleware-request-cookie') ?? '';
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubEnv('PLAYWRIGHT_AUTH_BYPASS', '');
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('lets the owner into the whole subtree', async () => {
+    vi.stubEnv('ADMIN_OWNER_ID', 'owner-id');
+    getTokenMock.mockResolvedValue(tokenFor('owner-id'));
+    findUserMock.mockResolvedValue(adminRow('owner-id'));
+
+    expect(redirectLocation(await proxy(get('/admin')))).toBeNull();
+    expect(redirectLocation(await proxy(get('/admin/users')))).toBeNull();
+  });
+
+  it('keeps another administrator on the /admin refusal page and out of the subtree', async () => {
+    vi.stubEnv('ADMIN_OWNER_ID', 'owner-id');
+    getTokenMock.mockResolvedValue(tokenFor('other-admin'));
+    findUserMock.mockResolvedValue(adminRow('other-admin'));
+
+    // The /admin page itself re-checks on the server and renders only the refusal.
+    expect(redirectLocation(await proxy(get('/admin')))).toBeNull();
+    for (const path of ['/admin/users', '/admin/products', '/admin/funnel']) {
+      expect(redirectLocation(await proxy(get(path)))).toBe('http://localhost/admin');
+    }
+  });
+
+  it.each(['', '   '])(
+    'closes the subtree for every administrator when ADMIN_OWNER_ID is %j',
+    async (value) => {
+      vi.stubEnv('ADMIN_OWNER_ID', value);
+      getTokenMock.mockResolvedValue(tokenFor('owner-id'));
+      findUserMock.mockResolvedValue(adminRow('owner-id'));
+
+      expect(redirectLocation(await proxy(get('/admin/categories')))).toBe(
+        'http://localhost/admin'
+      );
+    }
+  );
+
+  it('sends a guest away even when its id is the owner id', async () => {
+    vi.stubEnv('ADMIN_OWNER_ID', 'owner-id');
+    getTokenMock.mockResolvedValue(tokenFor('owner-id'));
+    findUserMock.mockResolvedValue(adminRow('owner-id', true));
+
+    expect(redirectLocation(await proxy(get('/admin')))).toBe('http://localhost/');
+    expect(redirectLocation(await proxy(get('/admin/users')))).toBe('http://localhost/');
+  });
+
+  it('never lets the Playwright bypass cookie into administration', async () => {
+    vi.stubEnv('ADMIN_OWNER_ID', 'owner-id');
+    vi.stubEnv('PLAYWRIGHT_AUTH_BYPASS', '1');
+    vi.stubEnv('PLAYWRIGHT_AUTH_BYPASS_TOKEN', 'bypass');
+    getTokenMock.mockResolvedValue(null);
+
+    const response = await proxy(withCookies('/admin', 'clickmoji-e2e-auth=bypass'));
+    expect(redirectLocation(response)).toBe('http://localhost/');
+  });
+
+  it('treats only /admin and /admin/* as administration', async () => {
+    vi.stubEnv('ADMIN_OWNER_ID', 'owner-id');
+    getTokenMock.mockResolvedValue({ ...validToken, role: 'USER' });
+    findUserMock.mockResolvedValue({ ...adminRow('user_current'), role: 'USER' });
+
+    expect(redirectLocation(await proxy(get('/admin-other')))).toBeNull();
+    expect(forwardedCookies(await proxy(get('/admin-other')))).toBe('');
+  });
+
+  it('renders administration in Russian for this request only, without Set-Cookie', async () => {
+    vi.stubEnv('ADMIN_OWNER_ID', 'owner-id');
+    getTokenMock.mockResolvedValue(tokenFor('owner-id'));
+    findUserMock.mockResolvedValue(adminRow('owner-id'));
+
+    const admin = await proxy(withCookies('/admin/products', 'NEXT_LOCALE=en; other=1'));
+    expect(forwardedCookies(admin)).toContain('NEXT_LOCALE=ru');
+    expect(forwardedCookies(admin)).toContain('other=1');
+    expect(admin.headers.get('set-cookie')).toBeNull();
+
+    const shop = await proxy(withCookies('/lists', 'NEXT_LOCALE=en'));
+    expect(forwardedCookies(shop)).toBe('');
+    expect(shop.headers.get('set-cookie')).toBeNull();
+  });
+
+  it('renders the refusal page in Russian too', async () => {
+    vi.stubEnv('ADMIN_OWNER_ID', 'owner-id');
+    getTokenMock.mockResolvedValue(tokenFor('other-admin'));
+    findUserMock.mockResolvedValue(adminRow('other-admin'));
+
+    const response = await proxy(withCookies('/admin', 'NEXT_LOCALE=en'));
+    expect(forwardedCookies(response)).toContain('NEXT_LOCALE=ru');
+    expect(response.headers.get('set-cookie')).toBeNull();
   });
 });
