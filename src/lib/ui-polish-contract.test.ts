@@ -99,18 +99,31 @@ describe('UI polish contract', () => {
     expect(categoryIcon).toMatch(/<Image\b\s+src=\{category\.imageUrl\}/);
     expect(categoryIcon).not.toContain('<img');
 
-    const imageFiles = [
+    // Every surface where a shopper sees a product goes through the one ProductImage (AGE-2088),
+    // which owns next/image and the load-error fallback; none renders a picture of its own.
+    const productImage = read('src/components/ui/ProductImage.tsx');
+    expect(productImage).toContain("import Image from 'next/image'");
+    expect(productImage).toContain('onError=');
+    expect(productImage).toContain('<ProductPlaceholder');
+    expect(productImage).not.toContain('<img');
+
+    const productSurfaces = [
       'src/app/history/page.tsx',
       'src/components/FavoritesSection.tsx',
       'src/components/ProductSearch.tsx',
       'src/components/favorites/FavoriteCard.tsx',
+      'src/components/products/PendingEmojiActions.tsx',
       'src/components/products/ProductCard.tsx',
+      'src/components/products/ProductCardList.tsx',
+      'src/components/products/VariantMenu.tsx',
       'src/components/shopping/ShoppingListItem.tsx',
     ];
 
-    for (const file of imageFiles) {
+    for (const file of productSurfaces) {
       const source = read(file);
-      expect(source, file).toContain("from 'next/image'");
+      expect(source, file).toContain("import { ProductImage } from '@/components/ui/ProductImage'");
+      expect(source, file).toMatch(/<ProductImage\b/);
+      expect(source, file).not.toContain("from 'next/image'");
       expect(source, file).not.toContain('<img');
     }
   });

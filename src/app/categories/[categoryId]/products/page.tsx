@@ -75,7 +75,7 @@ function ProductsPageContent() {
                   label=""
                   size={28}
                   imageClassName="w-7 h-7 object-contain shrink-0"
-                  emojiClassName="inline-flex h-7 w-7 items-center justify-center text-2xl leading-none shrink-0"
+                  fallbackClassName="h-7 w-7 shrink-0"
                 />
                 <LocalizedName
                   names={namesOf(category)}

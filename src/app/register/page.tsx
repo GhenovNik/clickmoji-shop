@@ -10,7 +10,7 @@ import {
 import { useRouter } from 'next/navigation';
 import { getProviders, signIn, useSession } from 'next-auth/react';
 import Link from 'next/link';
-import { Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff, ShoppingCart } from 'lucide-react';
 import LegalLinks from '@/components/LegalLinks';
 import {
   GOOGLE_PROVIDER_ID,
@@ -152,7 +152,13 @@ export default function RegisterPage() {
       <div className="w-full max-w-md">
         <div className="bg-white rounded-2xl shadow-xl p-8">
           <div className="text-center mb-8">
-            <h1 className="text-3xl font-bold text-gray-900">🛒 {t('register.title')}</h1>
+            <h1 className="text-3xl font-bold text-gray-900">
+              <ShoppingCart
+                className="mr-2 inline-block size-8 align-[-0.12em]"
+                aria-hidden="true"
+              />
+              {t('register.title')}
+            </h1>
             <p className="text-gray-600 mt-2">{t('register.subtitle')}</p>
             {isGuest && (
               <p className="mt-4 rounded-lg bg-blue-50 px-4 py-3 text-left text-sm text-blue-900">

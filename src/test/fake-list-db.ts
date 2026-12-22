@@ -256,6 +256,14 @@ export function createFakeListDb(seed: Partial<FakeState> = {}) {
       ),
     },
     listHistory: {
+      findMany: record('listHistory.findMany', ({ where }: { where: Row }) =>
+        state.histories
+          .filter((h) => matches(h as unknown as Row, where))
+          .map((history) => ({
+            ...history,
+            items: state.historyItems.filter((item) => item.historyId === history.id),
+          }))
+      ),
       findUnique: record('listHistory.findUnique', ({ where }: { where: Row }) => {
         const history = state.histories.find((h) => matches(h as unknown as Row, where));
         if (!history) return null;

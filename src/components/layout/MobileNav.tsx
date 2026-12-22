@@ -8,16 +8,16 @@ import { ShoppingCart, History, Star, Grid, LogIn, User } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 const authenticatedNavItems = [
-  { href: '/lists', label: 'lists', icon: ShoppingCart, emoji: '🛒' },
-  { href: '/categories', label: 'categories', icon: Grid, emoji: '📁' },
-  { href: '/categories/favorites', label: 'favorites', icon: Star, emoji: '⭐' },
-  { href: '/history', label: 'history', icon: History, emoji: '📜' },
-  { href: '/account', label: 'account', icon: User, emoji: '👤' },
+  { href: '/lists', label: 'lists', icon: ShoppingCart },
+  { href: '/categories', label: 'categories', icon: Grid },
+  { href: '/categories/favorites', label: 'favorites', icon: Star },
+  { href: '/history', label: 'history', icon: History },
+  { href: '/account', label: 'account', icon: User },
 ] as const;
 
 const anonymousNavItems = [
-  { href: '/categories', label: 'catalog', icon: Grid, emoji: '📁' },
-  { href: '/login', label: 'login', icon: LogIn, emoji: '🔐' },
+  { href: '/categories', label: 'catalog', icon: Grid },
+  { href: '/login', label: 'login', icon: LogIn },
 ] as const;
 
 // Pages that render no bottom navigation at any width.

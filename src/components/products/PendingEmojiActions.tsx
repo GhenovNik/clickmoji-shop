@@ -1,9 +1,9 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import Image from 'next/image';
 import { useTranslations } from 'next-intl';
 import type { PendingEmojiOffer } from '@/lib/pending-emoji-offer';
+import { ProductImage } from '@/components/ui/ProductImage';
 
 export const PENDING_EMOJI_API = '/api/admin/products/pending-emoji';
 
@@ -76,7 +76,7 @@ export function PendingEmojiActions({
     <div className="flex flex-wrap items-center gap-3">
       {imageUrl ? (
         <>
-          <Image src={imageUrl} alt={name} width={56} height={56} unoptimized />
+          <ProductImage src={imageUrl} alt={name} size={56} className="h-14 w-14" unoptimized />
           <button
             type="button"
             className={actionClass}

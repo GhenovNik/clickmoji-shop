@@ -5,7 +5,14 @@ import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
-import { ChevronDown, ChevronUp, LayoutGrid, List } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronUp,
+  LayoutGrid,
+  List,
+  ShoppingCart,
+  ClipboardList,
+} from 'lucide-react';
 import { useLists } from '@/store/lists';
 import { useShoppingListItems } from '@/hooks/useShoppingListItems';
 import { useShoppingListFocus } from '@/hooks/useShoppingListFocus';
@@ -178,8 +185,11 @@ export default function ShoppingListPage({ params }: { params: Promise<{ listId:
 
             <div className="mb-2">
               <div className="flex items-center justify-between gap-2">
-                <h1 className="min-w-0 truncate text-xl sm:text-3xl font-bold text-gray-900">
-                  🛒 {list?.name || t('listPage.listFallback')}
+                <h1 className="flex min-w-0 items-center gap-2 text-xl sm:text-3xl font-bold text-gray-900">
+                  <ShoppingCart className="size-6 sm:size-8 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 truncate">
+                    {list?.name || t('listPage.listFallback')}
+                  </span>
                 </h1>
                 <p className="shrink-0 rounded-full bg-blue-100 px-2.5 py-1 text-xs font-medium text-gray-700">
                   {t('listPage.itemsLeft', { count: pendingItems.length })}
@@ -203,7 +213,7 @@ export default function ShoppingListPage({ params }: { params: Promise<{ listId:
                     onClick={openModalFromTrigger(() => setIsImportModalOpen(true))}
                     className="shrink-0 w-28 sm:w-auto min-h-11 bg-gradient-to-r from-green-500 to-teal-600 hover:from-green-600 hover:to-teal-700 text-white px-2 sm:px-4 py-1 rounded-xl text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-1"
                   >
-                    <span>📋</span>
+                    <ClipboardList className="size-4 shrink-0" aria-hidden="true" />
                     <span>{t('listPage.importFromText')}</span>
                   </button>
                 )}

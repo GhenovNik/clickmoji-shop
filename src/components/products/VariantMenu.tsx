@@ -1,13 +1,13 @@
 'use client';
 
-import Image from 'next/image';
+import { Star } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import type { Product } from '@/hooks/useProductSelection';
 import { localizedName, namePair, namesOf } from '@/lib/catalog-name';
 import { productImageUrl } from '@/lib/product-image';
 import { productNameClassName } from './product-name';
 import Modal, { ModalBody, ModalFooter } from '@/components/ui/Modal';
-import { ProductPlaceholder } from '@/components/ui/ProductPlaceholder';
+import { ProductImage } from '@/components/ui/ProductImage';
 import { LocalizedName } from '@/components/ui/LocalizedName';
 
 interface VariantMenuProps {
@@ -90,17 +90,7 @@ export default function VariantMenu({
                   `}
                 >
                   <div className="mx-auto mb-1 flex h-12 w-12 items-center justify-center overflow-hidden">
-                    {image ? (
-                      <Image
-                        src={image}
-                        alt={name}
-                        width={48}
-                        height={48}
-                        className="h-12 w-12 object-contain"
-                      />
-                    ) : (
-                      <ProductPlaceholder className="h-12 w-12" />
-                    )}
+                    <ProductImage src={image} alt={name} size={48} className="h-12 w-12" />
                   </div>
                   <div className="flex h-[44px] items-center justify-center">
                     <LocalizedName
@@ -124,7 +114,10 @@ export default function VariantMenu({
                       ${starred ? 'bg-yellow-400 hover:bg-yellow-500' : 'bg-white hover:bg-yellow-100'}
                     `}
                   >
-                    <span className="text-base">{starred ? '⭐' : '☆'}</span>
+                    <Star
+                      className={`size-4 ${starred ? 'fill-white text-white' : 'text-yellow-500'}`}
+                      aria-hidden="true"
+                    />
                   </button>
                 )}
               </div>

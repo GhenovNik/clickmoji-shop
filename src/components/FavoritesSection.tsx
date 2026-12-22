@@ -1,8 +1,8 @@
 'use client';
 
+import { Star } from 'lucide-react';
 import { useRef, useState } from 'react';
-import Image from 'next/image';
-import { ProductPlaceholder } from '@/components/ui/ProductPlaceholder';
+import { ProductImage } from '@/components/ui/ProductImage';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
 import { useLocale, useTranslations } from 'next-intl';
@@ -214,7 +214,7 @@ export default function FavoritesSection() {
   if (favorites.length === 0) {
     return (
       <div className="text-center py-8">
-        <div className="text-4xl mb-2">⭐</div>
+        <Star className="mx-auto mb-2 size-10 fill-yellow-400 text-yellow-500" aria-hidden="true" />
         <p className="text-gray-600">{t('favoritesSection.emptyTitle')}</p>
         <p className="text-sm text-gray-500 mt-1">{t('favoritesSection.emptyHint')}</p>
       </div>
@@ -224,7 +224,10 @@ export default function FavoritesSection() {
   return (
     <div className="mb-12">
       <div className="flex items-center justify-between mb-4">
-        <h2 className="text-2xl font-bold text-gray-900">⭐ {t('favoritesSection.title')}</h2>
+        <h2 className="flex items-center gap-2 text-2xl font-bold text-gray-900">
+          <Star className="size-6 shrink-0 fill-yellow-400 text-yellow-500" aria-hidden="true" />
+          {t('favoritesSection.title')}
+        </h2>
         <span className="text-sm text-gray-500">
           {t('shared.productCount', { count: favorites.length })}
         </span>
@@ -248,17 +251,13 @@ export default function FavoritesSection() {
                 className="w-full bg-white rounded-xl p-3 shadow-md hover:shadow-lg hover:scale-105 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                 title={name}
               >
-                {imageUrl ? (
-                  <Image
-                    src={imageUrl}
-                    alt={name}
-                    width={64}
-                    height={64}
-                    className="w-12 h-12 sm:w-16 sm:h-16 object-contain mx-auto"
-                  />
-                ) : (
-                  <ProductPlaceholder label={name} className="w-12 h-12 sm:w-16 sm:h-16 mx-auto" />
-                )}
+                <ProductImage
+                  src={imageUrl}
+                  alt={name}
+                  size={64}
+                  placeholderLabel={name}
+                  className="w-12 h-12 sm:w-16 sm:h-16 mx-auto"
+                />
               </button>
 
               {state?.addFailed && (

@@ -1,10 +1,9 @@
 'use client';
 
-import Image from 'next/image';
 import { useLocale, useTranslations } from 'next-intl';
 import type { FavoriteProduct } from '@/hooks/useFavorites';
 import { productNameClassName } from '@/components/products/product-name';
-import { ProductPlaceholder } from '@/components/ui/ProductPlaceholder';
+import { ProductImage } from '@/components/ui/ProductImage';
 import { LocalizedName } from '@/components/ui/LocalizedName';
 import { localizedName, namesOf } from '@/lib/catalog-name';
 import { favoriteDisplay, favoriteKey } from '@/lib/favorites';
@@ -44,17 +43,12 @@ export default function FavoriteCard({
       >
         <div className="text-center">
           <div className="mx-auto mb-1 h-14 w-14 md:h-20 md:w-20 flex items-center justify-center overflow-hidden">
-            {imageUrl ? (
-              <Image
-                src={imageUrl}
-                alt={name}
-                width={80}
-                height={80}
-                className="h-14 w-14 md:h-20 md:w-20 object-contain"
-              />
-            ) : (
-              <ProductPlaceholder className="h-14 w-14 md:h-20 md:w-20" />
-            )}
+            <ProductImage
+              src={imageUrl}
+              alt={name}
+              size={80}
+              className="h-14 w-14 md:h-20 md:w-20"
+            />
           </div>
           <LocalizedName
             names={namesOf(entity)}

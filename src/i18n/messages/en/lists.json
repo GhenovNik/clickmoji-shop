@@ -19,7 +19,7 @@
     "listFallback": "List",
     "backToLists": "Back to lists",
     "itemsLeft": "{count, plural, one {# item left} other {# items left}}",
-    "duplicateHint": "💡 You can add the same item several times with different notes",
+    "duplicateHint": "You can add the same item several times with different notes",
     "importFromText": "Import from text",
     "toBuy": "To buy",
     "viewLabel": "Shopping view",

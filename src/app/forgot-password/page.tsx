@@ -1,5 +1,6 @@
 'use client';
 
+import { KeyRound } from 'lucide-react';
 import { useState } from 'react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
@@ -40,7 +41,10 @@ export default function ForgotPasswordPage() {
       <div className="w-full max-w-md">
         <div className="bg-white rounded-2xl shadow-xl p-8">
           <div className="text-center mb-8">
-            <h1 className="text-3xl font-bold text-gray-900">🔐 {t('forgotPassword.title')}</h1>
+            <h1 className="text-3xl font-bold text-gray-900">
+              <KeyRound className="mr-2 inline-block size-8 align-[-0.12em]" aria-hidden="true" />
+              {t('forgotPassword.title')}
+            </h1>
             <p className="text-gray-600 mt-2">{t('forgotPassword.subtitle')}</p>
           </div>
 

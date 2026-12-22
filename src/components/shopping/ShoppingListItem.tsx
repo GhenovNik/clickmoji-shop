@@ -8,12 +8,11 @@ import {
   type FocusEventHandler,
   type Ref,
 } from 'react';
-import Image from 'next/image';
 import { useLocale, useTranslations } from 'next-intl';
 import type { Item } from '@/hooks/useShoppingListItems';
 import type { ShoppingView } from '@/hooks/useShoppingListPresentation';
 import { localizedName, namesOf } from '@/lib/catalog-name';
-import { ProductPlaceholder } from '@/components/ui/ProductPlaceholder';
+import { ProductImage } from '@/components/ui/ProductImage';
 import { LocalizedName } from '@/components/ui/LocalizedName';
 import { productImageUrl } from '@/lib/product-image';
 import { cn } from '@/lib/utils';
@@ -131,17 +130,12 @@ export default function ShoppingListItem({
           item.isPurchased && 'scale-90'
         )}
       >
-        {imageUrl ? (
-          <Image
-            src={imageUrl}
-            alt={productName}
-            width={32}
-            height={32}
-            className={cn('w-8 h-8 object-contain', view === 'grid' && 'w-6 h-6')}
-          />
-        ) : (
-          <ProductPlaceholder className={cn('w-8 h-8', view === 'grid' && 'w-6 h-6')} />
-        )}
+        <ProductImage
+          src={imageUrl}
+          alt={productName}
+          size={32}
+          className={cn('w-8 h-8', view === 'grid' && 'w-6 h-6')}
+        />
       </div>
 
       <div
