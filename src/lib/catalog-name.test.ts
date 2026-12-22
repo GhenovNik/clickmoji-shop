@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import * as catalogName from './catalog-name';
 import {
   localizedName,
   localizedNamePair,
@@ -193,5 +194,16 @@ describe('the Spanish dictionary', () => {
       const batches = JSON.parse(readFileSync(`docs/emoji-batches/${file}`, 'utf8'));
       for (const { batch, cells } of batches) for (const cell of cells) named(cell, batch);
     }
+  });
+});
+
+describe('TRIMMED_CHARACTERS', () => {
+  it('is exactly the set String.prototype.trim removes, over U+0000 to U+FFFF', () => {
+    const codes = Array.from({ length: 0x10000 }, (_, code) => code);
+    const hex = (code: number) => `U+${code.toString(16).toUpperCase().padStart(4, '0')}`;
+    const trimmed = codes.filter((code) => String.fromCharCode(code).trim() === '').map(hex);
+    // Read through the namespace, so a missing constant fails here and not at import.
+    const listed = [...(catalogName.TRIMMED_CHARACTERS ?? '')].map((one) => one.charCodeAt(0));
+    expect(listed.sort((a, b) => a - b).map(hex)).toEqual(trimmed);
   });
 });
