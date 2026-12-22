@@ -1,5 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
 import {
+  MODAL_FOOTER_ADMIN,
   MODAL_FOOTER_AUTH_SECRET,
   MODAL_FOOTER_DB_ENV,
   MODAL_FOOTER_UNREACHABLE_DATABASE_URL,
@@ -61,6 +62,8 @@ export default defineConfig({
       NEXTAUTH_URL: baseURL,
       NEXTAUTH_SECRET: MODAL_FOOTER_AUTH_SECRET,
       DATABASE_URL: modalFooterDatabase ?? MODAL_FOOTER_UNREACHABLE_DATABASE_URL,
+      // AGE-2094: administration is owner-only; the owner is the synthetic fixture admin row.
+      ADMIN_OWNER_ID: MODAL_FOOTER_ADMIN.id,
     },
     command:
       `npm run build && PLAYWRIGHT_AUTH_BYPASS=1 PLAYWRIGHT_AUTH_BYPASS_TOKEN=e2e-auth-bypass npm run start -- --hostname localhost --port ${port}`,

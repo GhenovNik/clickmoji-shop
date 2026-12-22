@@ -1,15 +1,12 @@
 import Link from 'next/link';
-import { auth } from '@/lib/auth';
-import { redirect } from 'next/navigation';
+import { readAdminPageAccess } from '@/lib/admin-page';
 import { getLocale, getTranslations } from 'next-intl/server';
 import { getImageLocaleCopy } from './image-locales/copy';
 
 export default async function AdminPage() {
-  const session = await auth();
-
-  if (!session || session.user.role !== 'ADMIN') {
-    redirect('/');
-  }
+  // The layout shows the refusal; this page renders no admin links for a refused account.
+  const access = await readAdminPageAccess();
+  if (access.status !== 'owner') return null;
 
   const [t, locale] = await Promise.all([getTranslations('admin'), getLocale()]);
 

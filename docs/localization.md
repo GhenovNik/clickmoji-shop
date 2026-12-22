@@ -17,6 +17,11 @@
 - The switcher in the header (`src/components/LanguageSwitcher.tsx`) stores the cookie through a
   server action and refreshes the page in place.
 - `<html lang>` follows the locale.
+- Administration (`/admin` and below) is always Russian. The proxy sets Russian only on the
+  forwarded request after the owner check, so the shopper's `NEXT_LOCALE` cookie is never
+  written. The `/admin` layout has its own Russian provider, the language switcher is hidden
+  there, and a client navigation across the `/admin` boundary refreshes the shared layout so the
+  shop returns in the shopper's language. See [admin-owner.md](admin-owner.md).
 
 ## Messages
 
