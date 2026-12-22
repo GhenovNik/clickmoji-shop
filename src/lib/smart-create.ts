@@ -5,6 +5,18 @@ import type { ProductDraft } from '@/lib/product-choice';
 // The browser's side of POST /api/products/smart-create, for the form and the search. The server
 // decides; this file only carries what was shown and pressed (AGE-1979, FR-6).
 
+/** A draft proposed by the server; `categoryId` is absent when the AI matched no category. */
+export type ProposedProductDraft = {
+  nameRu: string;
+  nameEn: string;
+  categoryId?: string;
+};
+
+/** Stable React key for a confirmation form tied to one query and proposal. */
+export function draftFormKey(name: string, draft: ProposedProductDraft): string {
+  return `${name}:${draft.nameRu}:${draft.nameEn}:${draft.categoryId ?? ''}`;
+}
+
 /** What the server asks for instead of creating. It belongs to `name` only. */
 export type CreateChoice = {
   name: string;
@@ -12,7 +24,7 @@ export type CreateChoice = {
   cards: ProductCard[];
   /** False when a card has exactly this name: take it or rename, there is nothing to reject. */
   canReject: boolean;
-  draft?: ProductDraft;
+  draft?: ProposedProductDraft;
 };
 
 export type CreatedProduct = { id: string; name: string; nameEn?: string | null };

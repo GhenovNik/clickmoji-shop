@@ -14,6 +14,7 @@ import type { PendingEmojiOffer } from '@/lib/pending-emoji-offer';
 import { cardName, type ProductCard } from '@/lib/product-card';
 import type { ProductDraft } from '@/lib/product-choice';
 import {
+  draftFormKey,
   ServerMessageError,
   smartCreate,
   type CreateChoice,
@@ -335,7 +336,7 @@ export default function AddProductModal({
               />
               {hasDraftForm && choice?.draft && (
                 <ProductCreateDraftForm
-                  key={`${choice.name}:${choice.draft.nameRu}:${choice.draft.nameEn}:${choice.draft.categoryId}`}
+                  key={draftFormKey(choice.name, choice.draft)}
                   initialName={choice.name}
                   draft={choice.draft}
                   categories={categoriesQuery.data ?? []}

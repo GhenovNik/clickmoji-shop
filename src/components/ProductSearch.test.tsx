@@ -251,10 +251,15 @@ describe('an existing card instead of a new product (AGE-1979)', () => {
     ]);
   });
 
-  it('rule 2: passes the variant the server found to the list', async () => {
+  it('AC-8: shows the existing card returned by smart-create and adds it with its variant only after pick', async () => {
     create = () => Response.json({ exists: true, product: apple });
     type('ханикрисп');
     await pressCreate();
+    const card = await screen.findByRole('button', { name: /Яблоко \(Ханикрисп\)/ });
+    expect(bodies('/api/lists/')).toEqual([]);
+    expect(bodies('/api/products/smart-create').filter((body) => body.draft)).toEqual([]);
+
+    fireEvent.click(card);
     await waitFor(() => expect(bodies('/api/lists/')).toHaveLength(1));
     expect(bodies('/api/lists/')).toEqual([
       { items: [{ productId: 'apple', variantId: 'honeycrisp' }] },
@@ -431,6 +436,75 @@ describe('an existing card instead of a new product (AGE-1979)', () => {
     expect(bodies('/api/products/smart-create')).toEqual([
       { productName: 'Комб', confirmation: { name: 'Комб', rejected: [] } },
       { productName: 'Комбуча', confirmation: { name: 'Комбуча', rejected: [] } },
+    ]);
+  });
+
+  it('AC-9: missing category proposal requires manual choice before saving (also after name edit)', async () => {
+    const partialDraft = { nameRu: 'Комб', nameEn: 'Kombucha' };
+    create = () =>
+      Response.json(
+        {
+          code: 'PRODUCT_CONFIRMATION_REQUIRED',
+          error: 'Подтвердите создание нового товара.',
+          cards: [],
+          canReject: false,
+          draft: partialDraft,
+        },
+        { status: 409 }
+      );
+    type('Комб');
+    await pressCreate();
+
+    const categoryField = await screen.findByLabelText<HTMLSelectElement>('Категория');
+    await within(categoryField).findByRole('option', { name: 'Напитки' });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(categoryField.value).toBe('');
+    expect(screen.getByRole('button', { name: 'Создать товар' })).toBeDisabled();
+    expect(bodies('/api/products/smart-create').filter((body) => body.draft)).toEqual([]);
+
+    // Editing the name and getting another proposal without category keeps save disabled.
+    fireEvent.change(screen.getByLabelText('Название товара'), { target: { value: 'Комбуча' } });
+    const updatedPartialDraft = { nameRu: 'Комбуча', nameEn: 'Kombucha' };
+    create = () =>
+      Response.json(
+        {
+          code: 'PRODUCT_CONFIRMATION_REQUIRED',
+          error: 'Подтвердите создание нового товара.',
+          cards: [],
+          canReject: false,
+          draft: updatedPartialDraft,
+        },
+        { status: 409 }
+      );
+    fireEvent.click(screen.getByRole('button', { name: 'Проверить новое название' }));
+
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLInputElement>('Название товара').value).toBe('Комбуча')
+    );
+    const updatedCategoryField = screen.getByLabelText<HTMLSelectElement>('Категория');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(updatedCategoryField.value).toBe('');
+    expect(screen.getByRole('button', { name: 'Создать товар' })).toBeDisabled();
+
+    // Choosing a category enables save and sends the chosen categoryId.
+    fireEvent.change(updatedCategoryField, { target: { value: 'drinks' } });
+    const saveButton = screen.getByRole('button', { name: 'Создать товар' });
+    expect(saveButton).toBeEnabled();
+
+    create = () =>
+      Response.json({ product: { id: 'komb-2', name: 'Комбуча', nameEn: 'Kombucha' } });
+    fireEvent.click(saveButton);
+    await waitFor(() => expect(bodies('/api/lists/')).toHaveLength(1));
+    expect(bodies('/api/products/smart-create').filter((body) => body.draft)).toEqual([
+      {
+        productName: 'Комбуча',
+        draft: { ...updatedPartialDraft, categoryId: 'drinks' },
+        confirmation: {
+          name: 'Комбуча',
+          rejected: [],
+          draft: { ...updatedPartialDraft, categoryId: 'drinks' },
+        },
+      },
     ]);
   });
 

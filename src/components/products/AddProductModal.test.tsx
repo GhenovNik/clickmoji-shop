@@ -370,15 +370,60 @@ describe('the server asks for a choice (409)', () => {
     });
   });
 
-  it('a product that appeared meanwhile is offered as a card, not announced as created', async () => {
+  it('AC-8: a product that appeared meanwhile is offered as a card and added only on pick', async () => {
     create = () => Response.json({ exists: true, product: apple });
     open();
     type('ханикрисп');
     fireEvent.click(await screen.findByRole('button', { name: CREATE }));
     expect(await screen.findByRole('status')).toHaveTextContent('Такой товар уже есть');
+    expect(additions()).toEqual([]);
+    expect(creations()).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: /Яблоко \(Ханикрисп\)/ }));
     await waitFor(() => expect(additions()).toHaveLength(1));
     expect(additions()[0].items[0].variantId).toBe('honeycrisp');
+  });
+
+  it('AC-9: missing category proposal in modal keeps save disabled until a category is chosen', async () => {
+    const partialDraft = { nameRu: 'Комб', nameEn: 'Kombucha' };
+    create = () =>
+      Response.json(
+        {
+          code: 'PRODUCT_CONFIRMATION_REQUIRED',
+          error: 'Подтвердите создание нового товара.',
+          cards: [],
+          canReject: false,
+          draft: partialDraft,
+        },
+        { status: 409 }
+      );
+    open();
+    type('Комб');
+    fireEvent.click(await screen.findByRole('button', { name: CREATE }));
+
+    const draftGroup = await screen.findByRole('group', { name: 'Новый товар' });
+    const categoryField = within(draftGroup).getByLabelText<HTMLSelectElement>('Категория');
+    await waitFor(() => expect(categoryField.querySelector('option[value="c1"]')).not.toBeNull());
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(categoryField.value).toBe('');
+    expect(within(draftGroup).getByRole('button', { name: 'Создать товар' })).toBeDisabled();
+
+    fireEvent.change(categoryField, { target: { value: 'c1' } });
+    const saveButton = within(draftGroup).getByRole('button', { name: 'Создать товар' });
+    expect(saveButton).toBeEnabled();
+
+    create = () => Response.json({ product: { id: 'komb-1', name: 'Комб', nameEn: 'Kombucha' } });
+    fireEvent.click(saveButton);
+    expect(await screen.findByText('Товар "Комб" создан!')).toBeVisible();
+    expect(creations()[1]).toEqual({
+      productName: 'Комб',
+      categoryId: 'c1',
+      draft: { ...partialDraft, categoryId: 'c1' },
+      confirmation: {
+        name: 'Комб',
+        rejected: [],
+        draft: { ...partialDraft, categoryId: 'c1' },
+      },
+    });
   });
 });
 

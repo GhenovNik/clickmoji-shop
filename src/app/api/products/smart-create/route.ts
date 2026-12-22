@@ -14,7 +14,8 @@ import {
   readBoundedJsonBody,
 } from '@/lib/ai-input-validation';
 import { estimateSmartProductPromptTokens } from '@/lib/ai-pricing';
-import type { Decision, ProductDraft } from '@/lib/product-choice';
+import { decide, mergeCards, type Decision, type ProductDraft } from '@/lib/product-choice';
+import type { ProposedProductDraft } from '@/lib/smart-create';
 import { runTextAiCall } from '@/lib/text-ai-call';
 import { textAiErrorCode, textAiErrorLog } from '@/lib/services/text-ai-errors';
 import { analyzeSmartProduct } from '@/lib/services/ai-products';
@@ -27,7 +28,9 @@ import {
   ProductCreationLimitError,
   readConfirmation,
   readDraft,
+  readDraftName,
 } from '@/lib/services/product-creation';
+import { searchManyProducts } from '@/lib/services/product-search';
 
 export const maxDuration = 60;
 
@@ -88,7 +91,7 @@ export async function POST(request: Request) {
     const confirmation = readConfirmation(parsedBody.body.confirmation);
 
     // What was asked for but not created: the cards to choose from, or a request to confirm.
-    const answer = (decision: Decision, shownDraft?: ProductDraft) => {
+    const answer = (decision: Decision, shownDraft?: ProposedProductDraft) => {
       if (decision.action === 'use') {
         return NextResponse.json({
           exists: true,
@@ -205,12 +208,42 @@ export async function POST(request: Request) {
     );
 
     if (!category) {
-      return NextResponse.json(
-        {
-          error: t('api.products.categoryNotFound', { category: aiResult.categoryName }),
-        },
-        { status: 400 }
-      );
+      const nameRu = readDraftName(aiResult.nameRu);
+      const nameEn = readDraftName(aiResult.nameEn);
+      if (!nameRu || !nameEn) throw new Error('Unusable smart product names');
+      const partialDraft: ProposedProductDraft = { nameRu, nameEn };
+      // Still check existing cards against the AI's names without inventing a categoryId.
+      let matches;
+      try {
+        matches = await searchManyProducts({
+          terms: [productName, nameRu, nameEn],
+          userId: dbUser.id,
+          locale,
+        });
+      } catch (error) {
+        console.error('Error searching after smart product analysis:', textAiErrorCode(error));
+        return NextResponse.json(
+          { code: 'PRODUCT_SEARCH_FAILED', error: t('api.products.searchFailed') },
+          { status: 503 }
+        );
+      }
+      const [cards, ...draftCards] = matches;
+      const exactDraftCards = draftCards.flat().filter((card) => card.match === 'exact');
+      if (exactDraftCards.length > 0) {
+        return answer(
+          { action: 'choose', reason: 'exact', cards: mergeCards(exactDraftCards) },
+          partialDraft
+        );
+      }
+      const existingDecision = decide({
+        name: productName,
+        cards: mergeCards(cards, ...draftCards),
+        confirmation,
+      });
+      if (existingDecision.action === 'use' || existingDecision.action === 'choose') {
+        return answer(existingDecision, partialDraft);
+      }
+      return answer({ action: 'confirm' }, partialDraft);
     }
 
     const aiDraft = readDraft({ ...aiResult, categoryId: category.id });

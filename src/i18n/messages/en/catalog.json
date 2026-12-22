@@ -88,6 +88,7 @@
     "title": "New item",
     "nameLabel": "Item name",
     "categoryLabel": "Category",
+    "categoryPlaceholder": "Choose a category",
     "nameChanged": "The name changed. Check the new name before saving.",
     "confirm": "Create item",
     "updateProposal": "Check new name",

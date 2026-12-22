@@ -3,8 +3,9 @@
 import { useId, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import type { CatalogCategory } from '@/hooks/useCatalogCategories';
-import { draftName, localizedName } from '@/lib/catalog-name';
+import { draftName, localizedName, namePair, namesOf } from '@/lib/catalog-name';
 import type { ProductDraft } from '@/lib/product-choice';
+import type { ProposedProductDraft } from '@/lib/smart-create';
 import { nameKey } from '@/lib/product-words';
 import type { CatalogLocale } from '@/lib/product-image';
 
@@ -12,7 +13,7 @@ export interface ProductCreateDraftFormProps {
   /** The query text the proposal was requested for. */
   initialName: string;
   /** The server's proposed draft for `initialName`. */
-  draft: ProductDraft;
+  draft: ProposedProductDraft;
   /** Categories from the existing catalogue source, if loaded. */
   categories: Pick<CatalogCategory, 'id' | 'name' | 'nameEn'>[];
   /** True while categories are being fetched. */
@@ -62,23 +63,29 @@ export function ProductCreateDraftForm({
   const categorySelectId = useId();
 
   const [name, setName] = useState(initialName);
-  const [categoryId, setCategoryId] = useState(draft.categoryId);
+  const [categoryId, setCategoryId] = useState(draft.categoryId ?? '');
 
   const trimmedName = name.trim();
   const isDraftCurrent = trimmedName.length > 0 && nameKey(trimmedName) === nameKey(initialName);
-  const hasDraftCategory = categories.some((category) => category.id === draft.categoryId);
-  const categoryOptions = hasDraftCategory
-    ? categories
-    : [
-        {
-          id: draft.categoryId,
-          name: fallbackCategoryName ?? draft.categoryId,
-          nameEn: fallbackCategoryName ?? draft.categoryId,
-        },
-        ...categories,
-      ];
+  const draftCategoryId = draft.categoryId;
+  const hasDraftCategory =
+    !!draftCategoryId && categories.some((category) => category.id === draftCategoryId);
+  const categoryOptions =
+    !draftCategoryId || hasDraftCategory
+      ? categories
+      : [
+          {
+            id: draftCategoryId,
+            name: fallbackCategoryName ?? draftCategoryId,
+            nameEn: fallbackCategoryName ?? draftCategoryId,
+          },
+          ...categories,
+        ];
   const proposedLabel = draftName(draft, locale);
-  const showEnglishHint = locale !== 'en' && !!draft.nameEn && draft.nameEn !== proposedLabel;
+  const { secondary: secondaryName } = namePair(
+    namesOf({ name: draft.nameRu, nameEn: draft.nameEn }),
+    locale
+  );
 
   return (
     <div
@@ -109,7 +116,11 @@ export function ProductCreateDraftForm({
       {isDraftCurrent ? (
         <div className="space-y-0.5 text-xs text-gray-600">
           <p>{t('shared.newProduct', { name: proposedLabel })}</p>
-          {showEnglishHint && <p className="text-gray-500">{draft.nameEn}</p>}
+          {secondaryName && (
+            <p lang="en" className="text-gray-500">
+              {secondaryName}
+            </p>
+          )}
         </div>
       ) : (
         <p role="status" className="text-xs text-amber-700">
@@ -128,6 +139,7 @@ export function ProductCreateDraftForm({
           disabled={busy || !isDraftCurrent}
           className="w-full rounded-lg border-2 border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none disabled:opacity-50"
         >
+          {!draftCategoryId && <option value="">{t('createForm.categoryPlaceholder')}</option>}
           {categoryOptions.map((category) => (
             <option key={category.id} value={category.id}>
               {localizedName(category, locale)}
@@ -146,7 +158,10 @@ export function ProductCreateDraftForm({
         {isDraftCurrent ? (
           <button
             type="button"
-            onClick={() => onConfirm({ ...draft, categoryId })}
+            onClick={() => {
+              if (!categoryId) return;
+              onConfirm({ nameRu: draft.nameRu, nameEn: draft.nameEn, categoryId });
+            }}
             disabled={busy || !categoryId}
             className={primaryButtonClass}
           >

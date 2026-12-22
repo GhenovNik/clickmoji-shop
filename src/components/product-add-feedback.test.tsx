@@ -558,21 +558,21 @@ describe('AI completed operation ownership', () => {
 });
 
 describe('AI catalog create followed by list add', () => {
-  it('does not claim a new catalog create when smart-create found an existing product', async () => {
+  it('shows the existing card without auto-adding when smart-create found an existing product', async () => {
     createResponse = async () => json({ product, exists: true });
     const button = await prepare('AI search');
     fireEvent.click(button());
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'already exists in the catalog, but could not be added to the list'
-    );
-    expect(screen.getByRole('alert')).not.toHaveTextContent('was created');
+    const card = await screen.findByRole('button', { name: /Milk/ });
+    expect(screen.getByRole('status')).toHaveTextContent('This item already exists');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(listRequests()).toHaveLength(0);
     addResponse = async () => json({ createdItems: [{ id: 'item-1' }] });
-    fireEvent.click(screen.getByRole('button', { name: 'Retry list add' }));
+    fireEvent.click(card);
     await waitFor(() => expect(mocks.router.push).toHaveBeenCalledExactlyOnceWith('/lists/list-1'));
     expect(createRequests().map(bodyOf)).toEqual([createBody('milk')]);
-    expect(listRequests().map(bodyOf)).toEqual(
-      Array(2).fill({ items: [{ productId: 'milk', variantId: null }] })
-    );
+    expect(listRequests().map(bodyOf)).toEqual([
+      { items: [{ productId: 'milk', variantId: null }] },
+    ]);
   });
 
   it('retries creation only when creation itself failed, without pretending a catalog product exists', async () => {

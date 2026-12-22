@@ -15,7 +15,12 @@ import { draftName, localizedName, namesOf } from '@/lib/catalog-name';
 import { LocalizedName } from '@/components/ui/LocalizedName';
 import { cardId, cardImageUrl, cardName, type ProductCard } from '@/lib/product-card';
 import type { ProductDraft } from '@/lib/product-choice';
-import { ServerMessageError, smartCreate, type CreateChoice } from '@/lib/smart-create';
+import {
+  draftFormKey,
+  ServerMessageError,
+  smartCreate,
+  type CreateChoice,
+} from '@/lib/smart-create';
 import { ProductCardList } from '@/components/products/ProductCardList';
 import { CategoryIcon } from '@/components/catalog/CategoryIcon';
 import { ProductCreateDraftForm } from '@/components/products/ProductCreateDraftForm';
@@ -256,24 +261,28 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
           setAnswer({ ...result.choice, query });
           return;
         }
-        offer =
-          result.kind === 'created' && result.emojiOffer
-            ? {
-                offer: result.emojiOffer,
-                id: result.product.id,
-                name: localizedName(result.product, locale),
-                listId: activeListId,
-                added: false,
-              }
-            : null;
+        // FR-6: show an existing card instead of auto-adding it to the list.
+        if (result.kind === 'exists') {
+          setAnswer({ name, message: '', cards: [result.card], canReject: false, query });
+          return;
+        }
+        offer = result.emojiOffer
+          ? {
+              offer: result.emojiOffer,
+              id: result.product.id,
+              name: localizedName(result.product, locale),
+              listId: activeListId,
+              added: false,
+            }
+          : null;
         setEmojiTarget(offer);
         catalogProduct = {
           attemptId,
           listId: activeListId,
           query,
-          productId: result.kind === 'exists' ? result.card.id : result.product.id,
-          variantId: result.kind === 'exists' ? (result.card.matchedVariant?.id ?? null) : null,
-          exists: result.kind === 'exists',
+          productId: result.product.id,
+          variantId: null,
+          exists: false,
           status: 'pending',
         };
       }
@@ -443,9 +452,9 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
       {/* Results Dropdown */}
       {isOpen && (
         <div className="absolute z-10 w-full mt-2 bg-white rounded-xl shadow-lg max-h-96 overflow-y-auto">
-          {isSearching ? (
+          {isSearching && !choice ? (
             <div className="p-4 text-center text-gray-500">{t('search.searching')}</div>
-          ) : !isSuccess && results.length === 0 ? (
+          ) : !choice && !isSuccess && results.length === 0 ? (
             <div className="p-4 text-center">
               <p role="alert" className="mb-3 text-red-600">
                 {t('shared.searchFailed')}
@@ -475,7 +484,7 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
                   />
                   {choice.draft && hasDraftForm ? (
                     <ProductCreateDraftForm
-                      key={`${choice.name}:${choice.draft.nameRu}:${choice.draft.nameEn}:${choice.draft.categoryId}`}
+                      key={draftFormKey(choice.name, choice.draft)}
                       initialName={choice.name}
                       draft={choice.draft}
                       categories={categoriesQuery.data ?? []}

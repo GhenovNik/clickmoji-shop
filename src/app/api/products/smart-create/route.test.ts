@@ -251,6 +251,91 @@ describe('POST /api/products/smart-create after a confirmation', () => {
     expectNothingCreated();
   });
 
+  it('AC-9: returns 409 PRODUCT_CONFIRMATION_REQUIRED with names and no category when AI names no existing category', async () => {
+    doubles.analyzeSmartProduct.mockResolvedValueOnce({
+      result: {
+        nameRu: 'Комб',
+        nameEn: 'Kombucha',
+        categoryName: 'Unknown category',
+      },
+      promptVersion: 'ai-products-v1',
+      model: 'gemini-3.1-flash',
+    });
+    const response = await POST(
+      smartCreateRequest({
+        productName: 'Комб',
+        confirmation: { name: 'Комб', rejected: [] },
+      })
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(409);
+    expect(body).toMatchObject({
+      code: 'PRODUCT_CONFIRMATION_REQUIRED',
+      cards: [],
+      canReject: false,
+      draft: { nameRu: 'Комб', nameEn: 'Kombucha' },
+    });
+    expect(body.draft).not.toHaveProperty('categoryId');
+    expect(doubles.analyzeSmartProduct).toHaveBeenCalledTimes(1);
+    expectNothingCreated();
+
+    // Creation still requires a valid existing categoryId (readDraft stays strict).
+    const invalidConfirm = await POST(
+      smartCreateRequest({
+        productName: 'Комб',
+        draft: body.draft,
+        confirmation: { name: 'Комб', rejected: [], draft: body.draft },
+      })
+    );
+    expect(invalidConfirm.status).toBe(400);
+    expectNothingCreated();
+  });
+
+  it('AC-9: still returns an exact existing match when AI names no existing category', async () => {
+    doubles.analyzeSmartProduct.mockResolvedValueOnce({
+      result: {
+        nameRu: 'Молоко',
+        nameEn: 'Milk',
+        categoryName: 'Unknown category',
+      },
+      promptVersion: 'ai-products-v1',
+      model: 'gemini-3.1-flash',
+    });
+    found({ Молоко: [card('milk', 'exact')] });
+    const response = await POST(
+      smartCreateRequest({
+        productName: 'молочко',
+        confirmation: { name: 'молочко', rejected: [] },
+      })
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(409);
+    expect(body).toMatchObject({
+      code: 'PRODUCT_CHOICE_REQUIRED',
+      canReject: false,
+      cards: [{ id: 'milk' }],
+      draft: { nameRu: 'Молоко', nameEn: 'Milk' },
+    });
+    expect(body.draft).not.toHaveProperty('categoryId');
+    expectNothingCreated();
+  });
+
+  it('AC-9: keeps 400 error when the catalogue has no categories at all', async () => {
+    doubles.findCategories.mockResolvedValue([]);
+    const response = await POST(
+      smartCreateRequest({
+        productName: 'Комб',
+        confirmation: { name: 'Комб', rejected: [] },
+      })
+    );
+    expect(response.status).toBe(400);
+    expect(doubles.analyzeSmartProduct).not.toHaveBeenCalled();
+    expect(doubles.enforceAiQuota).not.toHaveBeenCalled();
+    expectNothingCreated();
+  });
+
   it('AC-2: creates exactly one product with the confirmed draft when draft and confirmation match', async () => {
     const draft = { nameRu: 'Комб', nameEn: 'Kombucha', categoryId: 'cat-1' };
     const response = await POST(
