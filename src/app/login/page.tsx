@@ -4,7 +4,7 @@ import { useEffect, useState, Suspense } from 'react';
 import { getProviders, signIn } from 'next-auth/react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff, ShoppingCart } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { safeCallbackUrl } from '@/lib/safe-callback-url';
 
@@ -133,7 +133,13 @@ function LoginForm() {
       <div className="w-full max-w-md">
         <div className="bg-white rounded-2xl shadow-xl p-8">
           <div className="text-center mb-8">
-            <h1 className="text-3xl font-bold text-gray-900">🛒 {t('login.title')}</h1>
+            <h1 className="text-3xl font-bold text-gray-900">
+              <ShoppingCart
+                className="mr-2 inline-block size-8 align-[-0.12em]"
+                aria-hidden="true"
+              />
+              {t('login.title')}
+            </h1>
             <p className="text-gray-600 mt-2">{t('login.subtitle')}</p>
           </div>
 

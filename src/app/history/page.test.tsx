@@ -203,3 +203,73 @@ for (const locale of ['ru', 'en'] as const) {
     });
   });
 }
+
+describe('product pictures in history (AGE-2088)', () => {
+  const sourCream = {
+    id: 'item-sour-cream',
+    productId: 'sour-cream',
+    variantId: null,
+    productName: 'Сметана',
+    productNameEn: 'Sour cream',
+    // The address stored when the list was completed; the file behind it may be gone.
+    productImageUrl: '/uploads/sour-cream-at-purchase.webp',
+    imageTextLocale: null,
+    localizedImages: null,
+    categoryName: 'Молочное',
+    categoryNameEn: 'Dairy',
+    isCustom: false,
+    variantName: null,
+    variantNameEn: null,
+    variantPicture: null,
+    note: null,
+    isPurchased: true,
+    addedAt: completedAt,
+  };
+
+  async function openHistory(item: Record<string, unknown>) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json([{ id: 'h', listName: 'Молочка', completedAt, items: [item] }])
+      )
+    );
+    showPage();
+    fireEvent.click(await screen.findByText('Молочка'));
+    return screen.findByText('Сметана');
+  }
+
+  it('shows the shared placeholder, not a broken image, when the picture fails to load', async () => {
+    await openHistory(sourCream);
+    const img = screen.getByRole('img', { name: 'Сметана' });
+
+    fireEvent.error(img);
+
+    expect(screen.queryByRole('img', { name: 'Сметана' })).toBeNull();
+    expect(document.querySelector('img')).toBeNull();
+    expect(screen.getByTestId('product-placeholder')).toBeInTheDocument();
+  });
+
+  it("shows the product's current picture rather than the one stored at purchase time", async () => {
+    await openHistory({
+      ...sourCream,
+      productPicture: {
+        imageUrl: '/uploads/sour-cream-now.webp',
+        imageTextLocale: null,
+        localizedImages: null,
+      },
+    });
+
+    const src = screen.getByRole('img', { name: 'Сметана' }).getAttribute('src') ?? '';
+    expect(decodeURIComponent(src)).toContain('/uploads/sour-cream-now.webp');
+  });
+
+  it('falls back to the stored picture when the product has none now', async () => {
+    await openHistory({
+      ...sourCream,
+      productPicture: { imageUrl: null, imageTextLocale: null, localizedImages: null },
+    });
+
+    const src = screen.getByRole('img', { name: 'Сметана' }).getAttribute('src') ?? '';
+    expect(decodeURIComponent(src)).toContain('/uploads/sour-cream-at-purchase.webp');
+  });
+});

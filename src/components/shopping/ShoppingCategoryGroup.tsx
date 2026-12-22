@@ -7,6 +7,7 @@ import type { Item } from '@/hooks/useShoppingListItems';
 import type { ShoppingView } from '@/hooks/useShoppingListPresentation';
 import { namesOf } from '@/lib/catalog-name';
 import { LocalizedName } from '@/components/ui/LocalizedName';
+import { CategoryIcon } from '@/components/catalog/CategoryIcon';
 import { cn } from '@/lib/utils';
 
 type Props = {
@@ -50,7 +51,13 @@ export default function ShoppingCategoryGroup({
           onClick={onToggle}
           className="flex w-full items-center gap-2 min-h-6 px-1 text-left text-sm font-medium text-gray-700 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
-          <span className="text-lg leading-6">{category.emoji}</span>{' '}
+          <CategoryIcon
+            category={category}
+            label=""
+            size={20}
+            imageClassName="h-5 w-5 shrink-0 object-contain"
+            fallbackClassName="h-5 w-5 shrink-0 rounded-md"
+          />
           <LocalizedName
             names={namesOf(category)}
             locale={locale}

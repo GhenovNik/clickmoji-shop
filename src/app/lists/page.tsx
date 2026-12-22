@@ -1,5 +1,6 @@
 'use client';
 
+import { ShoppingCart } from 'lucide-react';
 import { useState } from 'react';
 import { useSession } from 'next-auth/react';
 import Link from 'next/link';
@@ -18,7 +19,7 @@ export default function ListsPage() {
   if (loading || !session?.user) {
     return (
       <div className="min-h-screen flex items-center justify-center">
-        <div className="animate-bounce text-4xl">🛒</div>
+        <ShoppingCart className="size-10 animate-bounce text-gray-500" aria-hidden="true" />
       </div>
     );
   }

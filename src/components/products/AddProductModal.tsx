@@ -1,5 +1,6 @@
 'use client';
 
+import { Sparkles, Loader2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -367,7 +368,7 @@ export default function AddProductModal({
 
           <div className="bg-gradient-to-r from-purple-50 to-indigo-50 rounded-lg p-4 mb-4">
             <p className="text-sm font-semibold text-gray-800 mb-2 flex items-center gap-2">
-              <span>✨</span>
+              <Sparkles className="size-4 shrink-0" aria-hidden="true" />
               <span>{t('addProduct.smartTitle')}</span>
             </p>
             <ul className="text-xs text-gray-600 space-y-1 ml-6">
@@ -393,7 +394,9 @@ export default function AddProductModal({
             !hasExact &&
             !hasDraftForm && (
               <button type="submit" disabled={!!busy || !canCreate} className={primaryButton}>
-                {busy === 'create' && <span className="animate-spin">⏳</span>}
+                {busy === 'create' && (
+                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                )}
                 <span>
                   {busy === 'create'
                     ? t('addProduct.creating')

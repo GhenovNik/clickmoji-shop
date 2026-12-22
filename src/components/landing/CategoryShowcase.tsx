@@ -31,7 +31,7 @@ export default function CategoryShowcase() {
                 label=""
                 size={56}
                 imageClassName="size-14 object-contain"
-                emojiClassName="flex size-14 items-center justify-center text-4xl leading-none"
+                fallbackClassName="size-14"
               />
               <LocalizedName names={namesOf(category)} locale={locale} primaryOnly />
             </Link>

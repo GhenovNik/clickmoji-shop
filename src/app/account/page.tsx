@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { getProviders, signIn, signOut, useSession } from 'next-auth/react';
 import { GOOGLE_LINK_START_FIELD, GOOGLE_LINK_START_VALUE } from '@/lib/google-link-intent';
 import { useFormatter, useTranslations } from 'next-intl';
-import { Eye, EyeOff, KeyRound, ShieldAlert, Trash2, UserCheck } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, ShieldAlert, Trash2, UserCheck, User } from 'lucide-react';
 import {
   getPasswordIssue,
   PASSWORD_MESSAGE_VALUES,
@@ -384,8 +384,9 @@ export default function AccountPage() {
         </div>
 
         <header className="space-y-1">
-          <h1 className="text-2xl sm:text-3xl font-bold text-foreground font-heading">
-            👤 {t('page.title')}
+          <h1 className="flex items-center gap-2 text-2xl sm:text-3xl font-bold text-foreground font-heading">
+            <User className="size-7 shrink-0" aria-hidden="true" />
+            {t('page.title')}
           </h1>
           <p className="text-sm sm:text-base text-muted-foreground">
             {t(profile.isGuest ? 'page.guestSubtitle' : 'page.subtitle')}

@@ -1,17 +1,25 @@
 'use client';
 
 import Link from 'next/link';
-import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { useFormatter, useLocale, useTranslations } from 'next-intl';
 import { useQuery } from '@tanstack/react-query';
-import { Search, X } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Folder,
+  FolderOpen,
+  History,
+  Search,
+  ShoppingCart,
+  X,
+} from 'lucide-react';
 import { queryKeys } from '@/lib/query-keys';
 import { useRestoreHistory } from '@/hooks/useListMutations';
 import { localizedName, namesOf } from '@/lib/catalog-name';
-import { ProductPlaceholder } from '@/components/ui/ProductPlaceholder';
+import { ProductImage } from '@/components/ui/ProductImage';
 import { LocalizedName } from '@/components/ui/LocalizedName';
 import { productImageUrl, type ProductPicture } from '@/lib/product-image';
 import { openModalFromTrigger } from '@/components/ui/Modal';
@@ -31,6 +39,9 @@ type HistoryItem = {
   isCustom: boolean;
   variantName: string | null;
   variantNameEn?: string | null;
+  // The current pictures of the product and the variant; the snapshot fields above are the
+  // fallback for a product that has none now.
+  productPicture?: ProductPicture | null;
   variantPicture?: ProductPicture | null;
   note: string | null;
   isPurchased: boolean;
@@ -155,7 +166,10 @@ export default function HistoryPage() {
 
         {/* Header */}
         <div className="text-center mb-8">
-          <h1 className="text-4xl font-bold mb-2 text-gray-900">📜 {t('page.title')}</h1>
+          <h1 className="text-4xl font-bold mb-2 text-gray-900">
+            <History className="mr-2 inline-block size-9 align-[-0.12em]" aria-hidden="true" />
+            {t('page.title')}
+          </h1>
           <p className="text-gray-700">{t('page.subtitle')}</p>
         </div>
 
@@ -164,7 +178,7 @@ export default function HistoryPage() {
           <div className="text-center text-gray-500">{tCommon('loading')}</div>
         ) : history.length === 0 ? (
           <div className="bg-white rounded-2xl p-8 shadow-lg text-center">
-            <div className="text-6xl mb-4">🛒</div>
+            <ShoppingCart className="mx-auto mb-4 size-16 text-gray-400" aria-hidden="true" />
             <p className="text-gray-700 text-lg mb-4">{t('empty.title')}</p>
             <p className="text-gray-600 mb-6">{t('empty.hint')}</p>
             <Link
@@ -215,7 +229,11 @@ export default function HistoryPage() {
                     className="w-full p-6 flex items-center justify-between gap-2 hover:bg-gray-50 transition-colors"
                   >
                     <div className="flex items-center gap-4 min-w-0">
-                      <span className="text-2xl shrink-0">{isExpanded ? '📂' : '📁'}</span>
+                      {isExpanded ? (
+                        <FolderOpen className="size-7 shrink-0 text-blue-600" aria-hidden="true" />
+                      ) : (
+                        <Folder className="size-7 shrink-0 text-blue-600" aria-hidden="true" />
+                      )}
                       <div className="text-left min-w-0">
                         <h3 className="text-lg font-semibold text-gray-900 wrap-anywhere">
                           {hasName ? list.listName : completedDate}
@@ -230,7 +248,11 @@ export default function HistoryPage() {
                         </p>
                       </div>
                     </div>
-                    <div className="text-gray-400 text-2xl shrink-0">{isExpanded ? '▼' : '▶'}</div>
+                    {isExpanded ? (
+                      <ChevronDown className="size-7 shrink-0 text-gray-400" aria-hidden="true" />
+                    ) : (
+                      <ChevronRight className="size-7 shrink-0 text-gray-400" aria-hidden="true" />
+                    )}
                   </button>
 
                   {/* Expanded Content */}
@@ -271,7 +293,8 @@ export default function HistoryPage() {
                             nameEn: item.productNameEn,
                           });
                           const imageUrl =
-                            (item.variantPicture && productImageUrl(item.variantPicture, locale)) ??
+                            (item.variantPicture && productImageUrl(item.variantPicture, locale)) ||
+                            (item.productPicture && productImageUrl(item.productPicture, locale)) ||
                             productImageUrl(
                               {
                                 imageUrl: item.productImageUrl,
@@ -285,17 +308,12 @@ export default function HistoryPage() {
                               key={item.id}
                               className="flex items-center gap-3 p-3 rounded-lg bg-gray-50"
                             >
-                              {imageUrl ? (
-                                <Image
-                                  src={imageUrl}
-                                  alt={productName}
-                                  width={32}
-                                  height={32}
-                                  className="w-8 h-8 object-contain"
-                                />
-                              ) : (
-                                <ProductPlaceholder className="w-8 h-8" />
-                              )}
+                              <ProductImage
+                                src={imageUrl}
+                                alt={productName}
+                                size={32}
+                                className="w-8 h-8"
+                              />
                               <div className="flex-1">
                                 <LocalizedName
                                   names={productNames}

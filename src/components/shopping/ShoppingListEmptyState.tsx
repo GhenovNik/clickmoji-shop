@@ -1,5 +1,6 @@
 'use client';
 
+import { ShoppingCart, ClipboardList } from 'lucide-react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 
@@ -35,7 +36,7 @@ export default function ShoppingListEmptyState({
           style={{ minHeight: 'calc(100vh - 200px)' }}
         >
           <div className="text-center">
-            <div className="text-8xl mb-4">🛒</div>
+            <ShoppingCart className="mx-auto mb-4 size-20 text-gray-400" aria-hidden="true" />
             <h1 className="text-3xl font-bold mb-4 text-gray-900">
               {t('emptyState.title', { listName })}
             </h1>
@@ -52,7 +53,7 @@ export default function ShoppingListEmptyState({
                   onClick={onImport}
                   className="inline-flex items-center justify-center gap-2 bg-gradient-to-r from-green-500 to-teal-600 hover:from-green-600 hover:to-teal-700 text-white px-8 py-3 rounded-xl font-semibold transition-all"
                 >
-                  <span>📋</span>
+                  <ClipboardList className="size-5 shrink-0" aria-hidden="true" />
                   <span>{t('emptyState.importFromText')}</span>
                 </button>
               )}

@@ -33,6 +33,8 @@ export type Item = {
       nameEn?: string | null;
       emoji: string;
       order: number;
+      imageUrl?: string | null;
+      isCustom?: boolean;
     };
   };
   variant?: {

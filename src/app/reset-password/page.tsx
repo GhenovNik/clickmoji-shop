@@ -1,5 +1,6 @@
 'use client';
 
+import { KeyRound } from 'lucide-react';
 import { Suspense, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
@@ -148,7 +149,10 @@ export default function ResetPasswordPage() {
         <div className="w-full max-w-md">
           <div className="bg-white rounded-2xl shadow-xl p-8">
             <div className="text-center mb-8">
-              <h1 className="text-3xl font-bold text-gray-900">🔐 {t('resetPassword.title')}</h1>
+              <h1 className="text-3xl font-bold text-gray-900">
+                <KeyRound className="mr-2 inline-block size-8 align-[-0.12em]" aria-hidden="true" />
+                {t('resetPassword.title')}
+              </h1>
               <p className="text-gray-600 mt-2">{t('resetPassword.subtitle')}</p>
             </div>
             <ResetPasswordForm />

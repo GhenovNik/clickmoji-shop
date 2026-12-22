@@ -1,5 +1,6 @@
 'use client';
 
+import { Star } from 'lucide-react';
 import { Suspense, useEffect } from 'react';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
@@ -52,7 +53,10 @@ function FavoritesPageContent() {
     <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-6 pb-32">
       <div className="max-w-4xl mx-auto">
         <div className="text-center mb-8">
-          <div className="text-6xl mb-2">⭐</div>
+          <Star
+            className="mx-auto mb-2 size-14 fill-yellow-400 text-yellow-500"
+            aria-hidden="true"
+          />
           <h1 className="text-4xl font-bold mb-2 text-gray-900">{t('favoritesPage.title')}</h1>
           <p className="text-gray-700">{t('favoritesPage.subtitle')}</p>
         </div>

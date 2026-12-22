@@ -1,7 +1,7 @@
 'use client';
 
+import { Search, Loader2, Sparkles } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
-import Image from 'next/image';
 import Link from 'next/link';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
@@ -24,7 +24,7 @@ import {
 import { ProductCardList } from '@/components/products/ProductCardList';
 import { CategoryIcon } from '@/components/catalog/CategoryIcon';
 import { ProductCreateDraftForm } from '@/components/products/ProductCreateDraftForm';
-import { ProductPlaceholder } from '@/components/ui/ProductPlaceholder';
+import { ProductImage } from '@/components/ui/ProductImage';
 import { useCatalogCategories } from '@/hooks/useCatalogCategories';
 import { cn } from '@/lib/utils';
 import type { PendingEmojiOffer } from '@/lib/pending-emoji-offer';
@@ -430,7 +430,10 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
             compact ? 'min-h-11 py-2 text-sm' : 'py-3'
           )}
         />
-        <div className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400">🔍</div>
+        <Search
+          className="absolute right-3 top-1/2 size-5 -translate-y-1/2 text-gray-400"
+          aria-hidden="true"
+        />
       </div>
 
       {addError && (
@@ -517,12 +520,12 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
                   >
                     {isCreating ? (
                       <>
-                        <span className="animate-spin">⏳</span>
+                        <Loader2 className="size-4 animate-spin" aria-hidden="true" />
                         <span>{t('search.creating')}</span>
                       </>
                     ) : (
                       <>
-                        <span>✨</span>
+                        <Sparkles className="size-4" aria-hidden="true" />
                         <span>
                           {t(choice?.canReject ? 'shared.notThisProduct' : 'search.createWithAi')}
                         </span>
@@ -548,17 +551,7 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
                     disabled={addProductMutation.isPending}
                     className="w-full px-4 py-3 hover:bg-gray-100 flex items-center gap-3 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    {imageUrl ? (
-                      <Image
-                        src={imageUrl}
-                        alt={name}
-                        width={48}
-                        height={48}
-                        className="w-12 h-12 object-contain"
-                      />
-                    ) : (
-                      <ProductPlaceholder className="h-12 w-12" />
-                    )}
+                    <ProductImage src={imageUrl} alt={name} size={48} className="h-12 w-12" />
                     <div className="flex-1 text-left">
                       <LocalizedName
                         names={namesOf(product)}
@@ -576,7 +569,7 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
                           label=""
                           size={20}
                           imageClassName="w-5 h-5 object-contain inline-block shrink-0"
-                          emojiClassName="inline-flex h-5 w-5 items-center justify-center text-sm leading-none shrink-0"
+                          fallbackClassName="h-5 w-5 shrink-0 rounded-md"
                         />
                         <LocalizedName
                           names={namesOf(product.category)}
@@ -609,7 +602,11 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
                       )}
                     </div>
                     <span className="text-green-600 font-semibold">
-                      {addProductMutation.isPending ? '⏳' : '+'}
+                      {addProductMutation.isPending ? (
+                        <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                      ) : (
+                        '+'
+                      )}
                     </span>
                   </button>
                 );

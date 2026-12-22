@@ -2,28 +2,31 @@
 
 import { useState } from 'react';
 import Image from 'next/image';
-import type { CatalogCategory } from '@/hooks/useCatalogCategories';
+import { ShoppingBasket, type LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 interface CategoryIconProps {
-  category: Pick<CatalogCategory, 'imageUrl' | 'isCustom' | 'emoji'> & { name?: string };
+  category: { imageUrl?: string | null; isCustom?: boolean };
   label: string;
   size: number;
   imageClassName: string;
-  emojiClassName: string;
+  /** Size and layout of the fallback tile. */
+  fallbackClassName: string;
+  /** The drawing on the fallback tile; a category of the catalogue gets the basket. */
+  icon?: LucideIcon;
 }
 
-function initialOf(value: string | undefined): string {
-  const first = Array.from(value?.trim() ?? '')[0];
-  return first ? first.toLocaleUpperCase() : '';
-}
-
+/**
+ * A category's own picture, or a neutral tile with a project icon (AGE-2088). The stored category
+ * emoji is never shown: a font glyph looks different on every device.
+ */
 export function CategoryIcon({
   category,
   label,
   size,
   imageClassName,
-  emojiClassName,
+  fallbackClassName,
+  icon: Icon = ShoppingBasket,
 }: CategoryIconProps) {
   // Remember the URL that failed rather than a boolean so a new URL retries automatically.
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
@@ -43,22 +46,16 @@ export function CategoryIcon({
     );
   }
 
-  const emoji = category.emoji?.trim() ?? '';
-  const initial = initialOf(label) || initialOf(category.name);
-  const fallbackSymbol = emoji || initial || '📦';
-  const isFallbackTile = category.isCustom || !emoji;
-
   return (
     <span
-      data-testid={isFallbackTile ? 'category-icon-fallback' : undefined}
+      data-testid="category-icon-fallback"
       className={cn(
-        emojiClassName,
-        isFallbackTile &&
-          'inline-flex items-center justify-center rounded-xl bg-muted text-foreground/80 font-semibold'
+        fallbackClassName,
+        'inline-flex items-center justify-center rounded-xl bg-muted text-foreground/60'
       )}
-      aria-hidden={isFallbackTile || label === '' ? true : undefined}
+      {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })}
     >
-      {fallbackSymbol}
+      <Icon className="size-3/5" strokeWidth={1.75} aria-hidden="true" />
     </span>
   );
 }

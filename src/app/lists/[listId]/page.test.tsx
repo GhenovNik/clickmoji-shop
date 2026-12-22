@@ -146,7 +146,7 @@ describe('a list with items', () => {
 describe('compact shopping presentation', () => {
   const getList = () => screen.getByRole('button', { name: 'Список' });
   const getGrid = () => screen.getByRole('button', { name: 'Плитка' });
-  const getCategory = () => screen.getByRole('button', { name: /^🥛 Молочное \(1\)/ });
+  const getCategory = () => screen.getByRole('button', { name: /^Молочное \(1\)/ });
 
   it('defaults to list, collapses categories and remembers both choices after remount', async () => {
     serverItems = [milk];
@@ -162,7 +162,7 @@ describe('compact shopping presentation', () => {
     first.unmount();
     first.queryClient.clear();
     renderPage();
-    await screen.findByRole('button', { name: /^🥛 Молочное \(1\)/ });
+    await screen.findByRole('button', { name: /^Молочное \(1\)/ });
     expect(getGrid()).toHaveAttribute('aria-pressed', 'true');
     expect(getCategory()).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(getCategory());
@@ -175,7 +175,7 @@ describe('compact shopping presentation', () => {
     renderPage();
     const purchased = await screen.findByRole('button', { name: 'Куплено (1)' });
     const toBuy = screen.getByRole('region', { name: 'Купить' });
-    fireEvent.click(within(toBuy).getByRole('button', { name: /^🥛 Молочное \(1\)/ }));
+    fireEvent.click(within(toBuy).getByRole('button', { name: /^Молочное \(1\)/ }));
     expect(screen.getAllByRole('button', { name: 'Куплено: Молоко' })).toHaveLength(1);
     fireEvent.click(purchased);
     expect(purchased).toHaveAttribute('aria-expanded', 'false');
@@ -185,7 +185,7 @@ describe('compact shopping presentation', () => {
       'aria-pressed',
       'true'
     );
-    expect(within(toBuy).getByRole('button', { name: /^🥛 Молочное \(1\)/ })).toHaveAttribute(
+    expect(within(toBuy).getByRole('button', { name: /^Молочное \(1\)/ })).toHaveAttribute(
       'aria-expanded',
       'false'
     );
@@ -256,7 +256,7 @@ describe.each(['list', 'grid'])('collapsed destination focus in %s view', (view)
       const destination = initiallyPurchased
         ? screen.getByRole('region', { name: 'Купить' })
         : screen.getByRole('button', { name: 'Куплено (1)' }).closest('section')!;
-      fireEvent.click(within(destination).getByRole('button', { name: /^🥛 Молочное \(1\)/ }));
+      fireEvent.click(within(destination).getByRole('button', { name: /^Молочное \(1\)/ }));
       if (!initiallyPurchased) fireEvent.click(screen.getByRole('button', { name: 'Куплено (1)' }));
       original.focus();
       fireEvent.click(original);

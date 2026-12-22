@@ -1,43 +1,16 @@
-﻿'use client';
+'use client';
 
+import { Star } from 'lucide-react';
 import { useState } from 'react';
-import Image from 'next/image';
 import { useLocale, useTranslations } from 'next-intl';
 import type { Product } from '@/hooks/useProductSelection';
 import { localizedName, namePair, namesOf } from '@/lib/catalog-name';
 import { LocalizedName } from '@/components/ui/LocalizedName';
 import { productImageUrl } from '@/lib/product-image';
-import { ProductPlaceholder } from '@/components/ui/ProductPlaceholder';
+import { ProductImage } from '@/components/ui/ProductImage';
 import { productNameClassName } from './product-name';
 import VariantMenu from './VariantMenu';
 import { openModalFromTrigger } from '@/components/ui/Modal';
-
-// Owns the load lifecycle of exactly one picture address. ProductCard keys this component by
-// the address, so a new address remounts it and a late load/error from the previous address
-// can only reach a detached element.
-function ProductCardImage({ imageUrl, alt }: { imageUrl: string; alt: string }) {
-  const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
-
-  if (failed) {
-    return <ProductPlaceholder className="h-12 w-12 md:h-20 md:w-20" />;
-  }
-
-  return (
-    <>
-      {!loaded && <ProductPlaceholder className="absolute inset-0 h-12 w-12 md:h-20 md:w-20" />}
-      <Image
-        src={imageUrl}
-        alt={alt}
-        width={80}
-        height={80}
-        onLoad={() => setLoaded(true)}
-        onError={() => setFailed(true)}
-        className={`h-12 w-12 md:h-20 md:w-20 object-contain ${loaded ? '' : 'opacity-0'}`}
-      />
-    </>
-  );
-}
 
 interface ProductCardProps {
   product: Product;
@@ -92,11 +65,13 @@ export default function ProductCard({
       >
         <div className="text-center">
           <div className="relative mx-auto mb-1 h-12 w-12 md:h-20 md:w-20 shrink-0 flex items-center justify-center overflow-hidden">
-            {imageUrl ? (
-              <ProductCardImage key={imageUrl} imageUrl={imageUrl} alt={name} />
-            ) : (
-              <ProductPlaceholder className="h-12 w-12 md:h-20 md:w-20" />
-            )}
+            <ProductImage
+              src={imageUrl}
+              alt={name}
+              size={80}
+              className="h-12 w-12 md:h-20 md:w-20"
+              placeholderUntilLoaded
+            />
           </div>
           <div className="h-[44px] md:h-[48px] flex items-center justify-center">
             <LocalizedName
@@ -145,7 +120,10 @@ export default function ProductCard({
           `}
           title={isFavorite ? t('removeFavorite') : t('addFavorite')}
         >
-          <span className="text-xl">{isFavorite ? '⭐' : '☆'}</span>
+          <Star
+            className={`size-5 ${isFavorite ? 'fill-white text-white' : 'text-yellow-500'}`}
+            aria-hidden="true"
+          />
         </button>
       )}
 

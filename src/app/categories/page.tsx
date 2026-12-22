@@ -2,6 +2,7 @@
 
 import { Suspense, useEffect } from 'react';
 import Link from 'next/link';
+import { Grid, Star } from 'lucide-react';
 import { useSession } from 'next-auth/react';
 import { useSearchParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
@@ -37,7 +38,7 @@ function CategoriesPageContent() {
           id: 'favorites',
           name: t('categories.favorites'),
           nameEn: t('categories.favorites'),
-          emoji: '⭐',
+          emoji: '',
           isCustom: false,
           imageUrl: null,
           order: -1,
@@ -51,7 +52,10 @@ function CategoriesPageContent() {
       <div className="max-w-4xl mx-auto">
         {/* Header */}
         <div className="text-center mb-8">
-          <h1 className="text-4xl font-bold mb-2 text-gray-900">📁 {t('categories.title')}</h1>
+          <h1 className="text-4xl font-bold mb-2 text-gray-900">
+            <Grid className="mr-2 inline-block size-9 align-[-0.12em]" aria-hidden="true" />
+            {t('categories.title')}
+          </h1>
           <p className="text-gray-700 mb-6">{t('categories.subtitle')}</p>
 
           {/* Search */}
@@ -87,7 +91,8 @@ function CategoriesPageContent() {
                           label={categoryName}
                           size={96}
                           imageClassName="max-h-24 max-w-24 md:max-h-20 md:max-w-20 object-contain"
-                          emojiClassName="flex size-24 md:size-20 items-center justify-center text-7xl md:text-6xl leading-none"
+                          fallbackClassName="size-24 md:size-20"
+                          icon={category.id === 'favorites' ? Star : undefined}
                         />
                       </div>
 

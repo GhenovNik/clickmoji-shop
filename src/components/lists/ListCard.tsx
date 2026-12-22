@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import type { List } from '@/hooks/useListsManagement';
-import { Trash2, ChevronRight } from 'lucide-react';
+import { Trash2, ChevronRight, ClipboardList } from 'lucide-react';
 
 interface ListCardProps {
   list: List;
@@ -19,9 +19,10 @@ export default function ListCard({ list, onDelete }: ListCardProps) {
         href={`/lists/${list.id}`}
         className="flex-1 p-5 sm:p-6 flex flex-col items-center justify-center"
       >
-        <div className="text-5xl sm:text-6xl mb-3 group-hover:scale-105 transition-transform duration-300">
-          📋
-        </div>
+        <ClipboardList
+          className="mb-3 size-12 sm:size-14 text-primary group-hover:scale-105 transition-transform duration-300"
+          aria-hidden="true"
+        />
         <h3 className="font-semibold text-lg sm:text-xl text-center leading-tight mb-2 text-slate-900 group-hover:text-primary transition-colors">
           {list.name}
         </h3>

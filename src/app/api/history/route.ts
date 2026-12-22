@@ -47,10 +47,15 @@ export async function GET(request?: Request) {
               id: { in: snapshotProductIds },
               ...visibleProductsWhere(session.user.id),
             },
-            select: { id: true },
+            select: { id: true, imageUrl: true, imageTextLocale: true, localizedImages: true },
           })
         : [];
     const visibleIds = new Set(visibleProducts.map((product) => product.id));
+    // The snapshot's picture is the one the product had when the list was completed: none for a
+    // list completed before the product got its picture, and a stale address once the picture is
+    // replaced and the old file removed (AGE-2088). History shows the product's current picture,
+    // as the catalogue does, and keeps the snapshot only as the fallback.
+    const productPictures = new Map(visibleProducts.map(({ id, ...picture }) => [id, picture]));
 
     // A snapshot's variant fields are returned only while the variant is visible through its own
     // product and agrees with the snapshot product (the same check the account export applies).
@@ -87,7 +92,11 @@ export async function GET(request?: Request) {
           .map((item) => {
             const kept = keepSnapshotVariant(item, visibleVariantIds);
             const variantPicture = kept.variantId ? variantPictures.get(kept.variantId) : undefined;
-            return { ...kept, variantPicture: variantPicture ?? null };
+            return {
+              ...kept,
+              productPicture: productPictures.get(item.productId!) ?? null,
+              variantPicture: variantPicture ?? null,
+            };
           }),
       }))
     );

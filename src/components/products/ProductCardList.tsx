@@ -1,6 +1,5 @@
-import Image from 'next/image';
 import { useLocale } from 'next-intl';
-import { ProductPlaceholder } from '@/components/ui/ProductPlaceholder';
+import { ProductImage } from '@/components/ui/ProductImage';
 import { localizedName } from '@/lib/catalog-name';
 import { cardId, cardImageUrl, cardName, type ProductCard } from '@/lib/product-card';
 
@@ -30,17 +29,7 @@ export function ProductCardList({
               onClick={() => onPick(card)}
               className="flex min-h-14 w-full items-center gap-3 rounded-lg border border-gray-200 bg-white px-3 py-2 text-left transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {imageUrl ? (
-                <Image
-                  src={imageUrl}
-                  alt=""
-                  width={40}
-                  height={40}
-                  className="h-10 w-10 shrink-0 object-contain"
-                />
-              ) : (
-                <ProductPlaceholder className="h-10 w-10" />
-              )}
+              <ProductImage src={imageUrl} alt="" size={40} className="h-10 w-10 shrink-0" />
               <span className="min-w-0 flex-1 wrap-break-word">
                 <span className="block font-medium text-gray-900">{cardName(card, locale)}</span>
                 <span className="block text-sm text-gray-500">

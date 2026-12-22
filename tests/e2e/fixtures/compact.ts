@@ -7,7 +7,7 @@ export const COMPACT_NOTE =
 
 export const compactGroups = [
   {
-    name: /^🥬 Овощи \(3\)/,
+    name: /^Овощи \(3\)/,
     category: { name: 'Овощи', nameEn: 'Vegetables', emoji: '🥬', order: 1 },
     products: [
       { id: 'compact-tomato', name: 'Помидор', nameEn: 'Tomato' },
@@ -16,12 +16,12 @@ export const compactGroups = [
     ],
   },
   {
-    name: /^🍎 Фрукты \(1\)/,
+    name: /^Фрукты \(1\)/,
     category: { name: 'Фрукты', nameEn: 'Fruit', emoji: '🍎', order: 2 },
     products: [{ id: 'compact-banana', name: 'Банан', nameEn: 'Banana' }],
   },
   {
-    name: /^🥩 Мясо \(3\)/,
+    name: /^Мясо \(3\)/,
     category: { name: 'Мясо', nameEn: 'Meat', emoji: '🥩', order: 3 },
     products: [
       { id: 'compact-pork', name: 'Свинина', nameEn: 'Pork' },

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { imageConfigDefault } from 'next/dist/shared/lib/image-config';
@@ -222,7 +222,11 @@ describe('Home landing page', () => {
       const imageUrl = new URL(image!.src).searchParams.get('url');
       expect(imageUrl).toBe(category.imageUrl);
     });
-    expect(links[19]).toHaveTextContent('📦');
+    // A category without its own picture shows the neutral tile with an icon, not its emoji.
+    expect(links[19]).not.toHaveTextContent('📦');
+    expect(
+      within(links[19]).getByTestId('category-icon-fallback').querySelector('svg')
+    ).not.toBeNull();
     expect(links[19].querySelector('img')).toBeNull();
     expect(fetchMock).toHaveBeenCalledWith('/api/categories');
     const lastScreenshot = screen.getByTestId('landing-screen-grid');

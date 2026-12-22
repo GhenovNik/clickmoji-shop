@@ -1,5 +1,6 @@
 'use client';
 
+import { Sparkles, Loader2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useAddCardToList } from '@/hooks/useAddCardToList';
@@ -335,7 +336,7 @@ export default function ImportListModal({
 
             <div className="bg-gradient-to-r from-purple-50 to-indigo-50 rounded-lg p-4 mb-4">
               <p className="text-sm text-gray-700 font-semibold mb-2 flex items-center gap-2">
-                <span>✨</span>
+                <Sparkles className="size-4 shrink-0" aria-hidden="true" />
                 <span>{t('importModal.aiTitle')}</span>
               </p>
               <ul className="text-sm text-gray-600 space-y-1 ml-6">
@@ -358,12 +359,12 @@ export default function ImportListModal({
             <button type="submit" disabled={busy || !text.trim()} className={primaryButton}>
               {isImporting ? (
                 <>
-                  <span className="animate-spin">⏳</span>
+                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
                   <span>{t('importModal.importing')}</span>
                 </>
               ) : (
                 <>
-                  <span>✨</span>
+                  <Sparkles className="size-4" aria-hidden="true" />
                   <span>{t(isLost ? 'importModal.parseAgain' : 'importModal.import')}</span>
                 </>
               )}

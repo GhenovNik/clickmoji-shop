@@ -55,7 +55,7 @@ for (const locale of ['ru', 'en'] as const) {
     const text = 'Milk 2L\nGarlic';
     await input.fill(text);
     const submit = page.getByRole('button', {
-      name: locale === 'ru' ? '✨ Импортировать' : '✨ Import',
+      name: locale === 'ru' ? 'Импортировать' : 'Import',
       exact: true,
     });
     await submit.click();

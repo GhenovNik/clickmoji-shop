@@ -16,7 +16,7 @@ vi.mock('@/lib/prisma', () => ({
   prisma: new Proxy({}, { get: (_target, prop) => Reflect.get(holder.db.prisma, prop) }),
 }));
 
-const { POST } = await import('./route');
+const { GET, POST } = await import('./route');
 
 const item = (id: string, productId: string, listId = 'list-b'): FakeItem => ({
   id,
@@ -298,5 +298,48 @@ describe('POST /api/history: legacy-only English picture (rollout window)', () =
     expect(holder.db.state.histories).toEqual([]);
     expect(holder.db.state.historyItems).toEqual([]);
     expect(listItemIds()).toEqual(['item-milk', 'item-bread']);
+  });
+});
+
+describe('GET /api/history: the picture history shows (AGE-2088)', () => {
+  const setMilkPicture = (imageUrl: string | null) => {
+    holder.db.state.products = holder.db.state.products.map((row) =>
+      row.id === 'milk' ? { ...row, imageUrl, imageTextLocale: null, localizedImages: null } : row
+    );
+  };
+
+  async function historyItem(productId: string) {
+    const response = await GET(new Request('http://localhost/api/history'));
+    expect(response.status).toBe(200);
+    const lists = (await response.json()) as Array<{ items: Array<Record<string, unknown>> }>;
+    return lists.flatMap((list) => list.items).find((row) => row.productId === productId)!;
+  }
+
+  it("returns the product's current picture for a list completed before the product had one", async () => {
+    setMilkPicture(null);
+    await complete();
+    setMilkPicture('https://utfs.io/f/milk-now');
+
+    const row = await historyItem('milk');
+
+    expect(row.productImageUrl).toBeNull();
+    expect(row.productPicture).toEqual({
+      imageUrl: 'https://utfs.io/f/milk-now',
+      imageTextLocale: null,
+      localizedImages: null,
+    });
+  });
+
+  it('returns the current picture, not the address stored in the snapshot, after a replacement', async () => {
+    setMilkPicture('https://utfs.io/f/milk-old-removed');
+    await complete();
+    setMilkPicture('https://utfs.io/f/milk-new');
+
+    const row = await historyItem('milk');
+
+    expect(row.productImageUrl).toBe('https://utfs.io/f/milk-old-removed');
+    expect((row.productPicture as { imageUrl: string }).imageUrl).toBe(
+      'https://utfs.io/f/milk-new'
+    );
   });
 });
