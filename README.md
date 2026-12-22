@@ -8,9 +8,9 @@ history, product variants, and optional AI-assisted catalog tools.
 
 [Open the live application](https://clickmoji-shop.vercel.app)
 
-> The current application UI is Russian-first. The localization target is English by default with
-> Russian as the second supported language. Source code comments and public engineering
-> documentation are maintained in English. See [Localization](docs/localization.md).
+> Shoppers use the application in English, Russian or Spanish: English by default, otherwise the
+> browser's language or the saved choice. Administration is in Russian. Source code comments and
+> public engineering documentation are maintained in English. See [Localization](docs/localization.md).
 
 ## Product highlights
 

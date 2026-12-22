@@ -329,7 +329,8 @@ call it, and the interface only draws the answer.
 - The search (`src/lib/services/product-search.ts`) covers shared products, their variants and the
   user's own private products, in any word order, and gives every card a class: `exact` (the same
   words), `words` (every typed word is in the name) or `fuzzy` (`pg_trgm` similarity). Synonyms and
-  Spanish words come from the word groups in `src/lib/product-synonyms.ts`.
+  Spanish words come from the word groups in `src/lib/product-synonyms.ts`, Spanish names from the
+  `nameEs` column and `src/i18n/catalog-es.json` (see [localization.md](localization.md)).
 - One `exact` card for the person's own words is used without a question. Any other match stops the
   creation until the person takes a card or rejects the shown ones. An `exact` card cannot be
   rejected: the person renames.

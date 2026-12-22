@@ -4,8 +4,8 @@ import type { PrismaClient } from '@prisma/client';
 /**
  * Catalog sections added by an operator run (AGE-2039).
  *
- * `nameEs` is kept only here and in the import kit manifest: the `categories` table has no Spanish
- * column, and adding one is a separate migration task. It is never written to the database.
+ * `nameEs` is for the import kit manifest. The `categories` table has a Spanish column since AGE-2095,
+ * but this run never writes it: the shop takes these names from `src/i18n/catalog-es.json`.
  * Orders are not fixed: a plan places the sections, in definition order, right after the highest
  * order of every other category (max + 1 … max + n).
  */

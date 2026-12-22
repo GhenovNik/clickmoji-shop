@@ -2,9 +2,10 @@
 
 ## Contract
 
-- Supported locales: `en` and `ru`.
+- Supported locales: `en`, `ru` and `es`.
 - Default locale: `en`.
-- Russian is fully supported, not a fallback.
+- Russian and Spanish are fully supported for shoppers, not a fallback.
+- Administration is Russian only.
 - Source code comments and public engineering documentation use English.
 
 ## How it works
@@ -13,7 +14,7 @@
 - The locale lives in the `NEXT_LOCALE` cookie (`src/i18n/config.ts`, `src/i18n/request.ts`):
   a saved choice wins, otherwise the first supported language of `Accept-Language`, otherwise
   English. Server components render the chosen language on the first response, so there is no
-  flash of the other language.
+  flash of another language.
 - The switcher in the header (`src/components/LanguageSwitcher.tsx`) stores the cookie through a
   server action and refreshes the page in place.
 - `<html lang>` follows the locale.
@@ -25,13 +26,15 @@
 
 ## Messages
 
-- One JSON file per namespace and language: `src/i18n/messages/{ru,en}/<namespace>.json`
-  (`common`, `nav`, `auth`, `home`, `catalog`, `lists`, `history`, `admin`, `api`, `email`).
+- One JSON file per namespace and language: `src/i18n/messages/{ru,en,es}/<namespace>.json`
+  (`common`, `nav`, `auth`, `home`, `catalog`, `lists`, `history`, `account`, `legal`, `admin`, `api`,
+  `email`). There is no `es/admin.json`: the Spanish bundle reuses the Russian `admin` namespace.
 - Keys are typed from the Russian dictionary (`src/i18n/next-intl.d.ts`): an unknown key or a key
-  missing in English fails the type check.
-- `src/i18n/messages.test.ts` checks that both languages have the same keys, the same ICU
-  arguments, no empty messages and no Cyrillic in English.
-- ICU syntax for parameters and plurals (Russian: one/few/many/other, English: one/other). Dates
+  missing in English or Spanish fails the type check.
+- `src/i18n/messages.test.ts` compares every shopper namespace of the three languages: the
+  same keys, the same ICU arguments, no empty messages, no Cyrillic in English and Spanish.
+- ICU syntax for parameters and plurals (Russian: one/few/many/other, English: one/other,
+  Spanish: one/other). Dates
   and numbers go through next-intl formatters.
 - Client components: `useTranslations('<namespace>')`; server components and route handlers:
   `getTranslations` / `getLocale` from `next-intl/server`.
@@ -39,9 +42,19 @@
 
 ## Catalogue data
 
-- Products, variants and categories keep the Russian name in `name` and the English one in
-  `nameEn`; `localizedName(entity, locale)` (`src/lib/catalog-name.ts`) picks one, English falling
-  back to Russian.
+- Products, variants and categories keep the Russian name in `name`, the English one in `nameEn` and
+  an optional Spanish one in `nameEs`. `namePair` / `localizedName(entity, locale)`
+  (`src/lib/catalog-name.ts`) pick what is shown, and `lang` names the language really shown.
+  English falls back to Russian.
+- Spanish order: the stored `nameEs`; if it is null or blank, `src/i18n/catalog-es.json` by the exact
+  Russian and English pair; then English; then Russian. `spanishName` is the only resolver of the
+  first two steps, and the search follows it, so a name a person sees is a name they can find. An
+  English fallback is not repeated as the second line and is not an exact Spanish match.
+- The dictionary ships with the code and nothing copies it into the column. A Spanish name gets into
+  the column from the owner's forms (an absent field keeps the name, a blank one clears it) or from
+  smart-create in the Spanish interface: the typed name is proposed with the draft and saved only
+  when the person confirms that draft. The import never sets it.
+- `npm run --silent report:spanish-names` counts the rows without a Spanish name; see [ops.md](ops.md).
 - Product, variant and history pictures are chosen by one pure function,
   `productImageUrl(picture, locale, options?)` (`src/lib/product-image.ts`), which the server and
   the browser run alike. Its input is the main picture (`imageUrl`), the language of its text
@@ -56,17 +69,21 @@
   previous release), nothing under `src` reads it, and no response carries it: a query that serves
   a product, a variant or a history snapshot omits the column (`src/lib/catalog-omit.ts`, Prisma
   `omit`). The tooling that still reads it lives outside `src` (see the decisions below).
-- History snapshots copy the English names and picture next to the Russian ones. Snapshots taken
-  before this change keep only their Russian copy: they are not filled from today's catalogue. The
+- History snapshots copy the English and the stored Spanish names, and the pictures, next to the
+  Russian ones. Older snapshots keep only what they copied: they are not filled from today's
+  catalogue (the dictionary still translates their Russian and English pair). The
   English address of a product whose legacy column the previous release has written is taken from
   that column when its list is completed (see the transition protection below), so a snapshot
   holds what the catalogue showed at that moment and never depends on what it shows later.
-- Search (`src/lib/services/product-search.ts`) finds products by either language and ranks
-  matches in the interface language first.
+- Search (`src/lib/services/product-search.ts`) finds products by a name in any of the
+  three languages. Spanish accents are optional, `ñ` is a letter of its own. In the Spanish interface
+  Spanish matches come first in their class. In Russian and English the ranking of the Russian and
+  English names is unchanged and Spanish names only add cards: a stored one may be an exact match, a
+  dictionary translation, which is not shown there, never is.
 - AI tools keep the shopper's own word in its language (Russian in `nameRu`, English in
   `nameEn`) and translate only the other field.
-- The data stays in per-language columns rather than a translations table: there are two
-  languages, search indexes both columns directly, and every read goes through the two helpers
+- The data stays in per-language columns rather than a translations table: there are three
+  languages, search reads the columns directly, and every read goes through the two helpers
   above, so moving to a table later only changes those helpers and the queries.
 
 ## Decisions (AGE-1667 Ya3, fix round)
@@ -202,5 +219,6 @@
 ## Not localized yet
 
 - `manifest.json` and `offline.html` are static English files.
+- The landing page shows its English screenshots in Spanish.
 - Names of the default lists created for a new user are created in the user's language at that
   moment and are not translated later (they are user data afterwards).
