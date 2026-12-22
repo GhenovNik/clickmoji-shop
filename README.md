@@ -130,7 +130,8 @@ scripts/          Explicit database and storage administration tools
 ## Security model
 
 - User-owned APIs validate the active session and resource ownership.
-- Administrator APIs enforce the `ADMIN` role on the server.
+- Administrator APIs and pages enforce the `ADMIN` role on the server and admit only the owner
+  account named by `ADMIN_OWNER_ID` (fail closed; see [docs/admin-owner.md](docs/admin-owner.md)).
 - Authentication and AI endpoints are rate-limited; production should use distributed storage.
 - Verification and password-reset tokens are random, hashed at rest, expiring, and single-use.
 - UploadThing product/category uploads are administrator-only.

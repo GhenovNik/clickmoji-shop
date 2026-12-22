@@ -5,7 +5,10 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 ## Conventions
 
 - Authentication uses NextAuth with JWT sessions.
-- Admin-only endpoints validate `session.user.role === "ADMIN"`.
+- Admin-only endpoints validate `session.user.role === "ADMIN"` (not a guest) and that the account
+  is the administration owner named by `ADMIN_OWNER_ID` ([admin-owner.md](admin-owner.md)).
+  Non-administrators get `401`; an administrator who is not the owner gets `403` with `code`
+  `ADMIN_OWNER_NOT_CONFIGURED` (variable missing or empty) or `ADMIN_OWNER_MISMATCH`.
 - Errors are returned as `{ error: string }` with HTTP status codes.
 - Public catalog browsing is allowed for anonymous users through `/categories` and
   `/categories/:categoryId/products`; user-specific actions such as lists, favorites, history,
