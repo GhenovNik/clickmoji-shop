@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { CatalogLocale } from '@/lib/product-image';
 import {
+  exactByWordOrder,
   FOLDED_LETTERS,
   FOLDED_TO,
   productWords,
@@ -143,17 +144,22 @@ async function findCandidates(
   `;
 }
 
-function classOf(typed: string[], candidate: Candidate): CardMatch | null {
+function candidateNameWords(candidate: Candidate): string[][] {
   const names = [candidate.name, candidate.nameEn].map(productWords);
   const productNames = candidate.variantId
     ? [candidate.productName, candidate.productNameEn].map(productWords)
     : [];
-  const sets = [
-    ...names,
-    ...names.flatMap((own) => productNames.map((product) => [...product, ...own])),
-  ];
+  return [...names, ...names.flatMap((own) => productNames.map((product) => [...product, ...own]))];
+}
+
+function classOf(typed: string[], candidate: Candidate): CardMatch | null {
+  const sets = candidateNameWords(candidate);
   if (sets.some((set) => sameWordSet(typed, set))) return 'exact';
-  const cardWords = [...names, ...productNames].flat();
+  const cardWords = [
+    candidate.name,
+    candidate.nameEn,
+    ...(candidate.variantId ? [candidate.productName, candidate.productNameEn] : []),
+  ].flatMap(productWords);
   if (typed.length > 0 && typed.every((word) => cardWords.some(wordMatcher(word)))) return 'words';
   return candidate.named ? 'fuzzy' : null;
 }
@@ -180,9 +186,20 @@ function rankCards(term: string, candidates: Candidate[]): RankedCard[] {
   const products = classed.filter(
     (card) => !card.variantId && !(card.match === 'fuzzy' && withVariant.has(card.productId))
   );
-  const ranked = [...variants, ...products].sort(
-    (a, b) => CLASS_ORDER[a.match] - CLASS_ORDER[b.match]
+  const combined = [...variants, ...products];
+  // Check exact word-set collisions across all candidates before SEARCH_LIMIT (FR-4).
+  const winners = exactByWordOrder(
+    typed,
+    combined.filter((card) => card.match === 'exact'),
+    candidateNameWords
   );
+  const ranked = (
+    winners
+      ? combined.map((card) =>
+          card.match === 'exact' && !winners.has(card) ? { ...card, match: 'words' as const } : card
+        )
+      : combined
+  ).sort((a, b) => CLASS_ORDER[a.match] - CLASS_ORDER[b.match]);
 
   // Variants and word matches must not push out a product the former search returned.
   const formerlyFound = new Set(

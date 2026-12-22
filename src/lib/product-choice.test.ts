@@ -31,7 +31,7 @@ describe('decide: the FR-6 table', () => {
         name: 'манго',
         cards: [exact, card('b', 'words')],
         draft,
-        draftCards: [card('c', 'exact')],
+        draftCards: [[card('c', 'exact')], [card('c', 'exact')]],
         confirmation: yes({ draft, rejected: ['a', 'b', 'c'] }),
       })
     ).toEqual({ action: 'use', card: exact });
@@ -59,16 +59,70 @@ describe('decide: the FR-6 table', () => {
     expect(ids((decision as { cards: ProductCard[] }).cards)).toEqual(['a', 'b']);
   });
 
-  it('4: a draft that names an existing card is a choice even when it is the only one', () => {
+  it('4: a draft with only one exact name is a similar choice, not an exact one', () => {
     const decision = decide({
       name: 'плод',
       cards: [],
       draft,
-      draftCards: [card('a', 'exact'), card('b', 'fuzzy')],
+      draftCards: [[card('a', 'exact'), card('b', 'fuzzy')], []],
+      confirmation: yes({ name: 'плод', draft, rejected: [] }),
+    });
+    expect(decision).toMatchObject({ action: 'choose', reason: 'similar' });
+    expect(ids((decision as { cards: ProductCard[] }).cards)).toEqual(['a', 'b']);
+  });
+
+  it('4: a draft whose both names exact-match the same card is a non-rejectable choice', () => {
+    const decision = decide({
+      name: 'плод',
+      cards: [],
+      draft,
+      draftCards: [[card('a', 'exact'), card('b', 'fuzzy')], [card('a', 'exact')]],
       confirmation: yes({ name: 'плод', draft, rejected: ['a', 'b'] }),
     });
     expect(decision).toMatchObject({ action: 'choose', reason: 'exact' });
     expect(ids((decision as { cards: ProductCard[] }).cards)).toEqual(['a']);
+  });
+
+  it('4: a draft matching different cards or different variants gives similar choices', () => {
+    const twoProducts = decide({
+      name: 'плод',
+      cards: [],
+      draft,
+      draftCards: [[card('a', 'exact')], [card('b', 'exact')]],
+    });
+    expect(twoProducts).toMatchObject({ action: 'choose', reason: 'similar' });
+    expect(ids((twoProducts as { cards: ProductCard[] }).cards)).toEqual(['a', 'b']);
+
+    const twoVariants = decide({
+      name: 'плод',
+      cards: [],
+      draft,
+      draftCards: [[card('apple', 'exact', 'v1')], [card('apple', 'exact', 'v2')]],
+    });
+    expect(twoVariants).toMatchObject({ action: 'choose', reason: 'similar' });
+    expect(
+      (twoVariants as { cards: ProductCard[] }).cards.map((item) => item.matchedVariant?.id)
+    ).toEqual(['v1', 'v2']);
+
+    const productAndVariant = decide({
+      name: 'плод',
+      cards: [],
+      draft,
+      draftCards: [[card('apple', 'exact')], [card('apple', 'exact', 'v1')]],
+    });
+    expect(productAndVariant).toMatchObject({ action: 'choose', reason: 'similar' });
+
+    const sameVariant = decide({
+      name: 'плод',
+      cards: [],
+      draft,
+      draftCards: [[card('apple', 'exact', 'v1')], [card('apple', 'exact', 'v1')]],
+      confirmation: yes({ name: 'плод', draft, rejected: ['v1'] }),
+    });
+    expect(sameVariant).toMatchObject({ action: 'choose', reason: 'exact' });
+    expect(
+      (sameVariant as { cards: ProductCard[] }).cards.map((item) => item.matchedVariant?.id)
+    ).toEqual(['v1']);
   });
 
   it('5: shows every current card, the new ones first', () => {
@@ -130,7 +184,7 @@ describe('decide: the FR-6 table', () => {
         name: 'манго',
         cards: [card('a', 'fuzzy')],
         draft,
-        draftCards: [card('b', 'words')],
+        draftCards: [[card('b', 'words')], []],
         confirmation: yes({ draft, rejected: ['a', 'b'] }),
       })
     ).toEqual({ action: 'create', draft });

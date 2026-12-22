@@ -2,10 +2,12 @@
 // word forms. The search treats every word of a group as the same word (AGE-1979, FR-4).
 //
 // Rules for a new entry:
-// - only words with one meaning among groceries and household goods. Left out on purpose: the
-//   Russian word for both pasta and paste, the one for both butter and oil, "pepper" (vegetable or
-//   spice),
-//   "beans", "cream", "cherry" (the fruit or the tomato);
+// - only words with one meaning among groceries and household goods; a group unites only names of
+//   the same product. Related words (herbs vs seeds, species vs genus, general vs specific — e.g.
+//   cilantro vs coriander, mushrooms vs button mushrooms, peas vs green peas, sauce vs salsa) must
+//   not share a group: they must never give an exact match, and if they hint at all, only a similar
+//   card. Also left out on purpose: the Russian word for both pasta and paste, the one for both
+//   butter and oil, "pepper" (vegetable or spice), "beans", "cream", "cherry" (fruit or tomato);
 // - one word belongs to one group only (src/lib/product-words.test.ts checks it);
 // - single words only; diacritics may be written or not, but `ñ` is its own letter.
 export const PRODUCT_WORD_GROUPS: readonly string[] = [
@@ -15,13 +17,13 @@ export const PRODUCT_WORD_GROUPS: readonly string[] = [
   'базилик basil albahaca',
   'баклажан баклажаны eggplant eggplants aubergine berenjena berenjenas',
   'брокколи broccoli brócoli',
-  'горох горошек peas guisante guisantes',
-  'гриб грибы шампиньон шампиньоны mushroom mushrooms champiñón champiñones seta setas',
+  'горох peas guisante guisantes',
+  'гриб грибы mushroom mushrooms seta setas',
   'имбирь ginger jengibre',
   'кабачок кабачки цукини zucchini zucchinis courgette calabacín calabacines',
   'капуста cabbage repollo',
   'картофель картошка картошки potato potatoes patata patatas',
-  'кинза cilantro coriander',
+  'кинза cilantro',
   'кукуруза corn maíz elote',
   'лук onion onions cebolla cebollas',
   'морковь морковка моркови carrot carrots zanahoria zanahorias',
@@ -176,7 +178,7 @@ export const PRODUCT_WORD_GROUPS: readonly string[] = [
   'майонез mayonnaise mayonesa',
   'паприка paprika pimentón',
   'соль salt sal',
-  'соус соусы sauce sauces salsa salsas',
+  'соус соусы sauce sauces',
   'уксус vinegar vinagre',
   'oil aceite',
   'olive oliva',

@@ -63,3 +63,43 @@ export function sameWordSet(a: readonly string[], b: readonly string[]): boolean
   const right = new Set(b.map(wordKey));
   return left.size > 0 && left.size === right.size && [...left].every((key) => right.has(key));
 }
+
+function wordOrderKeys(words: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const keys: string[] = [];
+  for (const word of words) {
+    const key = wordKey(word);
+    if (!seen.has(key)) {
+      seen.add(key);
+      keys.push(key);
+    }
+  }
+  return keys;
+}
+
+export function sameWordOrder(a: readonly string[], b: readonly string[]): boolean {
+  const left = wordOrderKeys(a);
+  const right = wordOrderKeys(b);
+  return (
+    left.length > 0 &&
+    left.length === right.length &&
+    left.every((key, index) => key === right[index])
+  );
+}
+
+/**
+ * Resolves an exact word-set collision (AGE-1979, FR-4): when two or more exact cards share the
+ * typed word set, only a unique card keeping the typed word order stays exact. Without a
+ * collision, or when zero or two or more cards keep the order, returns null (all stay exact).
+ */
+export function exactByWordOrder<T>(
+  typed: readonly string[],
+  exactCards: readonly T[],
+  nameWords: (card: T) => readonly (readonly string[])[]
+): Set<T> | null {
+  if (exactCards.length < 2) return null;
+  const ordered = exactCards.filter((card) =>
+    nameWords(card).some((words) => sameWordOrder(typed, words))
+  );
+  return ordered.length === 1 ? new Set(ordered) : null;
+}

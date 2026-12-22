@@ -59,23 +59,26 @@ function sameDraft(a: ProductDraft | undefined, b: ProductDraft | undefined): bo
  * The rules from top to bottom; the first that applies wins. Rule 1 (a failed search) is not here:
  * the caller has no cards then and must answer with an error.
  *
- * `cards` are the current matches of the person's words, `draftCards` of the draft's names.
- * `parts` are the current matches of the parts of a composite line, only for the import and only
- * until the person says that the line is one product.
+ * `cards` are the current matches of the person's words; `draftCards` holds `[ru, en]` matches of
+ * the draft's two names, and `suggestedCards` holds non-exact hints (such as `existingProductId`
+ * from the AI). `parts` are the current matches of the parts of a composite line, only for the
+ * import and only until the person says that the line is one product.
  */
 export function decide({
   name,
   cards,
   parts,
   draft,
-  draftCards = [],
+  draftCards,
+  suggestedCards = [],
   confirmation,
 }: {
   name: string;
   cards: ProductCard[];
   parts?: ProductCard[][];
   draft?: ProductDraft;
-  draftCards?: ProductCard[];
+  draftCards?: [ProductCard[], ProductCard[]];
+  suggestedCards?: ProductCard[];
   confirmation?: Confirmation;
 }): Decision {
   const exact = exactOnly(cards);
@@ -89,9 +92,13 @@ export function decide({
     }
   }
 
-  if (draft) {
-    const draftExact = exactOnly(mergeCards(draftCards));
-    if (draftExact.length > 0) return { action: 'choose', reason: 'exact', cards: draftExact };
+  // Rule 4 (AGE-1979, FR-3): a draft gives a non-rejectable exact only when BOTH its Russian and
+  // English names exact-match the very same card (same product and same variant, or both product).
+  if (draftCards) {
+    const [ruExact, enExact] = draftCards.map(exactOnly);
+    const enExactIds = new Set(enExact.map(cardId));
+    const bothExact = mergeCards(ruExact.filter((card) => enExactIds.has(cardId(card))));
+    if (bothExact.length > 0) return { action: 'choose', reason: 'exact', cards: bothExact };
   }
 
   if (parts?.some((found) => found.length > 0)) return { action: 'split' };
@@ -102,7 +109,7 @@ export function decide({
     nameKey(confirmation.name) === nameKey(name) &&
     sameDraft(confirmation.draft, draft);
   const rejected = new Set(valid ? confirmation.rejected : []);
-  const current = mergeCards(cards, draft ? draftCards : []);
+  const current = mergeCards(cards, ...(draftCards ?? []), suggestedCards);
   const fresh = current.filter((card) => !rejected.has(cardId(card)));
   if (fresh.length > 0) {
     const seen = current.filter((card) => rejected.has(cardId(card)));

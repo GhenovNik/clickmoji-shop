@@ -1,6 +1,6 @@
 import type { CardMatch, CardVariant, ProductCard } from '@/lib/product-card';
 import { createFakeImportRequests } from '@/test/fake-import-requests';
-import { productWords, sameWordSet, wordMatcher } from '@/lib/product-words';
+import { exactByWordOrder, productWords, sameWordSet, wordMatcher } from '@/lib/product-words';
 
 // An in-memory catalogue for the creation and import routes: only the queries they make. The real
 // search and the real transactions run in the *.integration.test.ts files on PostgreSQL.
@@ -82,6 +82,14 @@ export function createFakeCatalog() {
       const words = names.flatMap(productWords);
       return typed.every((word) => words.some(wordMatcher(word))) ? 'words' : null;
     };
+    const nameWordsOf = (card: ProductCard) =>
+      card.matchedVariant
+        ? [
+            card.matchedVariant.name,
+            card.matchedVariant.nameEn,
+            `${card.name} ${card.matchedVariant.name}`,
+          ].map(productWords)
+        : [card.name, card.nameEn].map(productWords);
     const cards = state.products
       .filter((product) => visible(product, userId))
       .flatMap((product) => {
@@ -92,7 +100,17 @@ export function createFakeCatalog() {
         });
         return own ? [toCard(product, own, null), ...variants] : variants;
       });
-    return cards.sort((a, b) => Number(b.match === 'exact') - Number(a.match === 'exact'));
+    const winners = exactByWordOrder(
+      typed,
+      cards.filter((card) => card.match === 'exact'),
+      nameWordsOf
+    );
+    const resolved = winners
+      ? cards.map((card) =>
+          card.match === 'exact' && !winners.has(card) ? { ...card, match: 'words' as const } : card
+        )
+      : cards;
+    return resolved.sort((a, b) => Number(b.match === 'exact') - Number(a.match === 'exact'));
   }
 
   const search = {
