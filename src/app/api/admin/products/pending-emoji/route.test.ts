@@ -173,14 +173,25 @@ const importList = () =>
       choices: [{ line: 1, draft, confirmation }],
     })
   );
-const createSmart = () =>
-  smartCreate(
+const createSmart = async () => {
+  const proposalResponse = await smartCreate(
     json('http://localhost/api/products/smart-create', 'POST', {
       productName: 'Сливки',
       categoryId: 'dairy',
       confirmation: { name: 'Сливки', rejected: [] },
     })
   );
+  if (proposalResponse.status !== 409) return proposalResponse;
+  const { draft: proposedDraft } = await proposalResponse.json();
+  return smartCreate(
+    json('http://localhost/api/products/smart-create', 'POST', {
+      productName: 'Сливки',
+      categoryId: 'dairy',
+      draft: proposedDraft,
+      confirmation: { name: 'Сливки', rejected: [], draft: proposedDraft },
+    })
+  );
+};
 const getScope = (scope?: string) => route.GET(new Request(scope ? `${api}?scope=${scope}` : api));
 const generate = (scope: string, productId: string) =>
   route.POST(json(api, 'POST', { scope, productId }));

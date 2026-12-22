@@ -203,16 +203,25 @@ describe('POST /api/favorites', () => {
 });
 
 describe('POST /api/products/smart-create duplicate lookup', () => {
-  function smartCreate(nameRu: string, nameEn: string) {
+  async function smartCreate(nameRu: string, nameEn: string) {
     doubles.analyzeSmartProduct.mockResolvedValue({
       result: { nameRu, nameEn, categoryName: 'Dairy' },
       promptVersion: 'test',
       model: 'test',
     });
-    return smartCreateRoute.POST(
+    const proposalResponse = await smartCreateRoute.POST(
       jsonRequest('http://localhost/api/products/smart-create', {
         productName: nameRu,
         confirmation: { name: nameRu, rejected: [] },
+      })
+    );
+    if (proposalResponse.status !== 409) return proposalResponse;
+    const { draft } = await proposalResponse.json();
+    return smartCreateRoute.POST(
+      jsonRequest('http://localhost/api/products/smart-create', {
+        productName: nameRu,
+        draft,
+        confirmation: { name: nameRu, rejected: [], draft },
       })
     );
   }

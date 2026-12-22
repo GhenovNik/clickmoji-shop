@@ -197,12 +197,22 @@ describe.skipIf(!url)('stored product emoji', () => {
     const smart = await import('@/app/api/products/smart-create/route');
     // No shared tail with the other names, or the search finds them as similar.
     const productName = `Фейхоа${[...tag].reverse().join('')}`;
+    const proposalResponse = await smart.POST(
+      request('/api/products/smart-create', {
+        productName,
+        categoryId,
+        confirmation: { name: productName, rejected: [] },
+      })
+    );
+    expect(proposalResponse.status).toBe(409);
+    const { draft: smartDraft } = await proposalResponse.json();
     const { product } = await expectClean(
       await smart.POST(
         request('/api/products/smart-create', {
           productName,
           categoryId,
-          confirmation: { name: productName, rejected: [] },
+          draft: smartDraft,
+          confirmation: { name: productName, rejected: [], draft: smartDraft },
         })
       )
     );

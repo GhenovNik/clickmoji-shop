@@ -14,10 +14,18 @@ import { refreshQueryCache } from '@/lib/refresh-query-cache';
 import { draftName, localizedName, namesOf } from '@/lib/catalog-name';
 import { LocalizedName } from '@/components/ui/LocalizedName';
 import { cardId, cardImageUrl, cardName, type ProductCard } from '@/lib/product-card';
-import { ServerMessageError, smartCreate, type CreateChoice } from '@/lib/smart-create';
+import type { ProductDraft } from '@/lib/product-choice';
+import {
+  draftFormKey,
+  ServerMessageError,
+  smartCreate,
+  type CreateChoice,
+} from '@/lib/smart-create';
 import { ProductCardList } from '@/components/products/ProductCardList';
 import { CategoryIcon } from '@/components/catalog/CategoryIcon';
+import { ProductCreateDraftForm } from '@/components/products/ProductCreateDraftForm';
 import { ProductPlaceholder } from '@/components/ui/ProductPlaceholder';
+import { useCatalogCategories } from '@/hooks/useCatalogCategories';
 import { cn } from '@/lib/utils';
 import type { PendingEmojiOffer } from '@/lib/pending-emoji-offer';
 import { PendingEmojiActions } from '@/components/products/PendingEmojiActions';
@@ -72,6 +80,8 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
   const nextAttemptId = useRef(0);
   const operationPending = useRef(false);
   const targetVersion = useRef(0);
+  const draftRequestId = useRef(0);
+  const activeListRef = useRef<string | null>(null);
   const [selectedVariants, setSelectedVariants] = useState<Record<string, string | null>>({});
   const searchRef = useRef<HTMLDivElement>(null);
   const { activeListId } = useActiveList();
@@ -81,6 +91,9 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
   const sessionPending = useSessionVerificationPending();
   const t = useTranslations('catalog');
   const locale = useLocale();
+  const choice = answer?.query === query ? answer : null;
+  const hasDraftForm = Boolean(choice?.draft && (choice.canReject || choice.cards.length === 0));
+  const categoriesQuery = useCatalogCategories({ enabled: hasDraftForm });
   const addError =
     feedback?.listId === activeListId && feedback.query === query ? feedback.text : '';
   const retryProduct =
@@ -94,7 +107,12 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
   // Ignore stale continuations, including switching away and back while a request is pending.
   useEffect(() => {
     targetVersion.current += 1;
+    activeListRef.current = activeListId;
   }, [activeListId, query]);
+
+  useEffect(() => {
+    draftRequestId.current += 1;
+  }, [activeListId]);
 
   // Debounce query
   useEffect(() => {
@@ -118,7 +136,6 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
     enabled: debouncedQuery.trim().length > 0 && !sessionPending,
   });
 
-  const choice = answer?.query === query ? answer : null;
   // "Nothing found" is only true for the query as it is typed now.
   const isSearching =
     isLoading ||
@@ -201,7 +218,15 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
     router.push(`/lists/${activeListId}`);
   };
 
-  const handleCreateWithAI = async () => {
+  const runCreateAndAdd = async ({
+    name,
+    shown,
+    draft,
+  }: {
+    name: string;
+    shown: ProductCard[];
+    draft?: ProductDraft;
+  }) => {
     if (operationPending.current) return;
     setAddError('');
     if (!session?.user) {
@@ -214,7 +239,7 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
       return;
     }
 
-    if (!query.trim()) {
+    if (!name) {
       return;
     }
 
@@ -229,35 +254,35 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
 
     try {
       if (!catalogProduct) {
-        const result = await smartCreate({
-          name: query.trim(),
-          shown: choice?.cards ?? [],
-          draft: choice?.draft,
-        });
+        const result = await smartCreate({ name, shown, draft });
         // The catalog write completed, but do not add an obsolete query to any list.
         if (version !== targetVersion.current) return;
         if (result.kind === 'choice') {
           setAnswer({ ...result.choice, query });
           return;
         }
-        offer =
-          result.kind === 'created' && result.emojiOffer
-            ? {
-                offer: result.emojiOffer,
-                id: result.product.id,
-                name: localizedName(result.product, locale),
-                listId: activeListId,
-                added: false,
-              }
-            : null;
+        // FR-6: show an existing card instead of auto-adding it to the list.
+        if (result.kind === 'exists') {
+          setAnswer({ name, message: '', cards: [result.card], canReject: false, query });
+          return;
+        }
+        offer = result.emojiOffer
+          ? {
+              offer: result.emojiOffer,
+              id: result.product.id,
+              name: localizedName(result.product, locale),
+              listId: activeListId,
+              added: false,
+            }
+          : null;
         setEmojiTarget(offer);
         catalogProduct = {
           attemptId,
           listId: activeListId,
           query,
-          productId: result.kind === 'exists' ? result.card.id : result.product.id,
-          variantId: result.kind === 'exists' ? (result.card.matchedVariant?.id ?? null) : null,
-          exists: result.kind === 'exists',
+          productId: result.product.id,
+          variantId: null,
+          exists: false,
           status: 'pending',
         };
       }
@@ -294,9 +319,76 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
     setQuery('');
     setDebouncedQuery('');
     setIsOpen(false);
+    setAnswer(null);
     setSelectedVariants({});
     if (offer) setEmojiTarget({ ...offer, added: true });
     else router.push(`/lists/${activeListId}`);
+  };
+
+  const handleCreateWithAI = async () => {
+    if (hasDraftForm && !retryProduct) return;
+    await runCreateAndAdd({ name: query.trim(), shown: choice?.cards ?? [] });
+  };
+
+  const handleConfirmDraft = async (confirmedDraft: ProductDraft) => {
+    if (!choice) return;
+    await runCreateAndAdd({ name: choice.name, shown: choice.cards, draft: confirmedDraft });
+  };
+
+  const handleRequestDraft = async (newName: string) => {
+    if (operationPending.current) return;
+    setAddError('');
+    if (!session?.user) {
+      router.push('/login');
+      return;
+    }
+    if (!activeListId) {
+      setAddError(t('shared.selectListFirst'));
+      return;
+    }
+    const trimmed = newName.trim();
+    if (!trimmed) return;
+
+    const requestId = ++draftRequestId.current;
+    const startedListId = activeListId;
+    operationPending.current = true;
+    setIsCreating(true);
+    try {
+      const result = await smartCreate({ name: trimmed, shown: [] });
+      if (requestId !== draftRequestId.current || activeListRef.current !== startedListId) return;
+      if (result.kind === 'choice') {
+        setQuery(trimmed);
+        setDebouncedQuery(trimmed);
+        setAnswer({ ...result.choice, query: trimmed });
+        return;
+      }
+      if (result.kind === 'exists') {
+        setQuery(trimmed);
+        setDebouncedQuery(trimmed);
+        setAnswer({
+          name: trimmed,
+          message: '',
+          cards: [result.card],
+          canReject: false,
+          query: trimmed,
+        });
+      }
+    } catch (error) {
+      console.error('Error requesting product draft:', error);
+      if (requestId === draftRequestId.current && activeListRef.current === startedListId) {
+        setAddError(error instanceof ServerMessageError ? error.message : t('search.createFailed'));
+      }
+    } finally {
+      operationPending.current = false;
+      setIsCreating(false);
+    }
+  };
+
+  const handleCancelDraft = () => {
+    if (operationPending.current) return;
+    draftRequestId.current += 1;
+    setAnswer(null);
+    setFeedback(null);
   };
 
   return (
@@ -325,6 +417,7 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
           value={query}
           onChange={(e) => {
             targetVersion.current += 1;
+            draftRequestId.current += 1;
             setQuery(e.target.value);
             setCreatedProduct(null);
             setEmojiTarget(null);
@@ -359,9 +452,9 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
       {/* Results Dropdown */}
       {isOpen && (
         <div className="absolute z-10 w-full mt-2 bg-white rounded-xl shadow-lg max-h-96 overflow-y-auto">
-          {isSearching ? (
+          {isSearching && !choice ? (
             <div className="p-4 text-center text-gray-500">{t('search.searching')}</div>
-          ) : !isSuccess && results.length === 0 ? (
+          ) : !choice && !isSuccess && results.length === 0 ? (
             <div className="p-4 text-center">
               <p role="alert" className="mb-3 text-red-600">
                 {t('shared.searchFailed')}
@@ -389,34 +482,54 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
                     disabled={isCreating || addProductMutation.isPending}
                     onPick={(card) => void handleAddProduct(card)}
                   />
-                  {choice.draft && choice.canReject && (
-                    <p>{t('shared.newProduct', { name: draftName(choice.draft, locale) })}</p>
+                  {choice.draft && hasDraftForm ? (
+                    <ProductCreateDraftForm
+                      key={draftFormKey(choice.name, choice.draft)}
+                      initialName={choice.name}
+                      draft={choice.draft}
+                      categories={categoriesQuery.data ?? []}
+                      categoriesLoading={categoriesQuery.isLoading}
+                      confirmLabel={
+                        choice.cards.length > 0 ? t('shared.notThisProduct') : undefined
+                      }
+                      busy={isCreating || addProductMutation.isPending}
+                      onConfirm={(confirmedDraft) => void handleConfirmDraft(confirmedDraft)}
+                      onRequestDraft={(newName) => void handleRequestDraft(newName)}
+                      onCancel={handleCancelDraft}
+                    />
+                  ) : (
+                    choice.draft &&
+                    choice.canReject && (
+                      <p>{t('shared.newProduct', { name: draftName(choice.draft, locale) })}</p>
+                    )
                   )}
                 </div>
               ) : (
                 <p className="text-center text-gray-500 mb-3">{t('search.noResults')}</p>
               )}
-              {!retryProduct && (!choice || choice.canReject || choice.cards.length === 0) && (
-                <button
-                  onClick={handleCreateWithAI}
-                  disabled={isCreating || !query.trim()}
-                  className="w-full bg-gradient-to-r from-purple-500 to-indigo-600 hover:from-purple-600 hover:to-indigo-700 text-white px-4 py-3 rounded-lg font-semibold transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-                >
-                  {isCreating ? (
-                    <>
-                      <span className="animate-spin">⏳</span>
-                      <span>{t('search.creating')}</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>✨</span>
-                      <span>
-                        {t(choice?.canReject ? 'shared.notThisProduct' : 'search.createWithAi')}
-                      </span>
-                    </>
-                  )}
-                </button>
-              )}
+              {!retryProduct &&
+                !hasDraftForm &&
+                (!choice || choice.canReject || choice.cards.length === 0) && (
+                  <button
+                    onClick={handleCreateWithAI}
+                    disabled={isCreating || !query.trim()}
+                    className="w-full bg-gradient-to-r from-purple-500 to-indigo-600 hover:from-purple-600 hover:to-indigo-700 text-white px-4 py-3 rounded-lg font-semibold transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                  >
+                    {isCreating ? (
+                      <>
+                        <span className="animate-spin">⏳</span>
+                        <span>{t('search.creating')}</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>✨</span>
+                        <span>
+                          {t(choice?.canReject ? 'shared.notThisProduct' : 'search.createWithAi')}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                )}
               <p className="text-xs text-gray-400 mt-2 text-center">
                 {t('search.aiHintCategory')}
                 <br />

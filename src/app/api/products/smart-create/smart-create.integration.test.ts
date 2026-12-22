@@ -121,7 +121,18 @@ describe.skipIf(!url)('smart-create on PostgreSQL', () => {
     expect(await spent(owner)).toEqual({ units: 0, products: 0 });
 
     const confirmed = { productName, confirmation: { name: productName, rejected: [] } };
-    const response = await create(confirmed);
+    const proposalResponse = await create(confirmed);
+    expect(proposalResponse.status).toBe(409);
+    const { draft } = await proposalResponse.json();
+    expect(draft).toMatchObject({ nameRu: `Груша${tag}`, nameEn: `Pear${tag}`, categoryId });
+    expect(await spent(owner)).toEqual({ units: 1, products: 0 });
+
+    const withDraft = {
+      productName,
+      draft,
+      confirmation: { name: productName, rejected: [], draft },
+    };
+    const response = await create(withDraft);
     expect(response.status).toBe(200);
     const { product } = await response.json();
     expect(product).toMatchObject({ name: `Груша${tag}`, isGlobal: false });
@@ -134,7 +145,7 @@ describe.skipIf(!url)('smart-create on PostgreSQL', () => {
     });
 
     // The same press again finds the product it made.
-    expect(await (await create(confirmed)).json()).toMatchObject({
+    expect(await (await create(withDraft)).json()).toMatchObject({
       exists: true,
       product: { id: product.id },
     });
@@ -143,9 +154,13 @@ describe.skipIf(!url)('smart-create on PostgreSQL', () => {
   });
 
   it('creates one product when two confirmed requests run together', async () => {
-    answerWith(`Слива${tag}`, `Plum${tag}`);
     const productName = `слива${tag}`;
-    const request = { productName, confirmation: { name: productName, rejected: [] } };
+    const draft = { nameRu: `Слива${tag}`, nameEn: `Plum${tag}`, categoryId };
+    const request = {
+      productName,
+      draft,
+      confirmation: { name: productName, rejected: [], draft },
+    };
     const responses = await Promise.all([create(request), create(request)]);
     expect(responses.map(({ status }) => status)).toEqual([200, 200]);
     expect((await spent(owner)).products).toBe(1);
@@ -188,33 +203,25 @@ describe.skipIf(!url)('smart-create on PostgreSQL', () => {
   it('keeps the limit when two confirmed requests for different products run together', async () => {
     await db.user.update({ where: { id: owner }, data: { createdProductsCount: 9 } });
     // A shared tag could make the names similar, and the second request would get a choice (409).
-    const persimmon = { nameRu: `хурма${randomTag()}`, nameEn: `Persimmon${randomTag()}` };
-    const lychee = { nameRu: `личи${randomTag()}`, nameEn: `Lychee${randomTag()}` };
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    provider.mockImplementation(async ({ productName }: { productName: string }) => {
-      await released;
-      const names = productName === persimmon.nameRu ? persimmon : lychee;
-      return {
-        result: { ...names, categoryName: `Test ${tag}`, emoji: '🍎' },
-        promptVersion: 'test',
-        model: 'fake',
-      };
-    });
+    const persimmon = {
+      nameRu: `хурма${randomTag()}`,
+      nameEn: `Persimmon${randomTag()}`,
+      categoryId,
+    };
+    const lychee = {
+      nameRu: `личи${randomTag()}`,
+      nameEn: `Lychee${randomTag()}`,
+      categoryId,
+    };
     const pending = Promise.all(
-      [persimmon.nameRu, lychee.nameRu].map((productName) =>
-        create({ productName, confirmation: { name: productName, rejected: [] } })
+      [persimmon, lychee].map((draft) =>
+        create({
+          productName: draft.nameRu,
+          draft,
+          confirmation: { name: draft.nameRu, rejected: [], draft },
+        })
       )
     );
-    try {
-      // Both requests passed the early limit check, and neither has created anything yet.
-      await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(2), { timeout: 3_000 });
-      expect((await spent(owner)).products).toBe(0);
-    } finally {
-      release();
-    }
     const statuses = (await pending).map(({ status }) => status).sort();
     expect({
       statuses,
@@ -226,28 +233,33 @@ describe.skipIf(!url)('smart-create on PostgreSQL', () => {
   it('gives the limit back when the product insert fails after the increment', async () => {
     await db.user.update({ where: { id: owner }, data: { createdProductsCount: 5 } });
     const name = `Doomed ${tag}`;
-    const feijoa = { nameRu: `фейхоа${randomTag()}`, nameEn: `Feijoa${randomTag()}` };
     const doomed = await db.category.create({
       data: { name, nameEn: name, emoji: '🧪', order: 900000 + Math.floor(Math.random() * 90000) },
     });
+    const draft = {
+      nameRu: `фейхоа${randomTag()}`,
+      nameEn: `Feijoa${randomTag()}`,
+      categoryId: doomed.id,
+    };
     // The category disappears after the route has read it, so PostgreSQL refuses the insert by its
     // foreign key, inside the transaction that has already taken one creation.
-    provider.mockImplementation(async () => {
-      await db.category.delete({ where: { id: doomed.id } });
-      return {
-        result: { ...feijoa, categoryName: name, emoji: '🍎' },
-        promptVersion: 'test',
-        model: 'fake',
-      };
-    });
+    const originalFind = db.category.findUnique.bind(db.category);
+    const findSpy = vi.spyOn(db.category, 'findUnique').mockImplementation(((
+      args: Parameters<typeof originalFind>[0]
+    ) =>
+      originalFind(args).then(async (found) => {
+        await db.category.delete({ where: { id: doomed.id } });
+        return found;
+      })) as unknown as typeof originalFind);
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const productName = feijoa.nameRu;
     const response = await create({
-      productName,
-      confirmation: { name: productName, rejected: [] },
+      productName: draft.nameRu,
+      draft,
+      confirmation: { name: draft.nameRu, rejected: [], draft },
     });
     log.mockRestore();
-    expect(provider).toHaveBeenCalledTimes(1);
+    findSpy.mockRestore();
+    expect(provider).not.toHaveBeenCalled();
     expect(response.status).toBe(500);
     expect((await spent(owner)).products).toBe(0);
     expect(await createdCount()).toBe(5);

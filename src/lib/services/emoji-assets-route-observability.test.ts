@@ -81,7 +81,10 @@ vi.mock('@/lib/prisma', () => ({
     },
     $executeRaw: async () => 1,
     user: { findUnique: doubles.findUnique, updateMany: doubles.updateUser },
-    category: { findMany: doubles.findCategories },
+    category: {
+      findMany: doubles.findCategories,
+      findUnique: async () => ({ id: 'cat-1' }),
+    },
     product: { findFirst: doubles.findProduct, create: doubles.createProduct },
   },
 }));
@@ -210,13 +213,28 @@ describe('AC-11 blocked Google image responses reach the routes as before', () =
 it('creates a product with a pending picture in smart-create without generating an image', async () => {
   const { lines } = captureConsoleError();
 
-  const response = await smartCreate(
+  const proposalResponse = await smartCreate(
     new Request('http://localhost:3000/api/products/smart-create', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         productName: 'молоко',
         confirmation: { name: 'молоко', rejected: [] },
+      }),
+    })
+  );
+  expect(proposalResponse.status).toBe(409);
+  const { draft } = await proposalResponse.json();
+  expect(doubles.createProduct).not.toHaveBeenCalled();
+
+  const response = await smartCreate(
+    new Request('http://localhost:3000/api/products/smart-create', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        productName: 'молоко',
+        draft,
+        confirmation: { name: 'молоко', rejected: [], draft },
       }),
     })
   );

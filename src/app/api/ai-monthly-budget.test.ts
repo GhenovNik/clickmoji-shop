@@ -539,8 +539,25 @@ describe('monthly AI budget across all HTTP AI entry points', () => {
     const textCeiling = estimateTextCallCeilingMicroUsd();
     process.env[AI_MONTHLY_BUDGET_USD_ENV] = formatUsd(textCeiling);
     doubles.failBudgetAfterReservations = 1;
-    const smartRes = await smartCreateRoute.POST(
+    const smartProposal = await smartCreateRoute.POST(
       jsonReq('/api/products/smart-create', confirmed('Тархун'), 'en')
+    );
+    expect(smartProposal.status).toBe(409);
+    const smartProposalBody = await smartProposal.json();
+    expect(smartProposalBody).toMatchObject({
+      code: 'PRODUCT_CONFIRMATION_REQUIRED',
+      draft: { nameRu: 'Тархун', nameEn: 'Tarragon soda', categoryId: 'cat-1' },
+    });
+    const smartRes = await smartCreateRoute.POST(
+      jsonReq(
+        '/api/products/smart-create',
+        {
+          productName: 'Тархун',
+          draft: smartProposalBody.draft,
+          confirmation: { name: 'Тархун', rejected: [], draft: smartProposalBody.draft },
+        },
+        'en'
+      )
     );
     expect(smartRes.status).toBe(200);
     const smartBody = await smartRes.json();
@@ -573,8 +590,25 @@ describe('monthly AI budget across all HTTP AI entry points', () => {
     expect(doubles.dailyCounts.size).toBe(0);
 
     // Smart-create uses bounded Gemini text independently of the configured image provider.
-    const smartRes = await smartCreateRoute.POST(
+    const smartProposal = await smartCreateRoute.POST(
       jsonReq('/api/products/smart-create', confirmed('Тархун'), 'en')
+    );
+    expect(smartProposal.status).toBe(409);
+    const smartProposalBody = await smartProposal.json();
+    expect(smartProposalBody).toMatchObject({
+      code: 'PRODUCT_CONFIRMATION_REQUIRED',
+      draft: { nameRu: 'Тархун', nameEn: 'Tarragon soda', categoryId: 'cat-1' },
+    });
+    const smartRes = await smartCreateRoute.POST(
+      jsonReq(
+        '/api/products/smart-create',
+        {
+          productName: 'Тархун',
+          draft: smartProposalBody.draft,
+          confirmation: { name: 'Тархун', rejected: [], draft: smartProposalBody.draft },
+        },
+        'en'
+      )
     );
     expect(smartRes.status).toBe(200);
     expect(await smartRes.json()).toMatchObject({ product: { id: 'prod-1' } });
@@ -680,14 +714,15 @@ describe('server-side input bounds before providers (400/413)', () => {
     expect(doubles.textCalls).toHaveLength(0);
     expect(doubles.monthlyRows.size).toBe(0);
 
-    // Exact boundary (120 chars) passes.
+    // Exact boundary (120 chars) passes and returns a draft to confirm without creating.
     const exactOk = await smartCreateRoute.POST(
       jsonReq(
         '/api/products/smart-create',
         confirmed('x'.repeat(AI_INPUT_LIMITS.MAX_PRODUCT_NAME_LENGTH))
       )
     );
-    expect(exactOk.status).toBe(200);
+    expect(exactOk.status).toBe(409);
+    expect(await exactOk.json()).toMatchObject({ code: 'PRODUCT_CONFIRMATION_REQUIRED' });
     expect(doubles.textCalls).toHaveLength(1);
   });
 
