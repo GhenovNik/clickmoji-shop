@@ -43,6 +43,51 @@ describe('product words', () => {
     expect(nameKey('🍎')).not.toBe(nameKey('🍐'));
   });
 
+  it.each([
+    ['patata', 'papa'],
+    ['melocotón', 'durazno'],
+    ['albaricoque', 'chabacano'],
+    ['guisantes', 'chícharos'],
+    ['setas', 'hongos'],
+    ['remolacha', 'betabel'],
+    ['calabacín', 'calabacita'],
+    ['gambas', 'camarones'],
+    ['zumo', 'jugo'],
+    ['tirita', 'curita'],
+    ['bombilla', 'foco'],
+    ['batatas', 'camotes'],
+    ['puerros', 'poros'],
+  ])('reads %s of Spain and %s of Latin America as one word', (spain, america) => {
+    expect(sameWordSet(productWords(spain), productWords(america))).toBe(true);
+  });
+
+  it.each([
+    ['nata', 'crema'],
+    ['pomelo', 'toronja'],
+    ['pampelmusa', 'pomelo'],
+    ['requesón', 'творог'],
+    ['limón', 'lemon'],
+    ['pastel', 'pay'],
+    ['pastel', 'tarta'],
+    ['lejía', 'blanqueador'],
+    ['cubo', 'cubeta'],
+    ['piruleta', 'paleta'],
+    ['moras', 'zarzamoras'],
+    ['magdalena', 'cupcake'],
+    ['filete', 'bistec'],
+    ['compresas', 'sanitarias'],
+    ['bebida', 'leche'],
+    ['muesli', 'granola'],
+    ['orejones', 'chabacanos'],
+    ['lubina', 'róbalo'],
+  ])('finds %s by %s and back, but never takes one for the other', (one, other) => {
+    const [left] = productWords(one);
+    const [right] = productWords(other);
+    expect(sameWordSet([left], [right])).toBe(false);
+    expect(wordMatcher(left)(right)).toBe(true);
+    expect(wordMatcher(right)(left)).toBe(true);
+  });
+
   it('surfaces related words as words hints without ever making them exact', () => {
     const pairs: Array<[string, string]> = [
       ['кориандр', 'кинза'],

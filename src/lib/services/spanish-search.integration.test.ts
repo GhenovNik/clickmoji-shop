@@ -248,14 +248,13 @@ describe.skipIf(!url)('Spanish names in the search on PostgreSQL', () => {
       expect(cards.map(([match]) => match)).toEqual(['words', 'words']);
     });
 
-    it('leave the choice to the person when an English name is the Spanish name of another', async () => {
+    it('offer the grapefruit for the word of Spain, which is another fruit in Latin America', async () => {
       const pomelo = await add(['Помело', 'Pomelo']);
       const grapefruit = await add(['Грейпфрут', 'Grapefruit']);
       const cards = await own('pomelo', 'es', [pomelo.id, grapefruit.id]);
-      // The name a person reads in Spanish comes first; neither is taken without asking.
       expect(cards).toEqual([
-        ['exact', grapefruit.id],
         ['exact', pomelo.id],
+        ['words', grapefruit.id],
       ]);
       expect(await own('pomelo', 'ru', [pomelo.id, grapefruit.id])).toEqual([
         ['exact', pomelo.id],

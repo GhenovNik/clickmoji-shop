@@ -1,0 +1,722 @@
+[
+  {
+    "ru": "Абрикос",
+    "en": "Apricot",
+    "former": "Albaricoque",
+    "es": "Chabacano"
+  },
+  {
+    "ru": "Апельсиновый сок",
+    "en": "Orange juice",
+    "former": "Zumo de naranja",
+    "es": "Jugo de naranja"
+  },
+  {
+    "ru": "Арахис",
+    "en": "Peanuts",
+    "former": "Cacahuetes",
+    "es": "Cacahuates"
+  },
+  {
+    "ru": "Арахисовое масло",
+    "en": "Peanut butter",
+    "former": "Crema de cacahuete",
+    "es": "Crema de cacahuate"
+  },
+  {
+    "ru": "Батончик",
+    "en": "Granola bar",
+    "former": "Barrita de cereales",
+    "es": "Barra de cereal"
+  },
+  {
+    "ru": "Бекон",
+    "en": "Bacon",
+    "former": "Beicon",
+    "es": "Tocino"
+  },
+  {
+    "ru": "Блины",
+    "en": "Pancakes",
+    "former": "Tortitas",
+    "es": "Panqueques"
+  },
+  {
+    "ru": "Бритва",
+    "en": "Razor",
+    "former": "Maquinilla de afeitar",
+    "es": "Máquina de afeitar"
+  },
+  {
+    "ru": "Булочки для хот-догов",
+    "en": "Hot dog buns",
+    "former": "Pan para perritos calientes",
+    "es": "Pan para hot dog"
+  },
+  {
+    "ru": "Бумажные полотенца",
+    "en": "Paper towels",
+    "former": "Papel de cocina",
+    "es": "Toallas de papel"
+  },
+  {
+    "ru": "Ватные палочки",
+    "en": "Cotton swabs",
+    "former": "Bastoncillos de algodón",
+    "es": "Hisopos de algodón"
+  },
+  {
+    "ru": "Вафли",
+    "en": "Waffles",
+    "former": "Gofres",
+    "es": "Waffles"
+  },
+  {
+    "ru": "Ведро",
+    "en": "Bucket",
+    "former": "Cubo",
+    "es": "Cubeta"
+  },
+  {
+    "ru": "Говядина",
+    "en": "Beef",
+    "former": "Carne de vacuno",
+    "es": "Carne de res"
+  },
+  {
+    "ru": "Горох",
+    "en": "Peas",
+    "former": "Guisantes",
+    "es": "Chícharos"
+  },
+  {
+    "ru": "Грейпфрут",
+    "en": "Grapefruit",
+    "former": "Pomelo",
+    "es": "Toronja"
+  },
+  {
+    "ru": "Грецкий орех",
+    "en": "Walnuts",
+    "former": "Nueces",
+    "es": "Nueces de Castilla"
+  },
+  {
+    "ru": "Грибы",
+    "en": "Mushrooms",
+    "former": "Setas",
+    "es": "Hongos"
+  },
+  {
+    "ru": "Детский сок",
+    "en": "Baby Juice",
+    "former": "Zumo para bebés",
+    "es": "Jugo para bebés"
+  },
+  {
+    "ru": "Детский сок",
+    "en": "Juice for kids",
+    "former": "Zumo infantil",
+    "es": "Jugo infantil"
+  },
+  {
+    "kind": "category",
+    "ru": "Детское питание",
+    "en": "Baby Food",
+    "former": "Alimentación infantil",
+    "es": "Comida para bebés"
+  },
+  {
+    "ru": "Ежевика",
+    "en": "Blackberries",
+    "former": "Moras",
+    "es": "Zarzamoras"
+  },
+  {
+    "ru": "Кабачок",
+    "en": "Squash",
+    "former": "Calabacín",
+    "es": "Calabacita"
+  },
+  {
+    "ru": "Кабачок",
+    "en": "Zucchini",
+    "former": "Calabacín",
+    "es": "Calabacita"
+  },
+  {
+    "ru": "Картофель",
+    "en": "Potato",
+    "former": "Patata",
+    "es": "Papa"
+  },
+  {
+    "ru": "Картофель фри",
+    "en": "French fries",
+    "former": "Patatas fritas",
+    "es": "Papas a la francesa"
+  },
+  {
+    "ru": "Картофельные шкурки с начинкой",
+    "en": "Loaded potato skins",
+    "former": "Pieles de patata rellenas",
+    "es": "Cáscaras de papa rellenas"
+  },
+  {
+    "ru": "Картошка",
+    "en": "Potato",
+    "former": "Patata",
+    "es": "Papa"
+  },
+  {
+    "ru": "Кекс",
+    "en": "Cupcake",
+    "former": "Magdalena",
+    "es": "Cupcake"
+  },
+  {
+    "ru": "Кешью",
+    "en": "Cashews",
+    "former": "Anacardos",
+    "es": "Nueces de la India"
+  },
+  {
+    "ru": "Кленовый сироп",
+    "en": "Maple syrup",
+    "former": "Sirope de arce",
+    "es": "Jarabe de maple"
+  },
+  {
+    "ru": "Клюквенный сок",
+    "en": "Cranberry juice",
+    "former": "Zumo de arándanos rojos",
+    "es": "Jugo de arándanos rojos"
+  },
+  {
+    "ru": "Консервированная кукуруза",
+    "en": "Canned corn",
+    "former": "Maíz en conserva",
+    "es": "Elote enlatado"
+  },
+  {
+    "ru": "Консервированная фасоль",
+    "en": "Canned beans",
+    "former": "Alubias en conserva",
+    "es": "Frijoles enlatados"
+  },
+  {
+    "ru": "Консервированный горошек",
+    "en": "Canned peas",
+    "former": "Guisantes en conserva",
+    "es": "Chícharos enlatados"
+  },
+  {
+    "ru": "Консервы",
+    "en": "Canned Food",
+    "former": "Conservas",
+    "es": "Alimentos enlatados"
+  },
+  {
+    "kind": "category",
+    "ru": "Консервы и готовая еда",
+    "en": "Canned & Ready Food",
+    "former": "Conservas y platos preparados",
+    "es": "Enlatados y comida preparada"
+  },
+  {
+    "ru": "Конфеты",
+    "en": "Candies",
+    "former": "Caramelos",
+    "es": "Dulces"
+  },
+  {
+    "ru": "Конфеты",
+    "en": "Candy",
+    "former": "Caramelos",
+    "es": "Dulces"
+  },
+  {
+    "ru": "Корзина для белья",
+    "en": "Laundry Basket",
+    "former": "Cesta de la ropa",
+    "es": "Canasta de ropa"
+  },
+  {
+    "ru": "Креветки",
+    "en": "Shrimp",
+    "former": "Gambas",
+    "es": "Camarones"
+  },
+  {
+    "ru": "Круассан",
+    "en": "Croissant",
+    "former": "Cruasán",
+    "es": "Croissant"
+  },
+  {
+    "kind": "category",
+    "ru": "Крупы и макароны",
+    "en": "Grains & Pasta",
+    "former": "Cereales y pasta",
+    "es": "Granos y pasta"
+  },
+  {
+    "ru": "Кукуруза",
+    "en": "Corn",
+    "former": "Maíz",
+    "es": "Elote"
+  },
+  {
+    "ru": "Кукурузные хлопья",
+    "en": "Corn flakes",
+    "former": "Copos de maíz",
+    "es": "Hojuelas de maíz"
+  },
+  {
+    "ru": "Курага",
+    "en": "Dried Apricots",
+    "former": "Orejones",
+    "es": "Chabacanos secos"
+  },
+  {
+    "ru": "Лайм",
+    "en": "Lime",
+    "former": "Lima",
+    "es": "Limón verde"
+  },
+  {
+    "ru": "Лампочка",
+    "en": "Light Bulb",
+    "former": "Bombilla",
+    "es": "Foco"
+  },
+  {
+    "ru": "Леденец",
+    "en": "Lollipop",
+    "former": "Piruleta",
+    "es": "Paleta de dulce"
+  },
+  {
+    "ru": "Лимон",
+    "en": "Lemon",
+    "former": "Limón",
+    "es": "Limón amarillo"
+  },
+  {
+    "ru": "Лобстер",
+    "en": "Lobster",
+    "former": "Bogavante",
+    "es": "Langosta"
+  },
+  {
+    "ru": "Лук-порей",
+    "en": "Leeks",
+    "former": "Puerros",
+    "es": "Poros"
+  },
+  {
+    "ru": "Лук-шалот",
+    "en": "Shallots",
+    "former": "Chalotas",
+    "es": "Chalotes"
+  },
+  {
+    "ru": "Льняное семя",
+    "en": "Flaxseed",
+    "former": "Semillas de lino",
+    "es": "Semillas de linaza"
+  },
+  {
+    "ru": "Мармелад",
+    "en": "Gummy candy",
+    "former": "Gominolas",
+    "es": "Gomitas"
+  },
+  {
+    "ru": "Мармелад",
+    "en": "Jelly Candy",
+    "former": "Gominolas",
+    "es": "Gomitas"
+  },
+  {
+    "ru": "Миндальное молоко",
+    "en": "Almond milk",
+    "former": "Bebida de almendras",
+    "es": "Leche de almendras"
+  },
+  {
+    "ru": "Морской окунь",
+    "en": "Sea bass",
+    "former": "Lubina",
+    "es": "Róbalo"
+  },
+  {
+    "ru": "Мюсли",
+    "en": "Granola",
+    "former": "Muesli",
+    "es": "Granola"
+  },
+  {
+    "ru": "Овсяное молоко",
+    "en": "Oat milk",
+    "former": "Bebida de avena",
+    "es": "Leche de avena"
+  },
+  {
+    "kind": "category",
+    "ru": "Орехи и сухофрукты",
+    "en": "Nuts & Dried Fruits",
+    "former": "Frutos secos y fruta deshidratada",
+    "es": "Frutos secos y frutas deshidratadas"
+  },
+  {
+    "ru": "Отбеливатель",
+    "en": "Bleach",
+    "former": "Lejía",
+    "es": "Blanqueador"
+  },
+  {
+    "ru": "Очиститель труб",
+    "en": "Drain cleaner",
+    "former": "Desatascador de tuberías",
+    "es": "Destapador de tuberías"
+  },
+  {
+    "ru": "Паприка",
+    "en": "Paprika",
+    "former": "Pimentón",
+    "es": "Paprika"
+  },
+  {
+    "ru": "Пергамент",
+    "en": "Baking paper",
+    "former": "Papel de horno",
+    "es": "Papel para hornear"
+  },
+  {
+    "ru": "Персик",
+    "en": "Peach",
+    "former": "Melocotón",
+    "es": "Durazno"
+  },
+  {
+    "ru": "Персики",
+    "en": "Peaches",
+    "former": "Melocotones",
+    "es": "Duraznos"
+  },
+  {
+    "ru": "Пирог",
+    "en": "Pie",
+    "former": "Pastel",
+    "es": "Pay"
+  },
+  {
+    "ru": "Пищевая плёнка",
+    "en": "Plastic wrap",
+    "former": "Film transparente",
+    "es": "Plástico transparente para envolver"
+  },
+  {
+    "ru": "Плавленый сыр",
+    "en": "Processed cheese",
+    "former": "Queso fundido",
+    "es": "Queso procesado"
+  },
+  {
+    "ru": "Пластырь",
+    "en": "Bandage",
+    "former": "Tirita",
+    "es": "Curita"
+  },
+  {
+    "ru": "Помада",
+    "en": "Lipstick",
+    "former": "Barra de labios",
+    "es": "Lápiz de labios"
+  },
+  {
+    "ru": "Помело",
+    "en": "Pomelo",
+    "former": "Pampelmusa",
+    "es": "Pomelo"
+  },
+  {
+    "ru": "Пончик",
+    "en": "Donut",
+    "former": "Dónut",
+    "es": "Dona"
+  },
+  {
+    "ru": "Прокладки",
+    "en": "Sanitary pads",
+    "former": "Compresas",
+    "es": "Toallas sanitarias"
+  },
+  {
+    "ru": "Пудинг",
+    "en": "Pudding",
+    "former": "Pudin",
+    "es": "Pudín"
+  },
+  {
+    "ru": "Разрыхлитель",
+    "en": "Baking powder",
+    "former": "Levadura química",
+    "es": "Polvo para hornear"
+  },
+  {
+    "ru": "Ростки маша",
+    "en": "Bean sprouts",
+    "former": "Brotes de soja verde",
+    "es": "Brotes de soya"
+  },
+  {
+    "ru": "Руккола",
+    "en": "Arugula",
+    "former": "Rúcula",
+    "es": "Arúgula"
+  },
+  {
+    "kind": "category",
+    "ru": "Рыба и морепродукты",
+    "en": "Fish & Seafood",
+    "former": "Pescado y marisco",
+    "es": "Pescados y mariscos"
+  },
+  {
+    "ru": "Свекла",
+    "en": "Beetroot",
+    "former": "Remolacha",
+    "es": "Betabel"
+  },
+  {
+    "ru": "Свекла",
+    "en": "Beets",
+    "former": "Remolachas",
+    "es": "Betabeles"
+  },
+  {
+    "ru": "Семечки",
+    "en": "Sunflower seeds",
+    "former": "Pipas de girasol",
+    "es": "Semillas de girasol"
+  },
+  {
+    "ru": "Скумбрия",
+    "en": "Mackerel",
+    "former": "Caballa",
+    "es": "Macarela"
+  },
+  {
+    "ru": "Сладкий картофель",
+    "en": "Sweet potatoes",
+    "former": "Batatas",
+    "es": "Camotes"
+  },
+  {
+    "ru": "Сливки",
+    "en": "Cream",
+    "former": "Nata",
+    "es": "Crema de leche"
+  },
+  {
+    "ru": "Сливки",
+    "en": "Heavy cream",
+    "former": "Nata para montar",
+    "es": "Crema para batir"
+  },
+  {
+    "ru": "Соевое молоко",
+    "en": "Soy milk",
+    "former": "Bebida de soja",
+    "es": "Leche de soya"
+  },
+  {
+    "ru": "Соевый соус",
+    "en": "Soy Sauce",
+    "former": "Salsa de soja",
+    "es": "Salsa de soya"
+  },
+  {
+    "ru": "Сок",
+    "en": "Juice",
+    "former": "Zumo",
+    "es": "Jugo"
+  },
+  {
+    "ru": "Сосиски",
+    "en": "Hot Dog",
+    "former": "Perrito caliente",
+    "es": "Salchichas para hot dog"
+  },
+  {
+    "ru": "Соус Цезарь",
+    "en": "Caesar dressing",
+    "former": "Salsa César",
+    "es": "Aderezo César"
+  },
+  {
+    "ru": "Соус барбекю",
+    "en": "BBQ sauce",
+    "former": "Salsa barbacoa",
+    "es": "Salsa BBQ"
+  },
+  {
+    "ru": "Соус ранч",
+    "en": "Ranch dressing",
+    "former": "Salsa ranch",
+    "es": "Aderezo ranch"
+  },
+  {
+    "ru": "Спички",
+    "en": "Matches",
+    "former": "Cerillas",
+    "es": "Cerillos"
+  },
+  {
+    "ru": "Спортивный напиток",
+    "en": "Sports drink",
+    "former": "Bebida isotónica",
+    "es": "Bebida deportiva"
+  },
+  {
+    "ru": "Средство для стёкол",
+    "en": "Glass cleaner",
+    "former": "Limpiacristales",
+    "es": "Limpiavidrios"
+  },
+  {
+    "ru": "Стейк",
+    "en": "Steak",
+    "former": "Filete",
+    "es": "Bistec"
+  },
+  {
+    "ru": "Стропвафли",
+    "en": "Stroopwafels",
+    "former": "Gofres de caramelo",
+    "es": "Waffles de caramelo"
+  },
+  {
+    "ru": "Стручковая фасоль",
+    "en": "Green beans",
+    "former": "Judías verdes",
+    "es": "Ejotes"
+  },
+  {
+    "ru": "Сухарики",
+    "en": "Croutons",
+    "former": "Picatostes",
+    "es": "Crutones"
+  },
+  {
+    "ru": "Сухарики",
+    "en": "croutons",
+    "former": "Picatostes",
+    "es": "Crutones"
+  },
+  {
+    "ru": "Творог",
+    "en": "Cottage Cheese",
+    "former": "Requesón",
+    "es": "Queso cottage"
+  },
+  {
+    "ru": "Томатная паста",
+    "en": "Tomato Paste",
+    "former": "Concentrado de tomate",
+    "es": "Pasta de tomate"
+  },
+  {
+    "ru": "Томатный сок",
+    "en": "Tomato juice",
+    "former": "Zumo de tomate",
+    "es": "Jugo de tomate"
+  },
+  {
+    "ru": "Торт",
+    "en": "Cake",
+    "former": "Tarta",
+    "es": "Pastel"
+  },
+  {
+    "ru": "Тушёнка",
+    "en": "Canned stewed meat",
+    "former": "Carne guisada en conserva",
+    "es": "Carne guisada enlatada"
+  },
+  {
+    "ru": "Тыквенные семечки",
+    "en": "Pumpkin seeds",
+    "former": "Pipas de calabaza",
+    "es": "Semillas de calabaza"
+  },
+  {
+    "ru": "Устрицы",
+    "en": "Oysters",
+    "former": "Ostras",
+    "es": "Ostiones"
+  },
+  {
+    "ru": "Фарш",
+    "en": "Ground meat",
+    "former": "Carne picada",
+    "es": "Carne molida"
+  },
+  {
+    "ru": "Фарш",
+    "en": "Minced Meat",
+    "former": "Carne picada",
+    "es": "Carne molida"
+  },
+  {
+    "ru": "Хашбраун",
+    "en": "Hash brown patty",
+    "former": "Tortita de patata rallada",
+    "es": "Tortita de papa rallada"
+  },
+  {
+    "kind": "category",
+    "ru": "Хлеб и выпечка",
+    "en": "Bread & Bakery",
+    "former": "Pan y bollería",
+    "es": "Pan y repostería"
+  },
+  {
+    "ru": "Хот-дог",
+    "en": "Hot dog",
+    "former": "Perrito caliente",
+    "es": "Hot dog"
+  },
+  {
+    "ru": "Черника",
+    "en": "Blueberry",
+    "former": "Arándano",
+    "es": "Arándano azul"
+  },
+  {
+    "ru": "Чизкейк",
+    "en": "Cheesecake",
+    "former": "Tarta de queso",
+    "es": "Pay de queso"
+  },
+  {
+    "ru": "Чипсы",
+    "en": "Potato chips",
+    "former": "Patatas fritas de bolsa",
+    "es": "Papas fritas"
+  },
+  {
+    "ru": "Шоколад",
+    "en": "Chocolate bar",
+    "former": "Tableta de chocolate",
+    "es": "Barra de chocolate"
+  },
+  {
+    "ru": "Яблочный сок",
+    "en": "Apple juice",
+    "former": "Zumo de manzana",
+    "es": "Jugo de manzana"
+  }
+]
