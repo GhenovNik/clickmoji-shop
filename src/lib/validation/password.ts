@@ -1,6 +1,7 @@
 import { createTranslator } from 'next-intl';
 import type { Locale } from '@/i18n/config';
 import enAuth from '@/i18n/messages/en/auth.json';
+import esAuth from '@/i18n/messages/es/auth.json';
 import ruAuth from '@/i18n/messages/ru/auth.json';
 
 export const PASSWORD_MIN_LENGTH = 8;
@@ -24,7 +25,7 @@ export function getPasswordIssue(password: string): PasswordIssue | null {
   return null;
 }
 
-const authMessages = { ru: ruAuth, en: enAuth };
+const authMessages = { ru: ruAuth, en: enAuth, es: esAuth };
 
 /**
  * The issue as a sentence in the given language. Callers that have not passed a locale yet keep

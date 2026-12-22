@@ -215,7 +215,7 @@ describe('Home landing page', () => {
     const links = await screen.findAllByRole('link');
     expect(links).toHaveLength(20);
     categories.forEach((category, index) => {
-      expect(links[index]).toHaveAccessibleName(locale === 'en' ? category.nameEn : category.name);
+      expect(links[index]).toHaveAccessibleName(locale === 'ru' ? category.name : category.nameEn);
       expect(links[index]).toHaveAttribute('href', `/categories/${category.id}/products`);
       const image = links[index].querySelector('img');
       expect(image).toHaveAttribute('loading', 'lazy');

@@ -1,0 +1,18 @@
+{
+  "fallbackLink": "Si el botón no funciona, abre este enlace: {url}",
+  "verification": {
+    "subject": "Confirma tu correo electrónico en ClickMoji",
+    "text": "Confirma tu correo electrónico con este enlace: {url}",
+    "heading": "Te damos la bienvenida a ClickMoji",
+    "intro": "Confirma tu correo electrónico para iniciar sesión en tu cuenta.",
+    "button": "Confirmar correo"
+  },
+  "passwordReset": {
+    "subject": "Restablece tu contraseña de ClickMoji",
+    "text": "Enlace para restablecer la contraseña: {url}",
+    "heading": "Restablecer contraseña",
+    "intro": "Has solicitado cambiar tu contraseña de ClickMoji.",
+    "button": "Cambiar contraseña",
+    "expiry": "El enlace es válido durante 1 hora."
+  }
+}

@@ -1,12 +1,13 @@
-import type { CatalogLocale } from '@/lib/product-image';
+import type { Locale } from '@/i18n/config';
+import spanishCatalog from '@/i18n/catalog-es.json';
 
-type LocalizedName = { name: string; nameEn?: string | null };
+export type LocalizedName = { name: string; nameEn?: string | null; nameEs?: string | null };
 
-/** A name per language code. `ru` is the stored Russian name, `en` the English one. */
+/** A name per language code: `ru` is the stored Russian name, `en` and `es` the other two. */
 export type NamesByLocale = Partial<Record<string, string | null | undefined>>;
 
 export type NamePair = {
-  /** Shown large, in the interface language; without a name in it, the Russian one. */
+  /** Shown large: the name in the interface language, or the first filled fallback. */
   primary: string;
   /** The language code `primary` is written in, for `lang` and hyphenation. */
   primaryLang: string;
@@ -15,6 +16,7 @@ export type NamePair = {
 };
 
 const ENGLISH = 'en';
+const SPANISH = 'es';
 const BASE = 'ru';
 
 function filled(value: string | null | undefined) {
@@ -22,38 +24,63 @@ function filled(value: string | null | undefined) {
   return trimmed ? trimmed : undefined;
 }
 
+// Two products may share one name in a language (two Russian ones are both "Cream" in English), so a
+// translation belongs to the exact Russian and English pair, never to one of the two names.
+const pairKey = (ru: string, en: string) => JSON.stringify([ru, en]);
+/** The shipped translations; `spanishName` is the only rule for choosing between them and the row. */
+export const SPANISH_DICTIONARY: readonly { ru: string; en: string; es: string }[] = spanishCatalog;
+const SPANISH_BY_PAIR: ReadonlyMap<string, string> = new Map(
+  SPANISH_DICTIONARY.map(({ ru, en, es }) => [pairKey(ru, en), es])
+);
+
 /**
- * The one display rule for catalogue names. The name in the interface language is big. The English
- * name is a small line under it, and only when the interface is not English, English is filled and
- * it differs from the big name. Other languages follow the same rule as long as they have a name.
+ * The Spanish name of a catalogue entity: the stored one, else the dictionary's for this exact
+ * Russian and English pair, else none. Display and search both ask here, so that a name a person
+ * sees is a name they can find.
+ */
+export function spanishName(names: NamesByLocale): string | undefined {
+  const stored = filled(names[SPANISH]);
+  if (stored) return stored;
+  const ru = filled(names[BASE]);
+  const en = filled(names[ENGLISH]);
+  return ru && en ? SPANISH_BY_PAIR.get(pairKey(ru, en)) : undefined;
+}
+
+/**
+ * The one display rule for catalogue names. The name in the interface language is big; without one,
+ * Spanish shows the English name and every other language the Russian one. The English name is a
+ * small line under it, and only when the interface is not English, English is filled and it differs
+ * from the big name.
  */
 export function namePair(names: NamesByLocale, locale: string): NamePair {
-  const own = filled(names[locale]);
+  const english = filled(names[ENGLISH]);
+  const own = locale === SPANISH ? spanishName(names) : filled(names[locale]);
+  if (!own && locale === SPANISH && english) return { primary: english, primaryLang: ENGLISH };
+
   const primary = own ?? filled(names[BASE]) ?? '';
   const primaryLang = own ? locale : BASE;
-  if (locale === ENGLISH) return { primary, primaryLang };
-
-  const english = filled(names[ENGLISH]);
-  if (!english || english === primary) return { primary, primaryLang };
+  if (locale === ENGLISH || !english || english === primary) return { primary, primaryLang };
   return { primary, primaryLang, secondary: english };
 }
 
-/** The Russian and English names of a catalogue entity, as `namePair` takes them. */
-export function namesOf(entity: LocalizedName): NamesByLocale {
-  return { [BASE]: entity.name, [ENGLISH]: entity.nameEn };
+/** The names of a catalogue entity, as `namePair` takes them. */
+export function namesOf({ name, nameEn, nameEs }: LocalizedName): NamesByLocale {
+  return { [BASE]: name, [ENGLISH]: nameEn, ...(filled(nameEs) && { [SPANISH]: nameEs }) };
 }
 
-export function localizedNamePair(entity: LocalizedName, locale: CatalogLocale): NamePair {
+export function localizedNamePair(entity: LocalizedName, locale: Locale): NamePair {
   return namePair(namesOf(entity), locale);
 }
 
-// Catalogue entities keep the Russian name in `name` and the English one in `nameEn`. English
-// falls back to the Russian name when a translation is missing, Russian never shows English.
-export function localizedName(entity: LocalizedName, locale: CatalogLocale) {
+/** The big name of `namePair`, for labels that show one name. */
+export function localizedName(entity: LocalizedName, locale: Locale) {
   return localizedNamePair(entity, locale).primary;
 }
 
 /** The name of a product that is only proposed so far. */
-export function draftName(draft: { nameRu: string; nameEn: string }, locale: CatalogLocale) {
-  return localizedName({ name: draft.nameRu, nameEn: draft.nameEn }, locale);
+export function draftName(
+  draft: { nameRu: string; nameEn: string; nameEs?: string | null },
+  locale: Locale
+) {
+  return localizedName({ name: draft.nameRu, nameEn: draft.nameEn, nameEs: draft.nameEs }, locale);
 }

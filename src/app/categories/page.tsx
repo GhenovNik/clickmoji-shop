@@ -38,6 +38,7 @@ function CategoriesPageContent() {
           id: 'favorites',
           name: t('categories.favorites'),
           nameEn: t('categories.favorites'),
+          nameEs: t('categories.favorites'),
           emoji: '',
           isCustom: false,
           imageUrl: null,

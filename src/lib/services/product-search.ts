@@ -1,7 +1,9 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { CatalogLocale } from '@/lib/product-image';
+import { namesOf, SPANISH_DICTIONARY, spanishName } from '@/lib/catalog-name';
 import {
   exactByWordOrder,
+  fold,
   FOLDED_LETTERS,
   FOLDED_TO,
   hintWordsOf,
@@ -19,6 +21,13 @@ type SearchDb = Pick<PrismaClient, '$queryRaw' | 'product'>;
 
 const SEARCH_LIMIT = 10;
 const TERMS_PER_QUERY = 50;
+// The characters String.prototype.trim removes that can stand around a typed name.
+const TRIMMED = ' \t\n\r\u00a0';
+const DICTIONARY = {
+  ru: SPANISH_DICTIONARY.map(({ ru }) => ru),
+  en: SPANISH_DICTIONARY.map(({ en }) => en),
+  es: SPANISH_DICTIONARY.map(({ es }) => es),
+};
 const CLASS_ORDER: Record<CardMatch, number> = { exact: 0, words: 1, fuzzy: 2 };
 
 // A product (variantId null) or a variant the database found for one term. `named` tells that its
@@ -29,9 +38,12 @@ type Candidate = {
   variantId: string | null;
   name: string;
   nameEn: string;
+  /** The stored Spanish name, not the resolved one. */
+  nameEs: string | null;
   primaryName: string;
   productName: string;
   productNameEn: string;
+  productNameEs: string | null;
   named: boolean;
   sim_score: number;
   match_priority: number;
@@ -42,6 +54,7 @@ const VARIANT_SELECT = {
   id: true,
   name: true,
   nameEn: true,
+  nameEs: true,
   imageUrl: true,
   imageTextLocale: true,
   localizedImages: true,
@@ -51,7 +64,15 @@ const PRODUCT_SELECT = {
   ...VARIANT_SELECT,
   isCustom: true,
   category: {
-    select: { id: true, name: true, nameEn: true, emoji: true, isCustom: true, imageUrl: true },
+    select: {
+      id: true,
+      name: true,
+      nameEn: true,
+      nameEs: true,
+      emoji: true,
+      isCustom: true,
+      imageUrl: true,
+    },
   },
   variants: { select: VARIANT_SELECT, orderBy: { createdAt: 'asc' } },
 } as const satisfies Prisma.ProductSelect;
@@ -77,41 +98,69 @@ async function findCandidates(
   userId: string | null,
   locale: CatalogLocale
 ): Promise<Candidate[]> {
+  const inSpanish = locale === 'es';
   const input = JSON.stringify(
     terms.map(({ text, index }) => ({
       term: index,
-      text,
+      // Spanish is often typed without accents, so its column is compared without marks.
+      text: inSpanish ? fold(text) : text,
       patterns: productWords(text).map(wordPattern),
     }))
   );
-  const names = (alias: string) => {
-    const [own, other] = locale === 'en' ? ['nameEn', 'name'] : ['name', 'nameEn'];
-    const ownCol = Prisma.raw(`${alias}."${own}"`);
-    const otherCol = Prisma.raw(`${alias}."${other}"`);
-    return Prisma.sql`${ownCol} AS "primary", ${otherCol} AS secondary,
-      ${lowerName(ownCol)} AS "primaryLower", ${lowerName(otherCol)} AS "secondaryLower"`;
+  const folded = (value: Prisma.Sql) =>
+    Prisma.sql`translate(${lowerName(Prisma.sql`normalize(${value}, NFC)`)}, ${FOLDED_LETTERS}, ${FOLDED_TO})`;
+  const trimmed = (value: Prisma.Sql) => Prisma.sql`btrim(${value}, ${TRIMMED})`;
+  // The same rule as `spanishName`: the stored name, else the dictionary's for the exact pair.
+  const spanish = (row: string, dictionary: string) =>
+    Prisma.sql`coalesce(nullif(${trimmed(Prisma.raw(`${row}."nameEs"`))}, ''), ${Prisma.raw(`${dictionary}.es`)}, '')`;
+  const spanishJoin = (row: string, dictionary: string) =>
+    Prisma.sql`LEFT JOIN dictionary ${Prisma.raw(dictionary)}
+      ON ${Prisma.raw(`${dictionary}.ru`)} = ${trimmed(Prisma.raw(`${row}.name`))}
+      AND ${Prisma.raw(`${dictionary}.en`)} = ${trimmed(Prisma.raw(`${row}."nameEn"`))}`;
+  const names = (row: string, dictionary: string) => {
+    const ru = Prisma.raw(`${row}.name`);
+    const en = Prisma.raw(`${row}."nameEn"`);
+    if (inSpanish) {
+      // An English fallback is shown as the big name, but it stays an English match here.
+      const es = spanish(row, dictionary);
+      return Prisma.sql`${folded(es)} AS "primary", ${folded(en)} AS secondary,
+        ${folded(ru)} AS tertiary,
+        ${folded(es)} AS "primaryLower", ${folded(en)} AS "secondaryLower",
+        coalesce(nullif(${es}, ''), nullif(${trimmed(en)}, ''), ${ru}) AS shown`;
+    }
+    const [own, other] = locale === 'en' ? [en, ru] : [ru, en];
+    return Prisma.sql`${own} AS "primary", ${other} AS secondary, NULL::text AS tertiary,
+      ${lowerName(own)} AS "primaryLower", ${lowerName(other)} AS "secondaryLower",
+      ${own} AS shown`;
   };
   // In PostgreSQL's C locale, [:alnum:] matches ASCII only, so keep Russian and Spanish letters.
   const nonWord = Prisma.sql`CASE WHEN lower('ЁÑ') = 'ёñ' THEN '[^[:alnum:]]+' ELSE '[^[:alnum:]а-яёñáéíóúü]+' END`;
   // Must give the same words as productWords: both read the folding table of that module.
   const words = (value: Prisma.Sql) =>
-    Prisma.sql`' ' || regexp_replace(
-      translate(${lowerName(Prisma.sql`normalize(${value}, NFC)`)}, ${FOLDED_LETTERS}, ${FOLDED_TO}),
-      ${nonWord}, ' ', 'g') || ' '`;
+    Prisma.sql`' ' || regexp_replace(${folded(value)}, ${nonWord}, ' ', 'g') || ' '`;
 
   return db.$queryRaw<Candidate[]>`
-    WITH cards AS MATERIALIZED (
-      SELECT p.id AS "productId", NULL::text AS "variantId", p.name, p."nameEn",
-        ${names('p')}, p.name AS "productName", p."nameEn" AS "productNameEn",
-        ${words(Prisma.sql`p.name || ' ' || p."nameEn"`)} AS words
+    WITH dictionary AS (
+      SELECT * FROM unnest(${DICTIONARY.ru}::text[], ${DICTIONARY.en}::text[], ${DICTIONARY.es}::text[])
+        AS d(ru, en, es)
+    ),
+    cards AS MATERIALIZED (
+      SELECT p.id AS "productId", NULL::text AS "variantId", p.name, p."nameEn", p."nameEs",
+        ${names('p', 'pd')}, p.name AS "productName", p."nameEn" AS "productNameEn",
+        p."nameEs" AS "productNameEs",
+        ${words(Prisma.sql`p.name || ' ' || p."nameEn" || ' ' || ${spanish('p', 'pd')}`)} AS words
       FROM products p
+      ${spanishJoin('p', 'pd')}
       WHERE ${visibleProductsSql(userId)}
       UNION ALL
-      SELECT p.id, v.id, v.name, v."nameEn",
-        ${names('v')}, p.name, p."nameEn",
-        ${words(Prisma.sql`p.name || ' ' || p."nameEn" || ' ' || v.name || ' ' || v."nameEn"`)}
+      SELECT p.id, v.id, v.name, v."nameEn", v."nameEs",
+        ${names('v', 'vd')}, p.name, p."nameEn", p."nameEs",
+        ${words(Prisma.sql`p.name || ' ' || p."nameEn" || ' ' || ${spanish('p', 'pd')}
+          || ' ' || v.name || ' ' || v."nameEn" || ' ' || ${spanish('v', 'vd')}`)}
       FROM product_variants v
       INNER JOIN products p ON p.id = v."productId"
+      ${spanishJoin('p', 'pd')}
+      ${spanishJoin('v', 'vd')}
       WHERE ${visibleProductsSql(userId)}
     ),
     terms AS (
@@ -119,22 +168,26 @@ async function findCandidates(
         AS t(term int, text text, patterns text[])
     ),
     found AS (
-      SELECT t.term, c."productId", c."variantId", c.name, c."nameEn", c."primary" AS "primaryName",
-        c."productName", c."productNameEn",
+      SELECT t.term, c."productId", c."variantId", c.name, c."nameEn", c."nameEs",
+        c.shown AS "primaryName", c."productName", c."productNameEn", c."productNameEs",
         (
           strpos(c."primaryLower", t.text) > 0 OR strpos(c."secondaryLower", t.text) > 0
           OR similarity(c."primary", t.text) > 0.3 OR similarity(c.secondary, t.text) > 0.3
+          OR coalesce(strpos(c.tertiary, t.text) > 0 OR similarity(c.tertiary, t.text) > 0.3, false)
         ) AS named,
         (cardinality(t.patterns) > 0 AND c.words ~ ALL(t.patterns)) AS worded,
         GREATEST(
           similarity(c."primary", t.text),
-          similarity(c.secondary, t.text) * 0.9
+          similarity(c.secondary, t.text) * 0.9,
+          similarity(c.tertiary, t.text) * 0.8
         )::float8 AS sim_score,
         CASE
-          WHEN starts_with(c."primaryLower", t.text) THEN 6
-          WHEN starts_with(c."secondaryLower", t.text) THEN 5
+          WHEN starts_with(c."primaryLower", t.text) THEN 7
+          WHEN starts_with(c."secondaryLower", t.text) THEN 6
+          WHEN starts_with(c.tertiary, t.text) THEN 5
           WHEN strpos(c."primaryLower", t.text) > 0 THEN 4
           WHEN strpos(c."secondaryLower", t.text) > 0 THEN 3
+          WHEN strpos(c.tertiary, t.text) > 0 THEN 2
           ELSE 1
         END AS match_priority
       FROM terms t CROSS JOIN cards c
@@ -144,35 +197,101 @@ async function findCandidates(
   `;
 }
 
-function candidateNameWords(candidate: Candidate): string[][] {
-  const names = [candidate.name, candidate.nameEn].map(productWords);
+/**
+ * Which Spanish names count. `none`: the Russian and English ones only, the ranking before Spanish.
+ * `stored`: also the name written on the row, which is a name of the product in any interface.
+ * `shown`: also the dictionary's translation, which is what a person reads in the Spanish interface.
+ */
+type SpanishNames = 'none' | 'stored' | 'shown';
+
+function namesFor(
+  entity: { name: string; nameEn: string; nameEs: string | null },
+  spanish: SpanishNames
+): string[] {
+  const es = {
+    none: undefined,
+    stored: entity.nameEs?.trim(),
+    shown: spanishName(namesOf(entity)),
+  }[spanish];
+  return [entity.name, entity.nameEn, ...(es ? [es] : [])];
+}
+
+const productOf = ({ productName, productNameEn, productNameEs }: Candidate) => ({
+  name: productName,
+  nameEn: productNameEn,
+  nameEs: productNameEs,
+});
+
+function candidateNameWords(candidate: Candidate, spanish: SpanishNames): string[][] {
+  const names = namesFor(candidate, spanish).map(productWords);
   const productNames = candidate.variantId
-    ? [candidate.productName, candidate.productNameEn].map(productWords)
+    ? namesFor(productOf(candidate), spanish).map(productWords)
     : [];
   return [...names, ...names.flatMap((own) => productNames.map((product) => [...product, ...own]))];
 }
 
-function classOf(typed: string[], candidate: Candidate): CardMatch | null {
-  const sets = candidateNameWords(candidate);
+// `exact` and `words` say which Spanish names may give each class.
+type NameRules = { exact: SpanishNames; words: SpanishNames };
+
+function classOf(typed: string[], candidate: Candidate, rules: NameRules): CardMatch | null {
+  const sets = candidateNameWords(candidate, rules.exact);
   if (sets.some((set) => sameWordSet(typed, set))) return 'exact';
   const cardWords = [
-    candidate.name,
-    candidate.nameEn,
-    ...(candidate.variantId ? [candidate.productName, candidate.productNameEn] : []),
+    ...namesFor(candidate, rules.words),
+    ...(candidate.variantId ? namesFor(productOf(candidate), rules.words) : []),
   ].flatMap(productWords);
   if (typed.length > 0 && typed.every((word) => cardWords.some(wordMatcher(word)))) return 'words';
   return candidate.named ? 'fuzzy' : null;
 }
 
 /**
- * The cards of one term, best first. `candidates` are in the order of the former ranking, which
- * stays the order inside a class. A variant is a card of its own only when it matches better than
- * its product; otherwise every variant of "Apple" would answer "apple".
+ * The cards of one term, best first. In the Spanish interface the translation a person reads is a
+ * full name of the card. In Russian and English the former ranking stays as it is; Spanish only
+ * adds cards to it or raises one by its stored name. A translation from the dictionary is not shown
+ * there, so it gives a card that can be rejected and never an exact one.
  */
-function rankCards(term: string, candidates: Candidate[]): RankedCard[] {
+function rankCards(term: string, candidates: Candidate[], locale: CatalogLocale): RankedCard[] {
   const typed = [...new Set(productWords(term))];
+  if (locale === 'es') return rankBy(typed, candidates, { exact: 'shown', words: 'shown' });
+
+  const former = rankBy(typed, candidates, { exact: 'none', words: 'none' });
+  const all = rankBy(typed, candidates, { exact: 'stored', words: 'shown' });
+  const key = (card: RankedCard) => card.variantId ?? card.productId;
+  const named = new Set(all.filter((card) => card.match === 'exact').map(key));
+  const known = new Set(former.map(key));
+  return [
+    ...former.map((card) => (named.has(key(card)) ? { ...card, match: 'exact' as const } : card)),
+    ...all.filter((card) => !known.has(key(card))),
+  ].sort((a, b) => CLASS_ORDER[a.match] - CLASS_ORDER[b.match]);
+}
+
+/**
+ * One translation may name several products ("Pan de centeno"). When nothing but the dictionary makes
+ * the exact cards, they are only offered: a translation alone must not forbid a new product.
+ */
+function withoutSharedTranslation(
+  typed: string[],
+  cards: RankedCard[],
+  rules: NameRules
+): RankedCard[] {
+  if (rules.exact !== 'shown') return cards;
+  const exact = cards.filter((card) => card.match === 'exact');
+  const own = (card: RankedCard) =>
+    candidateNameWords(card, 'stored').some((set) => sameWordSet(typed, set));
+  if (exact.length < 2 || exact.some(own)) return cards;
+  return cards.map((card) =>
+    card.match === 'exact' ? { ...card, match: 'words' as const } : card
+  );
+}
+
+/**
+ * `candidates` are in the order of the database, which stays the order inside a class. A variant is
+ * a card of its own only when it matches better than its product; otherwise every variant of
+ * "Apple" would answer "apple".
+ */
+function rankBy(typed: string[], candidates: Candidate[], rules: NameRules): RankedCard[] {
   const classed = candidates.flatMap((candidate) => {
-    const match = classOf(typed, candidate);
+    const match = classOf(typed, candidate, rules);
     return match ? [{ ...candidate, match }] : [];
   });
   const productClass = new Map(
@@ -186,12 +305,12 @@ function rankCards(term: string, candidates: Candidate[]): RankedCard[] {
   const products = classed.filter(
     (card) => !card.variantId && !(card.match === 'fuzzy' && withVariant.has(card.productId))
   );
-  const combined = [...variants, ...products];
+  const combined = withoutSharedTranslation(typed, [...variants, ...products], rules);
   // Check exact word-set collisions across all candidates before SEARCH_LIMIT (FR-4).
   const winners = exactByWordOrder(
     typed,
     combined.filter((card) => card.match === 'exact'),
-    candidateNameWords
+    (card) => candidateNameWords(card, rules.exact)
   );
   const ranked = (
     winners
@@ -250,7 +369,7 @@ export async function searchManyProducts({
       else byTerm.set(candidate.term, [candidate]);
     }
     chunk.forEach((text, index) =>
-      rankedByTerm.set(text, rankCards(text, byTerm.get(index) ?? []))
+      rankedByTerm.set(text, rankCards(text, byTerm.get(index) ?? [], locale))
     );
   }
 
@@ -276,7 +395,8 @@ export async function searchManyProducts({
 /**
  * The only catalogue search (AGE-1979, FR-1): the search box, the hints of the "add product" form
  * and of the import window, and the checks before a paid AI call all use it. It looks at product
- * and variant names in both languages; a match in the interface language ranks first in its class.
+ * and variant names in all three languages; a match in the interface language ranks first in its
+ * class.
  */
 export async function searchProducts({
   term,

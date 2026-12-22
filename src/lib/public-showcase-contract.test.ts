@@ -30,9 +30,9 @@ describe('public showcase contract', () => {
 
     expect(readme).not.toMatch(CYRILLIC);
     expect(readme).toContain('English by default');
-    expect(readme).toContain('current application UI is Russian-first');
+    expect(readme).toContain('in English, Russian or Spanish');
     expect(localization).toContain('Default locale: `en`');
-    expect(localization).toContain('Supported locales: `en` and `ru`');
+    expect(localization).toContain('Supported locales: `en`, `ru` and `es`');
   });
 
   it('keeps source comments in English while user-facing Russian copy remains allowed', () => {

@@ -15,7 +15,7 @@ export interface ProductCreateDraftFormProps {
   /** The server's proposed draft for `initialName`. */
   draft: ProposedProductDraft;
   /** Categories from the existing catalogue source, if loaded. */
-  categories: Pick<CatalogCategory, 'id' | 'name' | 'nameEn'>[];
+  categories: Pick<CatalogCategory, 'id' | 'name' | 'nameEn' | 'nameEs'>[];
   /** True while categories are being fetched. */
   categoriesLoading?: boolean;
   /** Fallback category label when `categories` does not contain `draft.categoryId`. */
@@ -78,12 +78,13 @@ export function ProductCreateDraftForm({
             id: draftCategoryId,
             name: fallbackCategoryName ?? draftCategoryId,
             nameEn: fallbackCategoryName ?? draftCategoryId,
+            nameEs: fallbackCategoryName ?? draftCategoryId,
           },
           ...categories,
         ];
   const proposedLabel = draftName(draft, locale);
   const { secondary: secondaryName } = namePair(
-    namesOf({ name: draft.nameRu, nameEn: draft.nameEn }),
+    namesOf({ name: draft.nameRu, nameEn: draft.nameEn, nameEs: draft.nameEs }),
     locale
   );
 
@@ -160,7 +161,8 @@ export function ProductCreateDraftForm({
             type="button"
             onClick={() => {
               if (!categoryId) return;
-              onConfirm({ nameRu: draft.nameRu, nameEn: draft.nameEn, categoryId });
+              const { nameRu, nameEn, nameEs } = draft;
+              onConfirm({ nameRu, nameEn, categoryId, ...(nameEs && { nameEs }) });
             }}
             disabled={busy || !categoryId}
             className={primaryButtonClass}

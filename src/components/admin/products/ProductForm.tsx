@@ -12,10 +12,14 @@ import type { PictureEdit as LocalizedImageEdit } from '@/lib/picture-storage';
 import EmojiPicker from '../shared/EmojiPicker';
 import ImagePreviewButton from '../shared/ImagePreviewButton';
 
+// The server checks the same limit (AI_INPUT_LIMITS.MAX_PRODUCT_NAME_LENGTH).
+const MAX_NAME_LENGTH = 120;
+
 interface Product {
   id: string;
   name: string;
   nameEn: string;
+  nameEs?: string | null;
   isCustom: boolean;
   imageUrl: string | null;
   imageTextLocale?: string | null;
@@ -29,12 +33,14 @@ interface ProductVariant {
   id?: string;
   name: string;
   nameEn: string;
+  nameEs?: string | null;
 }
 
 interface Category {
   id: string;
   name: string;
   nameEn?: string | null;
+  nameEs?: string | null;
   emoji: string;
   isCustom: boolean;
   imageUrl: string | null;
@@ -56,6 +62,7 @@ export interface ProductFormHandle {
 type FormState = {
   name: string;
   nameEn: string;
+  nameEs: string;
   categoryId: string;
   isCustom: boolean;
   imageUrl: string;
@@ -109,6 +116,7 @@ export default function ProductForm({
   const [initialData] = useState<FormState>(() => ({
     name: product?.name || '',
     nameEn: product?.nameEn || '',
+    nameEs: product?.nameEs || '',
     categoryId: product?.categoryId || '',
     isCustom: product?.isCustom || false,
     imageUrl: product?.imageUrl || '',
@@ -152,6 +160,7 @@ export default function ProductForm({
         hasNewPicture ||
         formData.name !== initialData.name ||
         formData.nameEn !== initialData.nameEn ||
+        formData.nameEs !== initialData.nameEs ||
         formData.categoryId !== initialData.categoryId ||
         formData.isCustom !== initialData.isCustom ||
         formData.imageTextLocale !== initialData.imageTextLocale ||
@@ -410,6 +419,21 @@ export default function ProductForm({
             className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-gray-900"
             required
           />
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            {t('shared.nameEs')}
+            <input
+              type="text"
+              lang="es"
+              value={formData.nameEs}
+              onChange={(e) => setFormData({ ...formData, nameEs: e.target.value })}
+              maxLength={MAX_NAME_LENGTH}
+              className="mt-1 w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-gray-900 font-normal"
+            />
+          </label>
+          <p className="text-xs text-gray-500">{t('shared.spanishHint')}</p>
         </div>
 
         <div ref={dropdownRef} className="relative">
@@ -704,7 +728,7 @@ export default function ProductForm({
         ) : (
           <div className="space-y-3">
             {(formData.variants || []).map((variant, index) => (
-              <div key={variant.id || index} className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div key={variant.id || index} className="grid grid-cols-1 md:grid-cols-4 gap-3">
                 <input
                   type="text"
                   placeholder={t('shared.nameRu')}
@@ -717,6 +741,16 @@ export default function ProductForm({
                   placeholder={t('shared.nameEn')}
                   value={variant.nameEn}
                   onChange={(e) => updateVariant(index, 'nameEn', e.target.value)}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-gray-900"
+                />
+                <input
+                  type="text"
+                  lang="es"
+                  placeholder={t('shared.nameEs')}
+                  aria-label={t('shared.nameEs')}
+                  value={variant.nameEs ?? ''}
+                  onChange={(e) => updateVariant(index, 'nameEs', e.target.value)}
+                  maxLength={MAX_NAME_LENGTH}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg text-gray-900"
                 />
                 <button

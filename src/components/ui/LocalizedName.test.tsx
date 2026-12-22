@@ -44,6 +44,26 @@ describe('LocalizedName', () => {
     expect(container.textContent).toBe('Ketchup');
   });
 
+  it('in Spanish draws the Spanish name big and the English name small', () => {
+    const { container } = renderWithIntl(<LocalizedName names={namesOf(zucchini)} locale="es" />, {
+      locale: 'es',
+    });
+
+    expect(screen.getByText('Calabacín').getAttribute('lang')).toBe('es');
+    expect(screen.getByText('Zucchini').getAttribute('lang')).toBe('en');
+    expect(container.textContent).toBe('CalabacínZucchini');
+  });
+
+  it('in Spanish without a translation prints the English name once, marked as English', () => {
+    const { container } = renderWithIntl(
+      <LocalizedName names={namesOf({ name: 'Тархун', nameEn: 'Tarragon' })} locale="es" />,
+      { locale: 'es' }
+    );
+
+    expect(screen.getByText('Tarragon').getAttribute('lang')).toBe('en');
+    expect(container.textContent).toBe('Tarragon');
+  });
+
   it('draws an invented language big and the English name small', () => {
     const { container } = renderWithIntl(
       <LocalizedName names={{ ru: 'Кабачок', en: 'Zucchini', zz: 'Zuqqini' }} locale="zz" />

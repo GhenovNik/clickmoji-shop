@@ -1,7 +1,8 @@
 import { useLocale } from 'next-intl';
 import { ProductImage } from '@/components/ui/ProductImage';
-import { localizedName } from '@/lib/catalog-name';
-import { cardId, cardImageUrl, cardName, type ProductCard } from '@/lib/product-card';
+import { LocalizedName, VariantSuffix } from '@/components/ui/LocalizedName';
+import { namesOf } from '@/lib/catalog-name';
+import { cardId, cardImageUrl, type ProductCard } from '@/lib/product-card';
 
 /** Existing products and variants to choose from; a tap takes the card. */
 export function ProductCardList({
@@ -31,10 +32,23 @@ export function ProductCardList({
             >
               <ProductImage src={imageUrl} alt="" size={40} className="h-10 w-10 shrink-0" />
               <span className="min-w-0 flex-1 wrap-break-word">
-                <span className="block font-medium text-gray-900">{cardName(card, locale)}</span>
-                <span className="block text-sm text-gray-500">
-                  {localizedName(card.category, locale)}
-                </span>
+                <LocalizedName
+                  names={namesOf(card)}
+                  locale={locale}
+                  primaryOnly
+                  primaryClassName="block font-medium text-gray-900"
+                  suffix={
+                    card.matchedVariant && (
+                      <VariantSuffix names={namesOf(card.matchedVariant)} locale={locale} />
+                    )
+                  }
+                />
+                <LocalizedName
+                  names={namesOf(card.category)}
+                  locale={locale}
+                  primaryOnly
+                  primaryClassName="block text-sm text-gray-500"
+                />
               </span>
               <span aria-hidden className="text-xl font-semibold text-green-700">
                 +

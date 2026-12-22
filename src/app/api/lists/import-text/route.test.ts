@@ -973,6 +973,22 @@ describe('FR-10: what a step has done is known to every instance', () => {
       expect(doubles.prompts).toHaveLength(1);
     });
 
+    // With the test of a Gemini 400 above: the two messages that were Spanish before the interface was
+    // (#229) keep their wording, and now the rest of the import answers in Spanish as well.
+    it('answers an unknown outcome in Spanish', async () => {
+      steps().fail = (operation) => operation === 'parse';
+      loseParse();
+      const first = await send({ text: 'тархун', locale: 'es' });
+      expect(first.status).toBe(503);
+      expect(first.body).toEqual({
+        code: 'IMPORT_AI_UNKNOWN',
+        error: 'No se sabe si se terminó de reconocer la lista.',
+      });
+      expect((await send({ text: ' ', locale: 'es' })).body).toEqual({
+        error: 'Introduce el texto de la lista',
+      });
+    });
+
     it('does not confirm an AI-only failure if its outcome could not be saved', async () => {
       const request = { requestId: newImportRequestId(), text: 'тархун' };
       steps().fail = (operation) => operation === 'parse';

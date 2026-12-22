@@ -2054,9 +2054,10 @@ Execute using `tsx`:
 - Categories: `npx tsx scripts/db-categories.ts --help`
   - `add-age-2039-categories` adds the AGE-2039 sections (Автотовары, Сад и двор, Праздники,
     Спорт и фитнес; Unicode emoji icons). A plan places them right after the highest order of the
-    other categories (max + 1 … max + 4; 20–23 on the verified copy). Their Spanish names live only
-    in `AGE_2039_CATEGORIES` and in the import kit manifest: the schema has no Spanish column. The
-    address comes only from `AGE2039_DATABASE_URL`. Every run uses its own folder (`--run DIR`):
+    other categories (max + 1 … max + 4; 20–23 on the verified copy). This command does not write
+    their Spanish names: the `nameEs` column stays empty and `src/i18n/catalog-es.json` translates
+    them. The address comes only from `AGE2039_DATABASE_URL`. Every run uses its own folder
+    (`--run DIR`):
     1. Without `--apply` the command plans inside a read-only transaction and writes
        `categories-preview.json`: the exact plan and its SHA-256, the target (as a hash), a run id,
        the rollback dump SHA-256 and the prior wave reports.
@@ -2112,6 +2113,7 @@ Execute using `tsx`:
 
 - Primary catalog image audit: `vercel env run -e production -- npm run audit:catalog-images` (read-only DB check + actual HTTP `GET` image verification within bounded time/bytes, rejecting non-200, `HEAD`/`GET` mismatches, and non-image/HTML payloads; prints only item names, HTTP/status codes, and aggregate counts)
 - Report of shared products and variants without an own picture: `vercel env run -e production -- npm run --silent report:missing-pictures > report.md` (Markdown totals and a list by category; runs in a `READ ONLY` transaction, reads the address only from `DATABASE_URL`, never prints it, and exits with code 1 when the report is incomplete; a variant that shows its product's picture is still listed)
+- Report of catalogue names without a Spanish one: `vercel env run -e production -- npm run --silent report:spanish-names` from a clean checkout without `.env*` files and without an exported `DATABASE_URL`, because local values override the Production ones (a Markdown table of numbers for products, variants and categories: total, blank `nameEs`, and of those not in `src/i18n/catalog-es.json`, split into shown in English and in Russian; runs in a `READ ONLY` transaction, prints no names and never the address; needs the migration `20261222120000_add_spanish_names`)
 - Primary catalog image repair: `vercel env run -e production -- npm run db:repair-catalog-images -- --plan <plan.json>` (dry-run by default; validates replacement URLs against the storefront `next.config.ts` `remotePatterns` contract before HTTP/DB, requires proven `404`/`410` absence on old URLs and `GET` 200 image bytes on new URLs, and treats `429`/`503`/ambiguous states as `UNKNOWN`; add `--apply` for atomic `Serializable` update)
 
 ### Managed local database targets

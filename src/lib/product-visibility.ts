@@ -76,6 +76,7 @@ export function keepSnapshotVariant<
     variantId: null,
     variantName: null,
     variantNameEn: null,
+    variantNameEs: null,
     // Present only where the caller read it (the account export).
     ...('variantEmoji' in item && { variantEmoji: null }),
   };

@@ -52,3 +52,14 @@ export function LocalizedName({
     </span>
   );
 }
+
+/** A variant after its product's big name; the two may be shown in different languages. */
+export function VariantSuffix({ names, locale }: Pick<LocalizedNameProps, 'names' | 'locale'>) {
+  const { primary, primaryLang } = namePair(names, locale);
+  return (
+    <>
+      {' ('}
+      <span lang={primaryLang}>{primary}</span>)
+    </>
+  );
+}

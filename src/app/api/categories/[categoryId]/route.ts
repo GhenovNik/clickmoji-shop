@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
 import { prisma } from '@/lib/prisma';
+import { AI_INPUT_LIMITS } from '@/lib/ai-input-validation';
+import { spanishEdit, validSpanishEdits } from '@/lib/spanish-edit';
 import { requireAdmin } from '@/lib/auth-guards';
 import { lockCategoryOrder, swapCategoryPosition } from '@/lib/services/category-order';
 
@@ -21,6 +23,17 @@ export async function PUT(
     const body = await request.json();
     const { name, nameEn, emoji, order, isCustom, imageUrl } = body;
 
+    if (!validSpanishEdits(body)) {
+      return NextResponse.json(
+        {
+          error: await apiText(request, 'spanishName', {
+            max: AI_INPUT_LIMITS.MAX_PRODUCT_NAME_LENGTH,
+          }),
+        },
+        { status: 400 }
+      );
+    }
+
     // One transaction: a failed save (a taken name) leaves every category where it was.
     const category = await prisma.$transaction(async (tx) => {
       if (order !== undefined) {
@@ -33,6 +46,7 @@ export async function PUT(
         data: {
           ...(name && { name }),
           ...(nameEn && { nameEn }),
+          ...spanishEdit(body.nameEs),
           ...(emoji && { emoji }),
           ...(order !== undefined && { order }),
           ...(isCustom !== undefined && { isCustom }),

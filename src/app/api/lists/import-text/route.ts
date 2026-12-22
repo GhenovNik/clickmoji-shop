@@ -1,6 +1,4 @@
 import { NextResponse } from 'next/server';
-import { resolveLocale } from '@/i18n/config';
-import esApi from '@/i18n/messages/es/api.json';
 import {
   AI_INPUT_LIMITS,
   AiInputTooLargeError,
@@ -16,7 +14,6 @@ import {
   checkRateLimit,
   getRequestLocale,
   getServerTranslator,
-  localePreferences,
   rateLimitResponse,
 } from '@/lib/auth-security';
 import { markLocalizedApiError } from '@/lib/api-error-source';
@@ -73,12 +70,9 @@ export async function POST(request: Request) {
 }
 
 function recognitionError(request: Request, outcome: 'failed' | 'unknown') {
-  // Spanish is available for these errors, not for the rest of the import UI.
-  const locale = resolveLocale(...localePreferences(request.headers), ['es']);
+  const t = getServerTranslator(getRequestLocale(request));
   const code = outcome === 'failed' ? 'IMPORT_AI_FAILED' : 'IMPORT_AI_UNKNOWN';
-  const key = outcome === 'failed' ? 'aiFailed' : 'aiUnknown';
-  const error =
-    locale === 'es' ? esApi.import[key] : getServerTranslator(locale)(`api.import.${key}`);
+  const error = t(outcome === 'failed' ? 'api.import.aiFailed' : 'api.import.aiUnknown');
   return NextResponse.json({ code, error }, { status: 503 });
 }
 
@@ -154,7 +148,7 @@ async function importListText(request: Request) {
     }
 
     const categories = await prisma.category.findMany({
-      select: { id: true, name: true, nameEn: true, order: true },
+      select: { id: true, name: true, nameEn: true, nameEs: true, order: true },
       orderBy: { order: 'asc' },
     });
     const context: ImportContext = {

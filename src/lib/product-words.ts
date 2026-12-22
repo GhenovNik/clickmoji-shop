@@ -13,7 +13,8 @@ const folding = new Map([...FOLDED_LETTERS].map((letter, index) => [letter, FOLD
 // A prefix shorter than this reaches a synonym too easily ("ma" would mean "manzana" and "apple").
 const MIN_SYNONYM_PREFIX = 3;
 
-function fold(value: string): string {
+/** Lower case without marks, the way every word of a name is compared. */
+export function fold(value: string): string {
   return value
     .normalize('NFC')
     .toLowerCase()

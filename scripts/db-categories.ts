@@ -56,7 +56,8 @@ const commands: Command[] = [
  * AGE-2039: sections for the 84 AGE-1465 products that fit no existing category. A plan places them,
  * in this order, right after the highest existing order (max + 1 … max + 4; 20–23 on the verified
  * catalog copy, whose highest order is 19). Icons are Unicode emoji like most current sections.
- * `nameEs` is not stored in the database: the schema has no Spanish column (see INV-2 in AGE-2039).
+ * `nameEs` is not written by this command (INV-2 in AGE-2039): the `nameEs` column stays empty and
+ * `src/i18n/catalog-es.json` holds the same translations for the shop.
  */
 export const AGE_2039_CATEGORIES: readonly CategorySectionDefinition[] = [
   { name: 'Автотовары', nameEn: 'Automotive', nameEs: 'Automotriz', emoji: '🚗' },

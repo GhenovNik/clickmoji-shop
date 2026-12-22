@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { localizedImagesOf } from '@/lib/product-image';
 import { legacyEnglishOf } from '@/lib/picture-storage';
+import type { Locale } from '@/i18n/config';
 import { normalizeEmail } from '@/lib/auth-security';
 import {
   keepSnapshotVariant,
@@ -15,7 +16,8 @@ import {
 export const ACCOUNT_DELETE_PHRASES = {
   ru: 'удалить',
   en: 'delete',
-} as const;
+  es: 'eliminar',
+} as const satisfies Record<Locale, string>;
 
 function emailLookupFilter(email: string) {
   const normalized = normalizeEmail(email);
@@ -133,6 +135,7 @@ const exportCategorySelect = {
   id: true,
   name: true,
   nameEn: true,
+  nameEs: true,
   emoji: true,
 } as const;
 
@@ -140,6 +143,7 @@ const exportProductSelect = {
   id: true,
   name: true,
   nameEn: true,
+  nameEs: true,
   emoji: true,
   isCustom: true,
   imageUrl: true,
@@ -153,6 +157,7 @@ const exportVariantSelect = {
   id: true,
   name: true,
   nameEn: true,
+  nameEs: true,
   emoji: true,
   imageUrl: true,
   imageTextLocale: true,
@@ -196,6 +201,7 @@ function sameProductVariant<T extends ExportVariantRow & { productId: string }>(
     id: variant.id,
     name: variant.name,
     nameEn: variant.nameEn,
+    nameEs: variant.nameEs,
     emoji: variant.emoji,
     imageUrl: variant.imageUrl,
     imageTextLocale: variant.imageTextLocale,
@@ -207,6 +213,7 @@ type ExportVariantRow = {
   id: string;
   name: string;
   nameEn: string;
+  nameEs: string | null;
   emoji: string;
   imageUrl: string | null;
   imageTextLocale: string | null;
@@ -279,15 +286,18 @@ export async function exportAccountData(userId: string) {
                 variantId: true,
                 productName: true,
                 productNameEn: true,
+                productNameEs: true,
                 productEmoji: true,
                 productImageUrl: true,
                 imageTextLocale: true,
                 localizedImages: true,
                 categoryName: true,
                 categoryNameEn: true,
+                categoryNameEs: true,
                 isCustom: true,
                 variantName: true,
                 variantNameEn: true,
+                variantNameEs: true,
                 variantEmoji: true,
                 note: true,
                 isPurchased: true,
@@ -442,7 +452,7 @@ export type DeleteAccountResult =
 export function isValidDeleteConfirmationPhrase(confirmation: string | undefined): boolean {
   if (typeof confirmation !== 'string') return false;
   const normalized = confirmation.trim().toLowerCase();
-  return normalized === ACCOUNT_DELETE_PHRASES.en || normalized === ACCOUNT_DELETE_PHRASES.ru;
+  return Object.values<string>(ACCOUNT_DELETE_PHRASES).includes(normalized);
 }
 
 class AccountDeleteAbortedError extends Error {

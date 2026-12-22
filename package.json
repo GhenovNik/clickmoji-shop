@@ -57,6 +57,7 @@
     "audit:catalog-images": "tsx scripts/audit-catalog-images.ts",
     "check:category-images": "tsx scripts/check-category-image-urls.ts",
     "report:missing-pictures": "tsx scripts/report-missing-pictures.ts",
+    "report:spanish-names": "tsx scripts/report-spanish-names.ts",
     "db:repair-catalog-images": "tsx scripts/repair-catalog-images.ts",
     "test:repair-catalog-postgres": "tsx scripts/test-catalog-image-repair-postgres.ts",
     "check": "prisma generate && npm run typecheck && npm run lint && npm run test",

@@ -14,6 +14,7 @@ interface Category {
   id: string;
   name: string;
   nameEn: string;
+  nameEs?: string | null;
   emoji: string;
   isCustom: boolean;
   imageUrl: string | null;
@@ -27,6 +28,7 @@ interface Product {
   id: string;
   name: string;
   nameEn: string;
+  nameEs?: string | null;
   isCustom: boolean;
   imageUrl: string | null;
   categoryId: string;

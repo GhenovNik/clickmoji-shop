@@ -6,7 +6,13 @@ import { nameKey } from '@/lib/product-words';
 // these rules. The browser only shows the answer and sends back what the person pressed.
 
 /** A new product the AI proposed and nobody has created yet. */
-export type ProductDraft = { nameRu: string; nameEn: string; categoryId: string };
+export type ProductDraft = {
+  nameRu: string;
+  nameEn: string;
+  categoryId: string;
+  /** What the person typed in the Spanish interface. Only smart-create proposes and saves it. */
+  nameEs?: string;
+};
 
 /** An explicit press: "none of the shown cards is it, create this one". */
 export type Confirmation = {
@@ -52,7 +58,12 @@ export function mergeCards(...lists: ProductCard[][]): ProductCard[] {
 
 function sameDraft(a: ProductDraft | undefined, b: ProductDraft | undefined): boolean {
   if (!a || !b) return a === b;
-  return a.nameRu === b.nameRu && a.nameEn === b.nameEn && a.categoryId === b.categoryId;
+  return (
+    a.nameRu === b.nameRu &&
+    a.nameEn === b.nameEn &&
+    a.nameEs === b.nameEs &&
+    a.categoryId === b.categoryId
+  );
 }
 
 /**

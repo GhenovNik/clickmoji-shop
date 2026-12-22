@@ -16,6 +16,25 @@ describe('sortByDisplayedName', () => {
     expect(sorted.map((item) => item.id)).toEqual(['apple', 'banana', 'watermelon', 'cherry']);
   });
 
+  it('es: sorts by the displayed name, with ñ after n and accents ignored', () => {
+    const spanish = [
+      { id: 'zoo', name: 'А', nameEn: 'Alpha', nameEs: 'Zumo' },
+      { id: 'n-tilde', name: 'Б', nameEn: 'Beta', nameEs: 'Ñoquis' },
+      { id: 'n', name: 'В', nameEn: 'Gamma', nameEs: 'Nueces' },
+      { id: 'dictionary', name: 'Банан', nameEn: 'Banana', nameEs: null },
+      { id: 'english', name: 'Г', nameEn: 'Oat', nameEs: ' ' },
+      { id: 'accent', name: 'Д', nameEn: 'Delta', nameEs: 'Árbol' },
+    ];
+    expect(sortByDisplayedName(spanish, 'es').map((item) => item.id)).toEqual([
+      'accent',
+      'n',
+      'n-tilde',
+      'english',
+      'dictionary',
+      'zoo',
+    ]);
+  });
+
   it('ru: keeps the database order', () => {
     expect(sortByDisplayedName(products, 'ru')).toBe(products);
   });

@@ -9,12 +9,14 @@ import type { ProductDraft } from '@/lib/product-choice';
 export type ProposedProductDraft = {
   nameRu: string;
   nameEn: string;
+  /** The name typed in the Spanish interface; it is saved with the confirmed draft only. */
+  nameEs?: string;
   categoryId?: string;
 };
 
 /** Stable React key for a confirmation form tied to one query and proposal. */
 export function draftFormKey(name: string, draft: ProposedProductDraft): string {
-  return `${name}:${draft.nameRu}:${draft.nameEn}:${draft.categoryId ?? ''}`;
+  return [name, draft.nameRu, draft.nameEn, draft.nameEs ?? '', draft.categoryId ?? ''].join(':');
 }
 
 /** What the server asks for instead of creating. It belongs to `name` only. */
@@ -27,7 +29,12 @@ export type CreateChoice = {
   draft?: ProposedProductDraft;
 };
 
-export type CreatedProduct = { id: string; name: string; nameEn?: string | null };
+export type CreatedProduct = {
+  id: string;
+  name: string;
+  nameEn?: string | null;
+  nameEs?: string | null;
+};
 
 export type SmartCreateResult =
   | { kind: 'created'; product: CreatedProduct; emojiOffer?: PendingEmojiOffer }

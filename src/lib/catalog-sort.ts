@@ -1,13 +1,12 @@
-import { localizedName } from '@/lib/catalog-name';
+import { isLocale } from '@/i18n/config';
+import { localizedName, type LocalizedName } from '@/lib/catalog-name';
 
-type Named = { name: string; nameEn?: string | null };
-
-// English compares what the visitor sees; Russian and anything unrecognised keep the database
-// order, which `orderBy: { name: 'asc' }` already provides. Non-en input is returned untouched.
-export function sortByDisplayedName<T extends Named>(products: T[], locale: string): T[] {
-  if (locale !== 'en') return products;
-  const collator = new Intl.Collator('en', { sensitivity: 'base' });
+// English and Spanish compare what the visitor sees; Russian and anything unrecognised keep the
+// database order, which `orderBy: { name: 'asc' }` already provides, and return the same array.
+export function sortByDisplayedName<T extends LocalizedName>(products: T[], locale: string): T[] {
+  if (!isLocale(locale) || locale === 'ru') return products;
+  const collator = new Intl.Collator(locale, { sensitivity: 'base' });
   return [...products].sort((a, b) =>
-    collator.compare(localizedName(a, 'en'), localizedName(b, 'en'))
+    collator.compare(localizedName(a, locale), localizedName(b, locale))
   );
 }

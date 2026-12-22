@@ -147,3 +147,21 @@ it('keeps the icon of a category', () => {
   renderWithIntl(<ProductsTable products={[bare]} onEdit={vi.fn()} onDelete={vi.fn()} />);
   expect(screen.getAllByText('🧺').length).toBeGreaterThan(0);
 });
+
+// AGE-2095: the picture follows its own fallback, whatever language the name is shown in.
+it('shows an English-only picture and the Spanish name in the Spanish interface', () => {
+  const picture = { imageUrl: null, localizedImages: { en: '/milk-en.png' } };
+  const { container } = renderWithIntl(
+    <ProductCard
+      product={{ ...bare, ...picture }}
+      isSelected={false}
+      isFavorite={false}
+      showFavorite
+      onToggle={vi.fn()}
+      onToggleFavorite={vi.fn()}
+    />,
+    { locale: 'es' }
+  );
+  expect(container.querySelector('img')?.getAttribute('src')).toContain('milk-en.png');
+  expect(screen.getByText('Leche')).toHaveAttribute('lang', 'es');
+});

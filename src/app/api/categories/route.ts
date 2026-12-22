@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
 import { prisma } from '@/lib/prisma';
+import { AI_INPUT_LIMITS } from '@/lib/ai-input-validation';
+import { spanishEdit, validSpanishEdits } from '@/lib/spanish-edit';
 import { requireAdmin } from '@/lib/auth-guards';
 import { freeCategoryPosition, lockCategoryOrder } from '@/lib/services/category-order';
 
@@ -52,6 +54,17 @@ export async function POST(request: Request) {
       );
     }
 
+    if (!validSpanishEdits(body)) {
+      return NextResponse.json(
+        {
+          error: await apiText(request, 'spanishName', {
+            max: AI_INPUT_LIMITS.MAX_PRODUCT_NAME_LENGTH,
+          }),
+        },
+        { status: 400 }
+      );
+    }
+
     // Shift existing positions and create the category atomically.
     const category = await prisma.$transaction(async (tx) => {
       await lockCategoryOrder(tx);
@@ -62,6 +75,7 @@ export async function POST(request: Request) {
         data: {
           name,
           nameEn,
+          ...spanishEdit(body.nameEs),
           emoji,
           order,
           isCustom: isCustom || false,

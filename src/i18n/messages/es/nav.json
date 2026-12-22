@@ -1,0 +1,15 @@
+{
+  "home": "Inicio",
+  "lists": "Listas",
+  "categories": "Categorías",
+  "catalog": "Catálogo",
+  "favorites": "Favoritos",
+  "history": "Historial",
+  "account": "Cuenta",
+  "login": "Iniciar sesión",
+  "register": "Registrarse",
+  "guest": "Invitado",
+  "logout": "Cerrar sesión",
+  "admin": "Administración",
+  "switchLanguage": "Cambiar idioma"
+}

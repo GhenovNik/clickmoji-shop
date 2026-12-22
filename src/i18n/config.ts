@@ -1,8 +1,8 @@
-export const locales = ['ru', 'en'] as const;
+export const locales = ['ru', 'en', 'es'] as const;
 export type Locale = (typeof locales)[number];
 
-// The docs/localization.md contract: English by default, Russian fully supported. A visitor
-// without a saved choice gets the first supported language of the browser.
+// The docs/localization.md contract: English by default, Russian and Spanish fully supported.
+// A visitor without a saved choice gets the first supported language of the browser.
 export const defaultLocale: Locale = 'en';
 export const LOCALE_COOKIE = 'NEXT_LOCALE';
 
@@ -10,15 +10,11 @@ export function isLocale(value: unknown): value is Locale {
   return typeof value === 'string' && (locales as readonly string[]).includes(value);
 }
 
-// A single API message can support more languages than the full application.
-export function resolveLocale<T extends string = never>(
+export function resolveLocale(
   cookieValue: string | undefined,
-  acceptLanguage: string | null,
-  extra: readonly T[] = []
-): Locale | T {
-  const supported = (value: string | undefined): value is Locale | T =>
-    isLocale(value) || extra.some((language) => language === value);
-  if (supported(cookieValue)) return cookieValue;
+  acceptLanguage: string | null
+): Locale {
+  if (isLocale(cookieValue)) return cookieValue;
 
   const preferred = (acceptLanguage ?? '')
     .split(',')
@@ -33,5 +29,5 @@ export function resolveLocale<T extends string = never>(
     .filter((entry) => entry.language && !Number.isNaN(entry.q) && entry.q > 0)
     .sort((a, b) => b.q - a.q);
 
-  return preferred.map((entry) => entry.language).find(supported) ?? defaultLocale;
+  return preferred.map((entry) => entry.language).find(isLocale) ?? defaultLocale;
 }

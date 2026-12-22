@@ -18,5 +18,9 @@
   "back": "Назад",
   "error": "Ошибка",
   "language": "Язык",
-  "languageNames": { "ru": "Русский", "en": "English" }
+  "languageNames": {
+    "ru": "Русский",
+    "en": "English",
+    "es": "Español"
+  }
 }

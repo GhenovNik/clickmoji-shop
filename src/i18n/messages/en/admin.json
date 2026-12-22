@@ -11,6 +11,8 @@
     "saveChanges": "Save changes",
     "nameRu": "Name (RU)",
     "nameEn": "Name (EN)",
+    "nameEs": "Name (ES)",
+    "spanishHint": "Optional. When blank, the Spanish name comes from the dictionary; without one the English name is shown.",
     "openImageLarge": "Open larger",
     "largeImageTitle": "Image preview",
     "nowImage": "Now",

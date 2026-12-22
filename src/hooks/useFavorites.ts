@@ -22,6 +22,7 @@ export type FavoriteProduct = {
     id: string;
     name: string;
     nameEn: string;
+    nameEs?: string | null;
     isCustom: boolean;
     imageUrl: string | null;
     imageTextLocale?: string | null;
@@ -30,6 +31,7 @@ export type FavoriteProduct = {
       id: string;
       name: string;
       nameEn?: string | null;
+      nameEs?: string | null;
       emoji: string;
       isCustom: boolean;
       imageUrl: string | null;

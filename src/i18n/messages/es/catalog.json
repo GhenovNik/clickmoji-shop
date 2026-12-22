@@ -1,0 +1,99 @@
+{
+  "shared": {
+    "productCount": "{count, plural, one {# producto} other {# productos}}",
+    "noVariant": "Sin variante",
+    "variantsButton": "Variantes · {count}",
+    "variantsTitle": "Variantes de {name}",
+    "addFavorite": "Añadir a favoritos",
+    "removeFavorite": "Quitar de favoritos",
+    "selectListFirst": "Elige primero una lista de la compra",
+    "signInForFavorites": "Inicia sesión para añadir productos a favoritos",
+    "addProductFailed": "No se pudo añadir el producto",
+    "addProductsFailed": "No se pudieron añadir los productos",
+    "uniqueImage": "¡Con una imagen única creada por IA!",
+    "backToCategories": "Volver a las categorías",
+    "existingCards": "Ya está en el catálogo. Toca para añadirlo a la lista:",
+    "notThisProduct": "No, es otro producto",
+    "exactExists": "Este producto ya existe. Elige una tarjeta o cambia el nombre.",
+    "noSimilarCreate": "No hay productos parecidos. Crear uno nuevo",
+    "searchChecking": "Buscando productos parecidos…",
+    "searchFailed": "No se pudo comprobar qué productos ya existen.",
+    "searchRetry": "Comprobar de nuevo",
+    "newProduct": "Producto nuevo: {name}",
+    "creatingConfirmed": "Creando…"
+  },
+  "categories": {
+    "title": "Elige una categoría",
+    "subtitle": "Elige una categoría de productos para tu lista",
+    "favorites": "Favoritos",
+    "historyLink": "Historial de compras"
+  },
+  "products": {
+    "addOwn": "Añadir un producto propio"
+  },
+  "favoritesPage": {
+    "title": "Favoritos",
+    "subtitle": "Tus productos favoritos",
+    "emptyTitle": "Aún no tienes favoritos",
+    "emptyHint": "Toca la estrella de un producto para añadirlo a favoritos"
+  },
+  "favoritesSection": {
+    "loading": "Cargando favoritos…",
+    "emptyTitle": "Aquí aparecerán tus productos favoritos",
+    "emptyHint": "Añade a favoritos los productos que compras a menudo",
+    "title": "Favoritos",
+    "tapHint": "Toca un producto para añadirlo a tu lista",
+    "usageUpdateFailed": "Se añadió el producto a la lista, pero no se actualizó el contador de favoritos. Puedes volver a actualizarlo abajo.",
+    "retryUsage": "Reintentar la actualización",
+    "added": "Producto añadido a la lista. Contador de favoritos actualizado."
+  },
+  "search": {
+    "openList": "Abrir lista de la compra",
+    "placeholder": "Buscar productos…",
+    "searching": "Buscando…",
+    "noResults": "Sin resultados",
+    "createWithAi": "Crear con IA",
+    "creating": "Preparando un borrador (5-10 s)...",
+    "aiHintCategory": "La IA elige la categoría",
+    "aiHintImage": "Puedes generar una imagen después de crear el producto",
+    "added": "¡Se añadió {emoji} {name} a la lista!",
+    "foundAndAdded": "¡Se encontró {emoji} {name} y se añadió a la lista!",
+    "createdAndAdded": "¡Se creó {emoji} {name} con IA y se añadió a la lista!",
+    "createFailed": "No se pudo crear el producto. Inténtalo más tarde o contacta con el administrador.",
+    "createdButAddFailed": "Se creó el producto en el catálogo, pero no se pudo añadir a la lista. Intenta añadirlo de nuevo sin volver a crearlo.",
+    "existingButAddFailed": "El producto ya está en el catálogo, pero no se pudo añadir a la lista. Intenta añadirlo de nuevo.",
+    "retryListAdd": "Volver a añadir a la lista"
+  },
+  "selectionBar": {
+    "selected": "Seleccionados: {count}",
+    "add": "Añadir",
+    "adding": "Añadiendo…",
+    "signInToAdd": "Inicia sesión para añadir"
+  },
+  "addProduct": {
+    "title": "Añadir producto",
+    "category": "Categoría: <name>{category}</name>",
+    "nameLabel": "Nombre del producto",
+    "namePlaceholder": "Por ejemplo, mango, leche de soja, semillas de chía",
+    "smartTitle": "Crear producto con IA",
+    "smartCategory": "Elige la categoría",
+    "smartEmoji": "Puedes generar una imagen después de crear el producto",
+    "smartImage": "Los más específicos (carpa, besugo) reciben una imagen única creada por IA",
+    "create": "Crear",
+    "creating": "Preparando un borrador (puede tardar 5-10 s)...",
+    "created": "¡Se ha creado el producto «{name}»!",
+    "createFailed": "No se pudo crear el producto",
+    "added": "El producto «{name}» se ha añadido a la lista"
+  },
+  "createForm": {
+    "title": "Producto nuevo",
+    "nameLabel": "Nombre del producto",
+    "categoryLabel": "Categoría",
+    "categoryPlaceholder": "Elige una categoría",
+    "nameChanged": "El nombre ha cambiado. Comprueba el nombre nuevo antes de guardar.",
+    "confirm": "Crear producto",
+    "updateProposal": "Comprobar el nombre nuevo",
+    "cancel": "Cancelar",
+    "loadingCategories": "Cargando categorías…"
+  }
+}

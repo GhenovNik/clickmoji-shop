@@ -612,6 +612,57 @@ exit 95
     return transfer(work, command, { ...env, DB_TRANSFER_SOURCE_URL: source.url });
   }
 
+  // AGE-2095: an absent Spanish field means "the source does not know", never "no name".
+  const spanishState = `SELECT string_agg(id || '=' || coalesce("nameEs", 'null'), ',' ORDER BY id)
+    FROM (SELECT id, "nameEs" FROM categories UNION ALL SELECT id, "nameEs" FROM products) named`;
+  const setSpanish = (sql: (query: string) => string, value: string) =>
+    sql(`UPDATE categories SET "nameEs"=${value}; UPDATE products SET "nameEs"=${value};`);
+
+  describe.each(['import-to-local', 'migrate-data'])('Spanish names in %s', (command) => {
+    it('carries a name and an explicit null', () => {
+      const db = target();
+      db.sql(sourceData);
+      setSpanish(db.sql, `'Local'`);
+      source.sql(`UPDATE categories SET "nameEs"='Nueva' WHERE id='a';
+        UPDATE products SET "nameEs"='Pública' WHERE id='public';`);
+      try {
+        ok(transferPictures(command, db.env));
+        expect(db.sql(spanishState)).toBe('a=Nueva,private=null,public=Pública,z=null');
+      } finally {
+        setSpanish(source.sql, 'NULL');
+      }
+    });
+
+    it('keeps the names of matching ids when the source has no Spanish columns', () => {
+      const db = target();
+      db.sql(sourceData);
+      setSpanish(db.sql, `'Local'`);
+      source.sql(`ALTER TABLE categories RENAME COLUMN "nameEs" TO "hiddenEs";
+        ALTER TABLE products RENAME COLUMN "nameEs" TO "hiddenEs";`);
+      try {
+        ok(transferPictures(command, db.env));
+        expect(db.sql(spanishState)).toBe('a=Local,private=Local,public=Local,z=Local');
+      } finally {
+        source.sql(`ALTER TABLE categories RENAME COLUMN "hiddenEs" TO "nameEs";
+          ALTER TABLE products RENAME COLUMN "hiddenEs" TO "nameEs";`);
+      }
+    });
+  });
+
+  it('Spanish names of a wrong type stop an import before it writes', () => {
+    const db = target();
+    db.sql(sourceData);
+    setSpanish(db.sql, `'Local'`);
+    ok(transfer(work, 'export-neon', { DATABASE_URL: source.url }));
+    const file = join(work, 'neon-export.json');
+    const exported = readFileSync(file, 'utf8');
+    expect(exported).toContain('"nameEs": null');
+    writeFileSync(file, exported.replace('"nameEs": null', '"nameEs": 7'));
+    const result = transfer(work, 'import-to-local', db.env);
+    expect(result.status).toBe(1);
+    expect(db.sql(spanishState)).toBe('a=Local,private=Local,public=Local,z=Local');
+  });
+
   for (const command of ['import-to-local', 'migrate-data']) {
     it(`B1 ${command} replaces a complete picture group through both visibility transitions`, async () => {
       const db = target();
