@@ -4,9 +4,9 @@ import {
   exactByWordOrder,
   FOLDED_LETTERS,
   FOLDED_TO,
+  hintWordsOf,
   productWords,
   sameWordSet,
-  synonymsOf,
   wordMatcher,
 } from '@/lib/product-words';
 import type { CardMatch, CardVariant, ProductCard } from '@/lib/product-card';
@@ -58,7 +58,7 @@ const PRODUCT_SELECT = {
 
 // Words are letters and digits only (see productWords), so they need no escaping in a pattern.
 function wordPattern(word: string): string {
-  return ` (${[word, ...synonymsOf(word).map((synonym) => `${synonym} `)].join('|')})`;
+  return ` (${[word, ...hintWordsOf(word).map((hint) => `${hint} `)].join('|')})`;
 }
 
 // PostgreSQL's C locale only lowercases ASCII. The condition is constant for

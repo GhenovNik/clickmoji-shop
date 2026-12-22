@@ -281,14 +281,36 @@ afterEach(() => {
 });
 
 describe('AC-1: the seven spec examples (no false non-rejectable exact)', () => {
+  it('row 1 (draft): Кориандр / Coriander vs Кинза / Cilantro in smart-create (with and without category)', async () => {
+    const before = await postSmartCreate({ productName: 'Кориандр' });
+    expect(before.status).toBe(409);
+    expect(before.body).toMatchObject({
+      code: 'PRODUCT_CHOICE_REQUIRED',
+      canReject: true,
+      cards: [{ id: 'cilantro' }],
+    });
+    expect(doubles.analyzeSmartProduct).not.toHaveBeenCalled();
+
+    for (const categoryName of ['Dairy', 'Unknown category']) {
+      doubles.analyzeSmartProduct.mockResolvedValueOnce({
+        result: { nameRu: 'Кориандр', nameEn: 'Coriander', categoryName },
+        promptVersion: 'test',
+        model: 'fake',
+      });
+      const res = await postSmartCreate({
+        productName: 'Кориандр',
+        confirmation: { name: 'Кориандр', rejected: ['cilantro'] },
+      });
+      expect(res.status).toBe(409);
+      const blocksWithOther =
+        res.body.code === 'PRODUCT_CHOICE_REQUIRED' &&
+        res.body.canReject === false &&
+        res.body.cards.some((c: ProductCard) => c.id === 'cilantro');
+      expect(blocksWithOther).toBe(false);
+    }
+  });
+
   it.each([
-    [
-      'row 1 (draft): Кориандр / Coriander vs Кинза / Cilantro',
-      'Кориандр',
-      'Кориандр',
-      'Coriander',
-      'cilantro',
-    ],
     [
       'row 5 (draft, one language): Черешня / Cherry vs Вишня / Cherry',
       'Черешня',
@@ -361,19 +383,65 @@ describe('AC-1: the seven spec examples (no false non-rejectable exact)', () => 
   it.each([
     ['row 2 (input): Соус vs Сальса', 'Соус', 'salsa'],
     ['row 2 (input): Sauce vs Salsa', 'Sauce', 'salsa'],
+    ['row 2 (input): соусы vs Сальса', 'соусы', 'salsa'],
     ['row 3 (input): Горошек vs Горох', 'Горошек', 'peas'],
     ['row 4 (input): Шампиньоны vs Грибы', 'Шампиньоны', 'mushrooms'],
-  ])('%s in smart-create and import-text', async (_label, input, otherId) => {
-    const sc = await postSmartCreate({ productName: input });
-    expect(sc.status).toBe(409);
-    expect(doubles.analyzeSmartProduct).not.toHaveBeenCalled();
+    ['row 4 (input): шампиньон vs Грибы', 'шампиньон', 'mushrooms'],
+  ])(
+    '%s shows a rejectable hint before AI and runs one analysis after rejection',
+    async (_label, input, otherId) => {
+      const before = await postSmartCreate({ productName: input });
+      expect(before.status).toBe(409);
+      expect(before.body).toMatchObject({
+        code: 'PRODUCT_CHOICE_REQUIRED',
+        canReject: true,
+        cards: [{ id: otherId }],
+      });
+      expect(doubles.analyzeSmartProduct).not.toHaveBeenCalled();
 
-    const imp = await postImport({ text: input });
-    expect(doubles.catalog.state.items.some((item) => item.productId === otherId)).toBe(false);
-    expect(
-      imp.unresolved.some((i) => i.kind === 'exact' && i.cards.some((c) => c.id === otherId))
-    ).toBe(false);
-  });
+      doubles.analyzeSmartProduct.mockResolvedValueOnce({
+        result: {
+          nameRu: /[а-яё]/i.test(input) ? input : 'Домашний вариант',
+          nameEn: /[а-яё]/i.test(input) ? 'Custom item' : input,
+          categoryName: 'Dairy',
+        },
+        promptVersion: 'test',
+        model: 'fake',
+      });
+      const afterReject = await postSmartCreate({
+        productName: input,
+        confirmation: { name: input, rejected: [otherId] },
+      });
+      expect(afterReject.status).toBe(409);
+      expect(afterReject.body.code).toBe('PRODUCT_CONFIRMATION_REQUIRED');
+      expect(doubles.analyzeSmartProduct).toHaveBeenCalledTimes(1);
+
+      const confirmedBody = {
+        productName: input,
+        draft: afterReject.body.draft,
+        confirmation: { name: input, rejected: [otherId], draft: afterReject.body.draft },
+      };
+      const created = await postSmartCreate(confirmedBody);
+      expect(created.status).toBe(200);
+      expect(doubles.analyzeSmartProduct).toHaveBeenCalledTimes(1);
+      expect(doubles.generateImage).not.toHaveBeenCalled();
+
+      // Repeating the confirmed request finds the created product without charging again.
+      const repeated = await postSmartCreate(confirmedBody);
+      expect(repeated.status).toBe(200);
+      expect(repeated.body).toMatchObject({
+        exists: true,
+        product: { id: created.body.product.id },
+      });
+      expect(doubles.analyzeSmartProduct).toHaveBeenCalledTimes(1);
+
+      const imp = await postImport({ text: input });
+      expect(doubles.catalog.state.items.some((item) => item.productId === otherId)).toBe(false);
+      expect(
+        imp.unresolved.some((i) => i.kind === 'exact' && i.cards.some((c) => c.id === otherId))
+      ).toBe(false);
+    }
+  );
 
   it('row 7 (input): Dish soap and Soap dish resolve cleanly to their own cards without AI', async () => {
     for (const [term, expectedId] of [
@@ -644,6 +712,99 @@ describe('AC-5: mixed import list with repeat and no extra AI/image calls', () =
     expect(step3.status).toBe(200);
     expect(doubles.importPrompts).toHaveLength(2);
     expect(doubles.catalog.state.products.some((p) => p.name === 'Зеленый горошек')).toBe(true);
+    expect(doubles.generateImage).not.toHaveBeenCalled();
+  });
+
+  it('sends only the unknown line on related words and parses only the rejected line next', async () => {
+    doubles.importReply = () =>
+      JSON.stringify([
+        { line: 1, nameRu: 'Тархун', nameEn: 'Tarragon drink', categoryName: 'Dairy' },
+      ]);
+
+    const step1Id = newImportRequestId();
+    const step1 = await postImport({
+      requestId: step1Id,
+      text: 'кинза\nСоус\nШампиньоны\nредкийтархун',
+    });
+    expect(step1.status).toBe(200);
+    expect(doubles.catalog.state.items).toMatchObject([{ productId: 'cilantro' }]);
+    expect(doubles.importPrompts).toHaveLength(1);
+    expect(doubles.importPrompts[0].split('"""')[1].trim()).toBe('1. редкийтархун');
+    expect(step1.unresolved.find((i) => i.name === 'Соус')).toMatchObject({
+      kind: 'similar',
+      cards: [{ id: 'salsa' }],
+    });
+    expect(step1.unresolved.find((i) => i.name === 'Шампиньоны')).toMatchObject({
+      kind: 'similar',
+      cards: [{ id: 'mushrooms' }],
+    });
+
+    // Repeat step 1: idempotent.
+    const step1Repeat = await postImport({
+      requestId: step1Id,
+      text: 'кинза\nСоус\nШампиньоны\nредкийтархун',
+    });
+    expect(step1Repeat.body).toEqual(step1.body);
+    expect(doubles.importPrompts).toHaveLength(1);
+
+    const tarragonDraft = step1.unresolved.find(
+      (i) => i.name.toLowerCase() === 'редкийтархун'
+    )!.draft!;
+    doubles.importReply = () =>
+      JSON.stringify([
+        { line: 1, nameRu: 'Соус барбекю', nameEn: 'Barbecue dip', categoryName: 'Dairy' },
+      ]);
+    const step2Id = newImportRequestId();
+    const step2Choices: ImportLineChoice[] = [
+      { line: 0, confirmation: { name: 'Соус', rejected: ['salsa'] } },
+      {
+        line: 2,
+        draft: tarragonDraft,
+        confirmation: { name: 'редкийтархун', rejected: [], draft: tarragonDraft },
+      },
+    ];
+    const step2 = await postImport({
+      requestId: step2Id,
+      text: 'Соус\nШампиньоны\nредкийтархун',
+      choices: step2Choices,
+    });
+    expect(step2.status).toBe(200);
+    expect(doubles.importPrompts).toHaveLength(2);
+    expect(doubles.importPrompts[1].split('"""')[1].trim()).toBe('1. Соус');
+    expect(step2.unresolved.find((i) => i.name === 'Шампиньоны')).toMatchObject({
+      kind: 'similar',
+      cards: [{ id: 'mushrooms' }],
+    });
+    expect(doubles.catalog.state.products.some((p) => p.name === 'Тархун')).toBe(true);
+    expect(doubles.generateImage).not.toHaveBeenCalled();
+
+    // Repeat step 2: no extra AI call or duplicate product.
+    expect(
+      (
+        await postImport({
+          requestId: step2Id,
+          text: 'Соус\nШампиньоны\nредкийтархун',
+          choices: step2Choices,
+        })
+      ).body
+    ).toEqual(step2.body);
+    expect(doubles.importPrompts).toHaveLength(2);
+
+    // Confirm ready draft for the rejected line -> 0 new AI calls, 0 paid images.
+    const sauceDraft = step2.unresolved.find((i) => i.name === 'Соус')!.draft!;
+    const step3 = await postImport({
+      text: 'Соус',
+      choices: [
+        {
+          line: 0,
+          draft: sauceDraft,
+          confirmation: { name: 'Соус', rejected: ['salsa'], draft: sauceDraft },
+        },
+      ],
+    });
+    expect(step3.status).toBe(200);
+    expect(doubles.importPrompts).toHaveLength(2);
+    expect(doubles.catalog.state.products.some((p) => p.name === 'Соус барбекю')).toBe(true);
     expect(doubles.generateImage).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,4 @@
-import { PRODUCT_WORD_GROUPS } from './product-synonyms';
+import { PRODUCT_RELATED_WORD_GROUPS, PRODUCT_WORD_GROUPS } from './product-synonyms';
 
 // The one definition of "a word of a product name" for the catalogue search, the confirmation of a
 // new product and the import window. It is pure, so the server and the browser run the same code.
@@ -27,6 +27,7 @@ export function productWords(value: string): string[] {
 
 const GROUPS = PRODUCT_WORD_GROUPS.map((group) => productWords(group));
 const groupOf = new Map(GROUPS.flatMap((group, index) => group.map((word) => [word, index])));
+const RELATED_GROUPS = PRODUCT_RELATED_WORD_GROUPS.map((group) => productWords(group));
 
 /** One key for all words of a synonym group; a word outside the dictionary is its own key. */
 export function wordKey(word: string): string {
@@ -52,10 +53,32 @@ export function synonymsOf(word: string): string[] {
   return [...groups].flatMap((index) => GROUPS[index]);
 }
 
-/** A typed word is found when a card word starts with it or is one of its synonyms. */
+/**
+ * Related words that name different products (whole or prefix >= MIN_SYNONYM_PREFIX).
+ * Used ONLY for surfacing rejectable `words` hints, never for `wordKey` or `sameWordSet`.
+ */
+export function relatedWordsOf(word: string): string[] {
+  const groups = new Set<number>();
+  RELATED_GROUPS.forEach((group, index) => {
+    if (
+      group.includes(word) ||
+      (word.length >= MIN_SYNONYM_PREFIX && group.some((member) => member.startsWith(word)))
+    ) {
+      groups.add(index);
+    }
+  });
+  return [...new Set([...groups].flatMap((index) => RELATED_GROUPS[index]))];
+}
+
+/** Every word a typed word may match as a `words` hint (synonyms and related words). */
+export function hintWordsOf(word: string): string[] {
+  return [...new Set([...synonymsOf(word), ...relatedWordsOf(word)])];
+}
+
+/** A typed word is found when a card word starts with it, is a synonym, or is a related word. */
 export function wordMatcher(word: string): (cardWord: string) => boolean {
-  const synonyms = new Set(synonymsOf(word));
-  return (cardWord) => cardWord.startsWith(word) || synonyms.has(cardWord);
+  const hints = new Set(hintWordsOf(word));
+  return (cardWord) => cardWord.startsWith(word) || hints.has(cardWord);
 }
 
 export function sameWordSet(a: readonly string[], b: readonly string[]): boolean {

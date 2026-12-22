@@ -42,4 +42,30 @@ describe('product words', () => {
     expect(nameKey('Молоко 2')).not.toBe(nameKey('Молоко 3'));
     expect(nameKey('🍎')).not.toBe(nameKey('🍐'));
   });
+
+  it('surfaces related words as words hints without ever making them exact', () => {
+    const pairs: Array<[string, string]> = [
+      ['кориандр', 'кинза'],
+      ['coriander', 'cilantro'],
+      ['соус', 'сальса'],
+      ['соусы', 'сальса'],
+      ['sauce', 'salsa'],
+      ['шампиньоны', 'грибы'],
+      ['шампиньон', 'грибы'],
+      ['champiñón', 'mushrooms'],
+      ['горошек', 'горох'],
+      ['горошек', 'peas'],
+    ];
+    for (const [typed, card] of pairs) {
+      const left = productWords(typed);
+      const right = productWords(card);
+      expect(sameWordSet(left, right)).toBe(false);
+      expect(wordMatcher(left[0])(right[0])).toBe(true);
+    }
+
+    // True synonyms stay exact.
+    expect(sameWordSet(productWords('кинза'), productWords('cilantro'))).toBe(true);
+    expect(sameWordSet(productWords('Томаты'), productWords('Помидор'))).toBe(true);
+    expect(sameWordSet(productWords('manzana'), productWords('Яблоко'))).toBe(true);
+  });
 });

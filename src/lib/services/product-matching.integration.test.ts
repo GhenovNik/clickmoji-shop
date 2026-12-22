@@ -192,14 +192,43 @@ describe.skipIf(!url)('AGE-1979 product matching on PostgreSQL', () => {
   });
 
   describe('AC-1: all seven spec table examples on PostgreSQL', () => {
+    it('row 1: Кориандр (draft EN Coriander) vs Кинза / Cilantro', async () => {
+      const otherId = ids.get('cilantro')!;
+      const before = await postSmartCreate({ productName: 'Кориандр' });
+      expect(before.status).toBe(409);
+      expect(before.body).toMatchObject({
+        code: 'PRODUCT_CHOICE_REQUIRED',
+        canReject: true,
+        cards: [{ id: otherId }],
+      });
+      expect(doubles.smartCalls).toBe(0);
+
+      for (const categoryName of [categoryNameEn, 'Unknown category']) {
+        doubles.smartCalls = 0;
+        doubles.smartReply = { nameRu: 'Кориандр', nameEn: 'Coriander', categoryName };
+        const res = await postSmartCreate({
+          productName: 'Кориандр',
+          confirmation: { name: 'Кориандр', rejected: [otherId] },
+        });
+        expect(res.status).toBe(409);
+        const nonRejectableOther =
+          res.body.code === 'PRODUCT_CHOICE_REQUIRED' &&
+          res.body.canReject === false &&
+          res.body.cards.some((c: { id: string }) => c.id === otherId);
+        expect(nonRejectableOther).toBe(false);
+        expect(doubles.smartCalls).toBe(1);
+      }
+
+      doubles.importReply = async () =>
+        JSON.stringify([
+          { line: 1, nameRu: 'Кориандр', nameEn: 'Coriander', categoryName: categoryNameEn },
+        ]);
+      const imp = await postImport({ text: 'Кориандр' });
+      expect(doubles.importPrompts).toHaveLength(0);
+      expect(imp.unresolved[0]).toMatchObject({ kind: 'similar', cards: [{ id: otherId }] });
+    });
+
     it.each([
-      [
-        'row 1: Кориандр (draft EN Coriander) vs Кинза / Cilantro',
-        'Кориандр',
-        'Кориандр',
-        'Coriander',
-        'cilantro',
-      ],
       [
         'row 5: Черешня (draft EN Cherry) vs Вишня / Cherry',
         'Черешня',
@@ -241,23 +270,67 @@ describe.skipIf(!url)('AGE-1979 product matching on PostgreSQL', () => {
     it.each([
       ['row 2: Соус vs Сальса', 'Соус', 'salsa'],
       ['row 2: Sauce vs Salsa', 'Sauce', 'salsa'],
+      ['row 2: соусы vs Сальса', 'соусы', 'salsa'],
       ['row 3: Горошек vs Горох', 'Горошек', 'peas'],
       ['row 4: Шампиньоны vs Грибы', 'Шампиньоны', 'mushrooms'],
-    ])('%s', async (_label, input, otherKey) => {
-      const otherId = ids.get(otherKey)!;
-      const found = await searchProducts({ term: input, userId: doubles.userId, locale: 'ru' });
-      expect(found.some((c) => c.id === otherId && c.match === 'exact')).toBe(false);
+      ['row 4: шампиньон vs Грибы', 'шампиньон', 'mushrooms'],
+    ])(
+      '%s shows a rejectable card before AI and analyzes once after rejection',
+      async (_label, input, otherKey) => {
+        const otherId = ids.get(otherKey)!;
+        const found = await searchProducts({ term: input, userId: doubles.userId, locale: 'ru' });
+        expect(found.some((c) => c.id === otherId && c.match === 'exact')).toBe(false);
+        expect(
+          found.some((c) => c.id === otherId && (c.match === 'words' || c.match === 'fuzzy'))
+        ).toBe(true);
 
-      const sc = await postSmartCreate({ productName: input });
-      expect(sc.status).toBe(409);
-      expect(doubles.smartCalls).toBe(0);
+        const imp = await postImport({ text: input });
+        expect(await db.item.count({ where: { listId, productId: otherId } })).toBe(0);
+        expect(imp.unresolved[0]).toMatchObject({ kind: 'similar', cards: [{ id: otherId }] });
+        expect(doubles.importPrompts).toHaveLength(0);
 
-      const imp = await postImport({ text: input });
-      expect(await db.item.count({ where: { listId, productId: otherId } })).toBe(0);
-      expect(
-        imp.unresolved.some((i) => i.kind === 'exact' && i.cards.some((c) => c.id === otherId))
-      ).toBe(false);
-    });
+        doubles.smartCalls = 0;
+        const sc = await postSmartCreate({ productName: input });
+        expect(sc.status).toBe(409);
+        expect(sc.body).toMatchObject({
+          code: 'PRODUCT_CHOICE_REQUIRED',
+          canReject: true,
+          cards: [{ id: otherId }],
+        });
+        expect(doubles.smartCalls).toBe(0);
+
+        doubles.smartReply = {
+          nameRu: /[а-яё]/i.test(input) ? input : 'Домашний вариант',
+          nameEn: /[а-яё]/i.test(input) ? 'Custom item' : input,
+          categoryName: categoryNameEn,
+        };
+        const afterReject = await postSmartCreate({
+          productName: input,
+          confirmation: { name: input, rejected: [otherId] },
+        });
+        expect(afterReject.status).toBe(409);
+        expect(afterReject.body.code).toBe('PRODUCT_CONFIRMATION_REQUIRED');
+        expect(doubles.smartCalls).toBe(1);
+
+        const confirmedBody = {
+          productName: input,
+          draft: afterReject.body.draft,
+          confirmation: { name: input, rejected: [otherId], draft: afterReject.body.draft },
+        };
+        const created = await postSmartCreate(confirmedBody);
+        expect(created.status).toBe(200);
+        expect(doubles.smartCalls).toBe(1);
+
+        // Repeating the confirmed request finds the created product without paying again.
+        const repeated = await postSmartCreate(confirmedBody);
+        expect(repeated.status).toBe(200);
+        expect(repeated.body).toMatchObject({
+          exists: true,
+          product: { id: created.body.product.id },
+        });
+        expect(doubles.smartCalls).toBe(1);
+      }
+    );
 
     it('row 7: Dish soap and Soap dish disambiguate cleanly without AI', async () => {
       for (const [term, ownKey, otherKey] of [
@@ -468,35 +541,35 @@ describe.skipIf(!url)('AGE-1979 product matching on PostgreSQL', () => {
       expect(createdPeas.status).toBe(200);
       expect(doubles.smartCalls).toBe(1);
 
-      // Single-language false exact draft (Coriander -> EN Cilantro): 1 call before & after reject/create.
+      // Single-language false exact draft (sweet cherry -> EN Cherry): 1 call before & after reject/create.
       doubles.smartCalls = 0;
       doubles.smartReply = {
-        nameRu: 'Кориандр',
-        nameEn: 'Cilantro',
+        nameRu: 'Черешня',
+        nameEn: 'Cherry',
         categoryName: categoryNameEn,
       };
-      const corProposal = await postSmartCreate({
-        productName: 'Кориандр',
-        confirmation: { name: 'Кориандр', rejected: [] },
+      const cherryProposal = await postSmartCreate({
+        productName: 'Черешня',
+        confirmation: { name: 'Черешня', rejected: [] },
       });
-      expect(corProposal.status).toBe(409);
-      expect(corProposal.body).toMatchObject({
+      expect(cherryProposal.status).toBe(409);
+      expect(cherryProposal.body).toMatchObject({
         code: 'PRODUCT_CHOICE_REQUIRED',
         canReject: true,
-        cards: [{ id: ids.get('cilantro')! }],
+        cards: [{ id: ids.get('cherry')! }],
       });
       expect(doubles.smartCalls).toBe(1);
 
-      const corCreated = await postSmartCreate({
-        productName: 'Кориандр',
-        draft: corProposal.body.draft,
+      const cherryCreated = await postSmartCreate({
+        productName: 'Черешня',
+        draft: cherryProposal.body.draft,
         confirmation: {
-          name: 'Кориандр',
-          rejected: [ids.get('cilantro')!],
-          draft: corProposal.body.draft,
+          name: 'Черешня',
+          rejected: [ids.get('cherry')!],
+          draft: cherryProposal.body.draft,
         },
       });
-      expect(corCreated.status).toBe(200);
+      expect(cherryCreated.status).toBe(200);
       expect(doubles.smartCalls).toBe(1);
     });
 
@@ -605,6 +678,101 @@ describe.skipIf(!url)('AGE-1979 product matching on PostgreSQL', () => {
             line: 0,
             draft: peasDraft,
             confirmation: { name: 'горошек', rejected: [ids.get('peas')!], draft: peasDraft },
+          },
+        ],
+      });
+      expect(step3.status).toBe(200);
+      expect(doubles.importPrompts).toHaveLength(2);
+      expect(await createdProductsCount()).toBe(2);
+    });
+
+    it('mixed import with cilantro, sauce, champignons, and unknown line sends only unknown first', async () => {
+      const unknownName = `редкийтархун${tag.replace(/\d/g, 'а')}`;
+      doubles.importReply = async () =>
+        JSON.stringify([
+          { line: 1, nameRu: 'Тархун', nameEn: 'Tarragon drink', categoryName: categoryNameEn },
+        ]);
+
+      const step1Id = newImportRequestId();
+      const step1 = await postImport({
+        requestId: step1Id,
+        text: `кинза\nСоус\nШампиньоны\n${unknownName}`,
+      });
+      expect(step1.status).toBe(200);
+      expect(await db.item.count({ where: { listId, productId: ids.get('cilantro')! } })).toBe(1);
+      expect(doubles.importPrompts).toHaveLength(1);
+      expect(doubles.importPrompts[0].split('"""')[1].trim()).toBe(`1. ${unknownName}`);
+      expect(step1.unresolved.find((i) => i.name === 'Соус')).toMatchObject({
+        kind: 'similar',
+        cards: [{ id: ids.get('salsa')! }],
+      });
+      expect(step1.unresolved.find((i) => i.name === 'Шампиньоны')).toMatchObject({
+        kind: 'similar',
+        cards: [{ id: ids.get('mushrooms')! }],
+      });
+
+      // Repeat step 1: idempotent.
+      expect(
+        (
+          await postImport({
+            requestId: step1Id,
+            text: `кинза\nСоус\nШампиньоны\n${unknownName}`,
+          })
+        ).body
+      ).toEqual(step1.body);
+      expect(doubles.importPrompts).toHaveLength(1);
+
+      const tarragonDraft = step1.unresolved.find(
+        (i) => i.name.toLowerCase() === unknownName
+      )!.draft!;
+      doubles.importReply = async () =>
+        JSON.stringify([
+          { line: 1, nameRu: 'Соус барбекю', nameEn: 'Barbecue dip', categoryName: categoryNameEn },
+        ]);
+      const step2Id = newImportRequestId();
+      const step2Choices: ImportLineChoice[] = [
+        { line: 0, confirmation: { name: 'Соус', rejected: [ids.get('salsa')!] } },
+        {
+          line: 2,
+          draft: tarragonDraft,
+          confirmation: { name: unknownName, rejected: [], draft: tarragonDraft },
+        },
+      ];
+      const step2 = await postImport({
+        requestId: step2Id,
+        text: `Соус\nШампиньоны\n${unknownName}`,
+        choices: step2Choices,
+      });
+      expect(step2.status).toBe(200);
+      expect(doubles.importPrompts).toHaveLength(2);
+      expect(doubles.importPrompts[1].split('"""')[1].trim()).toBe('1. Соус');
+      expect(step2.unresolved.find((i) => i.name === 'Шампиньоны')).toMatchObject({
+        kind: 'similar',
+        cards: [{ id: ids.get('mushrooms')! }],
+      });
+      expect(await createdProductsCount()).toBe(1);
+
+      // Repeat step 2: no extra AI call or duplicate product.
+      expect(
+        (
+          await postImport({
+            requestId: step2Id,
+            text: `Соус\nШампиньоны\n${unknownName}`,
+            choices: step2Choices,
+          })
+        ).body
+      ).toEqual(step2.body);
+      expect(doubles.importPrompts).toHaveLength(2);
+
+      // Confirm ready draft for the rejected line -> 0 new AI calls.
+      const sauceDraft = step2.unresolved.find((i) => i.name === 'Соус')!.draft!;
+      const step3 = await postImport({
+        text: 'Соус',
+        choices: [
+          {
+            line: 0,
+            draft: sauceDraft,
+            confirmation: { name: 'Соус', rejected: [ids.get('salsa')!], draft: sauceDraft },
           },
         ],
       });

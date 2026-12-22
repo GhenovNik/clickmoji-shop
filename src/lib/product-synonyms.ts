@@ -5,10 +5,11 @@
 // - only words with one meaning among groceries and household goods; a group unites only names of
 //   the same product. Related words (herbs vs seeds, species vs genus, general vs specific — e.g.
 //   cilantro vs coriander, mushrooms vs button mushrooms, peas vs green peas, sauce vs salsa) must
-//   not share a group: they must never give an exact match, and if they hint at all, only a similar
-//   card. Also left out on purpose: the Russian word for both pasta and paste, the one for both
-//   butter and oil, "pepper" (vegetable or spice), "beans", "cream", "cherry" (fruit or tomato);
-// - one word belongs to one group only (src/lib/product-words.test.ts checks it);
+//   not share PRODUCT_WORD_GROUPS: put them in PRODUCT_RELATED_WORD_GROUPS below so they show up as
+//   rejectable `words` hints and NEVER give an exact match. Also left out on purpose: the Russian
+//   word for both pasta and paste, the one for both butter and oil, "pepper" (vegetable or spice),
+//   "beans", "cream", "cherry" (fruit or tomato);
+// - one word belongs to one group only in PRODUCT_WORD_GROUPS (src/lib/product-words.test.ts checks it);
 // - single words only; diacritics may be written or not, but `ñ` is its own letter.
 export const PRODUCT_WORD_GROUPS: readonly string[] = [
   // Vegetables and greens
@@ -200,4 +201,14 @@ export const PRODUCT_WORD_GROUPS: readonly string[] = [
   'свеча свечи candle candles vela velas',
   'спички cerillas fósforos',
   'шампунь shampoo champú',
+];
+
+// Groups of related words that name DIFFERENT products (AGE-1979, FR-1).
+// Used ONLY by the search to surface rejectable `words` hints (wordPattern in SQL and wordMatcher),
+// NEVER by wordKey or sameWordSet — so a related word can never produce a non-rejectable `exact`.
+export const PRODUCT_RELATED_WORD_GROUPS: readonly string[] = [
+  'кинза cilantro кориандр coriander',
+  'соус соусы sauce sauces сальса salsa salsas',
+  'гриб грибы mushroom mushrooms seta setas шампиньон шампиньоны champiñón champiñones',
+  'горох peas guisante guisantes горошек',
 ];
