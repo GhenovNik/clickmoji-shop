@@ -196,6 +196,31 @@ it('shows the found names in Spanish and marks an English fallback as English', 
   expect(screen.queryByText('Другое')).toBeNull();
 });
 
+it.each(places)('$name names the language of a variant apart from its product', async (place) => {
+  const matchedVariant = {
+    id: 'v',
+    name: 'Вид',
+    nameEn: 'Kind',
+    nameEs: null,
+    imageUrl: null,
+    imageTextLocale: null,
+    localizedImages: null,
+  };
+  found = [
+    productCard('oats', 'Штука', 'Gadget', 'exact', {
+      nameEs: 'Cosa rara',
+      variants: [matchedVariant],
+      matchedVariant,
+    }),
+  ];
+  show(place.ui, 'es');
+  fireEvent.change(place.field('es'), { target: { value: 'kind' } });
+  const variant = await screen.findByText('Kind');
+  expect(variant).toHaveAttribute('lang', 'en');
+  expect(variant.parentElement).toHaveTextContent('Cosa rara (Kind)');
+  expect(variant.parentElement).toHaveAttribute('lang', 'es');
+});
+
 it('shows and searches the Spanish names of an old list', async () => {
   const completedAt = '2026-10-01T10:00:00.000Z';
   const item = {

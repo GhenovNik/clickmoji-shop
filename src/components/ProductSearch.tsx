@@ -12,7 +12,7 @@ import { listsQueryKey, useActiveList } from '@/hooks/useListsQuery';
 import { queryKeys } from '@/lib/query-keys';
 import { refreshQueryCache } from '@/lib/refresh-query-cache';
 import { draftName, localizedName, namesOf } from '@/lib/catalog-name';
-import { LocalizedName } from '@/components/ui/LocalizedName';
+import { LocalizedName, VariantSuffix } from '@/components/ui/LocalizedName';
 import { cardId, cardImageUrl, cardName, type ProductCard } from '@/lib/product-card';
 import type { ProductDraft } from '@/lib/product-choice';
 import {
@@ -565,9 +565,12 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
                         locale={locale}
                         primaryClassName="font-medium text-gray-900"
                         suffix={
-                          product.matchedVariant
-                            ? ` (${localizedName(product.matchedVariant, locale)})`
-                            : undefined
+                          product.matchedVariant && (
+                            <VariantSuffix
+                              names={namesOf(product.matchedVariant)}
+                              locale={locale}
+                            />
+                          )
                         }
                       />
                       <p className="text-sm text-gray-500 flex items-center gap-1">
