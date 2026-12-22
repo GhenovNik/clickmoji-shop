@@ -246,5 +246,13 @@
   },
   "useCategories": {
     "confirmDelete": "Delete the category? All its products will be deleted too."
+  },
+  "ownerRefusal": {
+    "title": "Administration is closed",
+    "notConfigured": "Administration is not configured: ADMIN_OWNER_ID is not set.",
+    "notOwner": "Administration is available to the owner account only.",
+    "accountId": "Your account id:",
+    "recovery": "How to restore owner access: docs/admin-owner.md in the repository.",
+    "backHome": "← Home"
   }
 }

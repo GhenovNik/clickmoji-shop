@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The real productImage middleware and the real requireAdmin; only the session and the user row
 // are replaced.
@@ -30,12 +30,26 @@ const authorize = async () =>
 const REFUSAL = 'Unauthorized: Admin access required';
 
 describe('productImage upload authorization', () => {
-  beforeEach(() => vi.resetAllMocks());
+  beforeEach(() => {
+    vi.resetAllMocks();
+    // AGE-2094: only the ADMIN_OWNER_ID administrator may upload.
+    vi.stubEnv('ADMIN_OWNER_ID', 'account');
+  });
+  afterEach(() => vi.unstubAllEnvs());
 
-  it('allows an ordinary administrator', async () => {
+  it('allows the owner administrator', async () => {
     signIn('ADMIN');
     storeRow('ADMIN');
     await expect(authorize()).resolves.toEqual({ userId: 'account' });
+  });
+
+  it('refuses another administrator and every administrator without an owner', async () => {
+    signIn('ADMIN');
+    storeRow('ADMIN');
+    vi.stubEnv('ADMIN_OWNER_ID', 'owner-account');
+    await expect(authorize()).rejects.toThrow(REFUSAL);
+    vi.stubEnv('ADMIN_OWNER_ID', '');
+    await expect(authorize()).rejects.toThrow(REFUSAL);
   });
 
   it('refuses a guest whose session and row carry the ADMIN role', async () => {

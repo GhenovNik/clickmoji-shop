@@ -1,10 +1,11 @@
 'use client';
 
 import { useLocale, useTranslations } from 'next-intl';
-import { useRouter } from 'next/navigation';
-import { useTransition } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import { useEffect, useRef, useTransition } from 'react';
 import { setLocale } from '@/i18n/actions';
 import { locales } from '@/i18n/config';
+import { isAdminPath } from '@/lib/admin-path';
 import { cn } from '@/lib/utils';
 
 // Both dictionaries are on the server: switching stores the cookie and re-renders the page in
@@ -14,6 +15,17 @@ export default function LanguageSwitcher() {
   const t = useTranslations('nav');
   const router = useRouter();
   const [pending, startTransition] = useTransition();
+  const inAdmin = isAdminPath(usePathname() ?? '');
+  const previousAdmin = useRef(inAdmin);
+  // Client navigation keeps the root layout. Refresh its language only when crossing the admin
+  // boundary: the proxy renders administration in Russian without changing the saved choice.
+  useEffect(() => {
+    if (previousAdmin.current === inAdmin) return;
+    previousAdmin.current = inAdmin;
+    router.refresh();
+  }, [inAdmin, router]);
+  // Administration is Russian only, so it has no language switcher.
+  if (inAdmin) return null;
 
   return (
     <div

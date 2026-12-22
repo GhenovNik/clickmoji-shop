@@ -5,7 +5,7 @@ import { renderWithIntl } from '@/test/intl';
 import type { FunnelReport } from '@/lib/funnel-analytics';
 
 const doubles = vi.hoisted(() => ({
-  requireAdmin: vi.fn(),
+  readAdminAccess: vi.fn(),
   getFunnelReport: vi.fn(),
   redirect: vi.fn((url: string) => {
     throw new Error(`NEXT_REDIRECT:${url}`);
@@ -19,7 +19,7 @@ vi.mock('next/navigation', () => ({
 }));
 
 vi.mock('@/lib/auth-guards', () => ({
-  requireAdmin: doubles.requireAdmin,
+  readAdminAccess: doubles.readAdminAccess,
 }));
 
 vi.mock('@/lib/funnel-analytics', () => ({
@@ -81,7 +81,7 @@ const SAMPLE_REPORT: FunnelReport = {
 };
 
 beforeEach(() => {
-  doubles.requireAdmin.mockReset();
+  doubles.readAdminAccess.mockReset();
   doubles.getFunnelReport.mockReset().mockResolvedValue(SAMPLE_REPORT);
   doubles.redirect.mockClear();
   doubles.refresh.mockClear();
@@ -89,17 +89,30 @@ beforeEach(() => {
 
 describe('AdminFunnelPage authorization', () => {
   it('redirects away and never reads analytics when caller is not ADMIN', async () => {
-    doubles.requireAdmin.mockResolvedValue(
-      NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    );
+    doubles.readAdminAccess.mockResolvedValue({
+      status: 'denied',
+      response: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }),
+    });
 
     await expect(AdminFunnelPage()).rejects.toThrow('NEXT_REDIRECT:/');
     expect(doubles.redirect).toHaveBeenCalledWith('/');
     expect(doubles.getFunnelReport).not.toHaveBeenCalled();
   });
 
+  it('renders nothing and never reads analytics for an administrator who is not the owner', async () => {
+    doubles.readAdminAccess.mockResolvedValue({
+      status: 'refused',
+      reason: 'not_owner',
+      accountId: 'admin-2',
+    });
+
+    await expect(AdminFunnelPage()).resolves.toBeNull();
+    expect(doubles.getFunnelReport).not.toHaveBeenCalled();
+  });
+
   it('reads analytics only after ADMIN authorization passes', async () => {
-    doubles.requireAdmin.mockResolvedValue({
+    doubles.readAdminAccess.mockResolvedValue({
+      status: 'owner',
       session: { user: { id: 'admin-1', role: 'ADMIN' } },
     });
 

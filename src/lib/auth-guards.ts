@@ -1,6 +1,11 @@
 import { NextResponse } from 'next/server';
 import type { Session } from 'next-auth';
 import { auth } from '@/lib/auth';
+import {
+  ADMIN_OWNER_REFUSAL_CODES,
+  adminOwnerRefusal,
+  type AdminOwnerRefusal,
+} from '@/lib/admin-owner';
 import { prisma } from '@/lib/prisma';
 import { apiText } from '@/lib/api-messages';
 import { recordGuestActivity } from '@/lib/guest-activity';
@@ -8,20 +13,50 @@ import { GUEST_ACTIVITY_TOUCH_INTERVAL_MS, isSessionTokenValidForRow } from '@/l
 
 type GuardResult = { session: Session } | NextResponse;
 
-export async function requireAdmin(): Promise<GuardResult> {
+/**
+ * Administration access for the current request (AGE-2094). `denied` keeps the responses of the
+ * role and guest rules; `refused` is a non-guest ADMIN that is not the configured owner.
+ */
+export type AdminAccess =
+  | { status: 'owner'; session: Session }
+  | { status: 'refused'; reason: AdminOwnerRefusal; accountId: string }
+  | { status: 'denied'; response: NextResponse };
+
+export async function readAdminAccess(): Promise<AdminAccess> {
   let result: Awaited<ReturnType<typeof readCurrentUser>>;
   try {
     result = await readCurrentUser();
   } catch {
-    return NextResponse.json({ error: await apiText(undefined, 'unauthorized') }, { status: 503 });
+    const error = await apiText(undefined, 'unauthorized');
+    return { status: 'denied', response: NextResponse.json({ error }, { status: 503 }) };
   }
-  if (result instanceof NextResponse) return result;
+  if (result instanceof NextResponse) return { status: 'denied', response: result };
 
   if (result.session.user.role !== 'ADMIN' || result.session.user.isGuest) {
-    return NextResponse.json({ error: await apiText(undefined, 'unauthorized') }, { status: 401 });
+    const error = await apiText(undefined, 'unauthorized');
+    return { status: 'denied', response: NextResponse.json({ error }, { status: 401 }) };
   }
 
-  return { session: result.session };
+  // Checked after the role and guest rules, so a refusal reason reaches only administrators.
+  const reason = adminOwnerRefusal(result.dbUser.id);
+  if (reason) return { status: 'refused', reason, accountId: result.dbUser.id };
+
+  return { status: 'owner', session: result.session };
+}
+
+export async function requireAdmin(): Promise<GuardResult> {
+  const access = await readAdminAccess();
+  if (access.status === 'denied') return access.response;
+  if (access.status === 'refused') {
+    const key =
+      access.reason === 'not_configured' ? 'adminOwnerNotConfigured' : 'adminOwnerMismatch';
+    return NextResponse.json(
+      { error: await apiText(undefined, key), code: ADMIN_OWNER_REFUSAL_CODES[access.reason] },
+      { status: 403 }
+    );
+  }
+
+  return { session: access.session };
 }
 
 async function readCurrentUser() {
