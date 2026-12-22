@@ -16,6 +16,7 @@ import { LocalizedName } from '@/components/ui/LocalizedName';
 import { cardId, cardImageUrl, cardName, type ProductCard } from '@/lib/product-card';
 import { ServerMessageError, smartCreate, type CreateChoice } from '@/lib/smart-create';
 import { ProductCardList } from '@/components/products/ProductCardList';
+import { CategoryIcon } from '@/components/catalog/CategoryIcon';
 import { ProductPlaceholder } from '@/components/ui/ProductPlaceholder';
 import { cn } from '@/lib/utils';
 import type { PendingEmojiOffer } from '@/lib/pending-emoji-offer';
@@ -457,17 +458,13 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
                         }
                       />
                       <p className="text-sm text-gray-500 flex items-center gap-1">
-                        {product.category.isCustom && product.category.imageUrl ? (
-                          <Image
-                            src={product.category.imageUrl}
-                            alt=""
-                            width={20}
-                            height={20}
-                            className="w-5 h-5 object-contain inline-block"
-                          />
-                        ) : (
-                          <span>{product.category.emoji}</span>
-                        )}
+                        <CategoryIcon
+                          category={product.category}
+                          label=""
+                          size={20}
+                          imageClassName="w-5 h-5 object-contain inline-block shrink-0"
+                          emojiClassName="inline-flex h-5 w-5 items-center justify-center text-sm leading-none shrink-0"
+                        />
                         <LocalizedName
                           names={namesOf(product.category)}
                           locale={locale}

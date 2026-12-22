@@ -87,7 +87,7 @@ function CategoriesPageContent() {
                           label={categoryName}
                           size={96}
                           imageClassName="max-h-24 max-w-24 md:max-h-20 md:max-w-20 object-contain"
-                          emojiClassName="text-7xl md:text-6xl leading-none"
+                          emojiClassName="flex size-24 md:size-20 items-center justify-center text-7xl md:text-6xl leading-none"
                         />
                       </div>
 

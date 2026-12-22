@@ -2160,6 +2160,18 @@ or `npx tsx scripts/db-transfer.ts migrate-data` against the managed target.
    - Re-run `vercel env run -e production -- npm run audit:catalog-images` and confirm `failed=0` (`exit 0`).
    - **Rollback:** Do **not** re-run `repair-catalog-images` with reversed URLs: the script rejects both `newImageUrl` when the old URL returns `404`/`410` and `expectedImageUrl` when the repaired URL now returns `200`. Rollback commands do not rely on HTTP CDN probes: restore from the pre-repair backup using _Production recovery_ (new target, verification, write barrier, cutover) or execute a coordinator-approved conditional SQL `UPDATE` matching `newImageUrl` back to the saved pre-repair values in a single transaction, then re-verify counts with `audit:catalog-images`.
 
+### Category image 404 triage and fallback (AGE-2088)
+
+1. **Secret-free check (public storefront API + seed + `next.config.ts`):**
+   - Run `npm run check:category-images` (no `.env`, Vercel env, or `DATABASE_URL` needed) to list `next.config.ts` `images.remotePatterns`, `prisma/seed.ts` category image URLs, and every category returned by the public `/api/categories` endpoint with its `remotePatterns` match and HTTP image check status.
+   - Use `npm run check:category-images -- --offline` to validate only `prisma/seed.ts` and `next.config.ts` without network access.
+2. **Storefront behavior on broken/empty URLs:**
+   - `CategoryIcon` (shared by `/`, `/categories`, `/categories/[categoryId]/products`, and `ProductSearch`) swaps any failing or empty custom category image for a neutral fallback tile showing the category emoji (or uppercase initial when emoji is missing) so category names remain readable without broken-image icons.
+3. **Production data repair (only when proven replacement URLs exist):**
+   - Never commit production URLs or repair plans to Git.
+   - When missing UploadThing blobs have **no** working replacement URLs, stop the data repair and report it: `db:repair-catalog-images -- --plan <plan.json>` only accepts proven `HTTP 200` replacement URLs matching `next.config.ts` `images.remotePatterns` (dry-run by default, explicit `--apply` in one `Serializable` transaction, pre-repair encrypted backup required for rollback).
+   - **AGE-1919 interaction:** if any of the 5 pre-existing category URLs already return `404` on UploadThing, the AGE-1919 retention script (`pin`/`verify` in `scripts/age-1919-retain-category-images.ts`) will refuse to proceed because it requires those old URLs to return `HTTP 200`. Confirm with the operator/curator whether to clear the stale URLs back to emoji-only after a verified backup or update the AGE-1919 runbook before running any live import.
+
 ## Deploy
 
 - Default target: Vercel
