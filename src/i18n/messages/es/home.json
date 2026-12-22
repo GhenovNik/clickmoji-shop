@@ -1,0 +1,32 @@
+{
+  "hero": {
+    "title": "De compras con <brand>ClickMoji</brand>",
+    "subtitle": "Crea listas visuales. Toca las tarjetas para añadir productos y márcalos a medida que compras."
+  },
+  "actions": {
+    "start": "Empezar",
+    "startFailed": "No se pudo iniciar la compra. Inténtalo de nuevo."
+  },
+  "showcase": {
+    "heading": "Así funciona ClickMoji",
+    "cards": {
+      "title": "Tarjetas de productos",
+      "caption": "Elige productos y variantes en el catálogo con un toque",
+      "alt": "Catálogo de ClickMoji con productos, variantes y la barra para añadirlos a la lista"
+    },
+    "list": {
+      "title": "Lista por categorías",
+      "caption": "Productos agrupados por pasillo, con notas y marcas de compra en un toque",
+      "alt": "Lista de la compra de ClickMoji agrupada por categoría y con notas"
+    },
+    "grid": {
+      "title": "Vista compacta",
+      "caption": "Ve más productos en una sola pantalla mientras recorres los pasillos",
+      "alt": "Vista compacta de la lista de la compra de ClickMoji con productos marcados"
+    }
+  },
+  "cart": {
+    "clear": "Vaciar el carrito",
+    "addToCart": "¡Añadir al carrito!"
+  }
+}

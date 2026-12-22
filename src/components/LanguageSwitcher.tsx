@@ -8,7 +8,7 @@ import { locales } from '@/i18n/config';
 import { isAdminPath } from '@/lib/admin-path';
 import { cn } from '@/lib/utils';
 
-// Both dictionaries are on the server: switching stores the cookie and re-renders the page in
+// The dictionaries are on the server: switching stores the cookie and re-renders the page in
 // place, without a navigation or a full reload.
 export default function LanguageSwitcher() {
   const locale = useLocale();
@@ -51,7 +51,7 @@ export default function LanguageSwitcher() {
             });
           }}
           className={cn(
-            'px-2 py-1 rounded-md font-semibold uppercase transition-colors',
+            'px-1.5 sm:px-2 py-1 rounded-md font-semibold uppercase transition-colors',
             value === locale ? 'bg-primary text-white' : 'text-gray-600 hover:text-gray-900'
           )}
         >

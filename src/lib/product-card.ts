@@ -11,6 +11,7 @@ export type CardVariant = {
   id: string;
   name: string;
   nameEn: string;
+  nameEs?: string | null;
   imageUrl: string | null;
   imageTextLocale: string | null;
   localizedImages: unknown;
@@ -22,6 +23,7 @@ export type ProductCard = CardVariant & {
     id: string;
     name: string;
     nameEn: string;
+    nameEs?: string | null;
     emoji: string;
     isCustom: boolean;
     imageUrl: string | null;

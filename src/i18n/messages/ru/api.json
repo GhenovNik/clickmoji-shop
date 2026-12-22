@@ -109,6 +109,7 @@
     "adminOwnerMismatch": "Админка доступна только аккаунту владельца",
     "fetchProductsFailed": "Не удалось загрузить товары",
     "productFieldsRequired": "Заполните название, английское название и категорию",
+    "spanishName": "Название на испанском: текст не длиннее {max} символов",
     "createProductFailed": "Не удалось создать товар",
     "updateProductFailed": "Не удалось сохранить товар",
     "deleteProductFailed": "Не удалось удалить товар",

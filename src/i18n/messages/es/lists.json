@@ -1,0 +1,113 @@
+{
+  "listsPage": {
+    "title": "Mis listas",
+    "subtitle": "Compra con facilidad",
+    "newList": "Nueva lista"
+  },
+  "listCard": {
+    "itemCount": "{count, plural, one {# producto} other {# productos}}",
+    "deleteList": "Eliminar lista"
+  },
+  "createModal": {
+    "title": "Crear una lista",
+    "namePlaceholder": "Nombre de la lista",
+    "cancel": "Cancelar",
+    "creating": "Creando…",
+    "create": "Crear"
+  },
+  "listPage": {
+    "listFallback": "Lista",
+    "backToLists": "Volver a las listas",
+    "itemsLeft": "{count, plural, one {Queda # producto} other {Quedan # productos}}",
+    "duplicateHint": "Puedes añadir el mismo producto varias veces con notas distintas",
+    "importFromText": "Importar texto",
+    "toBuy": "Por comprar",
+    "viewLabel": "Vista de compra",
+    "listView": "Lista",
+    "gridView": "Cuadrícula",
+    "collapseGroup": "Contraer grupo",
+    "expandGroup": "Expandir grupo",
+    "purchased": "Comprados ({count})",
+    "completePurchase": "✓ Finalizar compra",
+    "completeHint": "La lista se guardará en tu historial de compras",
+    "addProducts": "+ Añadir productos",
+    "clearAll": "Vaciar lista",
+    "history": "Historial de compras"
+  },
+  "emptyState": {
+    "backToLists": "Volver a las listas",
+    "title": "La lista «{listName}» está vacía",
+    "subtitle": "Añade productos desde las categorías",
+    "addProducts": "Añadir productos",
+    "importFromText": "Importar texto"
+  },
+  "importModal": {
+    "emojiQuestion": "Estos productos son nuevos en tu catálogo: {names}. ¿Quieres generar imágenes para ellos?",
+    "emojiLater": "Ahora no",
+    "title": "Importar una lista",
+    "textLabel": "Pega tu lista de la compra",
+    "textPlaceholder": "Ejemplos de formato:\n\n- Leche 2 l\n- Pan blanco\n- Manzanas rojas 1 kg\n\no\n\n1. Tomates 500 g\n2. Pepinos frescos\n3. Queso mozzarella\n\no simplemente:\n\nLeche, pan, manzanas, tomates, pepinos",
+    "emptyText": "Introduce una lista de la compra",
+    "aiTitle": "La IA se encargará de:",
+    "aiRecognize": "Reconocer productos en distintos formatos",
+    "aiCategories": "Elegir las categorías",
+    "aiQuantities": "Extraer cantidades y notas",
+    "aiCreate": "Proponer la creación de los productos que falten en el catálogo",
+    "cancel": "Cancelar",
+    "importing": "Importando…",
+    "import": "Importar",
+    "doneTitle": "¡Importación completada!",
+    "partialTitle": "Importación parcial",
+    "addedLabel": "Productos añadidos:",
+    "createdLabel": "Productos nuevos creados:",
+    "createdTitle": "Productos creados:",
+    "unrecognizedEntry": "Producto sin identificar",
+    "closingIn": "{seconds, plural, one {Se cerrará en # segundo…} other {Se cerrará en # segundos…}}",
+    "choiceTitle": "Elige qué añadir",
+    "unresolvedTitle": "Pendientes de tu decisión: {count}",
+    "hintAdded": "Añadido: {name}",
+    "splitQuestion": "¿Esta línea es un producto o varios?",
+    "splitParts": "Son productos distintos",
+    "splitSingle": "Es un solo producto",
+    "createOne": "Crear",
+    "createAll": "{count, plural, one {Crear # nuevo} other {Crear # nuevos}}",
+    "acceptAll": "Añadir los propuestos: {count}",
+    "waitsForParse": "Producto nuevo, pendiente de reconocer",
+    "parseMarked": "Reconocer líneas: {count}",
+    "parseAgain": "Reconocer de nuevo",
+    "outcomeUnknown": "No se sabe si se terminó de reconocer la lista.",
+    "limitReached": "Has alcanzado el límite de productos nuevos. No se ha creado el producto.",
+    "editLine": "Cambiar el texto",
+    "editLabel": "Texto de la línea",
+    "checkLine": "Comprobar",
+    "skipLine": "Omitir"
+  },
+  "item": {
+    "purchased": "Comprado: {name}",
+    "editNote": "Editar nota de {name}",
+    "remove": "Quitar {name}",
+    "removeConfirm": "¿Quitar el producto?",
+    "removeConfirmAction": "Quitar",
+    "removeCancel": "Cancelar",
+    "expandNote": "Mostrar nota",
+    "collapseNote": "Ocultar nota",
+    "notePlaceholder": "Nota para este producto…",
+    "noteSave": "Aceptar"
+  },
+  "listsManagement": {
+    "createFailed": "No se pudo crear la lista",
+    "deleteFailed": "No se pudo eliminar la lista",
+    "nameRequired": "Introduce un nombre para la lista",
+    "deleteConfirm": "¿Eliminar la lista «{listName}»?"
+  },
+  "listItems": {
+    "clearConfirm": "¿Quitar todos los productos de la lista?",
+    "completeFailed": "No se pudo finalizar la compra",
+    "rowFailed": "No se pudo completar la acción",
+    "reloadFailed": "No se pudo actualizar la lista"
+  },
+  "importMutation": {
+    "failed": "No se pudo importar la lista",
+    "network": "Sin conexión con el servidor. Comprueba tu conexión e inténtalo de nuevo."
+  }
+}

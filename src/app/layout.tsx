@@ -32,7 +32,7 @@ export const metadata: Metadata = {
     description:
       'Build and manage shopping lists with visual product selection, favorites, history, and AI-assisted catalog tools.',
     locale: 'en_US',
-    alternateLocale: ['ru_RU'],
+    alternateLocale: ['ru_RU', 'es_ES'],
   },
   twitter: {
     card: 'summary',

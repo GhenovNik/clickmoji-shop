@@ -19,7 +19,8 @@
     "searchChecking": "Looking for similar items…",
     "searchFailed": "Could not check which items already exist.",
     "searchRetry": "Check again",
-    "newProduct": "New item: {name}"
+    "newProduct": "New item: {name}",
+    "creatingConfirmed": "Creating…"
   },
   "categories": {
     "title": "Choose a category",
@@ -52,7 +53,7 @@
     "searching": "Searching...",
     "noResults": "Nothing found",
     "createWithAi": "Create with AI",
-    "creating": "Creating (5-10 sec)...",
+    "creating": "Preparing a draft (5-10 sec)...",
     "aiHintCategory": "AI picks the category",
     "aiHintImage": "You can generate a picture after the item is created",
     "added": "{emoji} {name} added to the list!",
@@ -79,7 +80,7 @@
     "smartEmoji": "You can generate a picture after the item is created",
     "smartImage": "Specific ones (carp, bream) get a unique AI picture",
     "create": "Create",
-    "creating": "Creating (may take 5-10 sec)...",
+    "creating": "Preparing a draft (may take 5-10 sec)...",
     "created": "The item \"{name}\" has been created!",
     "createFailed": "Could not create the item",
     "added": "The item \"{name}\" has been added to the list"

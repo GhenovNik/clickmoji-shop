@@ -48,6 +48,15 @@ describe('getPasswordValidationError', () => {
     expect(getPasswordValidationError('abc1')).toBe('Пароль должен быть не менее 8 символов');
   });
 
+  it('translates the issue into Spanish', () => {
+    expect(getPasswordValidationError('abc1', 'es')).toBe(
+      'La contraseña debe tener al menos 8 caracteres'
+    );
+    expect(getPasswordValidationError('abcdefgh', 'es')).toBe(
+      'La contraseña debe contener al menos un número'
+    );
+  });
+
   it('translates the issue into English', () => {
     expect(getPasswordValidationError('', 'en')).toBe('Password is required');
     expect(getPasswordValidationError('abc1', 'en')).toBe('Password must be at least 8 characters');

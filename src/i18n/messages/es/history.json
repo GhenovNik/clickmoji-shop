@@ -1,0 +1,27 @@
+{
+  "page": {
+    "backHome": "Inicio",
+    "title": "Historial de compras",
+    "subtitle": "Tus listas de la compra completadas",
+    "search": "Buscar en listas recientes, productos y notas",
+    "searchHint": "Buscar en el historial",
+    "noMatches": "No se encontraron listas",
+    "clearSearch": "Borrar búsqueda"
+  },
+  "empty": {
+    "title": "Aún no tienes historial de compras",
+    "hint": "Aquí aparecerán las listas que completes",
+    "toLists": "Ir a mis listas"
+  },
+  "list": {
+    "itemCount": "{count, plural, one {# producto} other {# productos}}",
+    "restore": "Restaurar en una lista nueva",
+    "restoring": "Restaurando…",
+    "restoredName": "Lista del {date}",
+    "signInToRestore": "Inicia sesión para restaurar la lista",
+    "restoreFailed": "No se pudo restaurar la lista",
+    "deleteConfirm": "¿Eliminar esta lista del historial?",
+    "deleting": "Eliminando…",
+    "deleteFailed": "No se pudo eliminar la lista del historial"
+  }
+}

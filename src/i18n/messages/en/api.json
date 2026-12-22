@@ -109,6 +109,7 @@
     "adminOwnerMismatch": "Administration is available to the owner account only",
     "fetchProductsFailed": "Failed to fetch products",
     "productFieldsRequired": "Missing required fields: name, nameEn, categoryId",
+    "spanishName": "The Spanish name must be text of at most {max} characters",
     "createProductFailed": "Failed to create product",
     "updateProductFailed": "Failed to update product",
     "deleteProductFailed": "Failed to delete product",

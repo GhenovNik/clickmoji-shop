@@ -1,0 +1,62 @@
+{
+  "page": {
+    "title": "Cuenta",
+    "subtitle": "Perfil, contraseña y eliminación de la cuenta",
+    "guestSubtitle": "Usas ClickMoji como invitado. Tus listas y tu historial se guardan en el servidor.",
+    "saveAccountCta": "Guardar cuenta",
+    "guestSaveHint": "Añade un correo y una contraseña para acceder desde cualquier dispositivo. Conservarás tus listas y compras.",
+    "backHome": "Volver al inicio",
+    "loadError": "No se pudieron cargar los datos de la cuenta"
+  },
+  "profile": {
+    "title": "Perfil",
+    "nameLabel": "Nombre",
+    "nameNotSet": "Sin especificar",
+    "emailLabel": "Correo electrónico",
+    "createdAtLabel": "Miembro desde",
+    "signInMethodLabel": "Método de acceso",
+    "signInMethodPassword": "Correo y contraseña",
+    "signInMethodGoogle": "Google",
+    "signInMethodGuest": "Invitado"
+  },
+  "google": {
+    "link": "Vincular Google",
+    "linked": "Google está vinculado",
+    "expired": "La solicitud de vinculación ha caducado o tu sesión ha cambiado. Vuelve a iniciar sesión e inténtalo de nuevo.",
+    "unverified": "Usa una cuenta de Google con un correo verificado.",
+    "emailMismatch": "Usa la cuenta de Google que tenga el mismo correo que esta cuenta.",
+    "conflict": "No se pudo vincular Google porque ya existe otra vinculación.",
+    "failed": "No se pudo vincular Google. Inténtalo de nuevo."
+  },
+  "password": {
+    "title": "Cambiar contraseña",
+    "description": "Introduce tu contraseña actual y elige una nueva.",
+    "currentLabel": "Contraseña actual",
+    "currentPlaceholder": "Tu contraseña actual",
+    "newLabel": "Nueva contraseña",
+    "confirmLabel": "Confirmar nueva contraseña",
+    "submit": "Cambiar contraseña",
+    "submitting": "Guardando…",
+    "success": "Contraseña actualizada.",
+    "currentRequired": "Introduce tu contraseña actual",
+    "googleNoticeTitle": "Acceso con Google",
+    "googleNoticeBody": "Inicias sesión con Google. No tienes una contraseña independiente de ClickMoji."
+  },
+  "delete": {
+    "title": "Eliminar cuenta",
+    "description": "Tu cuenta, tus listas, tu historial, tus favoritos y los productos que añadiste se eliminarán definitivamente.",
+    "passwordPrompt": "Introduce tu contraseña actual para confirmar.",
+    "passwordLabel": "Contraseña actual",
+    "passwordPlaceholder": "Introduce tu contraseña actual",
+    "phrasePrompt": "Escribe {word} para confirmar.",
+    "phraseLabel": "Palabra de confirmación",
+    "phraseWord": "eliminar",
+    "submit": "Eliminar cuenta definitivamente",
+    "submitting": "Eliminando…",
+    "deletedTitle": "Cuenta eliminada",
+    "deletedBody": "Se han eliminado tu cuenta y tus datos. Se ha cerrado la sesión.",
+    "toHome": "Ir al inicio",
+    "onlyAdmin": "No puedes eliminar al único administrador",
+    "toLogin": "Volver a iniciar sesión"
+  }
+}

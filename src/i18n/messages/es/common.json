@@ -1,0 +1,26 @@
+{
+  "pendingEmoji": {
+    "generate": "Generar",
+    "save": "Guardar imagen",
+    "saved": "Imagen guardada.",
+    "generating": "Generando…",
+    "providerUnavailable": "La generación de imágenes no está disponible en este momento.",
+    "unavailable": "La solicitud de generación no está disponible por el momento.",
+    "attempted": "Ya se ha solicitado una imagen para este producto. No se puede volver a solicitar.",
+    "requestFailed": "No se pudo solicitar la imagen."
+  },
+  "loading": "Cargando…",
+  "save": "Guardar",
+  "cancel": "Cancelar",
+  "delete": "Eliminar",
+  "edit": "Editar",
+  "close": "Cerrar",
+  "back": "Volver",
+  "error": "Error",
+  "language": "Idioma",
+  "languageNames": {
+    "ru": "Русский",
+    "en": "English",
+    "es": "Español"
+  }
+}

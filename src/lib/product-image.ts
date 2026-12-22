@@ -1,9 +1,10 @@
+import type { Locale } from '@/i18n/config';
 import { IMAGE_FALLBACK } from './image-languages';
 
 // The one picture selector for products, variants and history rows. It is pure and synchronous,
 // so the server and the browser run the same code. Callers pass the stored fields as they are.
 
-export type CatalogLocale = 'ru' | 'en';
+export type CatalogLocale = Locale;
 
 // `imageTextLocale`: null or '' = not labelled, 'none' = no text, otherwise the language of the
 // text. Unlabelled and 'none' select the same way.

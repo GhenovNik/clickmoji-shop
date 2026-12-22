@@ -1,0 +1,23 @@
+{
+  "links": {
+    "terms": "Términos del servicio",
+    "privacy": "Política de privacidad",
+    "separator": "·"
+  },
+  "footer": {
+    "brand": "ClickMoji"
+  },
+  "stub": {
+    "badge": "Documento en preparación",
+    "note": "Estamos preparando el texto completo de este documento. Se publicará antes del lanzamiento.",
+    "backHome": "Volver al inicio"
+  },
+  "terms": {
+    "title": "Términos del servicio",
+    "subtitle": "ClickMoji"
+  },
+  "privacy": {
+    "title": "Política de privacidad",
+    "subtitle": "ClickMoji"
+  }
+}

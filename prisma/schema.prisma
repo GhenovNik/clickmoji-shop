@@ -115,6 +115,8 @@ model Category {
   id       String  @id @default(cuid())
   name     String  @unique
   nameEn   String // английское название для поиска
+  // Spanish name; null or blank falls back as described in src/lib/catalog-name.ts.
+  nameEs   String?
   emoji    String // unicode emoji или URL кастомной картинки
   isCustom Boolean @default(false)
   imageUrl String? // для кастомных emoji
@@ -133,6 +135,7 @@ model Product {
   id         String  @id @default(cuid())
   name       String
   nameEn     String // английское название для поиска
+  nameEs     String? // Same meaning as on Category.
   emoji      String // unicode emoji или URL кастомной картинки
   isCustom   Boolean @default(false)
   imageUrl   String? // для кастомных emoji
@@ -196,6 +199,7 @@ model ProductVariant {
   id         String  @id @default(cuid())
   name       String
   nameEn     String
+  nameEs     String? // Same meaning as on Category.
   emoji      String
   // A variant may have its own picture (Honeycrisp apple); English twin like Product.imageUrlEn.
   imageUrl   String?
@@ -271,8 +275,9 @@ model ListHistoryItem {
   variant   ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
 
   productName       String
-  // English copies taken at the same time, for the English UI; null falls back to Russian.
+  // English and Spanish copies taken at the same time; null falls back as in catalog-name.ts.
   productNameEn     String?
+  productNameEs     String?
   productEmoji      String
   productImageUrl   String?
   productImageUrlEn String?
@@ -281,10 +286,12 @@ model ListHistoryItem {
   localizedImages Json?
   categoryName      String
   categoryNameEn    String?
+  categoryNameEs    String?
   isCustom          Boolean @default(false)
 
   variantName   String?
   variantNameEn String?
+  variantNameEs String?
   variantEmoji  String?
 
   note        String?

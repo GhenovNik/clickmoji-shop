@@ -1,5 +1,13 @@
+import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { localizedName, localizedNamePair, namePair, namesOf } from './catalog-name';
+import {
+  localizedName,
+  localizedNamePair,
+  namePair,
+  namesOf,
+  SPANISH_DICTIONARY,
+  spanishName,
+} from './catalog-name';
 
 describe('localizedName', () => {
   it('shows the English name in the English UI', () => {
@@ -90,5 +98,100 @@ describe('namePair with an invented language', () => {
 
   it('never draws a small line in the English UI', () => {
     expect(namePair(names, 'en').secondary).toBeUndefined();
+  });
+});
+
+describe('Spanish names (AGE-2095, FR-5)', () => {
+  const milk = { name: 'Молоко', nameEn: 'Milk' };
+  const unknown = { name: 'Тархун', nameEn: 'Tarragon' };
+
+  it('takes the stored name before the dictionary and leaves the other languages alone', () => {
+    const product = { ...milk, nameEs: ' Leche fresca ' };
+    expect(localizedNamePair(product, 'es')).toEqual({
+      primary: 'Leche fresca',
+      primaryLang: 'es',
+      secondary: 'Milk',
+    });
+    expect(localizedName(product, 'en')).toBe('Milk');
+    expect(localizedNamePair(product, 'ru')).toEqual(localizedNamePair(milk, 'ru'));
+  });
+
+  it.each([undefined, null, '', ' \n\t '])(
+    'takes the dictionary when the column is %j',
+    (nameEs) => {
+      expect(localizedNamePair({ ...milk, nameEs }, 'es')).toEqual({
+        primary: 'Leche',
+        primaryLang: 'es',
+        secondary: 'Milk',
+      });
+    }
+  );
+
+  it.each([undefined, null, '', '  '])(
+    'shows English once, marked as English, for an unknown pair and a column of %j',
+    (nameEs) => {
+      expect(localizedNamePair({ ...unknown, nameEs }, 'es')).toEqual({
+        primary: 'Tarragon',
+        primaryLang: 'en',
+      });
+      expect(spanishName(namesOf({ ...unknown, nameEs }))).toBeUndefined();
+    }
+  );
+
+  it.each([undefined, null, '', '  '])('shows Russian when English is %j too', (nameEn) => {
+    expect(localizedNamePair({ name: 'Тархун', nameEn, nameEs: null }, 'es')).toEqual({
+      primary: 'Тархун',
+      primaryLang: 'ru',
+    });
+  });
+
+  it('belongs to the exact pair: one English name may have two Spanish ones', () => {
+    expect(localizedName({ name: 'Крем', nameEn: 'Cream' }, 'es')).toBe('Crema');
+    expect(localizedName({ name: 'Сливки', nameEn: 'Cream' }, 'es')).toBe('Nata');
+    expect(localizedName({ name: 'Тархун', nameEn: 'Cream' }, 'es')).toBe('Cream');
+    expect(localizedName({ name: 'Крем', nameEn: 'Tarragon' }, 'es')).toBe('Tarragon');
+  });
+});
+
+describe('the Spanish dictionary', () => {
+  const named = (item: { name: string; nameEn: string }, where: string) =>
+    expect(localizedNamePair(item, 'es').primaryLang, `${where}: ${item.name}`).toBe('es');
+
+  it('has one filled translation per pair, without spaces around it', () => {
+    const keys = SPANISH_DICTIONARY.map(({ ru, en }) => JSON.stringify([ru, en]));
+    expect(new Set(keys).size).toBe(keys.length);
+    for (const row of SPANISH_DICTIONARY) {
+      for (const value of [row.ru, row.en, row.es]) {
+        expect(value, JSON.stringify(row)).toBe(value.trim());
+        expect(value).not.toBe('');
+      }
+      expect(/[А-Яа-яЁё]/.test(row.es), row.es).toBe(false);
+    }
+  });
+
+  it('covers every category and product of the starter catalogue', () => {
+    const seed = readFileSync('prisma/seed.ts', 'utf8');
+    const pairs = [...seed.matchAll(/name: '([^']+)',\s*nameEn: '([^']+)'/g)];
+    expect(pairs.length).toBeGreaterThan(100);
+    for (const [, name, nameEn] of pairs) named({ name, nameEn }, 'seed');
+  });
+
+  it('covers every category and product of the tracked public snapshots', () => {
+    const root = 'docs/emoji-batches';
+    const files = readdirSync(root).filter((name) => /^catalog-snapshot-.*\.json$/.test(name));
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const { categories } = JSON.parse(readFileSync(`${root}/${file}`, 'utf8'));
+      for (const category of categories) {
+        for (const item of [category, ...category.products]) named(item, file);
+      }
+    }
+  });
+
+  it('covers the products of the public image batches and their queue', () => {
+    for (const file of ['manifest.json', 'queue-manifest.json']) {
+      const batches = JSON.parse(readFileSync(`docs/emoji-batches/${file}`, 'utf8'));
+      for (const { batch, cells } of batches) for (const cell of cells) named(cell, batch);
+    }
   });
 });

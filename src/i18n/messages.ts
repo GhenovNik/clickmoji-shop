@@ -10,6 +10,17 @@ import enHome from './messages/en/home.json';
 import enLegal from './messages/en/legal.json';
 import enLists from './messages/en/lists.json';
 import enNav from './messages/en/nav.json';
+import esAccount from './messages/es/account.json';
+import esApi from './messages/es/api.json';
+import esAuth from './messages/es/auth.json';
+import esCatalog from './messages/es/catalog.json';
+import esCommon from './messages/es/common.json';
+import esEmail from './messages/es/email.json';
+import esHistory from './messages/es/history.json';
+import esHome from './messages/es/home.json';
+import esLegal from './messages/es/legal.json';
+import esLists from './messages/es/lists.json';
+import esNav from './messages/es/nav.json';
 import ruAccount from './messages/ru/account.json';
 import ruAdmin from './messages/ru/admin.json';
 import ruApi from './messages/ru/api.json';
@@ -25,7 +36,7 @@ import ruNav from './messages/ru/nav.json';
 import type { Locale } from './config';
 
 // One file per namespace and language, so screens can be translated independently.
-// Both dictionaries are bundled on the server; a page sends the client only the active one.
+// Every dictionary is bundled on the server; a page sends the client only the active one.
 const ru = {
   account: ruAccount,
   admin: ruAdmin,
@@ -43,7 +54,7 @@ const ru = {
 
 export type Messages = typeof ru;
 
-// Typed against the Russian dictionary: a key missing in English fails the build.
+// Typed against the Russian dictionary: a key missing in English or Spanish fails the build.
 const en: Messages = {
   account: enAccount,
   admin: enAdmin,
@@ -59,4 +70,20 @@ const en: Messages = {
   nav: enNav,
 };
 
-export const messages: Record<Locale, Messages> = { ru, en };
+// Administration has no Spanish: it is always shown in Russian (src/app/admin/layout.tsx).
+const es: Messages = {
+  account: esAccount,
+  admin: ruAdmin,
+  api: esApi,
+  auth: esAuth,
+  catalog: esCatalog,
+  common: esCommon,
+  email: esEmail,
+  history: esHistory,
+  home: esHome,
+  legal: esLegal,
+  lists: esLists,
+  nav: esNav,
+};
+
+export const messages: Record<Locale, Messages> = { ru, en, es };

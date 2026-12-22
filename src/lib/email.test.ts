@@ -18,6 +18,15 @@ describe('buildVerificationEmail', () => {
     expect(content.html).not.toMatch(/[А-Яа-яЁё]/);
   });
 
+  it('writes the confirmation email in Spanish', () => {
+    const content = buildVerificationEmail({ ...request, locale: 'es' });
+
+    expect(content.subject).toBe('Confirma tu correo electrónico en ClickMoji');
+    expect(content.text).toMatch(/^Confirma tu correo .*: http.*\/api\/auth\/verify\?/);
+    expect(content.html).toContain('>Confirmar correo</a>');
+    expect(content.html).not.toMatch(/[А-Яа-яЁё]/);
+  });
+
   it('writes the confirmation email in Russian', () => {
     const content = buildVerificationEmail({ ...request, locale: 'ru' });
 
