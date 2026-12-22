@@ -5,7 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/query-keys';
 import { useParams, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import Image from 'next/image';
+import { CategoryIcon } from '@/components/catalog/CategoryIcon';
 import { useSession } from 'next-auth/react';
 import { useLocale, useTranslations } from 'next-intl';
 import { localizedName, namesOf } from '@/lib/catalog-name';
@@ -70,19 +70,13 @@ function ProductsPageContent() {
           >
             {category ? (
               <>
-                {category.isCustom && category.imageUrl ? (
-                  <Image
-                    src={category.imageUrl}
-                    alt=""
-                    width={28}
-                    height={28}
-                    className="w-7 h-7 object-contain shrink-0"
-                  />
-                ) : (
-                  <span aria-hidden="true" className="text-2xl leading-none shrink-0">
-                    {category.emoji || '📦'}
-                  </span>
-                )}
+                <CategoryIcon
+                  category={category}
+                  label=""
+                  size={28}
+                  imageClassName="w-7 h-7 object-contain shrink-0"
+                  emojiClassName="inline-flex h-7 w-7 items-center justify-center text-2xl leading-none shrink-0"
+                />
                 <LocalizedName
                   names={namesOf(category)}
                   locale={locale}
