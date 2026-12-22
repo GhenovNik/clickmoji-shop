@@ -45,7 +45,7 @@ export default function AddProductModal({
   onSuccess,
 }: AddProductModalProps) {
   const [productName, setProductName] = useState('');
-  const [busy, setBusy] = useState<'create' | 'add' | null>(null);
+  const [busy, setBusy] = useState<'draft' | 'create' | 'add' | null>(null);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const [addedToList, setAddedToList] = useState<string | null>(null);
@@ -80,7 +80,7 @@ export default function AddProductModal({
   // Nobody may create before the search has answered for this very name.
   const canCreate = !!choice || search.status === 'ready';
 
-  const run = async (kind: 'create' | 'add', action: () => Promise<void>) => {
+  const run = async (kind: 'draft' | 'create' | 'add', action: () => Promise<void>) => {
     if (pending.current) return;
     pending.current = true;
     setBusy(kind);
@@ -153,7 +153,7 @@ export default function AddProductModal({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name || !canCreate || hasExact || hasDraftForm) return;
-    void run('create', async () => {
+    void run('draft', async () => {
       try {
         await runSmartCreate({ targetName: name, shown: cards, targetCategoryId: categoryId });
       } catch (error) {
@@ -186,7 +186,7 @@ export default function AddProductModal({
     const trimmed = newName.trim();
     if (!trimmed) return;
     const requestId = ++draftRequestId.current;
-    void run('create', async () => {
+    void run('draft', async () => {
       try {
         const result = await smartCreate({ name: trimmed, shown: [], categoryId });
         if (requestId !== draftRequestId.current) return;
@@ -394,17 +394,19 @@ export default function AddProductModal({
             !hasExact &&
             !hasDraftForm && (
               <button type="submit" disabled={!!busy || !canCreate} className={primaryButton}>
-                {busy === 'create' && (
+                {(busy === 'draft' || busy === 'create') && (
                   <Loader2 className="size-4 animate-spin" aria-hidden="true" />
                 )}
                 <span>
-                  {busy === 'create'
+                  {busy === 'draft'
                     ? t('addProduct.creating')
-                    : !canCreate
-                      ? t('addProduct.create')
-                      : cards.length > 0
-                        ? t('shared.notThisProduct')
-                        : t('shared.noSimilarCreate')}
+                    : busy === 'create'
+                      ? t('shared.creatingConfirmed')
+                      : !canCreate
+                        ? t('addProduct.create')
+                        : cards.length > 0
+                          ? t('shared.notThisProduct')
+                          : t('shared.noSimilarCreate')}
                 </span>
               </button>
             )

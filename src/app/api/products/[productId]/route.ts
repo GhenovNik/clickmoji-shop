@@ -2,6 +2,8 @@ import type { Prisma } from '@prisma/client';
 import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
 import { prisma } from '@/lib/prisma';
+import { AI_INPUT_LIMITS } from '@/lib/ai-input-validation';
+import { spanishEdit, validSpanishEdits } from '@/lib/spanish-edit';
 import { requireAdmin } from '@/lib/auth-guards';
 import { canonicalStoredImageKey } from '@/lib/services/stored-image-references';
 import { PRODUCT_OMIT, VARIANT_OMIT } from '@/lib/catalog-omit';
@@ -41,6 +43,16 @@ export async function PUT(
       localizedImages,
       variants,
     } = body;
+    if (!validSpanishEdits(body)) {
+      return NextResponse.json(
+        {
+          error: await apiText(request, 'spanishName', {
+            max: AI_INPUT_LIMITS.MAX_PRODUCT_NAME_LENGTH,
+          }),
+        },
+        { status: 400 }
+      );
+    }
     const versionedImage = baseline !== undefined;
     const ru = getRequestLocale(request) === 'ru';
     if (versionedImage && (!isMainImageVersion(baseline) || !isMainImage(body))) {
@@ -130,6 +142,7 @@ export async function PUT(
         data: {
           ...(name && { name }),
           ...(nameEn && { nameEn }),
+          ...spanishEdit(body.nameEs),
           ...(categoryId && { categoryId }),
           ...mainImageData,
           ...pictureData,
@@ -150,6 +163,7 @@ export async function PUT(
             id: variant.id as string | undefined,
             name: variant.name as string,
             nameEn: variant.nameEn as string,
+            ...spanishEdit(variant.nameEs),
           }));
 
         // The form sends a new variant without an id, so a repeated save names a row that is
@@ -161,13 +175,15 @@ export async function PUT(
         for (const variant of incoming) {
           if (variant.id) unclaimed.delete(variant.id);
         }
-        const toSave = incoming.filter((variant) => {
-          if (variant.id) return true;
+        const toSave = incoming.flatMap((variant) => {
+          if (variant.id) return [variant];
           const stored = [...unclaimed.values()].find(
             ({ name, nameEn }) => name === variant.name && nameEn === variant.nameEn
           );
-          // A matched row already holds both names: there is nothing to write.
-          return !(stored && unclaimed.delete(stored.id));
+          if (!stored) return [variant];
+          unclaimed.delete(stored.id);
+          // A matched row already holds both names; only a sent Spanish name is left to write.
+          return variant.nameEs === undefined ? [] : [{ ...variant, id: stored.id }];
         });
 
         for (const variant of unclaimed.values()) {
@@ -184,6 +200,7 @@ export async function PUT(
               data: {
                 name: variant.name,
                 nameEn: variant.nameEn,
+                ...(variant.nameEs !== undefined && { nameEs: variant.nameEs }),
               },
             });
           } else {
@@ -191,6 +208,7 @@ export async function PUT(
               data: {
                 name: variant.name,
                 nameEn: variant.nameEn,
+                nameEs: variant.nameEs,
                 emoji: '',
                 productId,
               },

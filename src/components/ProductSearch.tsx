@@ -61,7 +61,8 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [isOpen, setIsOpen] = useState(false);
-  const [isCreating, setIsCreating] = useState(false);
+  // What is running: the proposal of a draft, or the creation the person confirmed.
+  const [creating, setCreating] = useState<'draft' | 'product' | null>(null);
   const [feedback, setFeedback] = useState<{
     listId: string | null;
     query: string;
@@ -77,6 +78,7 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
   } | null>(null);
   // The server's answer to "create"; it belongs to the query it was given for.
   const [answer, setAnswer] = useState<(CreateChoice & { query: string }) | null>(null);
+  const isCreating = creating !== null;
   const nextAttemptId = useRef(0);
   const operationPending = useRef(false);
   const targetVersion = useRef(0);
@@ -245,7 +247,7 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
 
     const version = targetVersion.current;
     operationPending.current = true;
-    setIsCreating(true);
+    setCreating(draft || retryProduct ? 'product' : 'draft');
     const attemptId = ++nextAttemptId.current;
     let offer = retryProduct && emojiTarget?.id === retryProduct.productId ? emojiTarget : null;
     let catalogProduct: CatalogAddAttempt | null = retryProduct
@@ -266,6 +268,7 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
           setAnswer({ name, message: '', cards: [result.card], canReject: false, query });
           return;
         }
+        setCreating('product');
         offer = result.emojiOffer
           ? {
               offer: result.emojiOffer,
@@ -312,7 +315,7 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
       return;
     } finally {
       operationPending.current = false;
-      setIsCreating(false);
+      setCreating(null);
     }
 
     if (version !== targetVersion.current) return;
@@ -352,7 +355,7 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
     const requestId = ++draftRequestId.current;
     const startedListId = activeListId;
     operationPending.current = true;
-    setIsCreating(true);
+    setCreating('draft');
     try {
       const result = await smartCreate({ name: trimmed, shown: [] });
       if (requestId !== draftRequestId.current || activeListRef.current !== startedListId) return;
@@ -380,7 +383,7 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
       }
     } finally {
       operationPending.current = false;
-      setIsCreating(false);
+      setCreating(null);
     }
   };
 
@@ -521,7 +524,11 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
                     {isCreating ? (
                       <>
                         <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                        <span>{t('search.creating')}</span>
+                        <span>
+                          {t(
+                            creating === 'product' ? 'shared.creatingConfirmed' : 'search.creating'
+                          )}
+                        </span>
                       </>
                     ) : (
                       <>

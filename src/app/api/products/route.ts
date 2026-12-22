@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
 import { prisma } from '@/lib/prisma';
+import { AI_INPUT_LIMITS } from '@/lib/ai-input-validation';
+import { spanishEdit, validSpanishEdits } from '@/lib/spanish-edit';
 import { requireAdmin } from '@/lib/auth-guards';
 import { PRODUCT_OMIT, VARIANT_OMIT } from '@/lib/catalog-omit';
 import { auth } from '@/lib/auth';
@@ -34,6 +36,7 @@ export async function GET(request: Request) {
               id: true,
               name: true,
               nameEn: true,
+              nameEs: true,
               emoji: true,
               isCustom: true,
               imageUrl: true,
@@ -60,6 +63,7 @@ export async function GET(request: Request) {
             id: true,
             name: true,
             nameEn: true,
+            nameEs: true,
             emoji: true,
             isCustom: true,
             imageUrl: true,
@@ -105,12 +109,24 @@ export async function POST(request: Request) {
       );
     }
 
+    if (!validSpanishEdits(body)) {
+      return NextResponse.json(
+        {
+          error: await apiText(request, 'spanishName', {
+            max: AI_INPUT_LIMITS.MAX_PRODUCT_NAME_LENGTH,
+          }),
+        },
+        { status: 400 }
+      );
+    }
+
     // A new product has no stored dictionary: only the listed picture languages are accepted.
     const pictures = mergeLocalizedImages(null, localizedImages);
     const product = await prisma.product.create({
       data: {
         name,
         nameEn,
+        ...spanishEdit(body.nameEs),
         emoji: '',
         categoryId,
         isCustom: isCustom || false,
@@ -125,6 +141,7 @@ export async function POST(request: Request) {
                 .map((variant) => ({
                   name: variant.name,
                   nameEn: variant.nameEn,
+                  ...spanishEdit(variant.nameEs),
                   emoji: '',
                 })),
             }

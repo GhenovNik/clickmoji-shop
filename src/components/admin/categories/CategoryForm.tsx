@@ -6,10 +6,14 @@ import { useUploadThing } from '@/lib/uploadthing';
 import EmojiPicker from '../shared/EmojiPicker';
 import ImagePreviewButton from '../shared/ImagePreviewButton';
 
+// The server checks the same limit (AI_INPUT_LIMITS.MAX_PRODUCT_NAME_LENGTH).
+const MAX_NAME_LENGTH = 120;
+
 interface Category {
   id: string;
   name: string;
   nameEn: string;
+  nameEs?: string | null;
   emoji: string;
   isCustom: boolean;
   imageUrl: string | null;
@@ -26,6 +30,7 @@ interface CategoryFormProps {
 export type FormData = {
   name: string;
   nameEn: string;
+  nameEs: string;
   emoji: string;
   order: number;
   isCustom: boolean;
@@ -42,6 +47,7 @@ export default function CategoryForm({
   const [formData, setFormData] = useState<FormData>({
     name: category?.name || '',
     nameEn: category?.nameEn || '',
+    nameEs: category?.nameEs || '',
     emoji: category?.emoji || '',
     order: category?.order || nextOrder,
     isCustom: category?.isCustom || false,
@@ -157,6 +163,21 @@ export default function CategoryForm({
             className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-gray-900"
             required
           />
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            {t('shared.nameEs')}
+            <input
+              type="text"
+              lang="es"
+              value={formData.nameEs}
+              onChange={(e) => setFormData({ ...formData, nameEs: e.target.value })}
+              maxLength={MAX_NAME_LENGTH}
+              className="mt-1 w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-gray-900 font-normal"
+            />
+          </label>
+          <p className="text-xs text-gray-500">{t('shared.spanishHint')}</p>
         </div>
 
         <EmojiPicker

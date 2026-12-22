@@ -7,6 +7,7 @@ export interface Product {
   id: string;
   name: string;
   nameEn: string;
+  nameEs?: string | null;
   isCustom: boolean;
   imageUrl: string | null;
   imageTextLocale?: string | null;
@@ -27,11 +28,13 @@ export interface ProductVariant {
   id: string;
   name: string;
   nameEn: string;
+  nameEs?: string | null;
 }
 
 interface ProductInput {
   name: string;
   nameEn: string;
+  nameEs?: string | null;
   categoryId: string;
   isCustom: boolean;
   imageUrl: string;

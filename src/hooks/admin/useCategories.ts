@@ -5,6 +5,7 @@ export interface Category {
   id: string;
   name: string;
   nameEn: string;
+  nameEs?: string | null;
   emoji: string;
   isCustom: boolean;
   imageUrl: string | null;
@@ -17,6 +18,7 @@ export interface Category {
 interface CategoryInput {
   name: string;
   nameEn: string;
+  nameEs?: string | null;
   emoji: string;
   order: number;
   isCustom: boolean;

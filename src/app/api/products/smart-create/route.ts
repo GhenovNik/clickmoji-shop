@@ -29,6 +29,8 @@ import {
   readConfirmation,
   readDraft,
   readDraftName,
+  readSmartDraft,
+  readSpanishName,
 } from '@/lib/services/product-creation';
 import { searchManyProducts } from '@/lib/services/product-search';
 
@@ -84,11 +86,14 @@ export async function POST(request: Request) {
       categoryId = rawCategoryId.trim();
     }
 
-    const draft = readDraft(parsedBody.body.draft);
+    const readOwnDraft = (value: unknown) => readSmartDraft(value, productName);
+    const draft = readOwnDraft(parsedBody.body.draft);
     if (draft === null) {
       return NextResponse.json({ error: t('api.products.invalidRequest') }, { status: 400 });
     }
-    const confirmation = readConfirmation(parsedBody.body.confirmation);
+    const confirmation = readConfirmation(parsedBody.body.confirmation, readOwnDraft);
+    // In the Spanish interface the typed name is proposed with the draft and saved only with it.
+    const typedSpanish = locale === 'es' ? readSpanishName(productName) : null;
 
     // What was asked for but not created: the cards to choose from, or a request to confirm.
     const answer = (decision: Decision, shownDraft?: ProposedProductDraft) => {
@@ -211,7 +216,11 @@ export async function POST(request: Request) {
       const nameRu = readDraftName(aiResult.nameRu);
       const nameEn = readDraftName(aiResult.nameEn);
       if (!nameRu || !nameEn) throw new Error('Unusable smart product names');
-      const partialDraft: ProposedProductDraft = { nameRu, nameEn };
+      const partialDraft: ProposedProductDraft = {
+        nameRu,
+        nameEn,
+        ...(typedSpanish && { nameEs: typedSpanish }),
+      };
       // Still check existing cards against the AI's names without inventing a categoryId.
       let matches;
       try {
@@ -240,8 +249,9 @@ export async function POST(request: Request) {
       return answer({ action: 'confirm' }, partialDraft);
     }
 
-    const aiDraft = readDraft({ ...aiResult, categoryId: category.id });
-    if (!aiDraft) throw new Error('Unusable smart product names');
+    const aiNames = readDraft({ ...aiResult, categoryId: category.id });
+    if (!aiNames) throw new Error('Unusable smart product names');
+    const aiDraft = { ...aiNames, ...(typedSpanish && { nameEs: typedSpanish }) };
     // Never create from a request without a draft: return matching cards or ask to confirm the draft.
     const afterAi = await decideByName({
       ...search,

@@ -40,14 +40,36 @@ export function readDraft(value: unknown): ProductDraft | null | undefined {
   return { nameRu, nameEn, categoryId };
 }
 
+/** The typed name as the Spanish name of a new card; null when it cannot be one. */
+export function readSpanishName(value: unknown): string | null {
+  return readDraftName(typeof value === 'string' ? value.normalize('NFC') : value);
+}
+
+/**
+ * A draft of smart-create. Its Spanish name is never a value of its own: it must be the very name
+ * this request is about, so a save cannot swap in another one. The import reads `readDraft`, which
+ * drops the field.
+ */
+export function readSmartDraft(value: unknown, typedName: string): ProductDraft | null | undefined {
+  const draft = readDraft(value);
+  if (!draft) return draft;
+  const { nameEs } = value as Record<string, unknown>;
+  if (nameEs === undefined || nameEs === null) return draft;
+  const spanish = readSpanishName(nameEs);
+  return spanish && spanish === readSpanishName(typedName) ? { ...draft, nameEs: spanish } : null;
+}
+
 /** A malformed confirmation is an absent one: it can only make the server ask again. */
-export function readConfirmation(value: unknown): Confirmation | undefined {
+export function readConfirmation(
+  value: unknown,
+  read: (draft: unknown) => ProductDraft | null | undefined = readDraft
+): Confirmation | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const { name, rejected, draft: rawDraft } = value as Record<string, unknown>;
   if (typeof name !== 'string' || !Array.isArray(rejected)) return undefined;
   if (rejected.length > MAX_REJECTED_IDS) return undefined;
   if (!rejected.every((id): id is string => typeof id === 'string')) return undefined;
-  const draft = readDraft(rawDraft);
+  const draft = read(rawDraft);
   if (draft === null) return undefined;
   return { name, rejected, ...(draft && { draft }) };
 }
@@ -114,6 +136,7 @@ export async function createProductFromDraft(
     data: {
       name: draft.nameRu,
       nameEn: draft.nameEn,
+      ...(draft.nameEs && { nameEs: draft.nameEs }),
       // The column is required; nothing reads or shows a stored emoji any more.
       emoji: '',
       categoryId: draft.categoryId,

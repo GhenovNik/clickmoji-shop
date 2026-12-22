@@ -36,7 +36,7 @@ import { searchManyProducts, visibleProductCards } from '@/lib/services/product-
 const MAX_NOTE_LENGTH = 500;
 const WRITE_TIMEOUT_MS = 30_000;
 
-type Category = { id: string; name: string; nameEn: string };
+type Category = { id: string; name: string; nameEn: string; nameEs?: string | null };
 export type ImportContext = {
   user: { id: string; role: string | null | undefined };
   listId: string;
@@ -213,7 +213,7 @@ export async function writePlan(
       const waiting: number[] = [];
       const reported = (
         name: string,
-        category: { name: string; nameEn: string },
+        category: { name: string; nameEn: string; nameEs?: string | null },
         id: string,
         note?: string | null
       ): ImportedProduct => ({
