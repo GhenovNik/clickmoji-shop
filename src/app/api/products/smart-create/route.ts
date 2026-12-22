@@ -14,7 +14,7 @@ import {
   readBoundedJsonBody,
 } from '@/lib/ai-input-validation';
 import { estimateSmartProductPromptTokens } from '@/lib/ai-pricing';
-import { decide, mergeCards, type Decision, type ProductDraft } from '@/lib/product-choice';
+import { decide, type Decision, type ProductDraft } from '@/lib/product-choice';
 import type { ProposedProductDraft } from '@/lib/smart-create';
 import { runTextAiCall } from '@/lib/text-ai-call';
 import { textAiErrorCode, textAiErrorLog } from '@/lib/services/text-ai-errors';
@@ -227,17 +227,11 @@ export async function POST(request: Request) {
           { status: 503 }
         );
       }
-      const [cards, ...draftCards] = matches;
-      const exactDraftCards = draftCards.flat().filter((card) => card.match === 'exact');
-      if (exactDraftCards.length > 0) {
-        return answer(
-          { action: 'choose', reason: 'exact', cards: mergeCards(exactDraftCards) },
-          partialDraft
-        );
-      }
+      const [cards, draftRu, draftEn] = matches;
       const existingDecision = decide({
         name: productName,
-        cards: mergeCards(cards, ...draftCards),
+        cards,
+        draftCards: [draftRu, draftEn],
         confirmation,
       });
       if (existingDecision.action === 'use' || existingDecision.action === 'choose') {

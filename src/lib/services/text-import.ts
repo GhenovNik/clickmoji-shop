@@ -125,8 +125,13 @@ export async function planLines(context: ImportContext, tasks: LineTask[]): Prom
   const found = await search(terms.flat());
   let offset = 0;
   const cardsOf = terms.map((names) => {
-    const [cards, ...draftCards] = found.slice(offset, (offset += names.length));
-    return { cards, draftCards: draftCards.flat() };
+    const [cards, draftRu, draftEn] = found.slice(offset, (offset += names.length));
+    return {
+      cards,
+      ...(names.length === 3 && {
+        draftCards: [draftRu, draftEn] as [ProductCard[], ProductCard[]],
+      }),
+    };
   });
 
   // The parts of a line are candidates only while the whole line has no exact card.
@@ -244,7 +249,7 @@ export async function writePlan(
           // Search again under the lock: an earlier line or another request may have created it.
           const { draft, confirmation } = task.choice ?? {};
           const terms = [task.line.name, decision.draft.nameRu, decision.draft.nameEn];
-          const [cards, ...draftCards] = await searchManyProducts({
+          const [cards, draftRu, draftEn] = await searchManyProducts({
             terms,
             userId: user.id,
             locale,
@@ -254,7 +259,7 @@ export async function writePlan(
             name: task.line.name,
             cards,
             draft,
-            draftCards: draftCards.flat(),
+            draftCards: [draftRu, draftEn],
             confirmation,
           });
         }
@@ -380,7 +385,7 @@ export async function proposeParsed(
   const found = await searchManyProducts({ terms: terms.flat(), userId: user.id, locale });
   let offset = 0;
   return proposals.map(({ task, draft, card, note: aiNote }, position) => {
-    const [cards, ...draftCards] = found.slice(offset, (offset += terms[position].length));
+    const [cards, draftRu, draftEn] = found.slice(offset, (offset += terms[position].length));
     const note = mergeNotes(noteOf(task), aiNote)?.slice(0, MAX_NOTE_LENGTH);
     const extra = { ...(note && { note }), ...(draft && draftView(draft, context)) };
     const suggested = card ? [card] : [];
@@ -389,7 +394,8 @@ export async function proposeParsed(
       name: task.line.name,
       cards: draft ? cards : mergeCards(cards, suggested),
       draft: draft || undefined,
-      draftCards: [...draftCards.flat(), ...suggested],
+      ...(draft && { draftCards: [draftRu, draftEn] }),
+      suggestedCards: suggested,
       // The person rejected these cards before the draft existed; a draft is still only proposed.
       confirmation: confirmation && { ...confirmation, ...(draft && { draft }) },
     });

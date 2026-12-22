@@ -302,7 +302,7 @@ describe('POST /api/products/smart-create after a confirmation', () => {
       promptVersion: 'ai-products-v1',
       model: 'gemini-3.1-flash',
     });
-    found({ Молоко: [card('milk', 'exact')] });
+    found({ Молоко: [card('milk', 'exact')], Milk: [card('milk', 'exact')] });
     const response = await POST(
       smartCreateRequest({
         productName: 'молочко',
@@ -477,7 +477,7 @@ describe('FR-6: what stops a creation', () => {
   });
 
   it('4: a product the AI renamed into an existing one is a choice with the draft', async () => {
-    found({ Молоко: [card('milk', 'exact')] });
+    found({ Молоко: [card('milk', 'exact')], Milk: [card('milk', 'exact')] });
     const response = await POST(
       smartCreateRequest({
         productName: 'молочко',

@@ -68,13 +68,19 @@ export async function decideByName({
   locale: CatalogLocale;
   db?: Pick<PrismaClient, '$queryRaw' | 'product'>;
 }): Promise<Decision> {
-  const [cards, ...draftCards]: ProductCard[][] = await searchManyProducts({
+  const [cards, draftRu, draftEn]: ProductCard[][] = await searchManyProducts({
     terms: draft ? [name, draft.nameRu, draft.nameEn] : [name],
     userId,
     locale,
     db,
   });
-  return decide({ name, cards, draft, draftCards: draftCards.flat(), confirmation });
+  return decide({
+    name,
+    cards,
+    draft,
+    ...(draft && { draftCards: [draftRu, draftEn] }),
+    confirmation,
+  });
 }
 
 /**
