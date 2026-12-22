@@ -20,10 +20,12 @@ const lists: Record<Language, { file: string; lines: RegExp[] }> = {
   },
   en: {
     file: picture('list-en.jpg'),
+    // The unit is not checked: the recognizer misreads the lone "l" of "2 l" here, as "2 |".
     lines: [/Milk 2/i, /White bread 1 pc/i, /Apples 1\.5 kg/i, /Tomatoes 500 g/i, /Butter 250 g/i],
   },
   es: {
     file: picture('list-es.png'),
+    // The unit is not checked: the recognizer misreads the lone "l" of "2 l" here, as "21".
     lines: [/Leche 2/i, /Pan blanco 1 ud/i, /Manzanas 1,5 kg/i, /Tomates 500 g/i, /Queso 300 g/i],
   },
 };
@@ -49,6 +51,7 @@ async function openWindow(page: Page, language: Language) {
     choose: dialog.getByRole('button', { name: copy.picture, exact: true }),
     stop: dialog.getByRole('button', { name: copy.pictureStop, exact: true }),
     file: dialog.locator('input[type="file"]'),
+    submit: dialog.getByRole('button', { name: copy.import, exact: true }),
   };
 }
 
@@ -78,7 +81,11 @@ async function snapshot(page: Page, testInfo: TestInfo, name: string) {
       .map((node) => node.className)
   );
   expect(overflow).toEqual([]);
-  await page.screenshot({ path: testInfo.outputPath(`picture-375-${name}.png`) });
+  await page.screenshot({
+    path: testInfo.outputPath(`picture-375-${name}.png`),
+    // Puts the opacity transition of the buttons at its end instead of catching it halfway.
+    animations: 'disabled',
+  });
 }
 
 for (const language of ['ru', 'en', 'es'] as const) {
@@ -101,6 +108,14 @@ for (const language of ['ru', 'en', 'es'] as const) {
     expect(recognizerFiles(window.requests)).toEqual([]);
     expect(await libraryChunks(page, window.requests)).toHaveLength(0);
 
+    // The language file waits, so that the reading lasts until it has been looked at.
+    let goOn!: () => void;
+    const lookedAt = new Promise<void>((resolve) => (goOn = resolve));
+    await page.context().route('**/ocr-v7/*.traineddata.gz', async (route) => {
+      await lookedAt;
+      await route.continue();
+    });
+    await expect(window.submit).toBeEnabled();
     const before = window.requests.length;
     await window.choose.focus();
     const chooser = page.waitForEvent('filechooser');
@@ -108,9 +123,12 @@ for (const language of ['ru', 'en', 'es'] as const) {
     await (await chooser).setFiles(lists[language].file);
     await expect(window.stop).toBeFocused();
     await expect(window.dialog.getByText(window.copy.pictureReading)).toBeVisible();
+    await expect(window.submit).toBeDisabled();
     await snapshot(page, testInfo, `${language}-2-reading`);
+    goOn();
 
     await expect(window.dialog.getByText(window.copy.pictureDone)).toBeVisible(READING);
+    await expect(window.submit).toBeEnabled();
     const text = await window.field.inputValue();
     expect(text).toMatch(/^1 kg\n/);
     for (const line of lists[language].lines) expect(text).toMatch(line);
@@ -137,7 +155,7 @@ for (const language of ['ru', 'en', 'es'] as const) {
 
     const edited = text.replace('1 kg\n', '');
     await window.field.fill(edited);
-    await window.dialog.getByRole('button', { name: window.copy.import, exact: true }).click();
+    await window.submit.click();
     await expect.poll(() => imports.length).toBe(1);
     expect(imports[0].text).toBe(edited.trim());
   });
