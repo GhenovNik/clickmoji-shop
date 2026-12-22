@@ -163,7 +163,7 @@ export default function ShoppingListItem({
             )}
           />
           {item.variant?.name && (
-            <span className="max-w-1/2 truncate text-[10px] bg-secondary/10 text-secondary-foreground px-1.5 py-0.5 rounded-full font-bold">
+            <span className="max-w-1/2 truncate text-[10px] bg-secondary/10 text-foreground px-1.5 py-0.5 rounded-full font-bold">
               <LocalizedName names={namesOf(item.variant)} locale={locale} />
             </span>
           )}
