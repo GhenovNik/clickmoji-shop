@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { CatalogLocale } from '@/lib/product-image';
-import { namesOf, SPANISH_DICTIONARY, spanishName } from '@/lib/catalog-name';
+import { namesOf, SPANISH_DICTIONARY, spanishName, TRIMMED_CHARACTERS } from '@/lib/catalog-name';
 import {
   exactByWordOrder,
   fold,
@@ -21,8 +21,6 @@ type SearchDb = Pick<PrismaClient, '$queryRaw' | 'product'>;
 
 const SEARCH_LIMIT = 10;
 const TERMS_PER_QUERY = 50;
-// The characters String.prototype.trim removes that can stand around a typed name.
-const TRIMMED = ' \t\n\r\u00a0';
 const DICTIONARY = {
   ru: SPANISH_DICTIONARY.map(({ ru }) => ru),
   en: SPANISH_DICTIONARY.map(({ en }) => en),
@@ -109,7 +107,7 @@ async function findCandidates(
   );
   const folded = (value: Prisma.Sql) =>
     Prisma.sql`translate(${lowerName(Prisma.sql`normalize(${value}, NFC)`)}, ${FOLDED_LETTERS}, ${FOLDED_TO})`;
-  const trimmed = (value: Prisma.Sql) => Prisma.sql`btrim(${value}, ${TRIMMED})`;
+  const trimmed = (value: Prisma.Sql) => Prisma.sql`btrim(${value}, ${TRIMMED_CHARACTERS})`;
   // The same rule as `spanishName`: the stored name, else the dictionary's for the exact pair.
   const spanish = (row: string, dictionary: string) =>
     Prisma.sql`coalesce(nullif(${trimmed(Prisma.raw(`${row}."nameEs"`))}, ''), ${Prisma.raw(`${dictionary}.es`)}, '')`;
@@ -118,24 +116,27 @@ async function findCandidates(
       ON ${Prisma.raw(`${dictionary}.ru`)} = ${trimmed(Prisma.raw(`${row}.name`))}
       AND ${Prisma.raw(`${dictionary}.en`)} = ${trimmed(Prisma.raw(`${row}."nameEn"`))}`;
   const names = (row: string, dictionary: string) => {
-    const ru = Prisma.raw(`${row}.name`);
-    const en = Prisma.raw(`${row}."nameEn"`);
+    // Trimmed as on the screen: a space before a name must not cost it the place of a prefix match.
+    const ru = trimmed(Prisma.raw(`${row}.name`));
+    const en = trimmed(Prisma.raw(`${row}."nameEn"`));
     if (inSpanish) {
       // An English fallback is shown as the big name, but it stays an English match here.
       const es = spanish(row, dictionary);
       return Prisma.sql`${folded(es)} AS "primary", ${folded(en)} AS secondary,
         ${folded(ru)} AS tertiary,
         ${folded(es)} AS "primaryLower", ${folded(en)} AS "secondaryLower",
-        coalesce(nullif(${es}, ''), nullif(${trimmed(en)}, ''), ${ru}) AS shown`;
+        coalesce(nullif(${es}, ''), nullif(${en}, ''), ${ru}) AS shown`;
     }
     const [own, other] = locale === 'en' ? [en, ru] : [ru, en];
     return Prisma.sql`${own} AS "primary", ${other} AS secondary, NULL::text AS tertiary,
       ${lowerName(own)} AS "primaryLower", ${lowerName(other)} AS "secondaryLower",
       ${own} AS shown`;
   };
-  // In PostgreSQL's C locale, [:alnum:] matches ASCII only, so keep Russian and Spanish letters.
-  const nonWord = Prisma.sql`CASE WHEN lower('ЁÑ') = 'ёñ' THEN '[^[:alnum:]]+' ELSE '[^[:alnum:]а-яёñáéíóúü]+' END`;
-  // Must give the same words as productWords: both read the folding table of that module.
+  // In PostgreSQL's C locale, [:alnum:] matches ASCII only, so keep Russian and Spanish letters. The
+  // typed letters and digits are kept in every locale: none counts "½" as one, and productWords does.
+  const typed = [...new Set(terms.flatMap(({ text }) => productWords(text)).join(''))].join('');
+  const nonWord = Prisma.sql`'[^[:alnum:]' || CASE WHEN lower('ЁÑ') = 'ёñ' THEN '' ELSE 'а-яёñáéíóúü' END || ${typed} || ']+'`;
+  // Must find every typed word productWords finds: both read the folding table of that module.
   const words = (value: Prisma.Sql) =>
     Prisma.sql`' ' || regexp_replace(${folded(value)}, ${nonWord}, ' ', 'g') || ' '`;
 

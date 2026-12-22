@@ -2110,6 +2110,11 @@ Execute using `tsx`:
     visibility, and owner IDs. An export with unknown visibility, a missing owner, or a
     replacement that would remove products referenced by lists, history, or favorites fails
     without changing the catalogue.
+  - The transfer moves categories and products only. It does not move product variants (with their
+    Spanish names), lists, favorites, or history snapshots, and it does not report that it left them
+    out. A variant already in the target stays as it is while its product is in the source; a
+    product that is new to the target arrives without variants, and a removed product takes its
+    variants with it.
 
 - Primary catalog image audit: `vercel env run -e production -- npm run audit:catalog-images` (read-only DB check + actual HTTP `GET` image verification within bounded time/bytes, rejecting non-200, `HEAD`/`GET` mismatches, and non-image/HTML payloads; prints only item names, HTTP/status codes, and aggregate counts)
 - Report of shared products and variants without an own picture: `vercel env run -e production -- npm run --silent report:missing-pictures > report.md` (Markdown totals and a list by category; runs in a `READ ONLY` transaction, reads the address only from `DATABASE_URL`, never prints it, and exits with code 1 when the report is incomplete; a variant that shows its product's picture is still listed)
