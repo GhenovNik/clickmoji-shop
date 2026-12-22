@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { getToken } from 'next-auth/jwt';
+import { LOCALE_COOKIE } from '@/i18n/config';
+import { adminOwnerRefusal } from '@/lib/admin-owner';
+import { isAdminPath } from '@/lib/admin-path';
 import { isSessionTokenValidForRow } from '@/lib/guest';
 import { prisma } from '@/lib/prisma';
 import {
@@ -118,7 +121,7 @@ export default async function proxy(request: NextRequest) {
   const userRole = hasE2EAuth ? 'USER' : activeAccount?.role;
   const isPublicRoute = publicRoutes.includes(pathname) || isPublicCatalogRoute(pathname);
 
-  if (pathname.startsWith('/admin')) {
+  if (isAdminPath(pathname)) {
     if (!isLoggedIn) {
       const loginUrl = new URL('/login', request.url);
       return NextResponse.redirect(loginUrl);
@@ -127,7 +130,17 @@ export default async function proxy(request: NextRequest) {
     if (isGuest || userRole !== 'ADMIN') {
       return NextResponse.redirect(new URL('/', request.url));
     }
-    return NextResponse.next();
+
+    // AGE-2094: only the ADMIN_OWNER_ID account enters the subtree. Another administrator may
+    // open /admin alone, where the server layout re-checks and renders only the refusal reason.
+    if (adminOwnerRefusal(activeAccount?.id ?? '') && pathname !== '/admin') {
+      return NextResponse.redirect(new URL('/admin', request.url));
+    }
+
+    // Only the forwarded request uses Russian. The shopper's saved language cookie is not
+    // written, and a client cookie never decides this: the proxy sets it after the checks above.
+    request.cookies.set(LOCALE_COOKIE, 'ru');
+    return NextResponse.next({ request: { headers: request.headers } });
   }
 
   if (!isLoggedIn && !isPublicRoute) {

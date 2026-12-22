@@ -22,6 +22,10 @@ RESEND_FROM_EMAIL="no-reply@clickmoji.shop"
 UPSTASH_REDIS_REST_URL="https://<name>.upstash.io"
 UPSTASH_REDIS_REST_TOKEN="your-upstash-rest-token"
 
+# Administration owner: id of an existing non-guest ADMIN (docs/admin-owner.md).
+# Unset or empty keeps /admin and the administrator APIs closed. Set before deploying.
+ADMIN_OWNER_ID="owner-account-id"
+
 # File Uploads
 UPLOADTHING_TOKEN="your-uploadthing-token"
 

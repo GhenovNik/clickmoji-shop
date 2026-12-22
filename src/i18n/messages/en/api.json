@@ -105,6 +105,8 @@
   },
   "errors": {
     "unauthorized": "Unauthorized",
+    "adminOwnerNotConfigured": "Administration is not configured: ADMIN_OWNER_ID is not set",
+    "adminOwnerMismatch": "Administration is available to the owner account only",
     "fetchProductsFailed": "Failed to fetch products",
     "productFieldsRequired": "Missing required fields: name, nameEn, categoryId",
     "createProductFailed": "Failed to create product",

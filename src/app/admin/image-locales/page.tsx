@@ -1,7 +1,6 @@
 import Link from 'next/link';
-import { redirect } from 'next/navigation';
 import { getLocale } from 'next-intl/server';
-import { requireAdmin } from '@/lib/auth-guards';
+import { readAdminPageAccess } from '@/lib/admin-page';
 import { prisma } from '@/lib/prisma';
 import { isCatalogPreviewUrl } from '@/lib/http-url';
 import { readImageLocaleReport } from '@/lib/services/image-locale-report';
@@ -11,8 +10,8 @@ import { getImageLocaleCopy } from './copy';
 export const dynamic = 'force-dynamic';
 
 export default async function AdminImageLocalesPage() {
-  const guard = await requireAdmin();
-  if (guard instanceof Response) redirect('/');
+  const access = await readAdminPageAccess();
+  if (access.status !== 'owner') return null;
 
   const [{ rows, totals, unlabelled }, locale] = await Promise.all([
     readImageLocaleReport(prisma),
