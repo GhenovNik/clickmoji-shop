@@ -37,19 +37,27 @@ export const MAX_REVIEW_TEXT_CHARS = 20_000;
 // it keeps its text and is marked. A long list of ingredients in one line is still below it.
 const MAX_READ_LINE_CHARS = 1_000;
 
-/** Words of a name that a card may not say: alone, and in the note in their place in the line. */
-type Beside = { text: string; note: string };
-
 /** A cut of pork, beef or lamb named by a line (AGE-2096, FR-5). */
 export type ImportCut = {
   /** The animal and the cut together, as a catalogue may name them. */
   whole: string[];
   animal: { ru: string; en: string; es: string };
-  /** The typed words without the animal ("neck without bone"), and without the cut ("without bone"). */
-  words: Beside;
-  details: Beside;
-  /** Tells whether a word names this cut. */
-  forms: RegExp;
+};
+/** What the name of a line says and a card may not say: it goes to the note beside such a card. */
+type Left = {
+  /** The line as it was read; everything else here is a range of it. */
+  line: string;
+  notes: TextRange[];
+  /** Quantities that are still among the words, the misread ones included. */
+  numbers: TextRange[];
+  cut?: CutWords;
+};
+type CutWords = {
+  /** The words with the links that go with them: "de cerdo", "neck", "without bone". */
+  words: Array<TextRange & { role: 'animal' | 'cut' | 'detail' }>;
+  /** These tell whether a word of a card names the same animal or the same cut. */
+  animal: RegExp;
+  cut: RegExp;
 };
 export type ImportPart = {
   /** The text as typed. */
@@ -59,9 +67,9 @@ export type ImportPart = {
   note?: string;
   /** The quantity or a word may be misread: a person should compare it with the original. */
   unclear?: true;
+  /** Set when the line may take a card of the animal without a person. */
   cut?: ImportCut;
-  /** The misread numbers that are still among the words of the name. */
-  misread?: Beside;
+  left?: Left;
 };
 export type ImportLine = ImportPart & {
   /** At least two parts when the line has separators; only candidates, never a decision. */
@@ -222,10 +230,32 @@ function noteOf(line: string, notes: TextRange[], run: TextRange[] = []): string
   }
   return groups.join(', ');
 }
-const beside = (line: string, notes: TextRange[], run: TextRange[]): Beside => ({
-  text: noteOf(line, [], run),
-  note: noteOf(line, notes, run),
-});
+// A quantity that no other rule has taken: "salt 1/2 (to taste) 1/2".
+const STANDING_AMOUNT = new RegExp(`(?<=^|[\\s,;\uE000\uE001])(?:[x×х*]\\s*)?(${AMOUNT})`, 'giu');
+const FRACTION = /[/⁄¼-¾⅐-⅞]/u;
+const ENDS_HERE = /^[\s,;+–—-]*(?:$|[\uE000\uE001])/u;
+const UNKNOWN_UNIT = new RegExp(
+  `^\\s*[¦!\\]]|^\\s+(?!(?:${TIME_UNITS})(?!\\p{L}))\\p{L}(?!\\p{L}|\\s+\\d)`,
+  'iu'
+);
+
+/**
+ * The quantities among the words of a name. A number before a word ("coffee 3 in 1", "7 Up",
+ * "noodles 5 minutes") is a part of the name, and so is one in a word ("B12", "WD-40", "7up").
+ */
+function amountsIn(mask: string, { start, end }: TextRange): TextRange[] {
+  const name = mask.slice(start, end);
+  return [...name.matchAll(STANDING_AMOUNT)].flatMap(({ index, 0: whole, 1: amount }) => {
+    const to = index + whole.length;
+    const before = name.slice(0, index).trimEnd();
+    const after = name.slice(to);
+    if (!isCount(before, amount) || /^[\p{L}\d]/u.test(after)) return [];
+    const unit = HAS_LETTER.test(before) ? (after.match(UNKNOWN_UNIT)?.[0].length ?? 0) : 0;
+    const leads = !HAS_LETTER.test(before) && LEADING_COUNT.test(name.slice(index));
+    if (!unit && !leads && !FRACTION.test(amount) && !ENDS_HERE.test(after)) return [];
+    return [{ start: start + to - amount.length, end: start + to + unit }];
+  });
+}
 
 function readPart(typed: string): ImportPart {
   const text = typed.trim();
@@ -265,27 +295,24 @@ function readPart(typed: string): ImportPart {
       : written.charAt(0).toLocaleUpperCase('ru') + written.slice(1);
   const note = noteOf(line, notes);
   unclear ||= MISREAD_WORD.test(own);
-  const numbers = misread.filter(({ start }) => mask[start] === HELD);
-  const cut = numbers.length === 0 ? cutOf(line, mask, name, notes) : undefined;
+  const amounts = amountsIn(mask, name);
+  const numbers = [...misread.filter(({ start }) => mask[start] === HELD), ...amounts];
+  const cut = cutOf(cover(mask, amounts, HELD), name);
   return {
     text,
     name: HAS_LETTER.test(own) ? own : text,
     ...(note && { note }),
     ...(unclear && { unclear: true as const }),
-    ...(cut && { cut }),
-    ...(numbers.length > 0 && {
-      misread: { text: noteOf(line, numbers), note: noteOf(line, [...notes, ...numbers]) },
+    // With a quantity among the words a person has to look at the line first.
+    ...(cut && numbers.length === 0 && { cut: cut.card }),
+    ...((cut || numbers.length > 0) && {
+      left: { line, notes, numbers, ...(cut && { cut: cut.left }) },
     }),
   };
 }
 
 /** The cut a name consists of; any word that is not about the cut makes it an ordinary name. */
-function cutOf(
-  line: string,
-  mask: string,
-  name: TextRange,
-  notes: TextRange[]
-): ImportCut | undefined {
+function cutOf(mask: string, name: TextRange): { card: ImportCut; left: CutWords } | undefined {
   const ranges = [...mask.slice(name.start, name.end).matchAll(/[\p{L}\p{N}-]+/gu)].map(
     ({ index, 0: word }) => ({
       start: name.start + index,
@@ -294,11 +321,9 @@ function cutOf(
     })
   );
   // Spanish names the meat first: "cuello de carne de res" is "cuello de res".
-  const words = ranges.filter(
-    ({ word }, index) =>
-      !(word === MEAT && MEAT_LINKS.test(ranges[index + 1]?.word)) &&
-      !(MEAT_LINKS.test(word) && ranges[index - 1]?.word === MEAT)
-  );
+  const isMeat = (index: number) =>
+    ranges[index]?.word === MEAT && MEAT_LINKS.test(ranges[index + 1]?.word ?? '');
+  const words = ranges.filter((_, index) => !isMeat(index) && !isMeat(index - 1));
   const find = <T extends { forms: RegExp }>(list: readonly T[]) =>
     words.flatMap(({ word }, index) =>
       list.filter(({ forms }) => forms.test(word)).map((found) => ({ found, index }))
@@ -311,45 +336,65 @@ function cutOf(
   const others = words.filter((_, index) => index !== animalAt && index !== cutAt);
   if (others.some(({ word }) => !CUT_LINKS.test(word) && !CUT_DETAILS.test(word))) return undefined;
 
-  const without = (...left: number[]) =>
-    beside(
-      line,
-      notes,
-      words.filter((_, index) => !left.includes(index))
-    );
-  const link = isLink(animalAt - 1) ? animalAt - 1 : animalAt;
   const languages = ['ru', 'en', 'es'] as const;
+  const roleOf = (index: number) =>
+    index === animalAt || (index === animalAt - 1 && isLink(index))
+      ? ('animal' as const)
+      : index === cutAt || (index === cutAt - 1 && isLink(index))
+        ? ('cut' as const)
+        : ('detail' as const);
+  const roles = new Map(words.map((range, index) => [range, roleOf(index)]));
   return {
-    whole: languages.flatMap((language) =>
-      cut.names[language].map((own) => `${animal.names[language]} ${own}`)
-    ),
-    animal: animal.names,
-    words: without(animalAt, link),
-    details: without(animalAt, link, cutAt, isLink(cutAt - 1) ? cutAt - 1 : cutAt),
-    forms: cut.forms,
+    card: {
+      whole: languages.flatMap((language) =>
+        cut.names[language].map((own) => `${animal.names[language]} ${own}`)
+      ),
+      animal: animal.names,
+    },
+    left: {
+      words: ranges.map((range) => ({
+        start: range.start,
+        end: range.end,
+        role: roles.get(range) ?? 'animal',
+      })),
+      animal: animal.forms,
+      cut: cut.forms,
+    },
   };
 }
 
 /**
- * The note a line gets on a product with these names: what the name of the line says and they do not,
- * a cut with its details or a misread number, stays in the note. `note` is the note of the line,
- * or that note with more behind it. The window shows the result and the route writes it.
+ * The note a line gets on a product with these names. What is left in the name of the line and is
+ * not in theirs goes to the note in its place: the words of a cut and the quantities. Other words
+ * do not. `note` is the note of the line, or that note with more behind it. The window shows the
+ * result and the route writes it.
  */
 export function noteFor(
   part: ImportPart,
   note: string | undefined,
   names: ReadonlyArray<string | null | undefined>
 ): string | undefined {
-  const { cut, misread } = part;
-  const named = new Set(names.flatMap((name) => productWords(name ?? '')));
-  const own = cut
-    ? [...named].some((word) => cut.forms.test(word))
-      ? cut.details
-      : cut.words
-    : misread;
-  if (!own || productWords(own.text).every((word) => named.has(word))) return note;
-  if (note === part.note) return own.note;
-  return note ? `${own.text}, ${note}` : own.text;
+  if (!part.left) return note;
+  const { line, notes, numbers, cut } = part.left;
+  const named = names.map((name) => productWords(name ?? ''));
+  const says = (forms: RegExp) => named.flat().some((word) => forms.test(word));
+  const wordsOf = ({ start, end }: TextRange) => productWords(line.slice(start, end));
+
+  const unnamed = numbers.filter((number) => {
+    const own = ` ${wordsOf(number).join(' ')} `;
+    return !named.some((words) => ` ${words.join(' ')} `.includes(own));
+  });
+  let phrase: TextRange[] = [];
+  if (cut) {
+    const said = { animal: says(cut.animal), cut: says(cut.cut), detail: false };
+    phrase = cut.words.filter(({ role }) => !said[role]);
+    while (phrase.length > 0 && CUT_LINKS.test(wordsOf(phrase[0]).join(' '))) phrase.shift();
+    if (phrase.flatMap(wordsOf).every((word) => named.flat().includes(word))) phrase = [];
+  }
+  if (unnamed.length === 0 && phrase.length === 0) return note;
+  if (note === part.note) return noteOf(line, [...notes, ...unnamed], phrase);
+  const own = noteOf(line, unnamed, phrase);
+  return note ? `${own}, ${note}` : own;
 }
 
 /** The pieces between `;`, and between commas that are not in a number, outside brackets. */

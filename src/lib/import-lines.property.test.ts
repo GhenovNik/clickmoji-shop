@@ -7,7 +7,7 @@ import { noteFor, parseImportLine, parseImportText, type ImportPart } from './im
 
 type Language = {
   names: string[];
-  cut: { text: string; animal: string };
+  cut: { text: string; animal: string; own: string; meat: string };
   /** A quantity for before, after and inside the brackets, all of them different. */
   amounts: string[];
   taste: string[];
@@ -16,21 +16,21 @@ type Language = {
 const languages: Record<string, Language> = {
   ru: {
     names: ['Молоко', 'соль морская'],
-    cut: { text: 'свиная шея', animal: 'Свинина' },
+    cut: { text: 'свиная шея', animal: 'Свинина', own: 'шея', meat: 'Мясо' },
     amounts: ['1/2', '1 1/2 стакана', '2–3 шт', '1,5 л', '2 |'],
     taste: ['по вкусу', 'по желанию'],
     misread: ['5OO мл', '2OO мл'],
   },
   en: {
     names: ['Milk', 'sea salt'],
-    cut: { text: 'pork neck', animal: 'Pork' },
+    cut: { text: 'pork neck', animal: 'Pork', own: 'neck', meat: 'Meat' },
     amounts: ['1/2', '1 1/2 cups', '2–3 pcs', '1.5 l', '2 |'],
     taste: ['to taste', 'optional'],
     misread: ['5OO ml', '2OO ml'],
   },
   es: {
     names: ['Leche', 'sal marina'],
-    cut: { text: 'cuello de cerdo', animal: 'Cerdo' },
+    cut: { text: 'cuello de cerdo', animal: 'Cerdo', own: 'cuello', meat: 'Carne' },
     amounts: ['1/2', '1 1/2 tazas', '2–3 uds', '1,5 l', '2 |'],
     taste: ['al gusto', 'opcional'],
     misread: ['5OO ml', '2OO ml'],
@@ -150,40 +150,93 @@ describe.each(Object.entries(languages))('every combination of pieces in %s', (_
     expect(report(problems)).toEqual(nothing);
   }, 60_000);
 
-  it('does so for a cut of meat, also when the note takes the cut over', () => {
+  // The note is all that is written beside a card, so with the name of the card it must hold the whole
+  // line. The closed list of what it may leave out: the words the card says itself (`said`), LINKS.
+  const beside = (text: string, said: string, card: string) => {
+    const line = parseImportLine(text);
+    const note = noteFor(line, line.note, [card]);
+    const [all, inNote] = [kept(text.replace(said, ' ')), kept(note ?? '')];
+    return all.join(' ') === inNote.join(' ') ? [] : [`"${text}" + ${card} -> "${note}"`];
+  };
+
+  it('does so for a cut of meat, and keeps all of it in the note beside a card', () => {
     const problems: string[] = [];
-    const { text: cut, animal } = language.cut;
-    let cuts = 0;
+    const { text: cut, animal, own, meat } = language.cut;
+    let tried = 0;
     for (const pieces of lines(language, [cut])) {
       for (const order of orders) {
-        const text = joined(order(pieces));
-        const line = parseImportLine(text);
-        problems.push(...wrongPart(line));
-        if (!line.cut) continue;
-        cuts += 1;
-        // Without the animal, which the card names.
-        const [, , ...rest] = [0, 0, ...words(cut)];
-        const meat = rest.filter((word) => !LINKS.test(word));
-        const own = meat.find((word) => ['шея', 'neck', 'cuello'].includes(word))!;
-        const without = text.replace(cut, own);
-        problems.push(...wrong(without, '', noteFor(line, line.note, [animal])));
+        for (const separator of [' ', ' — ']) {
+          const text = joined(order(pieces), separator);
+          tried += 1;
+          problems.push(...wrongPart(parseImportLine(text)));
+          // The card of the animal says it with another word of the same family.
+          const without = cut.split(' ').filter((word) => word !== own && !LINKS.test(word));
+          problems.push(...beside(text, without[0], animal));
+          problems.push(...beside(text, '', meat));
+        }
       }
     }
-    expect(cuts).toBeGreaterThan(1_000);
+    expect(tried).toBeGreaterThan(10_000);
     expect(report(problems)).toEqual(nothing);
   }, 60_000);
 
-  it('loses nothing of a misread number when a card gives the name', () => {
+  it('keeps every quantity in the note when a card gives the name', () => {
     const problems: string[] = [];
-    const [name] = language.names;
-    for (const pieces of lines(language, [name])) {
-      const text = joined(pieces);
-      const line = parseImportLine(text);
-      const note = noteFor(line, line.note, [name]);
-      problems.push(...wrong(text.replace(name, ''), '', note));
+    for (const [name, pieces] of language.names.flatMap((name) =>
+      [...lines(language, [name])].map((pieces) => [name, pieces] as const)
+    )) {
+      for (const order of orders) {
+        for (const separator of [' ', ' — ']) {
+          problems.push(...beside(joined(order(pieces), separator), name, name));
+        }
+      }
     }
     expect(report(problems)).toEqual(nothing);
   }, 60_000);
+});
+
+describe('the note beside a card', () => {
+  it.each<[string, string, string | undefined]>([
+    ['Свиная шея 6OO г', 'Свинина', 'шея, 6OO г'],
+    ['Pork neck 5OO g', 'Pork', 'neck, 5OO g'],
+    ['Cuello de cerdo 5OO g', 'Cerdo', 'Cuello, 5OO g'],
+    ['Cuello de carne de res 5OO g', 'Carne de res', 'Cuello, 5OO g'],
+    ['5OO г свиная шея без кости 2OO г', 'Свинина', '5OO г, шея без кости, 2OO г'],
+    ['Свиная шея 6OO г', 'Мясо', 'Свиная шея, 6OO г'],
+    ['Свиная шея 600 г', 'Шея', 'Свиная, 600 г'],
+    ['Salt 1/2 (to taste) 1/2', 'Salt', '1/2, to taste, 1/2'],
+    ['Salt 1/2 coarse 1 kg', 'Salt', '1/2, 1 kg'],
+    ['Мука 500 (белая) 1 кг', 'Мука', '500, белая, 1 кг'],
+    ['Мука 500 r (белая) 1 кг', 'Мука', '500 r, белая, 1 кг'],
+    ['1/2 (large) 2 eggs', 'Eggs', '1/2, large, 2'],
+    // The card may say the number itself.
+    ['Молоко 5OO мл', 'Молоко 5OO мл', undefined],
+    // A number of the name is not a quantity, and other words of a name are not a note.
+    ['Кофе 3 в 1 (белый) 20 шт', 'Кофе', 'белый, 20 шт'],
+    ['Coffee 3 in 1 (white) 20 pcs', 'Coffee', 'white, 20 pcs'],
+    ['Мука 00 (белая) 1 кг', 'Мука', 'белая, 1 кг'],
+    ['7up (лимон) 2 шт', 'Газировка', 'лимон, 2 шт'],
+    ['7 Up (lemon) 2 l', 'Lemonade', 'lemon, 2 l'],
+    ['Смазка WD-40 (аэрозоль) 1 шт', 'Смазка', 'аэрозоль, 1 шт'],
+    ['Витамин B12 (капли) 1 шт', 'Витамин', 'капли, 1 шт'],
+    ['Лапша 5 минут (острая) 2 шт', 'Лапша', 'острая, 2 шт'],
+    ['Молоко фермерское 1 л', 'Молоко', '1 л'],
+  ])('"%s" + %s', (text, card, note) => {
+    const line = parseImportLine(text);
+    expect(noteFor(line, line.note, [card])).toBe(note);
+  });
+
+  it('does not make a line with a misread number look for a card of the animal by itself', () => {
+    expect(parseImportLine('Свиная шея 6OO г').cut).toBeUndefined();
+    expect(parseImportLine('Свиная шея 600 г').cut).toBeDefined();
+  });
+
+  it('keeps all of it when the AI has added something to the note', () => {
+    const line = parseImportLine('Свиная шея 6OO г (без кости)');
+    expect(noteFor(line, 'без кости, охлаждённая', ['Свинина'])).toBe(
+      'шея, 6OO г, без кости, охлаждённая'
+    );
+  });
 });
 
 describe('single lines', () => {

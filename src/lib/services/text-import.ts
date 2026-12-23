@@ -198,9 +198,8 @@ function issue(
 ): ImportIssue {
   const { line, choice } = task;
   const note = ownNote ?? noteOf(task);
-  // With the new product; for a card it depends on the card taken.
-  const noteToWrite =
-    extra.draft && cards.length === 0 ? noteFor(line, note, draftNames(extra.draft)) : note;
+  // With the new product, also when it is offered beside cards; for a card it depends on the card.
+  const noteToWrite = extra.draft ? noteFor(line, note, draftNames(extra.draft)) : note;
   return {
     line: task.index,
     text: line.text,

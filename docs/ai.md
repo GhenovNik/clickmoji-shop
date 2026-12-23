@@ -360,7 +360,10 @@ quantity are in `src/lib/product-name.ts`. No rule calls the AI. The table of ex
 - A quantity goes to the note as it is written. The one correction is a lone `|` after a number, which
   is the letter "l" misread from a picture. A row that may be misread is marked, never repaired.
   A number with letters for digits ("5OO g", `src/lib/import-misread.ts`) stays among the words whole.
-  When a card or a new product gives the name, such a number goes to the note (`noteFor`).
+- When a card or a new product gives the name, what it does not say goes to the note in its place
+  (`noteFor`): the words of a cut and every quantity still among the words, misread or not. A number of
+  the name ("3 in 1", "B12") and other words do not. A line with such a quantity takes no card of the
+  animal without a person.
 - A line above 1,000 characters is not taken to pieces, and a text above 20,000 characters is not
   reviewed: the window asks to shorten it.
 - "Ingredients only" (`readIngredients`) leaves out headings, steps, times, temperatures and servings.

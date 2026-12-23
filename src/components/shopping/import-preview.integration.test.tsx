@@ -53,6 +53,8 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
   let listId: string;
   let posts: number;
   let locale: Locale;
+  /** The words the catalogue is asked for instead of those of the row. */
+  let searchFor: string | undefined;
 
   beforeAll(async () => {
     vi.stubEnv('GOOGLE_GENAI_API_KEY', 'synthetic-google-genai-key-for-tests');
@@ -65,7 +67,11 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
     vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
       const headers = { 'content-type': 'application/json', cookie: `NEXT_LOCALE=${locale}` };
       const address = `http://localhost${path}`;
-      if (path.startsWith('/api/search?')) return GET(new Request(address, { headers }));
+      if (path.startsWith('/api/search?')) {
+        const search = new URL(address);
+        if (searchFor) search.searchParams.set('q', searchFor);
+        return GET(new Request(search, { headers }));
+      }
       if (path !== '/api/lists/import-text') throw new Error(`unexpected request ${path}`);
       posts += 1;
       return POST(new Request(address, { method: 'POST', headers, body: String(init?.body) }));
@@ -87,6 +93,7 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
     provider.reply = '[]';
     posts = 0;
     locale = 'ru';
+    searchFor = undefined;
     const email = `preview-${Math.random().toString(36).slice(2)}-${tag}@example.test`;
     provider.userId = (await db.user.create({ data: { email } })).id;
     listId = (await db.list.create({ data: { userId: provider.userId, name: 'Покупки' } })).id;
@@ -210,6 +217,21 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
       expect(await items()).toEqual([['Свинина', null, note]]);
     });
 
+    it('a new product offered beside a similar card shows the note it will be written with', async () => {
+      await product(['Свинина копчёная', 'Smoked pork', 'Cerdo ahumado']);
+      const draft = { nameRu: 'Свинина', nameEn: 'Pork', categoryName: `Shelf ${tag}` };
+      provider.reply = JSON.stringify([{ line: 1, ...draft }]);
+      open('свиная шея 6OO г');
+      review();
+      press(copy().import);
+      const other = messages.ru.catalog.shared.notThisProduct;
+      const button = await screen.findByRole('button', { name: other });
+      expect(screen.getByText(/ - шея, 6OO г$/)).toBeVisible();
+      fireEvent.click(button);
+      await screen.findByText(new RegExp(copy().createdTitle));
+      expect(await items()).toEqual([['Свинина', null, 'шея, 6OO г']]);
+    });
+
     it('a card with the words as typed goes before both', async () => {
       await product(pork, ['Шея', 'Neck', 'Cuello']);
       await product(['Свиная шея', 'Pork neck roast', 'Cuello asado']);
@@ -263,6 +285,47 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
       await screen.findByText(copy().doneTitle);
       expect(await items()).toEqual([[card, null, written]]);
       expect(provider.prompts).toEqual([]);
+    });
+
+    it('a cut with a misread number finds no card by itself and keeps both beside a taken one', async () => {
+      await product(pork);
+      const text = 'свиная шея 6OO г';
+      open(text);
+      review();
+      press(copy().import);
+      await screen.findByText(copy().choiceTitle);
+      expect(await items()).toEqual([]);
+      cleanup();
+      open(text);
+      review();
+      expect(firstRow().queryByText(/заметка/)).toBeNull();
+      // The search does not know that these words are pork, so it is asked for pork here.
+      searchFor = 'Свинина';
+      await takeCard('Свинина');
+      expect(screen.getAllByRole('listitem')[0]).toHaveTextContent('Свинина — шея, 6OO г');
+      press(copy().import);
+      await screen.findByText(copy().doneTitle);
+      expect(await items()).toEqual([['Свинина', null, 'шея, 6OO г']]);
+    });
+
+    it('a divided line keeps the cut and the number of the part a card was taken for', async () => {
+      await product(pork);
+      await product(milk);
+      searchFor = 'Свинина';
+      open('молоко 2 л, свиная шея 6OO г');
+      review();
+      fireEvent.click(
+        firstRow().getByRole('button', { name: new RegExp(`^${copy().splitParts}: `) })
+      );
+      const row = () => within(screen.getAllByRole('listitem')[1]);
+      fireEvent.click(row().getByRole('button', { name: new RegExp(`^${copy().editRow}: `) }));
+      fireEvent.click(await row().findByRole('button', { name: /^Свинина\s*Полка/ }));
+      press(copy().import);
+      await screen.findByText(copy().doneTitle);
+      expect(await items()).toEqual([
+        ['Молоко', null, '2 л'],
+        ['Свинина', null, 'шея, 6OO г'],
+      ]);
     });
   });
 
