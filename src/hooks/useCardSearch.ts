@@ -7,7 +7,7 @@ import { useSessionVerificationPending } from '@/providers/QueryProvider';
 import type { ProductCard } from '@/lib/product-card';
 import { queryKeys } from '@/lib/query-keys';
 
-const DEBOUNCE_MS = 300;
+export const DEBOUNCE_MS = 300;
 
 /**
  * `ready` and `failed` always belong to the term as it is typed now: an answer for an earlier term
@@ -18,7 +18,8 @@ export type CardSearch =
   | { status: 'failed'; cards: []; retry: () => void }
   | { status: 'ready'; cards: ProductCard[] };
 
-async function searchCards(term: string, locale: string): Promise<ProductCard[]> {
+/** The one request the window makes for words: `GET /api/search`. */
+export async function searchCards(term: string, locale: string): Promise<ProductCard[]> {
   const response = await fetch(
     `/api/search?q=${encodeURIComponent(term)}&locale=${encodeURIComponent(locale)}`
   );

@@ -99,7 +99,7 @@ export function showRows(rows: PreviewRow[], onlyIngredients: boolean): ShownRow
   });
 }
 
-/** The products a row stands for until the catalogue has been asked. */
+/** The products a row stands for while the catalogue has no card for the whole line. */
 export function rowParts({ line, single, card }: ShownRow): ImportPart[] {
   if (!line) return [];
   return !single && !card && line.parts.length > 1 ? line.parts : [line];

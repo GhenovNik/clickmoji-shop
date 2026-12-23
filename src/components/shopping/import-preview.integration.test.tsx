@@ -264,6 +264,75 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
     await screen.findByText(copy().fromCatalog);
   };
 
+  describe('FR-1: a line of several names is shown as it will be written', () => {
+    const shown = () =>
+      screen
+        .getAllByRole('listitem')
+        .flatMap((row) => [...row.querySelectorAll('p')])
+        .filter((p) => p.querySelector('.font-semibold'))
+        .map((p) => p.textContent);
+    const written = async () =>
+      (await items()).map(([name, variant, note]) =>
+        [variant ? `${name} (${variant})` : name, note].filter(Boolean).join(' — ')
+      );
+    const whole = ['Соль, морская', 'Sea salt', 'Sal marina'];
+    const parts = [
+      ['Соль', 'Salt', 'Sal'],
+      ['Морская', 'Sea', 'Marina'],
+    ];
+    const neck: [string, string, string] = ['Шея', 'Neck', 'Cuello'];
+    it.each<[string, string, () => Promise<unknown>, string[]]>([
+      ['with a card', 'соль, морская', () => product(whole), ['Соль, морская']],
+      [
+        'with a card and a note',
+        'соль, морская 1 кг',
+        () => product(whole),
+        ['Соль, морская — 1 кг'],
+      ],
+      [
+        'with cards for all of it and for its parts',
+        'соль, морская 1 кг',
+        async () => {
+          for (const names of [whole, ...parts]) await product(names);
+        },
+        ['Соль, морская — 1 кг'],
+      ],
+      [
+        'with cards for its parts only',
+        'соль, морская 1 кг',
+        async () => {
+          for (const names of parts) await product(names);
+        },
+        ['Соль', 'Морская — 1 кг'],
+      ],
+      // The route looks for the cut and for its animal before it divides a line.
+      [
+        'a cut',
+        'свиная шея, без кости 600 г',
+        () => product(pork),
+        ['Свинина — шея без кости, 600 г'],
+      ],
+      [
+        'a cut that is a variant',
+        'свиная шея, без кости 600 г',
+        () => product(pork, neck),
+        ['Свинина (Шея) — без кости, 600 г'],
+      ],
+    ])('%s: "%s"', async (_name, text, prepare, expected) => {
+      await prepare();
+      open(text);
+      review();
+      await waitFor(() => expect(shown()).toEqual(expected));
+      await waitFor(() => expect(screen.queryByText(copy().divisionChecking)).toBeNull());
+      expect(posts).toBe(0);
+      expect(await counts()).toMatchObject({ items: 0, steps: 0 });
+      press(copy().import);
+      await screen.findByText(copy().doneTitle);
+      expect(await written()).toEqual(expected);
+      expect(provider.prompts).toEqual([]);
+    });
+  });
+
   describe('FR-4: nothing of a line is lost with a taken card', () => {
     it.each([
       ['Соль (1/2, по вкусу)', 'Соль', '1/2, по вкусу', '1/2, по вкусу', false],

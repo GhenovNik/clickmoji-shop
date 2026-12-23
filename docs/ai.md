@@ -371,11 +371,16 @@ quantity are in `src/lib/product-name.ts`. No rule calls the AI. The table of ex
 - What the AI adds stands behind that note. The window sends it back as the `note` of a choice; what the
   line already says is dropped from it. An addition above 500 characters is refused with a message before
   anything is written, by the window and by the route; the line itself has no limit but that of the text.
-- When the AI finds several products in a line that has not as many parts, each keeps the whole line.
+- When the AI finds several products in a line, each keeps the whole line: neither the order of the answer
+  nor its words say which piece belongs to which product.
+- A line with several names ("salt, sea") is divided only while the catalogue has no exact card for all of
+  it. The rule is in `src/lib/import-search.ts`, for the route and for the preview. The preview asks
+  `GET /api/search` about such a line and about no other before the confirmation; without an answer it
+  says that the division is not final.
 - A line above 1,000 characters is not taken to pieces, and a text above 20,000 characters is not
   reviewed: the window asks to shorten it.
 - "Ingredients only" (`readIngredients`) leaves out headings, steps, times, temperatures and servings.
-  A line the rules are not sure about stays in and is marked. The route does not know the switch: it
+  A line the rules are not sure about stays in and is marked, also one too long to be read. The route does not know the switch: it
   gets only the rows the person left in.
 - When the text is changed after the preview, `src/lib/match-lines.ts` finds the former line of each
   line by order and neighbours, and the decisions stay with it. If the text does not tell which of

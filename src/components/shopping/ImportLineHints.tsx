@@ -3,6 +3,7 @@
 import { useTranslations } from 'next-intl';
 import { ProductCardList } from '@/components/products/ProductCardList';
 import { useCardSearch } from '@/hooks/useCardSearch';
+import { partsBeside } from '@/lib/import-search';
 import type { importLineAt } from '@/lib/import-lines';
 import type { ProductCard } from '@/lib/product-card';
 
@@ -27,8 +28,7 @@ export function ImportLineHints({
   const t = useTranslations('catalog.shared');
   if (!place) return null;
 
-  const wholeIsExact = whole.cards.some(({ match }) => match === 'exact');
-  const byPart = !wholeIsExact && ofPart.cards.length > 0;
+  const byPart = partsBeside(place.line, whole.cards).length > 0 && ofPart.cards.length > 0;
   const cards = byPart ? ofPart.cards : whole.cards;
   const failed = [whole, ofPart].find((search) => search.status === 'failed');
 

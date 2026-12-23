@@ -635,8 +635,8 @@ export function readIngredients(lines: ImportLine[]): IngredientVerdict[] {
     const verdict = (result: 'in' | 'check' | 'out') =>
       verdicts.push({ out: result === 'out', check: result === 'check' });
     const { text, folded, words, measured } = line;
-    // Too long to be read: more likely a paragraph of the steps, but nobody has looked.
-    if (text.length > MAX_READ_LINE_CHARS) return verdict(section === 'steps' ? 'out' : 'check');
+    // Too long to be read: maybe a paragraph of the steps, but nobody has looked.
+    if (text.length > MAX_READ_LINE_CHARS) return verdict('check');
     const heading = headingOf(folded);
     if (heading) {
       section = heading.section;
@@ -662,7 +662,8 @@ export function readIngredients(lines: ImportLine[]): IngredientVerdict[] {
 
   // The title. With a heading over the ingredients it is the only plain line above it; without one
   // it may also be the first thing to buy.
-  const plain = (index: number) => !verdicts[index].out && !seen[index].measured;
+  const plain = (index: number) =>
+    !verdicts[index].out && !seen[index].measured && seen[index].text.length <= MAX_READ_LINE_CHARS;
   const above = [...verdicts.keys()].filter(
     (index) => index < ingredientsAt && !verdicts[index].out
   );

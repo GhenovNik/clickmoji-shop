@@ -4,7 +4,6 @@ import { localizedName } from '@/lib/catalog-name';
 import {
   additionTo,
   noteFor,
-  parseImportLine,
   parseImportText,
   type ImportLine,
   type ImportPart,
@@ -15,6 +14,7 @@ import type {
   ImportLineChoice,
   ImportReport,
 } from '@/lib/import-request';
+import { draftNames, partsBeside, searchNames, type Search } from '@/lib/import-search';
 import { lockOwnedList } from '@/lib/list-lock';
 import type { CatalogLocale } from '@/lib/product-image';
 import { cardName, cardNames, type ProductCard } from '@/lib/product-card';
@@ -96,44 +96,6 @@ export function lineTasks(text: string, choices: ImportLineChoice[]): LineTask[]
   return parseImportText(text).map((line, index) => ({ index, line, choice: choiceOf.get(index) }));
 }
 
-const draftNames = ({ nameRu, nameEn }: ProductDraft) => [nameRu, nameEn];
-
-type Search = (terms: string[]) => Promise<ProductCard[][]>;
-const exactOnly = (cards: ProductCard[]) => cards.filter(({ match }) => match === 'exact');
-
-type Found = { cards: ProductCard[]; draftCards?: [ProductCard[], ProductCard[]] };
-
-/**
- * The cards of every line or part, and of both names of its draft. A cut of meat (AGE-2096, FR-5)
- * without an exact card for the words as typed gets the exact cards of the animal and the cut
- * together, else those of the animal; `noteFor` then keeps the cut in the note.
- */
-async function searchNames(
-  search: Search,
-  wanted: Array<{ part: ImportPart; draft?: ProductDraft | null }>
-): Promise<Found[]> {
-  const terms = wanted.map(({ part, draft }) => [part.name, ...(draft ? draftNames(draft) : [])]);
-  const byName = await search(terms.flat());
-  let offset = 0;
-  const found = terms.map((names): Found => {
-    const [cards, ru, en] = byName.slice(offset, (offset += names.length));
-    return { cards, ...(names.length === 3 && { draftCards: [ru, en] }) };
-  });
-
-  const cuts = wanted.flatMap(({ part: { cut } }, index) =>
-    cut && exactOnly(found[index].cards).length === 0 ? [{ cut, target: found[index] }] : []
-  );
-  if (cuts.length === 0) return found;
-  const byCut = await search(cuts.flatMap(({ cut }) => [...cut.whole, cut.animal.ru]));
-  offset = 0;
-  for (const { cut, target } of cuts) {
-    const whole = exactOnly(mergeCards(...byCut.slice(offset, (offset += cut.whole.length))));
-    const animal = exactOnly(byCut[offset++]);
-    if (whole.length + animal.length > 0) target.cards = whole.length > 0 ? whole : animal;
-  }
-  return found;
-}
-
 type Planned = LineTask & {
   decision: Decision;
   /** Set when the person took a card; it is visible to them and is written as it is. */
@@ -165,9 +127,8 @@ export async function planLines(context: ImportContext, tasks: LineTask[]): Prom
     tasks.map(({ line, choice }) => ({ part: line, draft: choice?.draft }))
   );
 
-  // The parts of a line are candidates only while the whole line has no exact card.
   const split = tasks.map(({ line, choice }, index) =>
-    choice?.single || exactOnly(found[index].cards).length > 0 ? [] : line.parts
+    choice?.single ? [] : partsBeside(line, found[index].cards)
   );
   const partsFound = await searchNames(
     search,
@@ -391,18 +352,16 @@ export async function proposeParsed(
       ({ line }) => (line ?? (tasks.length === 1 ? 1 : null)) === position + 1
     );
     if (entries.length === 0) return [{ task }];
-    const { parts } = task.line;
-    return entries.map((entry, order) => {
+    // Several products in one line: each keeps the whole line. Neither the order of the answer nor its
+    // words say which piece of the line belongs to which product.
+    const own: LineTask =
+      entries.length === 1
+        ? task
+        : { ...task, choice: { ...task.choice, line: task.index, single: true } };
+    return entries.map((entry) => {
       const category = findCategory(categories, entry.categoryName);
       const draft = category && readDraft({ ...entry, categoryId: category.id });
       const card = entry.existingProductId ? referred.get(entry.existingProductId) : undefined;
-      if (entries.length === 1) return { task, draft, card, note: entry.note };
-      // Several products in one line. Each becomes a line of its own only when the line itself has
-      // as many parts; else each keeps the whole line, because the AI's words may leave some out.
-      const own: LineTask =
-        parts.length === entries.length
-          ? { index: task.index, line: parseImportLine(parts[order].text) }
-          : { ...task, choice: { ...task.choice, line: task.index, single: true } };
       return { task: own, draft, card, note: entry.note };
     });
   });

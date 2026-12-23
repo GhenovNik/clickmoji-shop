@@ -339,8 +339,13 @@ describe('FR-6 rule 4a: a composite line', () => {
     const { unresolved } = await send({ text: 'тархун, лимонад 2 шт' });
     expect(doubles.prompts).toHaveLength(1);
     expect(unresolved).toMatchObject([
-      { text: 'тархун', kind: 'new', draft: { nameRu: 'Тархун' } },
-      { text: 'лимонад 2 шт', note: '2 шт', kind: 'new', draft: { nameRu: 'Лимонад' } },
+      { text: 'тархун, лимонад 2 шт', single: true, kind: 'new', draft: { nameRu: 'Тархун' } },
+      {
+        text: 'тархун, лимонад 2 шт',
+        note: 'тархун, лимонад 2 шт',
+        kind: 'new',
+        draft: { nameRu: 'Лимонад' },
+      },
     ]);
     expect(items()).toEqual([]);
   });

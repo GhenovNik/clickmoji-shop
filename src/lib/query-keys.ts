@@ -17,6 +17,8 @@ export const queryKeys = {
   search: () => ['search'] as const,
   // Search ranks by the interface language, so results are cached per language.
   searchQuery: (query: string, locale: string) => ['search', query, locale] as const,
+  // Whether a line of the import with several names is one product of the catalog.
+  searchLine: (line: string, locale: string) => ['search', 'line', line, locale] as const,
 };
 
 type QueryKey = readonly unknown[];

@@ -3,6 +3,7 @@
 import { TriangleAlert } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useId, useRef, useState, type RefObject } from 'react';
+import { useLineDivision } from '@/hooks/useLineDivision';
 import { importLineAt, noteFor, type ImportPart } from '@/lib/import-lines';
 import { rowNote, rowParts, type PreviewRow, type ShownRow } from '@/lib/import-rows';
 import { cardName, type ProductCard } from '@/lib/product-card';
@@ -90,9 +91,16 @@ function Row({
   const editId = useId();
   const locale = useLocale();
   const t = useTranslations('lists.importModal');
-  const { key, line, out, card, single, bare } = row;
+  const tShared = useTranslations('catalog.shared');
+  const { key, line, out, single, bare } = row;
   const open = editing && !out;
-  const parts = rowParts(row);
+  const read = rowParts(row);
+  // A line with several names is one product when the catalog has all of it, as for the import.
+  const divisible = !out && read.length > 1;
+  const division = useLineDivision(divisible ? line : null);
+  const whole = division.status === 'whole';
+  const parts = whole && line ? [line] : read;
+  const known = whole ? division.card : row.card;
   const label = parts.map(({ name }) => name).join(', ') || row.source;
 
   const stopEditing = () => {
@@ -123,11 +131,32 @@ function Row({
             <PartText
               key={index}
               part={part}
-              name={card ? cardName(card, locale) : part.name}
-              card={card}
+              name={known ? cardName(known, locale) : part.name}
+              card={known}
             />
           ))}
-          {card && <p className="text-sm text-green-800">{t('fromCatalog')}</p>}
+          {known && <p className="text-sm text-green-800">{t('fromCatalog')}</p>}
+          {division.status === 'checking' && (
+            <p className="text-sm text-gray-600">{t('divisionChecking')}</p>
+          )}
+          {division.status === 'failed' && (
+            <p className="text-sm text-amber-900">
+              {t('divisionUnknown')}{' '}
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => {
+                  division.retry();
+                  // The button goes away while the catalog is asked.
+                  editButton.current?.focus({ preventScroll: true });
+                }}
+                aria-label={`${tShared('searchRetry')}: ${label}`}
+                className={quiet}
+              >
+                {tShared('searchRetry')}
+              </button>
+            </p>
+          )}
         </div>
       )}
       {row.check && (
@@ -190,7 +219,7 @@ function Row({
             {t(open ? 'editDone' : 'editRow')}
           </button>
         )}
-        {!out && card && (
+        {!out && row.card && (
           <button
             type="button"
             disabled={disabled}
@@ -201,7 +230,7 @@ function Row({
             {t('withoutCard')}
           </button>
         )}
-        {!out && parts.length > 1 && (
+        {divisible && (
           <>
             <button
               type="button"
@@ -212,15 +241,17 @@ function Row({
             >
               {t('splitParts')}
             </button>
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={() => onChange(key, { single: true, decided: 'in' })}
-              aria-label={`${t('splitSingle')}: ${label}`}
-              className={quiet}
-            >
-              {t('splitSingle')}
-            </button>
+            {!whole && (
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => onChange(key, { single: true, decided: 'in' })}
+                aria-label={`${t('splitSingle')}: ${label}`}
+                className={quiet}
+              >
+                {t('splitSingle')}
+              </button>
+            )}
           </>
         )}
         {/* One button for both, so that keyboard focus stays on the row. */}

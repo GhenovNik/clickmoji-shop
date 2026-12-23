@@ -73,6 +73,8 @@
     "fromCatalog": "Card from the catalog",
     "withoutCard": "Without the card",
     "oneItem": "One item",
+    "divisionChecking": "Checking the catalog: one item or several…",
+    "divisionUnknown": "The catalog did not answer, so this division is not final: the line may be added as one item.",
     "cutFallback": "If the catalog has no such cut: {animal}, note “{note}”",
     "rowsTooLong": "The selected lines are longer than {max} characters. Leave some out or import the list in parts.",
     "noteTooLong": "The addition to the note is longer than {max} characters, so nothing was added. Edit the line to send it without this addition.",

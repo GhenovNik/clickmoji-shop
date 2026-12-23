@@ -8,8 +8,9 @@ import { createShoppingItem, E2E_LIST_ID, mockAuthenticatedShopping } from './fi
 // files the build serves; only our API is faked, as in every browser test.
 //
 // The recognized words may leave the device in two kinds of requests only: GET /api/search with
-// the words of the row the person is editing, and POST /api/lists/import-text after the
-// confirmation. Neither the picture nor the whole text goes anywhere before that.
+// the words of the row the person is editing or of a row with several names, and POST
+// /api/lists/import-text after the confirmation. Neither the picture nor the whole text goes
+// anywhere before that.
 
 // A service worker that takes the page over during the test would carry requests past page.route().
 test.use({ serviceWorkers: 'block' });

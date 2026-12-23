@@ -73,6 +73,8 @@
     "fromCatalog": "Ficha del catálogo",
     "withoutCard": "Sin la ficha",
     "oneItem": "Un solo producto",
+    "divisionChecking": "Comprobando en el catálogo si es un producto o varios…",
+    "divisionUnknown": "El catálogo no ha respondido, así que la división es provisional: la línea puede añadirse como un solo producto.",
     "cutFallback": "Si el catálogo no tiene este corte: {animal}, nota «{note}»",
     "rowsTooLong": "Las líneas elegidas superan los {max} caracteres. Quita algunas o importa la lista por partes.",
     "noteTooLong": "El añadido a la nota supera los {max} caracteres, así que no se ha añadido nada. Edita la línea para enviarla sin ese añadido.",

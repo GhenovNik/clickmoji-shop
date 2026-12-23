@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { locales, type Locale } from '@/i18n/config';
@@ -237,6 +237,104 @@ describe.each(locales)('the rows of a recipe in %s', (locale) => {
   });
 });
 
+// FR-1: what the import would divide is one row while the catalog has the whole line.
+describe.each<[Locale, string, string[], string]>([
+  ['ru', 'соль, морская 1 кг', ['Соль', 'Морская — 1 кг'], 'Соль, морская — 1 кг'],
+  ['en', 'salt, sea 1 kg', ['Salt', 'Sea — 1 kg'], 'Sea salt — 1 kg'],
+  ['es', 'sal, marina 1 kg', ['Sal', 'Marina — 1 kg'], 'Sal marina — 1 kg'],
+])('a line of several names in %s', (locale, text, divided, whole) => {
+  const salt = productCard('salt', 'Соль, морская', 'Sea salt', 'exact', { nameEs: 'Sal marina' });
+  const shown = (row: HTMLElement) =>
+    [...row.querySelectorAll('p')]
+      .filter((p) => p.querySelector('.font-semibold'))
+      .map((p) => p.textContent);
+  const button = (row: HTMLElement, name: string) =>
+    within(row).queryByRole('button', { name: new RegExp(`^${name}: `) });
+
+  it('is one row when the catalog has a card for all of it; only the search is asked', async () => {
+    found = [salt];
+    const { copy, rows, press, review } = open(locale);
+    review(`${text}\nMilk`);
+    // Until the answer the division is not final.
+    expect(shown(rows()[0])).toEqual(divided);
+    expect(rows()[0]).toHaveTextContent(copy.divisionChecking);
+    await waitFor(() => expect(shown(rows()[0])).toEqual([whole]));
+    expect(rows()[0]).not.toHaveTextContent(copy.divisionChecking);
+    expect(button(rows()[0], copy.splitSingle)).toBeNull();
+    expect(button(rows()[0], copy.splitParts)).toBeVisible();
+    // One question, about this line only.
+    const [[url], ...more] = network.mock.calls;
+    expect(new URL(url, 'http://localhost').pathname).toBe('/api/search');
+    expect(new URL(url, 'http://localhost').searchParams.get('locale')).toBe(locale);
+    expect(more).toEqual([]);
+    press(copy.import);
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0]).toMatchObject({ text: `${text}\nMilk` });
+    expect(sent()[0].choices).toBeUndefined();
+  });
+
+  it('is divided when the catalog has no such card', async () => {
+    found = [{ ...salt, match: 'words' }];
+    const { copy, rows, review } = open(locale);
+    review(text);
+    await waitFor(() => expect(rows()[0]).not.toHaveTextContent(copy.divisionChecking));
+    expect(shown(rows()[0])).toEqual(divided);
+    expect(rows()[0]).not.toHaveTextContent(copy.divisionUnknown);
+    expect(button(rows()[0], copy.splitSingle)).toBeVisible();
+  });
+
+  it('says that the division is not final when the search fails, and asks again', async () => {
+    network.mockImplementationOnce(async () => Response.json({}, { status: 500 }));
+    found = [salt];
+    const { copy, rows, pressIn, review } = open(locale);
+    review(text);
+    await waitFor(() => expect(rows()[0]).toHaveTextContent(copy.divisionUnknown));
+    expect(shown(rows()[0])).toEqual(divided);
+    expect(screen.getByRole('button', { name: copy.import })).toBeEnabled();
+    pressIn(rows()[0], messages[locale].catalog.shared.searchRetry);
+    await waitFor(() => expect(shown(rows()[0])).toEqual([whole]));
+    expect(rows()[0]).not.toHaveTextContent(copy.divisionUnknown);
+  });
+
+  it('is not asked about when it is left out, kept as one or divided by the person', async () => {
+    const { copy, rows, pressIn, review } = open(locale);
+    review(text);
+    await waitFor(() => expect(network).toHaveBeenCalledTimes(1));
+    pressIn(rows()[0], copy.leaveOut);
+    pressIn(rows()[0], copy.bringBack);
+    pressIn(rows()[0], copy.splitParts);
+    expect(rows().flatMap(shown)).toEqual(divided);
+    expect(rows()).toHaveLength(2);
+    for (const row of rows()) expect(row).not.toHaveTextContent(copy.divisionChecking);
+  });
+});
+
+describe('a line too long to be read', () => {
+  const headings: Record<Locale, [string, string]> = {
+    ru: ['Приготовление:', 'Ингредиенты:'],
+    en: ['Instructions:', 'Ingredients:'],
+    es: ['Preparación:', 'Ingredientes:'],
+  };
+  const long = `Milk ${'x'.repeat(1_000)} 2 l`;
+
+  it.each(locales)('stays in and is marked under a heading of steps (%s)', async (locale) => {
+    const [steps, ingredients] = headings[locale];
+    for (const text of [`${steps}\n${long}`, `${steps}\n${long}\n${ingredients}\nMilk 2 l`]) {
+      const { copy, rows, press, review, onlyIngredients } = open(locale);
+      review(text);
+      onlyIngredients();
+      expect(rows()[0]).toHaveTextContent(copy.leftOut);
+      expect(rows()[1]).not.toHaveTextContent(copy.leftOut);
+      expect(rows()[1]).toHaveTextContent(copy.checkRow.replace('{text}', long));
+      press(copy.import);
+      await waitFor(() => expect(sent()).toHaveLength(1));
+      expect(sent()[0].text.split('\n')[0]).toBe(long);
+      cleanup();
+      network.mockClear();
+    }
+  });
+});
+
 describe('a row', () => {
   it('emptied by the person is left out and comes back with its text', async () => {
     const { copy, rows, press, pressIn, edit, review } = open('ru');
@@ -254,6 +352,7 @@ describe('a row', () => {
   it('with several products shows each, and can be divided or kept as one', async () => {
     const { copy, rows, press, pressIn, review } = open('ru');
     review('молоко 2 л, хлеб');
+    await waitFor(() => expect(rows()[0]).not.toHaveTextContent(copy.divisionChecking));
     expect([...rows()[0].querySelectorAll('p')].map((p) => p.textContent)).toEqual([
       'Молоко — 2 л',
       'Хлеб',

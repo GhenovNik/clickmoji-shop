@@ -161,6 +161,11 @@ function dice(seed: number) {
 }
 type Dice = ReturnType<typeof dice>;
 
+const permutations = <T>(list: T[]): T[][] =>
+  list.length < 2
+    ? [list]
+    : list.flatMap((one, at) => permutations(list.toSpliced(at, 1)).map((rest) => [one, ...rest]));
+
 const filled = (start: string, end: string, length: number) =>
   `${start} (${'ж'.repeat(length - start.length - end.length - 4)}) ${end}`;
 const LINES: Record<string, (name: string, language: Language, roll: Dice) => string> = {
@@ -362,12 +367,91 @@ describe.skipIf(!url)('FR-9: a written row keeps the line, on PostgreSQL', () =>
     ...(note && { note }),
   });
 
-  /** Takes a line the given way; the answer says which way it could only take, if another. */
-  async function take(way: Way, text: string, card: Card, language: Language): Promise<string> {
+  const TEA: Names = { ru: 'Чай', en: 'Tea', es: 'Té' };
+  type Row = Awaited<ReturnType<typeof rows>>[number];
+  /** What one import of a line has written; `pieces` when the rules divided the line. */
+  type Written = { rows: Row[]; pieces?: Array<{ of: string; text: string }>; how?: string };
+  /** An AI answer with several products in every order: any one of them confirmed alone, and all. */
+  async function takeSeveral(text: string, products: Names[], language: Language, note?: string) {
+    const all: Written[] = [];
+    for (const order of permutations(products)) {
+      for (const only of [...products, null]) {
+        await newUser();
+        provider.reply = order.map((names) => entry(names, names === products[0] ? note : ''));
+        for (const issue of await askAi(text, language)) {
+          if (only && issue.draft?.nameRu !== only.ru) continue;
+          // The product created a moment ago may be offered for the next one: it is another product.
+          let open: Issue | undefined = issue;
+          for (let step = 0; step < 3 && open; step += 1) {
+            [open] = (await send(open.text, reject(open), language)).issues;
+          }
+        }
+        const written = await rows();
+        const wanted = (only ? [only] : order).map(({ ru }) => ru);
+        if (only) expect(written.map(({ name }) => name)).toEqual(wanted);
+        all.push({
+          rows: written,
+          how: `answer ${order.map(({ ru }) => ru).join(', ')}, confirmed ${wanted.join(', ')}`,
+        });
+      }
+    }
+    return all;
+  }
+
+  /** Takes a line the given way; the first answer says which way it could only take, if another. */
+  async function take(
+    way: Way,
+    text: string,
+    card: Card,
+    language: Language
+  ): Promise<[string, Written[]]> {
+    if (way === 'an AI answer with two products') {
+      const [amount = ''] = text.match(/\d[^\s,()]*/u) ?? [];
+      const all = await takeSeveral(text, [card.product, TEA], language, amount);
+      return [card.variant ? 'a new product has no variant' : 'two created', all];
+    }
+    const how = await takeOnce(way, text, card, language);
+    const written = await rows();
+    if (written.length < 2) return [how, [{ rows: written }]];
+    // Only the line of two products is divided, and its pieces are known without the parser.
+    const [first, second] = text.split(', ');
+    const pieces = [
+      { of: card.product.ru, text: first },
+      { of: OTHER.ru, text: second },
+    ];
+    return ['divided by the rules', [{ rows: written, pieces }]];
+  }
+  /** Every written item answers for the whole line, or for its own piece of a divided one. */
+  function losses(text: string, { rows: written, pieces, how }: Written): string[] {
+    if (written.length === 0) return ['nothing written'];
+    const missing = written.flatMap(({ name, note, names }) => {
+      const own = pieces ? pieces.find((piece) => piece.of === name)?.text : text;
+      const left = own === undefined ? ['its piece'] : lost(own, [note ?? ''], [names]);
+      return left.length > 0
+        ? [`${name} | ${note?.slice(0, 60)}: lost ${left.join(' ').slice(0, 60)}`]
+        : [];
+    });
+    if (pieces) {
+      const notes = written.map(({ note }) => note ?? '');
+      const left = lost(
+        text,
+        notes,
+        written.map(({ names }) => names)
+      );
+      if (left.length > 0) missing.push(`together: lost ${left.join(' ').slice(0, 60)}`);
+    }
+    return missing.map((one) => (how ? `${how} -> ${one}` : one));
+  }
+
+  async function takeOnce(way: Way, text: string, card: Card, language: Language): Promise<string> {
     const [amount = ''] = text.match(/\d[^\s,()]*/u) ?? [];
     if (way.startsWith('a taken card') || way.startsWith('written by itself')) {
       const pick = pickOf(await addProduct(card));
       if (way.startsWith('written by itself')) {
+        // Both products of a line have a card, so the rules may divide it.
+        if (text.includes(`, ${OTHER[language]} `) && card.product !== OTHER) {
+          await addProduct({ product: OTHER });
+        }
         await send(text, undefined, language);
         if ((await rows()).length > 0) return 'by itself';
         await send(text, pick, language);
@@ -382,13 +466,6 @@ describe.skipIf(!url)('FR-9: a written row keeps the line, on PostgreSQL', () =>
       const seen = await send(text, { single: true, draft }, language);
       await send(text, reject(seen.issues[0]), language);
       return card.variant ? 'a new product has no variant' : 'created';
-    }
-    if (way === 'an AI answer with two products') {
-      provider.reply = [entry(card.product, amount), entry({ ru: 'Чай', en: 'Tea', es: 'Té' })];
-      for (const issue of await askAi(text, language)) {
-        await send(issue.text, reject(issue), language);
-      }
-      return card.variant ? 'a new product has no variant' : 'two created';
     }
     if (way === 'a card beside an AI answer that adds to the note') {
       const pick = pickOf(await addProduct(card));
@@ -410,7 +487,7 @@ describe.skipIf(!url)('FR-9: a written row keeps the line, on PostgreSQL', () =>
     const roll = dice(SEED);
     const problems: string[] = [];
     const taken: Record<string, Record<string, number>> = {};
-    let tried = 0;
+    let [tried, imports, items] = [0, 0, 0];
     for (const [shape, write] of Object.entries(LINES)) {
       for (const [kind, make] of Object.entries(CARDS)) {
         for (const way of WAYS) {
@@ -419,28 +496,26 @@ describe.skipIf(!url)('FR-9: a written row keeps the line, on PostgreSQL', () =>
           const text = write(own[language], language, roll);
           const card = make(own, language);
           await newUser();
-          const result = await take(way, text, card, language);
-          const written = await rows();
+          const [result, written] = await take(way, text, card, language);
           tried += 1;
+          imports += written.length;
+          items += written.reduce((sum, one) => sum + one.rows.length, 0);
           taken[way] ??= {};
           taken[way][result] = (taken[way][result] ?? 0) + 1;
-          const left = lost(
-            text,
-            written.map((row) => row.note ?? ''),
-            written.map((row) => row.names)
-          );
-          if (written.length === 0 || left.length > 0) {
-            const shown = written.map(({ name, note }) => `${name} | ${note?.slice(0, 60)}`);
-            const what = written.length === 0 ? 'nothing written' : `lost ${left.join(' ')}`;
+          const left = written.flatMap((one) => losses(text, one));
+          if (left.length > 0) {
             problems.push(
-              `${language}, ${shape}, ${kind}, ${way}: "${text.slice(0, 60)}" -> [${shown.join('; ')}], ${what.slice(0, 60)}`
+              `${language}, ${shape}, ${kind}, ${way}: "${text.slice(0, 60)}" -> ${left.length}: ${left[0]}`
             );
           }
         }
       }
       await cleanup();
     }
-    console.info(`FR-9, seed ${SEED}: ${tried} lines written`, JSON.stringify(taken, null, 1));
+    console.info(
+      `FR-9, seed ${SEED}: ${tried} lines, ${imports} imports, ${items} items`,
+      JSON.stringify(taken, null, 1)
+    );
     expect(tried).toBe(Object.keys(LINES).length * Object.keys(CARDS).length * WAYS.length);
     expect({ seed: SEED, count: problems.length, first: problems.slice(0, 25) }).toEqual({
       seed: SEED,
@@ -528,6 +603,50 @@ describe.skipIf(!url)('FR-9: a written row keeps the line, on PostgreSQL', () =>
     await send('Молоко 2 л (1OO г)', { ...pick, ...(note !== undefined && { note }) });
     const added = { '2 л, 1OO г, холодное': ', холодное', '7 кг': ', 7 кг' }[note ?? ''] ?? '';
     expect(await notes()).toEqual([`2 л, 1OO г${added}`]);
+  });
+
+  describe('several products the AI finds in a line of several parts', () => {
+    const named = (en: string, ru: string): Names => ({ ru, en, es: en });
+    const kumquats = named('Kumquats', 'Кумкваты');
+    const pomelos = named('Pomelos', 'Помело');
+    const line = 'Kumquats 2 lb; Pomelos 3 lb';
+
+    it('KB#3271 B1: the answer in another order, only the first proposal confirmed', async () => {
+      provider.reply = [entry(pomelos), entry(kumquats)];
+      const issues = await askAi(line, 'en');
+      expect(issues.map(({ draft, note }) => [draft?.nameEn, note])).toEqual([
+        ['Pomelos', line],
+        ['Kumquats', line],
+      ]);
+      await send(issues[0].text, reject(issues[0]), 'en');
+      expect((await rows()).map(({ name, note }) => [name, note])).toEqual([['Помело', line]]);
+    });
+
+    it('a card taken for one of the proposals', async () => {
+      const pick = pickOf(await addProduct({ product: named('Pink fruit', 'Розовый фрукт') }));
+      provider.reply = [entry(pomelos), entry(kumquats)];
+      const [issue] = await askAi(line, 'en');
+      await send(issue.text, { ...echo(issue), ...pick }, 'en');
+      expect(await notes()).toEqual([line]);
+    });
+
+    it('three products: every order of the answer, any one confirmed, and all of them', async () => {
+      const text = `${line}, Loquats 5 lb`;
+      const products = [kumquats, pomelos, named('Loquats', 'Мушмула')];
+      const all = await takeSeveral(text, products, 'en');
+      expect(all.map((one) => one.rows.length)).toEqual(Array(6).fill([1, 1, 1, 3]).flat());
+      expect(all.flatMap((one) => losses(text, one))).toEqual([]);
+    });
+  });
+
+  it.each<[Language, string, string[]]>([
+    ['ru', 'Молоко 2 л; Гречка 500 г, соль морская', ['2 л', '500 г', '']],
+    ['en', 'Buckwheat 2 lb, milk 500 ml; sea salt', ['2 lb', '500 ml', '']],
+    ['es', 'Sal marina 1/2; leche 2 |, trigo sarraceno', ['1/2', '2 |', '']],
+  ])('a line the rules divide: each item keeps its own part (%s)', async (language, text, own) => {
+    for (const names of [...WORDS.ru.products, OTHER]) await addProduct({ product: names });
+    await send(text, undefined, language);
+    expect((await notes()).map((note) => note ?? '')).toEqual(own);
   });
 
   it('several products the AI finds in one line keep the line, not the words of the AI', async () => {
