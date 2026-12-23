@@ -379,27 +379,40 @@ quantity are in `src/lib/product-name.ts`. No rule calls the AI. The table of ex
 - A quantity goes to the note as it is written; nothing is corrected. A lone `|` after a number, usually
   the letter "l" misread from a picture, belongs to the quantity ("2 |"). A row that may be misread is
   marked, never repaired. A number with letters for digits ("5OO g", `src/lib/import-misread.ts`) stays
-  among the words whole.
+  among the words whole. A number with a word that is no unit ("500 r") is not marked: it looks the same
+  as "7 Up".
+- Any number may also be a part of the name ("7 Up", "coffee 3 in 1", "chocolate 70%"), and only the
+  catalogue knows. A line with up to four quantities has several names (`readings`): with its numbers and
+  without them. All are looked for (`searchNames`), and the first exact card wins, the name with more
+  numbers first: "Diet 7 Up 2 l" is "Diet 7 Up" when there is such a card. There is no list of brands. The
+  order is the same for a line, for a part of it, in the preview and in the route. Without an exact card
+  the most alike name is offered first.
 - Nothing the person typed is lost when a row is written (`noteFor`). What is left of the line without
   its quantities must be, word for word, a name of the product (synonyms count as in the search), or the
-  animal of a cut; then the note is the rest of the line in the written order. In any other case the
-  note is the whole line: another word, a number or a sign among the words ("3 in 1"), a line that was
-  not read. Numbers are never compared with a name, so a repeat is possible and a loss is not. The one
-  place where the import writes a row (`write` in `writePlan`) makes the note from the text itself.
+  animal of a cut; then the note is the rest of the line in the written order. A number is left out of
+  the note only when every name the product may be shown with has it. In any other case the note is the
+  whole line: another word, a number or a sign among the words that the name does not have, a line that
+  was not read. So a repeat is possible and a loss is not. The one place where the import writes a row
+  (`write` in `writePlan`) makes the note from the text itself.
 - What the AI adds stands behind that note. The window sends it back as the `note` of a choice; what the
-  line already says is dropped from it. An addition above 500 characters is refused with a message before
+  line already says is dropped from it. The answer has it alone in `addition` and with the quantities in
+  `note`, the only field an older window knows; a window that gets no `addition` sends the `note`. An
+  addition above 500 characters is refused with a message before
   anything is written, by the window and by the route; the line itself has no limit but that of the text.
 - When the AI finds several products in a line, each keeps the whole line: neither the order of the answer
   nor its words say which piece belongs to which product.
 - A line with several names ("salt, sea") is divided only while the catalogue has no exact card for all of
   it. The rule is in `src/lib/import-search.ts`, for the route and for the preview. The preview asks
-  `GET /api/search` about such a line and about no other before the confirmation; without an answer it
-  says that the division is not final.
-- A line above 1,000 characters is not taken to pieces, and a text above 20,000 characters is not
-  reviewed: the window asks to shorten it.
+  `GET /api/search` about such a line (all its names) and about no other before the confirmation;
+  without an answer it says that the division is not final. So a row that is one line shows the name
+  without its numbers ("Up Zero — 7, 500 ml") until it is imported or edited.
+- A piece that is only a number and a unit belongs to its neighbour ("milk, 2 bottles"), also when a
+  product has such a name ("Milk; 7 Sticks"): it is found on a line of its own.
+- A line above 1,000 characters is not read, only divided into its parts, up to the 2,000 characters the
+  route accepts. A text above 20,000 characters is not reviewed: the window asks to shorten it.
 - "Ingredients only" (`readIngredients`) leaves out headings, steps, times, temperatures and servings.
-  A line the rules are not sure about stays in and is marked, also one too long to be read. The route does not know the switch: it
-  gets only the rows the person left in.
+  A line the rules are not sure about stays in and is marked, also one too long to be read. The route
+  does not know the switch: it gets only the rows the person left in.
 - When the text is changed after the preview, `src/lib/match-lines.ts` finds the former line of each
   line by order and neighbours, and the decisions stay with it. If the text does not tell which of
   several equal lines is gone, one decision is kept and the row is marked.

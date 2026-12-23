@@ -212,13 +212,20 @@ describe('the note beside a card', () => {
     ['Свиная шея 6OO г', 'Мясо', 'Свиная шея 6OO г'],
     ['Свиная шея 600 г', 'Шея', 'Свиная шея 600 г'],
     ['Свиная шея 600 г', 'Свинина копчёная', 'Свиная шея 600 г'],
-    // A number is in the note whatever the card says.
+    // A number is in the note unless the card is named with it.
     ['Молоко 5OO мл', 'Молоко 5OO мл', '5OO мл'],
     ['Молоко 5OO мл 5OO мл', 'Молоко 5OO мл', '5OO мл, 5OO мл'],
     ['Milk 2 l', 'Milk 1 l', '2 l'],
     ['Milk 2 |', 'Milk', '2 |'],
     ['Leche 21', 'Leche', '21'],
-    ['Сливки 20% 200 мл', 'Сливки 20%', '20%, 200 мл'],
+    ['Сливки 20% 200 мл', 'Сливки 20%', '200 мл'],
+    ['7 Up Zero 500 ml', '7 Up Zero', '500 ml'],
+    // A box to tick is a list marker, and a picture is no word.
+    ['☐ Молоко 2 л', 'Молоко', '2 л'],
+    ['✓ Молоко 1', 'Молоко', '1'],
+    ['🍎 Яблоки ❤️ 1 кг', 'Яблоки', '1 кг'],
+    ['7 Up 7', '7 Up', '7'],
+    ['Молоко 3,2% 1 л', 'Молоко 3 2', '3,2%, 1 л'],
     // A name is recognized as a whole or not at all, by the words the search takes for the same.
     ['Картошка 2 кг', 'Картофель', '2 кг'],
     ['Морская соль 1 кг', 'Соль морская', '1 кг'],
@@ -227,11 +234,11 @@ describe('the note beside a card', () => {
     ['Молоко молоко 1 л', 'Молоко', 'Молоко молоко 1 л'],
     ['- [ ] Молоко 1 л', 'Кефир', 'Молоко 1 л'],
     ['2 шт', 'Молоко', '2 шт'],
-    // So is a number the rules leave among the words, and a sign that is not punctuation.
+    // A number the rules leave among the words counts as one of them, and so does a sign.
     ['Кофе 3 в 1', 'Кофе', 'Кофе 3 в 1'],
-    ['Кофе 3 в 1 20 шт', 'Кофе 3 в 1', 'Кофе 3 в 1 20 шт'],
-    ['Мука 00 (белая) 1 кг', 'Мука', 'Мука 00 (белая) 1 кг'],
-    ['7up (лимон) 2 шт', '7up', '7up (лимон) 2 шт'],
+    ['Кофе 3 в 1 20 шт', 'Кофе 3 в 1', '20 шт'],
+    ['Мука 00 (белая) 1 кг', 'Мука', '00, белая, 1 кг'],
+    ['7up (лимон) 2 шт', '7up', 'лимон, 2 шт'],
     ['Витамин B12 (капли) 1 шт', 'Витамин', 'Витамин B12 (капли) 1 шт'],
     ['Salt 1/2 (to taste) 1/2', 'Salt', 'Salt 1/2 (to taste) 1/2'],
     ['Молоко 90 ₽ 1 л', 'Молоко', 'Молоко 90 ₽ 1 л'],
@@ -243,6 +250,12 @@ describe('the note beside a card', () => {
     ['(600 g) of milk', 'Milk', '(600 g) of milk'],
   ])('"%s" + %s', (text, card, note) => {
     expect(noteFor(parseImportLine(text), [card])).toBe(note);
+  });
+
+  it('keeps a number that is in one name of the product and not in another', () => {
+    const line = parseImportLine('Молоко 2 л');
+    expect(noteFor(line, ['Молоко 2 л', 'Milk'])).toBe('2 л');
+    expect(noteFor(line, ['Молоко 2 л', 'Milk 2 l'])).toBeUndefined();
   });
 
   it('does not make a line with a misread number look for a card of the animal by itself', () => {

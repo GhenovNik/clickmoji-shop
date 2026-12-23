@@ -64,7 +64,7 @@ export type ImportIssue = {
   name: string;
   /** The note as it is written with the new product; without one, the note of the line. */
   note?: string;
-  /** What the AI added to it; a choice repeats it as its `note`. */
+  /** What the AI added to it, perhaps nothing; a choice repeats it as its `note`. */
   addition?: string;
   kind: ImportIssueKind;
   cards: ProductCard[];

@@ -157,8 +157,11 @@ function issue(
 ): ImportIssue {
   const { line, choice } = task;
   const addition = additionTo(line.text, extra.addition ?? choice?.note);
-  // For a card the note depends on the card, so it is made when one is taken.
-  const note = extra.draft ? noteFor(line, draftNames(extra.draft), addition) : line.note;
+  // For a card the note depends on the card, so it is made when one is taken. The addition is in both
+  // fields: a window of the version before `addition` sends the note back.
+  const note = extra.draft
+    ? noteFor(line, draftNames(extra.draft), addition)
+    : mergeNotes(line.note, addition);
   return {
     line: task.index,
     text: line.text,
@@ -169,7 +172,7 @@ function issue(
     rejected: choice?.confirmation?.rejected ?? [],
     ...(choice?.single && { single: true as const }),
     ...extra,
-    addition: addition || undefined,
+    addition,
   };
 }
 

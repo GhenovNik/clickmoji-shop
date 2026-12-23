@@ -321,7 +321,8 @@ describe.skipIf(!url)('FR-9: a written row keeps the line, on PostgreSQL', () =>
     const items = await db.item.findMany({
       where: { listId },
       include: { product: true, variant: true },
-      orderBy: { createdAt: 'asc' },
+      // Rows of one step may share a millisecond.
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
     return items.map(({ product, variant, note }) => {
       const of = (one: { name: string; nameEn: string; nameEs: string | null }) =>
@@ -603,6 +604,98 @@ describe.skipIf(!url)('FR-9: a written row keeps the line, on PostgreSQL', () =>
     await send('Молоко 2 л (1OO г)', { ...pick, ...(note !== undefined && { note }) });
     const added = { '2 л, 1OO г, холодное': ', холодное', '7 кг': ', 7 кг' }[note ?? ''] ?? '';
     expect(await notes()).toEqual([`2 л, 1OO г${added}`]);
+  });
+
+  it('a window of the version before `addition` sends back the note: nothing is lost or doubled', async () => {
+    const formerly = ({ draft, note, ...issue }: Issue): Choice =>
+      reject({ ...issue, draft, addition: note });
+    const pick = pickOf(await addProduct({ product: { ru: 'Кефир', en: 'Kefir', es: 'Kéfir' } }));
+    provider.reply = [entry(TEA, 'без лактозы')];
+    const [issue] = await askAi('Холодный чай 2 л', 'ru');
+    await send(issue.text, { note: issue.note, ...pick });
+    await send(issue.text, formerly(issue));
+    // A proposal without a draft: its category is unknown.
+    await newUser();
+    provider.reply = [{ ...entry(TEA, 'без лактозы'), categoryName: 'Nowhere' }];
+    const own = pickOf(await addProduct({ product: { ru: 'Кефир', en: 'Kefir', es: 'Kéfir' } }));
+    const [bare] = await askAi('Холодный чай 2 л', 'ru');
+    expect([bare.draft, bare.note, bare.addition]).toEqual([
+      undefined,
+      '2 л, без лактозы',
+      'без лактозы',
+    ]);
+    await send(bare.text, { note: bare.note, ...own });
+    expect(await notes()).toEqual(['Холодный чай 2 л, без лактозы']);
+  });
+
+  // AC-12. Every name is written by the route itself, without a question and without the AI.
+  describe('AC-12: a number that belongs to the name', () => {
+    const NUMBERED: Names[] = [
+      { ru: '7 Up', en: '7 Up', es: '7 Up' },
+      { ru: '7 Up Zero', en: '7 Up Zero', es: '7 Up Zero' },
+      { ru: 'Diet 7 Up', en: 'Diet 7 Up', es: 'Diet 7 Up' },
+      { ru: '7 Days', en: '7 Days', es: '7 Days' },
+      { ru: 'Кофе 3 в 1', en: 'Coffee 3 in 1', es: 'Café 3 en 1' },
+      { ru: 'Формула 1', en: 'Formula 1', es: 'Fórmula 1' },
+      { ru: 'Омега 3 6 9', en: 'Omega 3 6 9', es: 'Omega 3 6 9' },
+      { ru: 'Пицца 4 сыра', en: '4 cheese pizza', es: 'Pizza 4 quesos' },
+      { ru: '5 злаков', en: '5 cereals', es: '5 cereales' },
+      { ru: 'Мука 00', en: 'Flour 00', es: 'Harina 00' },
+      { ru: 'Витамин B12', en: 'Vitamin B12', es: 'Vitamina B12' },
+      { ru: 'Шоколад 70%', en: 'Chocolate 70%', es: 'Chocolate amargo 70%' },
+    ];
+    const shapes: Array<[string, (name: string, amount: string) => [string, string]]> = [
+      ['the name', (name) => [name, '']],
+      ['a quantity behind', (name, amount) => [`${name} ${amount}`, amount]],
+      ['a quantity in front', (name, amount) => [`${amount} ${name}`, amount]],
+      ['a dash', (name, amount) => [`${name} - ${amount}`, amount]],
+      ['a count', (name) => [`${name} 2`, '2']],
+      ['a bracket', (name, amount) => [`${name} (${amount})`, amount]],
+    ];
+    const milk: Record<Language, [string, string]> = {
+      ru: ['Молоко', '2 л'],
+      en: ['Milk', '2 l'],
+      es: ['Leche', '2 l'],
+    };
+
+    it.each(LANGUAGES)(
+      '%s: alone and beside milk',
+      async (language) => {
+        const amount = language === 'ru' ? '500 г' : '500 g';
+        await addProduct({ product: WORDS.ru.products[0] });
+        for (const names of NUMBERED) await addProduct({ product: names });
+        const [first, own] = milk[language];
+        const problems: string[] = [];
+        for (const names of NUMBERED) {
+          for (const [shape, write] of shapes) {
+            const [text, note] = write(names[language], amount);
+            for (const [line, expected] of [
+              [text, [[names.ru, note]]],
+              ...[';', ','].map((sign) => [
+                `${first} ${own}${sign} ${text}`,
+                [
+                  ['Молоко', own],
+                  [names.ru, note],
+                ],
+              ]),
+            ] as Array<[string, string[][]]>) {
+              await db.item.deleteMany({ where: { listId } });
+              const { issues } = await send(line, undefined, language);
+              const found = (await rows()).map((row) => [row.name, row.note ?? '']);
+              if (issues.length > 0 || JSON.stringify(found) !== JSON.stringify(expected)) {
+                problems.push(`${shape}: "${line}" -> ${JSON.stringify(found)}`);
+              }
+            }
+          }
+        }
+        expect({ count: problems.length, first: problems.slice(0, 20) }).toEqual({
+          count: 0,
+          first: [],
+        });
+        expect(provider.calls).toBe(0);
+      },
+      120_000
+    );
   });
 
   describe('several products the AI finds in a line of several parts', () => {

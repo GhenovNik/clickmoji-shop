@@ -57,10 +57,11 @@ const primaryButton =
 const cancelButton =
   'flex-1 rounded-lg border-2 border-gray-300 px-4 py-3 font-semibold text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-50';
 
-const keep = (line: OpenLine) => ({
-  ...(line.single && { single: true as const }),
-  ...(line.addition && { note: line.addition }),
-});
+const keep = (line: OpenLine) => {
+  // An answer of the version before `addition` has it in the note.
+  const note = line.addition ?? line.note;
+  return { ...(line.single && { single: true as const }), ...(note && { note }) };
+};
 
 /** The press "none of these cards": the name and everything that was shown for it. */
 const confirmation = (line: OpenLine): Outgoing => ({

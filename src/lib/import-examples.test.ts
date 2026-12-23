@@ -69,6 +69,8 @@ const examples: Record<string, Example[]> = {
     ['Кофе 3 в 1', 'Кофе 3 в 1', none, 'in'],
     ['Coffee 3 in 1 20 pcs', 'Coffee 3 in 1', '20 pcs', 'in'],
     ['7 Up 1 l', '7 Up', '1 l', 'in'],
+    ['Diet 7 Up 2 l', 'Diet 7 Up', '2 l', 'in'],
+    ['Кофе 3 в 1 200 г', 'Кофе 3 в 1', '200 г', 'in'],
     ['Сливки 20% 200 мл', 'Сливки', '20%, 200 мл', 'in'],
     ['Лапша 5 минут', 'Лапша 5 минут', none, 'check'],
     ['Arroz 10 minutos 1 kg', 'Arroz 10 minutos', '1 kg', 'check'],
@@ -85,10 +87,11 @@ const examples: Record<string, Example[]> = {
     ['Milk 1/2|', 'Milk', '1/2|', 'check'],
     ['Milk 2 | (fresh)', 'Milk', '2 |, fresh', 'check'],
     ['Leche entera 2|', 'Leche entera', '2|', 'check'],
-    ['Молоко 2 1', 'Молоко', '2 1', 'check'],
-    ['Мука 500 r', 'Мука', '500 r', 'check'],
+    // A number with a word nobody knows is no quantity: "500 r" may as well be "7 Up".
+    ['Молоко 2 1', 'Молоко 2', '1', 'in'],
+    ['Мука 500 r', 'Мука 500 r', none, 'in'],
     ['2 | молока', 'Молока', '2 |', 'check'],
-    ['Milk 2 I', 'Milk', '2 I', 'check'],
+    ['Milk 2 I', 'Milk 2 I', none, 'in'],
     ['Мол0ко 1 л', 'Мол0ко', '1 л', 'check'],
     ['Toma7es 500 g', 'Toma7es', '500 g', 'check'],
     // The first letter is a Latin M.

@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import type { PrismaClient } from '@prisma/client';
 import type { Locale } from '@/i18n/config';
 import { messages } from '@/i18n/messages';
+import type { ImportReport } from '@/lib/import-request';
 import { readPictureText } from '@/lib/picture-text';
 import { renderWithIntl } from '@/test/intl';
 
@@ -43,6 +44,8 @@ vi.mock('@/lib/prisma', async () => {
   return createHookedPrisma(process.env.INTEGRATION_DATABASE_URL);
 });
 
+type Answer = { results: ImportReport };
+
 describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
   const tag = Array.from({ length: 6 }, () =>
     String.fromCharCode(97 + Math.floor(Math.random() * 26))
@@ -53,6 +56,9 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
   let listId: string;
   let posts: number;
   let locale: Locale;
+  /** Changes an answer of the import route on its way to the window. */
+  let onTheWay: ((answer: Answer) => Answer) | undefined;
+  let loseAnswer: boolean;
   /** The words the catalogue is asked for instead of those of the row. */
   let searchFor: string | undefined;
 
@@ -74,7 +80,14 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
       }
       if (path !== '/api/lists/import-text') throw new Error(`unexpected request ${path}`);
       posts += 1;
-      return POST(new Request(address, { method: 'POST', headers, body: String(init?.body) }));
+      const answer = await POST(
+        new Request(address, { method: 'POST', headers, body: String(init?.body) })
+      );
+      if (loseAnswer) {
+        loseAnswer = false;
+        throw new TypeError('Failed to fetch');
+      }
+      return onTheWay ? Response.json(onTheWay(await answer.json())) : answer;
     });
     const order = 3_000_000 + Math.floor(Math.random() * 1_000_000);
     const category = { name: `Полка ${tag}`, nameEn: `Shelf ${tag}`, emoji: '🧺', order };
@@ -94,6 +107,8 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
     posts = 0;
     locale = 'ru';
     searchFor = undefined;
+    onTheWay = undefined;
+    loseAnswer = false;
     const email = `preview-${Math.random().toString(36).slice(2)}-${tag}@example.test`;
     provider.userId = (await db.user.create({ data: { email } })).id;
     listId = (await db.list.create({ data: { userId: provider.userId, name: 'Покупки' } })).id;
@@ -130,7 +145,8 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
       await db.item.findMany({
         where: { listId },
         include: { product: true, variant: true },
-        orderBy: { createdAt: 'asc' },
+        // Rows of one step may share a millisecond.
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       })
     ).map(({ product, variant, note }) => [product.name, variant?.name ?? null, note]);
   const counts = async () => ({
@@ -330,6 +346,135 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
       await screen.findByText(copy().doneTitle);
       expect(await written()).toEqual(expected);
       expect(provider.prompts).toEqual([]);
+    });
+  });
+
+  describe('AC-12: a number that belongs to the name', () => {
+    const digits: Record<Locale, [milk: string, unit: string]> = {
+      ru: ['Молоко 2 л', '500 мл'],
+      en: ['Milk 2 l', '500 ml'],
+      es: ['Leche 2 l', '500 ml'],
+    };
+    const cases = (['ru', 'en', 'es'] as const).flatMap((language) =>
+      ['7 Up', '7 Up Zero', 'Diet 7 Up', '7 Days', 'Formula 1'].flatMap((name) =>
+        [';', ','].map((sign) => [language, name, sign] as const)
+      )
+    );
+    const splitFirst = () =>
+      fireEvent.click(
+        firstRow().getByRole('button', { name: new RegExp(`^${copy().splitParts}: `) })
+      );
+
+    it.each(cases)('%s: milk and "%s" with "%s" are two items', async (language, name, sign) => {
+      locale = language;
+      const [first, amount] = digits[language];
+      const expected = [
+        ['Молоко', null, first.replace(/^\S+ /, '')],
+        [name, null, amount],
+      ];
+      const text = `${first}${sign} ${name} ${amount}`;
+      await product(milk);
+      await product([name, name, name]);
+      // Divided by the import.
+      open(text);
+      review();
+      await waitFor(() => expect(screen.queryByText(copy().divisionChecking)).toBeNull());
+      expect(
+        firstRow().getByRole('button', { name: new RegExp(copy().splitSingle) })
+      ).toBeVisible();
+      press(copy().import);
+      await screen.findByText(copy().doneTitle);
+      expect(await items()).toEqual(expected);
+      cleanup();
+      // Divided by the person in the preview.
+      open(text);
+      review();
+      splitFirst();
+      press(copy().import);
+      await screen.findByText(copy().doneTitle);
+      expect(await items()).toEqual([...expected, ...expected]);
+      expect(provider.prompts).toEqual([]);
+    });
+
+    it('the question of the server is answered with "different items"', async () => {
+      await product(['7 Up Zero', '7 Up Zero', '7 Up Zero']);
+      await product(['Молоко топлёное', 'Baked milk', 'Leche horneada']);
+      open('Молоко топлён 2 л; 7 Up Zero 500 мл');
+      review();
+      press(copy().import);
+      fireEvent.click(await screen.findByRole('button', { name: copy().splitParts }));
+      await waitFor(async () => expect(await items()).toEqual([['7 Up Zero', null, '500 мл']]));
+      expect(provider.prompts).toEqual([]);
+    });
+
+    it('is offered for the row being edited, and "Diet 7 Up 2 l" needs no AI', async () => {
+      await product(['Diet 7 Up', 'Diet 7 Up', 'Diet 7 Up']);
+      open('Diet 7 Up 2 l');
+      review();
+      await takeCard('Diet 7 Up');
+      expect(screen.getAllByRole('listitem')[0]).toHaveTextContent('Diet 7 Up — 2 l');
+      cleanup();
+      open('Diet 7 Up 2 l');
+      review();
+      press(copy().import);
+      await screen.findByText(copy().doneTitle);
+      expect(await items()).toEqual([['Diet 7 Up', null, '2 l']]);
+      expect(provider.prompts).toEqual([]);
+    });
+  });
+
+  // The answer of the version before `addition`, from its server or stored by it for a repeat.
+  describe('an import that began on the former version', () => {
+    const former = ({ results }: Answer): Answer => ({
+      results: {
+        ...results,
+        unresolved: results.unresolved.map((issue) => ({ ...issue, addition: undefined })),
+      },
+    });
+    const begin = async () => {
+      await product(['Молоко топлёное', 'Baked milk', 'Leche horneada']);
+      const entry = (line: number, nameRu: string, nameEn: string) => ({
+        ...{ line, nameRu, nameEn, categoryName: `Shelf ${tag}`, note: 'без лактозы' },
+      });
+      provider.reply = JSON.stringify([
+        entry(1, 'Молоко топлёное', 'Baked milk'),
+        entry(2, 'Тархун', 'Tarragon'),
+      ]);
+      open('Варенец 2 л\nТархун 3 л');
+      review();
+      press(copy().import);
+    };
+    const finish = async () => {
+      fireEvent.click(await screen.findByRole('button', { name: /^Молоко топлёное\s*Полка/ }));
+      await waitFor(async () => expect(await items()).toHaveLength(1));
+      fireEvent.click(await screen.findByRole('button', { name: copy().createOne }));
+      await screen.findByText(new RegExp(copy().createdTitle));
+      expect(await items()).toEqual([
+        ['Молоко топлёное', null, 'Варенец 2 л, без лактозы'],
+        ['Тархун', null, '3 л, без лактозы'],
+      ]);
+      expect(provider.prompts).toHaveLength(1);
+    };
+
+    it('its answer keeps the quantity and the addition, each once', async () => {
+      onTheWay = former;
+      await begin();
+      await finish();
+    });
+
+    it('so does its stored answer, repeated under the same id', async () => {
+      loseAnswer = true;
+      await begin();
+      await screen.findByText(copy().outcomeUnknown);
+      const [step] = await db.importRequest.findMany({ where: { userId: provider.userId } });
+      const response = former(step.response as unknown as Answer);
+      await db.importRequest.update({
+        where: { userId_requestId: { userId: provider.userId, requestId: step.requestId } },
+        data: { response: JSON.parse(JSON.stringify(response)) },
+      });
+      press(new RegExp(copy().parseAgain));
+      await finish();
+      expect((await counts()).steps).toBe(3);
     });
   });
 

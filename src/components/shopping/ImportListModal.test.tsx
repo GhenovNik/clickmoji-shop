@@ -256,6 +256,30 @@ describe('the report of an import', () => {
     expect(row('молочко')).toBeVisible();
   });
 
+  it.each<[string, Partial<ImportIssue>, string | undefined]>([
+    ['the version before `addition`', { note: '2 л, без лактозы' }, '2 л, без лактозы'],
+    ['this version', { note: '2 л, без лактозы', addition: 'без лактозы' }, 'без лактозы'],
+    ['this version, nothing added', { note: '2 л', addition: '' }, undefined],
+  ])('takes the addition from an answer of %s', async (_name, answer, note) => {
+    const cards = [oatMilk];
+    await importText(
+      'овсяное 2 л\nтархун 2 л',
+      report({
+        unresolved: [
+          issue('овсяное 2 л', { line: 0, kind: 'similar', cards, ...answer }),
+          issue('тархун 2 л', { line: 1, kind: 'new', draft, ...answer }),
+        ],
+      })
+    );
+    answers.push(report({}), report({}));
+    fireEvent.click(await screen.findByRole('button', { name: /^Овсяное молоко/ }));
+    await waitFor(() => expect(imports()).toHaveLength(2));
+    await waitFor(() => expect(screen.queryByText('овсяное 2 л')).toBeNull());
+    press('Создать');
+    await waitFor(() => expect(imports()).toHaveLength(3));
+    expect(imports().map(({ choices }) => choices?.[0].note)).toEqual([undefined, note, note]);
+  });
+
   it('creates all drafts with one press, each with the confirmation of what was shown', async () => {
     const other = { nameRu: 'Чай', nameEn: 'Tea', categoryId: 'drinks' };
     await importText(

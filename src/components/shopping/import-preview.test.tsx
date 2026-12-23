@@ -262,11 +262,16 @@ describe.each<[Locale, string, string[], string]>([
     expect(rows()[0]).not.toHaveTextContent(copy.divisionChecking);
     expect(button(rows()[0], copy.splitSingle)).toBeNull();
     expect(button(rows()[0], copy.splitParts)).toBeVisible();
-    // One question, about this line only.
-    const [[url], ...more] = network.mock.calls;
-    expect(new URL(url, 'http://localhost').pathname).toBe('/api/search');
-    expect(new URL(url, 'http://localhost').searchParams.get('locale')).toBe(locale);
-    expect(more).toEqual([]);
+    // This line only is looked for: with its number and without it.
+    const asked = network.mock.calls.map(([url]) => new URL(url, 'http://localhost'));
+    expect(asked.map(({ pathname }) => pathname)).toEqual(['/api/search', '/api/search']);
+    expect(asked.map(({ searchParams }) => searchParams.get('q')?.toLowerCase())).toEqual([
+      text,
+      text.replace(' 1 kg', '').replace(' 1 кг', ''),
+    ]);
+    expect(new Set(asked.map(({ searchParams }) => searchParams.get('locale')))).toEqual(
+      new Set([locale])
+    );
     press(copy.import);
     await waitFor(() => expect(sent()).toHaveLength(1));
     expect(sent()[0]).toMatchObject({ text: `${text}\nMilk` });
@@ -299,7 +304,7 @@ describe.each<[Locale, string, string[], string]>([
   it('is not asked about when it is left out, kept as one or divided by the person', async () => {
     const { copy, rows, pressIn, review } = open(locale);
     review(text);
-    await waitFor(() => expect(network).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(network).toHaveBeenCalledTimes(2));
     pressIn(rows()[0], copy.leaveOut);
     pressIn(rows()[0], copy.bringBack);
     pressIn(rows()[0], copy.splitParts);

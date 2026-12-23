@@ -201,7 +201,7 @@ describe('FR-6 for the import: lines without an AI call', () => {
     });
     expect(items()).toEqual([['oat-milk', 'овсяное, 1 л']]);
     expect(result.unresolved.map(({ line, addition }) => [line, addition])).toEqual([
-      [1, undefined],
+      [1, ''],
       [2, '2 л'],
     ]);
   });

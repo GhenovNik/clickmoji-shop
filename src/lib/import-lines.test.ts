@@ -182,6 +182,16 @@ it('does not take a very long line to pieces: it stays whole and marked', () => 
   expect(verdicts[1]).toEqual({ out: false, check: true });
 });
 
+it('divides a long list of products in one line, up to the length the route accepts', () => {
+  const list = Array.from({ length: 140 }, (_, index) => `product${'x'.repeat(index % 3)} 2 l`);
+  const text = list.join('; ');
+  expect(text.length).toBeGreaterThan(1_900);
+  const line = parseImportLine(text);
+  expect([line.name, line.unclear]).toEqual([text, true]);
+  expect(line.parts.map((part) => part.text)).toEqual(list);
+  expect(parseImportLine(`${text}; ${text}`).parts).toEqual([]);
+});
+
 it('reads a pasted text full of the longest lines in a bounded time', () => {
   const started = performance.now();
   readIngredients(parseImportText(`${'ст '.repeat(330)}\n`.repeat(20)));

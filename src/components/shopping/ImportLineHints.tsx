@@ -2,7 +2,7 @@
 
 import { useTranslations } from 'next-intl';
 import { ProductCardList } from '@/components/products/ProductCardList';
-import { useCardSearch } from '@/hooks/useCardSearch';
+import { usePartSearch } from '@/hooks/useCardSearch';
 import { partsBeside } from '@/lib/import-search';
 import type { importLineAt } from '@/lib/import-lines';
 import type { ProductCard } from '@/lib/product-card';
@@ -10,8 +10,8 @@ import type { ProductCard } from '@/lib/product-card';
 type LinePlace = NonNullable<ReturnType<typeof importLineAt>>;
 
 /**
- * Existing cards for the row being edited, by the caret in it. As on the server, a part of a composite line is
- * looked at only while the whole line has no exact card; `part` tells which one a card belongs to.
+ * Existing cards for the row being edited, by the caret in it. As on the server, a part of a composite
+ * line is looked at only while the whole line has no exact card; `part` tells which one a card belongs to.
  */
 export function ImportLineHints({
   place,
@@ -23,8 +23,8 @@ export function ImportLineHints({
   onPick: (card: ProductCard, part?: number) => void;
 }) {
   const part = place?.line.parts[place.part];
-  const whole = useCardSearch(place?.line.name ?? '');
-  const ofPart = useCardSearch(part?.name ?? '');
+  const whole = usePartSearch(place?.line ?? null);
+  const ofPart = usePartSearch(part ?? null);
   const t = useTranslations('catalog.shared');
   if (!place) return null;
 
