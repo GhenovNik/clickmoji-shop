@@ -67,7 +67,11 @@ first non-empty trimmed value of `GOOGLE_IMAGE_MODEL`, then `IMAGEN_MODEL`, then
 `src/lib/ai-pricing.ts` (`SUPPORTED_GOOGLE_IMAGE_MODELS`):
 
 - `gemini-3.1-flash-image` →
-  `models.generateContent({ model, contents: prompt, config: { candidateCount: 1, responseModalities: ['IMAGE'], maxOutputTokens: 32768, imageConfig: { aspectRatio: '1:1' } } })`
+  `models.generateContent` with `candidateCount: 1`, `responseModalities: ['IMAGE']`,
+  `maxOutputTokens: 32768` and a square PNG request. The [Developer API](https://ai.google.dev/api/generate-content)
+  uses `generationConfig.responseFormat.image` (`mimeType: 'IMAGE_PNG'`, `aspectRatio: 'ASPECT_RATIO_ONE_BY_ONE'`).
+  `@google/genai` 3.9 passes this REST field via `httpOptions.extraBody`; setting
+  `imageConfig.outputMimeType` instead fails locally in Developer API mode.
   (Verified against [model docs](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-image),
   [pricing](https://ai.google.dev/gemini-api/docs/pricing), and [Google staff confirmation](https://discuss.ai.google.dev/t/gemini-3-1-flash-image-generatecontent-enforceable-billing-bounds-for-six-inline-images/187561):
   `candidateCount` is fixed to `1` and `maxOutputTokens` sets a hard ceiling on combined thinking,
@@ -115,12 +119,17 @@ The Gemini adapter classifies a `generateContent` response in this fixed order, 
 | `blocked`            | `finishReason` in `SAFETY`, `RECITATION`, `BLOCKLIST`, `PROHIBITED_CONTENT`, `SPII`, `IMAGE_SAFETY`, `IMAGE_PROHIBITED_CONTENT`, `IMAGE_RECITATION`, even when a PNG is present |
 | `incomplete`         | any other `finishReason` (including unknown values)                                                                                                                             |
 | `no-image`           | no final `content.parts` image part (no content, text only, thought images only)                                                                                                |
-| `unsupported-format` | the first final image part is not `image/png`                                                                                                                                   |
 | `empty-image`        | missing or empty `data`, or data decoding to zero bytes                                                                                                                         |
-| `invalid-png`        | bytes without the PNG signature                                                                                                                                                 |
-| `too-large`          | more than 10 MiB                                                                                                                                                                |
+| `too-large`          | more than 10 MiB on input or after conversion, or more than 4096 × 4096 pixels                                                                                                  |
+| `invalid-png`        | corrupt PNG or unrecognizable bytes labelled PNG                                                                                                                                |
+| `unsupported-format` | foreign format or undecodable JPEG/WebP                                                                                                                                         |
 
-The OpenAI adapter applies the same byte checks (`empty-image`, `invalid-png`, `too-large`) to the
+The first final image is identified by bytes, not MIME. Sharp validates PNG and converts JPEG/WebP
+to PNG before normal background removal and WebP storage. Diagnostics log only allowlisted MIME
+and detected format, never arbitrary provider strings. Batch generation uses the same decoder
+before its separate JPEG export and keeps the original model bytes for conversation history.
+
+The OpenAI adapter applies the same byte checks to the
 decoded `data[0].b64_json`; a response without image data keeps the previous
 `No image data from GPT Image` error. Each class is an `Error` whose text contains the class name
 and never contains keys or response content. Classes are visible in the server log (through the
@@ -230,10 +239,7 @@ do not pay for server-side API calls.
   attempts, so the project most likely has no billing or no image quota for it. Until the operator
   enables billing, the Google branch cannot generate: the generate route answers the 503
   `image_provider_unavailable` body and products without a picture show the neutral placeholder.
-  The live response of the Lite branch was therefore never observed; if it answers anything other
-  than `image/png` (FR-3 accepts no other mime type), every generation ends with the
-  `unsupported-format` class — check `inlineData.mimeType` on the first live generation after
-  billing is enabled.
+  The live response of the Lite branch was therefore never observed in that probe.
 - **Cost and time ceiling.** One adapter call per generation, with the SDK's own internal retries and
   timeouts unchanged; an explicit time/cost limit is a follow-up.
 

@@ -18,6 +18,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import type { Content, GenerateContentParameters, GenerateContentResponse } from '@google/genai';
+import { decodeGeneratedImage, googlePngOptions } from '../src/lib/services/emoji-image-format';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const BATCHES = join(ROOT, 'docs/emoji-batches');
@@ -90,20 +91,22 @@ function saveState(path: string, state: State) {
   writeFileSync(tmp, JSON.stringify(state), { mode: 0o600, flag: 'wx' });
   renameSync(tmp, path);
 }
-function imageData(content: Content): string {
-  const images = (content.parts ?? []).filter(
-    (p) => p.inlineData?.mimeType?.startsWith('image/') && p.inlineData.data
-  );
-  if (images.length !== 1) throw new Error('Expected exactly one image in response');
-  return images[0].inlineData!.data!;
-}
-async function jpeg(data: string) {
-  return sharp(Buffer.from(data, 'base64'), { failOn: 'error' })
+async function jpeg(png: Buffer) {
+  return sharp(png, { failOn: 'error' })
     .flatten({ background: '#ffffff' })
     .jpeg({ quality: 95 })
     .toBuffer();
 }
-function modelContent(response: GenerateContentResponse): Content {
+async function generateBatchImage(generator: Generator, contents: Content[]) {
+  const response = await generator({
+    model: MODEL,
+    contents,
+    config: {
+      responseModalities: ['TEXT', 'IMAGE'],
+      candidateCount: 1,
+      httpOptions: googlePngOptions('IMAGE_SIZE_ONE_K'),
+    },
+  });
   const candidate = response.candidates?.[0];
   if (
     response.candidates?.length !== 1 ||
@@ -111,8 +114,17 @@ function modelContent(response: GenerateContentResponse): Content {
     !candidate.content?.parts?.length
   )
     throw new Error('Generation did not complete successfully');
-  imageData(candidate.content);
-  return { ...candidate.content, role: 'model' };
+  const images = candidate.content.parts.filter((p) => p.inlineData && !p.thought);
+  const inline = images[0]?.inlineData;
+  if (images.length !== 1 || !inline) throw new Error('Expected exactly one image in response');
+  const { png, detectedFormat } = await decodeGeneratedImage(inline.data, inline.mimeType);
+  // Replay the original model bytes and thought signatures for EN, not the flattened export.
+  const parts = candidate.content.parts.map((part) =>
+    part === images[0]
+      ? { ...part, inlineData: { ...inline, mimeType: `image/${detectedFormat}` } }
+      : part
+  );
+  return { model: { ...candidate.content, role: 'model', parts }, png };
 }
 async function output(dir: string, id: string, data: Buffer, expectedHash?: string) {
   const found = existing(dir, id);
@@ -260,18 +272,8 @@ export async function run(
             ],
           },
         ];
-        const model = modelContent(
-          await generator({
-            model: MODEL,
-            contents,
-            config: {
-              responseModalities: ['TEXT', 'IMAGE'],
-              candidateCount: 1,
-              imageConfig: { aspectRatio: '1:1', imageSize: '1K' },
-            },
-          })
-        );
-        const ru = await jpeg(imageData(model));
+        const { model, png } = await generateBatchImage(generator, contents);
+        const ru = await jpeg(png);
         state = {
           ...state,
           phase: 'ru-ready',
@@ -296,18 +298,8 @@ export async function run(
           ];
           state = { ...state, phase: 'en-pending' };
           saveState(job.path, state);
-          const model = modelContent(
-            await generator({
-              model: MODEL,
-              contents,
-              config: {
-                responseModalities: ['TEXT', 'IMAGE'],
-                candidateCount: 1,
-                imageConfig: { aspectRatio: '1:1', imageSize: '1K' },
-              },
-            })
-          );
-          const en = await jpeg(imageData(model));
+          const { model, png } = await generateBatchImage(generator, contents);
+          const en = await jpeg(png);
           state = {
             ...state,
             phase: 'en-ready',
