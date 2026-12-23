@@ -188,7 +188,7 @@ export async function runJourney({ options, commit, output, temporary, tools, ca
     if (cancelled.signal) throw new Cancelled();
     const network = readNetwork(home);
     const diagnosis = failure ? lastLines(failure.log) : '';
-    staged = stage({ output, sha: commit.sha, run, out });
+    staged = stage({ output, sha: commit.sha, run, out, video: facts.video });
     const cleanup = await cleanUp(ledger, home);
     if (cancelled.signal) throw new Cancelled();
 
@@ -371,13 +371,16 @@ function readWalk(out, phases, failure) {
 }
 
 /** Copies the evidence next to its final place; it gets the final name when it is complete. */
-function stage({ output, sha, run, out }) {
+function stage({ output, sha, run, out, video }) {
   const parent = join(output, sha);
   const staged = { directory: join(parent, `.${run}.partial`), final: join(parent, run) };
   staged.firstCreated = mkdirSync(staged.directory, { recursive: true });
   try {
-    for (const name of readdirSync(out))
-      if (/\.(png|mp4)$/.test(name)) copyFileSync(join(out, name), join(staged.directory, name));
+    // A recording that did not pass its checks could be a cut-off file; it is not evidence.
+    const evidence = readdirSync(out).filter(
+      (name) => name.endsWith('.png') || (video.status === 'made' && name === video.file)
+    );
+    for (const name of evidence) copyFileSync(join(out, name), join(staged.directory, name));
   } catch (error) {
     unstage(staged);
     throw error;
