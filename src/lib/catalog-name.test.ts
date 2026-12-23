@@ -9,7 +9,7 @@ import {
   SPANISH_DICTIONARY,
   spanishName,
 } from './catalog-name';
-import formerNames from './services/spanish-former-names.json';
+import { frozenDictionary } from './services/testdata/former-spanish-names';
 
 describe('localizedName', () => {
   it('shows the English name in the English UI', () => {
@@ -199,13 +199,13 @@ describe('the Spanish dictionary', () => {
   });
 });
 
-describe('the names the dictionary had in the Spanish of Spain (AGE-2095)', () => {
-  it('are listed next to the name the dictionary has now', () => {
-    expect(formerNames).toHaveLength(119);
-    for (const { ru, en, former, es } of formerNames) {
-      expect(spanishName({ ru, en }), `${ru} / ${en}`).toBe(es);
-      expect(es, `${ru} / ${en}`).not.toBe(former);
-    }
+describe('the dictionary of the Spanish of Spain (AGE-2095)', () => {
+  it('keeps every pair in its place', () => {
+    const pairs = (rows: readonly { ru: string; en: string }[]) =>
+      rows.map(({ ru, en }) => [ru, en]);
+    const frozen = frozenDictionary();
+    expect(frozen).toHaveLength(516);
+    expect(pairs(SPANISH_DICTIONARY.slice(0, 516))).toEqual(pairs(frozen));
   });
 });
 

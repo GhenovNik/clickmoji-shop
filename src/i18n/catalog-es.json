@@ -97,7 +97,7 @@
   {
     "ru": "Бальзамическая глазурь",
     "en": "Balsamic glaze",
-    "es": "Crema balsámica"
+    "es": "Glaseado balsámico"
   },
   {
     "ru": "Банан",
@@ -122,7 +122,7 @@
   {
     "ru": "Батончик",
     "en": "Granola bar",
-    "es": "Barra de cereal"
+    "es": "Barra de granola"
   },
   {
     "ru": "Бекон",
@@ -157,7 +157,7 @@
   {
     "ru": "Болгарский перец",
     "en": "Bell Pepper",
-    "es": "Pimiento"
+    "es": "Pimiento morrón"
   },
   {
     "ru": "Брауни",
@@ -172,7 +172,7 @@
   {
     "ru": "Бритва",
     "en": "Razor",
-    "es": "Máquina de afeitar"
+    "es": "Rastrillo para afeitar"
   },
   {
     "ru": "Брокколи",
@@ -187,7 +187,7 @@
   {
     "ru": "Брынза",
     "en": "Feta cheese",
-    "es": "Queso en salmuera"
+    "es": "Queso feta"
   },
   {
     "ru": "Брюква",
@@ -637,7 +637,7 @@
   {
     "ru": "Капли для носа",
     "en": "Nasal spray",
-    "es": "Aerosol nasal"
+    "es": "Spray nasal"
   },
   {
     "ru": "Капуста",
@@ -767,7 +767,7 @@
   {
     "ru": "Колбаса",
     "en": "Sausage",
-    "es": "Salchicha"
+    "es": "Salchichón"
   },
   {
     "ru": "Кондиционер для белья",
@@ -857,7 +857,7 @@
   {
     "ru": "Корн-дог",
     "en": "Corn dog",
-    "es": "Salchicha rebozada en masa de maíz"
+    "es": "Corn dog"
   },
   {
     "ru": "Коробка",
@@ -872,7 +872,7 @@
   {
     "ru": "Котлеты",
     "en": "Cutlets",
-    "es": "Hamburguesas de carne"
+    "es": "Tortitas de carne"
   },
   {
     "ru": "Кофе",
@@ -962,12 +962,12 @@
   {
     "ru": "Кунжут",
     "en": "Sesame seeds",
-    "es": "Semillas de sésamo"
+    "es": "Semillas de ajonjolí"
   },
   {
     "ru": "Кунжутное масло",
     "en": "Sesame oil",
-    "es": "Aceite de sésamo"
+    "es": "Aceite de ajonjolí"
   },
   {
     "ru": "Курага",
@@ -1187,12 +1187,12 @@
   {
     "ru": "Медицинские маски",
     "en": "Face masks",
-    "es": "Mascarillas médicas"
+    "es": "Cubrebocas médicos"
   },
   {
     "ru": "Мембрильо",
     "en": "Quince paste",
-    "es": "Dulce de membrillo"
+    "es": "Ate de membrillo"
   },
   {
     "ru": "Мешки для мусора",
@@ -1417,22 +1417,22 @@
   {
     "ru": "Орехи",
     "en": "Nuts",
-    "es": "Frutos secos"
+    "es": "Nueces"
   },
   {
     "ru": "Орехи и Сухофрукты",
     "en": "Nuts & Dried Fruits",
-    "es": "Frutos secos y frutas deshidratadas"
+    "es": "Nueces y frutas deshidratadas"
   },
   {
     "ru": "Орехи и сухофрукты",
     "en": "Nuts & Dried Fruits",
-    "es": "Frutos secos y frutas deshidratadas"
+    "es": "Nueces y frutas deshidratadas"
   },
   {
     "ru": "Освежитель воздуха",
     "en": "Air freshener",
-    "es": "Ambientador"
+    "es": "Aromatizante de ambiente"
   },
   {
     "ru": "Острый соус",
@@ -1532,7 +1532,7 @@
   {
     "ru": "Перец",
     "en": "Peppers",
-    "es": "Pimientos"
+    "es": "Pimientos morrones"
   },
   {
     "ru": "Перец чили",
@@ -1652,7 +1652,7 @@
   {
     "ru": "Помада",
     "en": "Lipstick",
-    "es": "Lápiz de labios"
+    "es": "Lápiz labial"
   },
   {
     "ru": "Помело",
@@ -1722,7 +1722,7 @@
   {
     "ru": "Резиновые перчатки",
     "en": "Rubber gloves",
-    "es": "Guantes de goma"
+    "es": "Guantes de hule"
   },
   {
     "ru": "Репа",
@@ -1747,7 +1747,7 @@
   {
     "ru": "Ростки маша",
     "en": "Bean sprouts",
-    "es": "Brotes de soya"
+    "es": "Germinado de frijol mungo"
   },
   {
     "ru": "Руккола",
@@ -1892,7 +1892,7 @@
   {
     "ru": "Сладкий релиш",
     "en": "Sweet relish",
-    "es": "Salsa dulce de pepinillos"
+    "es": "Relish dulce de pepinillos"
   },
   {
     "ru": "Сладости",
@@ -1997,7 +1997,7 @@
   {
     "ru": "Спагетти",
     "en": "Spaghetti",
-    "es": "Espaguetis"
+    "es": "Espagueti"
   },
   {
     "ru": "Спаржа",
@@ -2432,7 +2432,7 @@
   {
     "ru": "Чипсы",
     "en": "Potato chips",
-    "es": "Papas fritas"
+    "es": "Papas fritas de bolsa"
   },
   {
     "ru": "Чистящее средство",
@@ -2447,7 +2447,7 @@
   {
     "ru": "Шампанское",
     "en": "Champagne",
-    "es": "Champán"
+    "es": "Champaña"
   },
   {
     "ru": "Шампунь",
@@ -2537,7 +2537,7 @@
   {
     "ru": "Яичные роллы",
     "en": "Egg rolls",
-    "es": "Rollitos de primavera"
+    "es": "Rollos de huevo"
   },
   {
     "ru": "Яйца",
@@ -2637,7 +2637,7 @@
   {
     "ru": "Блёстки для тела",
     "en": "Body glitter",
-    "es": "Brillantina corporal"
+    "es": "Diamantina corporal"
   },
   {
     "ru": "Масло для тела",
@@ -3347,7 +3347,7 @@
   {
     "ru": "Замороженные бобы эдамаме",
     "en": "Frozen edamame",
-    "es": "Edamames congelados"
+    "es": "Edamame congelado"
   },
   {
     "ru": "Замороженные порционные омлеты",
@@ -3497,7 +3497,7 @@
   {
     "ru": "Замороженные фаршированные перцы",
     "en": "Frozen stuffed peppers",
-    "es": "Pimientos rellenos congelados"
+    "es": "Pimientos morrones rellenos congelados"
   },
   {
     "ru": "Замороженные макароны-ракушки с начинкой",
@@ -3577,7 +3577,7 @@
   {
     "ru": "Детская ванночка",
     "en": "Baby bathtub",
-    "es": "Bañera para bebés"
+    "es": "Tina para bebés"
   },
   {
     "ru": "Нагрудники для кормления",
@@ -3712,7 +3712,7 @@
   {
     "ru": "Пеленальный матрасик",
     "en": "Changing pad",
-    "es": "Colchoneta cambiador de pañales"
+    "es": "Cambiador de pañales acolchado"
   },
   {
     "ru": "Пеленальный столик",
@@ -3977,12 +3977,12 @@
   {
     "ru": "Грифели для механических карандашей",
     "en": "Mechanical pencil lead",
-    "es": "Minas para lapiceros"
+    "es": "Minas para lápices mecánicos"
   },
   {
     "ru": "Механические карандаши",
     "en": "Mechanical pencils",
-    "es": "Lapiceros"
+    "es": "Lápices mecánicos"
   },
   {
     "ru": "Ниблер с сеточкой",
@@ -5022,7 +5022,7 @@
   {
     "ru": "Воск для брекетов",
     "en": "Dental wax",
-    "es": "Cera dental"
+    "es": "Cera para brackets"
   },
   {
     "ru": "Клей для зубных протезов",
@@ -5087,7 +5087,7 @@
   {
     "ru": "Влажная туалетная бумага",
     "en": "Flushable toilet wipes",
-    "es": "Toallitas húmedas desechables para inodoro"
+    "es": "Papel higiénico húmedo"
   },
   {
     "ru": "Дезодорирующая присыпка для ног",
@@ -5172,7 +5172,7 @@
   {
     "ru": "Сменные кассеты для бритвы",
     "en": "Razor blade refills",
-    "es": "Cartuchos de repuesto para máquina de afeitar"
+    "es": "Repuestos para rastrillo de afeitar"
   },
   {
     "ru": "Сменные насадки для электрической зубной щётки",
@@ -5482,7 +5482,7 @@
   {
     "ru": "Картофельные чипсы",
     "en": "Potato chips",
-    "es": "Papas fritas"
+    "es": "Papas fritas de bolsa"
   },
   {
     "ru": "Протеиновые батончики",
@@ -5532,7 +5532,7 @@
   {
     "ru": "Хрустящие палочки с кунжутом",
     "en": "Sesame sticks",
-    "es": "Palitos de sésamo"
+    "es": "Palitos de ajonjolí"
   },
   {
     "ru": "Мягкая сливочная карамель",
@@ -5557,7 +5557,7 @@
   {
     "ru": "Смесь орехов и сухофруктов",
     "en": "Trail mix",
-    "es": "Mezcla de frutos secos y frutas deshidratadas"
+    "es": "Mezcla de nueces y frutas deshidratadas"
   },
   {
     "ru": "Овощные хрустящие трубочки",

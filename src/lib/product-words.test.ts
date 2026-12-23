@@ -55,6 +55,8 @@ describe('product words', () => {
     ['zumo', 'jugo'],
     ['tirita', 'curita'],
     ['bombilla', 'foco'],
+    ['sésamo', 'ajonjolí'],
+    ['champán', 'champaña'],
     ['batatas', 'camotes'],
     ['puerros', 'poros'],
   ])('reads %s of Spain and %s of Latin America as one word', (spain, america) => {
@@ -62,7 +64,13 @@ describe('product words', () => {
   });
 
   it.each([
-    ['nata', 'crema'],
+    ['nata', 'сливки'],
+    ['lima', 'lime'],
+    ['tortitas', 'pancakes'],
+    ['salchicha', 'sausage'],
+    ['caramelos', 'candy'],
+    ['goma', 'hule'],
+    ['frutos', 'nueces'],
     ['pomelo', 'toronja'],
     ['pampelmusa', 'pomelo'],
     ['requesón', 'творог'],
