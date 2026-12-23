@@ -12,6 +12,7 @@ npm run build              # Production build
 npm run test:coverage      # Unit tests with text, JSON, and HTML coverage
 npm run test:e2e:smoke     # Chromium smoke with a loopback fixture
 npm run test:e2e           # Full browser suite with a prepared database
+npm run shopper-journey    # The whole shopper's path with a screen recording
 npm run verify             # Formatting, check, and build
 npm run verify:full        # Full verification plus deterministic browser smoke
 ```
@@ -90,6 +91,86 @@ Rules:
 - Never reuse the bypass token as an application secret.
 - Keep the bypass gated in `src/proxy.ts` and covered by contract tests.
 - Browser fixtures belong in `tests/e2e/fixtures` and must contain synthetic data only.
+
+## Shopper journey with a recording
+
+One command walks the whole path of a shopper in a phone-sized Chromium (375 px, Russian) with a
+real registration and real API answers, and brings a screen recording:
+
+```bash
+npm run shopper-journey
+```
+
+It works in a clean clone, also without `node_modules`. It tests the commit `HEAD`: the application
+is built from the files of that commit in a private directory, so uncommitted changes to tracked
+files are refused. Every run has its own PostgreSQL cluster, build, server, browser, ports and
+directories. Several runs work at the same time, also from one checkout. The command does not queue
+itself: on a shared machine, the person who starts it decides about that.
+
+The steps are `register`, `list`, `products`, `shop`, `complete` and `history`. The catalogue is
+invented (`scripts/lib/shopper-journey/catalogue.mjs`).
+
+### Requirements
+
+The command checks these first and names each missing one with its install command: Node.js 22.19 or
+newer, npm, Git, tar, PostgreSQL 17 with its contrib modules, ffmpeg with `libx264`, and the Chromium
+of the locked Playwright. After an upgrade of Playwright, update `PLAYWRIGHT` in
+`scripts/lib/shopper-journey/plan.mjs`; a contract test reminds you.
+
+### Options
+
+| Option                      | Meaning                                                                    |
+| --------------------------- | -------------------------------------------------------------------------- |
+| `--output <dir>`            | Parent directory of the results; a place inside the repository is refused  |
+| `--break <step>`            | Negative control: the request of this step fails, so the run has to be red |
+| `--limit <phase>=<seconds>` | Another time limit for one phase; may be repeated                          |
+| `--cold`                    | Download the dependencies again instead of using the package cache         |
+
+Put options after `--`, for example `npm run shopper-journey -- --break history`. The phases are
+`workspace`, `database`, `install`, `migrate`, `seed`, `build`, `server`, `walk` and `video`.
+
+### Result
+
+Results go to `~/.local/share/dev-harness/artifacts/AGE-2024/<SHA>/<run>/`. Never commit them or
+upload them to GitHub.
+
+- `journey.mp4`: H.264, opens on an iPhone. It also exists when a step failed.
+- `1-register.png` … `6-history.png`: one snapshot for each step reached.
+- `result.md` and `result.json`: the state of each step with its place in the recording, the
+  reason of a failure, the external services, the measurements.
+- `diagnosis.txt`: the last lines of the failed phase, when a phase failed.
+
+The exit code is 0 only when all steps passed, the database holds exactly what the shopper did, and
+the recording and all snapshots exist. It is 1 for a red run (the last line names the step or the
+phase), 2 for a refusal before anything was created, and 128 plus the signal number for a cancelled
+run. A negative control is always red; the last lines and `negativeControl.noticed` say whether the
+step itself noticed.
+
+### What a run can reach
+
+Children get a written-out list of variables, never those of the caller, and no `.env` or `.npmrc`
+file. Email, AI, Redis, file storage and Google sign-in are off. A guard in every Node process and a
+check in the browser refuse each address except the server and the database of the run; one refused
+connection makes the run red. The only outside traffic is the free download of the locked
+dependencies from `registry.npmjs.org` and of the Prisma engine from `binaries.prisma.sh`. The guard
+covers Node and the page, not native programs such as PostgreSQL or the Prisma engine; these get
+only the addresses of the run.
+
+### Cleanup
+
+A run removes its processes and its private directory after success, failure, Ctrl-C, SIGTERM and
+SIGHUP. A cancelled run also leaves no result. What stays on purpose is the npm download cache in
+`~/.cache/clickmoji-shopper-journey`; npm checks each package in it against the lockfile, and you
+can delete it when no run is active.
+
+After SIGKILL or a power loss, look for `clickmoji-journey-*` in `$TMPDIR`, and also in the directory
+of `getconf DARWIN_USER_TEMP_DIR` (macOS) or in `/tmp` (Linux):
+
+1. Open `run.json` there. If the process `runner` is alive, the run is still working: leave it.
+2. For each entry of `processes`, compare `ps -o lstart=,comm= -p <pid>` with `started` and
+   `command`. Stop only the processes for which both agree: `kill <pid>`, and `kill -INT <pid>` for
+   `postgres`.
+3. Delete this one directory, and a `.<run>.partial` directory next to the results if there is one.
 
 ## Database-backed browser tests
 

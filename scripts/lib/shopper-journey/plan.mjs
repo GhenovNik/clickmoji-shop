@@ -1,0 +1,57 @@
+// The fixed plan of the shopper's pass (AGE-2024): its steps, phases, limits and what is switched
+// off. Plain data, shared by the command, the Playwright scenario and the tests.
+
+export const STEPS = ['register', 'list', 'products', 'shop', 'complete', 'history'];
+
+/**
+ * The request each step cannot do without. `--break <step>` makes this request fail in the browser;
+ * the checks of the step stay as they are and have to notice.
+ */
+export const STEP_REQUESTS = {
+  register: { method: 'POST', path: /^\/api\/auth\/register$/ },
+  list: { method: 'POST', path: /^\/api\/lists$/ },
+  products: { method: 'POST', path: /^\/api\/lists\/[^/]+\/items$/ },
+  shop: { method: 'PUT', path: /^\/api\/lists\/[^/]+\/items\/[^/]+$/ },
+  complete: { method: 'POST', path: /^\/api\/history$/ },
+  history: { method: 'GET', path: /^\/api\/history$/ },
+};
+
+/** Phases in order, with the time limit of each in seconds. */
+export const PHASES = {
+  workspace: 120,
+  database: 120,
+  install: 900,
+  migrate: 300,
+  seed: 120,
+  build: 900,
+  server: 180,
+  walk: 420,
+  video: 300,
+};
+
+/**
+ * The Playwright version of package-lock.json and its browser revisions. A clean clone has no
+ * node_modules to ask, so they are written here; contract.test.ts compares them with the real package
+ * and fails after an upgrade until this is updated.
+ */
+export const PLAYWRIGHT = {
+  version: '1.64.1',
+  chromiumHeadlessShell: '1248',
+};
+
+export const PHONE = { width: 375, height: 812, scale: 2 };
+
+/** How long a finished step stays on the screen, so that a person can see it in the recording. */
+export const STEP_HOLD_MS = 2000;
+
+export const SERVICES = {
+  email: 'off: registration signs in at once and sends no letter',
+  imageGeneration: 'off: no provider key',
+  otherAi: 'off: no provider key',
+  redis: 'off: the rate limit counts in the memory of the server',
+  fileStorage: 'off: no token; catalogue pictures are inside the synthetic rows',
+  googleSignIn: 'off: no client id',
+};
+
+/** The only outside traffic: free downloads of the locked dependencies and of the Prisma engine. */
+export const DOWNLOAD_HOSTS = ['registry.npmjs.org:443', 'binaries.prisma.sh:443'];
