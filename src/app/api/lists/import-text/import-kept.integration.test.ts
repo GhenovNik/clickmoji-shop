@@ -576,8 +576,17 @@ describe.skipIf(!url)('FR-9: a written row keeps the line, on PostgreSQL', () =>
         await newUser();
         const [, written] = await take(way, text, card, language);
         items += written.reduce((sum, one) => sum + one.rows.length, 0);
-        for (const left of written.flatMap((one) => losses(text, one))) {
-          problems.push(`${language}, ${way}: "${text}" + "${card.product[language]}" -> ${left}`);
+        // Only the numbers, with their signs and in their order. A name of the catalogue may be known by
+        // a synonym or a cut ("costillas" are "ribs"), and the plain folding of `lost` would call its
+        // word lost; the words are checked above, with names whose synonyms are known.
+        const all = written.flatMap((one) => one.rows);
+        if (all.length === 0) problems.push(`${language}, ${way}: "${text}" -> nothing written`);
+        for (const { note, shown } of all) {
+          const left = lostNumbers(withoutSigns(text), note ?? '', shown).join(' ');
+          if (!left) continue;
+          problems.push(
+            `${language}, ${way}: "${text}" + "${card.product[language]}" -> "${note}": lost ${left}`
+          );
         }
       }
       if (at % 20 === 19) await cleanup();
@@ -762,6 +771,14 @@ describe.skipIf(!url)('FR-9: a written row keeps the line, on PostgreSQL', () =>
       ['a count', (name) => [`${name} 2`, '2']],
       ['a bracket', (name, amount) => [`${name} (${amount})`, amount]],
     ];
+    // "Formula 1 - 500 g" looks the same as the range "Milk 2 - 3 l". A range must not lose its
+    // beginning to the card "Milk 2", so behind a number the note keeps both sides of the dash.
+    const behindNumber: Record<string, (text: string, amount: string) => string> = {
+      'Formula 1': (_text, amount) => `1 - ${amount}`,
+      'Omega 3 6 9': (text) => text,
+      'Vitamin B12': (text) => text,
+      'Chocolate 70%': (_text, amount) => `70%, ${amount}`,
+    };
     const milk: Record<Language, [string, string]> = {
       ru: ['Молоко', '2 л'],
       en: ['Milk', '2 l'],
@@ -778,7 +795,11 @@ describe.skipIf(!url)('FR-9: a written row keeps the line, on PostgreSQL', () =>
         const problems: string[] = [];
         for (const names of NUMBERED) {
           for (const [shape, write] of shapes) {
-            const [text, note] = write(names[language], amount);
+            const [text, plain] = write(names[language], amount);
+            const note =
+              shape === 'a dash' && names.en in behindNumber
+                ? behindNumber[names.en](text, amount)
+                : plain;
             for (const [line, expected] of [
               [text, [[names.ru, note]]],
               ...[';', ','].map((sign) => [
