@@ -54,6 +54,10 @@
   the column from the owner's forms (an absent field keeps the name, a blank one clears it) or from
   smart-create in the Spanish interface: the typed name is proposed with the draft and saved only
   when the person confirms that draft. The import never sets it.
+- The dictionary is written in the Spanish of Latin America as US grocery stores use it; where
+  countries differ, it takes the Mexican word (`papa`, `jugo`, `durazno`). A replaced name must keep
+  finding its product through the word groups of `src/lib/product-synonyms.ts`; the integration test
+  compares the dictionary with its last version in the Spanish of Spain and names the exceptions.
 - `npm run --silent report:spanish-names` counts the rows without a Spanish name; see [ops.md](ops.md).
 - Product, variant and history pictures are chosen by one pure function,
   `productImageUrl(picture, locale, options?)` (`src/lib/product-image.ts`), which the server and
