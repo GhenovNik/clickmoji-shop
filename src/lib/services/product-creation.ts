@@ -9,13 +9,8 @@ import { searchManyProducts } from '@/lib/services/product-search';
 
 // Creating a product from a draft, for smart-create and the text import (AGE-1979).
 
-/** Products a regular user may create over the life of the account. */
-export const PRODUCT_CREATION_LIMIT = 10;
-
 // More cards than one search can show for a name and both names of its draft.
 const MAX_REJECTED_IDS = 100;
-
-export class ProductCreationLimitError extends Error {}
 
 type Creator = { id: string; role: string | null | undefined };
 
@@ -116,9 +111,8 @@ export async function lockProductCreation(tx: Prisma.TransactionClient, user: Cr
 }
 
 /**
- * Writes the product: shared for an administrator, private for anyone else. The creation limit is
- * taken in the same transaction, so a rollback gives it back. Category existence is the caller's
- * check; the picture is never generated here.
+ * Count private creations in the same transaction as the insert. This historical
+ * counter is independent of provider quotas and image generation credits.
  */
 export async function createProductFromDraft(
   tx: Prisma.TransactionClient,
@@ -127,10 +121,10 @@ export async function createProductFromDraft(
 ) {
   if (!isAdmin(user)) {
     const { count } = await tx.user.updateMany({
-      where: { id: user.id, createdProductsCount: { lt: PRODUCT_CREATION_LIMIT } },
+      where: { id: user.id },
       data: { createdProductsCount: { increment: 1 } },
     });
-    if (count === 0) throw new ProductCreationLimitError('Product creation limit reached');
+    if (count === 0) throw new Error('Product creator no longer exists');
   }
   return tx.product.create({
     data: {
