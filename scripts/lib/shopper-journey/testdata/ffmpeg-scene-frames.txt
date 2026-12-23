@@ -1,0 +1,9 @@
+# ffmpeg -loglevel error -i journey.mp4 -vf "select='gt(scene,0.02)',metadata=print:file=times.txt,scale=500:-2" -fps_mode vfr %06d.png (ffmpeg 9.1, macOS 27.3.1, arm64; first four frames)
+frame:0    pts:2560    pts_time:0.166667
+lavfi.scene_score=0.144365
+frame:1    pts:3584    pts_time:0.233333
+lavfi.scene_score=0.089574
+frame:2    pts:20992   pts_time:1.366667
+lavfi.scene_score=0.275981
+frame:3    pts:40960   pts_time:2.666667
+lavfi.scene_score=0.022870

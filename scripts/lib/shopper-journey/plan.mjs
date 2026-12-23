@@ -49,6 +49,20 @@ export const PLAYWRIGHT = {
 
 export const PHONE = { width: 375, height: 812, scale: 2 };
 
+/**
+ * The frames and the task for a model that looks at the screens. Not a phase of the pass: no failure
+ * here changes the result, so its limit is no option and result.json does not name it.
+ */
+export const VISUAL_CHECK = {
+  directory: 'visual-check',
+  template: 'docs/visual-check.md',
+  map: 'docs/screen-map.md',
+  /** The share of the picture that has to change, for the filter `select` of ffmpeg. */
+  change: 0.02,
+  width: 500,
+  seconds: 300,
+};
+
 /** How long a finished step stays on the screen, so that a person can see it in the recording. */
 export const STEP_HOLD_MS = 2000;
 

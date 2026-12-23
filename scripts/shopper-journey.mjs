@@ -13,6 +13,7 @@ import {
 import { describeFailure } from './lib/shopper-journey/report.mjs';
 import { Cancelled, runJourney } from './lib/shopper-journey/run.mjs';
 import { findTools } from './lib/shopper-journey/tools.mjs';
+import { describeVisualCheck } from './lib/shopper-journey/visual-check.mjs';
 
 // A closed terminal or pipe must not end the run before it has cleaned up.
 for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
@@ -57,6 +58,7 @@ async function main() {
     say(
       `negative control: ${result.negativeControl.step} was broken on purpose, noticed: ${result.negativeControl.noticed ? 'yes' : 'NO'}`
     );
+  if (result.visualCheck) say(`visual check: ${describeVisualCheck(result.visualCheck)}`);
   if (!result.failure) {
     say(`PASSED ${result.sha}`);
     return 0;
