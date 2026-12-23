@@ -309,12 +309,13 @@ last lines of the command and `result.md` say why; the run stays green.
 - **When to look:** after a change of the visible interface, before the review request.
 - **How to start:** make the pass, then send one request by subscription, to `gpt-6.2-sol` first, with
   all pictures in order and `prompt.md`, without tools and in an empty working directory. `result` is
-  the directory that the command names:
+  the directory that the command names; the reasoning effort `high` belongs to the tried request:
 
   ```bash
   images=(); for file in "$result"/visual-check/*.png; do images+=(-i "$file"); done
   codex exec --ephemeral --ignore-user-config --ignore-rules --skip-git-repo-check --no-subagents \
-    -m gpt-6.2-sol -s read-only -C "$(mktemp -d)" --disable shell_tool --disable unified_exec \
+    -m gpt-6.2-sol -c model_reasoning_effort=high -s read-only -C "$(mktemp -d)" \
+    --disable shell_tool --disable unified_exec \
     --disable apps --disable plugins --disable hooks --disable view_image --disable image_generation \
     "${images[@]}" - < "$result/visual-check/prompt.md"
   ```
