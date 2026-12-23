@@ -31,14 +31,10 @@ const sections = sectionPairs();
 // later is here by itself. The search answers with products: a renamed shop section is not here.
 const renamed = formerSpanishNames().filter((row) => !sections.has(pairKey(row)));
 
-// Three former names share no findable word with the new one: the word groups hold content words,
-// and "de" or "en" of a phrase matches nothing on these cards. Each is pinned, so that a change
-// which makes one findable takes it off this list.
-const UNREACHABLE = new Set([
-  'Barra de labios',
-  'Queso en salmuera',
-  'Salchicha rebozada en masa de maíz',
-]);
+// This description shares too little with "Corn dog": the word groups hold content words, and "en" and
+// "de" match nothing on that card. It is pinned, so that a change which makes it findable takes it
+// off this list.
+const UNREACHABLE = new Set(['Salchicha rebozada en masa de maíz']);
 
 describe.skipIf(!url)('former Spanish names on PostgreSQL', () => {
   let db: PrismaClient;
@@ -83,6 +79,8 @@ describe.skipIf(!url)('former Spanish names on PostgreSQL', () => {
     ['moras', 'Ежевика', 'Blackberries', 'words'],
     ['magdalena', 'Кекс', 'Cupcake', 'words'],
     ['perrito caliente', 'Хот-дог', 'Hot dog', 'words'],
+    ['lápiz labial', 'Помада', 'Lipstick', 'words'],
+    ['queso feta', 'Брынза', 'Feta cheese', 'exact'],
   ];
 
   beforeAll(async () => {
