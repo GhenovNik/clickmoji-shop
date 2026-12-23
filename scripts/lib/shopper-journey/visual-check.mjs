@@ -1,12 +1,4 @@
-import {
-  copyFileSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { firstLine } from './options.mjs';
 import { STEPS, VISUAL_CHECK } from './plan.mjs';
@@ -76,7 +68,8 @@ export function fillTemplate(template, values) {
 
 /**
  * Makes the frames and the filled task in `directory`. `workspace` holds the files of the tested
- * commit, and both documents come from there. Nothing is sent anywhere.
+ * commit, and both documents come from there. Nothing is sent anywhere. The files are returned in
+ * memory: the private directory is gone when the result is ready to take them.
  */
 export async function makeVisualCheck({
   context,
@@ -130,18 +123,24 @@ export async function makeVisualCheck({
   for (const { file, name } of pictures) renameSync(join(scratch, file), join(directory, name));
   const values = { ...describePictures(pictures), 'screen-map': map };
   writeFileSync(join(directory, 'prompt.md'), fillTemplate(template, values));
-  return pictures.length;
+  const names = [...pictures.map(({ name }) => name), 'prompt.md'];
+  return {
+    status: 'made',
+    pictures: pictures.length,
+    files: names.map((name) => [name, readFileSync(join(directory, name))]),
+  };
 }
 
-/** Copies the finished directory into the result: all of it or, with a reason, nothing. */
-export function stageVisualCheck(made, target) {
-  if (made?.status !== 'made') return made;
+/**
+ * Writes the finished files into the result: all of them or, with a reason, none. Everything that a
+ * result has to hold is already there.
+ */
+export function addVisualCheck({ pictures, files }, target) {
   const place = join(target, VISUAL_CHECK.directory);
   try {
     mkdirSync(place);
-    for (const name of readdirSync(made.directory))
-      copyFileSync(join(made.directory, name), join(place, name));
-    return made;
+    for (const [name, bytes] of files) writeFileSync(join(place, name), bytes);
+    return { status: 'made', pictures };
   } catch (error) {
     rmSync(place, { recursive: true, force: true });
     return { status: 'failed', reason: firstLine(error) };

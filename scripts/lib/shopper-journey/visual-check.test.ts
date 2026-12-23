@@ -9,6 +9,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -19,13 +20,7 @@ import { checkResult } from './check.mjs';
 import { gitEnvironment } from './options.mjs';
 import { PHASES, snapshotName, STEPS, VISUAL_CHECK } from './plan.mjs';
 import { delay } from './processes.mjs';
-import {
-  describePictures,
-  fillTemplate,
-  orderPictures,
-  readFrameTimes,
-  stageVisualCheck,
-} from './visual-check.mjs';
+import { describePictures, fillTemplate, orderPictures, readFrameTimes } from './visual-check.mjs';
 
 const root = process.cwd();
 const template = readFileSync(join(root, VISUAL_CHECK.template), 'utf8');
@@ -124,17 +119,6 @@ describe('the task', () => {
   });
 });
 
-it('leaves no part of the directory when copying it into the result breaks off', () => {
-  const directory = join(base, 'made');
-  const target = join(base, 'result');
-  for (const path of [directory, target]) mkdirSync(path);
-  writeFileSync(join(directory, '01.png'), 'x');
-  mkdirSync(join(directory, '02.png')); // Not a file, so its copy fails.
-  const staged = stageVisualCheck({ status: 'made', pictures: 2, directory }, target);
-  expect(staged).toEqual({ status: 'failed', reason: expect.stringMatching(/\S/) });
-  expect(readdirSync(target)).toEqual([]);
-});
-
 describe('a whole run', () => {
   // The real run in a process of its own. The tools and the programs of the commit are stand-ins;
   // ffmpeg can break or hang after its first picture.
@@ -203,7 +187,31 @@ describe('a whole run', () => {
       } else if (file !== '-') writeFileSync(file, 'small ' + input);`,
   };
 
-  const start = (fault: '' | 'fail' | 'hang' = '', breakStep: string | null = null) => {
+  /**
+   * ENOSPC for the files of the result, inside the process of the run: `full(path, size, used)` says
+   * when. Such a write is cut off, as on a real volume.
+   */
+  const withoutSpace = (full: string) => `
+    import fs from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    const { writeFileSync, copyFileSync } = fs;
+    const results = ${JSON.stringify(join(base, 'results'))};
+    const used = () => fs.readdirSync(results, { recursive: true })
+      .map((name) => fs.statSync(results + '/' + name))
+      .reduce((sum, found) => sum + (found.isFile() ? found.size : 0), 0);
+    const full = ${full};
+    const guard = (path, bytes, write) => {
+      if (!String(path).startsWith(results) || !full(path, bytes.length, used())) return write();
+      writeFileSync(path, bytes.subarray(0, bytes.length / 2));
+      throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+    };
+    fs.writeFileSync = (path, data, options) =>
+      guard(path, Buffer.from(data), () => writeFileSync(path, data, options));
+    fs.copyFileSync = (from, to) =>
+      guard(to, fs.readFileSync(from), () => copyFileSync(from, to));
+    syncBuiltinESMExports();`;
+
+  const start = (fault: '' | 'fail' | 'hang' = '', breakStep: string | null = null, full = '') => {
     const repo = join(base, 'repo');
     const git = (...args: string[]) =>
       execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t.test', ...args], {
@@ -253,7 +261,7 @@ describe('a whole run', () => {
         ),
       },
     };
-    const code = `
+    const code = `${full && withoutSpace(full)}
       import { Cancelled, runJourney } from ${moduleUrl('run')};
       const cancelled = { signal: null };
       cancelled.promise = new Promise((_, reject) => process.once('SIGTERM', () => {
@@ -329,6 +337,35 @@ describe('a whole run', () => {
     expect(readdirSync(directory).sort()).toEqual([...EVIDENCE].sort());
     expect(facts(directory).phases).toHaveLength(Object.keys(PHASES).length);
     expect(readdirSync(join(base, 'tmp'))).toEqual([]);
+  }, 60_000);
+
+  const expectOnlyMandatory = async (run: ReturnType<typeof start>) => {
+    const { directory, outcome, visualCheck } = await run.result();
+    expect(outcome).toBe('passed');
+    expect(run.check().problem).toBeNull();
+    expect(visualCheck).toEqual({ status: 'failed', reason: 'ENOSPC: no space left on device' });
+    expect(readdirSync(directory).sort()).toEqual([...EVIDENCE].sort());
+    const report = readFileSync(join(directory, 'result.md'), 'utf8');
+    expect(report).toMatch(/\nLeft behind: nothing\n$/);
+    return report;
+  };
+
+  it('keeps its result when there is no space for the frames beside it', async () => {
+    const { directory } = await start().result();
+    const both = readdirSync(directory, { recursive: true, encoding: 'utf8' })
+      .map((name) => statSync(join(directory, name)))
+      .reduce((sum, found) => sum + (found.isFile() ? found.size : 0), 0);
+    for (const name of ['repo', 'tmp', 'results']) rmSync(join(base, name), { recursive: true });
+    // All of the frames would fit, but not beside both reports.
+    const run = start('', null, `(path, size, used) => used + size > ${both - 1000}`);
+    expect(await expectOnlyMandatory(run)).toContain(
+      '- Visual check: not made: ENOSPC: no space left on device\n'
+    );
+  }, 60_000);
+
+  it('keeps the first report when there is no space for the second one', async () => {
+    const run = start('', null, String.raw`(path) => /02\.png$|result\.md\.next$/.test(path)`);
+    expect(await expectOnlyMandatory(run)).not.toContain('Visual check');
   }, 60_000);
 
   it('leaves nothing when it is cancelled after the first frame', async () => {

@@ -30,7 +30,7 @@ import { judge, plain, readSteps, renderReport } from './report.mjs';
 import { makePrivateDirectories, startPostgres, startServer } from './services.mjs';
 import { completeSnapshots, makeVideo, readJsonLines } from './video.mjs';
 import { readObservations } from './visitor-navigation.mjs';
-import { makeVisualCheck, stageVisualCheck } from './visual-check.mjs';
+import { addVisualCheck, makeVisualCheck } from './visual-check.mjs';
 
 export const RUN_PREFIX = 'clickmoji-journey-';
 
@@ -197,6 +197,7 @@ export async function runJourney({ options, commit, output, temporary, tools, ca
     if (cancelled.signal) throw new Cancelled();
     const network = readNetwork(home);
     const diagnosis = failure ? lastLines(failure.log) : '';
+    staged = stage({ output, sha: commit.sha, run, out, video: facts.video });
     const verdictBefore = verdictOf({ options, facts, failure, walk, network, cleanup: [] });
     let visualCheck = verdictBefore
       ? null
@@ -210,8 +211,6 @@ export async function runJourney({ options, commit, output, temporary, tools, ca
           cancelled,
           say,
         });
-    staged = stage({ output, sha: commit.sha, run, out, video: facts.video });
-    visualCheck = stageVisualCheck(visualCheck, staged.directory);
     const cleanup = await cleanUp(ledger, home);
     if (cancelled.signal) throw new Cancelled();
 
@@ -230,13 +229,14 @@ export async function runJourney({ options, commit, output, temporary, tools, ca
       ledger,
     });
     // The cleanup can still turn the run red; only a passed one has this directory.
-    if (result.outcome !== 'passed') {
-      rmSync(join(staged.directory, VISUAL_CHECK.directory), { recursive: true, force: true });
-      visualCheck = null;
-    }
+    if (result.outcome !== 'passed') visualCheck = null;
     if (diagnosis) writeFileSync(join(staged.directory, 'diagnosis.txt'), `${diagnosis}\n`);
     writeFileSync(join(staged.directory, 'result.json'), `${JSON.stringify(result, null, 2)}\n`);
-    writeFileSync(join(staged.directory, 'result.md'), renderReport(result, visualCheck));
+    const report = join(staged.directory, 'result.md');
+    writeFileSync(report, renderReport(result));
+    // The result is complete. What follows is optional and is added only now.
+    if (visualCheck?.status === 'made') visualCheck = addVisualCheck(visualCheck, staged.directory);
+    if (visualCheck) replaceReport(report, renderReport(result, visualCheck));
     renameSync(staged.directory, staged.final);
     return { ...result, visualCheck, directory: staged.final, diagnosis };
   } catch (error) {
@@ -268,13 +268,12 @@ async function tryVisualCheck({ home, out, tools, facts, steps, ledger, cancelle
   });
   const directory = join(home, name);
   try {
-    const pictures = await work.run(name, (context) =>
+    return await work.run(name, (context) =>
       makeVisualCheck({
         ...{ context, tools, environments: facts.environments, video: facts.video, steps, out },
         ...{ workspace: join(home, 'workspace'), scratch: join(home, 'tmp', name), directory },
       })
     );
-    return { status: 'made', pictures, directory };
   } catch (error) {
     if (error instanceof Cancelled) throw error;
     const said = lastLines(error.log, 1);
@@ -444,6 +443,17 @@ function stage({ output, sha, run, out, video }) {
     throw error;
   }
   return staged;
+}
+
+/** Writes the longer report beside the first one, which stays whole when this fails. */
+function replaceReport(report, text) {
+  const next = `${report}.next`;
+  try {
+    writeFileSync(next, text);
+    renameSync(next, report);
+  } catch {
+    rmSync(next, { force: true });
+  }
 }
 
 /** Removes an unfinished result and the parents that only this run made, if they are empty. */
