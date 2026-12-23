@@ -17,12 +17,20 @@ import { dirname, join } from 'node:path';
 import { markCategoryId } from './catalogue.mjs';
 import { configurationFiles, createEnvironments } from './environment.mjs';
 import { firstLine, gitEnvironment } from './options.mjs';
-import { NETWORK_SCOPE, PHONE, PLAYWRIGHT, RESULT_SCHEMA, SERVICES } from './plan.mjs';
+import {
+  NETWORK_SCOPE,
+  PHONE,
+  PLAYWRIGHT,
+  RESULT_SCHEMA,
+  SERVICES,
+  VISUAL_CHECK,
+} from './plan.mjs';
 import { ProcessLedger } from './processes.mjs';
 import { judge, plain, readSteps, renderReport } from './report.mjs';
 import { makePrivateDirectories, startPostgres, startServer } from './services.mjs';
 import { completeSnapshots, makeVideo, readJsonLines } from './video.mjs';
 import { readObservations } from './visitor-navigation.mjs';
+import { addVisualCheck, makeVisualCheck } from './visual-check.mjs';
 
 export const RUN_PREFIX = 'clickmoji-journey-';
 
@@ -190,6 +198,23 @@ export async function runJourney({ options, commit, output, temporary, tools, ca
     const network = readNetwork(home);
     const diagnosis = failure ? lastLines(failure.log) : '';
     staged = stage({ output, sha: commit.sha, run, out, video: facts.video });
+    const verdictBefore = verdictOf({ options, facts, failure, walk, network, cleanup: [] });
+    let visualCheck = verdictBefore
+      ? null
+      : await optional(
+          () =>
+            prepareVisualCheck({
+              home,
+              out,
+              tools,
+              facts,
+              steps: walk.steps,
+              ledger,
+              cancelled,
+              say,
+            }),
+          (error) => lastLines(error.log, 1)
+        );
     const cleanup = await cleanUp(ledger, home);
     if (cancelled.signal) throw new Cancelled();
 
@@ -207,11 +232,35 @@ export async function runJourney({ options, commit, output, temporary, tools, ca
       phases: phases.done,
       ledger,
     });
+    // The cleanup can still turn the run red; only a passed one has this directory.
+    if (result.outcome !== 'passed') visualCheck = null;
     if (diagnosis) writeFileSync(join(staged.directory, 'diagnosis.txt'), `${diagnosis}\n`);
     writeFileSync(join(staged.directory, 'result.json'), `${JSON.stringify(result, null, 2)}\n`);
-    writeFileSync(join(staged.directory, 'result.md'), renderReport(result));
+    const report = join(staged.directory, 'result.md');
+    writeFileSync(report, renderReport(result));
+    // The result is complete. What follows is optional and is added only now; the longer report
+    // is written beside the first one, so that there is always a whole one.
+    if (visualCheck?.status === 'made') {
+      const place = join(staged.directory, VISUAL_CHECK.directory);
+      visualCheck = await optional(
+        () => addVisualCheck(visualCheck, place),
+        () => rmSync(place, { recursive: true, force: true })
+      );
+    }
+    if (visualCheck) {
+      const next = `${report}.next`;
+      const failed = await optional(
+        () => {
+          writeFileSync(next, renderReport(result, visualCheck));
+          renameSync(next, report);
+        },
+        () => rmSync(next, { force: true })
+      );
+      // The first failure is the one to tell.
+      if (failed && visualCheck.status === 'made') visualCheck.untold = failed.reason;
+    }
     renameSync(staged.directory, staged.final);
-    return { ...result, directory: staged.final, diagnosis };
+    return { ...result, visualCheck, directory: staged.final, diagnosis };
   } catch (error) {
     const cancelledRun = error instanceof Cancelled;
     if (cancelledRun) say(`${cancelled.signal}: stopping and removing this run`);
@@ -223,6 +272,45 @@ export async function runJourney({ options, commit, output, temporary, tools, ca
   } finally {
     ledger.stopSampling();
   }
+}
+
+/**
+ * All work that a passed run can do without goes through here. An error becomes a `failed` with its
+ * first line; `after` tidies up or returns more words, and its own error is dropped. Only Cancelled
+ * gets out.
+ */
+async function optional(work, after) {
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof Cancelled) throw error;
+    const more = after && (await optional(() => after(error)));
+    const words = typeof more === 'string' && more ? ` (${more})` : '';
+    return { status: 'failed', reason: firstLine(error) + words };
+  }
+}
+
+/**
+ * The frames for a model that looks at the screens. The own `Phases` keep this work out of the
+ * phases in result.json, and its limit out of the options.
+ */
+function prepareVisualCheck({ home, out, tools, facts, steps, ledger, cancelled, say }) {
+  const name = VISUAL_CHECK.directory;
+  const work = new Phases({
+    ledger,
+    limits: { [name]: VISUAL_CHECK.seconds },
+    logs: join(home, 'logs'),
+    cancelled,
+    say,
+  });
+  return work.run(name, (context) =>
+    makeVisualCheck({
+      ...{ context, tools, environments: facts.environments, video: facts.video, steps, out },
+      workspace: join(home, 'workspace'),
+      scratch: join(home, 'tmp', name),
+      directory: join(home, name),
+    })
+  );
 }
 
 async function walkPhases({ home, out, mark, npmCache, commit, options, tools, phases, facts }) {
@@ -424,23 +512,23 @@ async function cleanUp(ledger, home) {
   return left;
 }
 
-function buildResult(state) {
-  const { run, startedAt, commit, options, tools, facts, failure, walk, network, cleanup } = state;
-  const { phases, ledger } = state;
-  const phaseFailure = failure && {
-    phase: failure.phase ?? 'preparation',
-    reason: failure.message,
-  };
-  const { steps } = walk;
-  const verdict = judge({
-    steps,
-    phaseFailure,
+function verdictOf({ options, facts, failure, walk, network, cleanup }) {
+  return judge({
+    steps: walk.steps,
+    phaseFailure: failure && { phase: failure.phase ?? 'preparation', reason: failure.message },
     cleanup,
     breakStep: options.breakStep,
     database: walk.database,
     video: facts.video,
     refused: network.refused,
   });
+}
+
+function buildResult(state) {
+  const { run, startedAt, commit, options, tools, facts, walk, network, cleanup } = state;
+  const { phases, ledger } = state;
+  const { steps } = walk;
+  const verdict = verdictOf(state);
   return {
     schema: RESULT_SCHEMA,
     run,
