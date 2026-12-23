@@ -68,10 +68,8 @@ first non-empty trimmed value of `GOOGLE_IMAGE_MODEL`, then `IMAGEN_MODEL`, then
 
 - `gemini-3.1-flash-image` →
   `models.generateContent` with `candidateCount: 1`, `responseModalities: ['IMAGE']`,
-  `maxOutputTokens: 32768` and a square PNG request. The [Developer API](https://ai.google.dev/api/generate-content)
-  uses `generationConfig.responseFormat.image` (`mimeType: 'IMAGE_PNG'`, `aspectRatio: 'ASPECT_RATIO_ONE_BY_ONE'`).
-  `@google/genai` 3.9 passes this REST field via `httpOptions.extraBody`; setting
-  `imageConfig.outputMimeType` instead fails locally in Developer API mode.
+  `maxOutputTokens: 32768` and `imageConfig: { aspectRatio: '1:1' }`. The request does not force
+  an output format. The site checks the returned bytes and converts JPEG and WebP to PNG locally.
   (Verified against [model docs](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-image),
   [pricing](https://ai.google.dev/gemini-api/docs/pricing), and [Google staff confirmation](https://discuss.ai.google.dev/t/gemini-3-1-flash-image-generatecontent-enforceable-billing-bounds-for-six-inline-images/187561):
   `candidateCount` is fixed to `1` and `maxOutputTokens` sets a hard ceiling on combined thinking,
@@ -88,7 +86,7 @@ first non-empty trimmed value of `GOOGLE_IMAGE_MODEL`, then `IMAGEN_MODEL`, then
 multi-image ceiling is unconfirmed) to `gemini-3.1-flash-image` so default image routes remain usable
 with a proven enforceable cap:
 
-- Compatibility: identical `models.generateContent` transport, `1:1` 1K PNG output (`1,120` image
+- Compatibility: identical `models.generateContent` transport, `1:1` 1K output (`1,120` image
   tokens), `emoji-image-v1` white-background prompt, and error/quota classes; active with no shutdown date.
 - Cost effect: per-1K image output price increases from `$0.0336` (`$30/1M`) to `$0.0672` (`$60/1M`;
   input `$0.25/1M` → `$0.50/1M`, text/thinking `$1.50/1M` → `$3.00/1M`), and pre-call reservation ceiling

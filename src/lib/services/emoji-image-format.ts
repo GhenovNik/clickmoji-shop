@@ -19,13 +19,6 @@ const LOGGABLE_MIME_TYPES = new Set([
   'application/octet-stream',
 ]);
 
-// @google/genai 3.9 rejects imageConfig.outputMimeType on the Developer API. Its
-// httpOptions.extraBody merges the v1beta REST responseFormat into generationConfig.
-export function googlePngOptions(imageSize?: 'IMAGE_SIZE_ONE_K') {
-  const image = { mimeType: 'IMAGE_PNG', aspectRatio: 'ASPECT_RATIO_ONE_BY_ONE', imageSize };
-  return { extraBody: { generationConfig: { responseFormat: { image } } } };
-}
-
 // Restrict the decoders we invoke, even for a provider response labelled image/png.
 function detectFormat(bytes: Buffer) {
   if (bytes.subarray(0, 8).equals(PNG_SIGNATURE)) return 'png';

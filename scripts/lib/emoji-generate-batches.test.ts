@@ -155,21 +155,10 @@ describe('emoji batch generator', () => {
     expect(ru.model).toBe('gemini-nano-banana-2.1');
     expect(en.model).toBe(ru.model);
     for (const request of [ru, en]) {
-      expect(request.config).toMatchObject({
+      expect(request.config).toEqual({
         responseModalities: ['TEXT', 'IMAGE'],
-        httpOptions: {
-          extraBody: {
-            generationConfig: {
-              responseFormat: {
-                image: {
-                  mimeType: 'IMAGE_PNG',
-                  aspectRatio: 'ASPECT_RATIO_ONE_BY_ONE',
-                  imageSize: 'IMAGE_SIZE_ONE_K',
-                },
-              },
-            },
-          },
-        },
+        candidateCount: 1,
+        imageConfig: { aspectRatio: '1:1', imageSize: '1K' },
       });
     }
     const ruHistory = ru.contents as Array<{ role: string; parts: unknown[] }>;
