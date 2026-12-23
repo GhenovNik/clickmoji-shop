@@ -116,7 +116,7 @@ describe('AC-3 Google adapter selection by supported priced models', () => {
 
   // Unproven / retired / unpriced / unknown-bound model IDs must be rejected before SDK construction.
   const REJECTED_MODELS = [
-    'gemini-3.1-flash-lite-image',
+    'gemini-unknown-image',
     'gemini-2.5-flash-image',
     'gemini-2.5-flash-image-preview',
     'gemini-3-pro-image',

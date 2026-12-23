@@ -44,54 +44,32 @@ operators can explicitly select `gemini-3.5-flash-lite` now without changing the
 
 ## Image model selection
 
-The image model is configuration, not code. Every value below is the operator default from the
-AGE-347 decision (2026-10-04); nothing has to be set in the environment to get a working service.
+The server selects a model before reserving budget. The client supplies only the product mode.
+Both generation routes accept an optional boolean `branded` (default false).
 
-| Variable             | Unset / empty / whitespace | Non-empty value (trimmed)                                                                     |
-| -------------------- | -------------------------- | --------------------------------------------------------------------------------------------- |
-| `GOOGLE_IMAGE_MODEL` | `gemini-3.1-flash-image`   | that model, validated against the proven priced allowlist below                               |
-| `IMAGEN_MODEL`       | same default               | deprecated synonym of `GOOGLE_IMAGE_MODEL`, read only when that one is unset/empty/whitespace |
-| `OPENAI_IMAGE_MODEL` | `gpt-image-2.5-flare`      | rejected fail-closed (no verified fixed price or enforceable output-token ceiling)            |
+| Request                                        | Gemini model                                                                              | Request token cap              |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------ |
+| Ordinary product or category                   | [Nano Banana 2 Lite](https://aistudio.google.com/docs/models/gemini-3.1-flash-lite-image) | 4,096                          |
+| Branded product by name or packaging photo     | [Nano Banana 3](https://aistudio.google.com/docs/models/gemini-nano-banana-3)             | omit the unsupported parameter |
+| Explicit legacy override for ordinary requests | `gemini-3.1-flash-image`                                                                  | 32,768                         |
 
-Only the variables of the active provider (`AI_PROVIDER`) are read; the inactive provider's
-variables are neither read nor validated, and importing the module with an invalid value does not
-throw. An invalid or unproven value fails at generation time with a configuration error naming the
-variable and its value, before any DB reservation or SDK call. Explicitly configured values are
-never silently replaced by the default.
+For ordinary requests the first nonempty trimmed value of `GOOGLE_IMAGE_MODEL` or its deprecated
+alias `IMAGEN_MODEL` overrides Lite. Unlisted models fail before reservation. No paid fallback.
+The admin product picker can attach one optional packaging photo to a named product. It sends a
+JPEG up to 384 px with `X-Product-Photo: 1` and base64 `referenceJpeg`. Only this mode accepts
+up to 256 KiB of JSON. The server decodes and re-encodes it without metadata before dispatch.
+Pending products use their existing name. List OCR is independent of image generation.
 
 ### Adapters
 
-`AI_PROVIDER=gemini` (or anything that is not exactly `gpt-image`) resolves the Google id as the
-first non-empty trimmed value of `GOOGLE_IMAGE_MODEL`, then `IMAGEN_MODEL`, then the default
-(`gemini-3.1-flash-image`), and validates it against the verified priced allowlist in
-`src/lib/ai-pricing.ts` (`SUPPORTED_GOOGLE_IMAGE_MODELS`):
-
-- `gemini-3.1-flash-image` →
-  `models.generateContent` with `candidateCount: 1`, `responseModalities: ['IMAGE']`,
-  `maxOutputTokens: 32768` and `imageConfig: { aspectRatio: '1:1' }`. The request does not force
-  an output format. The site checks the returned bytes and converts JPEG and WebP to PNG locally.
-  (Verified against [model docs](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-image),
-  [pricing](https://ai.google.dev/gemini-api/docs/pricing), and [Google staff confirmation](https://discuss.ai.google.dev/t/gemini-3-1-flash-image-generatecontent-enforceable-billing-bounds-for-six-inline-images/187561):
-  `candidateCount` is fixed to `1` and `maxOutputTokens` sets a hard ceiling on combined thinking,
-  text, and generated image tokens.)
-- anything else — including `gemini-3.1-flash-lite-image`, `gemini-2.5-flash-image`,
-  `gemini-2.5-flash-image-preview` (shut down 2026-01-15), `gemini-3-pro-image` (all lacking
-  verifiable provider confirmation that `maxOutputTokens` strictly caps combined multi-image/thinking/text
-  output), retired `imagen-4.0-*` (shut down 2026-08-17, removed from pricing docs / `/api/generate-images` 404),
-  unknown IDs, uppercase, spaces, newlines, or unsupported dimensions/output count → configuration error
-  naming `GOOGLE_IMAGE_MODEL` or `IMAGEN_MODEL` before budget reservation or SDK construction.
-
-**Default switch compatibility and cost effect (AGE-1667):** when neither `GOOGLE_IMAGE_MODEL` nor
-`IMAGEN_MODEL` is set, the default switches from `gemini-3.1-flash-lite-image` (whose combined
-multi-image ceiling is unconfirmed) to `gemini-3.1-flash-image` so default image routes remain usable
-with a proven enforceable cap:
-
-- Compatibility: identical `models.generateContent` transport, `1:1` 1K output (`1,120` image
-  tokens), `emoji-image-v1` white-background prompt, and error/quota classes; active with no shutdown date.
-- Cost effect: per-1K image output price increases from `$0.0336` (`$30/1M`) to `$0.0672` (`$60/1M`;
-  input `$0.25/1M` → `$0.50/1M`, text/thinking `$1.50/1M` → `$3.00/1M`), and pre-call reservation ceiling
-  rises from `$0.12288` (`4,096 * $30/1M`) to `$1.96608` (`32,768 * $60/1M`) + input bound (~5 concurrent
-  reservations under the `$10.00` monthly cap; unused reserve releases to actual usage on reconciliation).
+Both new models use one square 1K IMAGE candidate without forcing a response format.
+Reserve 65,536 output tokens at $30 per million plus bounded input including a 1,024-token
+photo allowance. This uses the higher of the model page and models.list output limits.
+The reservation assumes the model limit covers all billable outputs. The previous
+[combined request cap confirmation](https://discuss.ai.google.dev/t/gemini-3-1-flash-image-generatecontent-enforceable-billing-bounds-for-six-inline-images/187561)
+only covers the legacy model. Recheck provider limits before deployment.
+[Standard rates](https://aistudio.google.com/docs/pricing) per million input and thinking tokens
+are $0.25 and $1.50 for Lite, $1.50 and $7.50 for Nano Banana 3. Reconcile against reported usage.
 
 `AI_PROVIDER=gpt-image` (with `OPENAI_IMAGE_MODEL` unset/`gpt-image-2.5-flare`,
 `gpt-image-2.5-sunburst`, `gpt-image-2`, `gpt-image-1.5`, or any OpenAI `images.generate` model)
@@ -191,12 +169,12 @@ classification.
 
 ### Prompt variants and metadata
 
-`src/lib/prompts/emoji-generation.ts` holds one template with two variants of the two white-field
+`src/lib/prompts/emoji-generation.ts` includes a branded prompt (`emoji-brand-v1`) for distinctive colors, shape and large lettering. The ordinary template has two variants of the two white-field
 lines. The Google path renders `emoji-image-v1` (unchanged: `lots of white padding` and `isolated
 on pure white background (#FFFFFF)`); the OpenAI path renders `emoji-image-v1-transparent`, which
 replaces both lines with `generous transparent padding, no background colour or fill` and `isolated
 on a fully transparent background`. `promptVersion` and `cacheKey` follow the variant actually used;
-the result fields, the route HTTP schemas and the upload path are unchanged.
+the upload path is unchanged.
 
 ## Comparing image providers
 
@@ -205,12 +183,12 @@ that is not in the research snapshot and was not read from such a page is writte
 _unconfirmed (2026-10-04)_ rather than estimated. Google prices are per 1000 images at 1K resolution
 and cover image output only; input tokens are billed separately and are not in these numbers.
 
-| Model                                                  | Price per 1000 images at 1K                                                                                                                                                                                                                                                                                                           | Transparent background                                                                   | Limits (scope)                                                                                                                                                                 | Free image API tier                                                                                            | Status and shutdown                                                                                           | Source                                                                                                                                                                                                                                                                                                                                                                              |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gemini-3.1-flash-lite-image` (Google, **unadmitted**) | Standard **$33.60** ($0.0336 per image, image output $30 per 1M output tokens); Batch **$16.80** ($0.0168, $15 per 1M). Input tokens are billed separately; their rate is unconfirmed (2026-10-04). Rejected fail-closed before dispatch because multi-image `maxOutputTokens` ceiling is unconfirmed                                 | No — white background only in the prompt, background removal would be a separate feature | Per project, not per API key; IPM applies to Nano Banana models, the numeric value depends on the project tier and is not published; Tier 1 requires an active billing account | No — pricing page shows Free Tier "Not available" for input and output                                         | Stable, **no announced shutdown date**                                                                        | [pricing](https://ai.google.dev/gemini-api/docs/pricing), [image generation](https://ai.google.dev/gemini-api/docs/image-generation), [rate limits](https://ai.google.dev/gemini-api/docs/rate-limits), [models](https://ai.google.dev/gemini-api/docs/models)                                                                                                                      |
-| `gemini-3.1-flash-image` (Google, **default**)         | Standard **$67.00** at 1K ($0.067 per image; $0.045 at 0.5K, $0.101 at 2K, $0.151 at 4K; image output $60 per 1M); Batch **$34.00** at 1K ($0.034). Input $0.50/1M, text/thinking $3.00/1M; `candidateCount: 1` and combined `maxOutputTokens: 32768` ceiling confirmed                                                               | No, same as above                                                                        | Same per-project IPM scope; not published as a fixed number                                                                                                                    | No — Free Tier "Not available"                                                                                 | Stable, **no announced shutdown date**; Google recommends it as the `imagen-4.0-*` replacement                | [pricing](https://ai.google.dev/gemini-api/docs/pricing), [image generation](https://ai.google.dev/gemini-api/docs/image-generation), [rate limits](https://ai.google.dev/gemini-api/docs/rate-limits), [billing bounds confirmation](https://discuss.ai.google.dev/t/gemini-3-1-flash-image-generatecontent-enforceable-billing-bounds-for-six-inline-images/187561)               |
-| `gpt-image-2.5-flare` (OpenAI, **default**)            | No official per-image price. Token rates per 1M: image output **$30** (Batch $15), image input **$8** (text input **$5**); both input rates in Batch are unconfirmed (2026-10-04). The docs state that GPT Image 2 calculator output does not estimate GPT Image 2.5 consumption, so a per-image figure must be measured from `usage` | Yes — `background: 'transparent'` with PNG output                                        | Per organization and usage tier: IPM **5** (Tier 1), 20, 50, 150, 250; a paid purchase on Tier 1 is unconfirmed (2026-10-04)                                                   | No — the docs state the free tier is not supported and ask for a credit balance (research snapshot 2026-10-04) | Stable, **no announced shutdown date**; replacement recommended for the retired GPT Image 1 models            | [model page](https://developers.openai.com/api/docs/models/gpt-image-2.5-flare), [pricing](https://developers.openai.com/api/docs/pricing), [image generation guide](https://developers.openai.com/api/docs/guides/image-generation), [rate limits](https://developers.openai.com/api/docs/guides/rate-limits), [deprecations](https://developers.openai.com/api/docs/deprecations) |
-| `gpt-image-1.5` (OpenAI)                               | unconfirmed (2026-10-04) — the research snapshot records no price for this model                                                                                                                                                                                                                                                      | Yes, the same `background` parameter — unconfirmed (2026-10-04) for this model           | Same per-organization IPM scope — unconfirmed (2026-10-04) for this model                                                                                                      | No, as above — unconfirmed (2026-10-04) for this model                                                         | Deprecated 2026-06-02, **shutdown 2026-12-01**; replacement `gpt-image-2.5-sunburst` or `gpt-image-2.5-flare` | [deprecations](https://developers.openai.com/api/docs/deprecations), [pricing](https://developers.openai.com/api/docs/pricing)                                                                                                                                                                                                                                                      |
+| Model                                                        | Price per 1000 images at 1K                                                                                                                                                                                                                                                                                                           | Transparent background                                                                   | Limits (scope)                                                                                                                                                                 | Free image API tier                                                                                            | Status and shutdown                                                                                           | Source                                                                                                                                                                                                                                                                                                                                                                              |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gemini-3.1-flash-lite-image` (Google, **ordinary default**) | Standard **$33.60** ($0.0336 per image, image output $30 per 1M output tokens); Batch **$16.80** ($0.0168, $15 per 1M). Input tokens are billed separately; their rate is unconfirmed (2026-10-04). For current reservation rules see Image model selection above                                                                     | No — white background only in the prompt, background removal would be a separate feature | Per project, not per API key; IPM applies to Nano Banana models, the numeric value depends on the project tier and is not published; Tier 1 requires an active billing account | No — pricing page shows Free Tier "Not available" for input and output                                         | Stable, **no announced shutdown date**                                                                        | [pricing](https://ai.google.dev/gemini-api/docs/pricing), [image generation](https://ai.google.dev/gemini-api/docs/image-generation), [rate limits](https://ai.google.dev/gemini-api/docs/rate-limits), [models](https://ai.google.dev/gemini-api/docs/models)                                                                                                                      |
+| `gemini-3.1-flash-image` (Google, **legacy override**)       | Standard **$67.00** at 1K ($0.067 per image; $0.045 at 0.5K, $0.101 at 2K, $0.151 at 4K; image output $60 per 1M); Batch **$34.00** at 1K ($0.034). Input $0.50/1M, text/thinking $3.00/1M; `candidateCount: 1` and combined `maxOutputTokens: 32768` ceiling confirmed                                                               | No, same as above                                                                        | Same per-project IPM scope; not published as a fixed number                                                                                                                    | No — Free Tier "Not available"                                                                                 | Stable, **no announced shutdown date**; Google recommends it as the `imagen-4.0-*` replacement                | [pricing](https://ai.google.dev/gemini-api/docs/pricing), [image generation](https://ai.google.dev/gemini-api/docs/image-generation), [rate limits](https://ai.google.dev/gemini-api/docs/rate-limits), [billing bounds confirmation](https://discuss.ai.google.dev/t/gemini-3-1-flash-image-generatecontent-enforceable-billing-bounds-for-six-inline-images/187561)               |
+| `gpt-image-2.5-flare` (OpenAI, **default**)                  | No official per-image price. Token rates per 1M: image output **$30** (Batch $15), image input **$8** (text input **$5**); both input rates in Batch are unconfirmed (2026-10-04). The docs state that GPT Image 2 calculator output does not estimate GPT Image 2.5 consumption, so a per-image figure must be measured from `usage` | Yes — `background: 'transparent'` with PNG output                                        | Per organization and usage tier: IPM **5** (Tier 1), 20, 50, 150, 250; a paid purchase on Tier 1 is unconfirmed (2026-10-04)                                                   | No — the docs state the free tier is not supported and ask for a credit balance (research snapshot 2026-10-04) | Stable, **no announced shutdown date**; replacement recommended for the retired GPT Image 1 models            | [model page](https://developers.openai.com/api/docs/models/gpt-image-2.5-flare), [pricing](https://developers.openai.com/api/docs/pricing), [image generation guide](https://developers.openai.com/api/docs/guides/image-generation), [rate limits](https://developers.openai.com/api/docs/guides/rate-limits), [deprecations](https://developers.openai.com/api/docs/deprecations) |
+| `gpt-image-1.5` (OpenAI)                                     | unconfirmed (2026-10-04) — the research snapshot records no price for this model                                                                                                                                                                                                                                                      | Yes, the same `background` parameter — unconfirmed (2026-10-04) for this model           | Same per-organization IPM scope — unconfirmed (2026-10-04) for this model                                                                                                      | No, as above — unconfirmed (2026-10-04) for this model                                                         | Deprecated 2026-06-02, **shutdown 2026-12-01**; replacement `gpt-image-2.5-sunburst` or `gpt-image-2.5-flare` | [deprecations](https://developers.openai.com/api/docs/deprecations), [pricing](https://developers.openai.com/api/docs/pricing)                                                                                                                                                                                                                                                      |
 
 Retired for reference: the whole `imagen-4.0-*` family (including `imagen-4.0-generate-001` and
 `imagen-4.0-fast-generate-001`) was released 2025-06-24 and **shut down 2026-08-17**, with
@@ -268,7 +246,7 @@ Three different actions, not interchangeable:
    each of `AI_PROVIDER`, `GOOGLE_IMAGE_MODEL`, `IMAGEN_MODEL` and `OPENAI_IMAGE_MODEL` was present
    (no secrets). To roll back, restore exactly those values and redeploy.
 2. **Return to the default** — delete the override variable and redeploy. This is not a rollback: it
-   lands on the current Google default, `gemini-3.1-flash-image` (`AI_PROVIDER=gpt-image` fails closed
+   lands on the ordinary Google default, `gemini-3.1-flash-lite-image` (`AI_PROVIDER=gpt-image` fails closed
    before dispatch).
 3. **Roll back the code** — revert the squash commit and redeploy. That restores the previous
    `imagen-4.0-generate-001` default, which Google has already retired, so it does not promise a
@@ -576,7 +554,7 @@ In addition to the per-user daily call counters, all paid HTTP AI routes and the
   ceiling (`src/lib/ai-pricing.ts`, tied to verified Google models, UTF-8 byte input bounds of the
   sent request, `candidateCount: 1` and `maxOutputTokens = 4096` combined cap on `candidates + thoughts`
   for up to 3 text attempts including `GOOGLE_TEXT_MODEL_FALLBACK`, and `candidateCount: 1` with
-  `maxOutputTokens: 32768` priced at `imageOutputUsdPerMillion` for `gemini-3.1-flash-image` via
+  the model-specific output reservation described above via
   `models.generateContent`). Unproven/retired Google image models and OpenAI `gpt-image` configurations fail
   closed before DB reservation or SDK construction (`EmojiImageGenerationError('configuration')` for
   invalid/unproven Google models; `AiCostUnboundedError` / HTTP `503` `api.aiQuota.unavailable` on

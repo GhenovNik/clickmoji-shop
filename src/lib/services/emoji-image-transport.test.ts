@@ -64,9 +64,9 @@ describe('real SDK image transport single-attempt boundary (no network)', () => 
       const body = JSON.parse(String(init.body));
       expect(body.generationConfig).toMatchObject({
         candidateCount: 1,
-        maxOutputTokens: 32_768,
+        maxOutputTokens: 4096,
         responseModalities: ['IMAGE'],
-        imageConfig: { aspectRatio: '1:1' },
+        imageConfig: { aspectRatio: '1:1', imageSize: '1K' },
       });
     }
   );
@@ -84,10 +84,10 @@ describe('real SDK image transport single-attempt boundary (no network)', () => 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
     expect(JSON.stringify(body)).not.toContain('"responseFormat":');
-    expect(body.generationConfig.imageConfig).toEqual({ aspectRatio: '1:1' });
+    expect(body.generationConfig.imageConfig).toEqual({ aspectRatio: '1:1', imageSize: '1K' });
   });
 
-  it.each(['imagen-4.0-generate-001', 'gemini-3.1-flash-lite-image', 'gemini-3-pro-image'])(
+  it.each(['imagen-4.0-generate-001', 'gemini-unknown-image', 'gemini-3-pro-image'])(
     'Google adapter performs zero fetches and fails closed for unproven/retired model %s',
     async (model) => {
       vi.stubEnv('GOOGLE_IMAGE_MODEL', model);

@@ -21,10 +21,12 @@ it('dispatches only on the explicit Generate button, then offers a distinct save
     />,
     { locale: 'en' }
   );
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Branded product' }));
   expect(fetchResponse).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Generate' }));
   expect(await screen.findByRole('img', { name: 'Cream' })).toBeInTheDocument();
   expect(fetchResponse.mock.calls.map(([, options]) => options.method)).toEqual(['POST']);
+  expect(JSON.parse(String(fetchResponse.mock.calls[0][1].body))).toMatchObject({ branded: true });
   expect(onSaved).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Save image' }));
   await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());

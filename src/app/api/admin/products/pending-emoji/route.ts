@@ -79,7 +79,9 @@ async function change(request: Request, action: 'generate' | 'save') {
   });
   if (!body.ok) return body.response;
 
-  const { scope, productId } = body.body;
+  const { scope, productId, branded } = body.body;
+  if (branded !== undefined && typeof branded !== 'boolean')
+    return failure(request, 'notFound', 400);
   if (typeof productId !== 'string') return failure(request, 'notFound', 404);
   try {
     const ids = await readPendingEmojiScope(scope, user.id);
@@ -121,8 +123,8 @@ async function change(request: Request, action: 'generate' | 'save') {
     const generated = await runImageAiCall(
       user,
       locale,
-      () => generateEmojiImage({ productName, provider: 'gemini' }),
-      { provider: 'gemini', maxPromptTokens: estimateEmojiPromptTokens(productName) }
+      () => generateEmojiImage({ productName, branded, provider: 'gemini' }),
+      { provider: 'gemini', branded, maxPromptTokens: estimateEmojiPromptTokens(productName) }
     );
     if (generated instanceof Response) {
       await releaseUnusedEmojiAttempt(productId);

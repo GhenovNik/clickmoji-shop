@@ -3,6 +3,8 @@ import type { GenerateContentParameters, GenerateContentResponse } from '@google
 import OpenAI from 'openai';
 import { AI_INPUT_LIMITS, AiInputTooLargeError } from '@/lib/ai-input-validation';
 import {
+  activeImageModelSelection,
+  REFERENCE_TOKEN_BOUND,
   DEFAULT_GOOGLE_IMAGE_MODEL,
   IMAGE_PROMPT_FRAMING_TOKEN_OVERHEAD,
   promptTokenUpperBound,
@@ -19,6 +21,7 @@ import {
   type EmojiProvider,
 } from '@/lib/services/emoji-errors';
 import {
+  BRAND_PROMPT_VERSION,
   EMOJI_GENERATION_PROMPT_VERSION,
   EMOJI_GENERATION_TRANSPARENT_PROMPT_VERSION,
   getEmojiGenerationPrompt,
@@ -51,6 +54,8 @@ const BLOCKED_FINISH_REASONS = new Set([
 ]);
 
 type GenerateImageInput = {
+  branded?: boolean;
+  referenceJpeg?: string;
   productName: string;
   description?: string;
   apiKey: string;
@@ -114,6 +119,7 @@ function requireProviderApiKey({
 }
 
 function assertPromptAndContextBounds({
+  referenceTokens = 0,
   prompt,
   provider,
   model,
@@ -125,6 +131,7 @@ function assertPromptAndContextBounds({
   maxOutputTokens,
   candidateCount,
 }: {
+  referenceTokens?: number;
   prompt: string;
   provider: EmojiProvider;
   model: string;
@@ -147,7 +154,7 @@ function assertPromptAndContextBounds({
   const quotaCtx = getActiveAiQuotaContext();
   if (quotaCtx?.kind === 'image' && quotaCtx.imageBounds) {
     const promptTokens = promptTokenUpperBound(prompt, IMAGE_PROMPT_FRAMING_TOKEN_OVERHEAD);
-    if (promptTokens > quotaCtx.imageBounds.maxPromptTokens) {
+    if (promptTokens + referenceTokens > quotaCtx.imageBounds.maxPromptTokens) {
       throw new AiInputTooLargeError('Image AI prompt exceeds reserved monthly budget bound');
     }
     if (
@@ -230,21 +237,6 @@ function readModelEnv(name: string): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-/**
- * FR-1: the first non-empty trimmed value wins, `IMAGEN_MODEL` is the deprecated synonym of
- * `GOOGLE_IMAGE_MODEL`, and without either variable the operator default applies. The name of the
- * variable that supplied the value is returned too, so a configuration error names it.
- */
-function readGoogleImageModel(): { env: string; model: string } {
-  for (const env of [GOOGLE_IMAGE_MODEL_ENV, IMAGEN_MODEL_ENV]) {
-    const model = readModelEnv(env);
-    if (model !== undefined) {
-      return { env, model };
-    }
-  }
-  return { env: GOOGLE_IMAGE_MODEL_ENV, model: DEFAULT_GOOGLE_IMAGE_MODEL };
-}
-
 function classifyFinishReason(finishReason: string | undefined) {
   if (finishReason === undefined || finishReason === 'STOP') {
     return;
@@ -305,6 +297,8 @@ function callGoogleImageSdk(client: GoogleImageClient, request: GenerateContentP
 
 async function generateWithGoogleGenerateContent({
   productName,
+  branded,
+  referenceJpeg,
   description,
   apiKey,
   model,
@@ -312,9 +306,13 @@ async function generateWithGoogleGenerateContent({
   clients,
 }: GenerateImageWithModelInput & { clients: ResolvedClientFactory }): Promise<GeneratedImage> {
   requireProviderApiKey({ apiKey, provider: 'gemini', model });
-  const prompt = getEmojiGenerationPrompt(productName, description);
+  const promptVersion =
+    branded || referenceJpeg ? BRAND_PROMPT_VERSION : EMOJI_GENERATION_PROMPT_VERSION;
+  const prompt = getEmojiGenerationPrompt(productName, description, promptVersion);
+  const referenceTokens = referenceJpeg ? REFERENCE_TOKEN_BOUND : 0;
   const promptBytes = assertPromptAndContextBounds({
     prompt,
+    referenceTokens,
     provider: 'gemini',
     model,
     imageSize: pricing.imageSize,
@@ -330,7 +328,7 @@ async function generateWithGoogleGenerateContent({
       provider: 'gemini',
       model,
       promptChars: prompt.length,
-      promptBytes,
+      promptBytes: promptBytes + referenceTokens,
       imageSize: pricing.imageSize,
       aspectRatio: pricing.aspectRatio,
       outputCount: pricing.outputCount,
@@ -338,12 +336,19 @@ async function generateWithGoogleGenerateContent({
     () =>
       callGoogleImageSdk(ai, {
         model,
-        contents: prompt,
+        contents: referenceJpeg
+          ? [{ text: prompt }, { inlineData: { mimeType: 'image/jpeg', data: referenceJpeg } }]
+          : prompt,
         config: {
           candidateCount: pricing.candidateCount,
           responseModalities: ['IMAGE'],
-          maxOutputTokens: pricing.maxOutputTokens,
-          imageConfig: { aspectRatio: GOOGLE_IMAGE_ASPECT_RATIO },
+          ...(pricing.spec.requestMaxOutputTokens && {
+            maxOutputTokens: pricing.spec.requestMaxOutputTokens,
+          }),
+          imageConfig: {
+            aspectRatio: GOOGLE_IMAGE_ASPECT_RATIO,
+            ...(pricing.spec.explicitImageSize && { imageSize: pricing.imageSize }),
+          },
         },
       }),
     (res) => {
@@ -362,7 +367,7 @@ async function generateWithGoogleGenerateContent({
     imageBuffer: await readGenerateContentImage(response),
     model,
     prompt,
-    promptVersion: EMOJI_GENERATION_PROMPT_VERSION,
+    promptVersion,
   };
 }
 
@@ -371,7 +376,10 @@ export async function generateWithGoogleImage(
   clientFactory?: EmojiImageClientFactory
 ): Promise<GeneratedImage> {
   const clients = resolveClientFactory(clientFactory);
-  const { env, model } = readGoogleImageModel();
+  const { env, model } = activeImageModelSelection(
+    'gemini',
+    input.branded || !!input.referenceJpeg
+  );
 
   // Model and request bounds are validated against verified pricing before any client or request.
   const pricing = resolveImagePricingConfig({
