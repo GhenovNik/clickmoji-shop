@@ -4,8 +4,10 @@ import { normalizeEmojiImage } from './emoji-image-normalize';
 import { getEmojiGenerationPrompt } from '@/lib/prompts/emoji-generation';
 import {
   candidateWith,
+  damagedPng,
   generateContentResponse,
   imagePart,
+  PNG_DAMAGE,
   restoreEnv,
   setEnv,
   snapshotEnv,
@@ -200,7 +202,7 @@ describe('AC-4 generateContent request shape and image part selection', () => {
   });
 
   it('returns the first final image part when several are present', async () => {
-    const firstPng = Buffer.concat([TINY_PNG_BYTES, Buffer.from([0x01])]).toString('base64');
+    const firstPng = (await sharp(TINY_PNG_BYTES).resize(2, 2).png().toBuffer()).toString('base64');
     sdk.generateContentImpl = () =>
       generateContentResponse(
         candidateWith(
@@ -213,9 +215,7 @@ describe('AC-4 generateContent request shape and image part selection', () => {
 
     expect(sdk.generateContentCalls).toHaveLength(1);
     expect(sdk.generateImagesCalls).toHaveLength(0);
-    expect(result.imageBuffer.equals(Buffer.concat([TINY_PNG_BYTES, Buffer.from([0x01])]))).toBe(
-      true
-    );
+    expect(result.imageBuffer.toString('base64')).toBe(firstPng);
   });
 });
 
@@ -374,6 +374,17 @@ describe('AC-5 generateContent response classification', () => {
     await expect(receive(TINY_PNG_BYTES.subarray(0, 45), 'image/png')).rejects.toMatchObject({
       kind: 'invalid-png',
     });
+  });
+
+  it.each(PNG_DAMAGE)('rejects PNG container damage: %s', async (damage) => {
+    await expect(receive(damagedPng(damage), 'image/jpeg')).rejects.toMatchObject({
+      kind: 'invalid-png',
+    });
+  });
+
+  it('requires a single terminal IEND with no trailing chunks', async () => {
+    const bytes = Buffer.concat([TINY_PNG_BYTES, TINY_PNG_BYTES.subarray(-12)]);
+    await expect(receive(bytes, 'image/png')).rejects.toMatchObject({ kind: 'invalid-png' });
   });
 
   it.each(['jpeg', 'webp'] as const)('rejects a corrupt %s', async (format) => {

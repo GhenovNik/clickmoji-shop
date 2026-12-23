@@ -1,3 +1,4 @@
+import { crc32 } from 'node:zlib';
 import sharp from 'sharp';
 import { EmojiImageGenerationError } from './emoji-errors';
 import { MAX_INPUT_PIXELS } from './emoji-image-normalize';
@@ -36,6 +37,41 @@ function detectFormat(bytes: Buffer) {
   return 'unknown';
 }
 
+// Sharp can finish decoding the pixels without reading IEND. Before retaining the
+// original PNG (including in batch history), check the entire chunk stream too.
+function intactPng(bytes: Buffer) {
+  let offset = PNG_SIGNATURE.length;
+  let palette = false;
+  let dataStarted = false;
+  let dataEnded = false;
+  while (offset + 12 <= bytes.length) {
+    const length = bytes.readUInt32BE(offset);
+    const checksum = offset + 8 + length;
+    if (checksum + 4 > bytes.length) return false;
+    if (crc32(bytes.subarray(offset + 4, checksum)) !== bytes.readUInt32BE(checksum)) return false;
+
+    const type = bytes.toString('latin1', offset + 4, offset + 8);
+    if (!/^[A-Za-z]{2}[A-Z][A-Za-z]$/.test(type)) return false;
+    if (offset === PNG_SIGNATURE.length) {
+      if (type !== 'IHDR' || length !== 13) return false;
+    } else if (type === 'PLTE') {
+      if (palette || dataStarted || !length || length > 768 || length % 3 !== 0) return false;
+      palette = true;
+    } else if (type === 'IDAT') {
+      if (dataEnded) return false;
+      dataStarted = true;
+    } else if (type === 'IEND') {
+      return dataStarted && length === 0 && checksum + 4 === bytes.length;
+    } else {
+      // Ancillary chunks may follow IDAT; another critical chunk (including IHDR) may not.
+      if (type[0] === type[0].toUpperCase()) return false;
+      if (dataStarted) dataEnded = true;
+    }
+    offset = checksum + 4;
+  }
+  return false;
+}
+
 function tooLarge() {
   return new EmojiImageGenerationError(
     'too-large',
@@ -67,6 +103,7 @@ export async function decodeGeneratedImage(data?: string, mimeType?: string) {
   );
   if (detectedFormat === 'unknown' && mimeType === 'image/png') throw invalidPng;
   if (detectedFormat === 'unknown' || detectedFormat === 'gif') throw unsupported;
+  if (detectedFormat === 'png' && !intactPng(bytes)) throw invalidPng;
 
   let png: Buffer;
   try {

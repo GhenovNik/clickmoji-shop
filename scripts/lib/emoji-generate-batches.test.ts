@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { join } from 'node:path';
 import sharp from 'sharp';
 import type { GenerateContentResponse } from '@google/genai';
+import { damagedPng, PNG_DAMAGE } from '@/test/emoji-image-fixtures';
 import { parseArgs, parsePrompts, run, type Generator } from '../emoji-generate-batches';
 
 const faults = vi.hoisted(() => ({
@@ -68,6 +69,20 @@ function prompts(id: string, kind: 'universal' | 'text') {
 }
 
 describe('emoji batch generator', () => {
+  it.each(PNG_DAMAGE)('does not publish RU or request EN after PNG damage: %s', async (damage) => {
+    image = damagedPng(damage).toString('base64');
+    const generator = fakeGenerator();
+    const options = { execute: true, dir, only: ['text-001'] };
+    await expect(run(options, generator, () => {})).rejects.toMatchObject({ kind: 'invalid-png' });
+    expect(generator).toHaveBeenCalledTimes(1);
+    expect(existsSync(join(dir, 'text-001.jpg'))).toBe(false);
+    const state = JSON.parse(
+      readFileSync(join(dir, '.emoji-generate-private/text-001.json'), 'utf8')
+    );
+    expect(state.phase).toBe('ru-pending');
+    expect(state).not.toHaveProperty('contents');
+  });
+
   it.each(['jpeg', 'webp'] as const)(
     'accepts mislabeled %s and still publishes JPEG',
     async (format) => {

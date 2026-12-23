@@ -1,6 +1,6 @@
 // @vitest-environment node
 import sharp from 'sharp';
-import { TINY_PNG_BASE64 as VALID_PNG } from '@/test/emoji-image-fixtures';
+import { damagedPng, PNG_DAMAGE, TINY_PNG_BASE64 as VALID_PNG } from '@/test/emoji-image-fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { newImportRequestId } from '@/lib/import-request';
 
@@ -341,19 +341,14 @@ afterEach(() => {
 });
 
 describe('monthly AI budget across all HTTP AI entry points', () => {
-  it.each([true, false])('settles a paid JPEG response once (valid: %s)', async (valid) => {
-    const jpeg = await sharp({
-      create: { width: 64, height: 64, channels: 3, background: 'red' },
-    })
-      .jpeg()
-      .toBuffer();
-    const data = (valid ? jpeg : jpeg.subarray(0, 16)).toString('base64');
+  async function checkPaidResponse(mimeType: string, bytes: Buffer, valid: boolean) {
+    const data = bytes.toString('base64');
     doubles.googleImageBehavior.mockResolvedValueOnce({
       candidates: [
         {
           finishReason: 'STOP',
           content: {
-            parts: [{ inlineData: { mimeType: 'image/jpeg', data } }],
+            parts: [{ inlineData: { mimeType, data } }],
           },
         },
       ],
@@ -370,6 +365,19 @@ describe('monthly AI budget across all HTTP AI entry points', () => {
     expect([...doubles.monthlyRows.values()]).toEqual([
       { reservedMicroUsd: BigInt(0), spentMicroUsd: BigInt(80 * 0.5 + 1120 * 60) },
     ]);
+  }
+
+  it.each([true, false])('settles a paid JPEG response once (valid: %s)', async (valid) => {
+    const jpeg = await sharp({
+      create: { width: 64, height: 64, channels: 3, background: 'red' },
+    })
+      .jpeg()
+      .toBuffer();
+    await checkPaidResponse('image/jpeg', valid ? jpeg : jpeg.subarray(0, 16), valid);
+  });
+
+  it.each(PNG_DAMAGE)('charges once but does not upload a PNG with %s', async (damage) => {
+    await checkPaidResponse('image/png', damagedPng(damage), false);
   });
 
   it('enforces exact boundary at ceiling vs ceiling - 1 across text and image routes', async () => {
