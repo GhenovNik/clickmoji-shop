@@ -1,4 +1,4 @@
-import { ONE_QUANTITY, QUANTITY_UNITS } from '@/lib/product-name';
+import { ONE_QUANTITY, QUANTITY_UNITS, type TextRange } from '@/lib/product-name';
 
 // Numbers in which a recognizer put letters for digits: "5OO g", "l0 pcs", "1/Z cup" (AGE-2096, FR-4).
 // They are found so that a person looks at them, and never corrected.
@@ -23,7 +23,7 @@ const HAS_LETTER = new RegExp(`[${SURE}${MAYBE}]`, 'u');
 const ONLY_LETTERS = /^[lI|ЗзOО]+(?:[.,/–-][lI|ЗзOО]+)*$/u;
 const AFTER_NUMBER = new RegExp(`[${DIGIT}]\\s+$`, 'u');
 
-export type MisreadNumber = { start: number; end: number; text: string; unit: boolean };
+export type MisreadNumber = TextRange & { unit: boolean };
 
 function isMisread(number: string, unit: string, before: string, after: string): boolean {
   if (!HAS_LETTER.test(number)) return false;
@@ -60,7 +60,7 @@ export function misreadNumbers(text: string): MisreadNumber[] {
       ? (before.match(/(?<!\S)\d{1,3}\s+$/u)?.[0].length ?? 0)
       : 0;
     const start = match.index - gap;
-    found.push({ start, end, text: text.slice(start, end), unit: !!unit });
+    found.push({ start, end, unit: !!unit });
   }
   return found;
 }

@@ -10,6 +10,7 @@ import {
   INGREDIENT_HEADINGS,
   LABEL_START,
   MEAT,
+  MEAT_LINKS,
   RUSSIAN_COMMAND,
   RUSSIAN_INFINITIVE,
   SERVINGS,
@@ -20,8 +21,8 @@ import {
   TIME_UNITS,
   YIELD_START,
 } from '@/lib/import-words';
-import { misreadNumbers, type MisreadNumber } from '@/lib/import-misread';
-import { AMOUNT, splitProductNameAndNote } from '@/lib/product-name';
+import { misreadNumbers } from '@/lib/import-misread';
+import { AMOUNT, bracketRanges, quantityRanges, type TextRange } from '@/lib/product-name';
 import { fold, productWords } from '@/lib/product-words';
 
 // How a typed, pasted or recognized text is read (AGE-1979, FR-9; AGE-2096). The import route and
@@ -36,14 +37,17 @@ export const MAX_REVIEW_TEXT_CHARS = 20_000;
 // it keeps its text and is marked. A long list of ingredients in one line is still below it.
 const MAX_READ_LINE_CHARS = 1_000;
 
+/** Words of a name that a card may not say: alone, and in the note in their place in the line. */
+type Beside = { text: string; note: string };
+
 /** A cut of pork, beef or lamb named by a line (AGE-2096, FR-5). */
 export type ImportCut = {
   /** The animal and the cut together, as a catalogue may name them. */
   whole: string[];
   animal: { ru: string; en: string; es: string };
   /** The typed words without the animal ("neck without bone"), and without the cut ("without bone"). */
-  words: string;
-  details: string;
+  words: Beside;
+  details: Beside;
   /** Tells whether a word names this cut. */
   forms: RegExp;
 };
@@ -56,6 +60,8 @@ export type ImportPart = {
   /** The quantity or a word may be misread: a person should compare it with the original. */
   unclear?: true;
   cut?: ImportCut;
+  /** The misread numbers that are still among the words of the name. */
+  misread?: Beside;
 };
 export type ImportLine = ImportPart & {
   /** At least two parts when the line has separators; only candidates, never a decision. */
@@ -64,7 +70,10 @@ export type ImportLine = ImportPart & {
 
 const LIST_MARKER = /^\s*(?:(?:[-–—*•·▪‣●○◦■□]|\d+[.)])\s+)?(?:\[[ xхXХ✓]?\]\s*)?/u;
 // "Milk 2", "Milk x2", "Milk - 2", "Eggs 2–3": a bare count at the end, after at least one letter.
-const TRAILING_COUNT = new RegExp(`^(.*?\\p{L}.*?)[\\s,]+(?:[-–—x×х*]\\s*)?(${AMOUNT})\\s*$`, 'iu');
+const TRAILING_COUNT = new RegExp(
+  `^(.*?\\p{L}.*?)[\\s,;]+(?:[-–—x×х*]\\s*)?(${AMOUNT})\\s*$`,
+  'iu'
+);
 // "2 eggs", "½ lemon", "3 x eggs"; not a time ("20 min") and not the first number of "3 in 1".
 const LEADING_COUNT = new RegExp(
   `^(${AMOUNT})(?:\\s*[x×х]\\s+|\\s+|(?<=[¼-¾⅐-⅞]))(?!(?:${TIME_UNITS})(?!\\p{L})|\\p{L}{1,2}\\s+\\d)(?=.*\\p{L}{3})`,
@@ -74,7 +83,7 @@ const LEADING_COUNT = new RegExp(
 const BAR_FOR_L = new RegExp(`(${AMOUNT}\\s*)\\|(?![^\\s,;)])`, 'giu');
 // "500 r", "2 1": a unit nobody uses, or a digit that may have been one. Kept as it is written.
 const TRAILING_UNKNOWN = new RegExp(
-  `^(.*?\\p{L}.*?)[\\s,]+(${AMOUNT}\\s*(?!(?:${TIME_UNITS})\\s*$)(?:[¦!\\]]|\\p{L}{1,2}|(?<=\\d\\s+)1))\\s*$`,
+  `^(.*?\\p{L}.*?)[\\s,;]+(${AMOUNT}\\s*(?!(?:${TIME_UNITS})\\s*$)(?:[¦!\\]]|\\p{L}{1,2}|(?<=\\d\\s+)1))\\s*$`,
   'iu'
 );
 const LEADING_UNKNOWN = new RegExp(
@@ -87,105 +96,227 @@ const COUNT_LIKE_L = /^\d+1$/;
 const isCount = (before: string, count: string) =>
   !/^0\d*$/.test(count) && !/[\d\uE000]\s*\p{L}{1,2}$/u.test(before);
 const TO_TASTE =
-  /[\s,(–—-]*(?<!\p{L})(по вкусу|по желанию|to taste|as needed|optional|al gusto|a gusto|opcional|cantidad necesaria|c\/n)(?!\p{L})\)?/iu;
+  /(?<!\p{L})(?:по вкусу|по желанию|to taste|as needed|optional|al gusto|a gusto|opcional|cantidad necesaria|c\/n)(?!\p{L})/iu;
+const EVERY_TO_TASTE = new RegExp(TO_TASTE, 'giu');
 // "2 cups of flour", "600 g de cuello": the word between a quantity and its product.
 const QUANTITY_LINK = /^(?:of|del?)\s+/iu;
 // A digit inside a word, or Cyrillic and Latin letters in one word.
 const MISREAD_WORD = /\p{L}\d+\p{L}|(?=\p{L}*\p{Script=Latin})(?=\p{L}*\p{Script=Cyrillic})\p{L}+/u;
-const EDGE_PUNCTUATION = /^[\s,;:.…+/–—-]+|[\s,;:.…+/–—-]+$/gu;
 const HAS_LETTER = /\p{L}/u;
 /** The words of a line are read without wide gaps, which would also make the patterns slow. */
 const readable = (text: string) => text.replace(LIST_MARKER, '').replace(/\s+/g, ' ');
 
-const withoutTaste = (value: string) => splitProductNameAndNote(value.replace(TO_TASTE, ' '));
-
-/** Stands for a misread number while the rest of the line is read, so that no piece of it is taken. */
+// A line is read once. Every piece of it (a quantity, a bracket, "to taste", a misread number, a link)
+// is a range of the line, and the name and the note are put together from ranges in the order they
+// were written. The patterns look at a mask: a copy of the same length in which the pieces that are
+// already known are covered. A covered piece is never looked for or put back; its text comes from
+// the line by its range.
+/** Covers a misread number: it stays in the name, but no pattern may take a piece of it. */
 const HELD = '\uE000';
+/** Covers what no longer belongs to the name. */
+const TAKEN = '\uE001';
+
+const cover = (mask: string, ranges: TextRange[], sign: string) => {
+  let covered = '';
+  let from = 0;
+  for (const { start, end } of ranges) {
+    covered += mask.slice(from, start) + sign.repeat(end - start);
+    from = end;
+  }
+  return covered + mask.slice(from);
+};
+/** The range without the letters of `edge` at its ends. */
+const within = (text: string, { start, end }: TextRange, edge: string): TextRange => {
+  while (start < end && edge.includes(text[start])) start += 1;
+  while (end > start && edge.includes(text[end - 1])) end -= 1;
+  return { start, end };
+};
+const NAME_EDGE = ` ,;:.…+/–—-${TAKEN}`;
+const SEAM = ' ,;+/–—-';
+
+type Pieces = {
+  /** The line; only `|` after a number has become "l", in its place. */
+  line: string;
+  mask: string;
+  misread: TextRange[];
+  corrected: boolean;
+  /** What goes to the note, in the order it was found; a bracket without its signs. */
+  notes: TextRange[];
+};
+
+/** Finds the pieces that can be told without the words of the name. */
+function piecesOf(typed: string): Pieces {
+  const misread = misreadNumbers(typed);
+  const held = cover(typed, misread, HELD);
+  // One letter for one sign, so every range stays where it is.
+  const read = held.replace(BAR_FOR_L, '$1l');
+  let line = typed;
+  for (let at = read.indexOf('l'); at >= 0; at = read.indexOf('l', at + 1)) {
+    if (held[at] !== 'l') line = `${line.slice(0, at)}l${line.slice(at + 1)}`;
+  }
+
+  // Brackets leave a gap: "1 (400 g) can" is one can. One that is not closed is only a sign.
+  const brackets = bracketRanges(read);
+  let mask = cover(read, brackets, ' ').replace(/[([{})]/g, ' ');
+  const tastes = [...mask.matchAll(EVERY_TO_TASTE)].map(({ index, 0: phrase }) => ({
+    start: index,
+    end: index + phrase.length,
+  }));
+  mask = cover(mask, tastes, TAKEN);
+  const quantities = quantityRanges(mask);
+  mask = cover(
+    mask,
+    quantities.map(({ start, stop }) => ({ start, end: stop })),
+    TAKEN
+  );
+  const outside = brackets.filter(
+    ({ start }) => !quantities.some((quantity) => start >= quantity.start && start < quantity.end)
+  );
+  mask = cover(mask, outside, TAKEN);
+  const inside = outside.map(({ start, end }) => ({ start: start + 1, end: end - 1 }));
+  return {
+    line,
+    mask,
+    misread,
+    corrected: line !== typed,
+    notes: [...tastes, ...quantities, ...inside],
+  };
+}
+
+/** The pieces of a range that nothing has taken, joined with the punctuation that stood there. */
+function nameOf(line: string, mask: string, { start, end }: TextRange): string {
+  let name = '';
+  let between = '';
+  for (const { index, 0: rest } of mask.slice(start, end).matchAll(/[^\uE001]+/gu)) {
+    const from = start + index;
+    const to = from + rest.length;
+    const words = within(line, { start: from, end: to }, SEAM);
+    between += line.slice(from, words.start);
+    if (words.start === words.end) continue;
+    if (name) {
+      // "butter - 50 g + for the tin": what stood on both sides of a piece belonged to it.
+      const signs = between.replaceAll(' ', '');
+      const comma = signs.match(/[,;]/)?.[0];
+      name += comma ? `${comma} ` : signs.length === 1 ? ` ${signs} ` : ' ';
+    }
+    name += line.slice(words.start, words.end);
+    between = line.slice(words.end, to);
+  }
+  return name.replace(/\s+(?=[,;])/gu, '');
+}
+
+/** Ranges of a line in their order; the ones in `run` that follow each other are one phrase. */
+function noteOf(line: string, notes: TextRange[], run: TextRange[] = []): string {
+  const all = [
+    ...notes.map((range) => ({ ...range, own: false })),
+    ...run.map((range) => ({ ...range, own: true })),
+  ];
+  const groups: string[] = [];
+  let phrase = false;
+  for (const { start, end, own } of all.sort((a, b) => a.start - b.start)) {
+    const text = line.slice(start, end).trim();
+    if (!text) continue;
+    if (own && phrase) groups[groups.length - 1] += ` ${text}`;
+    else groups.push(text);
+    phrase = own;
+  }
+  return groups.join(', ');
+}
+const beside = (line: string, notes: TextRange[], run: TextRange[]): Beside => ({
+  text: noteOf(line, [], run),
+  note: noteOf(line, notes, run),
+});
 
 function readPart(typed: string): ImportPart {
   const text = typed.trim();
   if (text.length > MAX_READ_LINE_CHARS) return { text, name: text, unclear: true };
-  const asTyped = readable(text);
-  const misread = misreadNumbers(asTyped);
-  const written = holdNumbers(asTyped, misread);
-  const body = written.replace(BAR_FOR_L, '$1l');
-  let unclear = body !== written || misread.length > 0;
+  const { line, mask, misread, corrected, notes } = piecesOf(readable(text));
+  let unclear = corrected || misread.length > 0;
+  let name = within(mask, { start: 0, end: mask.length }, NAME_EDGE);
 
-  const { name: cleaned, note } = withoutTaste(body);
-  let name = cleaned.replace(EDGE_PUNCTUATION, '');
-  const notes = [note, body.match(TO_TASTE)?.[1]];
-
-  const unknownFirst = name.match(LEADING_UNKNOWN);
-  const first = unknownFirst ?? name.match(LEADING_COUNT);
+  const start = mask.slice(name.start, name.end);
+  const unknownFirst = start.match(LEADING_UNKNOWN);
+  const first = unknownFirst ?? start.match(LEADING_COUNT);
   if (first && !/^0\d/.test(first[1])) {
-    notes.unshift(first[1]);
-    name = name.slice(first[0].length);
+    notes.push({ start: name.start, end: name.start + first[1].length });
+    name = { ...name, start: name.start + first[0].length };
     unclear ||= !!unknownFirst;
   }
-  const unknownLast = name.match(TRAILING_UNKNOWN);
-  const last = unknownLast ?? name.match(TRAILING_COUNT);
+  const rest = mask.slice(name.start, name.end);
+  const unknownLast = rest.match(TRAILING_UNKNOWN);
+  const last = unknownLast ?? rest.match(TRAILING_COUNT);
   if (last && isCount(last[1], last[2])) {
-    notes.splice(-1, 0, last[2]);
-    name = last[1];
+    notes.push({ start: name.end - last[2].length, end: name.end });
+    name = { ...name, end: name.start + last[1].length };
     unclear ||= !!unknownLast || COUNT_LIKE_L.test(last[2]);
   }
 
-  if (!QUANTITY_LINK.test(body)) name = name.replace(QUANTITY_LINK, '');
-  // What stood around a quantity that is now in the note: "butter - 50 g + for the tin".
-  name = name
-    .replace(/(?:\s+[-–—+/]){2,}(?=\s)/gu, '')
-    .replace(/\s+(?=[,;])/gu, '')
-    .replace(EDGE_PUNCTUATION, '');
-  name = name.charAt(0).toLocaleUpperCase('ru') + name.slice(1);
-  // A number from a bracket is in the note, every other one is still among the words.
-  let joined = notes.filter(Boolean).join(', ');
-  for (const { text: number } of misread) {
-    if (name.includes(HELD)) name = name.replace(HELD, () => number);
-    else joined = joined.replace(HELD, () => number);
+  name = within(mask, name, NAME_EDGE);
+  // Only behind a piece that went to the note.
+  if (name.start > 0) {
+    const link = mask.slice(name.start, name.end).match(QUANTITY_LINK)?.[0].length ?? 0;
+    name = within(mask, { ...name, start: name.start + link }, NAME_EDGE);
   }
-  unclear ||= MISREAD_WORD.test(name);
-  const cut = cutOf(name, body);
+  const written = nameOf(line, mask, name);
+  // A misread number at the beginning is not a word.
+  const own =
+    mask[name.start] === HELD
+      ? written
+      : written.charAt(0).toLocaleUpperCase('ru') + written.slice(1);
+  const note = noteOf(line, notes);
+  unclear ||= MISREAD_WORD.test(own);
+  const numbers = misread.filter(({ start }) => mask[start] === HELD);
+  const cut = numbers.length === 0 ? cutOf(line, mask, name, notes) : undefined;
   return {
     text,
-    name: HAS_LETTER.test(name) ? name : text,
-    ...(joined && { note: joined }),
+    name: HAS_LETTER.test(own) ? own : text,
+    ...(note && { note }),
     ...(unclear && { unclear: true as const }),
     ...(cut && { cut }),
+    ...(numbers.length > 0 && {
+      misread: { text: noteOf(line, numbers), note: noteOf(line, [...notes, ...numbers]) },
+    }),
   };
 }
 
-function holdNumbers(text: string, numbers: MisreadNumber[]): string {
-  let held = '';
-  let from = 0;
-  for (const { start, end } of numbers) {
-    held += text.slice(from, start) + HELD;
-    from = end;
-  }
-  return held + text.slice(from);
-}
-
 /** The cut a name consists of; any word that is not about the cut makes it an ordinary name. */
-function cutOf(name: string, body: string): ImportCut | undefined {
+function cutOf(
+  line: string,
+  mask: string,
+  name: TextRange,
+  notes: TextRange[]
+): ImportCut | undefined {
+  const ranges = [...mask.slice(name.start, name.end).matchAll(/[\p{L}\p{N}-]+/gu)].map(
+    ({ index, 0: word }) => ({
+      start: name.start + index,
+      end: name.start + index + word.length,
+      word: fold(word),
+    })
+  );
   // Spanish names the meat first: "cuello de carne de res" is "cuello de res".
-  const words = name.replace(MEAT, '').match(/[\p{L}\p{N}-]+/gu) ?? [];
-  // The name begins with a capital letter, the note goes on as it was typed.
-  if (words[0] && !body.includes(words[0])) {
-    words[0] = words[0].charAt(0).toLocaleLowerCase('ru') + words[0].slice(1);
-  }
-  const folded = words.map(fold);
+  const words = ranges.filter(
+    ({ word }, index) =>
+      !(word === MEAT && MEAT_LINKS.test(ranges[index + 1]?.word)) &&
+      !(MEAT_LINKS.test(word) && ranges[index - 1]?.word === MEAT)
+  );
   const find = <T extends { forms: RegExp }>(list: readonly T[]) =>
-    folded.flatMap((word, index) =>
+    words.flatMap(({ word }, index) =>
       list.filter(({ forms }) => forms.test(word)).map((found) => ({ found, index }))
     );
   const [animals, cuts] = [find(ANIMALS), find(CUTS)];
   if (animals.length !== 1 || cuts.length !== 1) return undefined;
   const [{ found: animal, index: animalAt }] = animals;
   const [{ found: cut, index: cutAt }] = cuts;
-  const isLink = (index: number) => CUT_LINKS.test(folded[index] ?? '');
-  const others = folded.filter((_, index) => index !== animalAt && index !== cutAt);
-  if (others.some((word) => !CUT_LINKS.test(word) && !CUT_DETAILS.test(word))) return undefined;
+  const isLink = (index: number) => CUT_LINKS.test(words[index]?.word ?? '');
+  const others = words.filter((_, index) => index !== animalAt && index !== cutAt);
+  if (others.some(({ word }) => !CUT_LINKS.test(word) && !CUT_DETAILS.test(word))) return undefined;
 
-  const left = (...without: number[]) => words.filter((_, index) => !without.includes(index));
+  const without = (...left: number[]) =>
+    beside(
+      line,
+      notes,
+      words.filter((_, index) => !left.includes(index))
+    );
   const link = isLink(animalAt - 1) ? animalAt - 1 : animalAt;
   const languages = ['ru', 'en', 'es'] as const;
   return {
@@ -193,79 +324,112 @@ function cutOf(name: string, body: string): ImportCut | undefined {
       cut.names[language].map((own) => `${animal.names[language]} ${own}`)
     ),
     animal: animal.names,
-    words: left(animalAt, link).join(' '),
-    details: left(animalAt, link, cutAt, isLink(cutAt - 1) ? cutAt - 1 : cutAt).join(' '),
+    words: without(animalAt, link),
+    details: without(animalAt, link, cutAt, isLink(cutAt - 1) ? cutAt - 1 : cutAt),
     forms: cut.forms,
   };
 }
 
 /**
- * The note a line gets on a product with these names: the cut and its details stay in the note
- * unless the names say them. The window shows it and the route writes it.
+ * The note a line gets on a product with these names: what the name of the line says and they do not,
+ * a cut with its details or a misread number, stays in the note. `note` is the note of the line,
+ * or that note with more behind it. The window shows the result and the route writes it.
  */
 export function noteFor(
-  { cut }: Pick<ImportPart, 'cut'>,
+  part: ImportPart,
   note: string | undefined,
   names: ReadonlyArray<string | null | undefined>
 ): string | undefined {
-  if (!cut) return note;
+  const { cut, misread } = part;
   const named = new Set(names.flatMap((name) => productWords(name ?? '')));
-  const own = [...named].some((word) => cut.forms.test(word)) ? cut.details : cut.words;
-  if (!own || productWords(own).every((word) => named.has(word))) return note;
-  // A note that has been through here once already begins with it.
-  if (note === own || note?.startsWith(`${own}, `)) return note;
-  return note ? `${own}, ${note}` : own;
+  const own = cut
+    ? [...named].some((word) => cut.forms.test(word))
+      ? cut.details
+      : cut.words
+    : misread;
+  if (!own || productWords(own.text).every((word) => named.has(word))) return note;
+  if (note === part.note) return own.note;
+  return note ? `${own.text}, ${note}` : own.text;
 }
 
-// Splits on `;` and on a comma that is not between digits, outside brackets.
-function splitBySeparators(text: string): string[] {
+/** The pieces between `;`, and between commas that are not in a number, outside brackets. */
+function separated(text: string, from: number): TextRange[] {
   const misread = misreadNumbers(text);
-  const pieces: string[] = [];
+  const pieces: TextRange[] = [];
   let depth = 0;
-  let start = 0;
-  for (let index = 0; index < text.length; index += 1) {
+  let start = from;
+  for (let index = from; index <= text.length; index += 1) {
     const letter = text[index];
-    if ('([{'.includes(letter)) depth += 1;
-    else if (')]}'.includes(letter)) depth = Math.max(0, depth - 1);
+    if (letter && '([{'.includes(letter)) depth += 1;
+    else if (letter && ')]}'.includes(letter)) depth = Math.max(0, depth - 1);
     const separates =
-      depth === 0 &&
-      // A comma inside a misread number does not divide: a letter stands where a digit should.
-      !misread.some(({ start: from, end }) => index >= from && index < end) &&
-      (letter === ';' ||
-        (letter === ',' &&
-          !(/\d/.test(text[index - 1] ?? '') && /\d/.test(text[index + 1] ?? ''))));
-    if (separates) {
-      pieces.push(text.slice(start, index));
-      start = index + 1;
-    }
+      index === text.length ||
+      (depth === 0 &&
+        // A comma inside a misread number does not divide: a letter stands where a digit should.
+        !misread.some((number) => index >= number.start && index < number.end) &&
+        (letter === ';' ||
+          (letter === ',' &&
+            !(/\d/.test(text[index - 1] ?? '') && /\d/.test(text[index + 1] ?? '')))));
+    if (!separates) continue;
+    const piece = text.slice(start, index).trimEnd();
+    const gap = piece.length - piece.trimStart().length;
+    if (piece) pieces.push({ start: start + gap, end: start + piece.length });
+    start = index + 1;
   }
-  return [...pieces, text.slice(start)].map((piece) => piece.trim()).filter(Boolean);
+  return pieces;
 }
 
-function namesProduct(piece: string): boolean {
-  const text = readable(piece);
-  return HAS_LETTER.test(withoutTaste(holdNumbers(text, misreadNumbers(text))).name);
+const namesProduct = (piece: string) => HAS_LETTER.test(piecesOf(readable(piece)).mask);
+
+/** The products a line may stand for, as ranges of it. */
+function partRanges(text: string): TextRange[] {
+  const parts: Array<TextRange & { named: boolean }> = [];
+  for (const piece of separated(text, text.match(LIST_MARKER)?.[0].length ?? 0)) {
+    const named = namesProduct(text.slice(piece.start, piece.end));
+    const before = parts.at(-1);
+    // "milk, 2 pcs" and "2 pcs, milk": a piece without a name is a note of its neighbour.
+    if (before && !(named && before.named)) {
+      before.end = piece.end;
+      before.named ||= named;
+    } else parts.push({ ...piece, named });
+  }
+  return parts;
 }
 
 /** One line as typed: "Kefir 1,5 l" stays one product, "milk, bread 2 pcs" also has two parts. */
 export function parseImportLine(typed: string): ImportLine {
   const line = readPart(typed);
   if (line.text.length > MAX_READ_LINE_CHARS) return { ...line, parts: [] };
-  const parts: string[] = [];
-  for (const piece of splitBySeparators(line.text.replace(LIST_MARKER, ''))) {
-    // "milk, 2 pcs": a piece without a name is a note of the piece before it.
-    if (parts.length > 0 && !namesProduct(piece)) parts[parts.length - 1] += `, ${piece}`;
-    else parts.push(piece);
-  }
-  return { ...line, parts: parts.length > 1 ? parts.map(readPart) : [] };
+  const parts = partRanges(line.text);
+  return {
+    ...line,
+    parts:
+      parts.length > 1 ? parts.map(({ start, end }) => readPart(line.text.slice(start, end))) : [],
+  };
 }
+
+const LINE_BREAK = /\r\n|\r|\n/;
 
 /** The lines of a text; a line without a letter (a divider, a page number) is not a product. */
 export function parseImportText(text: string): ImportLine[] {
   return text
-    .split(/\r\n|\r|\n/)
+    .split(LINE_BREAK)
     .filter((line) => HAS_LETTER.test(line))
     .map(parseImportLine);
+}
+
+// "180°", "1:20", "20′". The sign of a Spanish ordinal, often typed for degrees, counts as a letter.
+const BARE_DETAIL = /\d\s*(?:[°º˚′'℃℉]|:\d{2}(?!\d))/u;
+/** A temperature or a time without a word: the window shows it as left out, the route has no such line. */
+export const isBareDetail = (line: string) =>
+  BARE_DETAIL.test(line) && !HAS_LETTER.test(line.replaceAll('º', ' '));
+
+/** The lines of a text the window shows, as typed: those of `parseImportText` and bare details. */
+export function previewLines(text: string): string[] {
+  return text
+    .split(LINE_BREAK)
+    .filter((line) => HAS_LETTER.test(line) || isBareDetail(line))
+    .map((line) => line.trim());
 }
 
 /**
@@ -282,8 +446,10 @@ export function importLineAt(
   const typed = text.slice(start, end);
   if (!HAS_LETTER.test(typed)) return null;
   const line = parseImportLine(typed);
-  const before = parseImportLine(text.slice(start, caret)).parts.length;
-  return { start, end, line, part: Math.min(Math.max(before, 1), line.parts.length || 1) - 1 };
+  const at = caret - start - (typed.length - typed.trimStart().length);
+  const part =
+    line.parts.length > 0 ? partRanges(line.text).findLastIndex((range) => range.start < at) : 0;
+  return { start, end, line, part: Math.max(part, 0) };
 }
 
 const HEADINGS = [

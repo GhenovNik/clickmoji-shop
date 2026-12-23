@@ -258,7 +258,7 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
   `pick` is `{ productId, variantId }` of a visible card; `confirmation` is
   `{ name, rejected, draft? }` as in `smart-create`. A malformed or repeated entry gets `400`
 - Response: `{ message, results: { added, created, unresolved, emojiOffer? } }`. Each entry of
-  `unresolved` has the line, its cards or draft, and a `kind`: `exact`, `similar`, `split`, `new`,
+  `unresolved` has the line, its note, `noteToWrite` when a new product gets another note, its cards or draft, and a `kind`: `exact`, `similar`, `split`, `new`,
   `unavailable` (not parsed yet: limit, budget, not configured, a failure before the call), `unknown`
   (a call was started and its result is not there, for example after a `503` or a timeout of the
   provider; the answer is `200` even when no line was added), `unrecognized`, `limit` (the user may not create more products)

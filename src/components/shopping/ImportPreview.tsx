@@ -90,7 +90,7 @@ function Row({
   const editId = useId();
   const locale = useLocale();
   const t = useTranslations('lists.importModal');
-  const { key, line, out, card, single } = row;
+  const { key, line, out, card, single, bare } = row;
   const open = editing && !out;
   const parts = rowParts(row);
   const label = parts.map(({ name }) => name).join(', ') || row.source;
@@ -104,7 +104,7 @@ function Row({
 
   return (
     <li
-      className={`rounded-lg border px-3 pt-2.5 pb-0.5 ${
+      className={`rounded-lg border px-3 pt-2.5 ${bare ? 'pb-2.5' : 'pb-0.5'} ${
         out
           ? 'border-dashed border-gray-300 bg-gray-50'
           : row.check
@@ -128,13 +128,13 @@ function Row({
             />
           ))}
           {card && <p className="text-sm text-green-800">{t('fromCatalog')}</p>}
-          {row.check && (
-            <p className="flex items-start gap-1.5 text-sm text-amber-900">
-              <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-              <span className="min-w-0 wrap-break-word">{t('checkRow', { text: row.source })}</span>
-            </p>
-          )}
         </div>
+      )}
+      {row.check && (
+        <p className="mt-1 flex items-start gap-1.5 text-sm text-amber-900">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 wrap-break-word">{t('checkRow', { text: row.source })}</span>
+        </p>
       )}
       {open && (
         <div className="mt-2">
@@ -224,22 +224,24 @@ function Row({
           </>
         )}
         {/* One button for both, so that keyboard focus stays on the row. */}
-        <button
-          key="keep"
-          type="button"
-          disabled={disabled}
-          onClick={() => {
-            setEditing(false);
-            onChange(key, {
-              decided: out ? 'in' : 'out',
-              ...(!line && { text: row.source, card: undefined, single: undefined }),
-            });
-          }}
-          aria-label={`${t(out ? 'bringBack' : 'leaveOut')}: ${label}`}
-          className={quiet}
-        >
-          {t(out ? 'bringBack' : 'leaveOut')}
-        </button>
+        {!bare && (
+          <button
+            key="keep"
+            type="button"
+            disabled={disabled}
+            onClick={() => {
+              setEditing(false);
+              onChange(key, {
+                decided: out ? 'in' : 'out',
+                ...(!line && { text: row.source, card: undefined, single: undefined }),
+              });
+            }}
+            aria-label={`${t(out ? 'bringBack' : 'leaveOut')}: ${label}`}
+            className={quiet}
+          >
+            {t(out ? 'bringBack' : 'leaveOut')}
+          </button>
+        )}
       </div>
       {single && !out && line && line.parts.length > 1 && (
         <p className="text-sm text-gray-600">{t('oneItem')}</p>

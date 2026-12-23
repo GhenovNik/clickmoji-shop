@@ -28,6 +28,7 @@ const recipes: Record<Language, Recipe> = {
       'Приготовление:',
       '1. Нарежьте мясо и обжарьте 10 минут.',
       '2. Запекайте при 180 °C около часа.',
+      '180°',
     ].join('\n'),
     rows: ['Свиная шея — 600 г', 'Картофель — 1–1,5 кг', 'Лук — 2 шт', 'Сметана — 3 ст. л.'],
     edited: 'Лук 3 шт',
@@ -47,6 +48,7 @@ const recipes: Record<Language, Recipe> = {
       'Method:',
       '1. Slice the meat and fry it for 10 minutes.',
       '2. Bake at 180 °C for about an hour.',
+      '180°',
     ].join('\n'),
     rows: ['Pork neck — 600 g', 'Potato — 1 1/2 kg', 'Onion — 2 pcs', 'Sour cream — ½ cup'],
     edited: 'Onion 3 pcs',
@@ -66,6 +68,7 @@ const recipes: Record<Language, Recipe> = {
       'Preparación:',
       '1. Corta la carne y fríela 10 minutos.',
       '2. Hornea a 180 °C durante una hora.',
+      '180°',
     ].join('\n'),
     rows: [
       'Cuello de cerdo — 600 g',
@@ -150,15 +153,21 @@ for (const language of ['ru', 'en', 'es'] as const) {
     await page.keyboard.press('Enter');
 
     await expect(dialog.getByText(copy.previewTitle)).toBeFocused();
-    await expect(rows).toHaveCount(11);
+    await expect(rows).toHaveCount(12);
     await snapshot(page, testInfo, `preview-${language}`);
+    // A temperature without a word is no product: left out before the switch is touched.
+    const heat = rows.filter({ hasText: copy.leftOut });
+    await expect(heat).toHaveText([`180° (${copy.leftOut})`]);
+    await expect(heat.getByRole('button')).toHaveCount(0);
+    await heat.scrollIntoViewIfNeeded();
+    await snapshot(page, testInfo, `temperature-${language}`);
 
     await tabTo(page, dialog.getByRole('switch', { name: copy.onlyIngredients }));
     await page.keyboard.press('Space');
-    await expect(rows.filter({ hasText: copy.leftOut })).toHaveCount(6);
+    await expect(rows.filter({ hasText: copy.leftOut })).toHaveCount(7);
     for (const row of recipe.rows) await expect(rows.filter({ hasText: row })).toHaveCount(1);
     await expect(dialog.getByRole('status')).toHaveText(
-      copy.previewCount.replace('{count}', '5').replace('{total}', '11')
+      copy.previewCount.replace('{count}', '5').replace('{total}', '12')
     );
     await snapshot(page, testInfo, `switched-on-${language}`);
     await rows.nth(3).scrollIntoViewIfNeeded();

@@ -196,6 +196,20 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
       }
     );
 
+    it('a new product from the AI gets the cut in its note once', async () => {
+      const draft = { nameRu: 'Свинина', nameEn: 'Pork', categoryName: `Shelf ${tag}` };
+      provider.reply = JSON.stringify([{ line: 1, ...draft, note: 'охлаждённая' }]);
+      open('600 г свиная шея');
+      review();
+      press(copy().import);
+      const create = await screen.findByRole('button', { name: copy().createOne });
+      const note = 'шея, 600 г, охлаждённая';
+      expect(screen.getByText(new RegExp(`- ${note}$`))).toBeVisible();
+      fireEvent.click(create);
+      await screen.findByText(new RegExp(copy().createdTitle));
+      expect(await items()).toEqual([['Свинина', null, note]]);
+    });
+
     it('a card with the words as typed goes before both', async () => {
       await product(pork, ['Шея', 'Neck', 'Cuello']);
       await product(['Свиная шея', 'Pork neck roast', 'Cuello asado']);
@@ -220,14 +234,40 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
     );
   });
 
+  const takeCard = async (name = 'Молоко') => {
+    editFirst();
+    // Its category is in the name too: other suites may have products named alike.
+    const card = new RegExp(`^${name}\\s*Полка`);
+    fireEvent.click(await screen.findByRole('button', { name: card }));
+    await screen.findByText(copy().fromCatalog);
+  };
+
+  describe('FR-4: nothing of a line is lost with a taken card', () => {
+    it.each([
+      ['Соль (1/2, по вкусу)', 'Соль', '1/2, по вкусу', '1/2, по вкусу', false],
+      // The second number is still among the words, so the card would take it away.
+      ['Молоко (5OO мл) 2OO мл', 'Молоко 2OO мл', '5OO мл', '5OO мл, 2OO мл', true],
+    ])('"%s"', async (text, name, note, written, unclear) => {
+      const [card] = name.split(' ');
+      await product(card === 'Соль' ? ['Соль', 'Salt', 'Sal'] : milk);
+      open(text);
+      review();
+      const row = () => screen.getAllByRole('listitem')[0];
+      const marked = copy().checkRow.replace('{text}', text);
+      expect(row().querySelector('p')?.textContent).toBe(`${name} — ${note}`);
+      expect(row().textContent?.includes(marked)).toBe(unclear);
+      await takeCard(card);
+      expect(row().querySelector('p')?.textContent).toBe(`${card} — ${written}`);
+      expect(row().textContent?.includes(marked)).toBe(unclear);
+      press(copy().import);
+      await screen.findByText(copy().doneTitle);
+      expect(await items()).toEqual([[card, null, written]]);
+      expect(provider.prompts).toEqual([]);
+    });
+  });
+
   describe('AC-3: a cancel', () => {
     const text = 'Молоко 2 л\nЯйца 10';
-    const takeCard = async () => {
-      editFirst();
-      // Its category is in the name too: other suites may have products named alike.
-      fireEvent.click(await screen.findByRole('button', { name: /^Молоко\s*Полка/ }));
-      await screen.findByText(copy().fromCatalog);
-    };
     const stages: Array<[string, () => void | Promise<void>]> = [
       ['in the text', () => {}],
       [

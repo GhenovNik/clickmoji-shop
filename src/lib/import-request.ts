@@ -62,7 +62,10 @@ export type ImportIssue = {
   text: string;
   /** The product words of the line; a confirmation names them. */
   name: string;
+  /** The note of the line, with what the AI added; a choice repeats it as it is. */
   note?: string;
+  /** The note as it will be written with the new product, when that differs. */
+  noteToWrite?: string;
   kind: ImportIssueKind;
   cards: ProductCard[];
   /** Ids the person has already rejected for this name; the next confirmation repeats them. */

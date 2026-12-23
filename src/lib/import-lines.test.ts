@@ -22,6 +22,10 @@ describe('parseImportLine (AGE-1979, FR-9)', () => {
     ['Молоко,', 'Молоко', undefined],
     ['творог (5%, 200 г)', 'Творог', '5%, 200 г'],
     ['2 шт', '2 шт', '2 шт'],
+    ['сливки 33%', 'Сливки', '33%'],
+    ['Молоко (2.5%)', 'Молоко', '2.5%'],
+    ['Хлеб белый', 'Хлеб белый', undefined],
+    ['Сыр 2 шт. (50%)', 'Сыр', '2 шт, 50%'],
   ])('reads "%s" as one product', (text, name, note) => {
     const line = parseImportLine(text);
     expect(line).toMatchObject({ text, name, parts: [] });
@@ -76,6 +80,10 @@ describe('the line under the caret', () => {
     expect(importLineAt(text, text.indexOf('чай') - 1)).toBeNull();
     expect(importLineAt('', 0)).toBeNull();
     expect(importLineAt('12\nмолоко', 1)).toBeNull();
+    // Before the first letter of a part the caret is still behind the one before it.
+    const indented = '  - сыр, хлеб';
+    expect(importLineAt(indented, indented.indexOf('хлеб'))?.part).toBe(0);
+    expect(importLineAt(indented, indented.indexOf('хлеб') + 1)?.part).toBe(1);
   });
 });
 
@@ -89,7 +97,7 @@ describe('cuts of meat (AGE-2096, FR-5)', () => {
   it.each([
     ['свиная шея 600 г', 'Свинина', 'шея, 600 г', ['Свинина', 'Pork', 'Шея', 'Neck']],
     ['Pork neck 600 g', 'Pork', 'neck, 600 g', ['Свинина', 'Pork', 'Шея', 'Neck']],
-    ['600 g de cuello de cerdo', 'Cerdo', 'cuello, 600 g', ['Cerdo', 'Cuello']],
+    ['600 g de cuello de cerdo', 'Cerdo', '600 g, cuello', ['Cerdo', 'Cuello']],
     ['Говяжья вырезка 1 кг', 'Говядина', 'вырезка, 1 кг', ['Говяжья вырезка']],
     ['Lamb leg', 'Lamb', 'leg', ['Lamb', 'Leg']],
     ['cuello de res 600 g', 'Carne de res', 'cuello, 600 g', ['Carne de res', 'Cuello']],
@@ -100,7 +108,6 @@ describe('cuts of meat (AGE-2096, FR-5)', () => {
     const line = parseImportLine(text);
     expect(Object.values(line.cut!.animal)).toContain(animal);
     expect(noteFor(line, line.note, [animal])).toBe(note);
-    expect(noteFor(line, note, [animal])).toBe(note);
     expect(noteFor(line, line.note, whole)).toBe(line.note);
   });
 
@@ -108,6 +115,10 @@ describe('cuts of meat (AGE-2096, FR-5)', () => {
     const line = parseImportLine('Свиная шея без кости 1 кг');
     expect(noteFor(line, line.note, ['Свинина'])).toBe('шея без кости, 1 кг');
     expect(noteFor(line, line.note, ['Свинина', 'Шея'])).toBe('без кости, 1 кг');
+    // The AI may have added something to the note of the line.
+    expect(noteFor(line, '1 кг, охлаждённая', ['Свинина'])).toBe(
+      'шея без кости, 1 кг, охлаждённая'
+    );
   });
 
   it.each([

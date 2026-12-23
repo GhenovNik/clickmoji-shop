@@ -54,32 +54,31 @@ export function normalizeProductName(value: string): string {
   );
 }
 
-/** The quantities and attributes of a line, kept in the order they were written. */
-export function extractProductNote(value: string): string | undefined {
-  // A bracketed group is kept whole below, so its quantities are not listed twice.
-  const outside = value.replace(PARENTHETICAL_PATTERN, ' ');
-  const found = [...outside.matchAll(QUANTITY_PATTERN)].map((match) =>
-    collapse(match.groups?.quantity ?? '')
-  );
-  for (const match of value.matchAll(PARENTHETICAL_PATTERN)) {
-    found.push(collapse(match[1]));
+/** A piece of a text: `[start, end)`. */
+export type TextRange = { start: number; end: number };
+
+/** The quantities of a text, in order; `stop` is behind the full stop that ends an abbreviation. */
+export function quantityRanges(text: string): Array<TextRange & { stop: number }> {
+  return [...text.matchAll(QUANTITY_PATTERN)].map(({ index, 0: whole, groups }) => ({
+    start: index,
+    end: index + (groups?.quantity.length ?? 0),
+    stop: index + whole.length,
+  }));
+}
+
+/** The outermost closed brackets of a text, in order; one that is never closed is not among them. */
+export function bracketRanges(text: string): TextRange[] {
+  const open: number[] = [];
+  const found: TextRange[] = [];
+  for (let index = 0; index < text.length; index += 1) {
+    if ('([{'.includes(text[index])) open.push(index);
+    else if (')]}'.includes(text[index]) && open.length > 0) {
+      const start = open.pop()!;
+      while (found.length > 0 && found[found.length - 1].start > start) found.pop();
+      found.push({ start, end: index + 1 });
+    }
   }
-  const unique = [...new Set(found.filter(Boolean))];
-  return unique.length > 0 ? unique.join(', ') : undefined;
-}
-
-/** The shopper's own word(s), cleaned and with the first letter capitalised. */
-export function cleanProductName(value: string): string {
-  const cleaned = collapse(
-    // Brackets first: "1 (400 g) can" is one can.
-    value.replace(PARENTHETICAL_PATTERN, ' ').replace(QUANTITY_PATTERN, ' ')
-  );
-  if (!cleaned) return '';
-  return cleaned.charAt(0).toLocaleUpperCase('ru') + cleaned.slice(1);
-}
-
-export function splitProductNameAndNote(value: string): { name: string; note?: string } {
-  return { name: cleanProductName(value), note: extractProductNote(value) };
+  return found;
 }
 
 export function mergeNotes(...notes: Array<string | undefined>): string | undefined {

@@ -268,6 +268,55 @@ describe('a row', () => {
     });
   });
 
+  it('keeps its edit when an equal line above it is taken out of the text', async () => {
+    const { copy, rows, press, pressIn, edit, review } = open('en');
+    review('Milk\nBread\nMilk');
+    for (const [index, value] of [
+      [0, 'Milk 1 l'],
+      [2, 'Milk 2 l'],
+    ] as const) {
+      pressIn(rows()[index], copy.editRow);
+      edit(rows()[index], value);
+      pressIn(rows()[index], copy.editDone);
+    }
+    press(copy.backToText);
+    review('Bread\nMilk');
+    press(copy.import);
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0].text).toBe('Bread\nMilk 2 l');
+  });
+
+  it('is marked when nobody can tell whose edit it keeps, until the person acts on it', () => {
+    const { copy, rows, press, pressIn, edit, review } = open('en');
+    review('Milk\nMilk');
+    for (const index of [0, 1]) {
+      pressIn(rows()[index], copy.editRow);
+      edit(rows()[index], `Milk ${index + 1} l`);
+      pressIn(rows()[index], copy.editDone);
+    }
+    press(copy.backToText);
+    review('Milk');
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toHaveTextContent('Check this line. In the text: Milk');
+    pressIn(rows()[0], copy.leaveOut);
+    expect(rows()[0]).not.toHaveTextContent('Check this line');
+  });
+
+  it.each(locales)('with only a temperature is in sight and never sent (%s)', async (locale) => {
+    const { copy, rows, press, review, onlyIngredients } = open(locale);
+    review('180°');
+    expect(screen.getByRole('alert')).toHaveTextContent(copy.noLines);
+    review('180°\n---\nMilk 2 l');
+    expect(rows()).toHaveLength(2);
+    expect(rows()[0]).toHaveTextContent(`180° (${copy.leftOut})`);
+    expect(within(rows()[0]).queryByRole('button')).toBeNull();
+    onlyIngredients();
+    expect(rows()[0]).toHaveTextContent(`180° (${copy.leftOut})`);
+    press(copy.import);
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0].text).toBe('Milk 2 l');
+  });
+
   it('that may be misread shows the original and stays marked with the ingredients only', () => {
     const { rows, onlyIngredients, review } = open('en');
     review('Milk 2 |\nEggs 10');

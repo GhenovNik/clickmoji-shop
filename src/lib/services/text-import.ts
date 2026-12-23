@@ -197,14 +197,16 @@ function issue(
   { note: ownNote, ...extra }: Partial<ImportIssue> = {}
 ): ImportIssue {
   const { line, choice } = task;
-  let note = ownNote ?? noteOf(task);
-  // Shown as it will be written with the new product; for a card that depends on the card taken.
-  if (extra.draft && cards.length === 0) note = noteFor(line, note, draftNames(extra.draft));
+  const note = ownNote ?? noteOf(task);
+  // With the new product; for a card it depends on the card taken.
+  const noteToWrite =
+    extra.draft && cards.length === 0 ? noteFor(line, note, draftNames(extra.draft)) : note;
   return {
     line: task.index,
     text: line.text,
     name: line.name,
     ...(note && { note }),
+    ...(noteToWrite !== note && { noteToWrite }),
     kind,
     cards,
     rejected: choice?.confirmation?.rejected ?? [],

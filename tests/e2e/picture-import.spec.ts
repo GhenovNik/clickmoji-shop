@@ -214,6 +214,18 @@ for (const language of ['ru', 'en', 'es'] as const) {
   });
 }
 
+test('a count read right from a picture is not marked @smoke', async ({ page }) => {
+  test.setTimeout(120_000);
+  const window = await openWindow(page, 'en');
+  await window.file.setInputFiles(picture('list-en-count.png'));
+  await expect(window.dialog.getByText(window.copy.pictureDone)).toBeVisible(READING);
+  expect(await window.field.inputValue()).toMatch(/^Eggs 10$/im);
+  await window.review.click();
+  const eggs = window.row(/^Eggs — 10$/i);
+  await expect(eggs).toHaveCount(1);
+  await expect(eggs).not.toContainText(window.copy.checkRow.replace('{text}', ''));
+});
+
 test('reads a 48-megapixel phone photo that is upright only by its EXIF orientation @smoke', async ({
   page,
 }) => {

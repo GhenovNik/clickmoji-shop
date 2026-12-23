@@ -1,13 +1,16 @@
 import {
+  isBareDetail,
   noteFor,
   parseImportLine,
   parseImportText,
+  previewLines,
   readIngredients,
   type ImportLine,
   type ImportPart,
 } from '@/lib/import-lines';
 import type { ImportLineChoice } from '@/lib/import-request';
-import { cardNames, type ProductCard } from '@/lib/product-card';
+import { matchLines } from '@/lib/match-lines';
+import { cardId, cardNames, type ProductCard } from '@/lib/product-card';
 
 // The rows of the import preview (AGE-2096, FR-1..FR-3): what the person has decided about every
 // line of the text before anything is sent. The lines are read by import-lines.ts, as on the server.
@@ -25,10 +28,32 @@ export type PreviewRow = {
   single?: true;
   /** An existing card the person took for the row. */
   card?: ProductCard;
+  /** The text was changed, and nobody can tell whether this decision was about this line. */
+  unsure?: true;
 };
 
 /** A row as it is shown and sent; `line` is null while an edited row names nothing. */
-export type ShownRow = PreviewRow & { line: ImportLine | null; out: boolean; check: boolean };
+export type ShownRow = PreviewRow & {
+  line: ImportLine | null;
+  out: boolean;
+  check: boolean;
+  /** Only a temperature or a time: left out for good, since the import has no such line. */
+  bare: boolean;
+};
+
+/** What the person did with a line, as one text to compare; empty when nothing. */
+function decisionOf(rows: PreviewRow[]): string {
+  const [{ source, text, decided, single, card }, ...more] = rows;
+  if (more.length === 0 && text === source && !decided && !single && !card) return '';
+  return JSON.stringify(
+    rows.map((row) => [
+      row.text,
+      row.decided,
+      row.single,
+      row.card && [row.card.id, cardId(row.card)],
+    ])
+  );
+}
 
 /** The rows of a text. A line that was there before keeps what the person did with it. */
 export function previewRows(
@@ -36,30 +61,41 @@ export function previewRows(
   former: PreviewRow[],
   newKey: () => number
 ): PreviewRow[] {
-  const lines = new Map<number, PreviewRow[]>();
-  for (const row of former) lines.set(row.origin, [...(lines.get(row.origin) ?? []), row]);
-  const kept = new Map<string, PreviewRow[][]>();
-  for (const rows of [...lines.values()].reverse()) {
-    kept.set(rows[0].source, [...(kept.get(rows[0].source) ?? []), rows]);
+  const origins = new Map<number, PreviewRow[]>();
+  for (const row of former) {
+    const rows = origins.get(row.origin);
+    if (rows) rows.push(row);
+    else origins.set(row.origin, [row]);
   }
-  return parseImportText(text).flatMap(({ text: source }, origin) => {
-    const rows = kept.get(source)?.pop();
-    if (!rows) return [{ key: newKey(), origin, source, text: source }];
-    return rows.map((row) => ({ ...row, origin }));
+  const before = [...origins.values()];
+  const after = previewLines(text);
+  const matches = matchLines(
+    before.map(([{ source }]) => source),
+    after,
+    before.map(decisionOf)
+  );
+  return after.flatMap((source, origin): PreviewRow[] => {
+    const { from, unsure } = matches[origin];
+    if (from === null) return [{ key: newKey(), origin, source, text: source }];
+    return before[from].map((row) => ({ ...row, origin, ...(unsure && { unsure }) }));
   });
 }
 
 export function showRows(rows: PreviewRow[], onlyIngredients: boolean): ShownRow[] {
   // The rules look at the text as it was: an edited heading still stands above its ingredients.
-  const sources = new Map(rows.map(({ origin, source }) => [origin, source]));
+  const sources = new Map(
+    rows.filter(({ source }) => !isBareDetail(source)).map(({ origin, source }) => [origin, source])
+  );
   const verdicts = readIngredients([...sources.values()].map(parseImportLine));
   const verdictOf = new Map([...sources.keys()].map((origin, index) => [origin, verdicts[index]]));
   return rows.map((row) => {
+    const bare = !sources.has(row.origin);
     const line = parseImportText(row.text).at(0) ?? null;
     const verdict = onlyIngredients && !row.decided ? verdictOf.get(row.origin) : undefined;
-    const out = row.decided ? row.decided === 'out' : !!verdict?.out;
+    const out = bare || (row.decided ? row.decided === 'out' : !!verdict?.out);
     const unclear = !!line && [line, ...line.parts].some((part) => part.unclear);
-    return { ...row, line, out, check: !out && (unclear || !!verdict?.check) };
+    const check = !!row.unsure || (!out && (unclear || !!verdict?.check));
+    return { ...row, line: bare ? null : line, out, check, bare };
   });
 }
 

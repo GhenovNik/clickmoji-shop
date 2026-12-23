@@ -1,12 +1,14 @@
-// Draws the three test pictures of a shopping list. Everything in them is invented here: the text,
+// Draws the test pictures of a shopping list. Everything in them is invented here: the text,
 // the layout and the "paper"; only the letters are drawn with a font installed on the machine.
 // The files are committed, so this runs only by hand: node tests/e2e/fixtures/pictures/make.mjs
+// The noise of list-en.jpg is random: keep the committed file unless it is meant to change.
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 
 const lines = {
   ru: ['Молоко 2 л', 'Хлеб белый 1 шт', 'Яблоки 1,5 кг', 'Помидоры 500 г', 'Сыр 300 г'],
   en: ['Milk 2 l', 'White bread 1 pc', 'Apples 1.5 kg', 'Tomatoes 500 g', 'Butter 250 g'],
+  count: ['Eggs 10', 'Rice 1 kg', 'Tomatoes 500 g'],
   es: ['Leche 2 l', 'Pan blanco 1 ud', 'Manzanas 1,5 kg', 'Tomates 500 g', 'Queso 300 g'],
 };
 const text = (rows, { x, y, step, size, color }) =>
@@ -72,3 +74,15 @@ await sharp(
 )
   .png({ palette: true })
   .toFile(file('list-es.png'));
+
+// A screenshot with a bare count that ends in 0, which must not look misread.
+await sharp(
+  svg(
+    750,
+    540,
+    `<rect width="750" height="540" fill="#ffffff"/><rect width="750" height="90" fill="#f2f2f7"/>
+    ${text(lines.count, { x: 48, y: 190, step: 110, size: 42, color: '#1c1c1e' })}`
+  )
+)
+  .png({ palette: true })
+  .toFile(file('list-en-count.png'));

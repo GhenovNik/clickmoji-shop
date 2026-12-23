@@ -47,7 +47,7 @@ const examples: Record<string, Example[]> = {
     ['Eggs 3', 'Eggs', '3', 'in'],
     ['3 eggs', 'Eggs', '3', 'in'],
     ['a pinch of salt', 'Salt', 'a pinch', 'in'],
-    ['1 (400 g) can tomatoes', 'Tomatoes', '1 can, 400 g', 'in'],
+    ['1 (400 g) can tomatoes', 'Tomatoes', '1 (400 g) can', 'in'],
     ['Black pepper to taste', 'Black pepper', 'to taste', 'in'],
     ['Milk 2 l', 'Milk', '2 l', 'in'],
   ],
@@ -195,7 +195,7 @@ const examples: Record<string, Example[]> = {
     ['Roast beef', 'Roast beef', none, 'check'],
     ['Picadillo 500 g', 'Picadillo', '500 g', 'in'],
     ['Corte de cerdo', 'Corte de cerdo', none, 'check'],
-    ['Лук (нарезать) 1 шт', 'Лук', '1 шт, нарезать', 'check'],
+    ['Лук (нарезать) 1 шт', 'Лук', 'нарезать, 1 шт', 'check'],
   ],
   'time, temperature and servings': [
     ['Время приготовления: 40 минут', 'Время приготовления: 40 минут', none, 'out'],

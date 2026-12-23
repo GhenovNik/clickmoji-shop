@@ -354,14 +354,22 @@ the route will do. The word lists are closed and live in `src/lib/import-words.t
 quantity are in `src/lib/product-name.ts`. No rule calls the AI. The table of examples is
 `src/lib/import-examples.test.ts`.
 
+- A line is read once. A quantity, a bracket, "to taste", a misread number or a link is a range of the
+  line, and the name and the note are put together from ranges, so every word and number of the line
+  is in one of them once, in the written order (`src/lib/import-lines.property.test.ts`).
 - A quantity goes to the note as it is written. The one correction is a lone `|` after a number, which
   is the letter "l" misread from a picture. A row that may be misread is marked, never repaired.
   A number with letters for digits ("5OO g", `src/lib/import-misread.ts`) stays among the words whole.
+  When a card or a new product gives the name, such a number goes to the note (`noteFor`).
 - A line above 1,000 characters is not taken to pieces, and a text above 20,000 characters is not
   reviewed: the window asks to shorten it.
 - "Ingredients only" (`readIngredients`) leaves out headings, steps, times, temperatures and servings.
   A line the rules are not sure about stays in and is marked. The route does not know the switch: it
   gets only the rows the person left in.
+- When the text is changed after the preview, `src/lib/match-lines.ts` finds the former line of each
+  line by order and neighbours, and the decisions stay with it. If the text does not tell which of
+  several equal lines is gone, one decision is kept and the row is marked.
+- A temperature or a time without a letter ("180°") is shown as left out and is never sent.
 - A cut of pork, beef or lamb (`CUTS`) without an exact card for the typed words gets the exact card of
   the animal with the cut, usually a variant, else the animal with the cut in the note (`noteFor`).
   Poultry, offal and minced meat are products of their own and are not in the list.

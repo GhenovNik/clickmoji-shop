@@ -8,7 +8,12 @@ import { usePictureText } from '@/hooks/usePictureText';
 import type { Locale } from '@/i18n/config';
 import { PendingEmojiActions } from '@/components/products/PendingEmojiActions';
 import Modal, { ModalBody, ModalFooter } from '@/components/ui/Modal';
-import { MAX_IMPORT_TEXT_CHARS, MAX_REVIEW_TEXT_CHARS, parseImportText } from '@/lib/import-lines';
+import {
+  isBareDetail,
+  MAX_IMPORT_TEXT_CHARS,
+  MAX_REVIEW_TEXT_CHARS,
+  parseImportText,
+} from '@/lib/import-lines';
 import {
   newImportRequestId,
   type ImportedProduct,
@@ -274,10 +279,9 @@ export default function ImportListModal({
       return;
     }
     const next = previewRows(text, former, newKey);
-    setError(
-      next.length > 0 ? '' : t(text.trim() ? 'importModal.noLines' : 'importModal.emptyText')
-    );
-    if (next.length > 0) setRows(next);
+    const found = next.some(({ source }) => !isBareDetail(source));
+    setError(found ? '' : t(text.trim() ? 'importModal.noLines' : 'importModal.emptyText'));
+    if (found) setRows(next);
   };
   const handleBack = () => {
     setFormer(rows ?? []);
@@ -380,7 +384,9 @@ export default function ImportListModal({
               onBack={handleBack}
               onChange={(key, change) =>
                 changeRows((current) =>
-                  current.map((row) => (row.key === key ? { ...row, ...change } : row))
+                  current.map((row) =>
+                    row.key === key ? { ...row, unsure: undefined, ...change } : row
+                  )
                 )
               }
               onDivide={handleDivide}

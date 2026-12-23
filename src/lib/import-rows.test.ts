@@ -1,0 +1,164 @@
+import { describe, expect, it } from 'vitest';
+import { productCard } from '@/test/product-cards';
+import { MAX_REVIEW_TEXT_CHARS } from './import-lines';
+import { divideRow, previewRows, rowsToSend, showRows, type PreviewRow } from './import-rows';
+
+// AGE-2096, FR-1: what a person did with a line stays with that line when the text is changed.
+
+let keys = 0;
+const newKey = () => keys++;
+const rowsOf = (lines: string[], former: PreviewRow[] = []) =>
+  previewRows(lines.join('\n'), former, newKey);
+const sent = (rows: PreviewRow[]) => rowsToSend(showRows(rows, false));
+const texts = (rows: PreviewRow[]) => sent(rows).map(({ text }) => text);
+const checks = (rows: PreviewRow[]) => showRows(rows, false).map(({ check }) => check);
+const edit = (rows: PreviewRow[], texts: Record<number, string>) =>
+  rows.map((row, index) =>
+    texts[index] ? { ...row, text: texts[index], decided: 'in' as const } : row
+  );
+
+describe('repeated lines', () => {
+  it('the scenario of the review: the edit of the line that stays is the one that stays', () => {
+    const rows = edit(rowsOf(['Milk', 'Bread', 'Milk']), { 0: 'Milk 1 l', 2: 'Milk 2 l' });
+    expect(texts(rowsOf(['Bread', 'Milk'], rows))).toEqual(['Bread', 'Milk 2 l']);
+    expect(texts(rowsOf(['Milk', 'Bread'], rows))).toEqual(['Milk 1 l', 'Bread']);
+    expect(checks(rowsOf(['Bread', 'Milk'], rows))).toEqual([false, false]);
+  });
+
+  // Three equal lines between two others; one of the three carries the decision.
+  const repeated = 'milk, bread';
+  const lines = [repeated, 'Tea', repeated, 'Salt', repeated];
+  const places = { first: 0, middle: 2, last: 4 };
+  const card = productCard('milk', 'Молоко', 'Milk');
+  const decisions: Record<string, (row: PreviewRow) => PreviewRow[]> = {
+    'an edited text': (row) => [{ ...row, text: 'milk 2 l', decided: 'in' }],
+    'a line left out': (row) => [{ ...row, decided: 'out' }],
+    'a line brought back': (row) => [{ ...row, decided: 'in' }],
+    'one item': (row) => [{ ...row, single: true, decided: 'in' }],
+    'a divided line': (row) => divideRow(showRows([row], false)[0], newKey),
+    'a taken card': (row) => [{ ...row, card, decided: 'in' }],
+  };
+  const touched = (row: PreviewRow) =>
+    !!row.decided || !!row.single || !!row.card || row.text !== row.source;
+  /** The lines of the new text that carry a decision. */
+  const carrying = (rows: PreviewRow[]) => [
+    ...new Set(rows.filter(touched).map(({ origin }) => origin)),
+  ];
+  const cases = Object.keys(decisions).flatMap((kind) =>
+    Object.entries(places).map(([place, at]) => [kind, place, at] as const)
+  );
+  const decide = (kind: string, at: number) =>
+    rowsOf(lines).flatMap((row, index) => (index === at ? decisions[kind](row) : [row]));
+
+  it.each(cases)('%s on the %s one survives the removal of another line', (kind, _place, at) => {
+    const rows = decide(kind, at);
+    const own = rows.filter(touched).map(({ key }) => key);
+    lines.forEach((_line, gone) => {
+      const next = rowsOf(lines.toSpliced(gone, 1), rows);
+      if (gone === at) return expect(carrying(next)).toEqual([]);
+      expect(carrying(next)).toEqual([gone < at ? at - 1 : at]);
+      expect(next.filter(touched).map(({ key }) => key)).toEqual(own);
+      expect(checks(next)).not.toContain(true);
+    });
+  });
+
+  it.each(cases)('%s on the %s one survives an added equal line', (kind, _place, at) => {
+    const rows = decide(kind, at);
+    for (let place = 0; place <= lines.length; place += 1) {
+      const next = rowsOf(lines.toSpliced(place, 0, repeated), rows);
+      const [line, ...more] = carrying(next);
+      expect(more).toEqual([]);
+      // Beside the new line its equal neighbour cannot be told from it, and nothing is lost.
+      const now = place <= at ? at + 1 : at;
+      expect(place === at || place === at + 1 ? [at, at + 1] : [now]).toContain(line);
+      expect(checks(next)).not.toContain(true);
+    }
+  });
+
+  it.each(cases)('%s on the %s one survives any move of a line', (kind, _place, at) => {
+    const rows = decide(kind, at);
+    lines.forEach((line, from) => {
+      for (let to = 0; to < lines.length; to += 1) {
+        const next = rowsOf(lines.toSpliced(from, 1).toSpliced(to, 0, line), rows);
+        expect(carrying(next)).toHaveLength(1);
+        expect(checks(next)).not.toContain(true);
+      }
+    });
+  });
+});
+
+describe('when the text does not tell which of the equal lines is gone', () => {
+  it.each([
+    ['two in a row', ['Milk', 'Milk'], { 0: 'Milk 1 l', 1: 'Milk 2 l' }, ['Milk']],
+    ['two before another line', ['Milk', 'Milk', 'Tea'], { 0: 'Milk 1 l' }, ['Milk', 'Tea']],
+    ['the line between them went too', ['Milk', 'Tea', 'Milk'], { 2: 'Milk 2 l' }, ['Milk']],
+    ['one of three', ['Milk', 'Milk', 'Milk'], { 1: 'Milk 2 l' }, ['Milk', 'Milk']],
+  ])('%s: one edit stays and the row is marked', (_name, lines, edits, left) => {
+    const next = rowsOf(left, edit(rowsOf(lines), edits));
+    const kept = texts(next).filter((text) => (Object.values(edits) as string[]).includes(text));
+    expect(kept).toHaveLength(1);
+    expect(checks(next)[texts(next).indexOf(kept[0])]).toBe(true);
+  });
+
+  it('a line left out is marked too, and nothing is marked when the decisions are the same', () => {
+    const [one, two] = rowsOf(['Milk', 'Milk']);
+    const [row] = showRows(rowsOf(['Milk'], [{ ...one, decided: 'out' }, two]), false);
+    expect(row).toMatchObject({ out: true, check: true });
+    expect(checks(rowsOf(['Milk'], [one, two]))).toEqual([false]);
+    const both = edit([one, two], { 0: 'Milk 1 l', 1: 'Milk 1 l' });
+    expect(checks(rowsOf(['Milk'], both))).toEqual([false]);
+  });
+});
+
+describe('a line without a letter', () => {
+  it('that is a temperature or a time is shown as left out and never sent', () => {
+    const rows = rowsOf(['180°', '1:20', '180º', '---', '12', 'Milk 2 l']);
+    expect(rows.map(({ source }) => source)).toEqual(['180°', '1:20', '180º', 'Milk 2 l']);
+    for (const only of [false, true]) {
+      const shown = showRows(rows, only);
+      expect(shown.map(({ out }) => out)).toEqual([true, true, true, false]);
+      expect(rowsToSend(shown)).toEqual([{ text: 'Milk 2 l' }]);
+    }
+    const back = rows.map((row) => ({ ...row, decided: 'in' as const }));
+    expect(texts(back)).toEqual(['Milk 2 l']);
+  });
+});
+
+describe('the longest text', () => {
+  const count = MAX_REVIEW_TEXT_CHARS / 2;
+  const took = (run: () => void) => {
+    const started = performance.now();
+    run();
+    return performance.now() - started;
+  };
+  it.each<[string, (index: number) => string]>([
+    ['equal lines', () => 'a'],
+    ['two lines in turn', (index) => 'ab'[index % 2]],
+    ['a few lines over and over', (index) => 'abcdefg'[(index * index) % 7]],
+  ])(
+    'of %s is compared in a bounded time',
+    (_name, line) => {
+      const lines = Array.from({ length: count - 2 }, (_, index) => line(index));
+      const rows = edit(rowsOf(['x', ...lines]), { 5: 'milk' });
+      // Another first and last line, so that nothing can be set aside as equal ends.
+      const changed = ['y', ...lines.slice(3).reverse(), 'z'];
+      let next: PreviewRow[] = [];
+      // About 0.1 s; the rest is for a busy machine.
+      expect(took(() => (next = rowsOf(changed, rows)))).toBeLessThan(3_000);
+      expect(next).toHaveLength(changed.length);
+      // The edit is kept, and marked when one of the lines equal to it is gone.
+      expect(next.some(({ text }) => text === 'milk')).toBe(true);
+      const equal = (all: string[]) => all.filter((one) => one === lines[4]).length;
+      expect(checks(next).includes(true)).toBe(equal(changed) < equal(lines));
+    },
+    60_000
+  );
+
+  it('keeps an edit in its place when a long text loses one line', () => {
+    const lines = Array.from({ length: 1_800 }, (_, index) => `item${index % 900}`);
+    const rows = edit(rowsOf(lines), { 100: 'first', 1_000: 'second' });
+    const next = rowsOf(lines.toSpliced(50, 1), rows);
+    expect(next[99].text).toBe('first');
+    expect(next[999].text).toBe('second');
+  });
+});

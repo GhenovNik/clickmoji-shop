@@ -167,4 +167,5 @@ export const CUT_DETAILS =
   /^(?:без|на|с|кости|костью|косточке|охлажденн(?:ая|ые|ый|ую|ой)|замороженн(?:ая|ые|ый|ую|ой)|свеж(?:ая|ие|ий|ую|ей)|boneless|bone-in|fresh|frozen|sin|con|hueso|fresc[oa]s?|congelad[oa]s?)$/;
 export const CUT_LINKS = /^(?:de|del|of|из|от)$/;
 /** "Carne de" says nothing about the cut or the animal. */
-export const MEAT = /(?<!\p{L})carne\s+del?\s+/giu;
+export const MEAT = 'carne';
+export const MEAT_LINKS = /^del?$/;
