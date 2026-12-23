@@ -35,9 +35,9 @@ function likeness(typed: string[], own: string[]): number {
 }
 
 /**
- * What to offer for a line with a number when no card is exact. The first card is what "add the
- * suggested" takes, so it is the one whose name is most like a name of the line: "2 молока" is milk
- * and not "Заменитель молока для котят", "2 bottle brushes" are no "Body brush".
+ * What to offer for a line with a number when no card is exact; the person chooses. First stands the
+ * card whose name is most like a name of the line. In the order of the search "2 Bottle brush", where
+ * "2 bottle" looks like a quantity, would offer "Body brush" first.
  */
 function similar(plain: string, names: string[], lists: ProductCard[][]): ProductCard[] {
   const words = lists.find((list) => list.some(({ match }) => match === 'words'));

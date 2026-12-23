@@ -406,8 +406,10 @@ quantity are in `src/lib/product-name.ts`. No rule calls the AI. The table of ex
   `GET /api/search` about such a line (all its names) and about no other before the confirmation;
   without an answer it says that the division is not final. So a row that is one line shows the name
   without its numbers ("Up Zero — 7, 500 ml") until it is imported or edited.
-- A piece that is only a number and a unit belongs to its neighbour ("milk, 2 bottles"), also when a
-  product has such a name ("Milk; 7 Sticks"): it is found on a line of its own.
+- Accepted limits. A piece that is only a number and a unit belongs to its neighbour ("milk, 2 bottles"),
+  also when a product has such a name ("Milk; 7 Sticks"): it is found on a line of its own. A name with
+  numbers that is not typed to its end takes the exact card of the shorter name, with the rest in the
+  note: "Omega 3 6 500 g" is "Omega 3" with "6 500 g", not a question about "Omega 3 6 9".
 - A line above 1,000 characters is not read, only divided into its parts, up to the 2,000 characters the
   route accepts. A text above 20,000 characters is not reviewed: the window asks to shorten it.
 - "Ingredients only" (`readIngredients`) leaves out headings, steps, times, temperatures and servings.

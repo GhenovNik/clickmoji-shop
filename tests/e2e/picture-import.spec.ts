@@ -22,13 +22,20 @@ const copyOf = (language: Language): Copy =>
 const picture = (name: string) => path.join('tests/e2e/fixtures/pictures', name);
 // The case of a letter is the recognizer's guess and does not matter to the import.
 // `milk` is the row the recognizer misreads (AC-10): the lone "l" of "2 l" becomes "|" or "1".
-type List = { file: string; lines: RegExp[]; milk: { row: RegExp; check: boolean }; sure: RegExp };
+type List = {
+  file: string;
+  lines: RegExp[];
+  milk: { row: RegExp; check: boolean };
+  sure: RegExp;
+  typed: string;
+};
 const lists: Record<Language, List> = {
   ru: {
     file: picture('list-ru.png'),
     lines: [/Молоко 2 л/i, /Хлеб белый 1 шт/i, /Яблоки 1,5 кг/i, /Помидоры 500 г/i, /Сыр 300 г/i],
     milk: { row: /^Молоко — 2 л$/i, check: false },
     sure: /^Помидоры — 500 г$/i,
+    typed: 'Помидоры 500 г',
   },
   en: {
     file: picture('list-en.jpg'),
@@ -41,12 +48,14 @@ const lists: Record<Language, List> = {
     ],
     milk: { row: /^Milk — 2 \|$/i, check: true },
     sure: /^Tomatoes — 500 g$/i,
+    typed: 'Tomatoes 500 g',
   },
   es: {
     file: picture('list-es.png'),
     lines: [/Leche 21/i, /Pan blanco 1 ud/i, /Manzanas 1,5 kg/i, /Tomates 500 g/i, /Queso 300 g/i],
     milk: { row: /^Leche — 21$/i, check: true },
     sure: /^Tomates — 500 g$/i,
+    typed: 'Tomates 500 g',
   },
 };
 const READING = { timeout: 60_000 };
@@ -194,7 +203,8 @@ for (const language of ['ru', 'en', 'es'] as const) {
     await expect(window.row(sure)).not.toContainText(checked);
     await snapshot(page, testInfo, `${language}-4-preview`);
 
-    // Editing one row asks the catalogue about that row, and about nothing else.
+    // Editing one row asks the catalogue about that row, with its quantity and without it, and about
+    // nothing else.
     const searched = page.waitForRequest('**/api/search?**');
     await window
       .row(sure)
@@ -202,16 +212,19 @@ for (const language of ['ru', 'en', 'es'] as const) {
       .click();
     await searched;
     const name = (await window.row(sure).locator('p > span').first().innerText()).trim();
-    const own = window.requests
-      .slice(reviewed)
-      .filter((request) => new URL(request.url()).pathname.startsWith('/api/'));
-    for (const request of own) {
-      const { pathname, searchParams } = new URL(request.url());
+    const own = () =>
+      window.requests
+        .slice(reviewed)
+        .filter((request) => new URL(request.url()).pathname.startsWith('/api/'));
+    const typed = lists[language].typed;
+    await expect
+      .poll(() => own().map((request) => new URL(request.url()).searchParams.get('q')))
+      .toEqual([typed, name]);
+    for (const request of own()) {
+      const { pathname } = new URL(request.url());
       expect([request.method(), pathname], request.url()).toEqual(['GET', '/api/search']);
-      expect(searchParams.get('q')).toBe(name);
       expect(request.postDataBuffer()).toBeNull();
     }
-    expect(own.length).toBeGreaterThan(0);
     expect(imports).toEqual([]);
     await window.submit.click();
     await expect.poll(() => imports.length).toBe(1);
