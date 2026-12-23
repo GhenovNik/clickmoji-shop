@@ -6,6 +6,7 @@ import type { Locale } from '@/i18n/config';
 import { messages } from '@/i18n/messages';
 import type { ImportReport } from '@/lib/import-request';
 import { readPictureText } from '@/lib/picture-text';
+import { CONTROL, EARLIER, ONE_LANGUAGE } from '@/test/import-note-examples';
 import { renderWithIntl } from '@/test/intl';
 
 // AGE-2096, AC-2, AC-3 and AC-6: the import window, the real routes of the import and the search,
@@ -454,44 +455,36 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
       expect(provider.prompts).toEqual([]);
     });
 
-    // The review of d05041e: a quantity is whole in the note, or the name says it in every language.
-    const pieces = (['ru', 'en', 'es'] as const).flatMap((language) => {
-      const at = ['ru', 'en', 'es'].indexOf(language);
-      const ml = language === 'ru' ? 'мл' : 'ml';
-      const thousands = ['1 200', '1 250', '2 345', '7 901 234', '1 000'].map((number) => {
-        const own = milk.map((one) => `${one} ${number[0]}`);
-        return [language, `${milk[at]} ${number} ${ml}`, own] as const;
-      });
-      const own = ['Молоко 2 кг', 'Milk 2 l', 'Leche 2 g'];
-      return [...thousands, [language, own[at], own] as const];
-    });
-    it.each(pieces)('%s: "%s" beside %j is shown whole', async (language, text, own) => {
-      locale = language;
-      const at = ['ru', 'en', 'es'].indexOf(language);
-      await product([...own]);
-      const row = () => screen.getAllByRole('listitem')[0].querySelector('p')?.textContent;
-      const stored = [own[0], null, text];
-      // The import finds the card by itself.
-      open(text);
-      review();
-      press(copy().import);
-      await screen.findByText(copy().doneTitle);
-      expect(await items()).toEqual([stored]);
-      cleanup();
-      // The person takes the card, and the first answer is lost on its way.
-      searchFor = own[at];
-      loseAnswer = true;
-      open(text);
-      review();
-      await takeCard(own[at]);
-      expect(row()).toBe(`${own[at]} — ${text}`);
-      press(copy().import);
-      await screen.findByText(copy().outcomeUnknown);
-      press(new RegExp(copy().parseAgain));
-      await screen.findByText(copy().doneTitle);
-      expect(await items()).toEqual([stored, stored]);
-      expect(provider.prompts).toEqual([]);
-    });
+    it.each([...ONE_LANGUAGE, ...EARLIER, ...CONTROL])(
+      'the examples of the reviews: "$text" beside $names',
+      async ({ language, text, names, note }) => {
+        locale = language;
+        const card = names[language];
+        await product([names.ru, names.en, names.es]);
+        const row = () => screen.getAllByRole('listitem')[0].querySelector('p')?.textContent;
+        const stored = [names.ru, null, note];
+        // The import finds the card by itself.
+        open(text);
+        review();
+        press(copy().import);
+        await screen.findByText(copy().doneTitle);
+        expect(await items()).toEqual([stored]);
+        cleanup();
+        // The person takes the card, and the first answer is lost on its way.
+        searchFor = card;
+        loseAnswer = true;
+        open(text);
+        review();
+        await takeCard(card);
+        expect(row()).toBe(note ? `${card} — ${note}` : card);
+        press(copy().import);
+        await screen.findByText(copy().outcomeUnknown);
+        press(new RegExp(copy().parseAgain));
+        await screen.findByText(copy().doneTitle);
+        expect(await items()).toEqual([stored, stored]);
+        expect(provider.prompts).toEqual([]);
+      }
+    );
 
     it.each(['7 Up', 'Omega 3'])('"%s" gets no note of its own number', async (name) => {
       await product([name, name, name]);

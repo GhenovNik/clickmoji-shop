@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import catalogue from '@/i18n/catalog-es.json';
+import { CONTROL, EARLIER, ONE_LANGUAGE } from '@/test/import-note-examples';
 import { lostNumbers, rearranged } from '@/test/kept-numbers';
 import { noteFor, parseImportLine, parseImportText, type ImportPart } from './import-lines';
 
@@ -262,7 +263,7 @@ describe('the note beside a card', () => {
     // A number the rules leave among the words counts as one of them, and so does a sign.
     ['Кофе 3 в 1', 'Кофе', 'Кофе 3 в 1'],
     ['Кофе 3 в 1 20 шт', 'Кофе 3 в 1', 'Кофе 3 в 1 20 шт'],
-    ['Мука 00 (белая) 1 кг', 'Мука', '00, белая, 1 кг'],
+    ['Мука 00 (белая) 1 кг', 'Мука', 'Мука 00 (белая) 1 кг'],
     ['7up (лимон) 2 шт', '7up', '7up (лимон) 2 шт'],
     ['Витамин B12 (капли) 1 шт', 'Витамин', 'Витамин B12 (капли) 1 шт'],
     ['Salt 1/2 (to taste) 1/2', 'Salt', 'Salt 1/2 (to taste) 1/2'],
@@ -277,6 +278,14 @@ describe('the note beside a card', () => {
     expect(noteFor(parseImportLine(text), [card])).toBe(note);
   });
 
+  it.each([...ONE_LANGUAGE, ...EARLIER, ...CONTROL])(
+    'the examples of the reviews: "$text" beside $names',
+    ({ text, names, note }) => {
+      const written = noteFor(parseImportLine(text), [names.ru, names.en, names.es]) ?? null;
+      expect(written).toBe(note);
+    }
+  );
+
   it('keeps a number that is in one name of the product and not in another', () => {
     const line = parseImportLine('Молоко 2 л');
     expect(noteFor(line, ['Молоко 2 л', 'Milk'])).toBe('Молоко 2 л');
@@ -287,13 +296,13 @@ describe('the note beside a card', () => {
   it.each<[string, string[], string | undefined]>([
     ['Milk 2 l', ['Молоко 2 кг', 'Milk 2 l', 'Leche 2 g'], 'Milk 2 l'],
     ['Milk 2 l', ['Молоко 2 л', 'Milk 2 l', 'Leche 2 l'], 'Milk 2 l'],
-    ['Milk 2 l', ['Молоко 2 l', 'Milk 2 l', 'Leche 2 l'], undefined],
+    ['Milk 2 l', ['Молоко 2 l', 'Milk 2 l', 'Leche 2 l'], 'Milk 2 l'],
     ['7 Up', ['7 Up', '7 Up', '7 up'], undefined],
-    ['Omega 3', ['Омега 3', 'Omega 3', 'Omega 3'], undefined],
-    ['Chocolate 70%', ['Шоколад 70%', 'Chocolate 70%', 'Chocolate amargo 70%'], undefined],
-    // No dictionary of units and words: a repeat is accepted, a loss is not.
+    ['KitKat 4', ['KitKat 4', 'KITKAT  4', 'KitKat 4'], undefined],
+    // A repeat is accepted, a loss is not.
+    ['Chocolate 70%', ['Шоколад 70%', 'Chocolate 70%', 'Chocolate amargo 70%'], 'Chocolate 70%'],
     ['Coffee 3 in 1', ['Кофе 3 в 1', 'Coffee 3 in 1', 'Café 3 en 1'], 'Coffee 3 in 1'],
-  ])('"%s" needs no note only with the same quantity in each name: %j', (text, names, note) => {
+  ])('"%s" needs no note only when each name is the line: %j', (text, names, note) => {
     expect(noteFor(parseImportLine(text), names)).toBe(note);
   });
 
@@ -349,6 +358,19 @@ describe('the numbers of a line are in every name of the card or in the note', (
     ['Milk 2 l', '', ['Milk 2 l', 'Молоко 2 кг', 'Leche 2 g'], ['2 l']],
     ['Milk 2 l', '', ['Milk 2 l', 'Молоко'], ['2 l']],
     ['Milk 2 l', '2 kg', ['Milk'], ['2 l']],
+    ['Milk 2 l', 'cold', ['Milk 2 l', 'Leche 2 l'], ['2 l']],
+    ['Omega 3', '', ['Омега 3', 'Omega 3'], ['3']],
+    // A piece of a quantity, or one in words, that only one language has.
+    ['Milk about 2 l', '', ['Молоко 2 l', 'Milk about 2 l', 'Leche 2 l'], ['about 2 l']],
+    ['Milk about 2 l', '2 l', ['Молоко 2 l', 'Milk about 2 l', 'Leche 2 l'], ['about 2 l']],
+    ['Milk ~2 l', '', ['Молоко 2 l', 'Milk ~2 l', 'Leche 2 l'], ['~2 l']],
+    ['Соль 2 ст л', '', ['Соль 2 ст л', 'Salt 2 ст', 'Sal 2 ст'], ['2 ст л']],
+    ['Соль 2 ст л', '2 ст', ['Соль 2 ст л', 'Salt 2 ст', 'Sal 2 ст'], ['2 ст л']],
+    ['Соль 2 ст. л.', '', ['Соль 2 ст. л.', 'Salt 2 ст.', 'Sal 2 ст.'], ['2 ст. л']],
+    ['Milk half a cup', '', ['Молоко', 'Milk half a cup', 'Leche'], ['half a cup']],
+    ['Pinch of salt', '', ['Соль', 'Pinch of salt', 'Sal'], ['pinch']],
+    ['Молоко полстакана', '', ['Молоко полстакана', 'Milk', 'Leche'], ['полстакана']],
+    ['Leche media taza', '', ['Молоко', 'Milk', 'Leche media taza'], ['media taza']],
     // Another order, other signs, a missing repeat.
     ['Milk 1,5 l', '', ['Milk 5,1 l'], ['1,5 l']],
     ['Milk 1,5 l', '1.5 l', ['Milk'], ['1,5 l']],
@@ -363,8 +385,7 @@ describe('the numbers of a line are in every name of the card or in the note', (
     ['Flour 0 500 g', '0, 500 g', ['Flour'], []],
     ['Milk 2 l', 'Milk 2 l', ['Milk 2 l', 'Молоко 2 кг'], []],
     ['7 Up', '', ['7 Up', '7 up'], []],
-    ['Milk 2 l', 'cold', ['Milk 2 l', 'Leche 2 l'], []],
-    ['Omega 3', '', ['Омега 3', 'Omega 3'], []],
+    ['7 Up', 'cold', ['7 Up', '7 up'], []],
     ['2 pork neck', '2, neck', ['Pork'], []],
   ])('the check itself: "%s" with the note "%s" on %j', (line, note, names, lost) => {
     expect(lostNumbers(line, note, names)).toEqual(lost);
@@ -383,6 +404,10 @@ describe('the numbers of a line are in every name of the card or in the note', (
       '5OO мл 2 л',
       '1 200 мл',
       '7 901 234 мл',
+      'полстакана',
+      'щепотка',
+      'около 2 л',
+      '2 ст л',
     ],
     en: [
       '2 l',
@@ -396,6 +421,10 @@ describe('the numbers of a line are in every name of the card or in the note', (
       '5OO ml 2 l',
       '1 200 ml',
       '7 901 234 ml',
+      'half a cup',
+      'pinch',
+      'about 2 l',
+      '~2 l',
     ],
     es: [
       '2 l',
@@ -409,6 +438,10 @@ describe('the numbers of a line are in every name of the card or in the note', (
       '5OO ml 2 l',
       '1 200 ml',
       '7 901 234 ml',
+      'media taza',
+      'pizca',
+      'unos 2 l',
+      '~2 l',
     ],
   };
   it.each(['ru', 'en', 'es'] as const)(
@@ -425,7 +458,9 @@ describe('the numbers of a line are in every name of the card or in the note', (
             all.map((name) => `${name} ${rearranged(amount)}`),
             all.map((name) => `${rearranged(amount)} ${name}`),
             all.map((name) => `${name} ${amount.match(/\d+/)?.[0]}`),
-            [`${own.ru} ${amount}`, own.en, own.es],
+            ...all.map((_, only) =>
+              all.map((name, at) => (at === only ? `${name} ${amount}` : name))
+            ),
             // The number is the same in each language, the unit is not.
             all.map(
               (name, at) => `${name} ${amount.replace(/\p{L}+$/u, '')} ${['l', 'кг', 'g'][at]}`
@@ -443,7 +478,7 @@ describe('the numbers of a line are in every name of the card or in the note', (
           }
         }
       }
-      expect(tried).toBe(catalogue.length * 11 * 2 * 8);
+      expect(tried).toBe(catalogue.length * 15 * 2 * 10);
       expect(report(problems)).toEqual(nothing);
     },
     300_000

@@ -387,18 +387,20 @@ quantity are in `src/lib/product-name.ts`. No rule calls the AI. The table of ex
   the most alike name is offered first.
 - Nothing the person typed is lost when a row is written (`noteFor`). It depends on the names the product
   may be shown with, in every language and with its variant:
-  - None has a digit: what is left of the line without its quantities must be, word for word, one of the
-    names (synonyms count as in the search), or the animal of a cut; then the note is the rest of the line
-    in the written order. With another word, or for a line that was not read, it is the whole line.
-  - One has a digit: nothing is taken out and the note is the whole line. "Milk 1 200 ml" on "Milk 1" is
-    not "200 ml", and "7 Up 500 ml" on "7 Up" keeps all of it.
-  - The only exception is a line that is literally one of the names, case and accents aside, while each
-    other name has the same text from its first digit to the end of the word behind the last one: "7 Up"
-    has no note. There is no dictionary of units, so "Coffee 3 in 1" gets a note it could do without
-    ("3 в 1" in Russian), and "Milk 2 l" keeps its own where the Spanish name says "2 g".
+  - The line is literally every one of the names, case and accents aside ("7 Up"): there is no note.
+  - Else, one has a digit, or the line was not read: nothing is taken out and the note is the whole line.
+    "Milk 1 200 ml" on "Milk 1" is not "200 ml", "7 Up 500 ml" on "7 Up" keeps all of it, and "Omega 3"
+    keeps its own beside the Russian "Омега 3".
+  - Else, what is left of the line without its quantities must be, word for word, one of the names
+    (synonyms count as in the search), or the animal of a cut; then the note is the rest of the line in the
+    written order. With another word it is the whole line. A recognized quantity is always in the note,
+    also one in words that a name has in one language ("half a cup" of "Milk half a cup"): the list may be
+    read in another.
 
-  So a repeat of the name in the note is possible and a loss is not. The one place where the import writes
-  a row (`write` in `writePlan`) makes the note from the text itself.
+  So a repeat of the name in the note is possible, and so is a word too many ("pinch" of "Door pinch
+  guards"). An amount that the word lists do not know ("a couple") and that only one language has in the
+  name is not recognized; master is not better there. The one place where the import writes a row (`write`
+  in `writePlan`) makes the note from the text itself.
 
 - What the AI adds stands behind that note. The window sends it back as the `note` of a choice; what the
   line already says is dropped from it, a number only with all its signs. The answer has it alone in

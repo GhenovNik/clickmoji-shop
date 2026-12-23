@@ -55,8 +55,6 @@ type Reading = {
   dropped: TextRange[];
   cut?: ImportCut & { words: CutWord[] };
 };
-/** The line with some of its quantities as a part of the name: "7 Up Zero 500 ml", "7 Up Zero", "Up Zero". */
-type NamedReading = { name: string; noted: TextRange[]; dropped: TextRange[] };
 type CutWord = TextRange & { role: 'animal' | 'cut' | 'detail'; known: boolean };
 export type ImportPart = {
   /** The text as typed. */
@@ -68,8 +66,11 @@ export type ImportPart = {
   unclear?: true;
   /** Set when the line may take a card of the animal without a person. */
   cut?: ImportCut;
-  /** Every way to read a line with quantities, `name` among them; the most in the name first. */
-  readings?: NamedReading[];
+  /**
+   * Names to search for, with some of the quantities, the most of them first and `name` among them:
+   * "7 Up Zero 500 ml", "7 Up Zero", "Up Zero". The note does not depend on them.
+   */
+  readings?: Array<{ name: string }>;
   /** Absent when the line is too long to be read. */
   read?: Reading;
 };
@@ -361,11 +362,9 @@ function readPart(typed: string): ImportPart {
   const pieces = { ...found, mask: open };
   const plain = counts.filter((count) => count.own);
   const { mask, range, own, notes, inName, dropped } = nameWith(line, pieces, counts, plain);
-  const readings = keptIn(counts).flatMap((kept): NamedReading[] => {
-    const one = nameWith(line, pieces, counts, kept);
-    if (!HAS_LETTER.test(one.own)) return [];
-    return [{ name: one.own, noted: [...one.notes, ...one.inName], dropped: one.dropped }];
-  });
+  const readings = keptIn(counts)
+    .map((kept) => ({ name: nameWith(line, pieces, counts, kept).own }))
+    .filter((one) => HAS_LETTER.test(one.name));
   const note = noteOf(line, notes);
   const unclear = found.barred || found.misread.length > 0 || oneLikeL || MISREAD_WORD.test(own);
   const cut = cutOf(mask, range);
@@ -447,9 +446,6 @@ const literal = (text: string) => {
   const { start, end } = within(folded, { start: 0, end: folded.length }, NAME_EDGE);
   return folded.slice(start, end);
 };
-/** The text from the first digit of a name to the end of the word behind the last one: "2 l", "7 up". */
-const quantityIn = (name: string) =>
-  literal(name).match(/\p{N}(?:.*\p{N})?[^\p{L}\p{N}]*[\p{L}\p{M}]*/u)?.[0];
 /** What is left of a line without these pieces. */
 const without = (line: string, pieces: TextRange[]) =>
   line
@@ -458,23 +454,14 @@ const without = (line: string, pieces: TextRange[]) =>
     .join('');
 
 /** The person's own part of `noteFor`. */
-function ownNote({ text, read, readings }: ImportPart, names: string[]): string {
+function ownNote({ text, read }: ImportPart, names: string[]): string {
   const whole = text.replace(LIST_MARKER, '');
-  const isName = (typed: string) => names.some((name) => literal(name) === literal(typed));
-  if (names.some((name) => /\p{N}/u.test(name))) {
-    // Nothing is taken from the line: "Milk 1 200 ml" is not "Milk 1" with "200 ml". It needs no note
-    // only when it is the name itself and says the same in every language ("7 Up").
-    return isName(whole) && names.every((name) => quantityIn(name) === quantityIn(whole))
-      ? ''
-      : whole;
-  }
-  if (!read) return whole;
+  if (names.every((name) => literal(name) === literal(whole))) return '';
+  // A number may be a part of a quantity or of the name, so nothing is taken out: "Milk 1 200 ml" is
+  // not "Milk 1" with "200 ml".
+  if (!read || names.some((name) => /\p{N}/u.test(name))) return whole;
   const { line, noted, dropped, cut } = read;
   const rest = without(line, [...noted, ...dropped]);
-  const named = (readings ?? [read]).find((one) =>
-    isName(without(line, [...one.noted, ...one.dropped]))
-  );
-  if (named) return noteOf(line, named.noted);
   if (NOT_ONLY_WORDS.test(rest.replace(PICTURES, ' '))) return whole;
   const words = productWords(rest);
   if (names.some((name) => sameName(words, name))) return noteOf(line, noted);
@@ -527,9 +514,10 @@ export const isAdditionTooLong = (text: string, note: string | undefined) =>
 /**
  * The note a line gets on a product with these names (FR-9): everything the person typed except the
  * name, then the addition of the AI. The name is recognized only when all that is left of the line
- * without its quantities is a name of the product, or the animal of a cut. In any other case, and
- * beside a name with a digit, the note is the whole line. The window shows the result and the route
- * writes it.
+ * without its quantities is a name of the product, or the animal of a cut; the quantities stay in the
+ * note, also when a name in one language has them. In any other case, and beside a name with a digit,
+ * the note is the whole line, unless the line is the product's name in every language. The window
+ * shows the result and the route writes it.
  */
 export function noteFor(part: ImportPart, names: string[], addition?: string): string | undefined {
   const parts = [ownNote(part, names), additionTo(part.text, addition)];
