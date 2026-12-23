@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { STEPS } from './plan.mjs';
 
 /** Reads JSON lines; a damaged line is an error, never a skipped one. */
 export function readJsonLines(file) {
@@ -71,6 +72,27 @@ export function checkProbe(probe, expectedSeconds) {
     height: video.height,
     seconds,
   };
+}
+
+/**
+ * A browser that broke or was ended cannot make the snapshot of the failed step. The last recorded
+ * frame shows the same screen, so it takes the place of the snapshot.
+ */
+export async function completeSnapshots({ context, tools, environments, out, steps, frames }) {
+  const failed = steps.find((step) => step.status === 'failed');
+  if (!failed || failed.snapshot || !frames.length) return;
+  const snapshot = `${STEPS.indexOf(failed.name) + 1}-${failed.name}.png`;
+  await context.run(
+    'snapshot',
+    tools.ffmpeg,
+    [
+      ...['-hide_banner', '-nostdin', '-loglevel', 'error', '-y'],
+      ...['-i', join(out, 'frames', frames.at(-1).file), '-frames:v', '1', '-update', '1'],
+      join(out, snapshot),
+    ],
+    { env: environments.tool() }
+  );
+  failed.snapshot = snapshot;
 }
 
 /** Turns the frames into the MP4 and checks the file itself: format, box order, a full decode. */

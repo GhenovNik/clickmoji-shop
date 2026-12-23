@@ -5,9 +5,14 @@ export const plain = (text) => String(text).replace(ANSI, '');
 
 /**
  * The state of every step from the notes of the scenario. A step that started and never ended is a
- * failed one: the browser or the scenario broke in the middle of it.
+ * failed one: the browser or the scenario broke in the middle of it. `interruption` says why the run
+ * itself ended the scenario; it comes before what the failed step noticed of that.
  */
-export function readSteps(events, unfinishedReason = 'the scenario ended in the middle of it') {
+export function readSteps(
+  events,
+  unfinishedReason = 'the scenario ended in the middle of it',
+  interruption = ''
+) {
   const notes = events.filter((event) => event.type === 'step');
   const unknown = notes.find((event) => !STEPS.includes(event.step));
   if (unknown) throw new Error(`The scenario reports an unknown step: ${unknown.step}`);
@@ -28,7 +33,11 @@ export function readSteps(events, unfinishedReason = 'the scenario ended in the 
     return {
       name,
       status: passed ? 'passed' : 'failed',
-      ...(!passed && { reason: plain(ended?.reason ?? unfinishedReason) }),
+      ...(!passed && {
+        reason: [interruption, plain(ended?.reason ?? (interruption ? '' : unfinishedReason))]
+          .filter(Boolean)
+          .join('\n'),
+      }),
       ...(ended?.snapshot && { snapshot: ended.snapshot }),
       ...(ended?.evidence && { evidence: ended.evidence }),
       video: { from: seconds(started.at), to: ended ? seconds(ended.at) : null },

@@ -258,6 +258,19 @@ describe('verdict', () => {
   it('treats a step without an end as failed', () => {
     const steps = readSteps([...passed(['register']), step('list', 'started')], 'time limit');
     expect(steps[1]).toMatchObject({ status: 'failed', reason: 'time limit' });
+  });
+
+  it('names the time limit before what the step noticed of it', () => {
+    const events = [
+      ...passed(['register']),
+      step('list', 'started'),
+      step('list', 'failed', { reason: 'browser closed' }),
+    ];
+    const steps = readSteps(events, 'over', 'the walk did not finish');
+    expect(steps[1].reason).toBe('the walk did not finish\nbrowser closed');
+  });
+
+  it('refuses a step that is not in the plan', () => {
     expect(() => readSteps([step('pay', 'started')])).toThrow(/unknown step/);
   });
 

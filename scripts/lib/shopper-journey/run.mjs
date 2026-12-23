@@ -21,16 +21,17 @@ import { PHONE, PLAYWRIGHT, SERVICES } from './plan.mjs';
 import { ProcessLedger } from './processes.mjs';
 import { judge, plain, readSteps, renderReport } from './report.mjs';
 import { makePrivateDirectories, startPostgres, startServer } from './services.mjs';
-import { makeVideo, readJsonLines } from './video.mjs';
+import { completeSnapshots, makeVideo, readJsonLines } from './video.mjs';
 
 export const RUN_PREFIX = 'clickmoji-journey-';
 
 export class Cancelled extends Error {}
 class PhaseFailure extends Error {
-  constructor(phase, reason, log) {
+  constructor(phase, reason, log, { timedOut = false } = {}) {
     super(reason);
     this.phase = phase;
     this.log = log;
+    this.timedOut = timedOut;
   }
 }
 
@@ -59,13 +60,10 @@ export class Phases {
     const context = this.#context(name);
     let timer;
     const limit = new Promise((_, reject) => {
-      timer = setTimeout(
-        () =>
-          reject(
-            new PhaseFailure(name, `did not finish in its limit of ${this.#limits[name]} seconds`)
-          ),
-        this.#limits[name] * 1000
-      );
+      timer = setTimeout(() => {
+        const reason = `did not finish in its limit of ${this.#limits[name]} seconds`;
+        reject(new PhaseFailure(name, reason, context.log, { timedOut: true }));
+      }, this.#limits[name] * 1000);
     });
     const phase = { name, status: 'failed', seconds: 0 };
     this.done.push(phase);
@@ -167,17 +165,16 @@ export async function runJourney({ options, commit, output, temporary, tools, ca
       try {
         facts.video = {
           status: 'made',
-          ...(await phases.run('video', (context) =>
-            makeVideo({
-              context,
-              tools,
-              environments: facts.environments,
-              out,
+          ...(await phases.run('video', async (context) => {
+            const shared = { context, tools, environments: facts.environments, out };
+            await completeSnapshots({ ...shared, steps: walk.steps, frames: walk.frames });
+            return makeVideo({
+              ...shared,
               frames: walk.frames,
               endedAt: walk.endedAt,
               size: { width: PHONE.width * PHONE.scale, height: PHONE.height * PHONE.scale },
-            })
-          )),
+            });
+          })),
         };
       } catch (error) {
         if (error instanceof Cancelled) throw error;
@@ -273,6 +270,7 @@ async function walkPhases({ home, out, mark, npmCache, commit, options, tools, p
     });
     requireGuard(home, 'npm');
   });
+  requireNothingRefused(home);
 
   const databaseEnvironment = environments.database(database.url);
   await phases.run('migrate', (context) =>
@@ -292,6 +290,7 @@ async function walkPhases({ home, out, mark, npmCache, commit, options, tools, p
       env: environments.build(database.url),
     })
   );
+  requireNothingRefused(home);
   const server = await phases.run('server', async (context) => {
     const started = await startServer({
       context,
@@ -360,7 +359,12 @@ function readWalk(out, phases, failure) {
     events,
     frames,
     endedAt: events.at(-1)?.at ?? 0,
-    steps: readSteps(events, failure?.message),
+    // At a time limit the scenario sees only a browser that disappears; the limit is the reason.
+    steps: readSteps(
+      events,
+      failure?.message,
+      failure?.timedOut ? `the ${failure.phase} ${failure.message}` : ''
+    ),
     database: events.find((event) => event.type === 'database') ?? null,
     brokenRequests: events.filter((event) => event.type === 'broken-request').length,
   };
