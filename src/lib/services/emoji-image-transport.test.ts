@@ -65,7 +65,12 @@ describe('real SDK image transport single-attempt boundary (no network)', () => 
       expect(body.generationConfig).toMatchObject({
         candidateCount: 1,
         maxOutputTokens: 32_768,
+        responseModalities: ['IMAGE'],
+        responseFormat: {
+          image: { mimeType: 'IMAGE_PNG', aspectRatio: 'ASPECT_RATIO_ONE_BY_ONE' },
+        },
       });
+      expect(body.generationConfig).not.toHaveProperty('imageConfig');
     }
   );
 

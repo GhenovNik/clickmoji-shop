@@ -1,4 +1,6 @@
 // @vitest-environment node
+import sharp from 'sharp';
+import { REFUSED_PNG, TINY_PNG_BASE64 as VALID_PNG } from '@/test/emoji-image-fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { newImportRequestId } from '@/lib/import-request';
 
@@ -92,11 +94,6 @@ vi.mock('uploadthing/server', () => ({
       return { data: { url: 'https://utfs.io/f/generated.webp' }, error: null };
     };
   },
-}));
-
-vi.mock('@/lib/services/emoji-image-normalize', () => ({
-  NORMALIZED_EMOJI_MIME: 'image/webp',
-  normalizeEmojiImage: async (buf: Buffer) => buf,
 }));
 
 vi.mock('@/lib/services/emoji-library', () => ({
@@ -232,11 +229,6 @@ const {
 } = await import('@/lib/ai-pricing');
 const { AI_INPUT_LIMITS } = await import('@/lib/ai-input-validation');
 
-const VALID_PNG = Buffer.concat([
-  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-  Buffer.from('fake-png-bytes'),
-]).toString('base64');
-
 function jsonReq(
   path: string,
   body: unknown,
@@ -349,6 +341,45 @@ afterEach(() => {
 });
 
 describe('monthly AI budget across all HTTP AI entry points', () => {
+  async function checkPaidResponse(mimeType: string, bytes: Buffer, valid: boolean) {
+    const data = bytes.toString('base64');
+    doubles.googleImageBehavior.mockResolvedValueOnce({
+      candidates: [
+        {
+          finishReason: 'STOP',
+          content: {
+            parts: [{ inlineData: { mimeType, data } }],
+          },
+        },
+      ],
+      usageMetadata: { promptTokenCount: 80, candidatesTokenCount: 1120, totalTokenCount: 1200 },
+    });
+    const res = await emojiGenerateRoute.POST(
+      jsonReq('/api/emoji/generate', { productName: 'Бадьян' })
+    );
+    expect(res.status).toBe(valid ? 200 : 500);
+    if (valid) expect(await res.json()).toMatchObject({ libraryRecorded: true });
+    expect(doubles.uploadCalls).toBe(valid ? 1 : 0);
+    expect(doubles.googleImageCalls).toHaveLength(1);
+    expect([...doubles.dailyCounts.values()]).toEqual([1]);
+    expect([...doubles.monthlyRows.values()]).toEqual([
+      { reservedMicroUsd: BigInt(0), spentMicroUsd: BigInt(80 * 0.5 + 1120 * 60) },
+    ]);
+  }
+
+  it.each([true, false])('settles a paid JPEG response once (valid: %s)', async (valid) => {
+    const jpeg = await sharp({
+      create: { width: 64, height: 64, channels: 3, background: 'red' },
+    })
+      .jpeg()
+      .toBuffer();
+    await checkPaidResponse('image/jpeg', valid ? jpeg : jpeg.subarray(0, 16), valid);
+  });
+
+  it.each(REFUSED_PNG)('charges once but does not upload a PNG with %s', async (_, bytes) => {
+    await checkPaidResponse('image/png', bytes, false);
+  });
+
   it('enforces exact boundary at ceiling vs ceiling - 1 across text and image routes', async () => {
     const textCeiling = estimateTextCallCeilingMicroUsd({
       maxPromptTokens: estimateShoppingListPromptTokens({

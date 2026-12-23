@@ -11,6 +11,7 @@ import {
   type ResolvedImagePricingConfig,
 } from '@/lib/ai-pricing';
 import { getActiveAiQuotaContext } from '@/lib/ai-quota-context';
+import { decodeGeneratedImage, googlePngOptions } from './emoji-image-format';
 import {
   classifyProviderFailure,
   EmojiImageGenerationError,
@@ -30,9 +31,6 @@ export const OPENAI_IMAGE_MODEL_ENV = 'OPENAI_IMAGE_MODEL';
 
 export { DEFAULT_GOOGLE_IMAGE_MODEL };
 export const DEFAULT_OPENAI_IMAGE_MODEL = 'gpt-image-2.5-flare';
-
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 const GOOGLE_IMAGE_ASPECT_RATIO = '1:1';
 const IMAGE_OUTPUT_COUNT = 1;
@@ -268,28 +266,7 @@ function readBlockedPromptReason(response: GenerateContentResponse) {
   return blockReason ? String(blockReason) : 'none';
 }
 
-function assertUsablePngBytes(imageBuffer: Buffer) {
-  if (imageBuffer.length === 0) {
-    throw new EmojiImageGenerationError(
-      'empty-image',
-      'Emoji image generation empty-image: image data decoded to zero bytes'
-    );
-  }
-  if (!imageBuffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
-    throw new EmojiImageGenerationError(
-      'invalid-png',
-      'Emoji image generation invalid-png: image data is not a PNG'
-    );
-  }
-  if (imageBuffer.length > MAX_IMAGE_BYTES) {
-    throw new EmojiImageGenerationError(
-      'too-large',
-      `Emoji image generation too-large: image exceeds ${MAX_IMAGE_BYTES} bytes`
-    );
-  }
-}
-
-function readGenerateContentImage(response: GenerateContentResponse): Buffer {
+async function readGenerateContentImage(response: GenerateContentResponse): Promise<Buffer> {
   const candidates = response?.candidates;
   if (!candidates?.length) {
     throw new EmojiImageGenerationError(
@@ -312,25 +289,7 @@ function readGenerateContentImage(response: GenerateContentResponse): Buffer {
   }
 
   const inlineData = firstImagePart.inlineData;
-  if (inlineData?.mimeType !== 'image/png') {
-    throw new EmojiImageGenerationError(
-      'unsupported-format',
-      'Emoji image generation unsupported-format: expected an image/png part'
-    );
-  }
-
-  const data = inlineData.data;
-  if (!data) {
-    throw new EmojiImageGenerationError(
-      'empty-image',
-      'Emoji image generation empty-image: response part carries no image data'
-    );
-  }
-
-  const imageBuffer = Buffer.from(data, 'base64');
-  assertUsablePngBytes(imageBuffer);
-
-  return imageBuffer;
+  return (await decodeGeneratedImage(inlineData?.data, inlineData?.mimeType)).png;
 }
 
 /** One Google image SDK attempt; reusable by offline batch tooling. No retries or pricing policy. */
@@ -384,7 +343,7 @@ async function generateWithGoogleGenerateContent({
           candidateCount: pricing.candidateCount,
           responseModalities: ['IMAGE'],
           maxOutputTokens: pricing.maxOutputTokens,
-          imageConfig: { aspectRatio: GOOGLE_IMAGE_ASPECT_RATIO },
+          httpOptions: googlePngOptions(),
         },
       }),
     (res) => {
@@ -400,7 +359,7 @@ async function generateWithGoogleGenerateContent({
   );
 
   return {
-    imageBuffer: readGenerateContentImage(response),
+    imageBuffer: await readGenerateContentImage(response),
     model,
     prompt,
     promptVersion: EMOJI_GENERATION_PROMPT_VERSION,
@@ -485,8 +444,10 @@ export async function generateWithOpenAI(
     throw new Error('No image data from GPT Image');
   }
 
-  const imageBuffer = Buffer.from(imageBase64, 'base64');
-  assertUsablePngBytes(imageBuffer);
+  const { png: imageBuffer } = await decodeGeneratedImage(
+    imageBase64,
+    result.output_format ? `image/${result.output_format}` : undefined
+  );
 
   return {
     imageBuffer,
