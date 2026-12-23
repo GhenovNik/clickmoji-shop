@@ -74,8 +74,10 @@ function intactPng(bytes: Buffer) {
     } else if (type === 'IEND') {
       return dataStarted && length === 0 && checksum + 4 === bytes.length;
     } else {
-      // Ancillary chunks do not affect the picture, nor does PLTE, a mere suggestion in RGB and
-      // RGBA files. Any other critical chunk (including a second IHDR) is refused.
+      // The content of other ancillary chunks is not checked beyond framing and CRC, nor is PLTE,
+      // a mere suggestion in RGB and RGBA files. Later processing may still use their metadata:
+      // the normalizer applies eXIf orientation. Any other critical chunk (including a second
+      // IHDR) is refused.
       if (type !== 'PLTE' && type[0] === type[0].toUpperCase()) return false;
       if (dataStarted) dataEnded = true;
     }

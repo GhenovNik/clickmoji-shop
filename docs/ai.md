@@ -132,10 +132,14 @@ before its separate JPEG export and keeps the original model bytes for conversat
 A PNG is accepted only with color type 2 (RGB) or 6 (RGBA). Palette and grayscale files are refused
 as `invalid-png` even when they are valid: the feature does not need them, and checking them would
 mean validating more of the PNG standard ourselves. A refused paid answer still counts once, is not
-stored and causes no further call. Ancillary chunks other than `tRNS`, and a suggested `PLTE` in an
-RGB or RGBA file, do not affect the picture, so our check ignores their order, number and content
-beyond framing and CRC; sharp may still refuse a file it cannot decode. An unknown critical chunk is
-refused.
+stored and causes no further call. For ancillary chunks other than `tRNS`, and for a suggested
+`PLTE` in an RGB or RGBA file, our validator does not check order, number or content beyond framing
+and CRC. Later processing may use their metadata: for example, the normalizer applies `eXIf`
+orientation, so such a PNG is rotated. Sharp may still refuse a file it cannot decode. An unknown
+critical chunk is refused.
+
+When a batch resumes, every saved model answer passes the same decoder before anything is requested,
+published or saved.
 
 The OpenAI adapter applies the same byte checks to the
 decoded `data[0].b64_json`; a response without image data keeps the previous

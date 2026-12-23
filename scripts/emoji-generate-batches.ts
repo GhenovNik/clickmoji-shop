@@ -133,6 +133,26 @@ async function checkedModelImage(content: Content) {
   );
   return { model: { ...content, role: 'model', parts }, png };
 }
+
+/** The only way a saved state becomes work: every model answer in it passes the shared decoder. */
+async function checkedState(state: State, kind: Entry['kind']): Promise<State> {
+  // [user, model] after RU, [user, model, user, model] after EN. No other phase can continue.
+  const turns =
+    state.phase === 'ru-ready' ? 2 : state.phase === 'en-ready' && kind === 'text' ? 4 : 0;
+  const history = state.contents;
+  if (
+    !turns ||
+    !Array.isArray(history) ||
+    history.length !== turns ||
+    history.some((turn, i) => turn?.role !== (i % 2 ? 'model' : 'user'))
+  )
+    throw new Error(`${state.id}: invalid saved conversation history`);
+  const contents: Content[] = [];
+  for (const turn of history)
+    contents.push(turn.role === 'model' ? (await checkedModelImage(turn)).model : turn);
+  return { ...state, contents };
+}
+
 async function output(dir: string, id: string, data: Buffer, expectedHash?: string) {
   const found = existing(dir, id);
   if (found.length) {
@@ -237,6 +257,11 @@ export async function run(
     throw new Error('Blocked batch: inspect existing files/private state; no requests sent');
   if (!selected.length) return;
   if (!generator) throw new Error('Generator required for --execute');
+  // The hash of a saved JPEG says nothing about the model answer it was made from. Check all
+  // saved answers before the first call or write, so a bad batch later in the list costs nothing.
+  const work: { job: (typeof selected)[number]; saved?: State }[] = [];
+  for (const job of selected)
+    work.push({ job, saved: job.state && (await checkedState(job.state, job.entry.kind)) });
   mkdirSync(options.dir, { recursive: true, mode: 0o700 });
   const privateDir = join(options.dir, '.emoji-generate-private');
   mkdirSync(privateDir, { recursive: true, mode: 0o700 });
@@ -246,15 +271,15 @@ export async function run(
   const lock = join(privateDir, 'lock');
   mkdirSync(lock, { mode: 0o700 });
   try {
-    for (const job of selected) {
-      // Re-read under lock, and fail closed if another run changed state after planning.
+    for (const { job, saved } of work) {
+      // Re-read under lock, and fail closed if the state on disk is not the one checked above.
       if (
         existsSync(job.path) !== !!job.state ||
         (job.state &&
           JSON.stringify(JSON.parse(readFileSync(job.path, 'utf8'))) !== JSON.stringify(job.state))
       )
         throw new Error(`${job.entry.batch}: state changed since planning`);
-      let state = job.state;
+      let state = saved;
       if (!state) {
         if (
           existing(options.dir, job.entry.batch).length ||
@@ -293,20 +318,6 @@ export async function run(
       const ruBytes = state.ru && Buffer.from(state.ru, 'base64');
       if (!ruBytes || !state.ruHash || hash(ruBytes) !== state.ruHash)
         throw new Error('Invalid RU state');
-      // A saved JPEG hash does not cover the model bytes replayed to Gemini. Validate
-      // legacy history before publication, the en-pending transition or any paid call.
-      if (job.state && state.phase === 'ru-ready' && job.entry.kind === 'text') {
-        const history = state.contents;
-        if (
-          !Array.isArray(history) ||
-          history.length !== 2 ||
-          history[0]?.role !== 'user' ||
-          history[1]?.role !== 'model'
-        )
-          throw new Error('Invalid RU conversation history');
-        const { model } = await checkedModelImage(history[1]);
-        state = { ...state, contents: [history[0], model] };
-      }
       await output(options.dir, job.entry.batch, ruBytes, state.ruHash);
       if (job.entry.kind === 'text') {
         if (state.phase === 'ru-ready') {
