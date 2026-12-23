@@ -37,11 +37,26 @@ function detectFormat(bytes: Buffer) {
   return 'unknown';
 }
 
+// tRNS contains either a single transparent sample (gray/RGB, 16-bit fields)
+// or an alpha table for a prefix of the palette. Explicit alpha forbids tRNS.
+function validTransparency(data: Buffer, color: number, depth: number, paletteEntries: number) {
+  if (color === 3) return data.length > 0 && data.length <= paletteEntries;
+  if (color !== 0 && color !== 2) return false;
+  if (data.length !== (color === 0 ? 2 : 6)) return false;
+  for (let i = 0; i < data.length; i += 2) {
+    if (data.readUInt16BE(i) >= 2 ** depth) return false;
+  }
+  return true;
+}
+
 // Sharp can finish decoding the pixels without reading IEND. Before retaining the
 // original PNG (including in batch history), check the entire chunk stream too.
 function intactPng(bytes: Buffer) {
   let offset = PNG_SIGNATURE.length;
-  let palette = false;
+  let depth = 0;
+  let color = 0;
+  let paletteEntries = 0;
+  let transparency = false;
   let dataStarted = false;
   let dataEnded = false;
   while (offset + 12 <= bytes.length) {
@@ -54,11 +69,20 @@ function intactPng(bytes: Buffer) {
     if (!/^[A-Za-z]{2}[A-Z][A-Za-z]$/.test(type)) return false;
     if (offset === PNG_SIGNATURE.length) {
       if (type !== 'IHDR' || length !== 13) return false;
+      depth = bytes[offset + 16];
+      color = bytes[offset + 17];
     } else if (type === 'PLTE') {
-      if (palette || dataStarted || !length || length > 768 || length % 3 !== 0) return false;
-      palette = true;
+      if (paletteEntries || transparency || dataStarted || color === 0 || color === 4) return false;
+      if (!length || length > 768 || length % 3 !== 0) return false;
+      paletteEntries = length / 3;
+      if (color === 3 && paletteEntries > 2 ** depth) return false;
+    } else if (type === 'tRNS') {
+      if (transparency || dataStarted) return false;
+      const data = bytes.subarray(offset + 8, checksum);
+      if (!validTransparency(data, color, depth, paletteEntries)) return false;
+      transparency = true;
     } else if (type === 'IDAT') {
-      if (dataEnded) return false;
+      if (dataEnded || (color === 3 && !paletteEntries)) return false;
       dataStarted = true;
     } else if (type === 'IEND') {
       return dataStarted && length === 0 && checksum + 4 === bytes.length;

@@ -218,30 +218,54 @@ describe('emoji batch generator', () => {
     expect(existsSync(join(dir, 'text-001.jpg'))).toBe(false);
   });
 
-  it('resumes an RU-ready text batch using the saved history without regenerating RU', async () => {
-    const generator = fakeGenerator();
+  async function savedRu(format: 'jpeg' | 'webp' | 'png') {
+    image = (await sharp(Buffer.from(image, 'base64')).toFormat(format).toBuffer()).toString(
+      'base64'
+    );
+    const generator = fakeGenerator(`image/${format}`);
     const options = { execute: true, dir, only: ['text-001'] };
     await run(options, generator, () => {});
     const statePath = join(dir, '.emoji-generate-private', 'text-001.json');
     const state = JSON.parse(readFileSync(statePath, 'utf8'));
     state.phase = 'ru-ready';
     state.contents = state.contents.slice(0, 2);
+    state.contents[1].parts[1].thoughtSignature = 'preserve-signature';
     delete state.en;
     delete state.enHash;
     writeFileSync(statePath, JSON.stringify(state));
     rmSync(join(dir, 'text-001-en.jpg'));
     const ruFile = readFileSync(join(dir, 'text-001.jpg'));
     generator.mockClear();
-    await run(options, generator, () => {});
-    expect(generator).toHaveBeenCalledTimes(1);
-    const request = generator.mock.calls[0][0];
-    expect(request.contents).toEqual([
-      ...state.contents,
-      { role: 'user', parts: [{ text: prompts('text-001', 'text')[1] }] },
-    ]);
+    return { generator, options, state, statePath, ruFile };
+  }
+
+  it.each(PNG_DAMAGE)('stops before EN on saved RU damage: %s', async (damage) => {
+    const { generator, options, state, statePath, ruFile } = await savedRu('png');
+    state.contents[1].parts[1].inlineData.data = damagedPng(damage).toString('base64');
+    const original = JSON.stringify(state);
+    writeFileSync(statePath, original);
+    await expect(run(options, generator, () => {})).rejects.toMatchObject({ kind: 'invalid-png' });
+    expect(generator).not.toHaveBeenCalled();
+    expect(readFileSync(statePath, 'utf8')).toBe(original);
     expect(readFileSync(join(dir, 'text-001.jpg'))).toEqual(ruFile);
-    expect(existsSync(join(dir, 'text-001-en.jpg'))).toBe(true);
+    expect(existsSync(join(dir, 'text-001-en.jpg'))).toBe(false);
   });
+
+  it.each(['png', 'jpeg', 'webp'] as const)(
+    'resumes a valid %s RU turn without regenerating RU',
+    async (format) => {
+      const { generator, options, state, ruFile } = await savedRu(format);
+      await run(options, generator, () => {});
+      expect(generator).toHaveBeenCalledTimes(1);
+      const request = generator.mock.calls[0][0];
+      expect(request.contents).toEqual([
+        ...state.contents,
+        { role: 'user', parts: [{ text: prompts('text-001', 'text')[1] }] },
+      ]);
+      expect(readFileSync(join(dir, 'text-001.jpg'))).toEqual(ruFile);
+      expect(existsSync(join(dir, 'text-001-en.jpg'))).toBe(true);
+    }
+  );
 
   it('rejects a generated image that has been modified rather than overwriting it', async () => {
     const generator = fakeGenerator();

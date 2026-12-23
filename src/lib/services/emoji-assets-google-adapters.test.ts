@@ -15,6 +15,7 @@ import {
   textPart,
   TINY_PNG_BASE64,
   TINY_PNG_BYTES,
+  transparencyPng,
 } from '@/test/emoji-image-fixtures';
 
 const sdk = vi.hoisted(() => ({
@@ -380,6 +381,30 @@ describe('AC-5 generateContent response classification', () => {
     await expect(receive(damagedPng(damage), 'image/jpeg')).rejects.toMatchObject({
       kind: 'invalid-png',
     });
+  });
+
+  it.each([
+    ['RGB', transparencyPng(2, [0, 255, 0, 0, 0, 0]), 0],
+    ['grayscale', transparencyPng(0, [0, 0]), 0],
+    ['indexed', transparencyPng(3, [128]), 128],
+  ] as const)('preserves valid %s tRNS alpha', async (_, bytes, expected) => {
+    const { imageBuffer } = await receive(bytes, 'image/png');
+    expect(imageBuffer).toEqual(bytes);
+    const pixel = await sharp(imageBuffer).ensureAlpha().raw().toBuffer();
+    expect(pixel.at(-1)).toBe(expected);
+  });
+
+  it.each([
+    ['duplicate', transparencyPng(2, [0, 255, 0, 0, 0, 0], 'duplicate')],
+    ['RGBA', transparencyPng(6, [0, 255, 0, 0, 0, 0])],
+    ['gray-alpha', transparencyPng(4, [0, 0])],
+    ['short RGB', transparencyPng(2, [0, 255])],
+    ['RGB sample overflow', transparencyPng(2, [0, 0, 0, 0, 1, 0])],
+    ['gray sample overflow', transparencyPng(0, [1, 0])],
+    ['before PLTE', transparencyPng(3, [0], 'before palette')],
+    ['too many alpha entries', transparencyPng(3, [0, 128])],
+  ] as const)('rejects invalid tRNS: %s', async (_, bytes) => {
+    await expect(receive(bytes, 'image/png')).rejects.toMatchObject({ kind: 'invalid-png' });
   });
 
   it('requires a single terminal IEND with no trailing chunks', async () => {

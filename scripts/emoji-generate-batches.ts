@@ -114,17 +114,24 @@ async function generateBatchImage(generator: Generator, contents: Content[]) {
     !candidate.content?.parts?.length
   )
     throw new Error('Generation did not complete successfully');
-  const images = candidate.content.parts.filter((p) => p.inlineData && !p.thought);
+  return checkedModelImage(candidate.content);
+}
+
+async function checkedModelImage(content: Content) {
+  if (!Array.isArray(content.parts) || content.parts.some((p) => !p || p.fileData)) {
+    throw new Error('Invalid model image parts');
+  }
+  const images = content.parts.filter((p) => p.inlineData && !p.thought);
   const inline = images[0]?.inlineData;
   if (images.length !== 1 || !inline) throw new Error('Expected exactly one image in response');
   const { png, detectedFormat } = await decodeGeneratedImage(inline.data, inline.mimeType);
   // Replay the original model bytes and thought signatures for EN, not the flattened export.
-  const parts = candidate.content.parts.map((part) =>
+  const parts = content.parts.map((part) =>
     part === images[0]
       ? { ...part, inlineData: { ...inline, mimeType: `image/${detectedFormat}` } }
       : part
   );
-  return { model: { ...candidate.content, role: 'model', parts }, png };
+  return { model: { ...content, role: 'model', parts }, png };
 }
 async function output(dir: string, id: string, data: Buffer, expectedHash?: string) {
   const found = existing(dir, id);
@@ -283,9 +290,24 @@ export async function run(
         };
         saveState(job.path, state);
       }
-      if (!state.ru || !state.ruHash || hash(Buffer.from(state.ru, 'base64')) !== state.ruHash)
+      const ruBytes = state.ru && Buffer.from(state.ru, 'base64');
+      if (!ruBytes || !state.ruHash || hash(ruBytes) !== state.ruHash)
         throw new Error('Invalid RU state');
-      await output(options.dir, job.entry.batch, Buffer.from(state.ru, 'base64'), state.ruHash);
+      // A saved JPEG hash does not cover the model bytes replayed to Gemini. Validate
+      // legacy history before publication, the en-pending transition or any paid call.
+      if (job.state && state.phase === 'ru-ready' && job.entry.kind === 'text') {
+        const history = state.contents;
+        if (
+          !Array.isArray(history) ||
+          history.length !== 2 ||
+          history[0]?.role !== 'user' ||
+          history[1]?.role !== 'model'
+        )
+          throw new Error('Invalid RU conversation history');
+        const { model } = await checkedModelImage(history[1]);
+        state = { ...state, contents: [history[0], model] };
+      }
+      await output(options.dir, job.entry.batch, ruBytes, state.ruHash);
       if (job.entry.kind === 'text') {
         if (state.phase === 'ru-ready') {
           if (existing(options.dir, `${job.entry.batch}-en`).length)
