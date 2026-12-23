@@ -107,6 +107,7 @@ function normalizeImportResults(report: Record<string, unknown>): ImportResults 
       text: textOf(item.text),
       name: textOf(item.name),
       ...(typeof item.note === 'string' && { note: item.note }),
+      ...(typeof item.addition === 'string' && { addition: item.addition }),
       kind: !known || (known === 'new' && !usableDraft) ? 'unrecognized' : known,
       cards: entries(item.cards).filter(isCard) as ProductCard[],
       rejected: strings(item.rejected),

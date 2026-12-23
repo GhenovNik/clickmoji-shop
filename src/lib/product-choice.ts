@@ -40,7 +40,7 @@ export type Decision =
   /** Rule 9. */
   | { action: 'create'; draft: ProductDraft };
 
-const exactOnly = (cards: ProductCard[]) => cards.filter((card) => card.match === 'exact');
+export const exactOnly = (cards: ProductCard[]) => cards.filter((card) => card.match === 'exact');
 
 const MATCH_ORDER: CardMatch[] = ['exact', 'words', 'fuzzy'];
 

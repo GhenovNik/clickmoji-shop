@@ -75,6 +75,7 @@ describe('import list from text, as the shopper sees it', () => {
     fireEvent.change(screen.getByLabelText('Вставьте список покупок'), {
       target: { value: 'Молоко' },
     });
+    fireEvent.click(screen.getByRole('button', { name: 'Проверить строки' }));
     fireEvent.click(screen.getByRole('button', { name: /Импортировать/ }));
     await screen.findByText('Импорт завершён!');
 

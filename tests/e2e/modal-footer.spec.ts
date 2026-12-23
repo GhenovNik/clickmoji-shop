@@ -115,6 +115,9 @@ for (const height of [667, 812]) {
       const input = panel.getByRole('textbox');
       await input.fill('Молоко 2 л\nХлеб');
       await expectScrollUnchanged(page, scrollY, 'typing import text');
+      await panel.getByRole('button', { name: 'Проверить строки' }).click();
+      await expect(panel.getByRole('listitem')).toHaveCount(2);
+      await expectScrollUnchanged(page, scrollY, 'import preview');
       // State setup only: requestSubmit invokes the actual React form + mocked API,
       // WITHOUT scrolling the broken footer into view to manufacture the error state.
       await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
@@ -188,6 +191,8 @@ for (const height of [667, 812]) {
       const panel = modalPanel(page, importTitle);
       await panel.getByRole('textbox').fill('Молоко\n' + openLines.join('\n'));
       await expectScrollUnchanged(page, scrollY, 'typing partial import');
+      await panel.getByRole('button', { name: 'Проверить строки' }).click();
+      await expect(panel.getByRole('listitem')).toHaveCount(openLines.length + 1);
       await panel.locator('form').evaluate((form: HTMLFormElement) => form.requestSubmit());
       await expect(panel.getByRole('status')).toContainText('Импорт выполнен частично');
       await expectScrollUnchanged(page, scrollY, 'partial report');

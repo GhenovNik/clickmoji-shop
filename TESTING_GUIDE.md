@@ -240,7 +240,7 @@ text" end to end the same way, with only the `@google/genai` SDK faked. Import a
 also have PostgreSQL coverage:
 
 ```bash
-INTEGRATION_DATABASE_URL="${INTEGRATION_DATABASE_URL:?}" npx vitest run src/app/api/lists/import-text src/lib/ai-quota
+INTEGRATION_DATABASE_URL="${INTEGRATION_DATABASE_URL:?}" npx vitest run src/app/api/lists/import-text src/components/shopping src/lib/ai-quota
 ```
 
 Use UTF-8 with Unicode case conversion (tested on PostgreSQL 17 with ICU locale `und`).

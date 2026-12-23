@@ -54,13 +54,16 @@ for (const locale of ['ru', 'en'] as const) {
     });
     const text = 'Milk 2L\nGarlic';
     await input.fill(text);
+    await page
+      .getByRole('button', { name: locale === 'ru' ? 'Проверить строки' : 'Check the lines' })
+      .click();
     const submit = page.getByRole('button', {
       name: locale === 'ru' ? 'Импортировать' : 'Import',
       exact: true,
     });
     await submit.click();
     await expect(page.getByRole('alert').filter({ hasText: message })).toBeVisible();
-    await expect(input).toHaveValue(text);
+    await expect(page.getByRole('listitem').filter({ hasText: 'Garlic' })).toBeVisible();
     await expect(submit).toBeEnabled();
     expect(dialogs).toEqual([]);
     await submit.click();

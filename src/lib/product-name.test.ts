@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  cleanProductName,
-  extractProductNote,
+  bracketRanges,
   mergeNotes,
   normalizeProductName,
+  quantityRanges,
   selectCatalogForPrompt,
-  splitProductNameAndNote,
 } from '@/lib/product-name';
 
 describe('normalizeProductName', () => {
@@ -21,26 +20,27 @@ describe('normalizeProductName', () => {
   });
 });
 
-describe('quantity notes and cleaned names', () => {
-  it('moves quantities and attributes out of the name', () => {
-    expect(splitProductNameAndNote('сливки 33%')).toEqual({ name: 'Сливки', note: '33%' });
-    expect(splitProductNameAndNote('сметана 20%')).toEqual({ name: 'Сметана', note: '20%' });
-    expect(splitProductNameAndNote('Кефир 1 л')).toEqual({ name: 'Кефир', note: '1 л' });
-    expect(splitProductNameAndNote('Молоко (2.5%)')).toEqual({
-      name: 'Молоко',
-      note: '2.5%',
-    });
-    expect(splitProductNameAndNote('Хлеб белый')).toEqual({ name: 'Хлеб белый', note: undefined });
+describe('the pieces of a line', () => {
+  const cut = (text: string, ranges: Array<{ start: number; end: number }>) =>
+    ranges.map(({ start, end }) => text.slice(start, end));
+
+  it('finds every quantity by its place, without the full stop behind it', () => {
+    const text = 'Сыр 2 шт. и 2 шт, 1 ст. л.';
+    const found = quantityRanges(text);
+    expect(cut(text, found)).toEqual(['2 шт', '2 шт', '1 ст. л.']);
+    expect(text.slice(found[0].start, found[0].stop)).toBe('2 шт.');
   });
 
-  it('capitalises the first letter and keeps the rest of the shopper word', () => {
-    expect(cleanProductName(' молоко ')).toBe('Молоко');
-    expect(cleanProductName('хлеб белый')).toBe('Хлеб белый');
-    expect(cleanProductName('33%')).toBe('');
+  it.each([
+    ['a (b) c [d]', ['(b)', '[d]']],
+    ['a (b (c)) d', ['(b (c))']],
+    ['a (b (c) d', ['(c)']],
+    ['a) b (c', []],
+  ])('finds the outermost closed brackets of "%s"', (text, brackets) => {
+    expect(cut(text, bracketRanges(text))).toEqual(brackets);
   });
 
-  it('collects notes in order without duplicates', () => {
-    expect(extractProductNote('Сыр 2 шт. (50%)')).toBe('2 шт, 50%');
+  it('merges notes without repeating one', () => {
     expect(mergeNotes('33%', undefined, ' 33% ', '2 шт')).toBe('33%, 2 шт');
     expect(mergeNotes(undefined, ' ')).toBeUndefined();
   });

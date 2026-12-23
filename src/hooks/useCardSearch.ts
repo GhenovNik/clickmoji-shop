@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useLocale } from 'next-intl';
+import { partNames, searchNames } from '@/lib/import-search';
+import type { ImportPart } from '@/lib/import-lines';
 import { useSessionVerificationPending } from '@/providers/QueryProvider';
 import type { ProductCard } from '@/lib/product-card';
 import { queryKeys } from '@/lib/query-keys';
@@ -18,6 +20,7 @@ export type CardSearch =
   | { status: 'failed'; cards: []; retry: () => void }
   | { status: 'ready'; cards: ProductCard[] };
 
+/** The one request the window makes for words: `GET /api/search`. */
 async function searchCards(term: string, locale: string): Promise<ProductCard[]> {
   const response = await fetch(
     `/api/search?q=${encodeURIComponent(term)}&locale=${encodeURIComponent(locale)}`
@@ -31,18 +34,41 @@ async function searchCards(term: string, locale: string): Promise<ProductCard[]>
 /** Existing cards for what the person is typing. */
 export function useCardSearch(typed: string): CardSearch {
   const term = typed.trim();
+  return useSettledSearch(term, queryKeys.searchQuery, (locale) => searchCards(term, locale));
+}
+
+/**
+ * Existing cards for a line or a part of the import, by the rules of the import route. With
+ * `atOnce` the first question does not wait: nobody is typing.
+ */
+export function usePartSearch(part: ImportPart | null, atOnce = false): CardSearch {
+  const term = part ? JSON.stringify([partNames(part), part.cut?.whole ?? []]) : '';
+  const search = async (locale: string) => {
+    const all = (terms: string[]) => Promise.all(terms.map((one) => searchCards(one, locale)));
+    const found = await searchNames(all, part ? [{ part }] : []);
+    return found.flatMap(({ cards }) => cards);
+  };
+  return useSettledSearch(term, queryKeys.searchLine, search, atOnce);
+}
+
+function useSettledSearch(
+  term: string,
+  keyOf: (term: string, locale: string) => readonly unknown[],
+  search: (locale: string) => Promise<ProductCard[]>,
+  atOnce = false
+): CardSearch {
   const locale = useLocale();
   const sessionPending = useSessionVerificationPending();
-  const [settled, setSettled] = useState('');
+  const [settled, setSettled] = useState(atOnce ? term : '');
   useEffect(() => {
     const timer = setTimeout(() => setSettled(term), DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [term]);
 
   const query = useQuery({
-    queryKey: queryKeys.searchQuery(settled, locale),
-    queryFn: () => searchCards(settled, locale),
-    enabled: settled.length > 0 && !sessionPending,
+    queryKey: keyOf(settled, locale),
+    queryFn: () => search(locale),
+    enabled: settled.length > 0 && settled === term && !sessionPending,
   });
 
   if (!term) return { status: 'idle', cards: [] };

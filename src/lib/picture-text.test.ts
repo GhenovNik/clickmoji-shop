@@ -36,7 +36,11 @@ class FakeWorker extends EventTarget {
 }
 
 let workers: FakeWorker[];
-let images: Array<{ onload: () => void; onerror: () => void }>;
+let images: Array<{
+  onload: () => void;
+  onerror: () => void;
+  removeAttribute: ReturnType<typeof vi.fn>;
+}>;
 let imageSize: { width: number; height: number };
 let holdImage: boolean;
 let drawn: Array<{ width: number; height: number }>;
@@ -81,6 +85,7 @@ beforeEach(() => {
       onerror = () => {};
       naturalWidth = imageSize.width;
       naturalHeight = imageSize.height;
+      removeAttribute = vi.fn();
       set src(_url: string) {
         images.push(this);
         if (!holdImage) queueMicrotask(() => this.onload());
@@ -224,6 +229,75 @@ describe('a stop', () => {
     images[0].onload();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(library.createWorker).not.toHaveBeenCalled();
+  });
+
+  describe('lets the picture go at once', () => {
+    let canvases: HTMLCanvasElement[];
+    beforeEach(() => {
+      canvases = [];
+      const create = document.createElement.bind(document);
+      vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
+        const element = create(tag);
+        if (element instanceof HTMLCanvasElement) canvases.push(element);
+        return element;
+      });
+    });
+    const expectReleased = () => {
+      expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:picture');
+      expect(images[0].removeAttribute).toHaveBeenCalledExactlyOnceWith('src');
+      expect([canvases[0].width, canvases[0].height]).toEqual([0, 0]);
+    };
+    const expectNextPictureReads = async () => {
+      holdImage = false;
+      abort = new AbortController();
+      starting.resolve(recognizer as never);
+      reading.resolve({ data: { text: 'Соль' } });
+      await expect(read()).resolves.toBe('Соль');
+    };
+
+    it('while it is being decoded, and a late decoding does nothing', async () => {
+      holdImage = true;
+      const result = reasonOf(read());
+      const [image] = images;
+      const lateLoad = image.onload;
+      abort.abort('stop');
+      expect(await result).toBe('stop');
+      expectReleased();
+      image.onload();
+      image.onerror();
+      expect(image.onload).not.toBe(lateLoad);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(drawn).toEqual([]);
+      expect(library.createWorker).not.toHaveBeenCalled();
+      await expectNextPictureReads();
+    });
+
+    it('while its PNG is being made, and a late PNG does nothing', async () => {
+      let finish: BlobCallback | undefined;
+      vi.mocked(HTMLCanvasElement.prototype.toBlob).mockImplementationOnce((done) => {
+        finish = done;
+      });
+      const result = reasonOf(read());
+      await vi.waitFor(() => expect(finish).toBeDefined());
+      expect(canvases[0].width).toBe(100);
+      abort.abort('stop');
+      expect(await result).toBe('stop');
+      expectReleased();
+      finish!(new Blob(['png']));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(library.createWorker).not.toHaveBeenCalled();
+      expectReleased();
+      await expectNextPictureReads();
+    });
+
+    it('when the time is over', async () => {
+      vi.useFakeTimers();
+      holdImage = true;
+      const result = reasonOf(read());
+      await vi.advanceTimersByTimeAsync(READING_TIMEOUT_MS);
+      expect(await result).toBe('picture');
+      expectReleased();
+    });
   });
 
   it('ends a worker that is still starting, before it recognizes anything', async () => {

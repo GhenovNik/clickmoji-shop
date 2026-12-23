@@ -132,7 +132,7 @@ describe.skipIf(!url)('AC-17: a mixed import whose answers are lost', () => {
       action: 'one card',
       press: () => buttons(new RegExp(`^${cheese}`))[0],
       sent: [`сыр${cheeseTag} 1 кг`],
-      added: [[cheese, '1 кг']],
+      added: [[cheese, `сыр${cheeseTag} 1 кг`]],
       left: 3,
     },
     {
@@ -140,8 +140,8 @@ describe.skipIf(!url)('AC-17: a mixed import whose answers are lost', () => {
       press: () => buttons('Добавить предложенные: 2')[0],
       sent: [`сыр${cheeseTag} 1 кг`, `чай${teaTag}`],
       added: [
-        [cheese, '1 кг'],
-        [tea, null],
+        [cheese, `сыр${cheeseTag} 1 кг`],
+        [tea, `чай${teaTag}`],
       ],
       left: 2,
     },
@@ -172,6 +172,8 @@ describe.skipIf(!url)('AC-17: a mixed import whose answers are lost', () => {
     );
     loseAnswers = 1;
     fireEvent.change(screen.getByRole('textbox'), { target: { value: text } });
+    fireEvent.click(buttons('Проверить строки')[0]);
+    expect(exchange).toEqual([]);
     fireEvent.click(buttons(/Импортировать/)[0]);
     await lostNotice();
     expect(await items()).toEqual([[milk, '2 л']]);

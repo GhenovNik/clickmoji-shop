@@ -152,7 +152,7 @@ describe.skipIf(!url)('POST /api/lists/import-text on PostgreSQL', () => {
   const confirm = (issue: ImportIssue): ImportLineChoice => ({
     line: 0,
     draft: issue.draft,
-    note: issue.note,
+    note: issue.addition,
     confirmation: {
       name: issue.name,
       rejected: [...issue.rejected, ...issue.cards.map((c) => c.matchedVariant?.id ?? c.id)],
@@ -202,7 +202,7 @@ describe.skipIf(!url)('POST /api/lists/import-text on PostgreSQL', () => {
         createdById: stranger,
       },
     });
-  });
+  }, 60_000);
 
   afterAll(async () => {
     vi.unstubAllEnvs();

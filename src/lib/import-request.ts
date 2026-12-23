@@ -33,7 +33,7 @@ export type ImportLineChoice = {
   pick?: { productId: string; variantId: string | null };
   draft?: ProductDraft;
   confirmation?: Confirmation;
-  /** The note shown with the line when the AI found more than the line itself says. */
+  /** What the AI added to the note. The server takes the line itself from the text, never from here. */
   note?: string;
 };
 
@@ -62,7 +62,10 @@ export type ImportIssue = {
   text: string;
   /** The product words of the line; a confirmation names them. */
   name: string;
+  /** The note as it is written with the new product; without one, the note of the line. */
   note?: string;
+  /** What the AI added to it, perhaps nothing; a choice repeats it as its `note`. */
+  addition?: string;
   kind: ImportIssueKind;
   cards: ProductCard[];
   /** Ids the person has already rejected for this name; the next confirmation repeats them. */

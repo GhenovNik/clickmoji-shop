@@ -69,7 +69,7 @@ describe('a picture in the import window', () => {
     type('Соль\n');
     choose();
     expect(screen.getByText(copy.pictureReading)).toBeTruthy();
-    expect(button(copy.import).disabled).toBe(true);
+    expect(button(copy.review).disabled).toBe(true);
     // Typing goes on while the picture is read.
     type('Соль\nПерец');
     fireEvent.submit(field().form!);
@@ -77,10 +77,12 @@ describe('a picture in the import window', () => {
 
     expect(field().value).toBe('Соль\nПерец\nМолоко 2 л\nХлеб');
     expect(screen.getByText(copy.pictureDone)).toBeTruthy();
-    expect(button(copy.import).disabled).toBe(false);
+    expect(button(copy.review).disabled).toBe(false);
     expect(imports()).toEqual([]);
 
     type('Молоко 3 л');
+    fireEvent.click(button(copy.review));
+    expect(imports()).toEqual([]);
     fireEvent.click(button(copy.import));
     await waitFor(() => expect(imports()).toHaveLength(1));
     expect(JSON.parse(String(imports()[0][1]?.body)).text).toBe('Молоко 3 л');

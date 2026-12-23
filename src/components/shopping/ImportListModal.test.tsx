@@ -20,7 +20,6 @@ type Sent = { requestId: string; text: string; choices?: ImportLineChoice[] };
 type Report = { added?: unknown[]; created?: unknown[]; unresolved?: ImportIssue[] };
 let answers: Array<(body: Sent) => Response | Promise<Response>>;
 let search: (term: string) => ProductCard[] | Response;
-let addItem: () => Response | Promise<Response>;
 let network: ReturnType<typeof vi.fn<(url: string, init?: RequestInit) => Promise<Response>>>;
 let onClose: ReturnType<typeof vi.fn<() => void>>;
 
@@ -46,13 +45,11 @@ const pictures = () => bodies('/api/admin/products/pending-emoji');
 beforeEach(() => {
   answers = [];
   search = () => [];
-  addItem = () => Response.json({});
   network = vi.fn(async (url: string, init?: RequestInit) => {
     if (url.startsWith('/api/search')) {
       const found = search(new URL(url, 'http://localhost').searchParams.get('q') ?? '');
       return found instanceof Response ? found : Response.json(found);
     }
-    if (url === '/api/lists/list-1/items') return addItem();
     if (url === '/api/admin/products/pending-emoji') return Response.json({ imageUrl: '/p.png' });
     if (url !== '/api/lists/import-text') throw new Error(`unexpected fetch ${url}`);
     const answer = answers.shift();
@@ -79,68 +76,93 @@ afterEach(() => {
 const field = () => screen.getByLabelText<HTMLTextAreaElement>('Вставьте список покупок');
 const type = (value: string) => fireEvent.change(field(), { target: { value } });
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+/** The text is typed and its lines are shown; nothing is sent yet. */
+const review = (value: string) => {
+  type(value);
+  press('Проверить строки');
+};
 const row = (text: string) => screen.getByText(text, { selector: 'p' }).closest('li')!;
 async function importText(text: string, first: (body: Sent) => Response | Promise<Response>) {
   answers.push(first);
-  type(text);
+  review(text);
   press(/Импортировать/);
   await waitFor(() => expect(imports()).toHaveLength(1));
 }
 
-describe('cards for the line with the caret', () => {
-  const moveTo = (word: string) => {
-    const caret = field().value.indexOf(word) + word.length;
-    field().setSelectionRange(caret, caret);
-    fireEvent.select(field());
+describe('cards for the row being edited', () => {
+  const edit = (name: string, value?: string) => {
+    press(`Изменить: ${name}`);
+    const input = screen.getByLabelText<HTMLInputElement>('Текст строки');
+    if (value !== undefined) fireEvent.change(input, { target: { value } });
+    return input;
+  };
+  const moveTo = (input: HTMLInputElement, word: string) => {
+    const caret = input.value.indexOf(word) + word.length;
+    input.setSelectionRange(caret, caret);
+    fireEvent.select(input);
   };
 
-  it('adds the card with the note and removes that line, without an import', async () => {
+  it('a taken card is sent with its line, and nothing before the confirmation', async () => {
     search = (term) => (term === 'Молоко' ? [milk] : []);
-    type('хлеб\nмолоко 2 л\nчай');
-    moveTo('молоко');
+    review('хлеб\nмолоко 2 л\nчай');
+    edit('Молоко');
     fireEvent.click(await screen.findByRole('button', { name: /^Молоко/ }));
-    expect(await screen.findByText('Добавлено: Молоко (2 л)')).toBeVisible();
-    expect(field().value).toBe('хлеб\nчай');
-    expect(bodies('/api/lists/list-1/items')).toEqual([
-      { items: [{ productId: 'milk', variantId: null, note: '2 л' }] },
-    ]);
-    expect(imports()).toEqual([]);
+    expect(screen.getByText('Карточка из каталога')).toBeVisible();
+    expect(screen.queryByLabelText('Текст строки')).toBeNull();
+    expect(network.mock.calls.every(([url]) => url.startsWith('/api/search'))).toBe(true);
+
+    answers.push(report({}));
+    press(/Импортировать/);
+    await waitFor(() => expect(imports()).toHaveLength(1));
+    expect(imports()[0]).toMatchObject({
+      text: 'хлеб\nмолоко 2 л\nчай',
+      choices: [{ line: 1, pick: { productId: 'milk', variantId: null } }],
+    });
   });
 
-  it('a part of a composite line: adds its card and leaves the other parts', async () => {
+  it('a part of a composite line: takes its card and leaves the other parts as lines', async () => {
     const apple = productCard('apple', 'Яблоко', 'Apple', 'exact', {
       matchedVariant: cardVariant('honeycrisp', 'Ханикрисп', 'Honeycrisp'),
     });
     search = (term) => (term === 'Ханикрисп' ? [apple] : []);
-    type('тархун, ханикрисп 3 шт; чай');
-    moveTo('ханикрисп');
+    review('тархун, ханикрисп 3 шт; чай');
+    moveTo(edit('Тархун, Ханикрисп, Чай'), 'ханикрисп');
     fireEvent.click(await screen.findByRole('button', { name: /Яблоко \(Ханикрисп\)/ }));
-    await waitFor(() => expect(field().value).toBe('тархун, чай'));
-    expect(bodies('/api/lists/list-1/items')[0].items).toEqual([
-      { productId: 'apple', variantId: 'honeycrisp', note: '3 шт' },
-    ]);
+    answers.push(report({}));
+    press(/Импортировать/);
+    await waitFor(() => expect(imports()).toHaveLength(1));
+    expect(imports()[0]).toMatchObject({
+      text: 'тархун\nханикрисп 3 шт\nчай',
+      choices: [{ line: 1, pick: { productId: 'apple', variantId: 'honeycrisp' } }],
+    });
   });
 
   it('an exact card of the whole line goes before the cards of its parts', async () => {
     const salt = productCard('salt', 'Соль, морская', 'Sea salt');
     search = (term) => (term === 'Соль, морская' ? [salt] : [milk]);
-    type('соль, морская');
+    review('соль, морская');
+    edit('Соль, Морская');
     await screen.findByRole('button', { name: /^Соль, морская/ });
     expect(screen.queryByRole('button', { name: /^Молоко/ })).toBeNull();
   });
 
-  it('keeps the line when the card could not be added', async () => {
-    search = () => [milk];
-    addItem = () => Response.json({ error: 'x' }, { status: 500 });
-    type('молоко');
+  it('another text lets the taken card go', async () => {
+    search = (term) => (term === 'Молоко' ? [milk] : []);
+    review('молоко');
+    edit('Молоко');
     fireEvent.click(await screen.findByRole('button', { name: /^Молоко/ }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Ошибка при добавлении товара');
-    expect(field().value).toBe('молоко');
+    edit('Молоко', 'кефир');
+    answers.push(report({}));
+    press(/Импортировать/);
+    await waitFor(() => expect(imports()).toHaveLength(1));
+    expect(imports()[0].text).toBe('кефир');
+    expect(imports()[0].choices).toBeUndefined();
   });
 
   it('a failed search says so, and the import stays available', async () => {
     search = () => Response.json({}, { status: 500 });
-    type('молоко');
+    review('молоко');
+    edit('Молоко');
     expect(await screen.findByRole('button', { name: 'Проверить ещё раз' })).toBeVisible();
     expect(screen.getByRole('button', { name: /Импортировать/ })).toBeEnabled();
   });
@@ -156,7 +178,7 @@ describe('the report of an import', () => {
       }),
       report({ added: [{ id: 'oat-milk', name: 'Овсяное молоко', category: 'Молочное' }] })
     );
-    type('молоко 2 л\nхлеб');
+    review('молоко 2 л\nхлеб');
     press(/Импортировать/);
     await act(() => vi.advanceTimersByTimeAsync(10));
     expect(screen.getByText('Импорт выполнен частично')).toBeVisible();
@@ -209,7 +231,13 @@ describe('the report of an import', () => {
       'a\nb\nc',
       report({
         unresolved: [
-          issue('овсяное', { line: 0, kind: 'similar', cards: [oatMilk], note: '1 л' }),
+          issue('овсяное', {
+            line: 0,
+            kind: 'similar',
+            cards: [oatMilk],
+            note: '1 л',
+            addition: '1 л',
+          }),
           issue('эппл', { line: 1, kind: 'exact', cards: [variant], draft }),
           issue('молочко', { line: 2, kind: 'similar', cards: [milk, oatMilk] }),
         ],
@@ -228,13 +256,43 @@ describe('the report of an import', () => {
     expect(row('молочко')).toBeVisible();
   });
 
+  it.each<[string, Partial<ImportIssue>, string | undefined]>([
+    ['the version before `addition`', { note: '2 л, без лактозы' }, '2 л, без лактозы'],
+    ['this version', { note: '2 л, без лактозы', addition: 'без лактозы' }, 'без лактозы'],
+    ['this version, nothing added', { note: '2 л', addition: '' }, undefined],
+  ])('takes the addition from an answer of %s', async (_name, answer, note) => {
+    const cards = [oatMilk];
+    await importText(
+      'овсяное 2 л\nтархун 2 л',
+      report({
+        unresolved: [
+          issue('овсяное 2 л', { line: 0, kind: 'similar', cards, ...answer }),
+          issue('тархун 2 л', { line: 1, kind: 'new', draft, ...answer }),
+        ],
+      })
+    );
+    answers.push(report({}), report({}));
+    fireEvent.click(await screen.findByRole('button', { name: /^Овсяное молоко/ }));
+    await waitFor(() => expect(imports()).toHaveLength(2));
+    await waitFor(() => expect(screen.queryByText('овсяное 2 л')).toBeNull());
+    press('Создать');
+    await waitFor(() => expect(imports()).toHaveLength(3));
+    expect(imports().map(({ choices }) => choices?.[0].note)).toEqual([undefined, note, note]);
+  });
+
   it('creates all drafts with one press, each with the confirmation of what was shown', async () => {
     const other = { nameRu: 'Чай', nameEn: 'Tea', categoryId: 'drinks' };
     await importText(
       'тархун\nчай',
       report({
         unresolved: [
-          issue('тархун', { draft, category: 'Напитки', rejected: ['oat-milk'], note: '2' }),
+          issue('тархун', {
+            draft,
+            category: 'Напитки',
+            rejected: ['oat-milk'],
+            note: '2',
+            addition: '2',
+          }),
           issue('чай', { line: 1, draft: other }),
         ],
       })
@@ -348,13 +406,13 @@ describe('a paid parse starts only from a press', () => {
     answers.push(
       report({
         unresolved: [
-          issue('тархун', { kind: 'unknown', message, note: '2' }),
+          issue('тархун', { kind: 'unknown', message, addition: '2' }),
           issue('чай', { line: 1, kind: 'unavailable', message: 'Разбор сейчас недоступен' }),
         ],
       }),
       report({ unresolved: [issue('тархун', { draft })] })
     );
-    type('тархун 2\nчай');
+    review('тархун 2\nчай');
     press(/Импортировать/);
     await act(() => vi.advanceTimersByTimeAsync(60_000));
     expect(screen.getByText(message)).toBeVisible();
@@ -372,12 +430,12 @@ describe('a paid parse starts only from a press', () => {
   it('after a lost answer the window does not repeat by itself, and repeats the same request', async () => {
     vi.useFakeTimers();
     answers.push(lost, lost, report({ unresolved: [issue('тархун', { draft })] }));
-    type('тархун');
+    review('тархун');
     press(/Импортировать/);
     await act(() => vi.advanceTimersByTimeAsync(60_000));
     expect(imports()).toHaveLength(1);
     expect(screen.getByText('Неизвестно, завершился ли разбор.')).toBeVisible();
-    expect(field().value).toBe('тархун');
+    expect(screen.getByRole('listitem')).toHaveTextContent('Тархун');
 
     press(/Разобрать ещё раз/);
     await act(() => vi.advanceTimersByTimeAsync(60_000));
@@ -391,7 +449,9 @@ describe('a paid parse starts only from a press', () => {
   it('a lost answer to another text does not lend its id to a new one', async () => {
     await importText('тархун', lost);
     await screen.findByText('Неизвестно, завершился ли разбор.');
-    type('чай');
+    press('Назад к тексту');
+    expect(field().value).toBe('тархун');
+    review('чай');
     expect(screen.queryByText('Неизвестно, завершился ли разбор.')).toBeNull();
     answers.push(report({}));
     press(/Импортировать/);
@@ -409,6 +469,7 @@ describe('a paid parse starts only from a press', () => {
     expect(imports()[2]).toEqual(imports()[1]);
   });
 
+  const confirm = () => screen.getByRole('button', { name: /Импортировать|Разобрать ещё раз/ });
   const refusal = (status: number, code?: string) => () =>
     Response.json(
       { error: 'Отказ', code },
@@ -425,9 +486,9 @@ describe('a paid parse starts only from a press', () => {
   ])('the next press after %s', async (_name, before, same) => {
     await importText('тархун', before[0]);
     for (const answer of [...before.slice(1), report({})]) {
-      await waitFor(() => expect(field()).toBeEnabled());
+      await waitFor(() => expect(confirm()).toBeEnabled());
       answers.push(answer);
-      press(/Импортировать|Разобрать ещё раз/);
+      fireEvent.click(confirm());
       await waitFor(() => expect(answers).toEqual([]));
     }
     await screen.findByText('Импорт завершён!');
@@ -438,7 +499,7 @@ describe('a paid parse starts only from a press', () => {
 
   it('the line number tells apart lines with one text and different notes', async () => {
     const milkLine = (line: number, note: string) =>
-      issue('молоко', { line, note, kind: 'similar', cards: [oatMilk] });
+      issue('молоко', { line, addition: note, kind: 'similar', cards: [oatMilk] });
     await importText(
       'молоко 1 л\nмолоко 2 л',
       report({ unresolved: [milkLine(0, '1 л'), milkLine(1, '2 л')] })
@@ -487,7 +548,7 @@ describe('pictures of created products', () => {
         },
       })
     );
-    type('тархун');
+    review('тархун');
     press(/Импортировать/);
     await act(() => vi.advanceTimersByTimeAsync(10_000));
     expect(

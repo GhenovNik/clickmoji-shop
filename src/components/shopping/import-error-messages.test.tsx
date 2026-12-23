@@ -52,11 +52,15 @@ function renderModal(locale: 'ru' | 'en') {
 async function submitText(text: string) {
   const field = screen.getByRole('textbox');
   fireEvent.change(field, { target: { value: text } });
-  await act(async () => {
-    fireEvent.submit(field.closest('form')!);
+  fireEvent.submit(field.closest('form')!);
+  await confirmRows();
+}
+
+const confirmRows = () =>
+  act(async () => {
+    fireEvent.submit(screen.getByRole('list').closest('form')!);
     await vi.advanceTimersByTimeAsync(10);
   });
-}
 
 function alertText() {
   return screen.getByRole('alert').textContent;
@@ -212,8 +216,10 @@ describe.each([
       vi.fn(() => answers.shift()!())
     );
     renderModal(locale);
-    for (const lost of [true, true, false]) {
-      await submitText(LIST_TEXT);
+    for (const [attempt, lost] of [true, true, false].entries()) {
+      // The preview stays after a failure, so the next attempts only confirm it again.
+      if (attempt === 0) await submitText(LIST_TEXT);
+      else await confirmRows();
       expect(!!screen.queryByText(unknown)).toBe(lost);
       expect(!!screen.queryByRole('button', { name: new RegExp(again) })).toBe(lost);
     }

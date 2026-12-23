@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import { E2E_LIST_ID, e2eCategory, mockAuthenticatedShopping } from './fixtures/auth';
 
-// AGE-1979, AC-10: on a narrow phone an existing card is added while the person types, without any
-// request that could create a product, and nothing scrolls sideways.
+// AGE-1979, AC-10: on a narrow phone an existing card is offered while the person types, without any
+// request that could create a product, and nothing scrolls sideways. In the import window the card
+// belongs to a row of the preview and is written only with the confirmation (AGE-2096).
 
 test.use({ viewport: { width: 375, height: 812 }, hasTouch: true });
 
@@ -80,17 +81,26 @@ test('the product form adds an existing card while typing @smoke', async ({ page
   await page.screenshot({ path: testInfo.outputPath('form-added-375.png') });
 });
 
-test('an import line adds an existing card while typing @smoke', async ({ page }, testInfo) => {
+test('a row of the import preview takes an existing card @smoke', async ({ page }, testInfo) => {
   const { state, creations } = await open(page);
+  const imports: unknown[] = [];
+  await page.route('**/api/lists/import-text', async (route) => {
+    imports.push(route.request().postDataJSON());
+    const results = {
+      added: [{ id: 'milk', name: 'Молоко (Овсяное без сахара)', category: 'Молочное' }],
+      created: [],
+      unresolved: [],
+    };
+    await route.fulfill({ json: { results } });
+  });
   await page.goto(`/lists/${E2E_LIST_ID}`);
   await page
     .getByRole('button', { name: /Импорт из текста/ })
     .first()
     .click();
-  const field = page.getByLabel('Вставьте список покупок');
-  await field.fill('тархун');
-  await field.press('Enter');
-  await field.pressSequentially('овсяное 2 л');
+  await page.getByLabel('Вставьте список покупок').fill('тархун\nовсяное 2 л');
+  await page.getByRole('button', { name: 'Проверить строки' }).click();
+  await page.getByRole('button', { name: 'Изменить: Овсяное' }).click();
   const card = page.getByRole('button', { name: /Молоко \(Овсяное без сахара\)/ });
   await expect(card).toBeVisible();
   await expectTouchTarget(await card.boundingBox());
@@ -99,14 +109,23 @@ test('an import line adds an existing card while typing @smoke', async ({ page }
   await page.screenshot({ path: testInfo.outputPath('import-cards-375.png') });
 
   await card.click();
-  await expect(page.getByText('Добавлено: Молоко (Овсяное без сахара) (2 л)')).toBeVisible();
-  await expect(field).toHaveValue('тархун');
-  expect(state.addItemRequests).toEqual([
-    { items: [{ productId: 'milk', variantId: 'oat', note: '2 л' }] },
-  ]);
-  expect(creations).toEqual([]);
+  await expect(page.getByText('Карточка из каталога')).toBeVisible();
   await expectNoHorizontalScroll(page);
-  await page.screenshot({ path: testInfo.outputPath('import-added-375.png') });
+  await page.screenshot({ path: testInfo.outputPath('import-card-taken-375.png') });
+  // The press wrote nothing: the card goes with the other rows after the confirmation.
+  expect(state.addItemRequests).toEqual([]);
+  expect(creations).toEqual([]);
+  await page.getByRole('button', { name: 'Импортировать' }).click();
+  await expect(page.getByText('Импорт завершён!')).toBeVisible();
+  expect(imports).toEqual([
+    {
+      listId: E2E_LIST_ID,
+      requestId: expect.any(String),
+      text: 'тархун\nовсяное 2 л',
+      choices: [{ line: 1, pick: { productId: 'milk', variantId: 'oat' } }],
+    },
+  ]);
+  expect(state.addItemRequests).toEqual([]);
 });
 
 test('the import report fits a narrow phone @smoke', async ({ page }, testInfo) => {
@@ -146,6 +165,7 @@ test('the import report fits a narrow phone @smoke', async ({ page }, testInfo) 
     .first()
     .click();
   await page.getByLabel('Вставьте список покупок').fill('хлеб 2 шт\nовсяное');
+  await page.getByRole('button', { name: 'Проверить строки' }).click();
   await page.getByRole('button', { name: /Импортировать/ }).click();
   await expect(page.getByText('Ждут решения: 5')).toBeVisible();
   for (const name of ['Создать 2 новых', 'Разобрать ещё раз']) {

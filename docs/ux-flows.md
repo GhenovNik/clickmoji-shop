@@ -51,9 +51,11 @@
 3. Type or paste list text, or choose (or paste) a photo or a screenshot and the language on it.
    The picture is read on the device and is never sent; its text is added to the field. Reading can
    be stopped at any time, and a picture that cannot be read leaves the typed text as it was
-4. Check and edit the text, then press the import button. Nothing is sent before that
-5. Lines with an exact card are added at once; AI reads the rest and proposes new products
-6. Choose a card or confirm a new product for each line that still waits
+4. Press "Check the lines" and see each line as a product and a note. Edit a row, take an existing
+   card for it, leave it out or bring it back; for a recipe switch on "Ingredients only"
+5. Press the import button. Until then nothing is written, and a cancel leaves everything as it was
+6. Lines with an exact card are added at once; AI reads the rest and proposes new products
+7. Choose a card or confirm a new product for each line that still waits
 
 ## E2E smoke contract
 

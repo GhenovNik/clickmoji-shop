@@ -119,6 +119,7 @@ describe('an empty list', () => {
     const textarea = await screen.findByLabelText('Вставьте список покупок');
 
     fireEvent.change(textarea, { target: { value: 'Молоко' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Проверить строки' }));
     fireEvent.click(screen.getByRole('button', { name: /Импортировать/ }));
 
     expect(await screen.findByText('Импорт завершён!')).toBeTruthy();
@@ -1205,6 +1206,7 @@ describe('F7 malformed list GET page regressions (AGE-1649)', () => {
     fireEvent.change(await screen.findByLabelText('Вставьте список покупок'), {
       target: { value: text },
     });
+    fireEvent.click(screen.getByRole('button', { name: 'Проверить строки' }));
     fireEvent.click(screen.getByRole('button', { name: /Импортировать/ }));
     await screen.findByText('Импорт завершён!');
     fireEvent.click(screen.getAllByRole('button', { name: /^Закрыть$/ })[0]!);

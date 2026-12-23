@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { Locale } from '@/i18n/config';
 import { getServerTranslator } from '@/lib/auth-security';
+import { MAX_IMPORT_TEXT_CHARS } from '@/lib/import-lines';
 
 export const AI_INPUT_LIMITS = {
   SMART_CREATE_BODY_MAX_BYTES: 8_192,
@@ -13,7 +14,7 @@ export const AI_INPUT_LIMITS = {
   MAX_EMOJI_DESCRIPTION_LENGTH: 500,
   MAX_BULK_IMPORT_ITEMS: 50,
   MAX_BULK_IMPORT_TOTAL_CHARS: 2_000,
-  MAX_IMPORT_TEXT_CHARS: 2_000,
+  MAX_IMPORT_TEXT_CHARS,
   MAX_TEXT_PROMPT_CHARS: 120_000,
   MAX_TEXT_PROMPT_BYTES: 120_000,
   MAX_IMAGE_PROMPT_CHARS: 2_000,

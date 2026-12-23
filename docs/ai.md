@@ -363,9 +363,78 @@ call it, and the interface only draws the answer.
 The AI is not asked for an emoji and an emoji in its answer is ignored. New products and variants
 store an empty `emoji`; old values stay in the column and are not returned by the API or shown.
 
+### Reading the lines of an import
+
+`src/lib/import-lines.ts` reads the lines for the window and for the route, so the preview shows what
+the route will do. The word lists are closed and live in `src/lib/import-words.ts`; the units of a
+quantity are in `src/lib/product-name.ts`. No rule calls the AI. The table of examples is
+`src/lib/import-examples.test.ts`.
+
+- A line is read once. A quantity, a bracket, "to taste", a misread number or a link is a range of the
+  line, and the name and the note are put together from ranges, so every word and number of the line
+  is in one of them once, in the written order (`src/lib/import-lines.property.test.ts`; for the stored
+  rows `src/app/api/lists/import-text/import-kept.integration.test.ts`).
+- A quantity goes to the note as it is written; nothing is corrected. A lone `|` after a number, usually
+  the letter "l" misread from a picture, belongs to the quantity ("2 |"). A row that may be misread is
+  marked, never repaired. A number with letters for digits ("5OO g", `src/lib/import-misread.ts`) stays
+  among the words whole. A number with a word that is no unit ("500 r") is not marked: it looks the same
+  as "7 Up".
+- Any number may also be a part of the name ("7 Up", "coffee 3 in 1", "chocolate 70%"), and only the
+  catalogue knows. A line with up to four quantities has several names (`readings`): with its numbers and
+  without them. All are looked for (`searchNames`), and the first exact card wins, the name with more
+  numbers first: "Diet 7 Up 2 l" is "Diet 7 Up" when there is such a card. There is no list of brands. The
+  order is the same for a line, for a part of it, in the preview and in the route. Without an exact card
+  the most alike name is offered first.
+- Nothing the person typed is lost when a row is written (`noteFor`). It depends on the names the product
+  may be shown with, in every language and with its variant:
+  - The line is literally every one of the names, case and accents aside ("7 Up"): there is no note.
+  - Else, one has a digit, or the line was not read: nothing is taken out and the note is the whole line.
+    "Milk 1 200 ml" on "Milk 1" is not "200 ml", "7 Up 500 ml" on "7 Up" keeps all of it, and "Omega 3"
+    keeps its own beside the Russian "Омега 3".
+  - Else, what is left of the line without its quantities must be, word for word, one of the names
+    (synonyms count as in the search), or the animal of a cut; then the note is the rest of the line in the
+    written order. With another word it is the whole line. A recognized quantity is always in the note,
+    also one in words that a name has in one language ("half a cup" of "Milk half a cup"): the list may be
+    read in another.
+
+  So a repeat of the name in the note is possible, and so is a word too many ("pinch" of "Door pinch
+  guards"). An amount that the word lists do not know ("a couple") and that only one language has in the
+  name is not recognized; master is not better there. The one place where the import writes a row (`write`
+  in `writePlan`) makes the note from the text itself.
+
+- What the AI adds stands behind that note. The window sends it back as the `note` of a choice; what the
+  line already says is dropped from it, a number only with all its signs. The answer has it alone in
+  `addition` and with the quantities in `note`, the only field an older window knows; a window that gets
+  no `addition` sends the `note`. An addition above 500 characters is refused with a message before
+  anything is written, by the window and by the route; the line itself has no limit but that of the text.
+- When the AI finds several products in a line, each keeps the whole line: neither the order of the answer
+  nor its words say which piece belongs to which product.
+- A line with several names ("salt, sea") is divided only while the catalogue has no exact card for all of
+  it. The rule is in `src/lib/import-search.ts`, for the route and for the preview. The preview asks
+  `GET /api/search` about such a line (all its names) and about no other before the confirmation;
+  without an answer it says that the division is not final. So a row that is one line shows the name
+  without its numbers ("Up Zero — 7, 500 ml") until it is imported or edited.
+- Accepted limits. A piece that is only a number and a unit belongs to its neighbour ("milk, 2 bottles"),
+  also when a product has such a name ("Milk; 7 Sticks"): it is found on a line of its own. A name with
+  numbers that is not typed to its end takes the exact card of the shorter name, with the line in the
+  note: "Omega 3 6 500 g" is "Omega 3" with that note, not a question about "Omega 3 6 9".
+- A line above 1,000 characters is not read, only divided into its parts, up to the 2,000 characters the
+  route accepts. A text above 20,000 characters is not reviewed: the window asks to shorten it.
+- "Ingredients only" (`readIngredients`) leaves out headings, steps, times, temperatures and servings.
+  A line the rules are not sure about stays in and is marked, also one too long to be read. The route
+  does not know the switch: it gets only the rows the person left in.
+- When the text is changed after the preview, `src/lib/match-lines.ts` finds the former line of each
+  line by order and neighbours, and the decisions stay with it. If the text does not tell which of
+  several equal lines is gone, one decision is kept and the row is marked.
+- A temperature or a time without a letter ("180°") is shown as left out and is never sent.
+- A cut of pork, beef or lamb (`CUTS`) without an exact card for the typed words gets the exact card of
+  the animal with the cut, usually a variant, else the animal with the cut in the note (`noteFor`).
+  Poultry, offal and minced meat are products of their own and are not in the list.
+
 ### Repeating an import
 
-An import goes in steps: the whole text first, then one step for every action of the person on the
+Until the person confirms the preview, the window sends nothing to the import. After that an import
+goes in steps: the rows left in first, then one step for every action of the person on the
 lines that are still open. The window gives each step an id and repeats a step without an answer
 under the same id. Another content or a new action is a new step.
 

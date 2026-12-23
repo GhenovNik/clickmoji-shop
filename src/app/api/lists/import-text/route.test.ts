@@ -114,7 +114,7 @@ const confirm = (issue: ImportIssue): ImportLineChoice => ({
   line: 0,
   ...(issue.single && { single: true }),
   ...(issue.draft && { draft: issue.draft }),
-  ...(issue.note && { note: issue.note }),
+  ...(issue.addition && { note: issue.addition }),
   confirmation: {
     name: issue.name,
     rejected: [...issue.rejected, ...cardIds(issue)],
@@ -199,9 +199,9 @@ describe('FR-6 for the import: lines without an AI call', () => {
         { line: 2, note: '2 л' },
       ],
     });
-    expect(items()).toEqual([['oat-milk', '1 л']]);
-    expect(result.unresolved.map(({ line, note }) => [line, note])).toEqual([
-      [1, undefined],
+    expect(items()).toEqual([['oat-milk', 'овсяное, 1 л']]);
+    expect(result.unresolved.map(({ line, addition }) => [line, addition])).toEqual([
+      [1, ''],
       [2, '2 л'],
     ]);
   });
@@ -339,8 +339,13 @@ describe('FR-6 rule 4a: a composite line', () => {
     const { unresolved } = await send({ text: 'тархун, лимонад 2 шт' });
     expect(doubles.prompts).toHaveLength(1);
     expect(unresolved).toMatchObject([
-      { text: 'тархун', kind: 'new', draft: { nameRu: 'Тархун' } },
-      { text: 'лимонад 2 шт', note: '2 шт', kind: 'new', draft: { nameRu: 'Лимонад' } },
+      { text: 'тархун, лимонад 2 шт', single: true, kind: 'new', draft: { nameRu: 'Тархун' } },
+      {
+        text: 'тархун, лимонад 2 шт',
+        note: 'тархун, лимонад 2 шт',
+        kind: 'new',
+        draft: { nameRu: 'Лимонад' },
+      },
     ]);
     expect(items()).toEqual([]);
   });

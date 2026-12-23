@@ -1,4 +1,4 @@
-import { localizedName } from '@/lib/catalog-name';
+import { localizedName, namesOf, spanishName, type LocalizedName } from '@/lib/catalog-name';
 import { productImageUrl, type CatalogLocale } from '@/lib/product-image';
 
 // The one shape of an existing product or variant in hints and answers (AGE-1979). The picture is
@@ -45,6 +45,20 @@ export function cardName(card: ProductCard, locale: CatalogLocale): string {
   return card.matchedVariant
     ? `${product} (${localizedName(card.matchedVariant, locale)})`
     : product;
+}
+
+/** Every name the search knows a card by: of the product, of its variant and of both together. */
+export function cardNames(card: ProductCard): string[] {
+  const of = (one: LocalizedName) =>
+    [one.name, one.nameEn, spanishName(namesOf(one))].filter((name) => !!name) as string[];
+  const product = of(card);
+  if (!card.matchedVariant) return product;
+  const variant = of(card.matchedVariant);
+  return [
+    ...product,
+    ...variant,
+    ...variant.flatMap((own) => product.map((name) => `${name} ${own}`)),
+  ];
 }
 
 /** The variant's own picture, then the product's, then null for the placeholder. */

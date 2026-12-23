@@ -1,25 +1,39 @@
 'use client';
 
-import { Sparkles, Loader2 } from 'lucide-react';
+import { ListChecks, Loader2, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
-import { useAddCardToList } from '@/hooks/useAddCardToList';
 import { ImportRequestError, useImportListText } from '@/hooks/useListMutations';
 import { usePictureText } from '@/hooks/usePictureText';
 import type { Locale } from '@/i18n/config';
 import { PendingEmojiActions } from '@/components/products/PendingEmojiActions';
 import Modal, { ModalBody, ModalFooter } from '@/components/ui/Modal';
-import { importLineAt, parseImportText, withoutImportLine } from '@/lib/import-lines';
+import {
+  isAdditionTooLong,
+  isBareDetail,
+  MAX_IMPORT_TEXT_CHARS,
+  MAX_NOTE_ADDITION_CHARS,
+  MAX_REVIEW_TEXT_CHARS,
+  parseImportText,
+} from '@/lib/import-lines';
 import {
   newImportRequestId,
   type ImportedProduct,
   type ImportLineChoice,
 } from '@/lib/import-request';
+import {
+  divideRow,
+  previewRows,
+  rowsToSend,
+  showRows,
+  type PreviewRow,
+  type ShownRow,
+} from '@/lib/import-rows';
 import { MAX_FILE_BYTES, MAX_PICTURE_PIXELS } from '@/lib/picture-text';
 import type { PendingEmojiOffer } from '@/lib/pending-emoji-offer';
-import { cardId, cardName, type ProductCard } from '@/lib/product-card';
-import { ImportLineHints, type LinePlace } from './ImportLineHints';
+import { cardId, type ProductCard } from '@/lib/product-card';
 import { ImportLineIssue, type OpenLine } from './ImportLineIssue';
+import { ImportPreview } from './ImportPreview';
 import { PictureTextControls } from './PictureTextControls';
 
 interface ImportListModalProps {
@@ -34,16 +48,20 @@ type Report = {
   created: Array<ImportedProduct & { offer?: PendingEmojiOffer }>;
   lines: OpenLine[];
 };
-/** A line to send: `key` is the open line it answers, absent for the pasted text. */
+/** A line to send: `key` is the open line it answers, absent for a row of the preview. */
 type Outgoing = { key?: number; text: string; choice?: Omit<ImportLineChoice, 'line'> };
 
 const primaryButton =
   'flex flex-1 items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-purple-500 to-indigo-600 px-4 py-3 font-semibold text-white transition-all hover:from-purple-600 hover:to-indigo-700 disabled:cursor-not-allowed disabled:opacity-50';
 
-const keep = (line: OpenLine) => ({
-  ...(line.single && { single: true as const }),
-  ...(line.note && { note: line.note }),
-});
+const cancelButton =
+  'flex-1 rounded-lg border-2 border-gray-300 px-4 py-3 font-semibold text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-50';
+
+const keep = (line: OpenLine) => {
+  // An answer of the version before `addition` has it in the note.
+  const note = line.addition ?? line.note;
+  return { ...(line.single && { single: true as const }), ...(note && { note }) };
+};
 
 /** The press "none of these cards": the name and everything that was shown for it. */
 const confirmation = (line: OpenLine): Outgoing => ({
@@ -69,6 +87,15 @@ const picked = (line: OpenLine, card: ProductCard): Outgoing => ({
   },
 });
 
+/** The content of a step; the same content is the same step, whoever sends it again. */
+const stepOf = (outgoing: Outgoing[]) => {
+  const choices = outgoing.flatMap(({ choice }, line) => (choice ? [{ line, ...choice }] : []));
+  return {
+    text: outgoing.map(({ text }) => text).join('\n'),
+    ...(choices.length > 0 && { choices }),
+  };
+};
+
 const isOneLine = ({ text }: Outgoing) => parseImportText(text).length === 1;
 
 export default function ImportListModal({
@@ -78,8 +105,10 @@ export default function ImportListModal({
   onSuccess,
 }: ImportListModalProps) {
   const [text, setText] = useState('');
-  const [caret, setCaret] = useState(0);
-  const [hinted, setHinted] = useState('');
+  // Null while the person is at the text; `former` keeps what was done with its lines till then.
+  const [rows, setRows] = useState<PreviewRow[] | null>(null);
+  const [former, setFormer] = useState<PreviewRow[]>([]);
+  const [onlyIngredients, setOnlyIngredients] = useState(false);
   const [error, setError] = useState('');
   // The request whose answer was lost, so nobody knows whether it was carried out.
   const [lostRequest, setLostRequest] = useState<string | null>(null);
@@ -90,14 +119,10 @@ export default function ImportListModal({
   // again under the same id, so it cannot add its lines twice.
   const requestIds = useRef(new Map<string, { id: string; lost?: true }>());
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const field = useRef<HTMLTextAreaElement>(null);
   const heading = useRef<HTMLParagraphElement>(null);
   const importMutation = useImportListText();
-  const addCard = useAddCardToList();
   const isImporting = importMutation.isPending;
-  const adding = isImporting || addCard.isPending;
   const t = useTranslations('lists');
-  const tCatalog = useTranslations('catalog');
   const tCommon = useTranslations('common');
   const locale = useLocale();
   const [chosenLanguage, setChosenLanguage] = useState<Locale | null>(null);
@@ -117,7 +142,12 @@ export default function ImportListModal({
       ),
   });
   // Nothing is sent or added while a picture is read; only closing the window is free then.
-  const busy = adding || picture.state === 'reading';
+  const busy = isImporting || picture.state === 'reading';
+
+  const previewing = rows !== null;
+  useEffect(() => {
+    if (previewing) heading.current?.focus({ preventScroll: true });
+  }, [previewing]);
 
   useEffect(
     () => () => {
@@ -134,8 +164,9 @@ export default function ImportListModal({
     picture.cancel();
     requestIds.current.clear();
     setText('');
-    setCaret(0);
-    setHinted('');
+    setRows(null);
+    setFormer([]);
+    setOnlyIngredients(false);
     setError('');
     setLostRequest(null);
     setReport(null);
@@ -152,8 +183,7 @@ export default function ImportListModal({
     }
   };
 
-  const send = async (wholeText: string, choices: ImportLineChoice[]) => {
-    const body = { text: wholeText, ...(choices.length > 0 && { choices }) };
+  const send = async (body: ReturnType<typeof stepOf>) => {
     const key = JSON.stringify([listId, body]);
     const known = requestIds.current.get(key) ?? { id: newImportRequestId() };
     const requestId = known.id;
@@ -168,7 +198,7 @@ export default function ImportListModal({
       setError(error instanceof Error ? error.message : t('importMutation.failed'));
       const { answered, status, code } =
         error instanceof ImportRequestError ? error : { answered: true };
-      if (!answered) setLostRequest(wholeText);
+      if (!answered) setLostRequest(JSON.stringify(body));
       // A refusal ends a step, but says nothing about an earlier copy whose answer was lost; 500
       // does not say whether the step was written. 409 means that this id is of no use any more.
       if (!answered || status === 500 || code === 'IMPORT_AI_UNKNOWN') known.lost = true;
@@ -183,21 +213,21 @@ export default function ImportListModal({
   const readPicture = (file: File) => {
     if (pending.current || picture.state === 'reading') return;
     setError('');
-    setHinted('');
     void picture.read(file, pictureLanguage);
   };
 
   /** Sends lines and puts what the server answered in their place. */
-  const submit = async (outgoing: Outgoing[] | string) => {
+  const submit = async (outgoing: Outgoing[]) => {
     if (pending.current) return;
     pending.current = true;
     if (closeTimer.current) clearTimeout(closeTimer.current);
     try {
-      const lines = typeof outgoing === 'string' ? [] : outgoing.filter(isOneLine);
-      const results = await send(
-        typeof outgoing === 'string' ? outgoing : lines.map((line) => line.text).join('\n'),
-        lines.flatMap(({ choice }, line) => (choice ? [{ line, ...choice }] : []))
-      );
+      const lines = outgoing.filter(isOneLine);
+      if (lines.some(({ text, choice }) => isAdditionTooLong(text, choice?.note))) {
+        setError(t('importModal.noteTooLong', { max: MAX_NOTE_ADDITION_CHARS }));
+        return;
+      }
+      const results = await send(stepOf(lines));
       if (!results) return;
 
       const before = report ?? { added: [], created: [], lines: [] };
@@ -209,6 +239,8 @@ export default function ImportListModal({
       // The server lists a created product among the added ones too; show it once.
       const created = new Set(results.created.map(({ id }) => id));
       setText('');
+      setRows(null);
+      setFormer([]);
       show({
         added: [...before.added, ...results.added.filter(({ id }) => !created.delete(id))],
         created: [
@@ -237,33 +269,46 @@ export default function ImportListModal({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const shown = showRows(rows ?? [], onlyIngredients);
+  const toSend: Outgoing[] = rowsToSend(shown);
+  const changeRows = (change: (current: PreviewRow[]) => PreviewRow[]) => {
+    setError('');
+    setRows((current) => current && change(current));
+  };
+  const newKey = () => nextKey.current++;
+
+  /** From the text to its rows. Nothing is sent here. */
+  const handleReview = (e: React.FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    if (text.trim()) void submit(text.trim());
-    else setError(t('importModal.emptyText'));
-  };
-
-  const handleHint = async (card: ProductCard, place: LinePlace, part?: number) => {
-    if (pending.current) return;
-    pending.current = true;
-    setError('');
-    setHinted('');
-    const { note } = part === undefined ? place.line : place.line.parts[part];
-    try {
-      await addCard.mutateAsync({ listId, card, note });
-      const rest = withoutImportLine(text, place, part);
-      setText(rest);
-      setCaret(Math.min(place.start, rest.length));
-      const name = cardName(card, locale);
-      setHinted(t('importModal.hintAdded', { name: note ? `${name} (${note})` : name }));
-      field.current?.focus({ preventScroll: true });
-    } catch (error) {
-      console.error('Error adding a card:', error);
-      setError(tCatalog('shared.addProductFailed'));
-    } finally {
-      pending.current = false;
+    if (text.length > MAX_REVIEW_TEXT_CHARS) {
+      setError(t('importModal.textTooLong', { max: MAX_REVIEW_TEXT_CHARS }));
+      return;
     }
+    const next = previewRows(text, former, newKey);
+    const found = next.some(({ source }) => !isBareDetail(source));
+    setError(found ? '' : t(text.trim() ? 'importModal.noLines' : 'importModal.emptyText'));
+    if (found) setRows(next);
+  };
+  const handleBack = () => {
+    setFormer(rows ?? []);
+    setRows(null);
+    setError('');
+  };
+  const handleDivide = (row: ShownRow, taken?: { part: number; card: ProductCard }) => {
+    const divided = divideRow(row, newKey, taken);
+    changeRows((current) => current.flatMap((one) => (one.key === row.key ? divided : [one])));
+    heading.current?.focus({ preventScroll: true });
+  };
+  /** The confirmation: the first request of an import, and the first that can write anything. */
+  const handleImport = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busy || toSend.length === 0) return;
+    if (stepOf(toSend).text.length > MAX_IMPORT_TEXT_CHARS) {
+      setError(t('importModal.rowsTooLong', { max: MAX_IMPORT_TEXT_CHARS }));
+      return;
+    }
+    void submit(toSend);
   };
 
   const lines = report?.lines ?? [];
@@ -298,20 +343,21 @@ export default function ImportListModal({
       ? confirmation(line)
       : { key: line.key, text: line.text, choice: keep(line) }
   );
-  const isLost = lostRequest !== null && (!!report || lostRequest === text.trim());
+  const isLost =
+    lostRequest !== null && (!!report || lostRequest === JSON.stringify(stepOf(toSend)));
 
   return (
     <Modal
       label={t('importModal.title')}
       onClose={handleClose}
-      closeDisabled={adding}
+      closeDisabled={isImporting}
       className="max-w-2xl"
     >
       <div className="modal-header flex justify-between items-center">
         <h2 className="text-2xl font-bold text-gray-900">{t('importModal.title')}</h2>
         <button
           onClick={handleClose}
-          disabled={adding}
+          disabled={isImporting}
           aria-label={tCommon('close')}
           className="text-gray-400 hover:text-gray-600 text-2xl leading-none"
         >
@@ -319,23 +365,75 @@ export default function ImportListModal({
         </button>
       </div>
 
-      {!report ? (
-        <form onSubmit={handleSubmit} className="modal-form">
+      {!report && rows ? (
+        <form key="preview" onSubmit={handleImport} className="modal-form">
+          <ModalBody className="space-y-3">
+            {error && (
+              <p role="alert" className="text-red-600 text-sm">
+                {error}
+              </p>
+            )}
+            {isLost && (
+              <p role="status" className="text-sm text-amber-800">
+                {t('importModal.outcomeUnknown')}
+              </p>
+            )}
+            <ImportPreview
+              rows={shown}
+              selected={toSend.length}
+              onlyIngredients={onlyIngredients}
+              disabled={busy}
+              heading={heading}
+              onOnlyIngredients={(on) => {
+                setError('');
+                setOnlyIngredients(on);
+              }}
+              onBack={handleBack}
+              onChange={(key, change) =>
+                changeRows((current) =>
+                  current.map((row) =>
+                    row.key === key ? { ...row, unsure: undefined, ...change } : row
+                  )
+                )
+              }
+              onDivide={handleDivide}
+            />
+          </ModalBody>
+          <ModalFooter className="flex gap-3">
+            <button
+              type="button"
+              onClick={handleClose}
+              disabled={isImporting}
+              className={cancelButton}
+            >
+              {t('importModal.cancel')}
+            </button>
+            <button type="submit" disabled={busy || toSend.length === 0} className={primaryButton}>
+              {isImporting ? (
+                <>
+                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                  <span>{t('importModal.importing')}</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="size-4" aria-hidden="true" />
+                  <span>{t(isLost ? 'importModal.parseAgain' : 'importModal.import')}</span>
+                </>
+              )}
+            </button>
+          </ModalFooter>
+        </form>
+      ) : !report ? (
+        <form key="text" onSubmit={handleReview} className="modal-form">
           <ModalBody>
             <div className="mb-4">
               <label htmlFor="listText" className="block text-sm font-medium text-gray-700 mb-2">
                 {t('importModal.textLabel')}
               </label>
               <textarea
-                ref={field}
                 id="listText"
                 value={text}
-                onChange={(e) => {
-                  setText(e.target.value);
-                  setCaret(e.target.selectionStart);
-                  setHinted('');
-                }}
-                onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+                onChange={(e) => setText(e.target.value)}
                 onPaste={(e) => {
                   // Office apps put a picture of the copied text beside it; the text is better.
                   const [file] = e.clipboardData.files;
@@ -347,13 +445,11 @@ export default function ImportListModal({
                 className="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none text-gray-900 font-mono text-sm"
                 rows={6}
                 autoFocus
-                disabled={isImporting}
-                readOnly={addCard.isPending}
               />
               <PictureTextControls
                 state={picture.state}
                 language={pictureLanguage}
-                disabled={adding}
+                disabled={isImporting}
                 onLanguage={setChosenLanguage}
                 onFile={readPicture}
                 onCancel={picture.cancel}
@@ -363,21 +459,6 @@ export default function ImportListModal({
                   {error}
                 </p>
               )}
-              {isLost && (
-                <p role="status" className="mt-2 text-sm text-amber-800">
-                  {t('importModal.outcomeUnknown')}
-                </p>
-              )}
-              {hinted && (
-                <p role="status" className="mt-2 text-sm text-green-800">
-                  {hinted}
-                </p>
-              )}
-              <ImportLineHints
-                place={importLineAt(text, caret)}
-                disabled={busy}
-                onPick={(card, place, part) => void handleHint(card, place, part)}
-              />
             </div>
 
             <div className="bg-gradient-to-r from-purple-50 to-indigo-50 rounded-lg p-4 mb-4">
@@ -394,26 +475,12 @@ export default function ImportListModal({
             </div>
           </ModalBody>
           <ModalFooter className="flex gap-3">
-            <button
-              type="button"
-              onClick={handleClose}
-              disabled={adding}
-              className="flex-1 px-4 py-3 border-2 border-gray-300 text-gray-700 rounded-lg font-semibold hover:bg-gray-50 transition-colors disabled:opacity-50"
-            >
+            <button type="button" onClick={handleClose} className={cancelButton}>
               {t('importModal.cancel')}
             </button>
             <button type="submit" disabled={busy || !text.trim()} className={primaryButton}>
-              {isImporting ? (
-                <>
-                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                  <span>{t('importModal.importing')}</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="size-4" aria-hidden="true" />
-                  <span>{t(isLost ? 'importModal.parseAgain' : 'importModal.import')}</span>
-                </>
-              )}
+              <ListChecks className="size-4" aria-hidden="true" />
+              <span>{t('importModal.review')}</span>
             </button>
           </ModalFooter>
         </form>

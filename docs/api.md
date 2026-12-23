@@ -249,15 +249,21 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
   plus `requestId` (made by `newImportRequestId()`) and optional `choices`
 - Notes: one line of the text is one product. Every line is searched first (see "Existing cards
   before paid AI" in `docs/ai.md`). A line with one `exact` card is added without AI; quantities
-  such as `20%`, `1,5 л`, `2 шт` go to `note`. A line with a comma that is not between digits, or
+  such as `20%`, `1,5 л`, `½ cup`, `2–3 шт` go to `note` as written, unless a card is named with the
+  number ("7 Up"). A cut of meat without a card of
+  its own is added as the animal with the cut in `note`. A line with a comma that is not between digits, or
   with a semicolon, is also searched by parts and may come back as a question: one product or
   several. All lines without a card go to the AI in one call, and its answer comes back as drafts.
   Nothing is created, and no AI proposal is added, without a choice of the person
 - `choices`: at most one entry per line: `{ line, pick?, single?, draft?, confirmation?, note? }`.
   `pick` is `{ productId, variantId }` of a visible card; `confirmation` is
-  `{ name, rejected, draft? }` as in `smart-create`. A malformed or repeated entry gets `400`
+  `{ name, rejected, draft? }` as in `smart-create`. `note` is only what the AI added (`addition` of the
+  answer): the note of the line itself is always made from `text`. A malformed or repeated entry, or an
+  addition above 500 characters, gets `400` and nothing is written
 - Response: `{ message, results: { added, created, unresolved, emojiOffer? } }`. Each entry of
-  `unresolved` has the line, its cards or draft, and a `kind`: `exact`, `similar`, `split`, `new`,
+  `unresolved` has the line, its `note` (with a draft: the one the new product gets), the `addition` of
+  the AI, also a part of `note` and empty when there is none, its cards or draft, and a `kind`: `exact`,
+  `similar`, `split`, `new`,
   `unavailable` (not parsed yet: limit, budget, not configured, a failure before the call), `unknown`
   (a call was started and its result is not there, for example after a `503` or a timeout of the
   provider; the answer is `200` even when no line was added), `unrecognized`, `limit` (the user may not create more products)
