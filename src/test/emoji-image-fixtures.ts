@@ -5,6 +5,8 @@ export const TINY_PNG_BASE64 =
 
 export const TINY_PNG_BYTES = Buffer.from(TINY_PNG_BASE64, 'base64');
 
+type PngChunk = [type: string, data: number[]];
+
 function chunk(type: string, data: Buffer) {
   const result = Buffer.alloc(data.length + 12);
   result.writeUInt32BE(data.length, 0);
@@ -14,43 +16,51 @@ function chunk(type: string, data: Buffer) {
   return result;
 }
 
-// A one-pixel image with valid CRCs, so tests exercise transparency rather than checksum errors.
-export function transparencyPng(
+// A one-pixel image with valid CRCs, so tests exercise the chunks rather than checksum errors.
+export function onePixelPng(
   color: 0 | 2 | 3 | 4 | 6,
-  alpha: number[],
-  placement: 'normal' | 'late' | 'duplicate' | 'before palette' = 'normal'
+  pixel: number[],
+  beforeData: PngChunk[] = [],
+  afterData: PngChunk[] = []
 ) {
   const header = Buffer.from(TINY_PNG_BYTES.subarray(16, 29));
   header[9] = color;
-  const pixel = { 0: [0], 2: [255, 0, 0], 3: [0], 4: [0, 255], 6: [255, 0, 0, 255] }[color];
-  const chunks = [TINY_PNG_BYTES.subarray(0, 8), chunk('IHDR', header)];
-  const transparency = chunk('tRNS', Buffer.from(alpha));
-  if (placement === 'before palette') chunks.push(transparency);
-  if (color === 3) chunks.push(chunk('PLTE', Buffer.from([255, 0, 0])));
-  if (placement === 'normal' || placement === 'duplicate') chunks.push(transparency);
-  if (placement === 'duplicate') chunks.push(transparency);
-  chunks.push(chunk('IDAT', deflateSync(Buffer.from([0, ...pixel]))));
-  if (placement === 'late') chunks.push(transparency);
-  chunks.push(chunk('IEND', Buffer.alloc(0)));
-  return Buffer.concat(chunks);
+  const extra = (chunks: PngChunk[]) =>
+    chunks.map(([type, data]) => chunk(type, Buffer.from(data)));
+  return Buffer.concat([
+    TINY_PNG_BYTES.subarray(0, 8),
+    chunk('IHDR', header),
+    ...extra(beforeData),
+    chunk('IDAT', deflateSync(Buffer.from([0, ...pixel]))),
+    ...extra(afterData),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
 }
 
-export const PNG_DAMAGE = [
-  'missing IEND',
-  'IEND CRC',
-  'IDAT CRC',
-  'IHDR length',
-  'late tRNS',
-] as const;
+// Every PNG here must be refused as invalid-png on each path that takes a generated image.
+export const REFUSED_PNG: [name: string, bytes: Buffer][] = [
+  // TINY_PNG consists of IHDR, one IDAT, and the 12-byte IEND.
+  ['missing IEND', TINY_PNG_BYTES.subarray(0, -12)],
+  ['a broken IEND CRC', flipped(TINY_PNG_BYTES.length - 1)],
+  ['a broken IDAT CRC', flipped(TINY_PNG_BYTES.length - 13)],
+  ['an impossible IHDR length', hugeHeaderPng()],
+  ['late tRNS', onePixelPng(2, [255, 0, 0], [], [['tRNS', [0, 255, 0, 0, 0, 0]]])],
+  // Not RGB or RGBA. All but the second are valid PNGs.
+  ['a palette', onePixelPng(3, [0], [['PLTE', [255, 0, 0]]])],
+  ['a pixel index past the palette', onePixelPng(3, [1], [['PLTE', [255, 0, 0]]])],
+  ['grayscale color', onePixelPng(0, [128])],
+  ['gray-alpha color', onePixelPng(4, [128, 255])],
+];
 
-export function damagedPng(damage: (typeof PNG_DAMAGE)[number]) {
-  if (damage === 'late tRNS') return transparencyPng(2, [0, 255, 0, 0, 0, 0], 'late');
-  // This PNG consists of IHDR, one IDAT, and the 12-byte IEND.
+function flipped(index: number) {
   const png = Buffer.from(TINY_PNG_BYTES);
-  if (damage === 'missing IEND') return png.subarray(0, -12);
-  if (damage === 'IEND CRC') png[png.length - 1] ^= 1;
-  if (damage === 'IDAT CRC') png[png.length - 13] ^= 1;
-  if (damage === 'IHDR length') png.writeUInt32BE(0xffffffff, 8);
+  png[index] ^= 1;
+  return png;
+}
+
+function hugeHeaderPng() {
+  const png = Buffer.from(TINY_PNG_BYTES);
+  png.writeUInt32BE(0xffffffff, 8);
   return png;
 }
 

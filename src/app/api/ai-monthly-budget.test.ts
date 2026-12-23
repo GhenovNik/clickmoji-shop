@@ -1,6 +1,6 @@
 // @vitest-environment node
 import sharp from 'sharp';
-import { damagedPng, PNG_DAMAGE, TINY_PNG_BASE64 as VALID_PNG } from '@/test/emoji-image-fixtures';
+import { REFUSED_PNG, TINY_PNG_BASE64 as VALID_PNG } from '@/test/emoji-image-fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { newImportRequestId } from '@/lib/import-request';
 
@@ -376,8 +376,8 @@ describe('monthly AI budget across all HTTP AI entry points', () => {
     await checkPaidResponse('image/jpeg', valid ? jpeg : jpeg.subarray(0, 16), valid);
   });
 
-  it.each(PNG_DAMAGE)('charges once but does not upload a PNG with %s', async (damage) => {
-    await checkPaidResponse('image/png', damagedPng(damage), false);
+  it.each(REFUSED_PNG)('charges once but does not upload a PNG with %s', async (_, bytes) => {
+    await checkPaidResponse('image/png', bytes, false);
   });
 
   it('enforces exact boundary at ceiling vs ceiling - 1 across text and image routes', async () => {

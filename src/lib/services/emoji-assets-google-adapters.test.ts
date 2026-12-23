@@ -4,10 +4,10 @@ import { normalizeEmojiImage } from './emoji-image-normalize';
 import { getEmojiGenerationPrompt } from '@/lib/prompts/emoji-generation';
 import {
   candidateWith,
-  damagedPng,
   generateContentResponse,
   imagePart,
-  PNG_DAMAGE,
+  onePixelPng,
+  REFUSED_PNG,
   restoreEnv,
   setEnv,
   snapshotEnv,
@@ -15,7 +15,6 @@ import {
   textPart,
   TINY_PNG_BASE64,
   TINY_PNG_BYTES,
-  transparencyPng,
 } from '@/test/emoji-image-fixtures';
 
 const sdk = vi.hoisted(() => ({
@@ -377,33 +376,71 @@ describe('AC-5 generateContent response classification', () => {
     });
   });
 
-  it.each(PNG_DAMAGE)('rejects PNG container damage: %s', async (damage) => {
-    await expect(receive(damagedPng(damage), 'image/jpeg')).rejects.toMatchObject({
-      kind: 'invalid-png',
-    });
+  it.each(REFUSED_PNG)('rejects a PNG with %s', async (_, bytes) => {
+    await expect(receive(bytes, 'image/jpeg')).rejects.toMatchObject({ kind: 'invalid-png' });
+    expect(sdk.generateContentCalls).toHaveLength(1);
   });
 
   it.each([
-    ['RGB', transparencyPng(2, [0, 255, 0, 0, 0, 0]), 0],
-    ['grayscale', transparencyPng(0, [0, 0]), 0],
-    ['indexed', transparencyPng(3, [128]), 128],
-  ] as const)('preserves valid %s tRNS alpha', async (_, bytes, expected) => {
+    ['RGB', 3, 255],
+    ['RGBA', 4, 128],
+  ] as const)('keeps the bytes and alpha of a real %s PNG', async (_, channels, alpha) => {
+    const background = { r: 255, g: 0, b: 0, alpha: alpha / 255 };
+    const bytes = await sharp({ create: { width: 8, height: 8, channels, background } })
+      .png()
+      .toBuffer();
+    expect(bytes[25]).toBe(channels === 3 ? 2 : 6); // IHDR color type
+    const { imageBuffer } = await receive(bytes, 'image/png');
+    expect(imageBuffer).toEqual(bytes);
+    expect((await sharp(imageBuffer).ensureAlpha().raw().toBuffer()).at(-1)).toBe(alpha);
+  });
+
+  const red = [255, 0, 0];
+  const redIsClear: [string, number[]] = ['tRNS', [0, 255, 0, 0, 0, 0]];
+
+  it.each([
+    ['RGB tRNS', onePixelPng(2, red, [redIsClear]), 0],
+    [
+      'gAMA and sBIT after IDAT',
+      onePixelPng(
+        2,
+        red,
+        [],
+        [
+          ['gAMA', [0, 0, 177, 143]],
+          ['sBIT', [8, 8, 8]],
+        ]
+      ),
+      255,
+    ],
+    ['a suggested palette in RGB', onePixelPng(2, red, [['PLTE', [0, 0, 255]]]), 255],
+    ['a suggested palette in RGBA', onePixelPng(6, [...red, 128], [['PLTE', [0, 0, 255]]]), 128],
+  ] as const)('accepts %s and keeps the pixel', async (_, bytes, alpha) => {
     const { imageBuffer } = await receive(bytes, 'image/png');
     expect(imageBuffer).toEqual(bytes);
     const pixel = await sharp(imageBuffer).ensureAlpha().raw().toBuffer();
-    expect(pixel.at(-1)).toBe(expected);
+    expect([...pixel]).toEqual([...red, alpha]);
   });
 
   it.each([
-    ['duplicate', transparencyPng(2, [0, 255, 0, 0, 0, 0], 'duplicate')],
-    ['RGBA', transparencyPng(6, [0, 255, 0, 0, 0, 0])],
-    ['gray-alpha', transparencyPng(4, [0, 0])],
-    ['short RGB', transparencyPng(2, [0, 255])],
-    ['RGB sample overflow', transparencyPng(2, [0, 0, 0, 0, 1, 0])],
-    ['gray sample overflow', transparencyPng(0, [1, 0])],
-    ['before PLTE', transparencyPng(3, [0], 'before palette')],
-    ['too many alpha entries', transparencyPng(3, [0, 128])],
-  ] as const)('rejects invalid tRNS: %s', async (_, bytes) => {
+    ['duplicate tRNS', onePixelPng(2, red, [redIsClear, redIsClear])],
+    ['tRNS in RGBA', onePixelPng(6, [...red, 255], [redIsClear])],
+    ['short RGB tRNS', onePixelPng(2, red, [['tRNS', [0, 255]]])],
+    ['RGB tRNS sample overflow', onePixelPng(2, red, [['tRNS', [0, 0, 0, 0, 1, 0]]])],
+    ['an unknown critical chunk', onePixelPng(2, red, [['ABCD', []]])],
+    [
+      'IDAT split by a suggested palette',
+      onePixelPng(
+        2,
+        red,
+        [],
+        [
+          ['PLTE', [0, 0, 255]],
+          ['IDAT', []],
+        ]
+      ),
+    ],
+  ] as const)('rejects %s', async (_, bytes) => {
     await expect(receive(bytes, 'image/png')).rejects.toMatchObject({ kind: 'invalid-png' });
   });
 

@@ -37,25 +37,14 @@ function detectFormat(bytes: Buffer) {
   return 'unknown';
 }
 
-// tRNS contains either a single transparent sample (gray/RGB, 16-bit fields)
-// or an alpha table for a prefix of the palette. Explicit alpha forbids tRNS.
-function validTransparency(data: Buffer, color: number, depth: number, paletteEntries: number) {
-  if (color === 3) return data.length > 0 && data.length <= paletteEntries;
-  if (color !== 0 && color !== 2) return false;
-  if (data.length !== (color === 0 ? 2 : 6)) return false;
-  for (let i = 0; i < data.length; i += 2) {
-    if (data.readUInt16BE(i) >= 2 ** depth) return false;
-  }
-  return true;
-}
-
 // Sharp can finish decoding the pixels without reading IEND. Before retaining the
 // original PNG (including in batch history), check the entire chunk stream too.
+// Only RGB (color type 2) and RGBA (6) pass: the feature needs no other kind, and palette or
+// grayscale files would need checks of their own that sharp does not make.
 function intactPng(bytes: Buffer) {
   let offset = PNG_SIGNATURE.length;
   let depth = 0;
   let color = 0;
-  let paletteEntries = 0;
   let transparency = false;
   let dataStarted = false;
   let dataEnded = false;
@@ -71,24 +60,23 @@ function intactPng(bytes: Buffer) {
       if (type !== 'IHDR' || length !== 13) return false;
       depth = bytes[offset + 16];
       color = bytes[offset + 17];
-    } else if (type === 'PLTE') {
-      if (paletteEntries || transparency || dataStarted || color === 0 || color === 4) return false;
-      if (!length || length > 768 || length % 3 !== 0) return false;
-      paletteEntries = length / 3;
-      if (color === 3 && paletteEntries > 2 ** depth) return false;
+      if (color !== 2 && color !== 6) return false;
     } else if (type === 'tRNS') {
-      if (transparency || dataStarted) return false;
-      const data = bytes.subarray(offset + 8, checksum);
-      if (!validTransparency(data, color, depth, paletteEntries)) return false;
+      // One transparent RGB sample in 16-bit fields. RGBA has its own alpha and forbids tRNS.
+      if (color !== 2 || length !== 6 || transparency || dataStarted) return false;
+      for (let i = offset + 8; i < checksum; i += 2) {
+        if (bytes.readUInt16BE(i) >= 2 ** depth) return false;
+      }
       transparency = true;
     } else if (type === 'IDAT') {
-      if (dataEnded || (color === 3 && !paletteEntries)) return false;
+      if (dataEnded) return false;
       dataStarted = true;
     } else if (type === 'IEND') {
       return dataStarted && length === 0 && checksum + 4 === bytes.length;
     } else {
-      // Ancillary chunks may follow IDAT; another critical chunk (including IHDR) may not.
-      if (type[0] === type[0].toUpperCase()) return false;
+      // Ancillary chunks do not affect the picture, nor does PLTE, a mere suggestion in RGB and
+      // RGBA files. Any other critical chunk (including a second IHDR) is refused.
+      if (type !== 'PLTE' && type[0] === type[0].toUpperCase()) return false;
       if (dataStarted) dataEnded = true;
     }
     offset = checksum + 4;
@@ -123,7 +111,7 @@ export async function decodeGeneratedImage(data?: string, mimeType?: string) {
   );
   const invalidPng = new EmojiImageGenerationError(
     'invalid-png',
-    'Emoji image generation invalid-png: corrupt PNG data'
+    'Emoji image generation invalid-png: expected an intact RGB or RGBA PNG'
   );
   if (detectedFormat === 'unknown' && mimeType === 'image/png') throw invalidPng;
   if (detectedFormat === 'unknown' || detectedFormat === 'gif') throw unsupported;

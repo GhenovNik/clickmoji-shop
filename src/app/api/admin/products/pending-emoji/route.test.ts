@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { newImportRequestId } from '@/lib/import-request';
 import type { ProductCard } from '@/lib/product-card';
-import { TINY_PNG_BASE64 } from '@/test/emoji-image-fixtures';
+import { REFUSED_PNG, TINY_PNG_BASE64 } from '@/test/emoji-image-fixtures';
 
 const state = vi.hoisted(() => ({
   products: [] as Record<string, unknown>[],
@@ -147,6 +147,7 @@ vi.mock('@/lib/prisma', async () => {
 
 const { POST: importText } = await import('@/app/api/lists/import-text/route');
 const { POST: smartCreate } = await import('@/app/api/products/smart-create/route');
+const { prisma } = await import('@/lib/prisma');
 const { getActiveAiQuotaContext } = await import('@/lib/ai-quota-context');
 const route = await import('./route');
 
@@ -414,6 +415,48 @@ describe('pending emoji route through import and smart-create', () => {
     });
     expect(state.products.at(-1)).toMatchObject({ imageUrl: null, emojiPending: true });
     expect(state.generate).toHaveBeenCalledOnce();
+  });
+
+  it.each(REFUSED_PNG)('charges once but does not upload a PNG with %s', async (_, bytes) => {
+    const result = await (await createSmart()).json();
+    const { scope } = result.emojiOffer;
+    const { id } = result.product;
+    // The real quota and budget code runs here against a minimal ledger.
+    const quota = await vi.importActual<typeof import('@/lib/ai-quota')>('@/lib/ai-quota');
+    state.reserve.mockImplementation(quota.enforceAiQuota);
+    const ledger = { daily: 0, reserved: 0, spent: 0 };
+    const refund = vi.spyOn(prisma, '$executeRaw');
+    vi.spyOn(prisma, '$queryRaw').mockImplementation(((
+      strings: TemplateStringsArray,
+      ...values: unknown[]
+    ) => {
+      const sql = strings.join('?');
+      if (sql.includes('INSERT INTO ai_monthly_budgets')) ledger.reserved += Number(values[1]);
+      else if (sql.includes('UPDATE ai_monthly_budgets')) {
+        ledger.reserved -= Number(values[0]);
+        ledger.spent += Number(values[1]);
+      } else if (sql.includes('INSERT INTO ai_usage_counters')) ledger.daily += 1;
+      else throw new Error(`Unexpected SQL: ${sql}`);
+      return Promise.resolve([
+        { count: ledger.daily, reservedMicroUsd: ledger.reserved, spentMicroUsd: ledger.spent },
+      ]);
+    }) as unknown as typeof prisma.$queryRaw);
+    const inlineData = { mimeType: 'image/png', data: bytes.toString('base64') };
+    state.generate.mockResolvedValue({
+      candidates: [{ finishReason: 'STOP', content: { parts: [{ inlineData }] } }],
+      usageMetadata: { promptTokenCount: 80, candidatesTokenCount: 1120, totalTokenCount: 1200 },
+    });
+
+    expect((await generate(scope, id)).status).toBe(503);
+    expect(console.error).toHaveBeenCalledWith('Pending emoji operation failed:', {
+      errorClass: 'invalid-png',
+    });
+    expect((await generate(scope, id)).status).toBe(409);
+    expect(state.generate).toHaveBeenCalledOnce();
+    expect(state.upload).not.toHaveBeenCalled();
+    expect(ledger).toEqual({ daily: 1, reserved: 0, spent: 80 * 0.5 + 1120 * 60 });
+    expect(refund).not.toHaveBeenCalled();
+    expect(state.products.at(-1)).toMatchObject({ imageUrl: null, emojiPending: true });
   });
 
   it('reports unconfigured Gemini for explicit generation without a budget reservation or provider call', async () => {

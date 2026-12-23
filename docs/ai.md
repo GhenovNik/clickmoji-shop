@@ -121,13 +121,21 @@ The Gemini adapter classifies a `generateContent` response in this fixed order, 
 | `no-image`           | no final `content.parts` image part (no content, text only, thought images only)                                                                                                |
 | `empty-image`        | missing or empty `data`, or data decoding to zero bytes                                                                                                                         |
 | `too-large`          | more than 10 MiB on input or after conversion, or more than 4096 × 4096 pixels                                                                                                  |
-| `invalid-png`        | corrupt PNG or unrecognizable bytes labelled PNG                                                                                                                                |
+| `invalid-png`        | corrupt PNG, a PNG that is not RGB or RGBA, or unrecognizable bytes labelled PNG                                                                                                |
 | `unsupported-format` | foreign format or undecodable JPEG/WebP                                                                                                                                         |
 
 The first final image is identified by bytes, not MIME. Sharp validates PNG and converts JPEG/WebP
 to PNG before normal background removal and WebP storage. Diagnostics log only allowlisted MIME
 and detected format, never arbitrary provider strings. Batch generation uses the same decoder
 before its separate JPEG export and keeps the original model bytes for conversation history.
+
+A PNG is accepted only with color type 2 (RGB) or 6 (RGBA). Palette and grayscale files are refused
+as `invalid-png` even when they are valid: the feature does not need them, and checking them would
+mean validating more of the PNG standard ourselves. A refused paid answer still counts once, is not
+stored and causes no further call. Ancillary chunks other than `tRNS`, and a suggested `PLTE` in an
+RGB or RGBA file, do not affect the picture, so our check ignores their order, number and content
+beyond framing and CRC; sharp may still refuse a file it cannot decode. An unknown critical chunk is
+refused.
 
 The OpenAI adapter applies the same byte checks to the
 decoded `data[0].b64_json`; a response without image data keeps the previous
