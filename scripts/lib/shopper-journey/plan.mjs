@@ -3,6 +3,11 @@
 
 export const STEPS = ['register', 'list', 'products', 'shop', 'complete', 'history'];
 
+/** The files of a finished run, and the version of result.json: another shape is another number. */
+export const VIDEO_FILE = 'journey.mp4';
+export const snapshotName = (step) => `${STEPS.indexOf(step) + 1}-${step}.png`;
+export const RESULT_SCHEMA = 2;
+
 /**
  * The request each step cannot do without. `--break <step>` makes this request fail in the browser;
  * the checks of the step stay as they are and have to notice.

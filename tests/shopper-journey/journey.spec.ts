@@ -5,6 +5,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { shoppingPlan } from '../../scripts/lib/shopper-journey/catalogue.mjs';
 import {
   PHONE,
+  snapshotName,
   STEP_HOLD_MS,
   STEP_REQUESTS,
   STEPS,
@@ -272,7 +273,7 @@ test('the shopper registers, fills a list, shops, completes it and finds it in t
     }
   }
 
-  for (const [index, step] of (STEPS as Step[]).entries()) {
+  for (const step of STEPS as Step[]) {
     if (journey.breakStep === step) {
       const request = STEP_REQUESTS[step];
       await page.route(
@@ -285,7 +286,7 @@ test('the shopper registers, fills a list, shops, completes it and finds it in t
       );
     }
     note({ type: 'step', step, status: 'started' });
-    const snapshot = `${index + 1}-${step}.png`;
+    const snapshot = snapshotName(step);
     try {
       const evidence = await actions[step]();
       expect(dialogs, 'the application showed an error window').toEqual([]);

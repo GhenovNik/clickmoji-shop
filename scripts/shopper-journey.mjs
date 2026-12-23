@@ -1,6 +1,7 @@
 // npm run shopper-journey: one command walks the shopper's path and brings a recording (AGE-2024).
 // Only Node built-ins here: it also works in a clean clone without node_modules.
 import { constants } from 'node:os';
+import { checkResult } from './lib/shopper-journey/check.mjs';
 import {
   checkOutput,
   parseOptions,
@@ -37,6 +38,11 @@ async function main() {
   }
   if (process.platform === 'win32') throw new Refusal('The pass runs on macOS and Linux only');
   const commit = readCommit(process.cwd());
+  if (options.check) {
+    const { problem, directory } = checkResult({ output: options.output, sha: commit.sha });
+    say(problem === null ? `GREEN ${commit.sha} ${directory}` : `NOT GREEN: ${problem}`);
+    return problem === null ? 0 : 1;
+  }
   const output = checkOutput(options.output, commit.root, commit.sha);
   const tools = findTools({ root: commit.root });
   const temporary = temporaryRoot();

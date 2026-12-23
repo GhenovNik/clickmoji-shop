@@ -17,7 +17,7 @@ import { dirname, join } from 'node:path';
 import { markCategoryId } from './catalogue.mjs';
 import { configurationFiles, createEnvironments } from './environment.mjs';
 import { firstLine, gitEnvironment } from './options.mjs';
-import { PHONE, PLAYWRIGHT, SERVICES } from './plan.mjs';
+import { PHONE, PLAYWRIGHT, RESULT_SCHEMA, SERVICES } from './plan.mjs';
 import { ProcessLedger } from './processes.mjs';
 import { judge, plain, readSteps, renderReport } from './report.mjs';
 import { makePrivateDirectories, startPostgres, startServer } from './services.mjs';
@@ -441,7 +441,7 @@ function buildResult(state) {
     refused: network.refused,
   });
   return {
-    schema: 1,
+    schema: RESULT_SCHEMA,
     run,
     sha: commit.sha,
     outcome: verdict ? 'failed' : 'passed',

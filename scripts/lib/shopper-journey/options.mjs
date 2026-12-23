@@ -10,7 +10,8 @@ export class Refusal extends Error {}
 export const USAGE = `Usage: npm run shopper-journey -- [options]
 
 Builds the commit HEAD in a private directory, walks the shopper's path in a phone-sized browser and
-writes a recording, one snapshot per step and a step list.
+writes a recording, one snapshot per step and a step list. An automatic reader starts it with Node
+directly and checks the result afterwards; see TESTING_GUIDE.md.
 
   --output <dir>              parent directory of the results
                               (default ~/.local/share/dev-harness/artifacts/AGE-2024)
@@ -19,6 +20,8 @@ writes a recording, one snapshot per step and a step list.
   --limit <phase>=<seconds>   change the time limit of a phase; may be repeated
                               (${Object.keys(PHASES).join(', ')})
   --cold                      download the dependencies again instead of using the package cache
+  --check                     run nothing; exit 0 only when the directory given to --output holds
+                              exactly one run of HEAD, and that run is complete and passed
   --help                      show this text`;
 
 export function defaultOutput(home = homedir()) {
@@ -31,6 +34,7 @@ export function parseOptions(argv, { home = homedir(), cwd = process.cwd() } = {
     breakStep: null,
     limits: { ...PHASES },
     cold: false,
+    check: false,
     help: false,
   };
   const seen = new Set();
@@ -48,8 +52,14 @@ export function parseOptions(argv, { home = homedir(), cwd = process.cwd() } = {
     else if (name === '--break') options.breakStep = knownStep(value());
     else if (name === '--limit') Object.assign(options.limits, parseLimit(value()));
     else if (name === '--cold' && inline === undefined) options.cold = true;
+    else if (name === '--check' && inline === undefined) options.check = true;
     else if (name === '--help' && inline === undefined) options.help = true;
     else throw new Refusal(`Unknown option: ${argv[index]}\n\n${USAGE}`);
+  }
+  if (options.check && !options.help) {
+    if (!seen.has('--output')) throw new Refusal('--check needs --output: the directory to check');
+    const extra = [...seen].find((name) => !['--check', '--output'].includes(name));
+    if (extra) throw new Refusal(`${extra} belongs to a run; --check runs nothing`);
   }
   return options;
 }
