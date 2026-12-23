@@ -49,9 +49,9 @@ describe('LocalizedName', () => {
       locale: 'es',
     });
 
-    expect(screen.getByText('Calabacín').getAttribute('lang')).toBe('es');
+    expect(screen.getByText('Calabacita').getAttribute('lang')).toBe('es');
     expect(screen.getByText('Zucchini').getAttribute('lang')).toBe('en');
-    expect(container.textContent).toBe('CalabacínZucchini');
+    expect(container.textContent).toBe('CalabacitaZucchini');
   });
 
   it('in Spanish without a translation prints the English name once, marked as English', () => {

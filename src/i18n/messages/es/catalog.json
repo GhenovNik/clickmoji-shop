@@ -74,7 +74,7 @@
     "title": "Añadir producto",
     "category": "Categoría: <name>{category}</name>",
     "nameLabel": "Nombre del producto",
-    "namePlaceholder": "Por ejemplo, mango, leche de soja, semillas de chía",
+    "namePlaceholder": "Por ejemplo, mango, leche de soya, semillas de chía",
     "smartTitle": "Crear producto con IA",
     "smartCategory": "Elige la categoría",
     "smartEmoji": "Puedes generar una imagen después de crear el producto",

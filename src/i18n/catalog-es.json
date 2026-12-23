@@ -7,7 +7,7 @@
   {
     "ru": "Абрикос",
     "en": "Apricot",
-    "es": "Albaricoque"
+    "es": "Chabacano"
   },
   {
     "ru": "Авокадо",
@@ -47,7 +47,7 @@
   {
     "ru": "Апельсиновый сок",
     "en": "Orange juice",
-    "es": "Zumo de naranja"
+    "es": "Jugo de naranja"
   },
   {
     "ru": "Аптека",
@@ -57,12 +57,12 @@
   {
     "ru": "Арахис",
     "en": "Peanuts",
-    "es": "Cacahuetes"
+    "es": "Cacahuates"
   },
   {
     "ru": "Арахисовое масло",
     "en": "Peanut butter",
-    "es": "Crema de cacahuete"
+    "es": "Crema de cacahuate"
   },
   {
     "ru": "Арбуз",
@@ -97,7 +97,7 @@
   {
     "ru": "Бальзамическая глазурь",
     "en": "Balsamic glaze",
-    "es": "Crema balsámica"
+    "es": "Glaseado balsámico"
   },
   {
     "ru": "Банан",
@@ -122,12 +122,12 @@
   {
     "ru": "Батончик",
     "en": "Granola bar",
-    "es": "Barrita de cereales"
+    "es": "Barra de granola"
   },
   {
     "ru": "Бекон",
     "en": "Bacon",
-    "es": "Beicon"
+    "es": "Tocino"
   },
   {
     "ru": "Бенто",
@@ -142,7 +142,7 @@
   {
     "ru": "Блины",
     "en": "Pancakes",
-    "es": "Tortitas"
+    "es": "Panqueques"
   },
   {
     "ru": "Бобы",
@@ -157,7 +157,7 @@
   {
     "ru": "Болгарский перец",
     "en": "Bell Pepper",
-    "es": "Pimiento"
+    "es": "Pimiento morrón"
   },
   {
     "ru": "Брауни",
@@ -172,7 +172,7 @@
   {
     "ru": "Бритва",
     "en": "Razor",
-    "es": "Maquinilla de afeitar"
+    "es": "Rastrillo para afeitar"
   },
   {
     "ru": "Брокколи",
@@ -187,7 +187,7 @@
   {
     "ru": "Брынза",
     "en": "Feta cheese",
-    "es": "Queso en salmuera"
+    "es": "Queso feta en salmuera"
   },
   {
     "ru": "Брюква",
@@ -217,7 +217,7 @@
   {
     "ru": "Булочки для хот-догов",
     "en": "Hot dog buns",
-    "es": "Pan para perritos calientes"
+    "es": "Pan para hot dog"
   },
   {
     "ru": "Булочки с корицей",
@@ -227,7 +227,7 @@
   {
     "ru": "Бумажные полотенца",
     "en": "Paper towels",
-    "es": "Papel de cocina"
+    "es": "Toallas de papel"
   },
   {
     "ru": "Бургер",
@@ -267,17 +267,17 @@
   {
     "ru": "Ватные палочки",
     "en": "Cotton swabs",
-    "es": "Bastoncillos de algodón"
+    "es": "Hisopos de algodón"
   },
   {
     "ru": "Вафли",
     "en": "Waffles",
-    "es": "Gofres"
+    "es": "Waffles"
   },
   {
     "ru": "Ведро",
     "en": "Bucket",
-    "es": "Cubo"
+    "es": "Cubeta"
   },
   {
     "ru": "Веник",
@@ -362,12 +362,12 @@
   {
     "ru": "Говядина",
     "en": "Beef",
-    "es": "Carne de vacuno"
+    "es": "Carne de res"
   },
   {
     "ru": "Горох",
     "en": "Peas",
-    "es": "Guisantes"
+    "es": "Chícharos"
   },
   {
     "ru": "Горчица",
@@ -382,12 +382,12 @@
   {
     "ru": "Грейпфрут",
     "en": "Grapefruit",
-    "es": "Pomelo"
+    "es": "Toronja"
   },
   {
     "ru": "Грецкий орех",
     "en": "Walnuts",
-    "es": "Nueces"
+    "es": "Nueces de Castilla"
   },
   {
     "ru": "Греческий йогурт",
@@ -402,7 +402,7 @@
   {
     "ru": "Грибы",
     "en": "Mushrooms",
-    "es": "Setas"
+    "es": "Hongos"
   },
   {
     "ru": "Гритс",
@@ -457,12 +457,12 @@
   {
     "ru": "Детский сок",
     "en": "Baby Juice",
-    "es": "Zumo para bebés"
+    "es": "Jugo para bebés"
   },
   {
     "ru": "Детский сок",
     "en": "Juice for kids",
-    "es": "Zumo infantil"
+    "es": "Jugo infantil"
   },
   {
     "ru": "Детский творожок",
@@ -477,7 +477,7 @@
   {
     "ru": "Детское питание",
     "en": "Baby Food",
-    "es": "Alimentación infantil"
+    "es": "Comida para bebés"
   },
   {
     "ru": "Детское пюре",
@@ -502,7 +502,7 @@
   {
     "ru": "Ежевика",
     "en": "Blackberries",
-    "es": "Moras"
+    "es": "Zarzamoras"
   },
   {
     "ru": "Жевательная резинка",
@@ -617,12 +617,12 @@
   {
     "ru": "Кабачок",
     "en": "Squash",
-    "es": "Calabacín"
+    "es": "Calabacita"
   },
   {
     "ru": "Кабачок",
     "en": "Zucchini",
-    "es": "Calabacín"
+    "es": "Calabacita"
   },
   {
     "ru": "Какао",
@@ -637,7 +637,7 @@
   {
     "ru": "Капли для носа",
     "en": "Nasal spray",
-    "es": "Aerosol nasal"
+    "es": "Spray nasal"
   },
   {
     "ru": "Капуста",
@@ -657,22 +657,22 @@
   {
     "ru": "Картофель",
     "en": "Potato",
-    "es": "Patata"
+    "es": "Papa"
   },
   {
     "ru": "Картофель фри",
     "en": "French fries",
-    "es": "Patatas fritas"
+    "es": "Papas a la francesa"
   },
   {
     "ru": "Картофельные шкурки с начинкой",
     "en": "Loaded potato skins",
-    "es": "Pieles de patata rellenas"
+    "es": "Cáscaras de papa rellenas"
   },
   {
     "ru": "Картошка",
     "en": "Potato",
-    "es": "Patata"
+    "es": "Papa"
   },
   {
     "ru": "Квас",
@@ -687,7 +687,7 @@
   {
     "ru": "Кекс",
     "en": "Cupcake",
-    "es": "Magdalena"
+    "es": "Cupcake"
   },
   {
     "ru": "Кетчуп",
@@ -702,7 +702,7 @@
   {
     "ru": "Кешью",
     "en": "Cashews",
-    "es": "Anacardos"
+    "es": "Nueces de la India"
   },
   {
     "ru": "Киви",
@@ -722,7 +722,7 @@
   {
     "ru": "Кленовый сироп",
     "en": "Maple syrup",
-    "es": "Sirope de arce"
+    "es": "Jarabe de maple"
   },
   {
     "ru": "Клубника",
@@ -737,7 +737,7 @@
   {
     "ru": "Клюквенный сок",
     "en": "Cranberry juice",
-    "es": "Zumo de arándanos rojos"
+    "es": "Jugo de arándanos rojos"
   },
   {
     "ru": "Кокос",
@@ -767,7 +767,7 @@
   {
     "ru": "Колбаса",
     "en": "Sausage",
-    "es": "Salchicha"
+    "es": "Salchichón"
   },
   {
     "ru": "Кондиционер для белья",
@@ -777,27 +777,27 @@
   {
     "ru": "Консервированная кукуруза",
     "en": "Canned corn",
-    "es": "Maíz en conserva"
+    "es": "Elote enlatado"
   },
   {
     "ru": "Консервированная фасоль",
     "en": "Canned beans",
-    "es": "Alubias en conserva"
+    "es": "Frijoles enlatados"
   },
   {
     "ru": "Консервированный горошек",
     "en": "Canned peas",
-    "es": "Guisantes en conserva"
+    "es": "Chícharos enlatados"
   },
   {
     "ru": "Консервы",
     "en": "Canned Food",
-    "es": "Conservas"
+    "es": "Alimentos enlatados"
   },
   {
     "ru": "Консервы и готовая еда",
     "en": "Canned & Ready Food",
-    "es": "Conservas y platos preparados"
+    "es": "Enlatados y comida preparada"
   },
   {
     "ru": "Конте",
@@ -812,17 +812,17 @@
   {
     "ru": "Конфеты",
     "en": "Candies",
-    "es": "Caramelos"
+    "es": "Dulces"
   },
   {
     "ru": "Конфеты",
     "en": "Candy",
-    "es": "Caramelos"
+    "es": "Dulces"
   },
   {
     "ru": "Корзина для белья",
     "en": "Laundry Basket",
-    "es": "Cesta de la ropa"
+    "es": "Canasta de ropa"
   },
   {
     "ru": "Корица",
@@ -857,7 +857,7 @@
   {
     "ru": "Корн-дог",
     "en": "Corn dog",
-    "es": "Salchicha rebozada en masa de maíz"
+    "es": "Corn dog"
   },
   {
     "ru": "Коробка",
@@ -872,7 +872,7 @@
   {
     "ru": "Котлеты",
     "en": "Cutlets",
-    "es": "Hamburguesas de carne"
+    "es": "Tortitas de carne"
   },
   {
     "ru": "Кофе",
@@ -907,7 +907,7 @@
   {
     "ru": "Креветки",
     "en": "Shrimp",
-    "es": "Gambas"
+    "es": "Camarones"
   },
   {
     "ru": "Крекеры",
@@ -937,12 +937,12 @@
   {
     "ru": "Круассан",
     "en": "Croissant",
-    "es": "Cruasán"
+    "es": "Croissant"
   },
   {
     "ru": "Крупы и макароны",
     "en": "Grains & Pasta",
-    "es": "Cereales y pasta"
+    "es": "Granos y pasta"
   },
   {
     "ru": "Крыжовник",
@@ -952,27 +952,27 @@
   {
     "ru": "Кукуруза",
     "en": "Corn",
-    "es": "Maíz"
+    "es": "Elote"
   },
   {
     "ru": "Кукурузные хлопья",
     "en": "Corn flakes",
-    "es": "Copos de maíz"
+    "es": "Hojuelas de maíz"
   },
   {
     "ru": "Кунжут",
     "en": "Sesame seeds",
-    "es": "Semillas de sésamo"
+    "es": "Semillas de ajonjolí"
   },
   {
     "ru": "Кунжутное масло",
     "en": "Sesame oil",
-    "es": "Aceite de sésamo"
+    "es": "Aceite de ajonjolí"
   },
   {
     "ru": "Курага",
     "en": "Dried Apricots",
-    "es": "Orejones"
+    "es": "Chabacanos secos"
   },
   {
     "ru": "Куриное филе",
@@ -1007,7 +1007,7 @@
   {
     "ru": "Лайм",
     "en": "Lime",
-    "es": "Lima"
+    "es": "Limón verde"
   },
   {
     "ru": "Лак для ногтей",
@@ -1027,7 +1027,7 @@
   {
     "ru": "Лампочка",
     "en": "Light Bulb",
-    "es": "Bombilla"
+    "es": "Foco"
   },
   {
     "ru": "Лапша",
@@ -1037,12 +1037,12 @@
   {
     "ru": "Леденец",
     "en": "Lollipop",
-    "es": "Piruleta"
+    "es": "Paleta de dulce"
   },
   {
     "ru": "Лимон",
     "en": "Lemon",
-    "es": "Limón"
+    "es": "Limón amarillo"
   },
   {
     "ru": "Лимонад",
@@ -1067,7 +1067,7 @@
   {
     "ru": "Лобстер",
     "en": "Lobster",
-    "es": "Bogavante"
+    "es": "Langosta"
   },
   {
     "ru": "Лосось",
@@ -1087,17 +1087,17 @@
   {
     "ru": "Лук-порей",
     "en": "Leeks",
-    "es": "Puerros"
+    "es": "Poros"
   },
   {
     "ru": "Лук-шалот",
     "en": "Shallots",
-    "es": "Chalotas"
+    "es": "Chalotes"
   },
   {
     "ru": "Льняное семя",
     "en": "Flaxseed",
-    "es": "Semillas de lino"
+    "es": "Semillas de linaza"
   },
   {
     "ru": "Лёд",
@@ -1162,12 +1162,12 @@
   {
     "ru": "Мармелад",
     "en": "Gummy candy",
-    "es": "Gominolas"
+    "es": "Gomitas"
   },
   {
     "ru": "Мармелад",
     "en": "Jelly Candy",
-    "es": "Gominolas"
+    "es": "Gomitas"
   },
   {
     "ru": "Масла и соусы",
@@ -1187,12 +1187,12 @@
   {
     "ru": "Медицинские маски",
     "en": "Face masks",
-    "es": "Mascarillas médicas"
+    "es": "Cubrebocas médicos"
   },
   {
     "ru": "Мембрильо",
     "en": "Quince paste",
-    "es": "Dulce de membrillo"
+    "es": "Ate de membrillo"
   },
   {
     "ru": "Мешки для мусора",
@@ -1217,7 +1217,7 @@
   {
     "ru": "Миндальное молоко",
     "en": "Almond milk",
-    "es": "Bebida de almendras"
+    "es": "Leche de almendras"
   },
   {
     "ru": "Минтай",
@@ -1267,7 +1267,7 @@
   {
     "ru": "Морской окунь",
     "en": "Sea bass",
-    "es": "Lubina"
+    "es": "Róbalo"
   },
   {
     "ru": "Моцарелла",
@@ -1292,7 +1292,7 @@
   {
     "ru": "Мюсли",
     "en": "Granola",
-    "es": "Muesli"
+    "es": "Granola"
   },
   {
     "ru": "Мясо и мясные продукты",
@@ -1382,7 +1382,7 @@
   {
     "ru": "Овсяное молоко",
     "en": "Oat milk",
-    "es": "Bebida de avena"
+    "es": "Leche de avena"
   },
   {
     "ru": "Огурец",
@@ -1417,22 +1417,22 @@
   {
     "ru": "Орехи",
     "en": "Nuts",
-    "es": "Frutos secos"
+    "es": "Nueces"
   },
   {
     "ru": "Орехи и Сухофрукты",
     "en": "Nuts & Dried Fruits",
-    "es": "Frutos secos y frutas deshidratadas"
+    "es": "Nueces y frutas deshidratadas"
   },
   {
     "ru": "Орехи и сухофрукты",
     "en": "Nuts & Dried Fruits",
-    "es": "Frutos secos y fruta deshidratada"
+    "es": "Nueces y frutas deshidratadas"
   },
   {
     "ru": "Освежитель воздуха",
     "en": "Air freshener",
-    "es": "Ambientador"
+    "es": "Aromatizante de ambiente"
   },
   {
     "ru": "Острый соус",
@@ -1447,12 +1447,12 @@
   {
     "ru": "Отбеливатель",
     "en": "Bleach",
-    "es": "Lejía"
+    "es": "Blanqueador"
   },
   {
     "ru": "Очиститель труб",
     "en": "Drain cleaner",
-    "es": "Desatascador de tuberías"
+    "es": "Destapador de tuberías"
   },
   {
     "ru": "Пакеты для запекания",
@@ -1477,7 +1477,7 @@
   {
     "ru": "Паприка",
     "en": "Paprika",
-    "es": "Pimentón"
+    "es": "Paprika"
   },
   {
     "ru": "Пармезан",
@@ -1527,12 +1527,12 @@
   {
     "ru": "Пергамент",
     "en": "Baking paper",
-    "es": "Papel de horno"
+    "es": "Papel para hornear"
   },
   {
     "ru": "Перец",
     "en": "Peppers",
-    "es": "Pimientos"
+    "es": "Pimientos morrones"
   },
   {
     "ru": "Перец чили",
@@ -1547,12 +1547,12 @@
   {
     "ru": "Персик",
     "en": "Peach",
-    "es": "Melocotón"
+    "es": "Durazno"
   },
   {
     "ru": "Персики",
     "en": "Peaches",
-    "es": "Melocotones"
+    "es": "Duraznos"
   },
   {
     "ru": "Песто",
@@ -1587,7 +1587,7 @@
   {
     "ru": "Пирог",
     "en": "Pie",
-    "es": "Pastel"
+    "es": "Pay"
   },
   {
     "ru": "Пирожные",
@@ -1617,12 +1617,12 @@
   {
     "ru": "Пищевая плёнка",
     "en": "Plastic wrap",
-    "es": "Film transparente"
+    "es": "Plástico transparente para envolver"
   },
   {
     "ru": "Плавленый сыр",
     "en": "Processed cheese",
-    "es": "Queso fundido"
+    "es": "Queso procesado"
   },
   {
     "ru": "Плантан",
@@ -1632,7 +1632,7 @@
   {
     "ru": "Пластырь",
     "en": "Bandage",
-    "es": "Tirita"
+    "es": "Curita"
   },
   {
     "ru": "Подарочная упаковка",
@@ -1652,12 +1652,12 @@
   {
     "ru": "Помада",
     "en": "Lipstick",
-    "es": "Barra de labios"
+    "es": "Lápiz de labios"
   },
   {
     "ru": "Помело",
     "en": "Pomelo",
-    "es": "Pampelmusa"
+    "es": "Pomelo"
   },
   {
     "ru": "Помидор",
@@ -1677,7 +1677,7 @@
   {
     "ru": "Пончик",
     "en": "Donut",
-    "es": "Dónut"
+    "es": "Dona"
   },
   {
     "ru": "Попкорн",
@@ -1687,7 +1687,7 @@
   {
     "ru": "Прокладки",
     "en": "Sanitary pads",
-    "es": "Compresas"
+    "es": "Toallas sanitarias"
   },
   {
     "ru": "Пряники",
@@ -1697,7 +1697,7 @@
   {
     "ru": "Пудинг",
     "en": "Pudding",
-    "es": "Pudin"
+    "es": "Pudín"
   },
   {
     "ru": "Пшено",
@@ -1707,7 +1707,7 @@
   {
     "ru": "Разрыхлитель",
     "en": "Baking powder",
-    "es": "Levadura química"
+    "es": "Polvo para hornear"
   },
   {
     "ru": "Растение",
@@ -1722,7 +1722,7 @@
   {
     "ru": "Резиновые перчатки",
     "en": "Rubber gloves",
-    "es": "Guantes de goma"
+    "es": "Guantes de hule"
   },
   {
     "ru": "Репа",
@@ -1747,12 +1747,12 @@
   {
     "ru": "Ростки маша",
     "en": "Bean sprouts",
-    "es": "Brotes de soja verde"
+    "es": "Germinado de frijol mungo"
   },
   {
     "ru": "Руккола",
     "en": "Arugula",
-    "es": "Rúcula"
+    "es": "Arúgula"
   },
   {
     "ru": "Рыба",
@@ -1762,7 +1762,7 @@
   {
     "ru": "Рыба и морепродукты",
     "en": "Fish & Seafood",
-    "es": "Pescado y marisco"
+    "es": "Pescados y mariscos"
   },
   {
     "ru": "Рыбные палочки",
@@ -1822,12 +1822,12 @@
   {
     "ru": "Свекла",
     "en": "Beetroot",
-    "es": "Remolacha"
+    "es": "Betabel"
   },
   {
     "ru": "Свекла",
     "en": "Beets",
-    "es": "Remolachas"
+    "es": "Betabeles"
   },
   {
     "ru": "Свечи",
@@ -1862,7 +1862,7 @@
   {
     "ru": "Семечки",
     "en": "Sunflower seeds",
-    "es": "Pipas de girasol"
+    "es": "Semillas de girasol"
   },
   {
     "ru": "Сердцевины пальмы",
@@ -1882,17 +1882,17 @@
   {
     "ru": "Скумбрия",
     "en": "Mackerel",
-    "es": "Caballa"
+    "es": "Macarela"
   },
   {
     "ru": "Сладкий картофель",
     "en": "Sweet potatoes",
-    "es": "Batatas"
+    "es": "Camotes"
   },
   {
     "ru": "Сладкий релиш",
     "en": "Sweet relish",
-    "es": "Salsa dulce de pepinillos"
+    "es": "Relish dulce de pepinillos"
   },
   {
     "ru": "Сладости",
@@ -1907,12 +1907,12 @@
   {
     "ru": "Сливки",
     "en": "Cream",
-    "es": "Nata"
+    "es": "Crema de leche"
   },
   {
     "ru": "Сливки",
     "en": "Heavy cream",
-    "es": "Nata para montar"
+    "es": "Crema para batir"
   },
   {
     "ru": "Сметана",
@@ -1927,17 +1927,17 @@
   {
     "ru": "Соевое молоко",
     "en": "Soy milk",
-    "es": "Bebida de soja"
+    "es": "Leche de soya"
   },
   {
     "ru": "Соевый соус",
     "en": "Soy Sauce",
-    "es": "Salsa de soja"
+    "es": "Salsa de soya"
   },
   {
     "ru": "Сок",
     "en": "Juice",
-    "es": "Zumo"
+    "es": "Jugo"
   },
   {
     "ru": "Соленые огурцы",
@@ -1957,7 +1957,7 @@
   {
     "ru": "Сосиски",
     "en": "Hot Dog",
-    "es": "Perrito caliente"
+    "es": "Salchichas para hot dog"
   },
   {
     "ru": "Сосиски",
@@ -1967,7 +1967,7 @@
   {
     "ru": "Соус Цезарь",
     "en": "Caesar dressing",
-    "es": "Salsa César"
+    "es": "Aderezo César"
   },
   {
     "ru": "Соус аррабиата",
@@ -1977,7 +1977,7 @@
   {
     "ru": "Соус барбекю",
     "en": "BBQ sauce",
-    "es": "Salsa barbacoa"
+    "es": "Salsa BBQ"
   },
   {
     "ru": "Соус для пасты",
@@ -1987,7 +1987,7 @@
   {
     "ru": "Соус ранч",
     "en": "Ranch dressing",
-    "es": "Salsa ranch"
+    "es": "Aderezo ranch"
   },
   {
     "ru": "Соус тартар",
@@ -1997,7 +1997,7 @@
   {
     "ru": "Спагетти",
     "en": "Spaghetti",
-    "es": "Espaguetis"
+    "es": "Espagueti"
   },
   {
     "ru": "Спаржа",
@@ -2012,12 +2012,12 @@
   {
     "ru": "Спички",
     "en": "Matches",
-    "es": "Cerillas"
+    "es": "Cerillos"
   },
   {
     "ru": "Спортивный напиток",
     "en": "Sports drink",
-    "es": "Bebida isotónica"
+    "es": "Bebida deportiva"
   },
   {
     "ru": "Средство для мытья посуды",
@@ -2027,12 +2027,12 @@
   {
     "ru": "Средство для стёкол",
     "en": "Glass cleaner",
-    "es": "Limpiacristales"
+    "es": "Limpiavidrios"
   },
   {
     "ru": "Стейк",
     "en": "Steak",
-    "es": "Filete"
+    "es": "Bistec"
   },
   {
     "ru": "Стиральный порошок",
@@ -2042,12 +2042,12 @@
   {
     "ru": "Стропвафли",
     "en": "Stroopwafels",
-    "es": "Gofres de caramelo"
+    "es": "Waffles de caramelo"
   },
   {
     "ru": "Стручковая фасоль",
     "en": "Green beans",
-    "es": "Judías verdes"
+    "es": "Ejotes"
   },
   {
     "ru": "Суп",
@@ -2062,12 +2062,12 @@
   {
     "ru": "Сухарики",
     "en": "Croutons",
-    "es": "Picatostes"
+    "es": "Crutones"
   },
   {
     "ru": "Сухарики",
     "en": "croutons",
-    "es": "Picatostes"
+    "es": "Crutones"
   },
   {
     "ru": "Суши",
@@ -2137,7 +2137,7 @@
   {
     "ru": "Творог",
     "en": "Cottage Cheese",
-    "es": "Requesón"
+    "es": "Queso cottage"
   },
   {
     "ru": "Творожный сыр",
@@ -2167,12 +2167,12 @@
   {
     "ru": "Томатная паста",
     "en": "Tomato Paste",
-    "es": "Concentrado de tomate"
+    "es": "Pasta de tomate"
   },
   {
     "ru": "Томатный сок",
     "en": "Tomato juice",
-    "es": "Zumo de tomate"
+    "es": "Jugo de tomate"
   },
   {
     "ru": "Топлёное масло",
@@ -2182,7 +2182,7 @@
   {
     "ru": "Торт",
     "en": "Cake",
-    "es": "Tarta"
+    "es": "Pastel"
   },
   {
     "ru": "Тортилья",
@@ -2222,7 +2222,7 @@
   {
     "ru": "Тушёнка",
     "en": "Canned stewed meat",
-    "es": "Carne guisada en conserva"
+    "es": "Carne guisada enlatada"
   },
   {
     "ru": "Тыква",
@@ -2232,7 +2232,7 @@
   {
     "ru": "Тыквенные семечки",
     "en": "Pumpkin seeds",
-    "es": "Pipas de calabaza"
+    "es": "Semillas de calabaza"
   },
   {
     "ru": "Укроп",
@@ -2247,7 +2247,7 @@
   {
     "ru": "Устрицы",
     "en": "Oysters",
-    "es": "Ostras"
+    "es": "Ostiones"
   },
   {
     "ru": "Утка",
@@ -2257,12 +2257,12 @@
   {
     "ru": "Фарш",
     "en": "Ground meat",
-    "es": "Carne picada"
+    "es": "Carne molida"
   },
   {
     "ru": "Фарш",
     "en": "Minced Meat",
-    "es": "Carne picada"
+    "es": "Carne molida"
   },
   {
     "ru": "Фейхоа",
@@ -2322,7 +2322,7 @@
   {
     "ru": "Хашбраун",
     "en": "Hash brown patty",
-    "es": "Tortita de patata rallada"
+    "es": "Tortita de papa rallada"
   },
   {
     "ru": "Хикама",
@@ -2347,7 +2347,7 @@
   {
     "ru": "Хлеб и выпечка",
     "en": "Bread & Bakery",
-    "es": "Pan y bollería"
+    "es": "Pan y repostería"
   },
   {
     "ru": "Хлеб черный",
@@ -2367,7 +2367,7 @@
   {
     "ru": "Хот-дог",
     "en": "Hot dog",
-    "es": "Perrito caliente"
+    "es": "Hot dog"
   },
   {
     "ru": "Хрен",
@@ -2407,7 +2407,7 @@
   {
     "ru": "Черника",
     "en": "Blueberry",
-    "es": "Arándano"
+    "es": "Arándano azul"
   },
   {
     "ru": "Чернослив",
@@ -2427,12 +2427,12 @@
   {
     "ru": "Чизкейк",
     "en": "Cheesecake",
-    "es": "Tarta de queso"
+    "es": "Pay de queso"
   },
   {
     "ru": "Чипсы",
     "en": "Potato chips",
-    "es": "Patatas fritas de bolsa"
+    "es": "Papas fritas de bolsa"
   },
   {
     "ru": "Чистящее средство",
@@ -2447,7 +2447,7 @@
   {
     "ru": "Шампанское",
     "en": "Champagne",
-    "es": "Champán"
+    "es": "Champaña"
   },
   {
     "ru": "Шампунь",
@@ -2467,7 +2467,7 @@
   {
     "ru": "Шоколад",
     "en": "Chocolate bar",
-    "es": "Tableta de chocolate"
+    "es": "Barra de chocolate"
   },
   {
     "ru": "Шоколадная паста",
@@ -2532,12 +2532,12 @@
   {
     "ru": "Яблочный сок",
     "en": "Apple juice",
-    "es": "Zumo de manzana"
+    "es": "Jugo de manzana"
   },
   {
     "ru": "Яичные роллы",
     "en": "Egg rolls",
-    "es": "Rollitos de primavera"
+    "es": "Rollos de huevo"
   },
   {
     "ru": "Яйца",
@@ -2578,5 +2578,2995 @@
     "ru": "Спорт и фитнес",
     "en": "Sports & Fitness",
     "es": "Deportes y fitness"
+  },
+  {
+    "ru": "Корж из крекеров для пирога",
+    "en": "Graham cracker pie crust",
+    "es": "Base de galletas graham para pay"
+  },
+  {
+    "ru": "Кукуруза хомини",
+    "en": "Hominy",
+    "es": "Maíz pozolero"
+  },
+  {
+    "ru": "Тыквенное пюре",
+    "en": "Pumpkin purée",
+    "es": "Puré de calabaza"
+  },
+  {
+    "ru": "Пюре из обжаренной фасоли",
+    "en": "Refried beans",
+    "es": "Frijoles refritos"
+  },
+  {
+    "ru": "Гель точечного действия от прыщей",
+    "en": "Acne spot gel",
+    "es": "Gel para granos de acné"
+  },
+  {
+    "ru": "Гель после загара",
+    "en": "After-sun gel",
+    "es": "Gel para después del sol"
+  },
+  {
+    "ru": "BB-крем",
+    "en": "BB cream",
+    "es": "Crema BB"
+  },
+  {
+    "ru": "Матирующие салфетки",
+    "en": "Blotting papers",
+    "es": "Papel absorbente de grasa facial"
+  },
+  {
+    "ru": "Румяна",
+    "en": "Blush",
+    "es": "Rubor"
+  },
+  {
+    "ru": "Заколки-невидимки",
+    "en": "Bobby pins",
+    "es": "Pasadores para el cabello"
+  },
+  {
+    "ru": "Щётка для тела",
+    "en": "Body brush",
+    "es": "Cepillo corporal"
+  },
+  {
+    "ru": "Блёстки для тела",
+    "en": "Body glitter",
+    "es": "Diamantina corporal"
+  },
+  {
+    "ru": "Масло для тела",
+    "en": "Body oil",
+    "es": "Aceite corporal"
+  },
+  {
+    "ru": "Скраб для тела",
+    "en": "Body scrub",
+    "es": "Exfoliante corporal"
+  },
+  {
+    "ru": "Бронзер",
+    "en": "Bronzer",
+    "es": "Bronceador en polvo"
+  },
+  {
+    "ru": "Гель для бровей",
+    "en": "Brow gel",
+    "es": "Gel para cejas"
+  },
+  {
+    "ru": "Помадка для бровей",
+    "en": "Brow pomade",
+    "es": "Pomada para cejas"
+  },
+  {
+    "ru": "Ножницы для бровей",
+    "en": "Brow scissors",
+    "es": "Tijeras para cejas"
+  },
+  {
+    "ru": "Глиняная маска для лица",
+    "en": "Clay face mask",
+    "es": "Mascarilla facial de arcilla"
+  },
+  {
+    "ru": "Очищающий бальзам для снятия макияжа",
+    "en": "Cleansing balm",
+    "es": "Bálsamo desmaquillante"
+  },
+  {
+    "ru": "Цветной корректор",
+    "en": "Color corrector",
+    "es": "Corrector de color"
+  },
+  {
+    "ru": "Расчёска-гребень",
+    "en": "Comb",
+    "es": "Peine"
+  },
+  {
+    "ru": "Консилер",
+    "en": "Concealer",
+    "es": "Corrector"
+  },
+  {
+    "ru": "Кондиционер для волос",
+    "en": "Conditioner",
+    "es": "Acondicionador"
+  },
+  {
+    "ru": "Палетка для контуринга",
+    "en": "Contour kit",
+    "es": "Paleta de contorno"
+  },
+  {
+    "ru": "Крем для укладки кудрей",
+    "en": "Curl cream",
+    "es": "Crema para rizos"
+  },
+  {
+    "ru": "Плойка для завивки",
+    "en": "Curling iron",
+    "es": "Rizador de cabello"
+  },
+  {
+    "ru": "Кусачки для кутикулы",
+    "en": "Cuticle nippers",
+    "es": "Alicates para cutícula"
+  },
+  {
+    "ru": "Масло для кутикулы",
+    "en": "Cuticle oil",
+    "es": "Aceite para cutícula"
+  },
+  {
+    "ru": "Пушер для кутикулы",
+    "en": "Cuticle pusher",
+    "es": "Empujador de cutícula"
+  },
+  {
+    "ru": "Средство для удаления кутикулы",
+    "en": "Cuticle remover",
+    "es": "Removedor de cutícula"
+  },
+  {
+    "ru": "Шампунь от перхоти",
+    "en": "Dandruff shampoo",
+    "es": "Champú anticaspa"
+  },
+  {
+    "ru": "Сухой шампунь",
+    "en": "Dry shampoo",
+    "es": "Champú en seco"
+  },
+  {
+    "ru": "Крем для кожи вокруг глаз",
+    "en": "Eye cream",
+    "es": "Crema para el contorno de ojos"
+  },
+  {
+    "ru": "Патчи под глаза",
+    "en": "Eye patches",
+    "es": "Parches para ojeras"
+  },
+  {
+    "ru": "Карандаш для бровей",
+    "en": "Eyebrow pencil",
+    "es": "Lápiz para cejas"
+  },
+  {
+    "ru": "Краска для бровей",
+    "en": "Eyebrow tint",
+    "es": "Tinte para cejas"
+  },
+  {
+    "ru": "Щипцы для завивки ресниц",
+    "en": "Eyelash curler",
+    "es": "Rizador de pestañas"
+  },
+  {
+    "ru": "Клей для накладных ресниц",
+    "en": "Eyelash glue",
+    "es": "Pegamento para pestañas postizas"
+  },
+  {
+    "ru": "Подводка для глаз",
+    "en": "Eyeliner",
+    "es": "Delineador de ojos"
+  },
+  {
+    "ru": "Тени для век",
+    "en": "Eyeshadow",
+    "es": "Sombra de ojos"
+  },
+  {
+    "ru": "Кисть для теней",
+    "en": "Eyeshadow brush",
+    "es": "Brocha para sombra de ojos"
+  },
+  {
+    "ru": "Праймер для век",
+    "en": "Eyeshadow primer",
+    "es": "Primer para sombra de ojos"
+  },
+  {
+    "ru": "Хайлайтер",
+    "en": "Face highlighter",
+    "es": "Iluminador facial"
+  },
+  {
+    "ru": "Аквагрим",
+    "en": "Face paint",
+    "es": "Pintura para la cara"
+  },
+  {
+    "ru": "Пудра для лица",
+    "en": "Face powder",
+    "es": "Polvo facial"
+  },
+  {
+    "ru": "Праймер для лица",
+    "en": "Face primer",
+    "es": "Primer facial"
+  },
+  {
+    "ru": "Массажный роллер для лица",
+    "en": "Face roller",
+    "es": "Rodillo facial"
+  },
+  {
+    "ru": "Скраб для лица",
+    "en": "Face scrub",
+    "es": "Exfoliante facial"
+  },
+  {
+    "ru": "Сыворотка для лица",
+    "en": "Face serum",
+    "es": "Suero facial"
+  },
+  {
+    "ru": "Тоник для лица",
+    "en": "Face toner",
+    "es": "Tónico facial"
+  },
+  {
+    "ru": "Средство для умывания",
+    "en": "Face wash",
+    "es": "Limpiador facial"
+  },
+  {
+    "ru": "Щётка для очищения лица",
+    "en": "Facial cleansing brush",
+    "es": "Cepillo de limpieza facial"
+  },
+  {
+    "ru": "Накладные ресницы",
+    "en": "False eyelashes",
+    "es": "Pestañas postizas"
+  },
+  {
+    "ru": "Веерная кисть для макияжа",
+    "en": "Fan makeup brush",
+    "es": "Brocha de abanico para maquillaje"
+  },
+  {
+    "ru": "Крем для ног",
+    "en": "Foot cream",
+    "es": "Crema para pies"
+  },
+  {
+    "ru": "Отшелушивающие носочки для ног",
+    "en": "Foot peel mask",
+    "es": "Mascarilla exfoliante para pies"
+  },
+  {
+    "ru": "Тональный крем",
+    "en": "Foundation",
+    "es": "Base de maquillaje"
+  },
+  {
+    "ru": "Кисть для тонального крема",
+    "en": "Foundation brush",
+    "es": "Brocha para base de maquillaje"
+  },
+  {
+    "ru": "Скребок гуаша",
+    "en": "Gua sha tool",
+    "es": "Piedra gua sha"
+  },
+  {
+    "ru": "Набор для осветления волос",
+    "en": "Hair bleach kit",
+    "es": "Kit decolorante para el cabello"
+  },
+  {
+    "ru": "Заколка-крабик",
+    "en": "Hair claw clip",
+    "es": "Pinza para el cabello"
+  },
+  {
+    "ru": "Смывка для краски с волос",
+    "en": "Hair color remover",
+    "es": "Removedor de tinte para el cabello"
+  },
+  {
+    "ru": "Фен для волос",
+    "en": "Hair dryer",
+    "es": "Secadora de cabello"
+  },
+  {
+    "ru": "Краска для волос",
+    "en": "Hair dye",
+    "es": "Tinte para el cabello"
+  },
+  {
+    "ru": "Гель для укладки волос",
+    "en": "Hair gel",
+    "es": "Gel para el cabello"
+  },
+  {
+    "ru": "Маска для волос",
+    "en": "Hair mask",
+    "es": "Mascarilla para el cabello"
+  },
+  {
+    "ru": "Мусс для волос",
+    "en": "Hair mousse",
+    "es": "Mousse para el cabello"
+  },
+  {
+    "ru": "Масло для волос",
+    "en": "Hair oil",
+    "es": "Aceite para el cabello"
+  },
+  {
+    "ru": "Помада для укладки волос",
+    "en": "Hair pomade",
+    "es": "Pomada para el cabello"
+  },
+  {
+    "ru": "Средство для химического выпрямления волос",
+    "en": "Hair relaxer",
+    "es": "Alisador químico para el cabello"
+  },
+  {
+    "ru": "Бигуди",
+    "en": "Hair rollers",
+    "es": "Rulos para el cabello"
+  },
+  {
+    "ru": "Утюжок для волос",
+    "en": "Hair straightener",
+    "es": "Plancha para el cabello"
+  },
+  {
+    "ru": "Резинки для волос",
+    "en": "Hair ties",
+    "es": "Ligas para el cabello"
+  },
+  {
+    "ru": "Полотенце-тюрбан для волос",
+    "en": "Hair-drying towel wrap",
+    "es": "Turbante de toalla para el cabello"
+  },
+  {
+    "ru": "Щётка для волос",
+    "en": "Hairbrush",
+    "es": "Cepillo para el cabello"
+  },
+  {
+    "ru": "Парикмахерские ножницы",
+    "en": "Haircutting shears",
+    "es": "Tijeras para cortar el cabello"
+  },
+  {
+    "ru": "Лак для волос",
+    "en": "Hairspray",
+    "es": "Laca para el cabello"
+  },
+  {
+    "ru": "Термозащита для волос",
+    "en": "Heat protectant",
+    "es": "Protector térmico para el cabello"
+  },
+  {
+    "ru": "Шапочка для мелирования",
+    "en": "Highlighting cap",
+    "es": "Gorro para mechas"
+  },
+  {
+    "ru": "Расчёска для ресниц",
+    "en": "Lash comb",
+    "es": "Peine para pestañas"
+  },
+  {
+    "ru": "Несмываемый кондиционер для волос",
+    "en": "Leave-in conditioner",
+    "es": "Acondicionador sin enjuague"
+  },
+  {
+    "ru": "Бальзам для губ",
+    "en": "Lip balm",
+    "es": "Bálsamo labial"
+  },
+  {
+    "ru": "Блеск для губ",
+    "en": "Lip gloss",
+    "es": "Brillo de labios"
+  },
+  {
+    "ru": "Карандаш для губ",
+    "en": "Lip liner",
+    "es": "Delineador de labios"
+  },
+  {
+    "ru": "Маска для губ",
+    "en": "Lip mask",
+    "es": "Mascarilla para labios"
+  },
+  {
+    "ru": "Масло для губ",
+    "en": "Lip oil",
+    "es": "Aceite para labios"
+  },
+  {
+    "ru": "Средство для объёма губ",
+    "en": "Lip plumper",
+    "es": "Voluminizador de labios"
+  },
+  {
+    "ru": "Скраб для губ",
+    "en": "Lip scrub",
+    "es": "Exfoliante para labios"
+  },
+  {
+    "ru": "Тинт для губ",
+    "en": "Lip stain",
+    "es": "Tinta para labios"
+  },
+  {
+    "ru": "Косметичка",
+    "en": "Makeup bag",
+    "es": "Cosmetiquera"
+  },
+  {
+    "ru": "Средство для очистки кистей",
+    "en": "Makeup brush cleaner",
+    "es": "Limpiador de brochas de maquillaje"
+  },
+  {
+    "ru": "Коврик для очистки кистей для макияжа",
+    "en": "Makeup brush cleaning mat",
+    "es": "Tapete para limpiar brochas de maquillaje"
+  },
+  {
+    "ru": "Набор кистей для макияжа",
+    "en": "Makeup brush set",
+    "es": "Juego de brochas de maquillaje"
+  },
+  {
+    "ru": "Зеркало для макияжа",
+    "en": "Makeup mirror",
+    "es": "Espejo para maquillaje"
+  },
+  {
+    "ru": "Органайзер для косметики",
+    "en": "Makeup organizer",
+    "es": "Organizador de maquillaje"
+  },
+  {
+    "ru": "Точилка для косметических карандашей",
+    "en": "Makeup pencil sharpener",
+    "es": "Sacapuntas para lápices de maquillaje"
+  },
+  {
+    "ru": "Салфетки для снятия макияжа",
+    "en": "Makeup remover wipes",
+    "es": "Toallitas desmaquillantes"
+  },
+  {
+    "ru": "Спонж для макияжа",
+    "en": "Makeup sponge",
+    "es": "Esponja para maquillaje"
+  },
+  {
+    "ru": "Мицеллярная вода",
+    "en": "Micellar water",
+    "es": "Agua micelar"
+  },
+  {
+    "ru": "Кисти для дизайна ногтей",
+    "en": "Nail art brushes",
+    "es": "Pinceles para decorar uñas"
+  },
+  {
+    "ru": "База под лак для ногтей",
+    "en": "Nail base coat",
+    "es": "Base para esmalte de uñas"
+  },
+  {
+    "ru": "Щётка для ногтей",
+    "en": "Nail brush",
+    "es": "Cepillo para uñas"
+  },
+  {
+    "ru": "Баф для ногтей",
+    "en": "Nail buffer",
+    "es": "Pulidor de uñas"
+  },
+  {
+    "ru": "Дотсы для маникюра",
+    "en": "Nail dotting tools",
+    "es": "Punteros para decorar uñas"
+  },
+  {
+    "ru": "Лампа для гель-лака",
+    "en": "Nail drying lamp",
+    "es": "Lámpara para secar uñas"
+  },
+  {
+    "ru": "Пилочка для ногтей",
+    "en": "Nail file",
+    "es": "Lima para uñas"
+  },
+  {
+    "ru": "Клей для накладных ногтей",
+    "en": "Nail glue",
+    "es": "Pegamento para uñas"
+  },
+  {
+    "ru": "Капли для ускорения сушки лака",
+    "en": "Nail polish drying drops",
+    "es": "Gotas secantes para esmalte de uñas"
+  },
+  {
+    "ru": "Жидкость для снятия лака",
+    "en": "Nail polish remover",
+    "es": "Quitaesmalte"
+  },
+  {
+    "ru": "Набор для ремонта ногтей",
+    "en": "Nail repair kit",
+    "es": "Kit de reparación de uñas"
+  },
+  {
+    "ru": "Наклейки для ногтей",
+    "en": "Nail stickers",
+    "es": "Calcomanías para uñas"
+  },
+  {
+    "ru": "Закрепитель лака для ногтей",
+    "en": "Nail top coat",
+    "es": "Capa protectora para esmalte de uñas"
+  },
+  {
+    "ru": "Косметический вазелин",
+    "en": "Petroleum jelly",
+    "es": "Vaselina"
+  },
+  {
+    "ru": "Патчи от прыщей",
+    "en": "Pimple patches",
+    "es": "Parches para granos"
+  },
+  {
+    "ru": "Пуховка для пудры",
+    "en": "Powder puff",
+    "es": "Borla para polvo facial"
+  },
+  {
+    "ru": "Накладные ногти",
+    "en": "Press-on nails",
+    "es": "Uñas postizas"
+  },
+  {
+    "ru": "Пемза для ног",
+    "en": "Pumice stone",
+    "es": "Piedra pómez"
+  },
+  {
+    "ru": "Спрей для подкрашивания корней",
+    "en": "Root touch-up spray",
+    "es": "Spray para retocar raíces"
+  },
+  {
+    "ru": "Атласный чепчик для сна",
+    "en": "Satin sleep bonnet",
+    "es": "Gorro de satín para dormir"
+  },
+  {
+    "ru": "Массажёр для кожи головы",
+    "en": "Scalp massager",
+    "es": "Masajeador de cuero cabelludo"
+  },
+  {
+    "ru": "Скраб для кожи головы",
+    "en": "Scalp scrub",
+    "es": "Exfoliante para cuero cabelludo"
+  },
+  {
+    "ru": "Автозагар",
+    "en": "Self-tanner",
+    "es": "Autobronceador"
+  },
+  {
+    "ru": "Рукавичка для автозагара",
+    "en": "Self-tanning mitt",
+    "es": "Guante para autobronceador"
+  },
+  {
+    "ru": "Фиксирующий спрей для макияжа",
+    "en": "Setting spray",
+    "es": "Spray fijador de maquillaje"
+  },
+  {
+    "ru": "Тканевая маска для лица",
+    "en": "Sheet face mask",
+    "es": "Mascarilla facial de tela"
+  },
+  {
+    "ru": "Солнцезащитное средство",
+    "en": "Sunscreen",
+    "es": "Protector solar"
+  },
+  {
+    "ru": "Разделители пальцев для педикюра",
+    "en": "Toe separators",
+    "es": "Separadores de dedos para pedicura"
+  },
+  {
+    "ru": "Концентрированное молоко без сахара",
+    "en": "Evaporated milk",
+    "es": "Leche evaporada"
+  },
+  {
+    "ru": "Закрытый пирог с курицей",
+    "en": "Chicken pot pie",
+    "es": "Pay de pollo"
+  },
+  {
+    "ru": "Мороженое в шоколаде на палочке",
+    "en": "Chocolate-covered ice cream bars",
+    "es": "Paletas de helado cubiertas de chocolate"
+  },
+  {
+    "ru": "Замороженные сладкие гренки-палочки",
+    "en": "Frozen French toast sticks",
+    "es": "Palitos de pan francés congelados"
+  },
+  {
+    "ru": "Замороженный стейк солсбери с подливкой",
+    "en": "Frozen Salisbury steak meal",
+    "es": "Bistec Salisbury congelado con salsa"
+  },
+  {
+    "ru": "Замороженное пюре асаи",
+    "en": "Frozen açai purée",
+    "es": "Puré de asaí congelado"
+  },
+  {
+    "ru": "Замороженная запеканка из пасты зити",
+    "en": "Frozen baked ziti",
+    "es": "Ziti al horno congelado"
+  },
+  {
+    "ru": "Замороженное хлебное тесто",
+    "en": "Frozen bread dough",
+    "es": "Masa de pan congelada"
+  },
+  {
+    "ru": "Замороженная курица пармиджана в панировке",
+    "en": "Frozen breaded chicken parmesan",
+    "es": "Pollo a la parmesana empanizado congelado"
+  },
+  {
+    "ru": "Замороженное рыбное филе в панировке",
+    "en": "Frozen breaded fish fillets",
+    "es": "Filetes de pescado empanizados congelados"
+  },
+  {
+    "ru": "Замороженная окра в панировке",
+    "en": "Frozen breaded okra",
+    "es": "Okra empanizada congelada"
+  },
+  {
+    "ru": "Замороженные завтраки в миске",
+    "en": "Frozen breakfast bowls",
+    "es": "Tazones de desayuno congelados"
+  },
+  {
+    "ru": "Замороженные буррито с яйцом для завтрака",
+    "en": "Frozen breakfast burritos",
+    "es": "Burritos de desayuno congelados"
+  },
+  {
+    "ru": "Замороженные сэндвичи с яйцом для завтрака",
+    "en": "Frozen breakfast sandwiches",
+    "es": "Sándwiches de desayuno congelados"
+  },
+  {
+    "ru": "Замороженная индийская курица в сливочном соусе",
+    "en": "Frozen butter chicken",
+    "es": "Pollo a la mantequilla congelado"
+  },
+  {
+    "ru": "Замороженные кольца кальмара",
+    "en": "Frozen calamari rings",
+    "es": "Aros de calamar congelados"
+  },
+  {
+    "ru": "Замороженный рис из цветной капусты",
+    "en": "Frozen cauliflower rice",
+    "es": "Arroz de coliflor congelado"
+  },
+  {
+    "ru": "Замороженная паста альфредо с курицей",
+    "en": "Frozen chicken Alfredo",
+    "es": "Pasta Alfredo con pollo congelada"
+  },
+  {
+    "ru": "Замороженные куриные стрипсы",
+    "en": "Frozen chicken tenders",
+    "es": "Tiras de pollo congeladas"
+  },
+  {
+    "ru": "Замороженная рубленая зелень",
+    "en": "Frozen chopped herbs",
+    "es": "Hierbas picadas congeladas"
+  },
+  {
+    "ru": "Замороженные чуррос",
+    "en": "Frozen churros",
+    "es": "Churros congelados"
+  },
+  {
+    "ru": "Замороженные крабовые котлетки",
+    "en": "Frozen crab cakes",
+    "es": "Tortitas de cangrejo congeladas"
+  },
+  {
+    "ru": "Замороженные профитроли с кремом",
+    "en": "Frozen cream puffs",
+    "es": "Profiteroles de crema congelados"
+  },
+  {
+    "ru": "Замороженное авокадо кубиками",
+    "en": "Frozen diced avocado",
+    "es": "Aguacate en cubos congelado"
+  },
+  {
+    "ru": "Замороженные булочки к ужину",
+    "en": "Frozen dinner rolls",
+    "es": "Panecillos congelados"
+  },
+  {
+    "ru": "Замороженные бобы эдамаме",
+    "en": "Frozen edamame",
+    "es": "Edamame congelado"
+  },
+  {
+    "ru": "Замороженные порционные омлеты",
+    "en": "Frozen egg bites",
+    "es": "Bocaditos de huevo congelados"
+  },
+  {
+    "ru": "Замороженные пирожки эмпанадас",
+    "en": "Frozen empanadas",
+    "es": "Empanadas congeladas"
+  },
+  {
+    "ru": "Замороженные энчилады",
+    "en": "Frozen enchiladas",
+    "es": "Enchiladas congeladas"
+  },
+  {
+    "ru": "Замороженный фалафель",
+    "en": "Frozen falafel",
+    "es": "Falafel congelado"
+  },
+  {
+    "ru": "Замороженные огурчики в панировке",
+    "en": "Frozen fried pickles",
+    "es": "Pepinillos empanizados congelados"
+  },
+  {
+    "ru": "Замороженный жареный рис с овощами",
+    "en": "Frozen fried rice",
+    "es": "Arroz frito congelado"
+  },
+  {
+    "ru": "Фруктовый лёд на палочке",
+    "en": "Frozen fruit pops",
+    "es": "Paletas heladas de fruta"
+  },
+  {
+    "ru": "Замороженный чесночный хлеб",
+    "en": "Frozen garlic bread",
+    "es": "Pan de ajo congelado"
+  },
+  {
+    "ru": "Замороженная лазанья",
+    "en": "Frozen lasagna",
+    "es": "Lasaña congelada"
+  },
+  {
+    "ru": "Замороженное картофельное пюре",
+    "en": "Frozen mashed potatoes",
+    "es": "Puré de papa congelado"
+  },
+  {
+    "ru": "Замороженные фрикадельки",
+    "en": "Frozen meatballs",
+    "es": "Albóndigas congeladas"
+  },
+  {
+    "ru": "Замороженный мясной рулет с гарниром",
+    "en": "Frozen meatloaf dinner",
+    "es": "Pastel de carne congelado con guarnición"
+  },
+  {
+    "ru": "Замороженные мини-киши",
+    "en": "Frozen mini quiches",
+    "es": "Mini quiches congelados"
+  },
+  {
+    "ru": "Замороженная смесь лука, сельдерея и моркови",
+    "en": "Frozen mirepoix mix",
+    "es": "Mezcla de cebolla, apio y zanahoria congelada"
+  },
+  {
+    "ru": "Замороженные луковые кольца в панировке",
+    "en": "Frozen onion rings",
+    "es": "Aros de cebolla congelados"
+  },
+  {
+    "ru": "Замороженная курица в апельсиновом соусе",
+    "en": "Frozen orange chicken",
+    "es": "Pollo a la naranja congelado"
+  },
+  {
+    "ru": "Замороженный концентрат апельсинового сока",
+    "en": "Frozen orange juice concentrate",
+    "es": "Concentrado de jugo de naranja congelado"
+  },
+  {
+    "ru": "Замороженная лапша пад-тай",
+    "en": "Frozen pad Thai",
+    "es": "Pad thai congelado"
+  },
+  {
+    "ru": "Замороженное тесто фило",
+    "en": "Frozen phyllo dough",
+    "es": "Masa filo congelada"
+  },
+  {
+    "ru": "Замороженные мини-сосиски в тесте",
+    "en": "Frozen pigs in a blanket",
+    "es": "Salchichitas envueltas en masa congeladas"
+  },
+  {
+    "ru": "Замороженные мини-роллы с начинкой для пиццы",
+    "en": "Frozen pizza rolls",
+    "es": "Rollitos de pizza congelados"
+  },
+  {
+    "ru": "Замороженные мини-креветки в панировке",
+    "en": "Frozen popcorn shrimp",
+    "es": "Camarones palomita congelados"
+  },
+  {
+    "ru": "Замороженное слоёное тесто",
+    "en": "Frozen puff pastry",
+    "es": "Masa de hojaldre congelada"
+  },
+  {
+    "ru": "Замороженные самосы",
+    "en": "Frozen samosas",
+    "es": "Samosas congeladas"
+  },
+  {
+    "ru": "Замороженные слоёные рулетики с колбасным фаршем",
+    "en": "Frozen sausage rolls",
+    "es": "Hojaldres rellenos de salchicha congelados"
+  },
+  {
+    "ru": "Замороженный пастуший пирог с картофельным пюре",
+    "en": "Frozen shepherd's pie",
+    "es": "Pastel de carne con puré de papa congelado"
+  },
+  {
+    "ru": "Замороженные картофельные цилиндрики",
+    "en": "Frozen shredded potato bites",
+    "es": "Bocaditos de papa rallada congelados"
+  },
+  {
+    "ru": "Замороженная смесь для смузи",
+    "en": "Frozen smoothie packs",
+    "es": "Mezcla de fruta para licuados congelada"
+  },
+  {
+    "ru": "Замороженные спагетти с фрикадельками",
+    "en": "Frozen spaghetti and meatballs",
+    "es": "Espagueti con albóndigas congelado"
+  },
+  {
+    "ru": "Замороженные фаршированные перцы",
+    "en": "Frozen stuffed peppers",
+    "es": "Pimientos morrones rellenos congelados"
+  },
+  {
+    "ru": "Замороженные макароны-ракушки с начинкой",
+    "en": "Frozen stuffed shells",
+    "es": "Conchas de pasta rellenas congeladas"
+  },
+  {
+    "ru": "Замороженные тамале",
+    "en": "Frozen tamales",
+    "es": "Tamales congelados"
+  },
+  {
+    "ru": "Замороженная курица терияки",
+    "en": "Frozen teriyaki chicken",
+    "es": "Pollo teriyaki congelado"
+  },
+  {
+    "ru": "Замороженные растительные котлеты для бургеров",
+    "en": "Frozen veggie burger patties",
+    "es": "Hamburguesas vegetarianas congeladas"
+  },
+  {
+    "ru": "Замороженный взбитый топинг для десертов",
+    "en": "Frozen whipped topping",
+    "es": "Crema batida congelada"
+  },
+  {
+    "ru": "Замороженный йогурт",
+    "en": "Frozen yogurt",
+    "es": "Yogur helado"
+  },
+  {
+    "ru": "Кукурузные шарики хашпаппи",
+    "en": "Hush puppies",
+    "es": "Bolitas de masa de maíz fritas"
+  },
+  {
+    "ru": "Мороженое-сэндвич",
+    "en": "Ice cream sandwiches",
+    "es": "Sándwiches de helado"
+  },
+  {
+    "ru": "Мороженое в оболочке моти",
+    "en": "Mochi ice cream",
+    "es": "Mochi helado"
+  },
+  {
+    "ru": "Фруктовый шербет с молоком",
+    "en": "Sherbet",
+    "es": "Nieve de frutas con leche"
+  },
+  {
+    "ru": "Фруктовый сорбет без молока",
+    "en": "Sorbet",
+    "es": "Sorbete de frutas"
+  },
+  {
+    "ru": "Бадьян",
+    "en": "Star anise",
+    "es": "Anís estrella"
+  },
+  {
+    "ru": "Акриловые краски",
+    "en": "Acrylic paints",
+    "es": "Pinturas acrílicas"
+  },
+  {
+    "ru": "Самозатвердевающая глина",
+    "en": "Air-dry clay",
+    "es": "Arcilla de secado al aire"
+  },
+  {
+    "ru": "Ковшик для купания малыша",
+    "en": "Baby bath rinse cup",
+    "es": "Jarra para enjuagar al bebé"
+  },
+  {
+    "ru": "Детская ванночка",
+    "en": "Baby bathtub",
+    "es": "Tina para bebés"
+  },
+  {
+    "ru": "Нагрудники для кормления",
+    "en": "Baby bibs",
+    "es": "Baberos"
+  },
+  {
+    "ru": "Детские боди",
+    "en": "Baby bodysuits",
+    "es": "Pañaleros para bebés"
+  },
+  {
+    "ru": "Стерилизатор для детских бутылочек",
+    "en": "Baby bottle sterilizer",
+    "es": "Esterilizador de biberones"
+  },
+  {
+    "ru": "Бутылочки для кормления",
+    "en": "Baby bottles",
+    "es": "Biberones"
+  },
+  {
+    "ru": "Шезлонг для младенца",
+    "en": "Baby bouncer",
+    "es": "Silla mecedora para bebés"
+  },
+  {
+    "ru": "Зеркало для наблюдения за ребёнком в машине",
+    "en": "Baby car mirror",
+    "es": "Espejo de auto para ver al bebé"
+  },
+  {
+    "ru": "Рюкзак-переноска для малыша",
+    "en": "Baby carrier",
+    "es": "Portabebés"
+  },
+  {
+    "ru": "Детские ворота безопасности",
+    "en": "Baby gate",
+    "es": "Puerta de seguridad para bebés"
+  },
+  {
+    "ru": "Детский шампунь",
+    "en": "Baby shampoo",
+    "es": "Champú para bebés"
+  },
+  {
+    "ru": "Детский спальный мешок",
+    "en": "Baby sleep sack",
+    "es": "Saco de dormir para bebés"
+  },
+  {
+    "ru": "Ложечки для кормления",
+    "en": "Baby spoons",
+    "es": "Cucharas para bebés"
+  },
+  {
+    "ru": "Качели для младенца",
+    "en": "Baby swing",
+    "es": "Columpio para bebés"
+  },
+  {
+    "ru": "Генератор белого шума для малыша",
+    "en": "Baby white noise machine",
+    "es": "Máquina de ruido blanco para bebés"
+  },
+  {
+    "ru": "Подогреватель детских салфеток",
+    "en": "Baby wipe warmer",
+    "es": "Calentador de toallitas para bebés"
+  },
+  {
+    "ru": "Детские влажные салфетки",
+    "en": "Baby wipes",
+    "es": "Toallitas húmedas para bebés"
+  },
+  {
+    "ru": "Шариковые ручки",
+    "en": "Ballpoint pens",
+    "es": "Bolígrafos"
+  },
+  {
+    "ru": "Колыбель для новорождённого",
+    "en": "Bassinet",
+    "es": "Moisés"
+  },
+  {
+    "ru": "Зажимы для бумаг",
+    "en": "Binder clips",
+    "es": "Pinzas sujetapapeles"
+  },
+  {
+    "ru": "Разделители для папок",
+    "en": "Binder dividers",
+    "es": "Separadores para carpeta"
+  },
+  {
+    "ru": "Сушилка для детских бутылочек",
+    "en": "Bottle drying rack",
+    "es": "Escurridor de biberones"
+  },
+  {
+    "ru": "Соски для бутылочек",
+    "en": "Bottle nipples",
+    "es": "Tetinas para biberón"
+  },
+  {
+    "ru": "Подогреватель для бутылочек",
+    "en": "Bottle warmer",
+    "es": "Calentador de biberones"
+  },
+  {
+    "ru": "Пакеты для хранения грудного молока",
+    "en": "Breast milk storage bags",
+    "es": "Bolsas para almacenar leche materna"
+  },
+  {
+    "ru": "Молокоотсос",
+    "en": "Breast pump",
+    "es": "Extractor de leche materna"
+  },
+  {
+    "ru": "Салфетки на плечо после кормления",
+    "en": "Burp cloths",
+    "es": "Paños para eructar"
+  },
+  {
+    "ru": "Калькулятор",
+    "en": "Calculator",
+    "es": "Calculadora"
+  },
+  {
+    "ru": "Пеленальный матрасик",
+    "en": "Changing pad",
+    "es": "Cambiador de pañales acolchado"
+  },
+  {
+    "ru": "Пеленальный столик",
+    "en": "Changing table",
+    "es": "Mesa para cambiar pañales"
+  },
+  {
+    "ru": "Детские блокираторы для шкафов",
+    "en": "Childproof cabinet locks",
+    "es": "Seguros para gabinetes a prueba de niños"
+  },
+  {
+    "ru": "Планшет с зажимом",
+    "en": "Clipboard",
+    "es": "Tabla con clip"
+  },
+  {
+    "ru": "Многоразовые тканевые подгузники",
+    "en": "Cloth diapers",
+    "es": "Pañales de tela"
+  },
+  {
+    "ru": "Цветные карандаши",
+    "en": "Colored pencils",
+    "es": "Lápices de colores"
+  },
+  {
+    "ru": "Цветная бумага для поделок",
+    "en": "Construction paper",
+    "es": "Papel de colores para manualidades"
+  },
+  {
+    "ru": "Пробковая доска",
+    "en": "Cork bulletin board",
+    "es": "Tablero de corcho"
+  },
+  {
+    "ru": "Корректирующая лента",
+    "en": "Correction tape",
+    "es": "Cinta correctora"
+  },
+  {
+    "ru": "Бусины для поделок",
+    "en": "Craft beads",
+    "es": "Cuentas para manualidades"
+  },
+  {
+    "ru": "Листовой фетр для поделок",
+    "en": "Craft felt sheets",
+    "es": "Hojas de fieltro para manualidades"
+  },
+  {
+    "ru": "Блёстки для поделок",
+    "en": "Craft glitter",
+    "es": "Diamantina para manualidades"
+  },
+  {
+    "ru": "Синельная проволока для поделок",
+    "en": "Craft pipe cleaners",
+    "es": "Limpiapipas para manualidades"
+  },
+  {
+    "ru": "Помпоны для поделок",
+    "en": "Craft pom-poms",
+    "es": "Pompones para manualidades"
+  },
+  {
+    "ru": "Деревянные палочки для поделок",
+    "en": "Craft sticks",
+    "es": "Palitos de madera para manualidades"
+  },
+  {
+    "ru": "Восковые мелки",
+    "en": "Crayons",
+    "es": "Crayones"
+  },
+  {
+    "ru": "Детская кроватка",
+    "en": "Crib",
+    "es": "Cuna"
+  },
+  {
+    "ru": "Матрас для детской кроватки",
+    "en": "Crib mattress",
+    "es": "Colchón para cuna"
+  },
+  {
+    "ru": "Сумка для подгузников и детских вещей",
+    "en": "Diaper bag",
+    "es": "Pañalera"
+  },
+  {
+    "ru": "Контейнер для использованных подгузников",
+    "en": "Diaper pail",
+    "es": "Bote para pañales usados"
+  },
+  {
+    "ru": "Сменные пакеты для контейнера подгузников",
+    "en": "Diaper pail refill bags",
+    "es": "Bolsas de repuesto para bote de pañales"
+  },
+  {
+    "ru": "Крем от опрелостей под подгузник",
+    "en": "Diaper rash cream",
+    "es": "Crema para rozaduras de pañal"
+  },
+  {
+    "ru": "Одноразовые подгузники",
+    "en": "Disposable diapers",
+    "es": "Pañales desechables"
+  },
+  {
+    "ru": "Защита от защемления пальцев дверью",
+    "en": "Door pinch guards",
+    "es": "Protectores para dedos en puertas"
+  },
+  {
+    "ru": "Уголь для рисования",
+    "en": "Drawing charcoal",
+    "es": "Carboncillo para dibujo"
+  },
+  {
+    "ru": "Чертёжный циркуль",
+    "en": "Drawing compass",
+    "es": "Compás"
+  },
+  {
+    "ru": "Маркерная доска",
+    "en": "Dry-erase board",
+    "es": "Pizarrón blanco"
+  },
+  {
+    "ru": "Губка для маркерной доски",
+    "en": "Dry-erase eraser",
+    "es": "Borrador para pizarrón blanco"
+  },
+  {
+    "ru": "Маркеры для белой доски",
+    "en": "Dry-erase markers",
+    "es": "Marcadores para pizarrón blanco"
+  },
+  {
+    "ru": "Мольберт",
+    "en": "Easel",
+    "es": "Caballete"
+  },
+  {
+    "ru": "Сиденье-бустер для кормления",
+    "en": "Feeding booster seat",
+    "es": "Asiento elevador para comer"
+  },
+  {
+    "ru": "Простыня на резинке для детской кроватки",
+    "en": "Fitted crib sheet",
+    "es": "Sábana ajustable para cuna"
+  },
+  {
+    "ru": "Детские пижамы с закрытыми ножками",
+    "en": "Footed baby pajamas",
+    "es": "Pijamas con pies para bebés"
+  },
+  {
+    "ru": "Ремни для крепления мебели к стене",
+    "en": "Furniture anti-tip straps",
+    "es": "Correas antivuelco para muebles"
+  },
+  {
+    "ru": "Защитные накладки на углы мебели",
+    "en": "Furniture corner guards",
+    "es": "Protectores para esquinas de muebles"
+  },
+  {
+    "ru": "Клей-карандаш",
+    "en": "Glue sticks",
+    "es": "Pegamento en barra"
+  },
+  {
+    "ru": "Подвижные глазки для поделок",
+    "en": "Googly eyes",
+    "es": "Ojos movibles para manualidades"
+  },
+  {
+    "ru": "Бумага в клетку",
+    "en": "Graph paper",
+    "es": "Papel cuadriculado"
+  },
+  {
+    "ru": "Подвесные папки для документов",
+    "en": "Hanging file folders",
+    "es": "Carpetas colgantes para archivo"
+  },
+  {
+    "ru": "Стульчик для кормления",
+    "en": "High chair",
+    "es": "Silla alta para bebés"
+  },
+  {
+    "ru": "Текстовыделители",
+    "en": "Highlighters",
+    "es": "Marcatextos"
+  },
+  {
+    "ru": "Дырокол",
+    "en": "Hole punch",
+    "es": "Perforadora de papel"
+  },
+  {
+    "ru": "Детское полотенце с капюшоном",
+    "en": "Hooded baby towel",
+    "es": "Toalla con capucha para bebés"
+  },
+  {
+    "ru": "Клеевой пистолет",
+    "en": "Hot glue gun",
+    "es": "Pistola de silicón"
+  },
+  {
+    "ru": "Карточки для записей",
+    "en": "Index cards",
+    "es": "Tarjetas para notas"
+  },
+  {
+    "ru": "Автолюлька",
+    "en": "Infant car seat",
+    "es": "Asiento de auto para bebés"
+  },
+  {
+    "ru": "База для автолюльки",
+    "en": "Infant car seat base",
+    "es": "Base para asiento de auto para bebés"
+  },
+  {
+    "ru": "Пакеты для ламинирования",
+    "en": "Laminating pouches",
+    "es": "Bolsas para laminar"
+  },
+  {
+    "ru": "Ламинатор",
+    "en": "Laminator",
+    "es": "Laminadora"
+  },
+  {
+    "ru": "Почтовые конверты",
+    "en": "Letter envelopes",
+    "es": "Sobres para cartas"
+  },
+  {
+    "ru": "Жидкий клей для школы",
+    "en": "Liquid school glue",
+    "es": "Pegamento líquido escolar"
+  },
+  {
+    "ru": "Линованные листы для папки",
+    "en": "Loose-leaf notebook paper",
+    "es": "Hojas rayadas para carpeta"
+  },
+  {
+    "ru": "Этикетки для почтовых отправлений",
+    "en": "Mailing labels",
+    "es": "Etiquetas para envíos"
+  },
+  {
+    "ru": "Грифели для механических карандашей",
+    "en": "Mechanical pencil lead",
+    "es": "Minas para lápices mecánicos"
+  },
+  {
+    "ru": "Механические карандаши",
+    "en": "Mechanical pencils",
+    "es": "Lápices mecánicos"
+  },
+  {
+    "ru": "Ниблер с сеточкой",
+    "en": "Mesh baby feeder",
+    "es": "Alimentador de malla para bebés"
+  },
+  {
+    "ru": "Детский назальный аспиратор",
+    "en": "Nasal aspirator",
+    "es": "Aspirador nasal para bebés"
+  },
+  {
+    "ru": "Тетрадь",
+    "en": "Notebook",
+    "es": "Cuaderno"
+  },
+  {
+    "ru": "Вкладыши для кормящих мам",
+    "en": "Nursing pads",
+    "es": "Protectores de lactancia"
+  },
+  {
+    "ru": "Подушка для кормления",
+    "en": "Nursing pillow",
+    "es": "Almohada de lactancia"
+  },
+  {
+    "ru": "Масляная пастель",
+    "en": "Oil pastels",
+    "es": "Pasteles al óleo"
+  },
+  {
+    "ru": "Детские заглушки для розеток",
+    "en": "Outlet covers",
+    "es": "Tapas para enchufes"
+  },
+  {
+    "ru": "Держатель для пустышки",
+    "en": "Pacifier clip",
+    "es": "Sujetador de chupón"
+  },
+  {
+    "ru": "Пустышки",
+    "en": "Pacifiers",
+    "es": "Chupones"
+  },
+  {
+    "ru": "Почтовые конверты с пузырчатой подкладкой",
+    "en": "Padded mailers",
+    "es": "Sobres acolchados"
+  },
+  {
+    "ru": "Палитра для красок",
+    "en": "Paint palette",
+    "es": "Paleta para pintura"
+  },
+  {
+    "ru": "Кисти для рисования",
+    "en": "Paintbrushes",
+    "es": "Pinceles"
+  },
+  {
+    "ru": "Холст для живописи",
+    "en": "Painting canvas",
+    "es": "Lienzo para pintar"
+  },
+  {
+    "ru": "Скрепки",
+    "en": "Paper clips",
+    "es": "Clips para papel"
+  },
+  {
+    "ru": "Пенал",
+    "en": "Pencil case",
+    "es": "Estuche para lápices"
+  },
+  {
+    "ru": "Ластики",
+    "en": "Pencil erasers",
+    "es": "Borradores"
+  },
+  {
+    "ru": "Точилка для карандашей",
+    "en": "Pencil sharpener",
+    "es": "Sacapuntas"
+  },
+  {
+    "ru": "Перманентные маркеры",
+    "en": "Permanent markers",
+    "es": "Marcadores permanentes"
+  },
+  {
+    "ru": "Детский манеж",
+    "en": "Play yard",
+    "es": "Corral para bebés"
+  },
+  {
+    "ru": "Папки с карманами",
+    "en": "Pocket folders",
+    "es": "Carpetas con bolsillos"
+  },
+  {
+    "ru": "Детский горшок",
+    "en": "Potty chair",
+    "es": "Bacinica para niños"
+  },
+  {
+    "ru": "Детская накладка на унитаз",
+    "en": "Potty seat insert",
+    "es": "Asiento reductor de inodoro para niños"
+  },
+  {
+    "ru": "Трусики для приучения к горшку",
+    "en": "Potty training pants",
+    "es": "Calzones entrenadores"
+  },
+  {
+    "ru": "Струйные картриджи для принтера",
+    "en": "Printer ink cartridges",
+    "es": "Cartuchos de tinta para impresora"
+  },
+  {
+    "ru": "Бумага для принтера",
+    "en": "Printer paper",
+    "es": "Papel para impresora"
+  },
+  {
+    "ru": "Транспортир",
+    "en": "Protractor",
+    "es": "Transportador"
+  },
+  {
+    "ru": "Кнопки для пробковой доски",
+    "en": "Pushpins",
+    "es": "Tachuelas"
+  },
+  {
+    "ru": "Канцелярские резинки",
+    "en": "Rubber bands",
+    "es": "Ligas de hule"
+  },
+  {
+    "ru": "Линейка",
+    "en": "Ruler",
+    "es": "Regla"
+  },
+  {
+    "ru": "Школьный рюкзак",
+    "en": "School backpack",
+    "es": "Mochila escolar"
+  },
+  {
+    "ru": "Школьный планер",
+    "en": "School planner",
+    "es": "Agenda escolar"
+  },
+  {
+    "ru": "Школьные ножницы",
+    "en": "School scissors",
+    "es": "Tijeras escolares"
+  },
+  {
+    "ru": "Прозрачные файлы для документов",
+    "en": "Sheet protectors",
+    "es": "Protectores de hojas"
+  },
+  {
+    "ru": "Поильник",
+    "en": "Sippy cup",
+    "es": "Vaso entrenador"
+  },
+  {
+    "ru": "Альбом для рисования",
+    "en": "Sketchbook",
+    "es": "Cuaderno de dibujo"
+  },
+  {
+    "ru": "Расшиватель скоб",
+    "en": "Staple remover",
+    "es": "Quitagrapas"
+  },
+  {
+    "ru": "Степлер",
+    "en": "Stapler",
+    "es": "Engrapadora"
+  },
+  {
+    "ru": "Скобы для степлера",
+    "en": "Staples",
+    "es": "Grapas"
+  },
+  {
+    "ru": "Трафареты для рисования",
+    "en": "Stencils",
+    "es": "Plantillas para dibujar"
+  },
+  {
+    "ru": "Самоклеящиеся листочки для заметок",
+    "en": "Sticky notes",
+    "es": "Notas adhesivas"
+  },
+  {
+    "ru": "Детская коляска",
+    "en": "Stroller",
+    "es": "Carriola"
+  },
+  {
+    "ru": "Вентилятор для коляски",
+    "en": "Stroller fan",
+    "es": "Ventilador para carriola"
+  },
+  {
+    "ru": "Дождевик для коляски",
+    "en": "Stroller rain cover",
+    "es": "Cubierta de lluvia para carriola"
+  },
+  {
+    "ru": "Детская тарелка на присоске",
+    "en": "Suction plate",
+    "es": "Plato con ventosa para bebés"
+  },
+  {
+    "ru": "Пелёнка для новорождённых",
+    "en": "Swaddle blanket",
+    "es": "Manta para envolver al bebé"
+  },
+  {
+    "ru": "Подгузники для плавания",
+    "en": "Swim diapers",
+    "es": "Pañales para nadar"
+  },
+  {
+    "ru": "Кольца-прорезыватели для зубов",
+    "en": "Teething rings",
+    "es": "Mordederas"
+  },
+  {
+    "ru": "Папка на трёх кольцах",
+    "en": "Three-ring binder",
+    "es": "Carpeta de tres argollas"
+  },
+  {
+    "ru": "Трёхстворчатый стенд для проекта",
+    "en": "Tri-fold display board",
+    "es": "Cartel de tres paneles para proyectos"
+  },
+  {
+    "ru": "Видеоняня",
+    "en": "Video baby monitor",
+    "es": "Monitor de video para bebés"
+  },
+  {
+    "ru": "Смываемые фломастеры",
+    "en": "Washable markers",
+    "es": "Marcadores lavables"
+  },
+  {
+    "ru": "Акварельные краски",
+    "en": "Watercolor paints",
+    "es": "Acuarelas"
+  },
+  {
+    "ru": "Простые карандаши",
+    "en": "Wooden pencils",
+    "es": "Lápices de madera"
+  },
+  {
+    "ru": "Антистатик для одежды",
+    "en": "Anti-static spray",
+    "es": "Spray antiestático"
+  },
+  {
+    "ru": "Ёршик для бутылок",
+    "en": "Bottle brush",
+    "es": "Cepillo para botellas"
+  },
+  {
+    "ru": "Моющий аппарат для ковров",
+    "en": "Carpet cleaning machine",
+    "es": "Máquina para limpiar alfombras"
+  },
+  {
+    "ru": "Шампунь для чистки ковров",
+    "en": "Carpet shampoo",
+    "es": "Champú para alfombras"
+  },
+  {
+    "ru": "Хлорный отбеливатель",
+    "en": "Chlorine bleach",
+    "es": "Blanqueador con cloro"
+  },
+  {
+    "ru": "Раскладная сушилка для белья",
+    "en": "Clothes drying rack",
+    "es": "Tendedero plegable para ropa"
+  },
+  {
+    "ru": "Плечики для одежды",
+    "en": "Clothes hangers",
+    "es": "Ganchos para ropa"
+  },
+  {
+    "ru": "Утюг",
+    "en": "Clothes iron",
+    "es": "Plancha para ropa"
+  },
+  {
+    "ru": "Прищепки для белья",
+    "en": "Clothespins",
+    "es": "Pinzas para tender ropa"
+  },
+  {
+    "ru": "Средство от накипи для кофеварки",
+    "en": "Coffeemaker descaler",
+    "es": "Descalcificador para cafeteras"
+  },
+  {
+    "ru": "Салфетки-ловушки цвета для стирки",
+    "en": "Color catcher sheets",
+    "es": "Toallitas atrapacolor para ropa"
+  },
+  {
+    "ru": "Щётка для мытья посуды",
+    "en": "Dish brush",
+    "es": "Cepillo para platos"
+  },
+  {
+    "ru": "Сушилка для посуды",
+    "en": "Dish drying rack",
+    "es": "Escurridor de platos"
+  },
+  {
+    "ru": "Средство для ручного мытья посуды",
+    "en": "Dish soap",
+    "es": "Jabón para platos"
+  },
+  {
+    "ru": "Полотенца для посуды",
+    "en": "Dish towels",
+    "es": "Paños de cocina"
+  },
+  {
+    "ru": "Очиститель посудомоечной машины",
+    "en": "Dishwasher cleaner",
+    "es": "Limpiador para lavavajillas"
+  },
+  {
+    "ru": "Средство для посудомоечной машины",
+    "en": "Dishwasher detergent",
+    "es": "Detergente para lavavajillas"
+  },
+  {
+    "ru": "Ополаскиватель для посудомоечной машины",
+    "en": "Dishwasher rinse aid",
+    "es": "Abrillantador para lavavajillas"
+  },
+  {
+    "ru": "Дезинфицирующие салфетки",
+    "en": "Disinfecting wipes",
+    "es": "Toallitas desinfectantes"
+  },
+  {
+    "ru": "Шарики для сушильной машины",
+    "en": "Dryer balls",
+    "es": "Bolas para secadora"
+  },
+  {
+    "ru": "Набор для чистки воздуховода сушильной машины",
+    "en": "Dryer vent cleaning kit",
+    "es": "Kit para limpiar el ducto de la secadora"
+  },
+  {
+    "ru": "Метёлка для пыли",
+    "en": "Duster",
+    "es": "Plumero"
+  },
+  {
+    "ru": "Совок для мусора",
+    "en": "Dustpan",
+    "es": "Recogedor"
+  },
+  {
+    "ru": "Освежитель для тканей",
+    "en": "Fabric refresher spray",
+    "es": "Spray refrescante para telas"
+  },
+  {
+    "ru": "Машинка для удаления катышков",
+    "en": "Fabric shaver",
+    "es": "Quitapelusa eléctrico"
+  },
+  {
+    "ru": "Средство для мытья полов",
+    "en": "Floor cleaner",
+    "es": "Limpiador de pisos"
+  },
+  {
+    "ru": "Полироль для мебели",
+    "en": "Furniture polish",
+    "es": "Lustrador de muebles"
+  },
+  {
+    "ru": "Средство для очистки измельчителя пищевых отходов",
+    "en": "Garbage disposal cleaner",
+    "es": "Limpiador para triturador de basura"
+  },
+  {
+    "ru": "Отпариватель для одежды",
+    "en": "Garment steamer",
+    "es": "Vaporizador de ropa"
+  },
+  {
+    "ru": "Средство для мытья стёкол",
+    "en": "Glass cleaner",
+    "es": "Limpiavidrios"
+  },
+  {
+    "ru": "Средство для чистки швов плитки",
+    "en": "Grout cleaner",
+    "es": "Limpiador de juntas de azulejos"
+  },
+  {
+    "ru": "Гладильная доска",
+    "en": "Ironing board",
+    "es": "Tabla de planchar"
+  },
+  {
+    "ru": "Обезжириватель для кухни",
+    "en": "Kitchen degreaser",
+    "es": "Desengrasante para cocina"
+  },
+  {
+    "ru": "Дезинфицирующее средство для белья",
+    "en": "Laundry sanitizer",
+    "es": "Desinfectante para ropa"
+  },
+  {
+    "ru": "Пятновыводитель для белья",
+    "en": "Laundry stain remover",
+    "es": "Quitamanchas para ropa"
+  },
+  {
+    "ru": "Кондиционер для кожи",
+    "en": "Leather conditioner",
+    "es": "Acondicionador para cuero"
+  },
+  {
+    "ru": "Средство от известкового налёта",
+    "en": "Limescale remover",
+    "es": "Removedor de sarro"
+  },
+  {
+    "ru": "Ролик для чистки одежды",
+    "en": "Lint roller",
+    "es": "Rodillo quitapelusa"
+  },
+  {
+    "ru": "Сетчатые мешки для стирки",
+    "en": "Mesh laundry bags",
+    "es": "Bolsas de malla para lavar ropa"
+  },
+  {
+    "ru": "Салфетки из микрофибры для уборки",
+    "en": "Microfiber cleaning cloths",
+    "es": "Paños de microfibra para limpieza"
+  },
+  {
+    "ru": "Поглотитель влаги",
+    "en": "Moisture absorber",
+    "es": "Absorbente de humedad"
+  },
+  {
+    "ru": "Средство от плесени",
+    "en": "Mold and mildew remover",
+    "es": "Removedor de moho"
+  },
+  {
+    "ru": "Швабра",
+    "en": "Mop",
+    "es": "Trapeador"
+  },
+  {
+    "ru": "Сменные насадки для швабры",
+    "en": "Mop refill pads",
+    "es": "Repuestos para trapeador"
+  },
+  {
+    "ru": "Средство для чистки духовки",
+    "en": "Oven cleaner",
+    "es": "Limpiador de hornos"
+  },
+  {
+    "ru": "Кислородный отбеливатель",
+    "en": "Oxygen bleach",
+    "es": "Blanqueador con oxígeno"
+  },
+  {
+    "ru": "Салфетки для чистки экранов",
+    "en": "Screen cleaning wipes",
+    "es": "Toallitas para limpiar pantallas"
+  },
+  {
+    "ru": "Щётка для уборки",
+    "en": "Scrub brush",
+    "es": "Cepillo para tallar"
+  },
+  {
+    "ru": "Средство для ухода за септиком",
+    "en": "Septic tank treatment",
+    "es": "Tratamiento para fosa séptica"
+  },
+  {
+    "ru": "Средство для чистки серебра",
+    "en": "Silver polish",
+    "es": "Limpiador de plata"
+  },
+  {
+    "ru": "Ситечко для раковины",
+    "en": "Sink strainer",
+    "es": "Colador para fregadero"
+  },
+  {
+    "ru": "Крахмал-спрей для глажки",
+    "en": "Spray starch",
+    "es": "Almidón en spray"
+  },
+  {
+    "ru": "Средство для чистки нержавеющей стали",
+    "en": "Stainless steel cleaner",
+    "es": "Limpiador de acero inoxidable"
+  },
+  {
+    "ru": "Мочалки из стальной шерсти",
+    "en": "Steel wool pads",
+    "es": "Esponjas de lana de acero"
+  },
+  {
+    "ru": "Средство для чистки унитаза",
+    "en": "Toilet bowl cleaner",
+    "es": "Limpiador de inodoros"
+  },
+  {
+    "ru": "Ёршик для унитаза",
+    "en": "Toilet brush",
+    "es": "Cepillo para inodoro"
+  },
+  {
+    "ru": "Вантуз для унитаза",
+    "en": "Toilet plunger",
+    "es": "Destapador de inodoros"
+  },
+  {
+    "ru": "Мусорное ведро",
+    "en": "Trash can",
+    "es": "Bote de basura"
+  },
+  {
+    "ru": "Средство для чистки ванны и плитки",
+    "en": "Tub and tile cleaner",
+    "es": "Limpiador de tina y azulejos"
+  },
+  {
+    "ru": "Мешки для пылесоса",
+    "en": "Vacuum bags",
+    "es": "Bolsas para aspiradora"
+  },
+  {
+    "ru": "Пылесос",
+    "en": "Vacuum cleaner",
+    "es": "Aspiradora"
+  },
+  {
+    "ru": "Фильтр для пылесоса",
+    "en": "Vacuum filter",
+    "es": "Filtro para aspiradora"
+  },
+  {
+    "ru": "Очиститель стиральной машины",
+    "en": "Washing machine cleaner",
+    "es": "Limpiador para lavadora"
+  },
+  {
+    "ru": "Сгон для мытья окон",
+    "en": "Window squeegee",
+    "es": "Jalador para ventanas"
+  },
+  {
+    "ru": "Свиные котлетки для завтрака",
+    "en": "Breakfast sausage patties",
+    "es": "Tortitas de salchicha para desayuno"
+  },
+  {
+    "ru": "Соус для слоппи-джо",
+    "en": "Sloppy Joe sauce",
+    "es": "Salsa para sloppy joe"
+  },
+  {
+    "ru": "Аквариумный компрессор",
+    "en": "Aquarium air pump",
+    "es": "Bomba de aire para acuario"
+  },
+  {
+    "ru": "Скребок для стенок аквариума",
+    "en": "Aquarium algae scraper",
+    "es": "Raspador de algas para acuario"
+  },
+  {
+    "ru": "Аквариумный фильтр",
+    "en": "Aquarium filter",
+    "es": "Filtro para acuario"
+  },
+  {
+    "ru": "Сменные картриджи для аквариумного фильтра",
+    "en": "Aquarium filter cartridges",
+    "es": "Cartuchos para filtro de acuario"
+  },
+  {
+    "ru": "Корм для аквариумных рыб",
+    "en": "Aquarium fish food",
+    "es": "Comida para peces de acuario"
+  },
+  {
+    "ru": "Сачок для аквариумных рыб",
+    "en": "Aquarium fish net",
+    "es": "Red para peces de acuario"
+  },
+  {
+    "ru": "Гравий для аквариума",
+    "en": "Aquarium gravel",
+    "es": "Grava para acuario"
+  },
+  {
+    "ru": "Сифон для чистки аквариумного грунта",
+    "en": "Aquarium gravel vacuum",
+    "es": "Sifón limpiador de grava para acuario"
+  },
+  {
+    "ru": "Кондиционер для аквариумной воды",
+    "en": "Aquarium water conditioner",
+    "es": "Acondicionador de agua para acuario"
+  },
+  {
+    "ru": "Набор тестов для аквариумной воды",
+    "en": "Aquarium water test kit",
+    "es": "Kit para analizar el agua del acuario"
+  },
+  {
+    "ru": "Корм для водных черепах",
+    "en": "Aquatic turtle food",
+    "es": "Comida para tortugas acuáticas"
+  },
+  {
+    "ru": "Игрушка для поиска корма для птиц",
+    "en": "Bird foraging toy",
+    "es": "Juguete de forrajeo para aves"
+  },
+  {
+    "ru": "Жёрдочка для птиц",
+    "en": "Bird perch",
+    "es": "Percha para aves"
+  },
+  {
+    "ru": "Подстилка для дна птичьей клетки",
+    "en": "Birdcage liner",
+    "es": "Papel para el fondo de la jaula de aves"
+  },
+  {
+    "ru": "Паста от комков шерсти для кошек",
+    "en": "Cat hairball remedy",
+    "es": "Pasta para bolas de pelo para gatos"
+  },
+  {
+    "ru": "Туалетный лоток для кошек",
+    "en": "Cat litter box",
+    "es": "Caja de arena para gatos"
+  },
+  {
+    "ru": "Нейтрализатор запаха для кошачьего наполнителя",
+    "en": "Cat litter deodorizer",
+    "es": "Desodorante para arena de gatos"
+  },
+  {
+    "ru": "Коврик под кошачий лоток",
+    "en": "Cat litter mat",
+    "es": "Tapete para arena de gatos"
+  },
+  {
+    "ru": "Совок для кошачьего наполнителя",
+    "en": "Cat litter scoop",
+    "es": "Pala para arena de gatos"
+  },
+  {
+    "ru": "Когтеточка-столбик для кошек",
+    "en": "Cat scratching post",
+    "es": "Poste rascador para gatos"
+  },
+  {
+    "ru": "Игрушечная мышка для кошек",
+    "en": "Cat toy mouse",
+    "es": "Ratón de juguete para gatos"
+  },
+  {
+    "ru": "Игровой комплекс для кошек",
+    "en": "Cat tree",
+    "es": "Árbol para gatos"
+  },
+  {
+    "ru": "Игрушка-удочка для кошек",
+    "en": "Cat wand toy",
+    "es": "Varita de juguete para gatos"
+  },
+  {
+    "ru": "Кошачья мята",
+    "en": "Catnip",
+    "es": "Hierba gatera"
+  },
+  {
+    "ru": "Кость каракатицы для птиц",
+    "en": "Cuttlebone for birds",
+    "es": "Hueso de sepia para aves"
+  },
+  {
+    "ru": "Клетка для собак",
+    "en": "Dog crate",
+    "es": "Jaula para perros"
+  },
+  {
+    "ru": "Жевательные лакомства для чистки зубов собак",
+    "en": "Dog dental chews",
+    "es": "Premios dentales para perros"
+  },
+  {
+    "ru": "Мяч для игры с собакой",
+    "en": "Dog fetch ball",
+    "es": "Pelota para perros"
+  },
+  {
+    "ru": "Добавка-топпинг к корму для собак",
+    "en": "Dog food topper",
+    "es": "Complemento para comida de perros"
+  },
+  {
+    "ru": "Шлейка для собак",
+    "en": "Dog harness",
+    "es": "Arnés para perros"
+  },
+  {
+    "ru": "Поводок для собак",
+    "en": "Dog leash",
+    "es": "Correa para perros"
+  },
+  {
+    "ru": "Пакеты для уборки за собакой",
+    "en": "Dog poop bags",
+    "es": "Bolsas para excremento de perro"
+  },
+  {
+    "ru": "Кормушка-головоломка для собак",
+    "en": "Dog puzzle feeder",
+    "es": "Comedero rompecabezas para perros"
+  },
+  {
+    "ru": "Игрушка-пищалка для собак",
+    "en": "Dog squeaky toy",
+    "es": "Juguete chillón para perros"
+  },
+  {
+    "ru": "Кликер для дрессировки собак",
+    "en": "Dog training clicker",
+    "es": "Clicker para entrenar perros"
+  },
+  {
+    "ru": "Канатик для перетягивания с собакой",
+    "en": "Dog tug toy",
+    "es": "Juguete de cuerda para perros"
+  },
+  {
+    "ru": "Кормовые сверчки",
+    "en": "Feeder crickets",
+    "es": "Grillos para alimentar reptiles"
+  },
+  {
+    "ru": "Капли на холку от блох и клещей",
+    "en": "Flea and tick spot-on treatment",
+    "es": "Gotas contra pulgas y garrapatas"
+  },
+  {
+    "ru": "Корм для морских свинок",
+    "en": "Guinea pig food",
+    "es": "Comida para cuyos"
+  },
+  {
+    "ru": "Корм для хомяков",
+    "en": "Hamster food",
+    "es": "Comida para hámsters"
+  },
+  {
+    "ru": "Беговое колесо для хомяка",
+    "en": "Hamster wheel",
+    "es": "Rueda para hámster"
+  },
+  {
+    "ru": "Заменитель молока для котят",
+    "en": "Kitten milk replacer",
+    "es": "Sustituto de leche para gatitos"
+  },
+  {
+    "ru": "Бальзам для лап питомцев",
+    "en": "Paw balm",
+    "es": "Bálsamo para patas de mascotas"
+  },
+  {
+    "ru": "Адресник для питомцев",
+    "en": "Pet ID tag",
+    "es": "Placa de identificación para mascotas"
+  },
+  {
+    "ru": "Лежанка для питомцев",
+    "en": "Pet bed",
+    "es": "Cama para mascotas"
+  },
+  {
+    "ru": "Корм для домашних птиц",
+    "en": "Pet bird food",
+    "es": "Comida para aves domésticas"
+  },
+  {
+    "ru": "Переноска для питомцев",
+    "en": "Pet carrier",
+    "es": "Transportadora para mascotas"
+  },
+  {
+    "ru": "Ошейник для питомцев",
+    "en": "Pet collar",
+    "es": "Collar para mascotas"
+  },
+  {
+    "ru": "Лосьон для чистки ушей питомцев",
+    "en": "Pet ear cleaner",
+    "es": "Limpiador de oídos para mascotas"
+  },
+  {
+    "ru": "Зубная щётка-напальчник для питомцев",
+    "en": "Pet finger toothbrush",
+    "es": "Cepillo de dientes de dedo para mascotas"
+  },
+  {
+    "ru": "Миска для корма питомцев",
+    "en": "Pet food bowl",
+    "es": "Plato de comida para mascotas"
+  },
+  {
+    "ru": "Фильтр для поилки-фонтана",
+    "en": "Pet fountain filter",
+    "es": "Filtro para fuente de agua de mascotas"
+  },
+  {
+    "ru": "Щётка для ухода за шерстью питомцев",
+    "en": "Pet grooming brush",
+    "es": "Cepillo para mascotas"
+  },
+  {
+    "ru": "Машинка для стрижки питомцев",
+    "en": "Pet hair clippers",
+    "es": "Máquina para cortar pelo de mascotas"
+  },
+  {
+    "ru": "Когтерез для питомцев",
+    "en": "Pet nail clippers",
+    "es": "Cortaúñas para mascotas"
+  },
+  {
+    "ru": "Защитный воротник для питомцев",
+    "en": "Pet recovery cone",
+    "es": "Cono de recuperación para mascotas"
+  },
+  {
+    "ru": "Шампунь для питомцев",
+    "en": "Pet shampoo",
+    "es": "Champú para mascotas"
+  },
+  {
+    "ru": "Средство от пятен и запахов домашних животных",
+    "en": "Pet stain and odor remover",
+    "es": "Removedor de manchas y olores de mascotas"
+  },
+  {
+    "ru": "Зубная паста для питомцев",
+    "en": "Pet toothpaste",
+    "es": "Pasta de dientes para mascotas"
+  },
+  {
+    "ru": "Поилка-фонтан для питомцев",
+    "en": "Pet water fountain",
+    "es": "Fuente de agua para mascotas"
+  },
+  {
+    "ru": "Впитывающие пелёнки для щенков",
+    "en": "Puppy training pads",
+    "es": "Tapetes entrenadores para cachorros"
+  },
+  {
+    "ru": "Гранулированный корм для кроликов",
+    "en": "Rabbit pellets",
+    "es": "Comida en pellets para conejos"
+  },
+  {
+    "ru": "Лампа UVB для рептилий",
+    "en": "Reptile UVB bulb",
+    "es": "Foco UVB para reptiles"
+  },
+  {
+    "ru": "Площадка для прогрева рептилий",
+    "en": "Reptile basking platform",
+    "es": "Plataforma para asolear reptiles"
+  },
+  {
+    "ru": "Кальциевая добавка для рептилий",
+    "en": "Reptile calcium supplement",
+    "es": "Suplemento de calcio para reptiles"
+  },
+  {
+    "ru": "Греющая лампа для рептилий",
+    "en": "Reptile heat lamp",
+    "es": "Lámpara de calor para reptiles"
+  },
+  {
+    "ru": "Грунт для террариума с рептилиями",
+    "en": "Reptile substrate",
+    "es": "Sustrato para reptiles"
+  },
+  {
+    "ru": "Подстилка для мелких питомцев",
+    "en": "Small animal bedding",
+    "es": "Lecho para mascotas pequeñas"
+  },
+  {
+    "ru": "Игрушки для стачивания зубов у мелких питомцев",
+    "en": "Small animal chew toys",
+    "es": "Juguetes para roer para mascotas pequeñas"
+  },
+  {
+    "ru": "Поилка-бутылка для мелких питомцев",
+    "en": "Small pet water bottle",
+    "es": "Bebedero para mascotas pequeñas"
+  },
+  {
+    "ru": "Крючок для удаления клещей",
+    "en": "Tick remover",
+    "es": "Removedor de garrapatas"
+  },
+  {
+    "ru": "Сено тимофеевки",
+    "en": "Timothy hay",
+    "es": "Heno timothy"
+  },
+  {
+    "ru": "Впитывающие трусы для взрослых",
+    "en": "Adult absorbent underwear",
+    "es": "Ropa interior absorbente para adultos"
+  },
+  {
+    "ru": "Влажные салфетки для тела взрослых",
+    "en": "Adult body wipes",
+    "es": "Toallitas húmedas corporales para adultos"
+  },
+  {
+    "ru": "Лосьон после бритья",
+    "en": "Aftershave",
+    "es": "Loción para después de afeitar"
+  },
+  {
+    "ru": "Стик против натирания",
+    "en": "Anti-chafing stick",
+    "es": "Barra antirozaduras"
+  },
+  {
+    "ru": "Присыпка для тела для занятий спортом",
+    "en": "Athletic body powder",
+    "es": "Talco corporal para deportistas"
+  },
+  {
+    "ru": "Бомбочка для ванны",
+    "en": "Bath bomb",
+    "es": "Bomba de baño"
+  },
+  {
+    "ru": "Соль для ванны",
+    "en": "Bath salts",
+    "es": "Sales de baño"
+  },
+  {
+    "ru": "Мочалка-сетка",
+    "en": "Bath sponge",
+    "es": "Esponja de baño"
+  },
+  {
+    "ru": "Щётка для бороды",
+    "en": "Beard brush",
+    "es": "Cepillo para barba"
+  },
+  {
+    "ru": "Масло для бороды",
+    "en": "Beard oil",
+    "es": "Aceite para barba"
+  },
+  {
+    "ru": "Триммер для бороды",
+    "en": "Beard trimmer",
+    "es": "Recortadora de barba"
+  },
+  {
+    "ru": "Гель для душа",
+    "en": "Body wash",
+    "es": "Gel de ducha"
+  },
+  {
+    "ru": "Презервативы",
+    "en": "Condoms",
+    "es": "Condones"
+  },
+  {
+    "ru": "Контейнер для контактных линз",
+    "en": "Contact lens case",
+    "es": "Estuche para lentes de contacto"
+  },
+  {
+    "ru": "Раствор для контактных линз",
+    "en": "Contact lens solution",
+    "es": "Solución para lentes de contacto"
+  },
+  {
+    "ru": "Ватные шарики",
+    "en": "Cotton balls",
+    "es": "Bolitas de algodón"
+  },
+  {
+    "ru": "Воск для брекетов",
+    "en": "Dental wax",
+    "es": "Cera para brackets"
+  },
+  {
+    "ru": "Клей для зубных протезов",
+    "en": "Denture adhesive",
+    "es": "Adhesivo para dentaduras postizas"
+  },
+  {
+    "ru": "Контейнер для замачивания зубных протезов",
+    "en": "Denture bath",
+    "es": "Recipiente para dentaduras postizas"
+  },
+  {
+    "ru": "Одноразовые впитывающие пелёнки для кровати",
+    "en": "Disposable bed pads",
+    "es": "Protectores desechables para cama"
+  },
+  {
+    "ru": "Одноразовые накладки на сиденье унитаза",
+    "en": "Disposable toilet seat covers",
+    "es": "Cubiertas desechables para asiento de inodoro"
+  },
+  {
+    "ru": "Спрей от сухости во рту",
+    "en": "Dry mouth spray",
+    "es": "Spray para boca seca"
+  },
+  {
+    "ru": "Капли для удаления ушной серы",
+    "en": "Earwax removal drops",
+    "es": "Gotas para remover cerumen"
+  },
+  {
+    "ru": "Электробритва",
+    "en": "Electric shaver",
+    "es": "Rasuradora eléctrica"
+  },
+  {
+    "ru": "Электрическая зубная щётка",
+    "en": "Electric toothbrush",
+    "es": "Cepillo de dientes eléctrico"
+  },
+  {
+    "ru": "Эпилятор",
+    "en": "Epilator",
+    "es": "Depiladora eléctrica"
+  },
+  {
+    "ru": "Бумажные носовые платочки",
+    "en": "Facial tissues",
+    "es": "Pañuelos desechables"
+  },
+  {
+    "ru": "Салфетки для интимной гигиены",
+    "en": "Feminine cleansing wipes",
+    "es": "Toallitas íntimas femeninas"
+  },
+  {
+    "ru": "Зубные флосс-пики",
+    "en": "Floss picks",
+    "es": "Palillos con hilo dental"
+  },
+  {
+    "ru": "Влажная туалетная бумага",
+    "en": "Flushable toilet wipes",
+    "es": "Papel higiénico húmedo"
+  },
+  {
+    "ru": "Дезодорирующая присыпка для ног",
+    "en": "Foot deodorizing powder",
+    "es": "Talco desodorante para pies"
+  },
+  {
+    "ru": "Крем для депиляции",
+    "en": "Hair removal cream",
+    "es": "Crema depilatoria"
+  },
+  {
+    "ru": "Антисептик для рук",
+    "en": "Hand sanitizer",
+    "es": "Gel desinfectante de manos"
+  },
+  {
+    "ru": "Урологические прокладки",
+    "en": "Incontinence pads",
+    "es": "Toallas para incontinencia"
+  },
+  {
+    "ru": "Межзубные ёршики",
+    "en": "Interdental brushes",
+    "es": "Cepillos interdentales"
+  },
+  {
+    "ru": "Нитевдеватели для зубной нити",
+    "en": "Interdental floss threaders",
+    "es": "Enhebradores de hilo dental"
+  },
+  {
+    "ru": "Гель для интимной гигиены",
+    "en": "Intimate wash",
+    "es": "Jabón íntimo"
+  },
+  {
+    "ru": "Жидкое мыло для рук",
+    "en": "Liquid hand soap",
+    "es": "Jabón líquido para manos"
+  },
+  {
+    "ru": "Менструальная чаша",
+    "en": "Menstrual cup",
+    "es": "Copa menstrual"
+  },
+  {
+    "ru": "Менструальный диск",
+    "en": "Menstrual disc",
+    "es": "Disco menstrual"
+  },
+  {
+    "ru": "Книпсер для ногтей",
+    "en": "Nail clippers",
+    "es": "Cortaúñas"
+  },
+  {
+    "ru": "Ночная капа от скрежета зубами",
+    "en": "Night guard",
+    "es": "Guarda dental nocturna"
+  },
+  {
+    "ru": "Триммер для носа",
+    "en": "Nose hair trimmer",
+    "es": "Recortadora de vello nasal"
+  },
+  {
+    "ru": "Ежедневные прокладки",
+    "en": "Panty liners",
+    "es": "Pantiprotectores"
+  },
+  {
+    "ru": "Менструальные трусы",
+    "en": "Period underwear",
+    "es": "Calzones menstruales"
+  },
+  {
+    "ru": "Интимная смазка",
+    "en": "Personal lubricant",
+    "es": "Lubricante íntimo"
+  },
+  {
+    "ru": "Сменные кассеты для бритвы",
+    "en": "Razor blade refills",
+    "es": "Repuestos para rastrillo de afeitar"
+  },
+  {
+    "ru": "Сменные насадки для электрической зубной щётки",
+    "en": "Replacement toothbrush heads",
+    "es": "Cabezales de repuesto para cepillo de dientes eléctrico"
+  },
+  {
+    "ru": "Футляр для ретейнера",
+    "en": "Retainer case",
+    "es": "Estuche para retenedor dental"
+  },
+  {
+    "ru": "Крем для бритья",
+    "en": "Shaving cream",
+    "es": "Crema de afeitar"
+  },
+  {
+    "ru": "Шапочка для душа",
+    "en": "Shower cap",
+    "es": "Gorro de ducha"
+  },
+  {
+    "ru": "Мыльница",
+    "en": "Soap dish",
+    "es": "Jabonera"
+  },
+  {
+    "ru": "Дозатор для мыла",
+    "en": "Soap dispenser",
+    "es": "Dispensador de jabón"
+  },
+  {
+    "ru": "Тампоны",
+    "en": "Tampons",
+    "es": "Tampones"
+  },
+  {
+    "ru": "Полоски для отбеливания зубов",
+    "en": "Teeth whitening strips",
+    "es": "Tiras blanqueadoras para dientes"
+  },
+  {
+    "ru": "Дорожные флаконы для средств гигиены",
+    "en": "Toiletry travel bottles",
+    "es": "Botellas de viaje para artículos de tocador"
+  },
+  {
+    "ru": "Скребок для языка",
+    "en": "Tongue scraper",
+    "es": "Limpiador de lengua"
+  },
+  {
+    "ru": "Дорожный футляр для зубной щётки",
+    "en": "Toothbrush travel case",
+    "es": "Estuche de viaje para cepillo de dientes"
+  },
+  {
+    "ru": "Пинцет для выщипывания",
+    "en": "Tweezers",
+    "es": "Pinzas para depilar"
+  },
+  {
+    "ru": "Маленькое полотенце для умывания",
+    "en": "Washcloth",
+    "es": "Toallita para la cara"
+  },
+  {
+    "ru": "Ирригатор для полости рта",
+    "en": "Water flosser",
+    "es": "Irrigador bucal"
+  },
+  {
+    "ru": "Восковые полоски для депиляции",
+    "en": "Wax strips",
+    "es": "Tiras de cera para depilar"
+  },
+  {
+    "ru": "Печенье в форме зверушек",
+    "en": "Animal crackers",
+    "es": "Galletas de animalitos"
+  },
+  {
+    "ru": "Банановые чипсы",
+    "en": "Banana chips",
+    "es": "Chips de plátano"
+  },
+  {
+    "ru": "Дип из фасоли",
+    "en": "Bean dip",
+    "es": "Dip de frijoles"
+  },
+  {
+    "ru": "Вяленая говядина полосками",
+    "en": "Beef jerky",
+    "es": "Carne seca de res"
+  },
+  {
+    "ru": "Освежающие мятные драже",
+    "en": "Breath mints",
+    "es": "Mentas para el aliento"
+  },
+  {
+    "ru": "Дип с курицей в соусе баффало",
+    "en": "Buffalo chicken dip",
+    "es": "Dip de pollo estilo búfalo"
+  },
+  {
+    "ru": "Имбирные цукаты",
+    "en": "Candied ginger",
+    "es": "Jengibre cristalizado"
+  },
+  {
+    "ru": "Леденцы-трости",
+    "en": "Candy canes",
+    "es": "Bastones de caramelo"
+  },
+  {
+    "ru": "Трёхцветные конфеты в форме кукурузных зёрен",
+    "en": "Candy corn",
+    "es": "Dulces en forma de granos de maíz"
+  },
+  {
+    "ru": "Шоколадные драже в цветной глазури",
+    "en": "Candy-coated chocolate pieces",
+    "es": "Chocolates confitados de colores"
+  },
+  {
+    "ru": "Сырные крекеры",
+    "en": "Cheese crackers",
+    "es": "Galletas saladas de queso"
+  },
+  {
+    "ru": "Кукурузные палочки с сыром",
+    "en": "Cheese puffs",
+    "es": "Inflados de maíz con queso"
+  },
+  {
+    "ru": "Шоколадные бисквитные рулетики",
+    "en": "Chocolate Swiss rolls",
+    "es": "Rollitos de pastel de chocolate"
+  },
+  {
+    "ru": "Шоколадные бисквитные пирожные с кремом",
+    "en": "Chocolate sandwich snack cakes",
+    "es": "Pastelitos de chocolate rellenos de crema"
+  },
+  {
+    "ru": "Шоколадные трюфели",
+    "en": "Chocolate truffles",
+    "es": "Trufas de chocolate"
+  },
+  {
+    "ru": "Вафельные батончики в шоколаде",
+    "en": "Chocolate wafer bars",
+    "es": "Barras de oblea cubiertas de chocolate"
+  },
+  {
+    "ru": "Миндаль в шоколаде",
+    "en": "Chocolate-covered almonds",
+    "es": "Almendras cubiertas de chocolate"
+  },
+  {
+    "ru": "Кофейные зёрна в шоколаде",
+    "en": "Chocolate-covered espresso beans",
+    "es": "Granos de café cubiertos de chocolate"
+  },
+  {
+    "ru": "Крендельки в шоколаде",
+    "en": "Chocolate-covered pretzels",
+    "es": "Pretzels cubiertos de chocolate"
+  },
+  {
+    "ru": "Изюм в шоколаде",
+    "en": "Chocolate-covered raisins",
+    "es": "Pasas cubiertas de chocolate"
+  },
+  {
+    "ru": "Кукурузные чипсы полосками",
+    "en": "Corn chips",
+    "es": "Frituras de maíz"
+  },
+  {
+    "ru": "Сахарная вата",
+    "en": "Cotton candy",
+    "es": "Algodón de azúcar"
+  },
+  {
+    "ru": "Набор на обед с крекерами и начинкой",
+    "en": "Cracker lunch kits",
+    "es": "Paquete de almuerzo con galletas saladas"
+  },
+  {
+    "ru": "Хрустящие хлебные палочки",
+    "en": "Crunchy breadsticks",
+    "es": "Palitos de pan crujientes"
+  },
+  {
+    "ru": "Хрустящая солёная смесь из злаков",
+    "en": "Crunchy cereal snack mix",
+    "es": "Mezcla de cereales crujiente"
+  },
+  {
+    "ru": "Твёрдая сливочная ириска тоффи",
+    "en": "English toffee",
+    "es": "Toffee inglés"
+  },
+  {
+    "ru": "Печенье-батончики с инжиром",
+    "en": "Fig bars",
+    "es": "Barras de higo"
+  },
+  {
+    "ru": "Сублимированные фрукты для перекуса",
+    "en": "Freeze-dried fruit snacks",
+    "es": "Fruta liofilizada"
+  },
+  {
+    "ru": "Сметанный дип с луком",
+    "en": "French onion dip",
+    "es": "Dip de cebolla"
+  },
+  {
+    "ru": "Фрукты в порционных стаканчиках",
+    "en": "Fruit cups",
+    "es": "Vasitos de fruta"
+  },
+  {
+    "ru": "Рулетики из фруктового пюре",
+    "en": "Fruit leather",
+    "es": "Rollitos de fruta"
+  },
+  {
+    "ru": "Шоколадная помадка фадж",
+    "en": "Fudge",
+    "es": "Fudge de chocolate"
+  },
+  {
+    "ru": "Крекеры из муки грубого помола",
+    "en": "Graham crackers",
+    "es": "Galletas graham"
+  },
+  {
+    "ru": "Желейные драже в форме бобов",
+    "en": "Jelly beans",
+    "es": "Dulces de goma en forma de frijol"
+  },
+  {
+    "ru": "Лакричные косички",
+    "en": "Licorice twists",
+    "es": "Regaliz trenzado"
+  },
+  {
+    "ru": "Квадратики из воздушного риса с маршмеллоу",
+    "en": "Marshmallow rice cereal squares",
+    "es": "Barras de arroz inflado con malvavisco"
+  },
+  {
+    "ru": "Маршмеллоу",
+    "en": "Marshmallows",
+    "es": "Malvaviscos"
+  },
+  {
+    "ru": "Снековый набор с мясом и сыром",
+    "en": "Meat and cheese snack packs",
+    "es": "Paquete de botana de carne y queso"
+  },
+  {
+    "ru": "Мясные снековые палочки",
+    "en": "Meat snack sticks",
+    "es": "Palitos de carne seca"
+  },
+  {
+    "ru": "Хрустящие снеки со вкусом лука",
+    "en": "Onion rings snack",
+    "es": "Botana de aros de cebolla"
+  },
+  {
+    "ru": "Арахисовый грильяж",
+    "en": "Peanut brittle",
+    "es": "Palanqueta de cacahuate"
+  },
+  {
+    "ru": "Шоколадные корзиночки с арахисовой пастой",
+    "en": "Peanut butter cups",
+    "es": "Vasitos de chocolate con crema de cacahuate"
+  },
+  {
+    "ru": "Крекеры с арахисовой пастой",
+    "en": "Peanut butter sandwich crackers",
+    "es": "Galletas saladas rellenas de crema de cacahuate"
+  },
+  {
+    "ru": "Чипсы из питы",
+    "en": "Pita chips",
+    "es": "Chips de pan pita"
+  },
+  {
+    "ru": "Чипсы из плантана",
+    "en": "Plantain chips",
+    "es": "Chips de plátano macho"
+  },
+  {
+    "ru": "Свиные шкварки",
+    "en": "Pork rinds",
+    "es": "Chicharrones de cerdo"
+  },
+  {
+    "ru": "Картофельные чипсы",
+    "en": "Potato chips",
+    "es": "Papas fritas de bolsa"
+  },
+  {
+    "ru": "Протеиновые батончики",
+    "en": "Protein bars",
+    "es": "Barras de proteína"
+  },
+  {
+    "ru": "Сырный дип кесо",
+    "en": "Queso dip",
+    "es": "Dip de queso"
+  },
+  {
+    "ru": "Рисовые хлебцы",
+    "en": "Rice cakes",
+    "es": "Tortitas de arroz"
+  },
+  {
+    "ru": "Хрустящие рисовые крекеры",
+    "en": "Rice crackers",
+    "es": "Galletas de arroz crujientes"
+  },
+  {
+    "ru": "Хрустящий жареный нут",
+    "en": "Roasted chickpea snacks",
+    "es": "Garbanzos tostados"
+  },
+  {
+    "ru": "Жареные зёрна кукурузы",
+    "en": "Roasted corn kernels",
+    "es": "Granos de maíz tostados"
+  },
+  {
+    "ru": "Крекеры с солью",
+    "en": "Saltine crackers",
+    "es": "Galletas saladas saltinas"
+  },
+  {
+    "ru": "Тягучие конфеты тэффи",
+    "en": "Saltwater taffy",
+    "es": "Caramelos masticables"
+  },
+  {
+    "ru": "Хрустящие пластинки из водорослей",
+    "en": "Seaweed snacks",
+    "es": "Láminas de algas crujientes"
+  },
+  {
+    "ru": "Хрустящие палочки с кунжутом",
+    "en": "Sesame sticks",
+    "es": "Palitos de ajonjolí"
+  },
+  {
+    "ru": "Мягкая сливочная карамель",
+    "en": "Soft caramels",
+    "es": "Caramelos suaves de leche"
+  },
+  {
+    "ru": "Дип со шпинатом",
+    "en": "Spinach dip",
+    "es": "Dip de espinacas"
+  },
+  {
+    "ru": "Сырные палочки с волокнами",
+    "en": "String cheese",
+    "es": "Palitos de queso para deshebrar"
+  },
+  {
+    "ru": "Чипсы из кукурузных тортиллий",
+    "en": "Tortilla chips",
+    "es": "Totopos"
+  },
+  {
+    "ru": "Смесь орехов и сухофруктов",
+    "en": "Trail mix",
+    "es": "Mezcla de nueces y frutas deshidratadas"
+  },
+  {
+    "ru": "Овощные хрустящие трубочки",
+    "en": "Veggie straws",
+    "es": "Palitos crujientes de verduras"
+  },
+  {
+    "ru": "Хлеб ржаной",
+    "en": "Rye bread",
+    "es": "Pan de centeno"
   }
 ]

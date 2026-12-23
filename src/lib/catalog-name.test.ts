@@ -9,6 +9,7 @@ import {
   SPANISH_DICTIONARY,
   spanishName,
 } from './catalog-name';
+import { frozenDictionary } from './services/testdata/former-spanish-names';
 
 describe('localizedName', () => {
   it('shows the English name in the English UI', () => {
@@ -148,7 +149,7 @@ describe('Spanish names (AGE-2095, FR-5)', () => {
 
   it('belongs to the exact pair: one English name may have two Spanish ones', () => {
     expect(localizedName({ name: 'Крем', nameEn: 'Cream' }, 'es')).toBe('Crema');
-    expect(localizedName({ name: 'Сливки', nameEn: 'Cream' }, 'es')).toBe('Nata');
+    expect(localizedName({ name: 'Сливки', nameEn: 'Cream' }, 'es')).toBe('Crema de leche');
     expect(localizedName({ name: 'Тархун', nameEn: 'Cream' }, 'es')).toBe('Cream');
     expect(localizedName({ name: 'Крем', nameEn: 'Tarragon' }, 'es')).toBe('Tarragon');
   });
@@ -159,6 +160,7 @@ describe('the Spanish dictionary', () => {
     expect(localizedNamePair(item, 'es').primaryLang, `${where}: ${item.name}`).toBe('es');
 
   it('has one filled translation per pair, without spaces around it', () => {
+    expect(SPANISH_DICTIONARY).toHaveLength(1114);
     const keys = SPANISH_DICTIONARY.map(({ ru, en }) => JSON.stringify([ru, en]));
     expect(new Set(keys).size).toBe(keys.length);
     for (const row of SPANISH_DICTIONARY) {
@@ -194,6 +196,16 @@ describe('the Spanish dictionary', () => {
       const batches = JSON.parse(readFileSync(`docs/emoji-batches/${file}`, 'utf8'));
       for (const { batch, cells } of batches) for (const cell of cells) named(cell, batch);
     }
+  });
+});
+
+describe('the dictionary of the Spanish of Spain (AGE-2095)', () => {
+  it('keeps every pair in its place', () => {
+    const pairs = (rows: readonly { ru: string; en: string }[]) =>
+      rows.map(({ ru, en }) => [ru, en]);
+    const frozen = frozenDictionary();
+    expect(frozen).toHaveLength(516);
+    expect(pairs(SPANISH_DICTIONARY.slice(0, 516))).toEqual(pairs(frozen));
   });
 });
 
