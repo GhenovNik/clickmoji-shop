@@ -34,12 +34,19 @@ const pathOf = (url: string) => new URL(url).pathname;
 const pause = (page: Page, ms = 500) => page.waitForTimeout(ms);
 
 /** The answer of the application's own server to one request of this page. */
-const answerTo = (page: Page, step: Step) =>
-  page.waitForResponse(
-    (response) =>
-      response.request().method() === STEP_REQUESTS[step].method &&
-      STEP_REQUESTS[step].path.test(pathOf(response.url()))
-  );
+function answerTo(page: Page, step: Step) {
+  const { method, path } = STEP_REQUESTS[step];
+  const answer = page
+    .waitForResponse(
+      (response) => response.request().method() === method && path.test(pathOf(response.url()))
+    )
+    .catch((error: Error) => {
+      throw new Error(`no answer to the request ${method} ${path.source} (${error.message})`);
+    });
+  // When the step fails before it asks for the answer, its own error is the one to report.
+  answer.catch(() => {});
+  return answer;
+}
 
 async function typeInto(field: Locator, text: string) {
   await field.tap();

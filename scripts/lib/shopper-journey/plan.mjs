@@ -31,7 +31,7 @@ export const PHASES = {
 
 /**
  * The Playwright version of package-lock.json and its browser revisions. A clean clone has no
- * node_modules to ask, so they are written here; plan.test.ts compares them with the real package
+ * node_modules to ask, so they are written here; contract.test.ts compares them with the real package
  * and fails after an upgrade until this is updated.
  */
 export const PLAYWRIGHT = {
