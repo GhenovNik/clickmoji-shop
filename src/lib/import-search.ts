@@ -18,7 +18,7 @@ export const partNames = ({ name, readings = [] }: ImportPart): string[] => [
 
 export type Found = { cards: ProductCard[]; draftCards?: [ProductCard[], ProductCard[]] };
 
-/** The same word, perhaps in another form or not typed to its end: "молока" and "молоко", "B1" and "B12". */
+/** The same word, perhaps in another form or not typed to its end: "lemons" and "lemon", "B1" and "B12". */
 function isSameWord(a: string, b: string): boolean {
   if (wordKey(a) === wordKey(b)) return true;
   const longest = Math.max(a.length, b.length);

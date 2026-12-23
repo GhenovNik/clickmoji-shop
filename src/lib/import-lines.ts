@@ -448,8 +448,8 @@ const numberSigns = (text: string) =>
   (text.match(/(?<=\d)\s*[.,/⁄–-]\s*(?=\d)|[\p{S}%]/gu) ?? []).map((sign) => sign.trim());
 /**
  * Whether these words with their numbers are a name of the product, and the number is in every name
- * it may be shown with: "Молоко 2 л" may be shown as "Milk". A shorter name inside another one is
- * that of the product beside its variant.
+ * it may be shown with: a card with "2 l" only in its Russian name may be shown as "Milk". A shorter
+ * name inside another one is that of the product beside its variant.
  */
 function isWholeName(words: string, names: string[]): boolean {
   const own = wordsInOrder(words);
