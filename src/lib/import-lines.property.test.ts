@@ -360,6 +360,7 @@ describe('the numbers of a line are in every name of the card or in the note', (
     // Nothing is lost.
     ['Milk 1 200 ml', 'Milk 1 200 ml', ['Milk 1'], []],
     ['Milk 1 020 ml', '1 020 ml', ['Milk'], []],
+    ['Flour 0 500 g', '0, 500 g', ['Flour'], []],
     ['Milk 2 l', 'Milk 2 l', ['Milk 2 l', 'Молоко 2 кг'], []],
     ['7 Up', '', ['7 Up', '7 up'], []],
     ['Milk 2 l', 'cold', ['Milk 2 l', 'Leche 2 l'], []],

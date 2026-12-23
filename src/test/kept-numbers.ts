@@ -8,7 +8,7 @@ const NUMBER = String.raw`[\p{L}\p{N}]*\p{N}[\p{L}\p{N}]*`;
  * behind it ("ml").
  */
 const QUANTITY = new RegExp(
-  String.raw`(?<number>(?:(?<![\p{L}\p{N}])\p{N}{1,3}(?: \p{N}{3})+(?![\p{L}\p{N}])|(?:\p{N}+ (?=\p{N}+[/⁄]))?${NUMBER})` +
+  String.raw`(?<number>(?:(?<![\p{L}\p{N}])[1-9]\p{N}{0,2}(?: \p{N}{3})+(?![\p{L}\p{N}])|(?:\p{N}+ (?=\p{N}+[/⁄]))?${NUMBER})` +
     String.raw`(?:(?:[.,/⁄–—-]| [–—-] )(?=\p{N})${NUMBER})*(?: ?[%|])?)(?: (?<word>\p{L}+))?`,
   'gu'
 );
