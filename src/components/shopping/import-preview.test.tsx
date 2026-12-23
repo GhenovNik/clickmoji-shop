@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { locales, type Locale } from '@/i18n/config';
 import { messages } from '@/i18n/messages';
-import { MAX_IMPORT_TEXT_CHARS } from '@/lib/import-lines';
+import { MAX_IMPORT_TEXT_CHARS, MAX_REVIEW_TEXT_CHARS } from '@/lib/import-lines';
 import { cardVariant, productCard } from '@/test/product-cards';
 import { renderWithIntl } from '@/test/intl';
 import ImportListModal from './ImportListModal';
@@ -188,7 +188,8 @@ describe.each(locales)('the rows of a recipe in %s', (locale) => {
 
   it('sends rows of 2000 characters, and asks to shorten 2001 without a request', async () => {
     const { copy, press, rowOf, pressIn, edit, review } = open(locale);
-    const first = `${recipe.milk}\n`;
+    // Two lines, since a single one this long is not read.
+    const first = `${recipe.milk}\n${'y'.repeat(990)}\n`;
     review(first + 'x'.repeat(MAX_IMPORT_TEXT_CHARS + 1 - first.length));
     press(copy.import);
     expect(screen.getByRole('alert')).toHaveTextContent(copy.rowsTooLong.replace('{max}', '2000'));
@@ -213,6 +214,15 @@ describe.each(locales)('the rows of a recipe in %s', (locale) => {
     press(copy.import);
     await waitFor(() => expect(sent()).toHaveLength(1));
     expect(sent()[0].text).toBe([recipe.milk, recipe.flour, recipe.salt].join('\n'));
+  });
+
+  it('asks to shorten a text that is far too long, and keeps it', () => {
+    const { copy, field, review } = open(locale);
+    const long = 'x\n'.repeat(MAX_REVIEW_TEXT_CHARS / 2);
+    review(`${long}y`);
+    expect(screen.getByRole('alert')).toHaveTextContent(copy.textTooLong.replace('{max}', '20000'));
+    expect(field().value).toBe(`${long}y`);
+    expect(network).not.toHaveBeenCalled();
   });
 
   it('says so when no line names a product, or no row is left', () => {

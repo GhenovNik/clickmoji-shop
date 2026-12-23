@@ -105,7 +105,7 @@ export const ANIMALS: ReadonlyArray<{ names: Names; forms: RegExp }> = [
     forms: /^(?:свинин[аыуе]|свинин?ой|свин(?:ая|ую|ые|ых|ои|ой|ый|ого)|pork|cerdo|puerco)$/,
   },
   {
-    names: { ru: 'Говядина', en: 'Beef', es: 'Ternera' },
+    names: { ru: 'Говядина', en: 'Beef', es: 'Carne de res' },
     forms:
       /^(?:говядин(?:а|ы|у|е|ой)|говяж(?:ья|ьи|ье|ий|ьего|ьей|ью|ьих)|beef|ternera|res|vacuno)$/,
   },
@@ -122,11 +122,11 @@ export const CUTS: ReadonlyArray<{
 }> = [
   {
     names: { ru: ['шея'], en: ['neck'], es: ['cuello'] },
-    forms: /^(?:ше(?:я|и|ю|ей|йка|йки|йку)|ошеек|necks?|cuellos?)$/,
+    forms: /^(?:ше(?:я|и|ю|ей|йка|йки|йку)|ошеек|necks?|cuellos?|pescuezos?)$/,
   },
   {
     names: { ru: ['лопатка'], en: ['shoulder'], es: ['paleta'] },
-    forms: /^(?:лопатк(?:а|и|у|ой)|shoulders?|paletas?|paletillas?)$/,
+    forms: /^(?:лопатк(?:а|и|у|ой)|shoulders?|paletas?|paletillas?|espaldillas?)$/,
   },
   {
     names: { ru: ['корейка'], en: ['loin'], es: ['lomo'] },
@@ -150,7 +150,8 @@ export const CUTS: ReadonlyArray<{
   },
   {
     names: { ru: ['рулька', 'голяшка'], en: ['shank'], es: ['codillo', 'jarrete'] },
-    forms: /^(?:рульк(?:а|и|у|ой)|голяшк(?:а|и|у|ой)|shanks?|hocks?|codillos?|jarretes?)$/,
+    forms:
+      /^(?:рульк(?:а|и|у|ой)|голяшк(?:а|и|у|ой)|shanks?|hocks?|codillos?|jarretes?|chamorros?)$/,
   },
   {
     names: { ru: ['огузок'], en: ['rump'], es: ['cadera'] },
@@ -165,3 +166,5 @@ export const CUTS: ReadonlyArray<{
 export const CUT_DETAILS =
   /^(?:без|на|с|кости|костью|косточке|охлажденн(?:ая|ые|ый|ую|ой)|замороженн(?:ая|ые|ый|ую|ой)|свеж(?:ая|ие|ий|ую|ей)|boneless|bone-in|fresh|frozen|sin|con|hueso|fresc[oa]s?|congelad[oa]s?)$/;
 export const CUT_LINKS = /^(?:de|del|of|из|от)$/;
+/** "Carne de" says nothing about the cut or the animal. */
+export const MEAT = /(?<!\p{L})carne\s+del?\s+/giu;

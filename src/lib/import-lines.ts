@@ -9,6 +9,7 @@ import {
   ENERGY,
   INGREDIENT_HEADINGS,
   LABEL_START,
+  MEAT,
   RUSSIAN_COMMAND,
   RUSSIAN_INFINITIVE,
   SERVINGS,
@@ -19,6 +20,7 @@ import {
   TIME_UNITS,
   YIELD_START,
 } from '@/lib/import-words';
+import { misreadNumbers, type MisreadNumber } from '@/lib/import-misread';
 import { AMOUNT, splitProductNameAndNote } from '@/lib/product-name';
 import { fold, productWords } from '@/lib/product-words';
 
@@ -28,6 +30,11 @@ import { fold, productWords } from '@/lib/product-words';
 
 /** The longest text one import may send; the route and the window use the same number. */
 export const MAX_IMPORT_TEXT_CHARS = 2_000;
+/** The longest text the window takes to pieces: a whole recipe page, most of which is left out. */
+export const MAX_REVIEW_TEXT_CHARS = 20_000;
+// The patterns below take longer than the length of a line. A line above this is not read at all:
+// it keeps its text and is marked. A long list of ingredients in one line is still below it.
+const MAX_READ_LINE_CHARS = 1_000;
 
 /** A cut of pork, beef or lamb named by a line (AGE-2096, FR-5). */
 export type ImportCut = {
@@ -78,7 +85,7 @@ const LEADING_UNKNOWN = new RegExp(
 const COUNT_LIKE_L = /^\d+1$/;
 /** "Flour 00" and "coffee 3 in 1": the number is a part of the name. */
 const isCount = (before: string, count: string) =>
-  !/^0\d*$/.test(count) && !/\d\s*\p{L}{1,2}$/u.test(before);
+  !/^0\d*$/.test(count) && !/[\d\uE000]\s*\p{L}{1,2}$/u.test(before);
 const TO_TASTE =
   /[\s,(–—-]*(?<!\p{L})(по вкусу|по желанию|to taste|as needed|optional|al gusto|a gusto|opcional|cantidad necesaria|c\/n)(?!\p{L})\)?/iu;
 // "2 cups of flour", "600 g de cuello": the word between a quantity and its product.
@@ -92,11 +99,17 @@ const readable = (text: string) => text.replace(LIST_MARKER, '').replace(/\s+/g,
 
 const withoutTaste = (value: string) => splitProductNameAndNote(value.replace(TO_TASTE, ' '));
 
+/** Stands for a misread number while the rest of the line is read, so that no piece of it is taken. */
+const HELD = '\uE000';
+
 function readPart(typed: string): ImportPart {
   const text = typed.trim();
-  const written = readable(text);
+  if (text.length > MAX_READ_LINE_CHARS) return { text, name: text, unclear: true };
+  const asTyped = readable(text);
+  const misread = misreadNumbers(asTyped);
+  const written = holdNumbers(asTyped, misread);
   const body = written.replace(BAR_FOR_L, '$1l');
-  let unclear = body !== written;
+  let unclear = body !== written || misread.length > 0;
 
   const { name: cleaned, note } = withoutTaste(body);
   let name = cleaned.replace(EDGE_PUNCTUATION, '');
@@ -124,9 +137,14 @@ function readPart(typed: string): ImportPart {
     .replace(/\s+(?=[,;])/gu, '')
     .replace(EDGE_PUNCTUATION, '');
   name = name.charAt(0).toLocaleUpperCase('ru') + name.slice(1);
+  // A number from a bracket is in the note, every other one is still among the words.
+  let joined = notes.filter(Boolean).join(', ');
+  for (const { text: number } of misread) {
+    if (name.includes(HELD)) name = name.replace(HELD, () => number);
+    else joined = joined.replace(HELD, () => number);
+  }
   unclear ||= MISREAD_WORD.test(name);
   const cut = cutOf(name, body);
-  const joined = notes.filter(Boolean).join(', ');
   return {
     text,
     name: HAS_LETTER.test(name) ? name : text,
@@ -136,9 +154,20 @@ function readPart(typed: string): ImportPart {
   };
 }
 
+function holdNumbers(text: string, numbers: MisreadNumber[]): string {
+  let held = '';
+  let from = 0;
+  for (const { start, end } of numbers) {
+    held += text.slice(from, start) + HELD;
+    from = end;
+  }
+  return held + text.slice(from);
+}
+
 /** The cut a name consists of; any word that is not about the cut makes it an ordinary name. */
 function cutOf(name: string, body: string): ImportCut | undefined {
-  const words = name.match(/[\p{L}\p{N}-]+/gu) ?? [];
+  // Spanish names the meat first: "cuello de carne de res" is "cuello de res".
+  const words = name.replace(MEAT, '').match(/[\p{L}\p{N}-]+/gu) ?? [];
   // The name begins with a capital letter, the note goes on as it was typed.
   if (words[0] && !body.includes(words[0])) {
     words[0] = words[0].charAt(0).toLocaleLowerCase('ru') + words[0].slice(1);
@@ -190,6 +219,7 @@ export function noteFor(
 
 // Splits on `;` and on a comma that is not between digits, outside brackets.
 function splitBySeparators(text: string): string[] {
+  const misread = misreadNumbers(text);
   const pieces: string[] = [];
   let depth = 0;
   let start = 0;
@@ -199,6 +229,8 @@ function splitBySeparators(text: string): string[] {
     else if (')]}'.includes(letter)) depth = Math.max(0, depth - 1);
     const separates =
       depth === 0 &&
+      // A comma inside a misread number does not divide: a letter stands where a digit should.
+      !misread.some(({ start: from, end }) => index >= from && index < end) &&
       (letter === ';' ||
         (letter === ',' &&
           !(/\d/.test(text[index - 1] ?? '') && /\d/.test(text[index + 1] ?? ''))));
@@ -210,12 +242,15 @@ function splitBySeparators(text: string): string[] {
   return [...pieces, text.slice(start)].map((piece) => piece.trim()).filter(Boolean);
 }
 
-const namesProduct = (piece: string) =>
-  HAS_LETTER.test(withoutTaste(piece.replace(LIST_MARKER, '')).name);
+function namesProduct(piece: string): boolean {
+  const text = readable(piece);
+  return HAS_LETTER.test(withoutTaste(holdNumbers(text, misreadNumbers(text))).name);
+}
 
 /** One line as typed: "Kefir 1,5 l" stays one product, "milk, bread 2 pcs" also has two parts. */
 export function parseImportLine(typed: string): ImportLine {
   const line = readPart(typed);
+  if (line.text.length > MAX_READ_LINE_CHARS) return { ...line, parts: [] };
   const parts: string[] = [];
   for (const piece of splitBySeparators(line.text.replace(LIST_MARKER, ''))) {
     // "milk, 2 pcs": a piece without a name is a note of the piece before it.
@@ -316,6 +351,9 @@ const ENDS_WITH_AMOUNT = new RegExp(
 type Line = { text: string; folded: string; words: string[]; measured: boolean; list: boolean };
 
 function describe(line: ImportLine): Line {
+  if (line.text.length > MAX_READ_LINE_CHARS) {
+    return { text: line.text, folded: '', words: [], measured: false, list: false };
+  }
   const text = readable(line.text);
   const folded = fold(text);
   return {
@@ -323,6 +361,7 @@ function describe(line: ImportLine): Line {
     folded,
     words: folded.match(/\p{L}+/gu) ?? [],
     measured:
+      misreadNumbers(text).some(({ unit }) => unit) ||
       STARTS_WITH_AMOUNT.test(text) ||
       ENDS_WITH_AMOUNT.test(text) ||
       TO_TASTE.test(text) ||
@@ -365,6 +404,8 @@ export function readIngredients(lines: ImportLine[]): IngredientVerdict[] {
     const verdict = (result: 'in' | 'check' | 'out') =>
       verdicts.push({ out: result === 'out', check: result === 'check' });
     const { text, folded, words, measured } = line;
+    // Too long to be read: more likely a paragraph of the steps, but nobody has looked.
+    if (text.length > MAX_READ_LINE_CHARS) return verdict(section === 'steps' ? 'out' : 'check');
     const heading = headingOf(folded);
     if (heading) {
       section = heading.section;

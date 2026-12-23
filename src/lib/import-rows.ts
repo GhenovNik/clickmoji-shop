@@ -36,13 +36,15 @@ export function previewRows(
   former: PreviewRow[],
   newKey: () => number
 ): PreviewRow[] {
-  const kept = new Map<number, PreviewRow[]>();
-  for (const row of former) kept.set(row.origin, [...(kept.get(row.origin) ?? []), row]);
+  const lines = new Map<number, PreviewRow[]>();
+  for (const row of former) lines.set(row.origin, [...(lines.get(row.origin) ?? []), row]);
+  const kept = new Map<string, PreviewRow[][]>();
+  for (const rows of [...lines.values()].reverse()) {
+    kept.set(rows[0].source, [...(kept.get(rows[0].source) ?? []), rows]);
+  }
   return parseImportText(text).flatMap(({ text: source }, origin) => {
-    const [same] = [...kept].find(([, [row]]) => row.source === source) ?? [];
-    if (same === undefined) return [{ key: newKey(), origin, source, text: source }];
-    const rows = kept.get(same) ?? [];
-    kept.delete(same);
+    const rows = kept.get(source)?.pop();
+    if (!rows) return [{ key: newKey(), origin, source, text: source }];
     return rows.map((row) => ({ ...row, origin }));
   });
 }

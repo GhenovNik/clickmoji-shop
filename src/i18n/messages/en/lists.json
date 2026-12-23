@@ -58,6 +58,7 @@
     "import": "Import",
     "review": "Check the lines",
     "noLines": "The text has no lines with items.",
+    "textTooLong": "The text is longer than {max} characters. Paste only the list or the recipe.",
     "previewTitle": "Check how the lines were read",
     "previewCount": "Lines selected: {count} of {total}",
     "backToText": "Back to the text",

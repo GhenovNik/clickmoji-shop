@@ -8,7 +8,7 @@ import { usePictureText } from '@/hooks/usePictureText';
 import type { Locale } from '@/i18n/config';
 import { PendingEmojiActions } from '@/components/products/PendingEmojiActions';
 import Modal, { ModalBody, ModalFooter } from '@/components/ui/Modal';
-import { MAX_IMPORT_TEXT_CHARS, parseImportText } from '@/lib/import-lines';
+import { MAX_IMPORT_TEXT_CHARS, MAX_REVIEW_TEXT_CHARS, parseImportText } from '@/lib/import-lines';
 import {
   newImportRequestId,
   type ImportedProduct,
@@ -269,6 +269,10 @@ export default function ImportListModal({
   const handleReview = (e: React.FormEvent) => {
     e.preventDefault();
     if (busy) return;
+    if (text.length > MAX_REVIEW_TEXT_CHARS) {
+      setError(t('importModal.textTooLong', { max: MAX_REVIEW_TEXT_CHARS }));
+      return;
+    }
     const next = previewRows(text, former, newKey);
     setError(
       next.length > 0 ? '' : t(text.trim() ? 'importModal.noLines' : 'importModal.emptyText')

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { localizedName } from './catalog-name';
 import {
   importLineAt,
   noteFor,
@@ -6,6 +7,7 @@ import {
   parseImportText,
   readIngredients,
 } from './import-lines';
+import { ANIMALS } from './import-words';
 
 describe('parseImportLine (AGE-1979, FR-9)', () => {
   it.each([
@@ -78,12 +80,22 @@ describe('the line under the caret', () => {
 });
 
 describe('cuts of meat (AGE-2096, FR-5)', () => {
+  it('names the animals as the catalogue does', () => {
+    for (const { names } of ANIMALS) {
+      expect(localizedName({ name: names.ru, nameEn: names.en }, 'es')).toBe(names.es);
+    }
+  });
+
   it.each([
     ['свиная шея 600 г', 'Свинина', 'шея, 600 г', ['Свинина', 'Pork', 'Шея', 'Neck']],
     ['Pork neck 600 g', 'Pork', 'neck, 600 g', ['Свинина', 'Pork', 'Шея', 'Neck']],
     ['600 g de cuello de cerdo', 'Cerdo', 'cuello, 600 g', ['Cerdo', 'Cuello']],
     ['Говяжья вырезка 1 кг', 'Говядина', 'вырезка, 1 кг', ['Говяжья вырезка']],
     ['Lamb leg', 'Lamb', 'leg', ['Lamb', 'Leg']],
+    ['cuello de res 600 g', 'Carne de res', 'cuello, 600 g', ['Carne de res', 'Cuello']],
+    ['cuello de carne de res 600 g', 'Carne de res', 'cuello, 600 g', ['Res', 'Cuello']],
+    ['Carne de res cuello 600 g', 'Carne de res', 'cuello, 600 g', ['Res', 'Cuello']],
+    ['paleta de ternera 1 kg', 'Carne de res', 'paleta, 1 kg', ['Ternera', 'Paleta']],
   ])('"%s": the note keeps the cut only beside the animal itself', (text, animal, note, whole) => {
     const line = parseImportLine(text);
     expect(Object.values(line.cut!.animal)).toContain(animal);
@@ -110,6 +122,8 @@ describe('cuts of meat (AGE-2096, FR-5)', () => {
     'Turkey neck',
     'Pork and beef ribs',
     'Pork neck soup',
+    'Carne molida de res',
+    'Hígado de res',
     'Hígado de pollo',
     'Carne picada de cerdo',
   ])('"%s" is not one of them', (text) => {
@@ -117,6 +131,32 @@ describe('cuts of meat (AGE-2096, FR-5)', () => {
     expect(line.cut).toBeUndefined();
     expect(noteFor(line, '1 кг', ['Свинина'])).toBe('1 кг');
   });
+});
+
+it.each([
+  ['молоко 2 л, сыр 5OO г; хлеб', [false, true, false], 'Сыр 5OO г'],
+  ['lO eggs, milk 1 l', [true, false], 'lO eggs'],
+  ['leche 0,ЗЗ l, pan', [true, false], 'Leche 0,ЗЗ l'],
+])('marks the part with the misread number in "%s"', (text, marks, name) => {
+  const line = parseImportLine(text);
+  expect(line.unclear).toBe(true);
+  expect(line.parts.map(({ unclear }) => !!unclear)).toEqual(marks);
+  const { name: read, note } = line.parts[marks.indexOf(true)];
+  expect([read, note]).toEqual([name, undefined]);
+});
+
+it('does not take a very long line to pieces: it stays whole and marked', () => {
+  const text = 'ст '.repeat(6_000);
+  const started = performance.now();
+  const lines = parseImportText(`молоко\n${text}`);
+  const verdicts = readIngredients(lines);
+  expect(performance.now() - started).toBeLessThan(200);
+  expect(lines[1]).toEqual({ text: text.trim(), name: text.trim(), unclear: true, parts: [] });
+  expect(verdicts[1]).toEqual({ out: false, check: true });
+  // The longest line that is read, as many times as one pasted text may hold it.
+  const again = performance.now();
+  readIngredients(parseImportText(`${text.slice(0, 990)}\n`.repeat(20)));
+  expect(performance.now() - again).toBeLessThan(1_000);
 });
 
 it('reads the longest line without a delay, whatever it repeats', () => {

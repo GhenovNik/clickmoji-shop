@@ -113,6 +113,7 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
       },
     });
   const pork = ['Свинина', 'Pork', 'Cerdo'];
+  const beef = ['Говядина', 'Beef', 'Carne de res'];
   const chicken = ['Курица', 'Chicken', 'Pollo'];
   const milk = ['Молоко', 'Milk', 'Leche'];
   const eggs = ['Яйца', 'Eggs', 'Huevos'];
@@ -178,6 +179,22 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
       await screen.findByText(copy().doneTitle);
       expect(await items()).toEqual([['Свинина', 'Шея', note.split(', ')[1]]]);
     });
+
+    it.each(['cuello de res 600 g', 'cuello de carne de res 600 g', 'cuello de ternera 600 g'])(
+      '"%s" is the beef of the catalogue',
+      async (text) => {
+        locale = 'es';
+        await product(beef);
+        await product(pork);
+        open(text);
+        review();
+        expect(firstRow().getByText(/Carne de res/)).toHaveTextContent('cuello, 600 g');
+        press(copy().import);
+        await screen.findByText(copy().doneTitle);
+        expect(await items()).toEqual([['Говядина', null, 'cuello, 600 g']]);
+        expect(provider.prompts).toEqual([]);
+      }
+    );
 
     it('a card with the words as typed goes before both', async () => {
       await product(pork, ['Шея', 'Neck', 'Cuello']);

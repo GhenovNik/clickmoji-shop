@@ -58,6 +58,7 @@
     "import": "Importar",
     "review": "Revisar las líneas",
     "noLines": "El texto no tiene líneas con productos.",
+    "textTooLong": "El texto supera los {max} caracteres. Pega solo la lista o la receta.",
     "previewTitle": "Revisa cómo se han leído las líneas",
     "previewCount": "Líneas elegidas: {count} de {total}",
     "backToText": "Volver al texto",

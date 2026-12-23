@@ -1,6 +1,6 @@
 // One number as people write it in a list or a recipe: 1 000, 1 1/2, 1/2, 1½, ½, 1,5.
 const ONE_NUMBER =
-  /(?:[1-9]\d{0,2}(?:[ \u00a0]\d{3})+(?![\d.,/⁄])|\d+\s+\d+\s*[/⁄]\s*\d+|\d+\s*[/⁄]\s*\d+|\d*\s*[¼-¾⅐-⅞]|\d+(?:[.,]\d+)?)/u
+  /(?:(?<!\p{L}-?)[1-9]\d{0,2}(?:[ \u00a0]\d{3})+(?![\d.,/⁄])|\d+\s+\d+\s*[/⁄]\s*\d+|\d+\s*[/⁄]\s*\d+|\d*\s*[¼-¾⅐-⅞]|\d+(?:[.,]\d+)?)/u
     .source;
 const ABOUT = /(?:(?:[~≈]|(?<!\p{L})(?:по|около|примерно|about|approx\.?|aprox\.?|unos|unas))\s*)?/u
   .source;
@@ -11,7 +11,7 @@ const AMOUNT_WORD = /(?<!\p{L})(?:полтор[аы]|половин[аы]|half(?
 const SPOONS =
   /(?:ст|ч|дес)\.?\s*л(?:ож[а-яё]*)?\.?|(?:столов|чайн|десертн)[а-яё]*\s+лож[а-яё]*|лож(?:к[а-яё]*|ек)|ст|tbsps?|tablespoons?|tsps?|teaspoons?|cucharad(?:it)?as?|cd[ai]?t?as?/u
     .source;
-const QUANTITY_UNITS =
+export const QUANTITY_UNITS =
   SPOONS +
   /|шт|штук[а-яё]*|литр[а-яё]*|л|мл|миллилитр[а-яё]*|кг|килограмм[а-яё]*|кило|мг|гр|грамм[а-яё]*|г|уп|упаков[а-яё]*|пачк[а-яё]*|пачек|бут[а-яё]*|бутыл[а-яё]*|стакан[а-яё]*|бан(?:к[а-яё]*|ок)|зуб(?:(?:чик|ок|ц)[а-яё]*)?|рул(?:он[а-яё]*)?|щепот[а-яё]*|горст[а-яё]*|пуч(?:ок|к)[а-яё]*|голов(?:к[а-яё]*|ок)|дол(?:ьк[а-яё]*|ек)|ломтик[а-яё]*|кус(?:ок|к|оч)[а-яё]*|вет(?:оч|к)[а-яё]*|пакетик[а-яё]*|десят(?:ок|к)[а-яё]*/u
     .source +
@@ -23,7 +23,8 @@ const QUANTITY_UNITS =
 const WHOLE_AMOUNT =
   /(?<!\p{L})(?:щепот(?:ка|ки|ку|очка)|горсть|горстка|пучок|пол-?(?:литр|стакан|кило|банк|пачк|ложк)[а-яё]*|pinch|handful|pizca|puñado|manojo)/u
     .source;
-const ONE_QUANTITY = `(?:(?:(?:${AMOUNT}\\s*|${AMOUNT_WORD})(?:%|${QUANTITY_UNITS})|${WHOLE_AMOUNT})(?!\\p{L}))`;
+/** A quantity with its unit, or an amount that needs no number. */
+export const ONE_QUANTITY = `(?:(?:(?:${AMOUNT}\\s*|${AMOUNT_WORD})(?:%|${QUANTITY_UNITS})|${WHOLE_AMOUNT})(?!\\p{L}))`;
 // "200 g + 50 g" and "1 kg / 2 lb" are kept in one piece. A full stop after a unit ends the piece.
 const QUANTITY_PATTERN = new RegExp(
   `(?<quantity>${ONE_QUANTITY}(?:\\s*[+/]\\s*${ONE_QUANTITY})*)(?:\\.(?=[\\s,;)]|$))?`,
