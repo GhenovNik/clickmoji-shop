@@ -6,6 +6,9 @@
 .pnp.js
 .yarn/install-state.gz
 
+# text recognizer, written by scripts/prepare-ocr.mjs
+/public/ocr-v7/
+
 # testing
 /coverage
 /playwright-report

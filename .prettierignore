@@ -3,6 +3,7 @@ out
 build
 dist
 node_modules
+public/ocr-v7
 coverage
 playwright-report
 test-results

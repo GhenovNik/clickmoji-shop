@@ -22,6 +22,14 @@ Clickmoji Shop is a Next.js App Router application with API routes hosted in the
 - React Query owns server-backed lists, products, favorites, and list items; Zustand stores only the
   currently selected list id from navigation context.
 - AI is optional and can be toggled per provider via `AI_PROVIDER`.
+- Text of a list on a photo or a screenshot is recognized in the browser (`src/lib/picture-text.ts`,
+  Tesseract.js). The library is loaded with a dynamic import after a picture was chosen. Its worker,
+  WASM core and language data (about 4.5 MB for one language) come from our own origin:
+  `scripts/prepare-ocr.mjs` copies them from the exactly pinned npm packages to `public/ocr-v7/`
+  before `dev` and `build`, with their licences. The folder is not committed (about 21 MB) and is
+  outside the matcher of `src/proxy.ts`, so these files need no session. A new major version of the
+  recognizer gets a new folder name; the licence texts of the language data and of the libraries
+  linked into the core are kept in `scripts/ocr-licenses/`.
 - Admin tooling is built into `/admin` and enforced by role checks.
 - Auth hardening includes email normalization, password policy, and rate limiting helpers in `src/lib/auth-security.ts`.
 - AI automation is routed through service modules under `src/lib/services`; endpoints handle auth,

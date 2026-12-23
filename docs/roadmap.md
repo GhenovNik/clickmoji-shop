@@ -20,7 +20,7 @@ This roadmap reflects the current codebase and highlights what is planned next.
 - Categories, products, emoji grid browsing
 - Search and autocomplete
 - Favorites with usage tracking
-- Multiple lists, notes, purchase toggles, import from text
+- Multiple lists, notes, purchase toggles, import from text, a photo or a screenshot
 - History persistence in DB with restore/delete flows
 - Admin UI for categories/products/users
 - AI emoji generation, bulk import, smart create

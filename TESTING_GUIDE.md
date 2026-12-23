@@ -64,6 +64,14 @@ different loopback fixture database port (#214), and keep `MODAL_FOOTER_TEST_DAT
 same port. Invalid port values fail closed. Use a free server port (`PLAYWRIGHT_PORT`, default 3000).
 `CI=1` disables reuse of a running server and uses one worker.
 
+The text recognizer of the import window runs for real in `tests/e2e/picture-import.spec.ts`, on the
+synthetic pictures of `tests/e2e/fixtures/pictures` (drawn by `make.mjs` there). CI runs it in
+Chromium. Run it in WebKit, the closest automated check for Safari, after a change of the recognizer:
+
+```bash
+CI=1 npx playwright test tests/e2e/picture-import.spec.ts --project=picture-webkit
+```
+
 When bundled Chromium is unavailable locally, use an installed Chrome binary:
 
 ```bash
