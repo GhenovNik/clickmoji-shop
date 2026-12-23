@@ -214,40 +214,43 @@ describe('the note beside a card', () => {
     ['Свиная шея 6OO г', 'Мясо', 'Свиная шея 6OO г'],
     ['Свиная шея 600 г', 'Шея', 'Свиная шея 600 г'],
     ['Свиная шея 600 г', 'Свинина копчёная', 'Свиная шея 600 г'],
-    // A number is in the note unless the card is named with it.
-    ['Молоко 5OO мл', 'Молоко 5OO мл', '5OO мл'],
-    ['Молоко 5OO мл 5OO мл', 'Молоко 5OO мл', '5OO мл, 5OO мл'],
-    ['Milk 2 l', 'Milk 1 l', '2 l'],
+    // Beside a name with a digit the note is the whole line, unless the line is the name.
+    ['Молоко 5OO мл', 'Молоко 5OO мл', undefined],
+    ['Молоко 5OO мл 5OO мл', 'Молоко 5OO мл', 'Молоко 5OO мл 5OO мл'],
+    ['Milk 2 l', 'Milk 1 l', 'Milk 2 l'],
     ['Milk 2 |', 'Milk', '2 |'],
     ['Leche 21', 'Leche', '21'],
-    ['Сливки 20% 200 мл', 'Сливки 20%', '200 мл'],
-    ['7 Up Zero 500 ml', '7 Up Zero', '500 ml'],
+    ['Сливки 20% 200 мл', 'Сливки 20%', 'Сливки 20% 200 мл'],
+    ['7 Up Zero 500 ml', '7 Up Zero', '7 Up Zero 500 ml'],
     // A box to tick is a list marker, and a picture is no word.
     ['☐ Молоко 2 л', 'Молоко', '2 л'],
     ['✓ Молоко 1', 'Молоко', '1'],
     ['🍎 Яблоки ❤️ 1 кг', 'Яблоки', '1 кг'],
-    ['7 Up 7', '7 Up', '7'],
-    ['Молоко 3,2% 1 л', 'Молоко 3 2', '3,2%, 1 л'],
-    // Only literally the same name has the number: its signs, its order, each as often.
-    ['Milk 1,5 l', 'Milk 5,1 l', '1,5 l'],
-    ['Milk 1,5 l', 'Milk 1.5 l', '1,5 l'],
-    ['Milk 1/2', 'Milk 2/1', '1/2'],
-    ['Milk 2–3', 'Milk 3–2', '2–3'],
-    ['Milk 2 l 3 l', 'Milk 3 l 2 l', '2 l, 3 l'],
-    ['Milk 2 l 2 l', 'Milk 2 l', '2 l'],
-    ['Milk 3.2', 'Milk 2.3', '3.2'],
+    ['7 Up 7', '7 Up', '7 Up 7'],
+    ['Молоко 3,2% 1 л', 'Молоко 3 2', 'Молоко 3,2% 1 л'],
+    ['Milk 1,5 l', 'Milk 5,1 l', 'Milk 1,5 l'],
+    ['Milk 1,5 l', 'Milk 1.5 l', 'Milk 1,5 l'],
+    ['Milk 1/2', 'Milk 2/1', 'Milk 1/2'],
+    ['Milk 2–3', 'Milk 3–2', 'Milk 2–3'],
+    ['Milk 2 l 3 l', 'Milk 3 l 2 l', 'Milk 2 l 3 l'],
+    ['Milk 2 l 2 l', 'Milk 2 l', 'Milk 2 l 2 l'],
+    ['Milk 3.2', 'Milk 2.3', 'Milk 3.2'],
     ['MILK  2 L', 'milk 2 l', undefined],
-    ['Milk 2–3 l', 'Milk 2', '2–3 l'],
-    ['Milk 1 1/2 l', 'Milk 1', '1 1/2 l'],
-    ['Milk 1 000 g', 'Milk 1', '1 000 g'],
-    ['Milk 2x500 ml', 'Milk 2', '2x500 ml'],
-    ['Formula 1 500 g', 'Formula 1', '500 g'],
-    ['Coffee 3 in 1 - 200 g', 'Coffee 3 in 1', '200 g'],
+    ['Milk 2–3 l', 'Milk 2', 'Milk 2–3 l'],
+    ['Milk 1 1/2 l', 'Milk 1', 'Milk 1 1/2 l'],
+    ['Milk 1 000 g', 'Milk 1', 'Milk 1 000 g'],
+    ['Milk 2x500 ml', 'Milk 2', 'Milk 2x500 ml'],
+    ['Milk 1 200 ml', 'Milk 1', 'Milk 1 200 ml'],
+    ['1. Milk 1 200 ml', 'Milk 1', 'Milk 1 200 ml'],
+    ['Milk 1 000 ml', 'Milk', '1 000 ml'],
+    ['Milk 7 901 234 ml', 'Milk', '7 901 234 ml'],
+    ['Formula 1 500 g', 'Formula 1', 'Formula 1 500 g'],
+    ['Coffee 3 in 1 - 200 g', 'Coffee 3 in 1', 'Coffee 3 in 1 - 200 g'],
     ['7 Up', '7 Up', undefined],
-    ['7 Up 500 ml', '7 Up', '500 ml'],
+    ['7 Up 500 ml', '7 Up', '7 Up 500 ml'],
     ['Omega 3', 'Omega 3', undefined],
-    ['Diet 7 Up 2 l', 'Diet 7 Up', '2 l'],
-    ['4 cheese pizza', 'Pizza 4 cheese', '4'],
+    ['Diet 7 Up 2 l', 'Diet 7 Up', 'Diet 7 Up 2 l'],
+    ['4 cheese pizza', 'Pizza 4 cheese', '4 cheese pizza'],
     // A name is recognized as a whole or not at all, by the words the search takes for the same.
     ['Картошка 2 кг', 'Картофель', '2 кг'],
     ['Морская соль 1 кг', 'Соль морская', '1 кг'],
@@ -258,9 +261,9 @@ describe('the note beside a card', () => {
     ['2 шт', 'Молоко', '2 шт'],
     // A number the rules leave among the words counts as one of them, and so does a sign.
     ['Кофе 3 в 1', 'Кофе', 'Кофе 3 в 1'],
-    ['Кофе 3 в 1 20 шт', 'Кофе 3 в 1', '20 шт'],
+    ['Кофе 3 в 1 20 шт', 'Кофе 3 в 1', 'Кофе 3 в 1 20 шт'],
     ['Мука 00 (белая) 1 кг', 'Мука', '00, белая, 1 кг'],
-    ['7up (лимон) 2 шт', '7up', 'лимон, 2 шт'],
+    ['7up (лимон) 2 шт', '7up', '7up (лимон) 2 шт'],
     ['Витамин B12 (капли) 1 шт', 'Витамин', 'Витамин B12 (капли) 1 шт'],
     ['Salt 1/2 (to taste) 1/2', 'Salt', 'Salt 1/2 (to taste) 1/2'],
     ['Молоко 90 ₽ 1 л', 'Молоко', 'Молоко 90 ₽ 1 л'],
@@ -276,12 +279,22 @@ describe('the note beside a card', () => {
 
   it('keeps a number that is in one name of the product and not in another', () => {
     const line = parseImportLine('Молоко 2 л');
-    expect(noteFor(line, ['Молоко 2 л', 'Milk'])).toBe('2 л');
-    expect(noteFor(line, ['Молоко 2 л', 'Milk 2 l'])).toBeUndefined();
-    expect(noteFor(parseImportLine('Milk 1,5 l'), ['Milk 1,5 l', 'Milk 5,1 l'])).toBe('1,5 l');
-    expect(noteFor(parseImportLine('Milk 2 l'), ['Milk 2 l', 'Milk'])).toBe('2 l');
-    // A product and its variant are shown together.
-    expect(noteFor(line, ['Молоко', '2 л', 'Молоко 2 л'])).toBeUndefined();
+    expect(noteFor(line, ['Молоко 2 л', 'Milk'])).toBe('Молоко 2 л');
+    expect(noteFor(parseImportLine('Milk 1,5 l'), ['Milk 1,5 l', 'Milk 5,1 l'])).toBe('Milk 1,5 l');
+    expect(noteFor(parseImportLine('Milk 2 l'), ['Milk 2 l', 'Milk'])).toBe('Milk 2 l');
+  });
+
+  it.each<[string, string[], string | undefined]>([
+    ['Milk 2 l', ['Молоко 2 кг', 'Milk 2 l', 'Leche 2 g'], 'Milk 2 l'],
+    ['Milk 2 l', ['Молоко 2 л', 'Milk 2 l', 'Leche 2 l'], 'Milk 2 l'],
+    ['Milk 2 l', ['Молоко 2 l', 'Milk 2 l', 'Leche 2 l'], undefined],
+    ['7 Up', ['7 Up', '7 Up', '7 up'], undefined],
+    ['Omega 3', ['Омега 3', 'Omega 3', 'Omega 3'], undefined],
+    ['Chocolate 70%', ['Шоколад 70%', 'Chocolate 70%', 'Chocolate amargo 70%'], undefined],
+    // No dictionary of units and words: a repeat is accepted, a loss is not.
+    ['Coffee 3 in 1', ['Кофе 3 в 1', 'Coffee 3 in 1', 'Café 3 en 1'], 'Coffee 3 in 1'],
+  ])('"%s" needs no note only with the same quantity in each name: %j', (text, names, note) => {
+    expect(noteFor(parseImportLine(text), names)).toBe(note);
   });
 
   it('does not make a line with a misread number look for a card of the animal by itself', () => {
@@ -313,29 +326,89 @@ describe('the addition of the AI', () => {
     ['Milk 2–3 l', 'Milk', '3 l', '2–3 l, 3 l'],
     ['Milk 20%', 'Milk', '20', '20%, 20'],
     ['Milk 1,5 l (cold)', 'Milk', '1,5 L; cold', '1,5 l, cold'],
+    // An older window sends the whole note back.
+    ['Milk 1 200 ml', 'Milk 1', 'Milk 1 200 ml, cold', 'Milk 1 200 ml, cold'],
+    ['1. Milk 1 200 ml', 'Milk 1', 'Milk 1 200 ml, cold', 'Milk 1 200 ml, cold'],
+    ['Milk 1 200 ml', 'Milk 1', '1 200 ml', 'Milk 1 200 ml'],
   ])('stands behind the note of "%s"', (text, card, addition, note) => {
     expect(noteFor(parseImportLine(text), [card], addition)).toBe(note);
   });
 });
 
 describe('the numbers of a line are in every name of the card or in the note', () => {
-  it('the check itself sees another order, other signs and a missing repeat', () => {
-    expect(lostNumbers('Milk 1,5 l', '', ['Milk 5,1 l'])).toEqual(['1,5']);
-    expect(lostNumbers('Milk 1/2', '', ['Milk 2/1'])).toEqual(['1/2']);
-    expect(lostNumbers('Milk 2–3', '3 l', ['Milk 2'])).toEqual(['2–3']);
-    expect(lostNumbers('Milk 1 1/2 l', '1/2 l', ['Milk 1'])).toEqual(['1 1/2']);
-    expect(lostNumbers('Milk 2 l 3 l', '', ['Milk 3 l 2 l'])).toHaveLength(1);
-    expect(lostNumbers('Milk 2 l 3 l', '3 l, 2 l', ['Milk'])).toHaveLength(1);
-    expect(lostNumbers('Milk 2 l 2 l', '2 l', ['Milk'])).toEqual(['2']);
-    expect(lostNumbers('Milk 2 l', '', ['Молоко 2 л', 'Milk'])).toEqual(['2']);
-    expect(lostNumbers('7 Up 7', '7', ['7 Up'])).toEqual([]);
-    expect(lostNumbers('Milk 2 l 3 l', '3 l', ['Milk 2 l'])).toEqual([]);
+  it.each<[string, string, string[], string[]]>([
+    // A quantity is one piece: with its thousands, its signs and the word behind it.
+    ['Milk 1 200 ml', '200 ml', ['Milk 1'], ['1 200 ml']],
+    ['Milk 7 901 234 ml', '901 234 ml', ['Milk 7'], ['7 901 234 ml']],
+    ['Milk 1 1/2 l', '1/2 l', ['Milk 1'], ['1 1/2 l']],
+    ['Milk 2–3 l', '3 l', ['Milk 2'], ['2–3 l']],
+    ['Milk 2 - 3 l', '3 l', ['Milk 2'], ['2 - 3 l']],
+    ['Milk 2 l', '2', ['Milk'], ['2 l']],
+    ['Milk 20%', '20', ['Milk'], ['20%']],
+    // The same number is not the same quantity.
+    ['Milk 2 l', '', ['Milk 2 l', 'Молоко 2 кг', 'Leche 2 g'], ['2 l']],
+    ['Milk 2 l', '', ['Milk 2 l', 'Молоко'], ['2 l']],
+    ['Milk 2 l', '2 kg', ['Milk'], ['2 l']],
+    // Another order, other signs, a missing repeat.
+    ['Milk 1,5 l', '', ['Milk 5,1 l'], ['1,5 l']],
+    ['Milk 1,5 l', '1.5 l', ['Milk'], ['1,5 l']],
+    ['Milk 1/2', '', ['Milk 2/1'], ['1/2']],
+    ['Milk 2 l 3 l', '3 l, 2 l', ['Milk'], ['3 l']],
+    ['Milk 2 l 2 l', '2 l', ['Milk'], ['2 l']],
+    // Put together from the name and the note, though each piece is there.
+    ['7 Up 500 ml', '500 ml', ['7 Up'], ['7 up']],
+    // Nothing is lost.
+    ['Milk 1 200 ml', 'Milk 1 200 ml', ['Milk 1'], []],
+    ['Milk 1 020 ml', '1 020 ml', ['Milk'], []],
+    ['Milk 2 l', 'Milk 2 l', ['Milk 2 l', 'Молоко 2 кг'], []],
+    ['7 Up', '', ['7 Up', '7 up'], []],
+    ['Milk 2 l', 'cold', ['Milk 2 l', 'Leche 2 l'], []],
+    ['Omega 3', '', ['Омега 3', 'Omega 3'], []],
+    ['2 pork neck', '2, neck', ['Pork'], []],
+  ])('the check itself: "%s" with the note "%s" on %j', (line, note, names, lost) => {
+    expect(lostNumbers(line, note, names)).toEqual(lost);
   });
 
   const amounts = {
-    ru: ['2 л', '1/2', '2–3', '1,5 л', '2 л 3 л', '1 1/2 л', '3.2', '20% 1 л', '5OO мл 2 л'],
-    en: ['2 l', '1/2', '2–3', '1.5 l', '2 l 3 l', '1 1/2 l', '3.2', '20% 1 l', '5OO ml 2 l'],
-    es: ['2 l', '1/2', '2–3', '1,5 l', '2 l 3 l', '1 1/2 l', '3.2', '20% 1 l', '5OO ml 2 l'],
+    ru: [
+      '2 л',
+      '1/2',
+      '2–3',
+      '1,5 л',
+      '2 л 3 л',
+      '1 1/2 л',
+      '3.2',
+      '20% 1 л',
+      '5OO мл 2 л',
+      '1 200 мл',
+      '7 901 234 мл',
+    ],
+    en: [
+      '2 l',
+      '1/2',
+      '2–3',
+      '1.5 l',
+      '2 l 3 l',
+      '1 1/2 l',
+      '3.2',
+      '20% 1 l',
+      '5OO ml 2 l',
+      '1 200 ml',
+      '7 901 234 ml',
+    ],
+    es: [
+      '2 l',
+      '1/2',
+      '2–3',
+      '1,5 l',
+      '2 l 3 l',
+      '1 1/2 l',
+      '3.2',
+      '20% 1 l',
+      '5OO ml 2 l',
+      '1 200 ml',
+      '7 901 234 ml',
+    ],
   };
   it.each(['ru', 'en', 'es'] as const)(
     'for the whole catalogue in %s',
@@ -352,6 +425,11 @@ describe('the numbers of a line are in every name of the card or in the note', (
             all.map((name) => `${rearranged(amount)} ${name}`),
             all.map((name) => `${name} ${amount.match(/\d+/)?.[0]}`),
             [`${own.ru} ${amount}`, own.en, own.es],
+            // The number is the same in each language, the unit is not.
+            all.map(
+              (name, at) => `${name} ${amount.replace(/\p{L}+$/u, '')} ${['l', 'кг', 'g'][at]}`
+            ),
+            [`${own.ru} ${amount}`, `${own.en} ${amount.replace(/\p{L}+$/u, 'kg')}`, own.es],
           ];
           for (const typed of [`${own[language]} ${amount}`, `${amount} ${own[language]}`]) {
             const line = parseImportLine(typed);
@@ -364,7 +442,7 @@ describe('the numbers of a line are in every name of the card or in the note', (
           }
         }
       }
-      expect(tried).toBe(catalogue.length * 9 * 2 * 6);
+      expect(tried).toBe(catalogue.length * 11 * 2 * 8);
       expect(report(problems)).toEqual(nothing);
     },
     300_000

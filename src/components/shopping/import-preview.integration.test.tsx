@@ -370,7 +370,7 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
       const [first, amount] = digits[language];
       const expected = [
         ['Молоко', null, first.replace(/^\S+ /, '')],
-        [name, null, amount],
+        [name, null, `${name} ${amount}`],
       ];
       const text = `${first}${sign} ${name} ${amount}`;
       await product(milk);
@@ -401,26 +401,28 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
         ['1,5 l', '5,1 l'],
         ['1/2', '2/1'],
         ['2–3', '3–2'],
-        ['2 l 3 l', '3 l 2 l', '2 l, 3 l'],
+        ['2 l 3 l', '3 l 2 l'],
         ['3.2', '2.3'],
       ].map((pair) => {
-        const [typed, own, note = typed] = pair.map((one) =>
+        const [typed, own] = pair.map((one) =>
           language === 'ru' ? one.replaceAll('l', 'л') : one
         );
-        return [language, typed, own, note] as const;
+        return [language, typed, own] as const;
       })
     );
     it.each(orders)('%s: "%s" on a card with "%s" stays in the note', async (...given) => {
-      const [language, typed, own, note] = given;
+      const [language, typed, own] = given;
       locale = language;
       const name = digits[language][0].split(' ')[0];
+      const note = `${name} ${typed}`;
       const names = milk.map((one) => `${one} ${own}`);
       await product(names);
       const row = () => screen.getAllByRole('listitem')[0].querySelector('p')?.textContent;
-      // The import finds the card by itself.
+      // The import finds the card by itself; before that the row knows only the line.
       open(`${name} ${typed}`);
       review();
-      await waitFor(() => expect(row()).toBe(`${name} — ${note}`));
+      const read = typed.replace(/^(2 \S+) 3/, '$1, 3');
+      await waitFor(() => expect(row()).toBe(`${name} — ${read}`));
       press(copy().import);
       await screen.findByText(copy().doneTitle);
       expect(await items()).toEqual([[names[0], null, note]]);
@@ -452,6 +454,45 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
       expect(provider.prompts).toEqual([]);
     });
 
+    // The review of d05041e: a quantity is whole in the note, or the name says it in every language.
+    const pieces = (['ru', 'en', 'es'] as const).flatMap((language) => {
+      const at = ['ru', 'en', 'es'].indexOf(language);
+      const ml = language === 'ru' ? 'мл' : 'ml';
+      const thousands = ['1 200', '1 250', '2 345', '7 901 234', '1 000'].map((number) => {
+        const own = milk.map((one) => `${one} ${number[0]}`);
+        return [language, `${milk[at]} ${number} ${ml}`, own] as const;
+      });
+      const own = ['Молоко 2 кг', 'Milk 2 l', 'Leche 2 g'];
+      return [...thousands, [language, own[at], own] as const];
+    });
+    it.each(pieces)('%s: "%s" beside %j is shown whole', async (language, text, own) => {
+      locale = language;
+      const at = ['ru', 'en', 'es'].indexOf(language);
+      await product([...own]);
+      const row = () => screen.getAllByRole('listitem')[0].querySelector('p')?.textContent;
+      const stored = [own[0], null, text];
+      // The import finds the card by itself.
+      open(text);
+      review();
+      press(copy().import);
+      await screen.findByText(copy().doneTitle);
+      expect(await items()).toEqual([stored]);
+      cleanup();
+      // The person takes the card, and the first answer is lost on its way.
+      searchFor = own[at];
+      loseAnswer = true;
+      open(text);
+      review();
+      await takeCard(own[at]);
+      expect(row()).toBe(`${own[at]} — ${text}`);
+      press(copy().import);
+      await screen.findByText(copy().outcomeUnknown);
+      press(new RegExp(copy().parseAgain));
+      await screen.findByText(copy().doneTitle);
+      expect(await items()).toEqual([stored, stored]);
+      expect(provider.prompts).toEqual([]);
+    });
+
     it.each(['7 Up', 'Omega 3'])('"%s" gets no note of its own number', async (name) => {
       await product([name, name, name]);
       open(name);
@@ -468,7 +509,9 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
       review();
       press(copy().import);
       fireEvent.click(await screen.findByRole('button', { name: copy().splitParts }));
-      await waitFor(async () => expect(await items()).toEqual([['7 Up Zero', null, '500 мл']]));
+      await waitFor(async () =>
+        expect(await items()).toEqual([['7 Up Zero', null, '7 Up Zero 500 мл']])
+      );
       expect(provider.prompts).toEqual([]);
     });
 
@@ -477,13 +520,13 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
       open('Diet 7 Up 2 l');
       review();
       await takeCard('Diet 7 Up');
-      expect(screen.getAllByRole('listitem')[0]).toHaveTextContent('Diet 7 Up — 2 l');
+      expect(screen.getAllByRole('listitem')[0]).toHaveTextContent('Diet 7 Up — Diet 7 Up 2 l');
       cleanup();
       open('Diet 7 Up 2 l');
       review();
       press(copy().import);
       await screen.findByText(copy().doneTitle);
-      expect(await items()).toEqual([['Diet 7 Up', null, '2 l']]);
+      expect(await items()).toEqual([['Diet 7 Up', null, 'Diet 7 Up 2 l']]);
       expect(provider.prompts).toEqual([]);
     });
   });
@@ -568,7 +611,7 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
 
     const long = `Молоко (${'ж'.repeat(1050)}) 2 л`;
     it.each([
-      ['the same number twice', 'Молоко 5OO мл 5OO мл', 'Молоко 5OO мл', '5OO мл, 5OO мл'],
+      ['the same number twice', 'Молоко 5OO мл 5OO мл', 'Молоко 5OO мл', 'Молоко 5OO мл 5OO мл'],
       ['a line too long to be read', long, 'Молоко', long],
       ['a word the card does not say', 'Молоко фермерское 1 л', 'Молоко', 'Молоко фермерское 1 л'],
       ['a bar behind the number', 'Молоко 2 |', 'Молоко', '2 |'],

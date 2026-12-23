@@ -111,7 +111,19 @@ const WORDS: Record<
       { ru: 'Соль морская', en: 'Sea salt', es: 'Sal marina' },
     ],
     extra: 'фермерское',
-    amounts: ['2 л', '1/2 стакана', '2–3 шт', '1,5 кг', '600 г', '7', '2 л 3 л', '1 1/2 л', '3.2'],
+    amounts: [
+      '2 л',
+      '1/2 стакана',
+      '2–3 шт',
+      '1,5 кг',
+      '600 г',
+      '7',
+      '2 л 3 л',
+      '1 1/2 л',
+      '3.2',
+      '1 200 мл',
+      '7 901 234 мл',
+    ],
     misread: ['5OO мл', '2OO г'],
     taste: 'по вкусу',
     inName: '3 в 1',
@@ -122,7 +134,19 @@ const WORDS: Record<
       { ru: 'Соль морская', en: 'Sea salt', es: 'Sal marina' },
     ],
     extra: 'organic',
-    amounts: ['2 l', '1/2 cup', '2–3 pcs', '1.5 kg', '600 g', '7', '2 l 3 l', '1 1/2 l', '3.2'],
+    amounts: [
+      '2 l',
+      '1/2 cup',
+      '2–3 pcs',
+      '1.5 kg',
+      '600 g',
+      '7',
+      '2 l 3 l',
+      '1 1/2 l',
+      '3.2',
+      '1 200 ml',
+      '7 901 234 ml',
+    ],
     misread: ['5OO ml', '2OO g'],
     taste: 'to taste',
     inName: '3 in 1',
@@ -133,7 +157,19 @@ const WORDS: Record<
       { ru: 'Соль морская', en: 'Sea salt', es: 'Sal marina' },
     ],
     extra: 'fresca',
-    amounts: ['2 l', '1/2 taza', '2–3 uds', '1,5 kg', '600 g', '7', '2 l 3 l', '1 1/2 l', '3.2'],
+    amounts: [
+      '2 l',
+      '1/2 taza',
+      '2–3 uds',
+      '1,5 kg',
+      '600 g',
+      '7',
+      '2 l 3 l',
+      '1 1/2 l',
+      '3.2',
+      '1 200 ml',
+      '7 901 234 ml',
+    ],
     misread: ['5OO ml', '2OO g'],
     taste: 'al gusto',
     inName: '3 en 1',
@@ -206,6 +242,7 @@ const LINES: Record<string, (name: string, language: Language, roll: Dice) => st
   '2000 characters': (name, language, { of }) => filled(name, of(WORDS[language].misread), 2000),
 };
 
+const OTHER_UNIT: Names = { ru: 'кг', en: 'oz', es: 'mg' };
 type Card = { product: Names; variant?: Names };
 /** The line itself as a name; a long one gives only the name. */
 const namedAs = (own: Names, language: Language, text: string) =>
@@ -232,6 +269,12 @@ const CARDS: Record<string, (own: Names, language: Language, text: string) => Ca
   }),
   'its numbers in one language only': (own, language, text) => ({
     product: { ...own, ru: namedAs(own, language, text).ru },
+  }),
+  'the number with its unit in one language only': (own, language, text) => ({
+    product: each((one) => {
+      const name = namedAs(own, language, text)[one];
+      return one === language ? name : name.replace(/(\d)(?: \p{L}+)?$/u, `$1 ${OTHER_UNIT[one]}`);
+    }),
   }),
   'the beginning of its number': (own, _language, text) => ({
     product: each((one) => `${own[one]} ${text.match(/\d+/)?.[0] ?? ''}`.trim()),
@@ -317,14 +360,19 @@ describe.skipIf(!url)('FR-9: a written row keeps the line, on PostgreSQL', () =>
     pick: { productId: id, variantId: variants[0]?.id ?? null },
   });
   type Choice = Omit<ImportLineChoice, 'line'>;
-  async function send(text: string, choice?: Choice, language: Language = 'ru') {
+  async function send(
+    text: string,
+    choice?: Choice,
+    language: Language = 'ru',
+    requestId = newImportRequestId()
+  ) {
     const response = await POST(
       new Request('http://localhost/api/lists/import-text', {
         method: 'POST',
         headers: { 'content-type': 'application/json', cookie: `NEXT_LOCALE=${language}` },
         body: JSON.stringify({
           listId,
-          requestId: newImportRequestId(),
+          requestId,
           text,
           ...(choice && { choices: [{ line: 0, ...choice }] }),
         }),
@@ -457,7 +505,7 @@ describe.skipIf(!url)('FR-9: a written row keeps the line, on PostgreSQL', () =>
           ? ['its piece']
           : [
               ...lost(own, [note ?? ''], [names]),
-              ...lostNumbers(withoutSigns(own), note ?? '', shown),
+              ...lostNumbers(withoutSigns(own), note ?? '', shown.map(withoutSigns)),
             ];
       return left.length > 0
         ? [`${name} | ${note?.slice(0, 60)}: lost ${left.join(' ').slice(0, 60)}`]
@@ -582,7 +630,9 @@ describe.skipIf(!url)('FR-9: a written row keeps the line, on PostgreSQL', () =>
         const all = written.flatMap((one) => one.rows);
         if (all.length === 0) problems.push(`${language}, ${way}: "${text}" -> nothing written`);
         for (const { note, shown } of all) {
-          const left = lostNumbers(withoutSigns(text), note ?? '', shown).join(' ');
+          const left = lostNumbers(withoutSigns(text), note ?? '', shown.map(withoutSigns)).join(
+            ' '
+          );
           if (!left) continue;
           problems.push(
             `${language}, ${way}: "${text}" + "${card.product[language]}" -> "${note}": lost ${left}`
@@ -607,16 +657,17 @@ describe.skipIf(!url)('FR-9: a written row keeps the line, on PostgreSQL', () =>
         ['1,5 l', '5,1 l'],
         ['1/2', '2/1'],
         ['2–3', '3–2'],
-        ['2 l 3 l', '3 l 2 l', '2 l, 3 l'],
+        ['2 l 3 l', '3 l 2 l'],
         ['3.2', '2.3'],
       ].map((pair) => {
-        const [typed, own, note = typed] = pair.map((one) => one.replaceAll('l', units[language]));
-        return [language, typed, own, note] as const;
+        const [typed, own] = pair.map((one) => one.replaceAll('l', units[language]));
+        return [language, typed, own] as const;
       })
     );
     const milk = WORDS.ru.products[0];
-    it.each(cases)('%s: "%s" on a card with "%s"', async (language, typed, own, note) => {
+    it.each(cases)('%s: "%s" on a card with "%s"', async (language, typed, own) => {
       const text = `${milk[language]} ${typed}`;
+      const note = text;
       const card = await addProduct({ product: each((one) => `${milk[one]} ${own}`) });
       // The search finds the card by itself, a person takes it, the AI names it, the rules divide.
       await send(text, undefined, language);
@@ -646,13 +697,118 @@ describe.skipIf(!url)('FR-9: a written row keeps the line, on PostgreSQL', () =>
     });
   });
 
+  describe('the examples of the review of d05041e: a quantity is one piece', () => {
+    const milk = WORDS.ru.products[0];
+    const unit: Names = { ru: 'мл', en: 'ml', es: 'ml' };
+    const numbered = (own: string) => each((one) => `${milk[one]} ${own}`);
+    const same = (own: string) => each(() => own);
+    const thousands = LANGUAGES.flatMap((language) =>
+      ['1 200', '1 250', '2 345', '7 901 234', '1 000'].map((number) => {
+        const [first] = number.split(' ');
+        const quantity = `${number} ${unit[language]}`;
+        return [language, quantity, numbered(first), same(first)] as const;
+      })
+    );
+    const units = LANGUAGES.map((language) => {
+      const two: Names = { ru: '2 кг', en: '2 l', es: '2 g' };
+      return [language, two[language], each((one) => `${milk[one]} ${two[one]}`), two] as const;
+    });
+    // The language of the list decides which name is shown, so the note must do for all of them.
+    const expectAll = async (text: string, expected: Array<string | null>) => {
+      const written = await rows();
+      expect(written.map(({ note }) => note)).toEqual(expected);
+      const lose = written.flatMap(({ note, shown }) => lostNumbers(text, note ?? '', shown));
+      expect(lose).toEqual([]);
+    };
+
+    it.each([...thousands, ...units])('%s: %s beside %j', async (language, quantity, own, half) => {
+      const text = `${milk[language]} ${quantity}`;
+      const card = pickOf(await addProduct({ product: own }));
+      // The search finds the card by itself; a person takes it; a window sends an old note back.
+      await send(text, undefined, language);
+      await send(text, card, language);
+      await send(text, { ...card, note: '' }, language);
+      await send(text, { ...card, note: quantity }, language);
+      await expectAll(text, Array(4).fill(text));
+      await send(text, { ...card, note: `${quantity}, cold` }, language);
+      expect((await notes()).at(-1)).toBe(`${text}, cold`);
+
+      // The same request again gives the same answer and writes nothing.
+      const id = newImportRequestId();
+      const before = (await rows()).length;
+      const first = await send(text, card, language, id);
+      expect(await send(text, card, language, id)).toEqual(first);
+      expect((await notes()).slice(before)).toEqual([text]);
+
+      // The number is in the variant.
+      await newUser();
+      await send(text, pickOf(await addProduct({ product: milk, variant: half })), language);
+      await expectAll(text, [text]);
+
+      // A new product, by the AI and by the person.
+      await newUser();
+      provider.reply = [entry(own)];
+      for (const issue of await askAi(text, language)) {
+        await send(issue.text, reject(issue), language);
+      }
+      await expectAll(text, [text]);
+      expect(provider.calls).toBe(1);
+      await newUser();
+      const draft = { nameRu: own.ru, nameEn: own.en, categoryId };
+      const seen = await send(text, { single: true, draft }, language);
+      await send(text, reject(seen.issues[0]), language);
+      await expectAll(text, [text]);
+    });
+
+    it.each(units)('%s: %s in a part of a divided line', async (language, quantity, own) => {
+      await addProduct({ product: own });
+      await addProduct({ product: OTHER });
+      const text = `${milk[language]} ${quantity}`;
+      await send(`${text}; ${OTHER[language]} 1 200 ${unit[language]}`, undefined, language);
+      expect(await notes()).toEqual([text, `1 200 ${unit[language]}`]);
+    });
+
+    it.each(LANGUAGES)('%s: a cut, with a number in the name and without', async (language) => {
+      const text = `${CUT[language]} 1 200 g`;
+      const own = each((one) => `${CUT[one]} 1`);
+      await send(text, pickOf(await addProduct({ product: own })), language);
+      await send(text, pickOf(await addProduct({ product: PORK, variant: same('1') })), language);
+      await expectAll(text, [text, text]);
+      await send(text, pickOf(await addProduct({ product: CUT })), language);
+      expect((await notes()).at(-1)).toBe('1 200 g');
+    });
+
+    it.each(LANGUAGES)('%s: thousands beside a name without a number', async (language) => {
+      const card = pickOf(await addProduct({ product: milk }));
+      const typed = ['1 000', '1 020', '1 200', '7 901 234'].map(
+        (one) => `${one} ${unit[language]}`
+      );
+      for (const one of typed) await send(`${milk[language]} ${one}`, card, language);
+      expect(await notes()).toEqual(typed);
+    });
+
+    it('a name that is the line in every language needs no note', async () => {
+      for (const own of [same('7 Up'), { ru: 'Омега 3', en: 'Omega 3', es: 'Omega 3' }]) {
+        const card = pickOf(await addProduct({ product: own }));
+        for (const language of LANGUAGES) await send(own[language], card, language);
+      }
+      expect(await notes()).toEqual(Array(6).fill(null));
+    });
+  });
+
   describe('the examples of the review of b98d47e', () => {
-    it.each<[string, Language, string, string, string]>([
-      ['B1', 'ru', 'Молоко 5OO мл 5OO мл', 'Молоко 5OO мл', '5OO мл, 5OO мл'],
-      ['B1', 'en', 'Milk 5OO ml 5OO ml', 'Milk 5OO ml', '5OO ml, 5OO ml'],
-      ['B1', 'es', 'Leche 5OO ml 5OO ml', 'Leche 5OO ml', '5OO ml, 5OO ml'],
-      ['B1, different numbers', 'ru', 'Молоко 5OO мл 2OO мл', 'Молоко 5OO мл', '5OO мл, 2OO мл'],
-      ['one number', 'ru', 'Молоко 5OO мл', 'Молоко 5OO мл', '5OO мл'],
+    it.each<[string, Language, string, string, string | null]>([
+      ['B1', 'ru', 'Молоко 5OO мл 5OO мл', 'Молоко 5OO мл', 'Молоко 5OO мл 5OO мл'],
+      ['B1', 'en', 'Milk 5OO ml 5OO ml', 'Milk 5OO ml', 'Milk 5OO ml 5OO ml'],
+      ['B1', 'es', 'Leche 5OO ml 5OO ml', 'Leche 5OO ml', 'Leche 5OO ml 5OO ml'],
+      [
+        'B1, different numbers',
+        'ru',
+        'Молоко 5OO мл 2OO мл',
+        'Молоко 5OO мл',
+        'Молоко 5OO мл 2OO мл',
+      ],
+      ['one number', 'ru', 'Молоко 5OO мл', 'Молоко 5OO мл', null],
       ['another word', 'ru', 'Молоко фермерское 1 л', 'Молоко', 'Молоко фермерское 1 л'],
       ['a number of the name', 'ru', 'Кофе 3 в 1', 'Кофе', 'Кофе 3 в 1'],
       ['a bar', 'en', 'Milk 2 |', 'Milk', '2 |'],
@@ -665,15 +821,15 @@ describe.skipIf(!url)('FR-9: a written row keeps the line, on PostgreSQL', () =>
     it('B1: with a variant', async () => {
       const card = { product: each(() => 'Молоко 5OO мл'), variant: each(() => 'Козье') };
       await send('Молоко 5OO мл 5OO мл', pickOf(await addProduct(card)));
-      expect(await notes()).toEqual(['5OO мл, 5OO мл']);
+      expect(await notes()).toEqual(['Молоко 5OO мл 5OO мл']);
     });
 
     it('B1: with a new product of the AI', async () => {
       provider.reply = [entry({ ru: 'Молоко 5OO мл', en: 'Milk', es: 'Leche' }, '5OO мл')];
       const [issue] = await askAi('Молоко 5OO мл 5OO мл', 'ru');
-      expect(issue.note).toBe('5OO мл, 5OO мл');
+      expect(issue.note).toBe('Молоко 5OO мл 5OO мл');
       await send(issue.text, reject(issue));
-      expect(await notes()).toEqual(['5OO мл, 5OO мл']);
+      expect(await notes()).toEqual(['Молоко 5OO мл 5OO мл']);
     });
 
     const long = (length: number) => filled('Молоко', '2 л', length);
@@ -763,22 +919,18 @@ describe.skipIf(!url)('FR-9: a written row keeps the line, on PostgreSQL', () =>
       { ru: 'Витамин B12', en: 'Vitamin B12', es: 'Vitamina B12' },
       { ru: 'Шоколад 70%', en: 'Chocolate 70%', es: 'Chocolate amargo 70%' },
     ];
-    const shapes: Array<[string, (name: string, amount: string) => [string, string]]> = [
-      ['the name', (name) => [name, '']],
-      ['a quantity behind', (name, amount) => [`${name} ${amount}`, amount]],
-      ['a quantity in front', (name, amount) => [`${amount} ${name}`, amount]],
-      ['a dash', (name, amount) => [`${name} - ${amount}`, amount]],
-      ['a count', (name) => [`${name} 2`, '2']],
-      ['a bracket', (name, amount) => [`${name} (${amount})`, amount]],
+    // The rest say "3 in 1" and "5 cereals" in their own words, and the note repeats the name.
+    const SAME_EVERYWHERE = ['7 Up', '7 Up Zero', 'Diet 7 Up', '7 Days'].concat(
+      ['Formula 1', 'Omega 3 6 9', 'Flour 00', 'Vitamin B12', 'Chocolate 70%'] // each number alone
+    );
+    const shapes: Array<[string, (name: string, amount: string) => string]> = [
+      ['the name', (name) => name],
+      ['a quantity behind', (name, amount) => `${name} ${amount}`],
+      ['a quantity in front', (name, amount) => `${amount} ${name}`],
+      ['a dash', (name, amount) => `${name} - ${amount}`],
+      ['a count', (name) => `${name} 2`],
+      ['a bracket', (name, amount) => `${name} (${amount})`],
     ];
-    // "Formula 1 - 500 g" looks the same as the range "Milk 2 - 3 l". A range must not lose its
-    // beginning to the card "Milk 2", so behind a number the note keeps both sides of the dash.
-    const behindNumber: Record<string, (text: string, amount: string) => string> = {
-      'Formula 1': (_text, amount) => `1 - ${amount}`,
-      'Omega 3 6 9': (text) => text,
-      'Vitamin B12': (text) => text,
-      'Chocolate 70%': (_text, amount) => `70%, ${amount}`,
-    };
     const milk: Record<Language, [string, string]> = {
       ru: ['Молоко', '2 л'],
       en: ['Milk', '2 l'],
@@ -800,11 +952,8 @@ describe.skipIf(!url)('FR-9: a written row keeps the line, on PostgreSQL', () =>
         const problems: string[] = [];
         for (const names of NUMBERED) {
           for (const [shape, write] of shapes) {
-            const [text, plain] = write(names[language], amount);
-            const note =
-              shape === 'a dash' && names.en in behindNumber
-                ? behindNumber[names.en](text, amount)
-                : plain;
+            const text = write(names[language], amount);
+            const note = shape === 'the name' && SAME_EVERYWHERE.includes(names.en) ? '' : text;
             for (const [line, expected] of [
               [text, [[names.ru, note]]],
               ...[';', ','].map((sign) => [

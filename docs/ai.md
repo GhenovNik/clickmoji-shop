@@ -385,15 +385,21 @@ quantity are in `src/lib/product-name.ts`. No rule calls the AI. The table of ex
   numbers first: "Diet 7 Up 2 l" is "Diet 7 Up" when there is such a card. There is no list of brands. The
   order is the same for a line, for a part of it, in the preview and in the route. Without an exact card
   the most alike name is offered first.
-- Nothing the person typed is lost when a row is written (`noteFor`). What is left of the line without
-  its quantities must be, word for word, a name of the product (synonyms count as in the search), or the
-  animal of a cut; then the note is the rest of the line in the written order. A number is left out of
-  the note only when the line is literally a name of the product, case and accents aside: the same words,
-  numbers and signs in the same order, and every name it may be shown with has the number. The search may
-  find "Milk 5,1 l" for "Milk 1,5 l"; the note then says "1,5 l". In any other case the note is the
-  whole line: another word, a number or a sign among the words that the name does not have, a line that
-  was not read. So a repeat is possible and a loss is not. The one place where the import writes a row
-  (`write` in `writePlan`) makes the note from the text itself.
+- Nothing the person typed is lost when a row is written (`noteFor`). It depends on the names the product
+  may be shown with, in every language and with its variant:
+  - None has a digit: what is left of the line without its quantities must be, word for word, one of the
+    names (synonyms count as in the search), or the animal of a cut; then the note is the rest of the line
+    in the written order. With another word, or for a line that was not read, it is the whole line.
+  - One has a digit: nothing is taken out and the note is the whole line. "Milk 1 200 ml" on "Milk 1" is
+    not "200 ml", and "7 Up 500 ml" on "7 Up" keeps all of it.
+  - The only exception is a line that is literally one of the names, case and accents aside, while each
+    other name has the same text from its first digit to the end of the word behind the last one: "7 Up"
+    has no note. There is no dictionary of units, so "Coffee 3 in 1" gets a note it could do without
+    ("3 в 1" in Russian), and "Milk 2 l" keeps its own where the Spanish name says "2 g".
+
+  So a repeat of the name in the note is possible and a loss is not. The one place where the import writes
+  a row (`write` in `writePlan`) makes the note from the text itself.
+
 - What the AI adds stands behind that note. The window sends it back as the `note` of a choice; what the
   line already says is dropped from it, a number only with all its signs. The answer has it alone in
   `addition` and with the quantities in `note`, the only field an older window knows; a window that gets
@@ -408,8 +414,8 @@ quantity are in `src/lib/product-name.ts`. No rule calls the AI. The table of ex
   without its numbers ("Up Zero — 7, 500 ml") until it is imported or edited.
 - Accepted limits. A piece that is only a number and a unit belongs to its neighbour ("milk, 2 bottles"),
   also when a product has such a name ("Milk; 7 Sticks"): it is found on a line of its own. A name with
-  numbers that is not typed to its end takes the exact card of the shorter name, with the rest in the
-  note: "Omega 3 6 500 g" is "Omega 3" with "6 500 g", not a question about "Omega 3 6 9".
+  numbers that is not typed to its end takes the exact card of the shorter name, with the line in the
+  note: "Omega 3 6 500 g" is "Omega 3" with that note, not a question about "Omega 3 6 9".
 - A line above 1,000 characters is not read, only divided into its parts, up to the 2,000 characters the
   route accepts. A text above 20,000 characters is not reviewed: the window asks to shorten it.
 - "Ingredients only" (`readIngredients`) leaves out headings, steps, times, temperatures and servings.
