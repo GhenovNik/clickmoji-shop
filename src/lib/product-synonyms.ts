@@ -254,7 +254,7 @@ export const PRODUCT_RELATED_WORD_GROUPS: readonly string[] = [
   'de para',
   'filete filetes bistec',
   'fritas francesa',
-  'frutos secos nueces',
+  'frutos nueces',
   'fundido procesado',
   'goma hule',
   'isotónica isotónicas deportiva deportivas',
@@ -277,6 +277,7 @@ export const PRODUCT_RELATED_WORD_GROUPS: readonly string[] = [
   'primavera huevo',
   'rollitos rollos',
   'salmuera feta',
+  'secos nueces',
   'sirope siropes jarabe jarabes',
   'soja verde mungo',
 ];
