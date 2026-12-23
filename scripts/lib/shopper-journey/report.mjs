@@ -1,4 +1,5 @@
-import { SERVICES, STEPS } from './plan.mjs';
+import { NETWORK_SCOPE, SERVICES, STEPS } from './plan.mjs';
+import { describeObservation } from './visitor-navigation.mjs';
 
 const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
 export const plain = (text) => String(text).replace(ANSI, '');
@@ -123,11 +124,27 @@ export function renderReport(result) {
       result.failure.reason.replaceAll('```', "'''"),
       '```'
     );
+  const observations = result.observations?.visitorNavigation ?? [];
+  lines.push(
+    '',
+    "## The visitor's navigation in front of the signed-in shopper",
+    '',
+    'An observation after each reload; it does not change the result.',
+    '',
+    ...observations.map((observation) => `- ${describeObservation(observation)}`),
+    ...(observations.length ? [] : ['- not recorded'])
+  );
   lines.push('', '## External services', '');
   for (const [name, state] of Object.entries(SERVICES)) lines.push(`- ${name}: ${state}`);
+  const listed = (addresses) => addresses.join(', ') || 'none among the observed';
   lines.push(
-    `- outside traffic: ${result.network.downloads.length ? `downloads from ${result.network.downloads.join(', ')}` : 'none'}`,
-    `- refused connections: ${result.network.refused.length ? result.network.refused.join(', ') : 'none'}`,
+    '',
+    '## Connections',
+    '',
+    `- observed: ${NETWORK_SCOPE.observed}`,
+    `- not observed: ${NETWORK_SCOPE.notObserved}`,
+    `- permitted downloads: ${listed(result.network.downloads)}`,
+    `- refused connections: ${listed(result.network.refused)}`,
     '',
     '## Measurements',
     '',

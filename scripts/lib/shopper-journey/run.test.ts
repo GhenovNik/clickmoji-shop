@@ -16,8 +16,9 @@ import { constants, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { checkResult } from './check.mjs';
 import { gitEnvironment } from './options.mjs';
-import { PHASES, STEPS } from './plan.mjs';
+import { NETWORK_SCOPE, PHASES, RELOADED_STEPS, STEPS } from './plan.mjs';
 import { delay } from './processes.mjs';
 import { judge, readSteps, renderReport } from './report.mjs';
 import { checkServerIdentity, freePort, startOnFreePort } from './services.mjs';
@@ -108,6 +109,17 @@ describe('a whole run that ends early', () => {
     expect(result.failure).toEqual({ phase: 'database', reason: 'initdb ended with exit code 3' });
     expect(result.steps).toEqual(STEPS.map((name) => ({ name, status: 'not run' })));
     expect(result.video.reason).toMatch(/failed in the phase database before the first step/);
+    expect(result.network).toMatchObject(NETWORK_SCOPE);
+    expect(result.observations.visitorNavigation).toEqual(
+      RELOADED_STEPS.map((step) => ({
+        step,
+        status: 'incomplete',
+        reason: 'the pass did not reach this reload',
+      }))
+    );
+    // The check reads what a real run wrote, not only what check.test.ts makes up.
+    const output = join(base, 'results/new/AGE-2024');
+    expect(checkResult({ output, sha: result.sha }).problem).toMatch(/failed at phase database/);
     expect(readdirSync(result.directory).sort()).toEqual([
       'diagnosis.txt',
       'result.json',
@@ -317,6 +329,39 @@ describe('verdict', () => {
       expect(text).toContain(part);
     expect(text).toContain('refused connections: x:1');
     expect(text).toContain('email: off');
+  });
+});
+
+describe('the report about connections', () => {
+  const report = (network: { downloads: string[]; refused: string[] }) =>
+    renderReport({
+      outcome: 'passed',
+      steps: [],
+      video: { status: 'none' },
+      database: { status: 'passed' },
+      phases: [],
+      measurements: {},
+      versions: {},
+      cleanup: [],
+      observations: { visitorNavigation: [{ step: 'shop', status: 'not seen' }] },
+      network,
+    });
+
+  it('names what was observed and what was not, also when nothing was refused', () => {
+    const text = report({ downloads: [], refused: [] });
+    expect(text).toContain(
+      '- observed: connections of Node processes; HTTP(S) and WebSocket of the page\n' +
+        '- not observed: connections of native programs and native modules\n' +
+        '- permitted downloads: none among the observed\n' +
+        '- refused connections: none among the observed\n'
+    );
+    expect(text).not.toMatch(/outside traffic/i);
+    expect(text).toContain('- step shop: not seen\n');
+  });
+
+  it('lists downloads and refusals', () => {
+    const text = report({ downloads: ['a:443', 'b:443'], refused: ['x:1'] });
+    expect(text).toContain('- permitted downloads: a:443, b:443\n- refused connections: x:1\n');
   });
 });
 

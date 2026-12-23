@@ -107,6 +107,9 @@ files are refused. Every run has its own PostgreSQL cluster, build, server, brow
 directories. Several runs work at the same time, also from one checkout. The command does not queue
 itself: on a shared machine, the person who starts it decides about that.
 
+An exit code of 0 from `npm run` does not prove that anything ran; see
+[A result you can trust](#a-result-you-can-trust).
+
 The steps are `register`, `list`, `products`, `shop`, `complete` and `history`. The catalogue is
 invented (`scripts/lib/shopper-journey/catalogue.mjs`).
 
@@ -119,12 +122,13 @@ of the locked Playwright. After an upgrade of Playwright, update `PLAYWRIGHT` in
 
 ### Options
 
-| Option                      | Meaning                                                                    |
-| --------------------------- | -------------------------------------------------------------------------- |
-| `--output <dir>`            | Parent directory of the results; a place inside the repository is refused  |
-| `--break <step>`            | Negative control: the request of this step fails, so the run has to be red |
-| `--limit <phase>=<seconds>` | Another time limit for one phase; may be repeated                          |
-| `--cold`                    | Download the dependencies again instead of using the package cache         |
+| Option                      | Meaning                                                                                                          |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `--output <dir>`            | Parent directory of the results; a place inside the repository, another worktree or the Git directory is refused |
+| `--break <step>`            | Negative control: the request of this step fails, so the run has to be red                                       |
+| `--limit <phase>=<seconds>` | Another time limit for one phase; may be repeated                                                                |
+| `--cold`                    | Download the dependencies again instead of using the package cache                                               |
+| `--check`                   | Run nothing; judge the finished result in the directory given to `--output`                                      |
 
 Put options after `--`, for example `npm run shopper-journey -- --break history`. The phases are
 `workspace`, `database`, `install`, `migrate`, `seed`, `build`, `server`, `walk` and `video`.
@@ -137,7 +141,8 @@ upload them to GitHub.
 - `journey.mp4`: H.264, opens on an iPhone. It also exists when a step failed.
 - `1-register.png` … `6-history.png`: one snapshot for each step reached.
 - `result.md` and `result.json`: the state of each step with its place in the recording, the
-  reason of a failure, the external services, the measurements.
+  reason of a failure, the visitor's navigation, the external services, the connections, the
+  measurements.
 - `diagnosis.txt`: the last lines of the failed phase, when a phase failed.
 
 The exit code is 0 only when all steps passed, the database holds exactly what the shopper did, and
@@ -146,15 +151,52 @@ phase), 2 for a refusal before anything was created, and 128 plus the signal num
 run. A negative control is always red; the last lines and `negativeControl.noticed` say whether the
 step itself noticed.
 
+The visitor's navigation is an observation and does not change the result. After each of the two
+reloads of a signed-in page (steps `shop` and `history`) it says whether the bottom navigation of a
+visitor was on the screen before the shopper's own, and for how many milliseconds, the first paint
+included. `incomplete` means that the question has no answer, not that nothing was seen.
+
+### A result you can trust
+
+`npm` reads the `.npmrc` files of the caller before it starts the command. With a `script-shell` in
+one of them, `npm run shopper-journey` ends with 0 although nothing ran, and the command cannot
+notice that from inside. `npm run` is the convenient form for a person who looks at the recording.
+
+A script, an agent or a gate starts the command with Node directly and with a clean environment, so
+that neither an `.npmrc` nor `NODE_OPTIONS` of the caller has an effect. Every attempt gets a new
+output directory. The run counts as green only after the check of its result:
+
+```bash
+journey() { env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" node scripts/shopper-journey.mjs "$@"; }
+results="$HOME/.local/share/dev-harness/artifacts/AGE-2024"
+mkdir -p "$results"
+output="$(mktemp -d "$results/attempt-XXXXXX")"
+journey --output "$output" && journey --check --output "$output"
+```
+
+`--check` reads files and needs only Node and Git. It ends with 0 only when the directory holds
+exactly one run of the full SHA of `HEAD`, and that run is finished, ordinary (not a negative
+control) and passed: each of the six steps once, the database check, no refused connection, nothing
+left behind, and a recording and six snapshots that are not empty. Otherwise it ends with 1 and names
+the first thing that is wrong; no result at all is one of these cases. Exit code 2 is a refusal, for
+example because of uncommitted changes. The `PATH` is still that of the caller: `node` and `git` have
+to be the ones you trust.
+
 ### What a run can reach
 
 Children get a written-out list of variables, never those of the caller, and no `.env` or `.npmrc`
 file. Email, AI, Redis, file storage and Google sign-in are off. A guard in every Node process and a
 check in the browser refuse each address except the server and the database of the run; one refused
-connection makes the run red. The only outside traffic is the free download of the locked
-dependencies from `registry.npmjs.org` and of the Prisma engine from `binaries.prisma.sh`. The guard
-covers Node and the page, not native programs such as PostgreSQL or the Prisma engine; these get
-only the addresses of the run.
+connection makes the run red. A socket file is judged by its real location, with every symlink
+resolved: it has to be inside the directory of the run.
+
+- Observed: connections of Node processes; HTTP(S) and WebSocket of the page.
+- Permitted downloads: the locked dependencies from `registry.npmjs.org` and the Prisma engine from
+  `binaries.prisma.sh`, both free.
+- Not observed: connections of native programs and native modules, for example PostgreSQL, the Prisma
+  engine, the compiler of Next.js, ffmpeg and the browser's own services. The run gives them only its
+  own addresses, but nothing limits them, so a report without refused connections does not prove that
+  there was no outside traffic.
 
 ### Cleanup
 

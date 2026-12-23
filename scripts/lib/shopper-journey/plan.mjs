@@ -3,6 +3,14 @@
 
 export const STEPS = ['register', 'list', 'products', 'shop', 'complete', 'history'];
 
+/** The steps that reload a page of the signed-in shopper. */
+export const RELOADED_STEPS = ['shop', 'history'];
+
+/** The files of a finished run, and the version of result.json: another shape is another number. */
+export const VIDEO_FILE = 'journey.mp4';
+export const snapshotName = (step) => `${STEPS.indexOf(step) + 1}-${step}.png`;
+export const RESULT_SCHEMA = 2;
+
 /**
  * The request each step cannot do without. `--break <step>` makes this request fail in the browser;
  * the checks of the step stay as they are and have to notice.
@@ -53,5 +61,14 @@ export const SERVICES = {
   googleSignIn: 'off: no client id',
 };
 
-/** The only outside traffic: free downloads of the locked dependencies and of the Prisma engine. */
+/**
+ * What a run knows about its connections. The report, result.json and TESTING_GUIDE.md say the same;
+ * contract.test.ts compares them.
+ */
+export const NETWORK_SCOPE = {
+  observed: 'connections of Node processes; HTTP(S) and WebSocket of the page',
+  notObserved: 'connections of native programs and native modules',
+};
+
+/** The permitted downloads: the locked dependencies and the Prisma engine, both free. */
 export const DOWNLOAD_HOSTS = ['registry.npmjs.org:443', 'binaries.prisma.sh:443'];
