@@ -3,7 +3,7 @@
 
 const NUMBER = String.raw`[\p{L}\p{N}]*\p{N}[\p{L}\p{N}]*`;
 const ABOUT = String.raw`(?:(?:about|около|unos) |~ ?)`;
-/** The second word of a unit: "2 ст л", "2 ст. л.". */
+/** The second word of a unit, with or without full stops: the "l" of a Russian tablespoon. */
 const MORE = String.raw`(?:\.? ?л(?!\p{L}))`;
 const IN_WORDS = String.raw`(?<!\p{L})(?:half an? \p{L}+|pinch|полстакана|щепотка|media taza|pizca)(?!\p{L})`;
 /**
