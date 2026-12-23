@@ -6,10 +6,10 @@ import { useCardSearch } from '@/hooks/useCardSearch';
 import type { importLineAt } from '@/lib/import-lines';
 import type { ProductCard } from '@/lib/product-card';
 
-export type LinePlace = NonNullable<ReturnType<typeof importLineAt>>;
+type LinePlace = NonNullable<ReturnType<typeof importLineAt>>;
 
 /**
- * Existing cards for the line with the caret. As on the server, a part of a composite line is
+ * Existing cards for the row being edited, by the caret in it. As on the server, a part of a composite line is
  * looked at only while the whole line has no exact card; `part` tells which one a card belongs to.
  */
 export function ImportLineHints({
@@ -19,7 +19,7 @@ export function ImportLineHints({
 }: {
   place: LinePlace | null;
   disabled: boolean;
-  onPick: (card: ProductCard, place: LinePlace, part?: number) => void;
+  onPick: (card: ProductCard, part?: number) => void;
 }) {
   const part = place?.line.parts[place.part];
   const whole = useCardSearch(place?.line.name ?? '');
@@ -39,7 +39,7 @@ export function ImportLineHints({
         cards={cards}
         label={t('existingCards')}
         disabled={disabled}
-        onPick={(card) => onPick(card, place, byPart ? place.part : undefined)}
+        onPick={(card) => onPick(card, byPart ? place.part : undefined)}
       />
       {failed?.status === 'failed' && (
         <p>

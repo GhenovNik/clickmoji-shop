@@ -178,6 +178,7 @@ const COPY = {
     history: 'История покупок',
     importOpen: 'Импорт из текста',
     importField: 'Вставьте список покупок',
+    importReview: 'Проверить строки',
     importSend: 'Импортировать',
     typed: 'яблоко ханикрисп\nмолоко\nмасло',
   },
@@ -192,6 +193,7 @@ const COPY = {
     history: 'Purchase history',
     importOpen: 'Import from text',
     importField: 'Paste your shopping list',
+    importReview: 'Check the lines',
     importSend: 'Import',
     typed: 'honeycrisp apple\nmilk\nbutter',
   },
@@ -206,6 +208,7 @@ const COPY = {
     history: 'Historial de compras',
     importOpen: 'Importar texto',
     importField: 'Pega tu lista de la compra',
+    importReview: 'Revisar las líneas',
     importSend: 'Importar',
     typed: 'manzana honeycrisp\nleche\nmantequilla',
   },
@@ -365,6 +368,7 @@ test.describe('the shop in three languages at 375 px', () => {
       await page.goto(`/lists/${E2E_LIST_ID}`);
       await page.getByRole('button', { name: copy.importOpen }).click();
       await page.getByRole('textbox', { name: copy.importField }).fill(copy.typed);
+      await page.getByRole('button', { name: copy.importReview, exact: true }).click();
       await page.getByRole('button', { name: copy.importSend, exact: true }).click();
       const dialog = page.getByRole('dialog');
       await expect(dialog.getByText(copy.milk, { exact: true }).first()).toBeVisible();

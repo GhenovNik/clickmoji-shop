@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { importLineAt, parseImportLine, parseImportText, withoutImportLine } from './import-lines';
+import {
+  importLineAt,
+  noteFor,
+  parseImportLine,
+  parseImportText,
+  readIngredients,
+} from './import-lines';
 
 describe('parseImportLine (AGE-1979, FR-9)', () => {
   it.each([
@@ -69,18 +75,55 @@ describe('the line under the caret', () => {
     expect(importLineAt('', 0)).toBeNull();
     expect(importLineAt('12\nмолоко', 1)).toBeNull();
   });
+});
+
+describe('cuts of meat (AGE-2096, FR-5)', () => {
+  it.each([
+    ['свиная шея 600 г', 'Свинина', 'шея, 600 г', ['Свинина', 'Pork', 'Шея', 'Neck']],
+    ['Pork neck 600 g', 'Pork', 'neck, 600 g', ['Свинина', 'Pork', 'Шея', 'Neck']],
+    ['600 g de cuello de cerdo', 'Cerdo', 'cuello, 600 g', ['Cerdo', 'Cuello']],
+    ['Говяжья вырезка 1 кг', 'Говядина', 'вырезка, 1 кг', ['Говяжья вырезка']],
+    ['Lamb leg', 'Lamb', 'leg', ['Lamb', 'Leg']],
+  ])('"%s": the note keeps the cut only beside the animal itself', (text, animal, note, whole) => {
+    const line = parseImportLine(text);
+    expect(Object.values(line.cut!.animal)).toContain(animal);
+    expect(noteFor(line, line.note, [animal])).toBe(note);
+    expect(noteFor(line, note, [animal])).toBe(note);
+    expect(noteFor(line, line.note, whole)).toBe(line.note);
+  });
+
+  it('details of a cut stay in the note beside its own card too', () => {
+    const line = parseImportLine('Свиная шея без кости 1 кг');
+    expect(noteFor(line, line.note, ['Свинина'])).toBe('шея без кости, 1 кг');
+    expect(noteFor(line, line.note, ['Свинина', 'Шея'])).toBe('без кости, 1 кг');
+  });
 
   it.each([
-    ['молоко', undefined, '- сыр, хлеб 2 шт; соль\n\nчай'],
-    ['чай', undefined, 'молоко 2 л\n- сыр, хлеб 2 шт; соль\n'],
-    ['сыр', undefined, 'молоко 2 л\n\nчай'],
-    ['сыр', 0, 'молоко 2 л\nхлеб 2 шт, соль\n\nчай'],
-    ['хлеб', 1, 'молоко 2 л\nсыр, соль\n\nчай'],
-  ])('removes "%s" (part %s) and nothing else', (word, part, expected) => {
-    expect(withoutImportLine(text, at(word), part)).toBe(expected);
+    'Куриная печень',
+    'Свиной фарш',
+    'Свиная печень',
+    'Куриная грудинка',
+    'Свинина',
+    'Шея',
+    'Chicken liver',
+    'Pork mince',
+    'Turkey neck',
+    'Pork and beef ribs',
+    'Pork neck soup',
+    'Hígado de pollo',
+    'Carne picada de cerdo',
+  ])('"%s" is not one of them', (text) => {
+    const line = parseImportLine(text);
+    expect(line.cut).toBeUndefined();
+    expect(noteFor(line, '1 кг', ['Свинина'])).toBe('1 кг');
   });
+});
 
-  it('removes the only line', () => {
-    expect(withoutImportLine('молоко', importLineAt('молоко', 3)!)).toBe('');
-  });
+it('reads the longest line without a delay, whatever it repeats', () => {
+  const started = performance.now();
+  for (const piece of [' ', '1 ', '1/', '1 - ', '(', 'a, ', '1 ст. ']) {
+    const text = `abc ${piece.repeat(2_000)}`.slice(0, 1_998) + ' $';
+    readIngredients(parseImportText(text));
+  }
+  expect(performance.now() - started).toBeLessThan(1_000);
 });

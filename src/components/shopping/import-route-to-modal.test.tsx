@@ -151,6 +151,7 @@ function openWindow(locale: 'ru' | 'en' = 'ru') {
 }
 function importText(text: string) {
   fireEvent.change(screen.getByRole('textbox'), { target: { value: text } });
+  fireEvent.click(screen.getByRole('button', { name: /Проверить строки|Check the lines/ }));
   fireEvent.click(screen.getByRole('button', { name: /Импортировать|Import$/ }));
 }
 
@@ -190,6 +191,7 @@ describe('import report from the real route', () => {
     state.locale = locale;
     importText('квас');
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    fireEvent.click(screen.getByRole('button', { name: /Назад к тексту|Back to the text/ }));
     expect(screen.getByRole('textbox')).toHaveValue('квас');
     expect(state.attempts).toBe(1);
     expect(items()).toEqual([]);

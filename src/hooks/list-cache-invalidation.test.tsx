@@ -78,6 +78,7 @@ async function submitImport() {
   fireEvent.change(screen.getByLabelText('Вставьте список покупок'), {
     target: { value: 'молоко, тархун' },
   });
+  fireEvent.click(screen.getByRole('button', { name: 'Проверить строки' }));
   fireEvent.click(screen.getByRole('button', { name: /Импортировать/ }));
   await screen.findByText('Импорт завершён!');
 }
@@ -107,6 +108,7 @@ describe('import from text', () => {
       fireEvent.change(screen.getByLabelText('Вставьте список покупок'), {
         target: { value: 'молоко, тархун, сливки' },
       });
+      fireEvent.click(screen.getByRole('button', { name: 'Проверить строки' }));
       fireEvent.click(screen.getByRole('button', { name: /Импортировать/ }));
       await screen.findByText('Импорт выполнен частично');
       expect(screen.getByText('Try later')).toBeTruthy();

@@ -1,7 +1,13 @@
 import type { PrismaClient } from '@prisma/client';
 import { CATEGORY_ID_PATTERN } from '@/lib/ai-input-validation';
 import { localizedName } from '@/lib/catalog-name';
-import { parseImportLine, parseImportText, type ImportLine } from '@/lib/import-lines';
+import {
+  noteFor,
+  parseImportLine,
+  parseImportText,
+  type ImportLine,
+  type ImportPart,
+} from '@/lib/import-lines';
 import type {
   ImportedProduct,
   ImportIssue,
@@ -10,7 +16,7 @@ import type {
 } from '@/lib/import-request';
 import { lockOwnedList } from '@/lib/list-lock';
 import type { CatalogLocale } from '@/lib/product-image';
-import { cardName, type ProductCard } from '@/lib/product-card';
+import { cardName, cardNames, type ProductCard } from '@/lib/product-card';
 import { decide, mergeCards, type Decision, type ProductDraft } from '@/lib/product-choice';
 import { mergeNotes } from '@/lib/product-name';
 import type { ParsedShoppingListProduct } from '@/lib/services/ai-products';
@@ -92,6 +98,43 @@ export function lineTasks(text: string, choices: ImportLineChoice[]): LineTask[]
 }
 
 const noteOf = ({ line, choice }: LineTask) => choice?.note ?? line.note;
+const draftNames = ({ nameRu, nameEn }: ProductDraft) => [nameRu, nameEn];
+
+type Search = (terms: string[]) => Promise<ProductCard[][]>;
+const exactOnly = (cards: ProductCard[]) => cards.filter(({ match }) => match === 'exact');
+
+type Found = { cards: ProductCard[]; draftCards?: [ProductCard[], ProductCard[]] };
+
+/**
+ * The cards of every line or part, and of both names of its draft. A cut of meat (AGE-2096, FR-5)
+ * without an exact card for the words as typed gets the exact cards of the animal and the cut
+ * together, else those of the animal; `noteFor` then keeps the cut in the note.
+ */
+async function searchNames(
+  search: Search,
+  wanted: Array<{ part: ImportPart; draft?: ProductDraft | null }>
+): Promise<Found[]> {
+  const terms = wanted.map(({ part, draft }) => [part.name, ...(draft ? draftNames(draft) : [])]);
+  const byName = await search(terms.flat());
+  let offset = 0;
+  const found = terms.map((names): Found => {
+    const [cards, ru, en] = byName.slice(offset, (offset += names.length));
+    return { cards, ...(names.length === 3 && { draftCards: [ru, en] }) };
+  });
+
+  const cuts = wanted.flatMap(({ part: { cut } }, index) =>
+    cut && exactOnly(found[index].cards).length === 0 ? [{ cut, target: found[index] }] : []
+  );
+  if (cuts.length === 0) return found;
+  const byCut = await search(cuts.flatMap(({ cut }) => [...cut.whole, cut.animal.ru]));
+  offset = 0;
+  for (const { cut, target } of cuts) {
+    const whole = exactOnly(mergeCards(...byCut.slice(offset, (offset += cut.whole.length))));
+    const animal = exactOnly(byCut[offset++]);
+    if (whole.length + animal.length > 0) target.cards = whole.length > 0 ? whole : animal;
+  }
+  return found;
+}
 
 type Planned = LineTask & {
   decision: Decision;
@@ -105,7 +148,7 @@ type Planned = LineTask & {
  */
 export async function planLines(context: ImportContext, tasks: LineTask[]): Promise<Planned[]> {
   const { user, locale } = context;
-  const search = (terms: string[]) => searchManyProducts({ terms, userId: user.id, locale });
+  const search: Search = (terms) => searchManyProducts({ terms, userId: user.id, locale });
 
   const picks = await visibleProductCards({
     ids: tasks.flatMap(({ choice }) => (choice?.pick ? [choice.pick.productId] : [])),
@@ -119,34 +162,27 @@ export async function planLines(context: ImportContext, tasks: LineTask[]): Prom
     return variant && { ...product, matchedVariant: variant };
   };
 
-  const terms = tasks.map(({ line, choice }) =>
-    choice?.draft ? [line.name, choice.draft.nameRu, choice.draft.nameEn] : [line.name]
+  const found = await searchNames(
+    search,
+    tasks.map(({ line, choice }) => ({ part: line, draft: choice?.draft }))
   );
-  const found = await search(terms.flat());
-  let offset = 0;
-  const cardsOf = terms.map((names) => {
-    const [cards, draftRu, draftEn] = found.slice(offset, (offset += names.length));
-    return {
-      cards,
-      ...(names.length === 3 && {
-        draftCards: [draftRu, draftEn] as [ProductCard[], ProductCard[]],
-      }),
-    };
-  });
 
   // The parts of a line are candidates only while the whole line has no exact card.
   const split = tasks.map(({ line, choice }, index) =>
-    choice?.single || cardsOf[index].cards.some((card) => card.match === 'exact') ? [] : line.parts
+    choice?.single || exactOnly(found[index].cards).length > 0 ? [] : line.parts
   );
-  const partsFound = await search(split.flat().map(({ name }) => name));
-  offset = 0;
+  const partsFound = await searchNames(
+    search,
+    split.flat().map((part) => ({ part }))
+  );
+  let offset = 0;
   return tasks.map((task, index) => {
     const parts = partsFound.slice(offset, (offset += split[index].length));
     const { draft, confirmation } = task.choice ?? {};
     const decision = decide({
       name: task.line.name,
-      ...cardsOf[index],
-      ...(parts.length > 0 && { parts }),
+      ...found[index],
+      ...(parts.length > 0 && { parts: parts.map(({ cards }) => cards) }),
       draft,
       confirmation,
     });
@@ -158,10 +194,12 @@ function issue(
   task: LineTask,
   kind: ImportIssue['kind'],
   cards: ProductCard[] = [],
-  extra: Partial<ImportIssue> = {}
+  { note: ownNote, ...extra }: Partial<ImportIssue> = {}
 ): ImportIssue {
   const { line, choice } = task;
-  const note = noteOf(task);
+  let note = ownNote ?? noteOf(task);
+  // Shown as it will be written with the new product; for a card that depends on the card taken.
+  if (extra.draft && cards.length === 0) note = noteFor(line, note, draftNames(extra.draft));
   return {
     line: task.index,
     text: line.text,
@@ -242,34 +280,25 @@ export async function writePlan(
 
         let { decision } = task;
         if (task.picked) {
-          await add(task.picked, noteOf(task));
+          await add(task.picked, noteFor(task.line, noteOf(task), cardNames(task.picked)));
           continue;
         }
         if (decision.action === 'create') {
           // Search again under the lock: an earlier line or another request may have created it.
           const { draft, confirmation } = task.choice ?? {};
-          const terms = [task.line.name, decision.draft.nameRu, decision.draft.nameEn];
-          const [cards, draftRu, draftEn] = await searchManyProducts({
-            terms,
-            userId: user.id,
-            locale,
-            db: tx,
-          });
-          decision = decide({
-            name: task.line.name,
-            cards,
-            draft,
-            draftCards: [draftRu, draftEn],
-            confirmation,
-          });
+          const search: Search = (terms) =>
+            searchManyProducts({ terms, userId: user.id, locale, db: tx });
+          const [found] = await searchNames(search, [{ part: task.line, draft: decision.draft }]);
+          decision = decide({ name: task.line.name, ...found, draft, confirmation });
         }
         switch (decision.action) {
           case 'use':
-            await add(decision.card, noteOf(task));
+            await add(decision.card, noteFor(task.line, noteOf(task), cardNames(decision.card)));
             break;
           case 'useParts':
             for (const [part, card] of decision.cards.entries()) {
-              await add(card, task.line.parts[part].note);
+              const typed = task.line.parts[part];
+              await add(card, noteFor(typed, typed.note, cardNames(card)));
             }
             break;
           case 'analyze':
@@ -291,7 +320,7 @@ export async function writePlan(
               report.unresolved.push(issue(task, 'limit', [], draftView(draft, context)));
               break;
             }
-            const note = noteOf(task);
+            const note = noteFor(task.line, noteOf(task), draftNames(draft));
             await tx.item.create({
               data: {
                 listId,
@@ -379,13 +408,13 @@ export async function proposeParsed(
     });
   });
 
-  const terms = proposals.map(({ task, draft }) =>
-    draft ? [task.line.name, draft.nameRu, draft.nameEn] : [task.line.name]
+  const search: Search = (terms) => searchManyProducts({ terms, userId: user.id, locale });
+  const found = await searchNames(
+    search,
+    proposals.map(({ task, draft }) => ({ part: task.line, draft }))
   );
-  const found = await searchManyProducts({ terms: terms.flat(), userId: user.id, locale });
-  let offset = 0;
   return proposals.map(({ task, draft, card, note: aiNote }, position) => {
-    const [cards, draftRu, draftEn] = found.slice(offset, (offset += terms[position].length));
+    const { cards, draftCards } = found[position];
     const note = mergeNotes(noteOf(task), aiNote)?.slice(0, MAX_NOTE_LENGTH);
     const extra = { ...(note && { note }), ...(draft && draftView(draft, context)) };
     const suggested = card ? [card] : [];
@@ -394,7 +423,7 @@ export async function proposeParsed(
       name: task.line.name,
       cards: draft ? cards : mergeCards(cards, suggested),
       draft: draft || undefined,
-      ...(draft && { draftCards: [draftRu, draftEn] }),
+      draftCards,
       suggestedCards: suggested,
       // The person rejected these cards before the draft existed; a draft is still only proposed.
       confirmation: confirmation && { ...confirmation, ...(draft && { draft }) },

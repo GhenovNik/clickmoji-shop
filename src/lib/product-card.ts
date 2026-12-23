@@ -47,6 +47,13 @@ export function cardName(card: ProductCard, locale: CatalogLocale): string {
     : product;
 }
 
+/** Every stored name of the card, the variant's included. */
+export function cardNames(card: ProductCard): Array<string | null | undefined> {
+  return [card, card.matchedVariant].flatMap((one) =>
+    one ? [one.name, one.nameEn, one.nameEs] : []
+  );
+}
+
 /** The variant's own picture, then the product's, then null for the placeholder. */
 export function cardImageUrl(card: ProductCard, locale: CatalogLocale): string | null {
   const own = card.matchedVariant && productImageUrl(card.matchedVariant, locale);

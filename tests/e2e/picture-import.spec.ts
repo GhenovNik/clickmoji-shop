@@ -6,6 +6,13 @@ import { createShoppingItem, E2E_LIST_ID, mockAuthenticatedShopping } from './fi
 
 // AGE-2096: text of a list from a photo or a screenshot. The recognizer is the real one, with the
 // files the build serves; only our API is faked, as in every browser test.
+//
+// The recognized words may leave the device in two kinds of requests only: GET /api/search with
+// the words of the row the person is editing, and POST /api/lists/import-text after the
+// confirmation. Neither the picture nor the whole text goes anywhere before that.
+
+// A service worker that takes the page over during the test would carry requests past page.route().
+test.use({ serviceWorkers: 'block' });
 
 type Language = 'ru' | 'en' | 'es';
 type Copy = typeof import('../../src/i18n/messages/ru/lists.json');
@@ -13,20 +20,32 @@ const copyOf = (language: Language): Copy =>
   JSON.parse(readFileSync(`src/i18n/messages/${language}/lists.json`, 'utf8'));
 const picture = (name: string) => path.join('tests/e2e/fixtures/pictures', name);
 // The case of a letter is the recognizer's guess and does not matter to the import.
-const lists: Record<Language, { file: string; lines: RegExp[] }> = {
+// `milk` is the row the recognizer misreads (AC-10): the lone "l" of "2 l" becomes "|" or "1".
+type List = { file: string; lines: RegExp[]; milk: { row: RegExp; check: boolean }; sure: RegExp };
+const lists: Record<Language, List> = {
   ru: {
     file: picture('list-ru.png'),
     lines: [/Молоко 2 л/i, /Хлеб белый 1 шт/i, /Яблоки 1,5 кг/i, /Помидоры 500 г/i, /Сыр 300 г/i],
+    milk: { row: /^Молоко — 2 л$/i, check: false },
+    sure: /^Помидоры — 500 г$/i,
   },
   en: {
     file: picture('list-en.jpg'),
-    // The unit is not checked: the recognizer misreads the lone "l" of "2 l" here, as "2 |".
-    lines: [/Milk 2/i, /White bread 1 pc/i, /Apples 1\.5 kg/i, /Tomatoes 500 g/i, /Butter 250 g/i],
+    lines: [
+      /Milk 2 \|/i,
+      /White bread 1 pc/i,
+      /Apples 1\.5 kg/i,
+      /Tomatoes 500 g/i,
+      /Butter 250 g/i,
+    ],
+    milk: { row: /^Milk — 2 l$/i, check: true },
+    sure: /^Tomatoes — 500 g$/i,
   },
   es: {
     file: picture('list-es.png'),
-    // The unit is not checked: the recognizer misreads the lone "l" of "2 l" here, as "21".
-    lines: [/Leche 2/i, /Pan blanco 1 ud/i, /Manzanas 1,5 kg/i, /Tomates 500 g/i, /Queso 300 g/i],
+    lines: [/Leche 21/i, /Pan blanco 1 ud/i, /Manzanas 1,5 kg/i, /Tomates 500 g/i, /Queso 300 g/i],
+    milk: { row: /^Leche — 21$/i, check: true },
+    sure: /^Tomates — 500 g$/i,
   },
 };
 const READING = { timeout: 60_000 };
@@ -51,7 +70,10 @@ async function openWindow(page: Page, language: Language) {
     choose: dialog.getByRole('button', { name: copy.picture, exact: true }),
     stop: dialog.getByRole('button', { name: copy.pictureStop, exact: true }),
     file: dialog.locator('input[type="file"]'),
+    review: dialog.getByRole('button', { name: copy.review, exact: true }),
     submit: dialog.getByRole('button', { name: copy.import, exact: true }),
+    row: (text: RegExp) =>
+      dialog.getByRole('listitem').filter({ has: page.locator('p').filter({ hasText: text }) }),
   };
 }
 
@@ -115,7 +137,7 @@ for (const language of ['ru', 'en', 'es'] as const) {
       await lookedAt;
       await route.continue();
     });
-    await expect(window.submit).toBeEnabled();
+    await expect(window.review).toBeEnabled();
     const before = window.requests.length;
     await window.choose.focus();
     const chooser = page.waitForEvent('filechooser');
@@ -123,12 +145,12 @@ for (const language of ['ru', 'en', 'es'] as const) {
     await (await chooser).setFiles(lists[language].file);
     await expect(window.stop).toBeFocused();
     await expect(window.dialog.getByText(window.copy.pictureReading)).toBeVisible();
-    await expect(window.submit).toBeDisabled();
+    await expect(window.review).toBeDisabled();
     await snapshot(page, testInfo, `${language}-2-reading`);
     goOn();
 
     await expect(window.dialog.getByText(window.copy.pictureDone)).toBeVisible(READING);
-    await expect(window.submit).toBeEnabled();
+    await expect(window.review).toBeEnabled();
     const text = await window.field.inputValue();
     expect(text).toMatch(/^1 kg\n/);
     for (const line of lists[language].lines) expect(text).toMatch(line);
@@ -155,9 +177,40 @@ for (const language of ['ru', 'en', 'es'] as const) {
 
     const edited = text.replace('1 kg\n', '');
     await window.field.fill(edited);
+    const { milk, sure } = lists[language];
+    const checked = window.copy.checkRow.replace('{text}', '');
+    const reviewed = window.requests.length;
+    await window.review.click();
+    await expect(window.row(milk.row)).toHaveCount(1);
+    if (milk.check) await expect(window.row(milk.row)).toContainText(checked);
+    else await expect(window.row(milk.row)).not.toContainText(checked);
+    await expect(window.row(sure)).toBeVisible();
+    await expect(window.row(sure)).not.toContainText(checked);
+    await snapshot(page, testInfo, `${language}-4-preview`);
+
+    // Editing one row asks the catalogue about that row, and about nothing else.
+    const searched = page.waitForRequest('**/api/search?**');
+    await window
+      .row(sure)
+      .getByRole('button', { name: new RegExp(`^${window.copy.editRow}: `) })
+      .click();
+    await searched;
+    const name = (await window.row(sure).locator('p > span').first().innerText()).trim();
+    const own = window.requests
+      .slice(reviewed)
+      .filter((request) => new URL(request.url()).pathname.startsWith('/api/'));
+    for (const request of own) {
+      const { pathname, searchParams } = new URL(request.url());
+      expect([request.method(), pathname], request.url()).toEqual(['GET', '/api/search']);
+      expect(searchParams.get('q')).toBe(name);
+      expect(request.postDataBuffer()).toBeNull();
+    }
+    expect(own.length).toBeGreaterThan(0);
+    expect(imports).toEqual([]);
     await window.submit.click();
     await expect.poll(() => imports.length).toBe(1);
-    expect(imports[0].text).toBe(edited.trim());
+    // As many lines as rows: an empty line between them is not sent.
+    expect(imports[0].text).toBe(edited.trim().replace(/\n\s*\n/g, '\n'));
   });
 }
 
@@ -224,7 +277,7 @@ for (const language of ['ru', 'en', 'es'] as const) {
       window.copy.pictureFailed.picture.replace('{megabytes}', '25').replace('{megapixels}', '65')
     );
     await alert.scrollIntoViewIfNeeded();
-    await snapshot(page, testInfo, `${language}-4-error`);
+    await snapshot(page, testInfo, `${language}-5-error`);
     expect(recognizerFiles(window.requests)).toEqual([]);
 
     const blank = await sharp({

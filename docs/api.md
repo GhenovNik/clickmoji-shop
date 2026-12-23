@@ -249,7 +249,8 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
   plus `requestId` (made by `newImportRequestId()`) and optional `choices`
 - Notes: one line of the text is one product. Every line is searched first (see "Existing cards
   before paid AI" in `docs/ai.md`). A line with one `exact` card is added without AI; quantities
-  such as `20%`, `1,5 л`, `2 шт` go to `note`. A line with a comma that is not between digits, or
+  such as `20%`, `1,5 л`, `½ cup`, `2–3 шт` go to `note` as written. A cut of meat without a card of
+  its own is added as the animal with the cut in `note`. A line with a comma that is not between digits, or
   with a semicolon, is also searched by parts and may come back as a question: one product or
   several. All lines without a card go to the AI in one call, and its answer comes back as drafts.
   Nothing is created, and no AI proposal is added, without a choice of the person

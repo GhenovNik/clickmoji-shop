@@ -1,0 +1,328 @@
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PrismaClient } from '@prisma/client';
+import type { Locale } from '@/i18n/config';
+import { messages } from '@/i18n/messages';
+import { readPictureText } from '@/lib/picture-text';
+import { renderWithIntl } from '@/test/intl';
+
+// AGE-2096, AC-2, AC-3 and AC-6: the import window, the real routes of the import and the search,
+// and a real PostgreSQL. Only the AI provider, the session and the recognizer are faked. Opt-in:
+// set INTEGRATION_DATABASE_URL to a disposable, migrated database. The products belong to the user
+// of each test, so other suites on the same database neither see nor change them.
+
+const url = process.env.INTEGRATION_DATABASE_URL;
+
+const provider = vi.hoisted(() => ({ prompts: [] as string[], reply: '[]', userId: '' }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
+vi.mock('@google/genai', () => ({
+  GoogleGenAI: class {
+    models = {
+      generateContent: async ({ contents }: { contents: string }) => {
+        provider.prompts.push(contents);
+        return { text: provider.reply };
+      },
+    };
+  },
+}));
+const session = () => ({ user: { id: provider.userId, role: 'USER' } });
+vi.mock('@/lib/auth-guards', () => ({ requireUser: async () => ({ session: session() }) }));
+vi.mock('@/lib/auth', () => ({ auth: async () => session() }));
+vi.mock('@/lib/picture-text', async (original) => ({
+  ...(await original<typeof import('@/lib/picture-text')>()),
+  readPictureText: vi.fn(),
+}));
+// The cleanup acts on the whole database and would take the rows its own test is counting.
+vi.mock('@/lib/services/import-request-store', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/services/import-request-store')>()),
+  deleteExpiredImportSteps: async () => undefined,
+}));
+vi.mock('@/lib/prisma', async () => {
+  const { createHookedPrisma } = await import('@/test/hooked-prisma');
+  return createHookedPrisma(process.env.INTEGRATION_DATABASE_URL);
+});
+
+describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
+  const tag = Array.from({ length: 6 }, () =>
+    String.fromCharCode(97 + Math.floor(Math.random() * 26))
+  ).join('');
+  let db: PrismaClient;
+  let Modal: typeof import('./ImportListModal').default;
+  let categoryId: string;
+  let listId: string;
+  let posts: number;
+  let locale: Locale;
+
+  beforeAll(async () => {
+    vi.stubEnv('GOOGLE_GENAI_API_KEY', 'synthetic-google-genai-key-for-tests');
+    vi.stubEnv('AI_MONTHLY_BUDGET_USD', '1000000');
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
+    ({ prisma: db } = await import('@/lib/prisma'));
+    ({ default: Modal } = await import('./ImportListModal'));
+    const { POST } = await import('@/app/api/lists/import-text/route');
+    const { GET } = await import('@/app/api/search/route');
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      const headers = { 'content-type': 'application/json', cookie: `NEXT_LOCALE=${locale}` };
+      const address = `http://localhost${path}`;
+      if (path.startsWith('/api/search?')) return GET(new Request(address, { headers }));
+      if (path !== '/api/lists/import-text') throw new Error(`unexpected request ${path}`);
+      posts += 1;
+      return POST(new Request(address, { method: 'POST', headers, body: String(init?.body) }));
+    });
+    const order = 3_000_000 + Math.floor(Math.random() * 1_000_000);
+    const category = { name: `Полка ${tag}`, nameEn: `Shelf ${tag}`, emoji: '🧺', order };
+    categoryId = (await db.category.create({ data: category })).id;
+  });
+  afterAll(async () => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    if (!db) return;
+    await db.category.deleteMany({ where: { id: categoryId } });
+    await db.user.deleteMany({ where: { email: { endsWith: `-${tag}@example.test` } } });
+    await db.$disconnect();
+  });
+  beforeEach(async () => {
+    provider.prompts = [];
+    provider.reply = '[]';
+    posts = 0;
+    locale = 'ru';
+    const email = `preview-${Math.random().toString(36).slice(2)}-${tag}@example.test`;
+    provider.userId = (await db.user.create({ data: { email } })).id;
+    listId = (await db.list.create({ data: { userId: provider.userId, name: 'Покупки' } })).id;
+  });
+
+  const product = async (
+    [name, nameEn, nameEs]: string[],
+    variant?: [name: string, nameEn: string, nameEs: string]
+  ) =>
+    db.product.create({
+      data: {
+        name,
+        nameEn,
+        nameEs,
+        emoji: '',
+        categoryId,
+        isGlobal: false,
+        createdById: provider.userId,
+        ...(variant && {
+          variants: {
+            create: { name: variant[0], nameEn: variant[1], nameEs: variant[2], emoji: '' },
+          },
+        }),
+      },
+    });
+  const pork = ['Свинина', 'Pork', 'Cerdo'];
+  const chicken = ['Курица', 'Chicken', 'Pollo'];
+  const milk = ['Молоко', 'Milk', 'Leche'];
+  const eggs = ['Яйца', 'Eggs', 'Huevos'];
+
+  const items = async () =>
+    (
+      await db.item.findMany({
+        where: { listId },
+        include: { product: true, variant: true },
+        orderBy: { createdAt: 'asc' },
+      })
+    ).map(({ product, variant, note }) => [product.name, variant?.name ?? null, note]);
+  const counts = async () => ({
+    items: await db.item.count({ where: { listId } }),
+    products: await db.product.count({ where: { createdById: provider.userId } }),
+    steps: await db.importRequest.count({ where: { userId: provider.userId } }),
+  });
+
+  const copy = () => messages[locale].lists.importModal;
+  const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+  const onClose = vi.fn();
+  function open(text: string) {
+    onClose.mockReset();
+    renderWithIntl(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { mutations: { retry: false } } })}
+      >
+        <Modal listId={listId} isOpen onClose={onClose} />
+      </QueryClientProvider>,
+      { locale }
+    );
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: text } });
+  }
+  const review = () => press(copy().review);
+  const firstRow = () => within(screen.getAllByRole('listitem')[0]);
+  const editFirst = () =>
+    fireEvent.click(firstRow().getByRole('button', { name: new RegExp(`^${copy().editRow}: `) }));
+
+  describe('AC-2: a cut of meat', () => {
+    const lines: Array<[Locale, string, string]> = [
+      ['ru', 'свиная шея 600 г', 'шея, 600 г'],
+      ['en', 'pork neck 600 g', 'neck, 600 g'],
+      ['es', 'cuello de cerdo 600 g', 'cuello, 600 g'],
+    ];
+    it.each(lines)('%s "%s" is pork with the cut in the note', async (language, text, note) => {
+      locale = language;
+      await product(pork);
+      open(text);
+      review();
+      expect(firstRow().getByText(new RegExp(note))).toBeVisible();
+      press(copy().import);
+      await screen.findByText(copy().doneTitle);
+      expect(await items()).toEqual([['Свинина', null, note]]);
+      expect(provider.prompts).toEqual([]);
+    });
+
+    it.each(lines)('%s "%s" is the variant when there is one', async (language, text, note) => {
+      locale = language;
+      await product(pork, ['Шея', 'Neck', 'Cuello']);
+      open(text);
+      review();
+      press(copy().import);
+      await screen.findByText(copy().doneTitle);
+      expect(await items()).toEqual([['Свинина', 'Шея', note.split(', ')[1]]]);
+    });
+
+    it('a card with the words as typed goes before both', async () => {
+      await product(pork, ['Шея', 'Neck', 'Cuello']);
+      await product(['Свиная шея', 'Pork neck roast', 'Cuello asado']);
+      open('свиная шея 600 г');
+      review();
+      press(copy().import);
+      await screen.findByText(copy().doneTitle);
+      expect(await items()).toEqual([['Свиная шея', null, '600 г']]);
+    });
+
+    it.each(['куриная печень 500 г', 'свиной фарш 500 г'])(
+      '"%s" becomes neither chicken nor pork',
+      async (text) => {
+        await product(pork);
+        await product(chicken);
+        open(text);
+        review();
+        press(copy().import);
+        await screen.findByText(copy().choiceTitle);
+        expect(await items()).toEqual([]);
+      }
+    );
+  });
+
+  describe('AC-3: a cancel', () => {
+    const text = 'Молоко 2 л\nЯйца 10';
+    const takeCard = async () => {
+      editFirst();
+      // Its category is in the name too: other suites may have products named alike.
+      fireEvent.click(await screen.findByRole('button', { name: /^Молоко\s*Полка/ }));
+      await screen.findByText(copy().fromCatalog);
+    };
+    const stages: Array<[string, () => void | Promise<void>]> = [
+      ['in the text', () => {}],
+      [
+        'after the reading of a picture',
+        async () => {
+          vi.mocked(readPictureText).mockResolvedValue('Яйца 10');
+          fireEvent.change(document.querySelector('input[type="file"]')!, {
+            target: { files: [new File(['x'], 'list.png', { type: 'image/png' })] },
+          });
+          await screen.findByText(copy().pictureDone);
+        },
+      ],
+      ['in the preview', () => review()],
+      [
+        'after edits',
+        () => {
+          review();
+          editFirst();
+          fireEvent.change(screen.getByLabelText(copy().editLabel), {
+            target: { value: 'Яйца 20' },
+          });
+          fireEvent.click(screen.getByRole('switch'));
+        },
+      ],
+      [
+        'after a card was taken',
+        async () => {
+          review();
+          await takeCard();
+        },
+      ],
+    ];
+    it.each(stages)('%s leaves everything as it was', async (_name, go) => {
+      await product(milk);
+      await product(eggs);
+      const before = await counts();
+      open(text);
+      await go();
+      // Anything sent by mistake gets the time to be written.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+      press(copy().cancel);
+      expect(onClose).toHaveBeenCalledOnce();
+      cleanup();
+      expect(await counts()).toEqual(before);
+      expect(before).toEqual({ items: 0, products: 2, steps: 0 });
+      expect(posts).toBe(0);
+      expect(provider.prompts).toEqual([]);
+    });
+
+    it('a taken card is written with the other rows, after the confirmation', async () => {
+      await product(milk);
+      await product(eggs);
+      open(text);
+      review();
+      await takeCard();
+      expect(await counts()).toEqual({ items: 0, products: 2, steps: 0 });
+      press(copy().import);
+      await screen.findByText(copy().doneTitle);
+      expect(await items()).toEqual([
+        ['Молоко', null, '2 л'],
+        ['Яйца', null, '10'],
+      ]);
+      expect((await counts()).steps).toBe(1);
+    });
+
+    it('at a later step keeps what was confirmed and adds nothing', async () => {
+      await product(milk);
+      provider.reply = JSON.stringify([
+        { line: 1, nameRu: 'Тархун', nameEn: 'Tarragon', categoryName: `Shelf ${tag}` },
+      ]);
+      open('Молоко 2 л\nТархун');
+      review();
+      press(copy().import);
+      await screen.findByRole('button', { name: copy().createOne });
+      const confirmed = await counts();
+      expect(confirmed).toEqual({ items: 1, products: 1, steps: 1 });
+      fireEvent.click(screen.getAllByRole('button', { name: messages.ru.common.close })[0]);
+      expect(onClose).toHaveBeenCalledOnce();
+      cleanup();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(await counts()).toEqual(confirmed);
+      expect(await items()).toEqual([['Молоко', null, '2 л']]);
+    });
+  });
+
+  describe('AC-6: a recipe', () => {
+    const recipe = (more = '') =>
+      `Омлет\n\nИнгредиенты:\nМолоко 100 мл\nЯйца 3 шт\n${more}\nПриготовление:\n` +
+      '1. Взбейте яйца с молоком.\n2. Жарьте 5 минут на среднем огне.\n';
+
+    it.each([
+      ['makes no AI call when every ingredient matches', '', 0],
+      ['makes one AI call for all unknown lines, without the steps', 'Тархун\nБайкал', 1],
+    ])('%s', async (_name, more, calls) => {
+      await product(milk);
+      await product(eggs);
+      open(recipe(more));
+      review();
+      fireEvent.click(screen.getByRole('switch'));
+      press(copy().import);
+      await screen.findByText(calls ? copy().partialTitle : copy().doneTitle);
+      await waitFor(() => expect(provider.prompts).toHaveLength(calls));
+      expect(posts).toBe(1);
+      expect(await items()).toEqual([
+        ['Молоко', null, '100 мл'],
+        ['Яйца', null, '3 шт'],
+      ]);
+      for (const prompt of provider.prompts) {
+        expect(prompt).toContain('Тархун');
+        expect(prompt).toContain('Байкал');
+        expect(prompt).not.toMatch(/Взбейте|Жарьте|Приготовление/);
+      }
+    });
+  });
+});

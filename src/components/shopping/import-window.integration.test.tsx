@@ -172,6 +172,8 @@ describe.skipIf(!url)('AC-17: a mixed import whose answers are lost', () => {
     );
     loseAnswers = 1;
     fireEvent.change(screen.getByRole('textbox'), { target: { value: text } });
+    fireEvent.click(buttons('Проверить строки')[0]);
+    expect(exchange).toEqual([]);
     fireEvent.click(buttons(/Импортировать/)[0]);
     await lostNotice();
     expect(await items()).toEqual([[milk, '2 л']]);

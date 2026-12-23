@@ -1,0 +1,292 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { locales, type Locale } from '@/i18n/config';
+import { messages } from '@/i18n/messages';
+import { MAX_IMPORT_TEXT_CHARS } from '@/lib/import-lines';
+import { cardVariant, productCard } from '@/test/product-cards';
+import { renderWithIntl } from '@/test/intl';
+import ImportListModal from './ImportListModal';
+
+// The preview of an import (AGE-2096, stage 2): what the person does with the rows and what the
+// confirmation sends. The rules that read a line have their own table, import-examples.test.ts.
+
+type Recipe = {
+  heading: string;
+  milk: string;
+  flour: string;
+  salt: string;
+  step: string;
+  milkRow: string;
+  flourRow: string;
+  saltRow: string;
+  edited: string;
+  editedRow: string;
+};
+const recipes: Record<Locale, Recipe> = {
+  ru: {
+    heading: 'Ингредиенты:',
+    milk: '½ стакана молока',
+    flour: 'Мука 200 г',
+    salt: 'Соль по вкусу',
+    step: 'Смешайте муку с молоком и выпекайте 20 минут.',
+    milkRow: 'Молока — ½ стакана',
+    flourRow: 'Мука — 200 г',
+    saltRow: 'Соль — по вкусу',
+    edited: 'Мука ржаная 1–2 кг',
+    editedRow: 'Мука ржаная — 1–2 кг',
+  },
+  en: {
+    heading: 'Ingredients:',
+    milk: '½ cup milk',
+    flour: 'Flour 200 g',
+    salt: 'Salt to taste',
+    step: 'Mix the flour with the milk and bake for 20 minutes.',
+    milkRow: 'Milk — ½ cup',
+    flourRow: 'Flour — 200 g',
+    saltRow: 'Salt — to taste',
+    edited: 'Rye flour 1–2 kg',
+    editedRow: 'Rye flour — 1–2 kg',
+  },
+  es: {
+    heading: 'Ingredientes:',
+    milk: '½ taza de leche',
+    flour: 'Harina 200 g',
+    salt: 'Sal al gusto',
+    step: 'Mezcla la harina con la leche y hornea 20 minutos.',
+    milkRow: 'Leche — ½ taza',
+    flourRow: 'Harina — 200 g',
+    saltRow: 'Sal — al gusto',
+    edited: 'Harina de centeno 1–2 kg',
+    editedRow: 'Harina de centeno — 1–2 kg',
+  },
+};
+
+let network: ReturnType<typeof vi.fn<(url: string, init?: RequestInit) => Promise<Response>>>;
+let found: unknown[];
+const sent = () =>
+  network.mock.calls
+    .filter(([url]) => !url.startsWith('/api/search'))
+    .map(([url, init]) => ({ url, ...JSON.parse(String(init?.body)) }));
+
+beforeEach(() => {
+  found = [];
+  network = vi.fn(async (url: string) =>
+    url.startsWith('/api/search')
+      ? Response.json(found)
+      : Response.json({ results: { added: [], created: [], unresolved: [] } })
+  );
+  vi.stubGlobal('fetch', network);
+});
+
+function open(locale: Locale) {
+  const copy = messages[locale].lists.importModal;
+  renderWithIntl(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <ImportListModal listId="list-1" isOpen onClose={vi.fn()} />
+    </QueryClientProvider>,
+    { locale }
+  );
+  const field = () => screen.getByLabelText<HTMLTextAreaElement>(copy.textLabel);
+  const rows = () => within(screen.getByRole('list')).getAllByRole('listitem');
+  const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  return {
+    copy,
+    field,
+    rows,
+    press,
+    rowOf: (text: string) => rows().find((row) => row.textContent?.includes(text))!,
+    review: (text: string) => {
+      fireEvent.change(field(), { target: { value: text } });
+      press(copy.review);
+    },
+    pressIn: (row: HTMLElement, name: string) =>
+      fireEvent.click(within(row).getByRole('button', { name: new RegExp(`^${name}: `) })),
+    edit: (row: HTMLElement, value: string) =>
+      fireEvent.change(within(row).getByLabelText(copy.editLabel), { target: { value } }),
+    onlyIngredients: () => fireEvent.click(screen.getByRole('switch')),
+  };
+}
+
+describe.each(locales)('the rows of a recipe in %s', (locale) => {
+  const recipe = recipes[locale];
+  const text = [recipe.heading, recipe.milk, recipe.flour, recipe.salt, recipe.step].join('\n');
+
+  it('shows the name and the note of each line and sends all of them unless told otherwise', async () => {
+    const { copy, rows, press, review } = open(locale);
+    review(text);
+    expect(rows()).toHaveLength(5);
+    expect(screen.getByRole('switch')).not.toBeChecked();
+    for (const shown of [recipe.milkRow, recipe.flourRow, recipe.saltRow]) {
+      expect(rows().some((row) => row.querySelector('p')?.textContent === shown)).toBe(true);
+    }
+    expect(screen.getByText(copy.previewTitle)).toHaveFocus();
+    expect(sent()).toEqual([]);
+    press(copy.import);
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0].text).toBe(text);
+  });
+
+  it('leaves out headings and steps in sight, and any of them can be brought back', async () => {
+    const { copy, rows, rowOf, press, pressIn, review, onlyIngredients } = open(locale);
+    review(text);
+    onlyIngredients();
+    expect(rows()).toHaveLength(5);
+    for (const line of [recipe.heading, recipe.step]) {
+      expect(rowOf(line)).toHaveTextContent(copy.leftOut);
+    }
+    expect(screen.getByRole('status')).toHaveTextContent('3');
+    pressIn(rowOf(recipe.step), copy.bringBack);
+    expect(rows()[4]).not.toHaveTextContent(copy.leftOut);
+    press(copy.import);
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0].text).toBe([recipe.milk, recipe.flour, recipe.salt, recipe.step].join('\n'));
+  });
+
+  it('keeps edits and decisions through the switch and the way back to the text', async () => {
+    const { copy, field, rows, rowOf, press, pressIn, edit, review, onlyIngredients } =
+      open(locale);
+    review(text);
+    pressIn(rowOf(recipe.flourRow), copy.editRow);
+    const editing = rowOf(recipe.flourRow);
+    edit(editing, recipe.edited);
+    // Enter ends the editing and must not confirm the import.
+    fireEvent.keyDown(within(editing).getByLabelText(copy.editLabel), { key: 'Enter' });
+    expect(screen.queryByLabelText(copy.editLabel)).toBeNull();
+    pressIn(rowOf(recipe.saltRow), copy.leaveOut);
+
+    const check = () => {
+      expect(rowOf(recipe.editedRow)).toBeVisible();
+      expect(rowOf(recipe.salt)).toHaveTextContent(copy.leftOut);
+    };
+    check();
+    onlyIngredients();
+    check();
+    onlyIngredients();
+    check();
+    expect(rows()[4]).not.toHaveTextContent(copy.leftOut);
+    onlyIngredients();
+
+    press(copy.backToText);
+    expect(field().value).toBe(text);
+    review(`${text}\n7 Up`);
+    expect(rows()).toHaveLength(6);
+    check();
+    expect(sent()).toEqual([]);
+
+    press(copy.import);
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0]).toEqual({
+      url: '/api/lists/import-text',
+      listId: 'list-1',
+      requestId: expect.any(String),
+      text: [recipe.milk, recipe.edited, '7 Up'].join('\n'),
+    });
+  });
+
+  it('sends rows of 2000 characters, and asks to shorten 2001 without a request', async () => {
+    const { copy, press, rowOf, pressIn, edit, review } = open(locale);
+    const first = `${recipe.milk}\n`;
+    review(first + 'x'.repeat(MAX_IMPORT_TEXT_CHARS + 1 - first.length));
+    press(copy.import);
+    expect(screen.getByRole('alert')).toHaveTextContent(copy.rowsTooLong.replace('{max}', '2000'));
+    expect(network).not.toHaveBeenCalled();
+
+    pressIn(rowOf('Xxx'), copy.editRow);
+    edit(rowOf('Xxx'), 'x'.repeat(MAX_IMPORT_TEXT_CHARS - first.length));
+    expect(screen.queryByRole('alert')).toBeNull();
+    press(copy.import);
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0].text).toHaveLength(MAX_IMPORT_TEXT_CHARS);
+  });
+
+  it('imports a longer recipe once its ingredients fit', async () => {
+    const { copy, press, review, onlyIngredients } = open(locale);
+    const long = `${text}\n${`${recipe.step}\n`.repeat(60)}`;
+    expect(long.length).toBeGreaterThan(MAX_IMPORT_TEXT_CHARS);
+    review(long);
+    press(copy.import);
+    expect(screen.getByRole('alert')).toBeVisible();
+    onlyIngredients();
+    press(copy.import);
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0].text).toBe([recipe.milk, recipe.flour, recipe.salt].join('\n'));
+  });
+
+  it('says so when no line names a product, or no row is left', () => {
+    const { copy, press, rows, pressIn, review } = open(locale);
+    review('---\n12');
+    expect(screen.getByRole('alert')).toHaveTextContent(copy.noLines);
+    review(recipe.milk);
+    pressIn(rows()[0], copy.leaveOut);
+    expect(screen.getByRole('button', { name: copy.import })).toBeDisabled();
+    press(copy.import);
+    expect(network).not.toHaveBeenCalled();
+  });
+});
+
+describe('a row', () => {
+  it('emptied by the person is left out and comes back with its text', async () => {
+    const { copy, rows, press, pressIn, edit, review } = open('ru');
+    review('Молоко 2 л\nХлеб');
+    pressIn(rows()[0], copy.editRow);
+    edit(rows()[0], '');
+    pressIn(rows()[0], copy.editDone);
+    expect(rows()[0]).toHaveTextContent(`Молоко 2 л (${copy.leftOut})`);
+    pressIn(rows()[0], copy.bringBack);
+    press(copy.import);
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0].text).toBe('Молоко 2 л\nХлеб');
+  });
+
+  it('with several products shows each, and can be divided or kept as one', async () => {
+    const { copy, rows, press, pressIn, review } = open('ru');
+    review('молоко 2 л, хлеб');
+    expect([...rows()[0].querySelectorAll('p')].map((p) => p.textContent)).toEqual([
+      'Молоко — 2 л',
+      'Хлеб',
+    ]);
+    pressIn(rows()[0], copy.splitSingle);
+    expect(rows()[0]).toHaveTextContent(copy.oneItem);
+    press(copy.import);
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0]).toMatchObject({
+      text: 'молоко 2 л, хлеб',
+      choices: [{ line: 0, single: true }],
+    });
+  });
+
+  it('that may be misread shows the original and stays marked with the ingredients only', () => {
+    const { rows, onlyIngredients, review } = open('en');
+    review('Milk 2 |\nEggs 10');
+    onlyIngredients();
+    expect(rows()[0]).toHaveTextContent('Milk — 2 l');
+    expect(rows()[0]).toHaveTextContent('Check this line. In the text: Milk 2 |');
+    expect(rows()[1]).not.toHaveTextContent('Check this line');
+  });
+
+  it('about a cut says what it becomes, and with a card shows the note as it will be written', async () => {
+    const pork = productCard('pork', 'Свинина', 'Pork');
+    const neck = {
+      ...pork,
+      id: 'pork-2',
+      matchedVariant: cardVariant('neck', 'Шея', 'Neck'),
+    };
+    found = [pork, neck];
+    const { copy, rows, pressIn, review } = open('ru');
+    const take = async (name: string) => {
+      pressIn(rows()[0], copy.editRow);
+      fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${name}`) }));
+      return rows()[0].querySelector('p')?.textContent;
+    };
+    review('свиная шея 600 г');
+    expect(rows()[0]).toHaveTextContent('Свиная шея — 600 г');
+    expect(rows()[0]).toHaveTextContent('Свинина, заметка «шея, 600 г»');
+    expect(await take('Свинина \\(Шея\\)')).toBe('Свинина (Шея) — 600 г');
+    expect(await take('Свинина(?! \\()')).toBe('Свинина — шея, 600 г');
+    pressIn(rows()[0], copy.withoutCard);
+    expect(rows()[0]).toHaveTextContent('Свиная шея — 600 г');
+  });
+});

@@ -347,9 +347,26 @@ call it, and the interface only draws the answer.
 The AI is not asked for an emoji and an emoji in its answer is ignored. New products and variants
 store an empty `emoji`; old values stay in the column and are not returned by the API or shown.
 
+### Reading the lines of an import
+
+`src/lib/import-lines.ts` reads the lines for the window and for the route, so the preview shows what
+the route will do. The word lists are closed and live in `src/lib/import-words.ts`; the units of a
+quantity are in `src/lib/product-name.ts`. No rule calls the AI. The table of examples is
+`src/lib/import-examples.test.ts`.
+
+- A quantity goes to the note as it is written. The one correction is a lone `|` after a number, which
+  is the letter "l" misread from a picture. A row that may be misread is marked, never repaired.
+- "Ingredients only" (`readIngredients`) leaves out headings, steps, times, temperatures and servings.
+  A line the rules are not sure about stays in and is marked. The route does not know the switch: it
+  gets only the rows the person left in.
+- A cut of pork, beef or lamb (`CUTS`) without an exact card for the typed words gets the exact card of
+  the animal with the cut, usually a variant, else the animal with the cut in the note (`noteFor`).
+  Poultry, offal and minced meat are products of their own and are not in the list.
+
 ### Repeating an import
 
-An import goes in steps: the whole text first, then one step for every action of the person on the
+Until the person confirms the preview, the window sends nothing to the import. After that an import
+goes in steps: the rows left in first, then one step for every action of the person on the
 lines that are still open. The window gives each step an id and repeats a step without an answer
 under the same id. Another content or a new action is a new step.
 

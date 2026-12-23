@@ -432,10 +432,12 @@ const openImport = (page: Page, locale: Locale) =>
 
 const submitImport = async (page: Page, locale: Locale) => {
   await page.locator('#listText').fill('Молоко 2 шт\nХлеб бородинский\nСыр');
-  await page
-    .getByRole('dialog')
-    .getByRole('button', { name: lookup(messages(locale, 'lists'), 'importModal.import') })
-    .click({ timeout: 10_000 });
+  for (const step of ['importModal.review', 'importModal.import']) {
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: lookup(messages(locale, 'lists'), step) })
+      .click({ timeout: 10_000 });
+  }
 };
 
 const screens: Screen[] = [

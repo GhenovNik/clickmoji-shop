@@ -40,16 +40,31 @@ export function recognizedSize(width: number, height: number) {
   };
 }
 
-async function preparePicture(file: File): Promise<Blob> {
+/**
+ * `onHeld` gets the way to let the picture go. A stop calls it at once: the browser may never
+ * finish a decoding or a PNG, and a photo of a phone must not stay in memory for it.
+ */
+async function preparePicture(file: File, onHeld: (release: () => void) => void): Promise<Blob> {
   if (!PICTURE_TYPES.includes(file.type) || !file.size || file.size > MAX_FILE_BYTES) {
     throw new Error('Unsupported file');
   }
   const url = URL.createObjectURL(file);
   const canvas = document.createElement('canvas');
+  const image = new Image();
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    image.onload = image.onerror = () => {};
+    image.removeAttribute('src');
+    URL.revokeObjectURL(url);
+    // iOS keeps the memory of a canvas until it is resized.
+    canvas.width = canvas.height = 0;
+  };
+  onHeld(release);
   try {
     // An <img> knows its size before the pixels are decoded, and both its size and drawImage()
     // follow the EXIF orientation. The copy on the canvas has no EXIF left to apply twice.
-    const image = new Image();
     await new Promise((resolve, reject) => {
       image.onload = resolve;
       image.onerror = () => reject(new Error('Unreadable picture'));
@@ -69,9 +84,7 @@ async function preparePicture(file: File): Promise<Blob> {
     if (!png) throw new Error('The picture could not be drawn');
     return png;
   } finally {
-    URL.revokeObjectURL(url);
-    // iOS keeps the memory of a canvas until it is resized.
-    canvas.width = canvas.height = 0;
+    release();
   }
 }
 
@@ -108,6 +121,7 @@ export async function readPictureText(
   let stage: PictureFailure = 'picture';
   let over = false;
   let worker: Worker | undefined;
+  let releasePicture: (() => void) | undefined;
   let stop!: (reason: unknown) => void;
   const stopped = new Promise<never>((_, reject) => {
     stop = reject;
@@ -121,7 +135,9 @@ export async function readPictureText(
   };
 
   const read = async () => {
-    const picture = await preparePicture(file);
+    const picture = await preparePicture(file, (release) => {
+      releasePicture = release;
+    });
     enter('recognizer');
     const { createWorker, OEM } = await import('tesseract.js');
     enter('recognizer');
@@ -161,5 +177,6 @@ export async function readPictureText(
     clearTimeout(timer);
     signal.removeEventListener('abort', onAbort);
     worker?.terminate();
+    releasePicture?.();
   }
 }

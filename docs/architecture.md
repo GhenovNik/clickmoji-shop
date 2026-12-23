@@ -30,6 +30,8 @@ Clickmoji Shop is a Next.js App Router application with API routes hosted in the
   outside the matcher of `src/proxy.ts`, so these files need no session. A new major version of the
   recognizer gets a new folder name; the licence texts of the language data and of the libraries
   linked into the core are kept in `scripts/ocr-licenses/`.
+- The import window shows how the lines were read (`src/lib/import-rows.ts`, `ImportPreview.tsx`) before
+  its first request. The window and the route read them with the same `src/lib/import-lines.ts`.
 - Admin tooling is built into `/admin` and enforced by role checks.
 - Auth hardening includes email normalization, password policy, and rate limiting helpers in `src/lib/auth-security.ts`.
 - AI automation is routed through service modules under `src/lib/services`; endpoints handle auth,
