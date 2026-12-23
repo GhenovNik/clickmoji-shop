@@ -18,7 +18,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import type { Content, GenerateContentParameters, GenerateContentResponse } from '@google/genai';
-import { decodeGeneratedImage, googlePngOptions } from '../src/lib/services/emoji-image-format';
+import { decodeGeneratedImage } from '../src/lib/services/emoji-image-format';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const BATCHES = join(ROOT, 'docs/emoji-batches');
@@ -104,7 +104,7 @@ async function generateBatchImage(generator: Generator, contents: Content[]) {
     config: {
       responseModalities: ['TEXT', 'IMAGE'],
       candidateCount: 1,
-      httpOptions: googlePngOptions('IMAGE_SIZE_ONE_K'),
+      imageConfig: { aspectRatio: '1:1', imageSize: '1K' },
     },
   });
   const candidate = response.candidates?.[0];
