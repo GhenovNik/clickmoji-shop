@@ -53,6 +53,11 @@ const READING = { timeout: 60_000 };
 async function openWindow(page: Page, language: Language) {
   const requests: Request[] = [];
   page.context().on('request', (request) => requests.push(request));
+  // The browser holds back its own file window only while something listens for it. The listener
+  // that waitForEvent() adds is sent to the page without waiting, and a key press can overtake it:
+  // the real window opens and the event never comes. This one is in place before the page loads,
+  // and the steps below, answered by the page, prove that it has arrived.
+  page.on('filechooser', () => {});
   await page.setViewportSize({ width: 375, height: 667 });
   await mockAuthenticatedShopping(page, [createShoppingItem('seed-item')]);
   await page

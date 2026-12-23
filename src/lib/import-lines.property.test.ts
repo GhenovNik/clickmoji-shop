@@ -151,8 +151,8 @@ describe.each(Object.entries(languages))('every combination of pieces in %s', (_
 
   // The note is all that is written beside a card, so with the name of the card it must hold the whole
   // line. The closed list of what it may leave out: the words the card says itself (`said`), LINKS.
-  const beside = (text: string, said: string, card: string) => {
-    const note = noteFor(parseImportLine(text), [card]);
+  const beside = (text: string, line: ImportPart, said: string, card: string) => {
+    const note = noteFor(line, [card]);
     const missing = kept(text);
     for (const word of kept(note ?? '')) {
       const at = missing.indexOf(word);
@@ -162,26 +162,28 @@ describe.each(Object.entries(languages))('every combination of pieces in %s', (_
     return allowed ? [] : [`"${text}" + ${card} -> "${note}"`];
   };
 
-  it('does so for a cut of meat, and keeps all of it in the note beside a card', () => {
-    const problems: string[] = [];
-    const { text: cut, animal, own, meat } = language.cut;
-    let tried = 0;
-    for (const pieces of lines(language, [cut])) {
-      for (const order of orders) {
-        for (const separator of [' ', ' — ']) {
+  it.each([' ', ' — '])(
+    'does so for a cut of meat joined by "%s", and keeps all of it in the note beside a card',
+    (separator) => {
+      const problems: string[] = [];
+      const { text: cut, animal, own, meat } = language.cut;
+      // The card of the animal says it with another word of the same family.
+      const [said] = cut.split(' ').filter((word) => word !== own && !LINKS.test(word));
+      let tried = 0;
+      for (const pieces of lines(language, [cut])) {
+        for (const order of orders) {
           const text = joined(order(pieces), separator);
+          const line = parseImportLine(text);
           tried += 1;
-          problems.push(...wrongPart(parseImportLine(text)));
-          // The card of the animal says it with another word of the same family.
-          const without = cut.split(' ').filter((word) => word !== own && !LINKS.test(word));
-          problems.push(...beside(text, without[0], animal));
-          problems.push(...beside(text, '', meat));
+          problems.push(...wrongPart(line));
+          problems.push(...beside(text, line, said, animal), ...beside(text, line, '', meat));
         }
       }
-    }
-    expect(tried).toBeGreaterThan(10_000);
-    expect(report(problems)).toEqual(nothing);
-  }, 60_000);
+      expect(tried).toBe(16_896);
+      expect(report(problems)).toEqual(nothing);
+    },
+    60_000
+  );
 
   it('keeps every quantity in the note when a card gives the name', () => {
     const problems: string[] = [];
@@ -190,7 +192,8 @@ describe.each(Object.entries(languages))('every combination of pieces in %s', (_
     )) {
       for (const order of orders) {
         for (const separator of [' ', ' — ']) {
-          problems.push(...beside(joined(order(pieces), separator), name, name));
+          const text = joined(order(pieces), separator);
+          problems.push(...beside(text, parseImportLine(text), name, name));
         }
       }
     }
