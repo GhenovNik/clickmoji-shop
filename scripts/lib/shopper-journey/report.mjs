@@ -1,5 +1,6 @@
 import { NETWORK_SCOPE, SERVICES, STEPS } from './plan.mjs';
 import { describeObservation } from './visitor-navigation.mjs';
+import { describeVisualCheck } from './visual-check.mjs';
 
 const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
 export const plain = (text) => String(text).replace(ANSI, '');
@@ -81,8 +82,11 @@ export function describeFailure(failure) {
   return `${place}: ${failure.reason.split('\n')[0]}`;
 }
 
-/** The step list for a person; result.json holds the same facts. */
-export function renderReport(result) {
+/**
+ * The step list for a person; result.json holds the same facts. Only `visualCheck` stands here
+ * alone: it is not a part of the result.
+ */
+export function renderReport(result, visualCheck = null) {
   const lines = [`# Shopper journey: ${result.outcome}`, ''];
   if (result.failure) lines.push(`**Failed at ${describeFailure(result.failure)}**`, '');
   if (result.negativeControl)
@@ -102,6 +106,7 @@ export function renderReport(result) {
         : `none: ${result.video.reason}`
     }`,
     `- Database check: ${result.database.status}`,
+    ...(visualCheck ? [`- Visual check: ${describeVisualCheck(visualCheck)}`] : []),
     '',
     '| Step | Result | In the recording | Snapshot |',
     '| --- | --- | --- | --- |'

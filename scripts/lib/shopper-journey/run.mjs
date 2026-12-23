@@ -17,12 +17,20 @@ import { dirname, join } from 'node:path';
 import { markCategoryId } from './catalogue.mjs';
 import { configurationFiles, createEnvironments } from './environment.mjs';
 import { firstLine, gitEnvironment } from './options.mjs';
-import { NETWORK_SCOPE, PHONE, PLAYWRIGHT, RESULT_SCHEMA, SERVICES } from './plan.mjs';
+import {
+  NETWORK_SCOPE,
+  PHONE,
+  PLAYWRIGHT,
+  RESULT_SCHEMA,
+  SERVICES,
+  VISUAL_CHECK,
+} from './plan.mjs';
 import { ProcessLedger } from './processes.mjs';
 import { judge, plain, readSteps, renderReport } from './report.mjs';
 import { makePrivateDirectories, startPostgres, startServer } from './services.mjs';
 import { completeSnapshots, makeVideo, readJsonLines } from './video.mjs';
 import { readObservations } from './visitor-navigation.mjs';
+import { makeVisualCheck, stageVisualCheck } from './visual-check.mjs';
 
 export const RUN_PREFIX = 'clickmoji-journey-';
 
@@ -189,7 +197,21 @@ export async function runJourney({ options, commit, output, temporary, tools, ca
     if (cancelled.signal) throw new Cancelled();
     const network = readNetwork(home);
     const diagnosis = failure ? lastLines(failure.log) : '';
+    const verdictBefore = verdictOf({ options, facts, failure, walk, network, cleanup: [] });
+    let visualCheck = verdictBefore
+      ? null
+      : await tryVisualCheck({
+          home,
+          out,
+          tools,
+          facts,
+          steps: walk.steps,
+          ledger,
+          cancelled,
+          say,
+        });
     staged = stage({ output, sha: commit.sha, run, out, video: facts.video });
+    visualCheck = stageVisualCheck(visualCheck, staged.directory);
     const cleanup = await cleanUp(ledger, home);
     if (cancelled.signal) throw new Cancelled();
 
@@ -207,11 +229,16 @@ export async function runJourney({ options, commit, output, temporary, tools, ca
       phases: phases.done,
       ledger,
     });
+    // The cleanup can still turn the run red; only a passed one has this directory.
+    if (result.outcome !== 'passed') {
+      rmSync(join(staged.directory, VISUAL_CHECK.directory), { recursive: true, force: true });
+      visualCheck = null;
+    }
     if (diagnosis) writeFileSync(join(staged.directory, 'diagnosis.txt'), `${diagnosis}\n`);
     writeFileSync(join(staged.directory, 'result.json'), `${JSON.stringify(result, null, 2)}\n`);
-    writeFileSync(join(staged.directory, 'result.md'), renderReport(result));
+    writeFileSync(join(staged.directory, 'result.md'), renderReport(result, visualCheck));
     renameSync(staged.directory, staged.final);
-    return { ...result, directory: staged.final, diagnosis };
+    return { ...result, visualCheck, directory: staged.final, diagnosis };
   } catch (error) {
     const cancelledRun = error instanceof Cancelled;
     if (cancelledRun) say(`${cancelled.signal}: stopping and removing this run`);
@@ -222,6 +249,36 @@ export async function runJourney({ options, commit, output, temporary, tools, ca
     throw error;
   } finally {
     ledger.stopSampling();
+  }
+}
+
+/**
+ * The frames for a model that looks at the screens. The pass is over and has its result, so a
+ * failure is only told; a cancelled run still ends as one. The own `Phases` keep this work out of
+ * the phases in result.json, and its limit out of the options.
+ */
+async function tryVisualCheck({ home, out, tools, facts, steps, ledger, cancelled, say }) {
+  const name = VISUAL_CHECK.directory;
+  const work = new Phases({
+    ledger,
+    limits: { [name]: VISUAL_CHECK.seconds },
+    logs: join(home, 'logs'),
+    cancelled,
+    say,
+  });
+  const directory = join(home, name);
+  try {
+    const pictures = await work.run(name, (context) =>
+      makeVisualCheck({
+        ...{ context, tools, environments: facts.environments, video: facts.video, steps, out },
+        ...{ workspace: join(home, 'workspace'), scratch: join(home, 'tmp', name), directory },
+      })
+    );
+    return { status: 'made', pictures, directory };
+  } catch (error) {
+    if (error instanceof Cancelled) throw error;
+    const said = lastLines(error.log, 1);
+    return { status: 'failed', reason: firstLine(error) + (said && ` (${said})`) };
   }
 }
 
@@ -424,23 +481,23 @@ async function cleanUp(ledger, home) {
   return left;
 }
 
-function buildResult(state) {
-  const { run, startedAt, commit, options, tools, facts, failure, walk, network, cleanup } = state;
-  const { phases, ledger } = state;
-  const phaseFailure = failure && {
-    phase: failure.phase ?? 'preparation',
-    reason: failure.message,
-  };
-  const { steps } = walk;
-  const verdict = judge({
-    steps,
-    phaseFailure,
+function verdictOf({ options, facts, failure, walk, network, cleanup }) {
+  return judge({
+    steps: walk.steps,
+    phaseFailure: failure && { phase: failure.phase ?? 'preparation', reason: failure.message },
     cleanup,
     breakStep: options.breakStep,
     database: walk.database,
     video: facts.video,
     refused: network.refused,
   });
+}
+
+function buildResult(state) {
+  const { run, startedAt, commit, options, tools, facts, walk, network, cleanup } = state;
+  const { phases, ledger } = state;
+  const { steps } = walk;
+  const verdict = verdictOf(state);
   return {
     schema: RESULT_SCHEMA,
     run,
