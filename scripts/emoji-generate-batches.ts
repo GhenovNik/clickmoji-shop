@@ -18,6 +18,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import type { Content, GenerateContentParameters, GenerateContentResponse } from '@google/genai';
+import { decodeGeneratedImage, googlePngOptions } from '../src/lib/services/emoji-image-format';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const BATCHES = join(ROOT, 'docs/emoji-batches');
@@ -90,20 +91,22 @@ function saveState(path: string, state: State) {
   writeFileSync(tmp, JSON.stringify(state), { mode: 0o600, flag: 'wx' });
   renameSync(tmp, path);
 }
-function imageData(content: Content): string {
-  const images = (content.parts ?? []).filter(
-    (p) => p.inlineData?.mimeType?.startsWith('image/') && p.inlineData.data
-  );
-  if (images.length !== 1) throw new Error('Expected exactly one image in response');
-  return images[0].inlineData!.data!;
-}
-async function jpeg(data: string) {
-  return sharp(Buffer.from(data, 'base64'), { failOn: 'error' })
+async function jpeg(png: Buffer) {
+  return sharp(png, { failOn: 'error' })
     .flatten({ background: '#ffffff' })
     .jpeg({ quality: 95 })
     .toBuffer();
 }
-function modelContent(response: GenerateContentResponse): Content {
+async function generateBatchImage(generator: Generator, contents: Content[]) {
+  const response = await generator({
+    model: MODEL,
+    contents,
+    config: {
+      responseModalities: ['TEXT', 'IMAGE'],
+      candidateCount: 1,
+      httpOptions: googlePngOptions('IMAGE_SIZE_ONE_K'),
+    },
+  });
   const candidate = response.candidates?.[0];
   if (
     response.candidates?.length !== 1 ||
@@ -111,9 +114,45 @@ function modelContent(response: GenerateContentResponse): Content {
     !candidate.content?.parts?.length
   )
     throw new Error('Generation did not complete successfully');
-  imageData(candidate.content);
-  return { ...candidate.content, role: 'model' };
+  return checkedModelImage(candidate.content);
 }
+
+async function checkedModelImage(content: Content) {
+  if (!Array.isArray(content.parts) || content.parts.some((p) => !p || p.fileData)) {
+    throw new Error('Invalid model image parts');
+  }
+  const images = content.parts.filter((p) => p.inlineData && !p.thought);
+  const inline = images[0]?.inlineData;
+  if (images.length !== 1 || !inline) throw new Error('Expected exactly one image in response');
+  const { png, detectedFormat } = await decodeGeneratedImage(inline.data, inline.mimeType);
+  // Replay the original model bytes and thought signatures for EN, not the flattened export.
+  const parts = content.parts.map((part) =>
+    part === images[0]
+      ? { ...part, inlineData: { ...inline, mimeType: `image/${detectedFormat}` } }
+      : part
+  );
+  return { model: { ...content, role: 'model', parts }, png };
+}
+
+/** The only way a saved state becomes work: every model answer in it passes the shared decoder. */
+async function checkedState(state: State, kind: Entry['kind']): Promise<State> {
+  // [user, model] after RU, [user, model, user, model] after EN. No other phase can continue.
+  const turns =
+    state.phase === 'ru-ready' ? 2 : state.phase === 'en-ready' && kind === 'text' ? 4 : 0;
+  const history = state.contents;
+  if (
+    !turns ||
+    !Array.isArray(history) ||
+    history.length !== turns ||
+    history.some((turn, i) => turn?.role !== (i % 2 ? 'model' : 'user'))
+  )
+    throw new Error(`${state.id}: invalid saved conversation history`);
+  const contents: Content[] = [];
+  for (const turn of history)
+    contents.push(turn.role === 'model' ? (await checkedModelImage(turn)).model : turn);
+  return { ...state, contents };
+}
+
 async function output(dir: string, id: string, data: Buffer, expectedHash?: string) {
   const found = existing(dir, id);
   if (found.length) {
@@ -218,6 +257,11 @@ export async function run(
     throw new Error('Blocked batch: inspect existing files/private state; no requests sent');
   if (!selected.length) return;
   if (!generator) throw new Error('Generator required for --execute');
+  // The hash of a saved JPEG says nothing about the model answer it was made from. Check all
+  // saved answers before the first call or write, so a bad batch later in the list costs nothing.
+  const work: { job: (typeof selected)[number]; saved?: State }[] = [];
+  for (const job of selected)
+    work.push({ job, saved: job.state && (await checkedState(job.state, job.entry.kind)) });
   mkdirSync(options.dir, { recursive: true, mode: 0o700 });
   const privateDir = join(options.dir, '.emoji-generate-private');
   mkdirSync(privateDir, { recursive: true, mode: 0o700 });
@@ -227,15 +271,15 @@ export async function run(
   const lock = join(privateDir, 'lock');
   mkdirSync(lock, { mode: 0o700 });
   try {
-    for (const job of selected) {
-      // Re-read under lock, and fail closed if another run changed state after planning.
+    for (const { job, saved } of work) {
+      // Re-read under lock, and fail closed if the state on disk is not the one checked above.
       if (
         existsSync(job.path) !== !!job.state ||
         (job.state &&
           JSON.stringify(JSON.parse(readFileSync(job.path, 'utf8'))) !== JSON.stringify(job.state))
       )
         throw new Error(`${job.entry.batch}: state changed since planning`);
-      let state = job.state;
+      let state = saved;
       if (!state) {
         if (
           existing(options.dir, job.entry.batch).length ||
@@ -260,18 +304,8 @@ export async function run(
             ],
           },
         ];
-        const model = modelContent(
-          await generator({
-            model: MODEL,
-            contents,
-            config: {
-              responseModalities: ['TEXT', 'IMAGE'],
-              candidateCount: 1,
-              imageConfig: { aspectRatio: '1:1', imageSize: '1K' },
-            },
-          })
-        );
-        const ru = await jpeg(imageData(model));
+        const { model, png } = await generateBatchImage(generator, contents);
+        const ru = await jpeg(png);
         state = {
           ...state,
           phase: 'ru-ready',
@@ -281,9 +315,10 @@ export async function run(
         };
         saveState(job.path, state);
       }
-      if (!state.ru || !state.ruHash || hash(Buffer.from(state.ru, 'base64')) !== state.ruHash)
+      const ruBytes = state.ru && Buffer.from(state.ru, 'base64');
+      if (!ruBytes || !state.ruHash || hash(ruBytes) !== state.ruHash)
         throw new Error('Invalid RU state');
-      await output(options.dir, job.entry.batch, Buffer.from(state.ru, 'base64'), state.ruHash);
+      await output(options.dir, job.entry.batch, ruBytes, state.ruHash);
       if (job.entry.kind === 'text') {
         if (state.phase === 'ru-ready') {
           if (existing(options.dir, `${job.entry.batch}-en`).length)
@@ -296,18 +331,8 @@ export async function run(
           ];
           state = { ...state, phase: 'en-pending' };
           saveState(job.path, state);
-          const model = modelContent(
-            await generator({
-              model: MODEL,
-              contents,
-              config: {
-                responseModalities: ['TEXT', 'IMAGE'],
-                candidateCount: 1,
-                imageConfig: { aspectRatio: '1:1', imageSize: '1K' },
-              },
-            })
-          );
-          const en = await jpeg(imageData(model));
+          const { model, png } = await generateBatchImage(generator, contents);
+          const en = await jpeg(png);
           state = {
             ...state,
             phase: 'en-ready',

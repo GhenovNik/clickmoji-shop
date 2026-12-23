@@ -62,8 +62,8 @@ vi.mock('openai', () => ({
 }));
 
 // These checks are about the adapter's bytes; normalization has its own tests.
-vi.mock('@/lib/services/emoji-image-normalize', () => ({
-  NORMALIZED_EMOJI_MIME: 'image/webp',
+vi.mock('@/lib/services/emoji-image-normalize', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./emoji-image-normalize')>()),
   normalizeEmojiImage: async (input: Buffer) => input,
 }));
 
