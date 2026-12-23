@@ -5,6 +5,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { shoppingPlan } from '../../scripts/lib/shopper-journey/catalogue.mjs';
 import {
   PHONE,
+  RELOADED_STEPS,
   snapshotName,
   STEP_HOLD_MS,
   STEP_REQUESTS,
@@ -12,6 +13,7 @@ import {
 } from '../../scripts/lib/shopper-journey/plan.mjs';
 import { readAccount, readHistory, readListItems, readLists, type StoredItem } from './database';
 import { journey } from './journey';
+import { installObserver, observeReload } from './observer';
 
 type Step = keyof typeof STEP_REQUESTS;
 
@@ -80,6 +82,12 @@ test('the shopper registers, fills a list, shops, completes it and finds it in t
     dialogs.push(dialog.message());
     await dialog.dismiss();
   });
+
+  await installObserver(page);
+  const observe = async (step: Step) => {
+    if (RELOADED_STEPS.includes(step))
+      note({ type: 'visitor-navigation', step, ...(await observeReload(page)) });
+  };
 
   let frames = 0;
   await page.screencast.start({
@@ -291,10 +299,12 @@ test('the shopper registers, fills a list, shops, completes it and finds it in t
       const evidence = await actions[step]();
       expect(dialogs, 'the application showed an error window').toEqual([]);
       await pause(page, STEP_HOLD_MS);
+      await observe(step);
       await page.screenshot({ path: join(journey.out, snapshot) });
       note({ type: 'step', step, status: 'passed', snapshot, evidence });
     } catch (error) {
       await pause(page, STEP_HOLD_MS).catch(() => {});
+      await observe(step);
       const taken = await page.screenshot({ path: join(journey.out, snapshot) }).then(
         () => true,
         () => false

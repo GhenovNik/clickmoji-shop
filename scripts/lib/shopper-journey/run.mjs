@@ -17,11 +17,12 @@ import { dirname, join } from 'node:path';
 import { markCategoryId } from './catalogue.mjs';
 import { configurationFiles, createEnvironments } from './environment.mjs';
 import { firstLine, gitEnvironment } from './options.mjs';
-import { PHONE, PLAYWRIGHT, RESULT_SCHEMA, SERVICES } from './plan.mjs';
+import { NETWORK_SCOPE, PHONE, PLAYWRIGHT, RESULT_SCHEMA, SERVICES } from './plan.mjs';
 import { ProcessLedger } from './processes.mjs';
 import { judge, plain, readSteps, renderReport } from './report.mjs';
 import { makePrivateDirectories, startPostgres, startServer } from './services.mjs';
 import { completeSnapshots, makeVideo, readJsonLines } from './video.mjs';
+import { readObservations } from './visitor-navigation.mjs';
 
 export const RUN_PREFIX = 'clickmoji-journey-';
 
@@ -466,7 +467,8 @@ function buildResult(state) {
         }
       : { status: 'not run' },
     video: facts.video,
-    network,
+    observations: { visitorNavigation: readObservations(walk.events) },
+    network: { ...NETWORK_SCOPE, ...network },
     origin: facts.origin ?? null,
     databasePort: facts.databasePort ?? null,
     identity: facts.identity ?? null,
