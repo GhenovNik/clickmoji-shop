@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TINY_PNG_BASE64 } from '@/test/emoji-image-fixtures';
 
 const ZERO = BigInt(0);
 
@@ -925,10 +926,7 @@ describe('cost calculation & provider reconciliation', () => {
   });
 
   it('reconciles full actual spend and fails closed with MonthlyBudgetAccountingError when mocked Gemini image provider emits missing, partial, multi-image, or overspend usage', async () => {
-    const validPng = Buffer.concat([
-      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-      Buffer.from('fake-png-bytes'),
-    ]).toString('base64');
+    const validPng = TINY_PNG_BASE64;
     const monthKey = startOfUtcMonth(new Date()).toISOString();
     vi.stubEnv(AI_MONTHLY_BUDGET_USD_ENV, '10.00');
 

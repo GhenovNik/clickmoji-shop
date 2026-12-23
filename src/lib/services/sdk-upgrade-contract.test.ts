@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { generateWithGoogleImage } from './emoji-image-adapters';
+import { TINY_PNG_BYTES } from '@/test/emoji-image-fixtures';
 
 const require = createRequire(import.meta.url);
 
@@ -18,7 +19,7 @@ describe('upgraded SDK integration contracts', () => {
   it('decodes a successful Google image response using exactly one mocked fetch', async () => {
     vi.stubEnv('GOOGLE_IMAGE_MODEL', undefined);
     vi.stubEnv('IMAGEN_MODEL', undefined);
-    const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01]);
+    const bytes = TINY_PNG_BYTES;
     const fetch = vi.fn(
       async () =>
         new Response(

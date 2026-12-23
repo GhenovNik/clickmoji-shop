@@ -46,7 +46,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function fakeGenerator() {
+function fakeGenerator(mimeType = 'image/png') {
   return vi.fn<Generator>(
     async () =>
       ({
@@ -55,10 +55,7 @@ function fakeGenerator() {
             finishReason: 'STOP',
             content: {
               role: 'model',
-              parts: [
-                { text: 'Generated image' },
-                { inlineData: { mimeType: 'image/png', data: image } },
-              ],
+              parts: [{ text: 'Generated image' }, { inlineData: { mimeType, data: image } }],
             },
           },
         ],
@@ -71,6 +68,29 @@ function prompts(id: string, kind: 'universal' | 'text') {
 }
 
 describe('emoji batch generator', () => {
+  it.each(['jpeg', 'webp'] as const)(
+    'accepts mislabeled %s and still publishes JPEG',
+    async (format) => {
+      image = (await sharp(Buffer.from(image, 'base64')).toFormat(format).toBuffer()).toString(
+        'base64'
+      );
+      const generator = fakeGenerator('application/octet-stream');
+      await run({ execute: true, dir, only: ['batch-001'] }, generator, () => {});
+      expect(generator).toHaveBeenCalledTimes(1);
+      expect((await sharp(join(dir, 'batch-001.jpg')).metadata()).format).toBe('jpeg');
+    }
+  );
+
+  it('rejects even a decodable GIF reported as PNG before publishing', async () => {
+    image = (await sharp(Buffer.from(image, 'base64')).gif().toBuffer()).toString('base64');
+    const generator = fakeGenerator();
+    await expect(
+      run({ execute: true, dir, only: ['batch-001'] }, generator, () => {})
+    ).rejects.toMatchObject({ kind: 'unsupported-format' });
+    expect(generator).toHaveBeenCalledTimes(1);
+    expect(existsSync(join(dir, 'batch-001.jpg'))).toBe(false);
+  });
+
   it('defaults to dry-run and reports a plan without creating files or calling the generator', async () => {
     const target = join(dir, 'not-created');
     const generator = fakeGenerator();
@@ -112,6 +132,24 @@ describe('emoji batch generator', () => {
     const [ru, en] = generator.mock.calls.map(([request]) => request);
     expect(ru.model).toBe('gemini-nano-banana-2.1');
     expect(en.model).toBe(ru.model);
+    for (const request of [ru, en]) {
+      expect(request.config).toMatchObject({
+        responseModalities: ['TEXT', 'IMAGE'],
+        httpOptions: {
+          extraBody: {
+            generationConfig: {
+              responseFormat: {
+                image: {
+                  mimeType: 'IMAGE_PNG',
+                  aspectRatio: 'ASPECT_RATIO_ONE_BY_ONE',
+                  imageSize: 'IMAGE_SIZE_ONE_K',
+                },
+              },
+            },
+          },
+        },
+      });
+    }
     const ruHistory = ru.contents as Array<{ role: string; parts: unknown[] }>;
     const enHistory = en.contents as Array<{ role: string; parts: unknown[] }>;
     expect(ruHistory).toHaveLength(1);

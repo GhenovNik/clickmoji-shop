@@ -114,7 +114,15 @@ const EXPECTED_GEMINI_CONTENT_CALL = {
     candidateCount: 1,
     responseModalities: ['IMAGE'],
     maxOutputTokens: 32_768,
-    imageConfig: { aspectRatio: '1:1' },
+    httpOptions: {
+      extraBody: {
+        generationConfig: {
+          responseFormat: {
+            image: { mimeType: 'IMAGE_PNG', aspectRatio: 'ASPECT_RATIO_ONE_BY_ONE' },
+          },
+        },
+      },
+    },
   },
 };
 

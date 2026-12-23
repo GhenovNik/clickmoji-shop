@@ -1,4 +1,6 @@
+import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { normalizeEmojiImage } from './emoji-image-normalize';
 import { getEmojiGenerationPrompt } from '@/lib/prompts/emoji-generation';
 import {
   candidateWith,
@@ -88,6 +90,7 @@ beforeEach(() => {
 
 afterEach(() => {
   restoreEnv(envSnapshot);
+  vi.restoreAllMocks();
 });
 
 const ACCEPTED_MODELS: Array<{ model: string; adapter: 'generateContent' }> = [
@@ -170,7 +173,15 @@ describe('AC-4 generateContent request shape and image part selection', () => {
         candidateCount: 1,
         responseModalities: ['IMAGE'],
         maxOutputTokens: 32_768,
-        imageConfig: { aspectRatio: '1:1' },
+        httpOptions: {
+          extraBody: {
+            generationConfig: {
+              responseFormat: {
+                image: { mimeType: 'IMAGE_PNG', aspectRatio: 'ASPECT_RATIO_ONE_BY_ONE' },
+              },
+            },
+          },
+        },
       },
     });
   });
@@ -296,32 +307,95 @@ describe('AC-5 generateContent response classification', () => {
     await expect(generateWithGoogleModel('gemini-3.1-flash-image')).rejects.toThrow(/no-image/);
   });
 
-  it('classifies a first final image part with image/jpeg as unsupported-format', async () => {
+  function receive(bytes: Buffer, mimeType?: string) {
+    const inlineData = { mimeType, data: bytes.toString('base64') };
     sdk.generateContentImpl = () =>
-      generateContentResponse(
-        candidateWith(
-          [
-            imagePart({ inlineData: { mimeType: 'image/jpeg', data: TINY_PNG_BASE64 } }),
-            imagePart(),
-          ],
-          'STOP'
-        )
-      );
+      generateContentResponse(candidateWith([imagePart({ inlineData })], 'STOP'));
+    return generateWithGoogleModel('gemini-3.1-flash-image');
+  }
 
-    await expect(generateWithGoogleModel('gemini-3.1-flash-image')).rejects.toThrow(
-      /unsupported-format/
-    );
+  it.each(['image/jpeg', undefined])('accepts PNG declared as %s', async (mimeType) => {
+    const { imageBuffer } = await receive(TINY_PNG_BYTES, mimeType);
+    expect(imageBuffer).toEqual(TINY_PNG_BYTES);
   });
 
-  it('classifies a first final image part without mimeType as unsupported-format', async () => {
-    sdk.generateContentImpl = () =>
-      generateContentResponse(
-        candidateWith([imagePart({ inlineData: { data: TINY_PNG_BASE64 } })], 'STOP')
-      );
+  it.each(['png', 'jpeg', 'webp'] as const)(
+    'returns PNG and removes the white field of a real opaque %s',
+    async (format) => {
+      const shape = sharp(
+        Buffer.from(
+          '<svg width="128" height="128"><rect width="128" height="128" fill="white"/>' +
+            '<circle cx="64" cy="64" r="40" fill="red"/></svg>'
+        )
+      ).removeAlpha();
+      const bytes = await shape.toFormat(format).toBuffer();
+      const { imageBuffer } = await receive(bytes, `image/${format}`);
+      expect(await sharp(imageBuffer).metadata()).toMatchObject({ format: 'png', hasAlpha: false });
+      const normalized = await normalizeEmojiImage(imageBuffer);
+      const alpha = await sharp(normalized).extractChannel(3).raw().toBuffer();
+      // Inside the crop, but outside the circle: padding alone cannot satisfy this.
+      expect(alpha[40 * 256 + 40]).toBe(0);
+      expect(alpha[128 * 256 + 128]).toBe(255);
+      expect(sdk.generateContentCalls).toHaveLength(1);
+    }
+  );
 
-    await expect(generateWithGoogleModel('gemini-3.1-flash-image')).rejects.toThrow(
-      /unsupported-format/
-    );
+  it('trusts WebP alpha over a wrong PNG label and retains a white object', async () => {
+    const bytes = await sharp(
+      Buffer.from('<svg width="64" height="64"><circle cx="32" cy="32" r="20" fill="white"/></svg>')
+    )
+      .webp({ lossless: true })
+      .toBuffer();
+    const log = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const { imageBuffer } = await receive(bytes, 'image/png');
+    expect(await sharp(imageBuffer).metadata()).toMatchObject({ format: 'png', hasAlpha: true });
+    const normalized = await normalizeEmojiImage(imageBuffer);
+    const alpha = await sharp(normalized).extractChannel(3).raw().toBuffer();
+    expect(alpha[128 * 256 + 128]).toBe(255);
+    expect(alpha[40 * 256 + 40]).toBe(0);
+    expect(log).toHaveBeenCalledWith('Emoji image format:', {
+      mimeType: 'image/png',
+      detectedFormat: 'webp',
+    });
+  });
+
+  it('rejects a foreign image and logs no arbitrary MIME, payload or key', async () => {
+    const bytes = await sharp(TINY_PNG_BYTES).gif().toBuffer();
+    const log = vi.spyOn(console, 'info').mockImplementation(() => {});
+    await expect(receive(bytes, `image/${SYNTHETIC_GOOGLE_KEY}`)).rejects.toMatchObject({
+      kind: 'unsupported-format',
+    });
+    expect(log.mock.calls).toEqual([
+      ['Emoji image format:', { mimeType: 'other', detectedFormat: 'gif' }],
+    ]);
+  });
+
+  it('rejects a truncated PNG even with its signature and header intact', async () => {
+    await expect(receive(TINY_PNG_BYTES.subarray(0, 45), 'image/png')).rejects.toMatchObject({
+      kind: 'invalid-png',
+    });
+  });
+
+  it.each(['jpeg', 'webp'] as const)('rejects a corrupt %s', async (format) => {
+    const bytes = await sharp(TINY_PNG_BYTES).toFormat(format).toBuffer();
+    await expect(receive(bytes.subarray(0, 16), `image/${format}`)).rejects.toMatchObject({
+      kind: 'unsupported-format',
+    });
+  });
+
+  it('enforces the normalizer pixel limit before converting a compact JPEG', async () => {
+    const bytes = await sharp({
+      create: { width: 4097, height: 4096, channels: 3, background: 'red' },
+    })
+      .jpeg()
+      .toBuffer();
+    await expect(receive(bytes, 'image/jpeg')).rejects.toMatchObject({ kind: 'too-large' });
+  });
+
+  it('enforces the byte limit before converting JPEG', async () => {
+    const jpeg = await sharp(TINY_PNG_BYTES).jpeg().toBuffer();
+    const bytes = Buffer.concat([jpeg, Buffer.alloc(10 * 1024 * 1024)]);
+    await expect(receive(bytes, 'image/jpeg')).rejects.toMatchObject({ kind: 'too-large' });
   });
 
   it('classifies empty image data as empty-image', async () => {
