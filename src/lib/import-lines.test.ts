@@ -173,12 +173,20 @@ it('reads a pasted text full of the longest lines in a bounded time', () => {
   expect(performance.now() - started).toBeLessThan(5_000);
 });
 
+const PIECES = [
+  ...[' ', '1 ', '1/', '1 - ', 'a, ', '1 ст. ', '- ', ', ', 'x ', '½ ', 'по 1 ', '1 2/', '5OO '],
+  ...['(', '[', ')', '( ', '(1 ', '() ', '(1) ', '1 (a) ', 'по вкусу ', '1/2 '],
+];
 it('reads the longest line without a delay, whatever it repeats', () => {
   const started = performance.now();
-  for (const piece of [' ', '1 ', '1/', '1 - ', '(', 'a, ', '1 ст. ']) {
+  for (const piece of PIECES) {
     const text = `abc ${piece.repeat(2_000)}`.slice(0, 990) + ' $';
     readIngredients(parseImportText(text));
   }
-  // About 0.1 s; the rest is for a busy machine.
+  // One in brackets leaves a gap as long as itself.
+  for (const text of [`abc 1 (${'a '.repeat(480)}) 2`, `1 (${' 1'.repeat(480)}) abc`]) {
+    readIngredients(parseImportText(text));
+  }
+  // About 0.3 s; the rest is for a busy machine.
   expect(performance.now() - started).toBeLessThan(3_000);
 });

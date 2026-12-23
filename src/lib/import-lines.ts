@@ -79,7 +79,7 @@ export type ImportLine = ImportPart & {
 const LIST_MARKER = /^\s*(?:(?:[-–—*•·▪‣●○◦■□]|\d+[.)])\s+)?(?:\[[ xхXХ✓]?\]\s*)?/u;
 // "Milk 2", "Milk x2", "Milk - 2", "Eggs 2–3": a bare count at the end, after at least one letter.
 const TRAILING_COUNT = new RegExp(
-  `^(.*?\\p{L}.*?)[\\s,;]+(?:[-–—x×х*]\\s*)?(${AMOUNT})\\s*$`,
+  `^(.*?\\p{L}.*?)[\\s,;([{]+(?:[-–—x×х*]\\s*)?(${AMOUNT})\\s*$`,
   'iu'
 );
 // "2 eggs", "½ lemon", "3 x eggs"; not a time ("20 min") and not the first number of "3 in 1".
@@ -91,7 +91,7 @@ const LEADING_COUNT = new RegExp(
 const BAR_FOR_L = new RegExp(`(${AMOUNT}\\s*)\\|(?![^\\s,;)])`, 'giu');
 // "500 r", "2 1": a unit nobody uses, or a digit that may have been one. Kept as it is written.
 const TRAILING_UNKNOWN = new RegExp(
-  `^(.*?\\p{L}.*?)[\\s,;]+(${AMOUNT}\\s*(?!(?:${TIME_UNITS})\\s*$)(?:[¦!\\]]|\\p{L}{1,2}|(?<=\\d\\s+)1))\\s*$`,
+  `^(.*?\\p{L}.*?)[\\s,;([{]+(${AMOUNT}\\s*(?!(?:${TIME_UNITS})\\s*$)(?:[¦!\\]]|\\p{L}{1,2}|(?<=\\d\\s+)1))\\s*$`,
   'iu'
 );
 const LEADING_UNKNOWN = new RegExp(
@@ -139,7 +139,7 @@ const within = (text: string, { start, end }: TextRange, edge: string): TextRang
   while (end > start && edge.includes(text[end - 1])) end -= 1;
   return { start, end };
 };
-const NAME_EDGE = ` ,;:.…+/–—-${TAKEN}`;
+const NAME_EDGE = ` ,;:.…+/–—-([{})${TAKEN}`;
 const SEAM = ' ,;+/–—-';
 
 type Pieces = {
@@ -163,9 +163,10 @@ function piecesOf(typed: string): Pieces {
     if (held[at] !== 'l') line = `${line.slice(0, at)}l${line.slice(at + 1)}`;
   }
 
-  // Brackets leave a gap: "1 (400 g) can" is one can. One that is not closed is only a sign.
+  // Brackets leave a gap: "1 (400 g) can" is one can. One that is not closed is only a
+  // sign, and stays one: a long row of spaces would make the patterns slow.
   const brackets = bracketRanges(read);
-  let mask = cover(read, brackets, ' ').replace(/[([{})]/g, ' ');
+  let mask = cover(read, brackets, ' ');
   const tastes = [...mask.matchAll(EVERY_TO_TASTE)].map(({ index, 0: phrase }) => ({
     start: index,
     end: index + phrase.length,
@@ -231,9 +232,12 @@ function noteOf(line: string, notes: TextRange[], run: TextRange[] = []): string
   return groups.join(', ');
 }
 // A quantity that no other rule has taken: "salt 1/2 (to taste) 1/2".
-const STANDING_AMOUNT = new RegExp(`(?<=^|[\\s,;\uE000\uE001])(?:[x×х*]\\s*)?(${AMOUNT})`, 'giu');
+const STANDING_AMOUNT = new RegExp(
+  `(?<=^|[\\s,;([{\uE000\uE001])(?:[x×х*]\\s*)?(${AMOUNT})`,
+  'giu'
+);
 const FRACTION = /[/⁄¼-¾⅐-⅞]/u;
-const ENDS_HERE = /^[\s,;+–—-]*(?:$|[\uE000\uE001])/u;
+const ENDS_HERE = /^[\s,;+)}–—-]*(?:$|[\uE000\uE001])/u;
 const UNKNOWN_UNIT = new RegExp(
   `^\\s*[¦!\\]]|^\\s+(?!(?:${TIME_UNITS})(?!\\p{L}))\\p{L}(?!\\p{L}|\\s+\\d)`,
   'iu'
