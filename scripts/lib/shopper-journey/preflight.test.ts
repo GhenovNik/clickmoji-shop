@@ -85,7 +85,11 @@ describe('the commit and the place of the results', () => {
     expect(() => readCommit(repo)).toThrow(/Uncommitted changes[\s\S]*file\.txt/);
     git(repo, 'add', 'file.txt');
     expect(() => readCommit(repo)).toThrow(/Uncommitted changes/);
-    expect(() => readCommit(base)).toThrow(/Cannot read the Git checkout/);
+    // Broken by itself: from a plain directory Git would go up to a repository around TMPDIR.
+    const broken = join(base, 'broken');
+    mkdirSync(broken);
+    writeFileSync(join(broken, '.git'), `gitdir: ${join(base, 'nowhere')}\n`);
+    expect(() => readCommit(broken)).toThrow(/Cannot read the Git checkout/);
   });
 
   it('refuses results in the checkout, behind a symlink and in another worktree', () => {
