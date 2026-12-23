@@ -66,13 +66,26 @@ describe('real SDK image transport single-attempt boundary (no network)', () => 
         candidateCount: 1,
         maxOutputTokens: 32_768,
         responseModalities: ['IMAGE'],
-        responseFormat: {
-          image: { mimeType: 'IMAGE_PNG', aspectRatio: 'ASPECT_RATIO_ONE_BY_ONE' },
-        },
+        imageConfig: { aspectRatio: '1:1' },
       });
-      expect(body.generationConfig).not.toHaveProperty('imageConfig');
     }
   );
+
+  it('sends the square image request without responseFormat on the wire', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      Response.json({ error: { code: 400, status: 'INVALID_ARGUMENT' } }, { status: 400 })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      generateWithGoogleImage({ productName: 'Milk', apiKey: 'synthetic-google-key' })
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(JSON.stringify(body)).not.toContain('"responseFormat":');
+    expect(body.generationConfig.imageConfig).toEqual({ aspectRatio: '1:1' });
+  });
 
   it.each(['imagen-4.0-generate-001', 'gemini-3.1-flash-lite-image', 'gemini-3-pro-image'])(
     'Google adapter performs zero fetches and fails closed for unproven/retired model %s',

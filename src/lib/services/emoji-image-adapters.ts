@@ -11,7 +11,7 @@ import {
   type ResolvedImagePricingConfig,
 } from '@/lib/ai-pricing';
 import { getActiveAiQuotaContext } from '@/lib/ai-quota-context';
-import { decodeGeneratedImage, googlePngOptions } from './emoji-image-format';
+import { decodeGeneratedImage } from './emoji-image-format';
 import {
   classifyProviderFailure,
   EmojiImageGenerationError,
@@ -343,7 +343,7 @@ async function generateWithGoogleGenerateContent({
           candidateCount: pricing.candidateCount,
           responseModalities: ['IMAGE'],
           maxOutputTokens: pricing.maxOutputTokens,
-          httpOptions: googlePngOptions(),
+          imageConfig: { aspectRatio: GOOGLE_IMAGE_ASPECT_RATIO },
         },
       }),
     (res) => {
