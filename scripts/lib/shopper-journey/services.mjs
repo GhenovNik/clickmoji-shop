@@ -122,7 +122,7 @@ export async function startPostgres({ context, run, tools, environments, pickPor
 
 function get(url) {
   return new Promise((resolve, reject) => {
-    const call = request(url, { agent: false, timeout: 10_000 }, (response) => {
+    const call = request(url, { agent: false, timeout: 60_000 }, (response) => {
       const parts = [];
       response.on('data', (part) => parts.push(part));
       response.once('error', reject);
@@ -130,7 +130,7 @@ function get(url) {
         resolve({ status: response.statusCode, body: Buffer.concat(parts) })
       );
     });
-    call.once('timeout', () => call.destroy(new Error('no answer in 10 seconds')));
+    call.once('timeout', () => call.destroy(new Error('no answer in 60 seconds')));
     call.once('error', reject);
     call.end();
   });

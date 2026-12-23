@@ -21,7 +21,7 @@ import { PHASES, STEPS } from './plan.mjs';
 import { delay } from './processes.mjs';
 import { judge, readSteps, renderReport } from './report.mjs';
 import { checkServerIdentity, freePort, startOnFreePort } from './services.mjs';
-import { checkProbe, frameScript, topLevelBoxes } from './video.mjs';
+import { checkProbe, frameScript, shownFrames, topLevelBoxes } from './video.mjs';
 
 const moduleUrl = (name: string) =>
   JSON.stringify(
@@ -337,15 +337,14 @@ describe('recording', () => {
     ]);
     expect(() => frameScript([], 1)).toThrow(/no frame/);
     expect(() => frameScript([{ file: '../x.jpg', at: 1 }], 2)).toThrow(/usable/);
-    expect(() =>
-      frameScript(
-        [
-          { file: '1.jpg', at: 5 },
-          { file: '2.jpg', at: 4 },
-        ],
-        9
-      )
-    ).toThrow(/usable/);
+  });
+
+  it('puts a frame that arrived late in its place and refuses a clock that was set back', () => {
+    const frame = (number: number, at: number) => ({ file: `${number}.jpg`, at });
+    const late = [frame(1, 1000), frame(2, 1033), frame(3, 1016), frame(4, 2000)];
+    expect(shownFrames(late).map(({ file }) => file)).toEqual(['1.jpg', '3.jpg', '2.jpg', '4.jpg']);
+    expect(shownFrames([frame(1, 5), frame(2, 5)])).toEqual([frame(2, 5)]);
+    expect(() => frameScript([frame(1, 5000), frame(2, 3000)], 9000)).toThrow(/2000 ms too early/);
   });
 
   it('reads the order of the boxes and refuses a cut file', () => {

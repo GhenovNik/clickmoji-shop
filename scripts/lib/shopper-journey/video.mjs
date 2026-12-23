@@ -16,6 +16,28 @@ export function readJsonLines(file) {
     });
 }
 
+/** A frame that is this much older than one before it means that somebody set the clock back. */
+const MAX_LATE_MS = 1000;
+
+/**
+ * The frames in the order in which they were on the screen. On a slow machine Chromium sometimes
+ * delivers a frame after the next one: measured, by one or two refreshes of the display. The time
+ * in the frame is right then, and the order of arrival would leave an old picture on the screen.
+ */
+export function shownFrames(frames) {
+  let latest = -Infinity;
+  frames.forEach(({ file, at }, index) => {
+    if (!/^\d+\.jpg$/.test(file) || !Number.isFinite(at))
+      throw new Error(`frame ${index + 1} has no usable name or time`);
+    if (latest - at > MAX_LATE_MS)
+      throw new Error(`the time of frame ${index + 1} is ${Math.round(latest - at)} ms too early`);
+    latest = Math.max(latest, at);
+  });
+  const ordered = [...frames].sort((a, b) => a.at - b.at);
+  // Of two frames with the same time only the later one can be seen.
+  return ordered.filter(({ at }, index) => at !== ordered[index + 1]?.at);
+}
+
 /**
  * The browser sends a frame only when the page changes, so every frame is shown until the next one,
  * and the last one until the recording ended.
@@ -23,14 +45,13 @@ export function readJsonLines(file) {
 export function frameScript(frames, endedAt) {
   if (!frames.length) throw new Error('the browser recorded no frame');
   const lines = ['ffconcat version 1.0'];
-  frames.forEach(({ file, at }, index) => {
-    const next = frames[index + 1]?.at ?? Math.max(endedAt, at + 1000);
-    if (!/^\d+\.jpg$/.test(file) || !Number.isFinite(at) || next < at)
-      throw new Error(`frame ${index + 1} has no usable name or time`);
+  const shown = shownFrames(frames);
+  shown.forEach(({ file, at }, index) => {
+    const next = shown[index + 1]?.at ?? Math.max(endedAt, at + 1000);
     lines.push(`file '${file}'`, `duration ${((next - at) / 1000).toFixed(6)}`);
   });
   // ffmpeg ignores the duration of the last entry unless the file is named once more.
-  lines.push(`file '${frames.at(-1).file}'`);
+  lines.push(`file '${shown.at(-1).file}'`);
   return `${lines.join('\n')}\n`;
 }
 
@@ -87,7 +108,14 @@ export async function completeSnapshots({ context, tools, environments, out, ste
     tools.ffmpeg,
     [
       ...['-hide_banner', '-nostdin', '-loglevel', 'error', '-y'],
-      ...['-i', join(out, 'frames', frames.at(-1).file), '-frames:v', '1', '-update', '1'],
+      ...[
+        '-i',
+        join(out, 'frames', shownFrames(frames).at(-1).file),
+        '-frames:v',
+        '1',
+        '-update',
+        '1',
+      ],
       join(out, snapshot),
     ],
     { env: environments.tool() }
@@ -101,7 +129,8 @@ export async function makeVideo({ context, tools, environments, out, frames, end
   const file = join(out, 'journey.mp4');
   writeFileSync(list, frameScript(frames, endedAt));
   const env = environments.tool();
-  const seconds = (Math.max(endedAt, frames.at(-1).at + 1000) - frames[0].at) / 1000;
+  const shown = shownFrames(frames);
+  const seconds = (Math.max(endedAt, shown.at(-1).at + 1000) - shown[0].at) / 1000;
   await context.run(
     'ffmpeg',
     tools.ffmpeg,
