@@ -1,0 +1,5 @@
+# LC_ALL=C /bin/ps -axo pid=,ppid=,pgid=,rss=,time=,lstart=,comm= (macOS 27.3.1, arm64; paths shortened by hand)
+    1     0     1  24400  32:07.76 Mon Dec 21 11:53:12 2026     /sbin/launchd
+  567     1   567  42560  20:46.89 Mon Dec 21 11:55:17 2026     /usr/libexec/logd
+58364 58336 58263   8352   0:00.03 Tue Dec 22 15:15:25 2026     /opt/tool/bin/python
+32862 32861 32862   1360   0:00.09 Mon Dec 21 12:11:07 2026     /bin/zsh
