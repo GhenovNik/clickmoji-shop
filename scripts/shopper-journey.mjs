@@ -37,7 +37,7 @@ async function main() {
   }
   if (process.platform === 'win32') throw new Refusal('The pass runs on macOS and Linux only');
   const commit = readCommit(process.cwd());
-  const output = checkOutput(options.output, commit.root);
+  const output = checkOutput(options.output, commit.root, commit.sha);
   const tools = findTools({ root: commit.root });
   const temporary = temporaryRoot();
   const result = await runJourney({ options, commit, output, temporary, tools, cancelled, say });

@@ -102,9 +102,76 @@ describe('the commit and the place of the results', () => {
     expect(existsSync(join(base, 'repo-results'))).toBe(false);
   });
 
+  it('judges a name that begins with two dots by its place, not by its spelling', () => {
+    const other = join(base, 'other');
+    git(repo, 'worktree', 'add', '-q', other);
+    for (const directory of [repo, other])
+      for (const name of ['..evidence', '..evidence/deep', '...', '..a/../..b'])
+        expect(() => checkOutput(join(directory, name), repo), name).toThrow(
+          /outside the repository/
+        );
+    // Real neighbours, also one that begins with two dots itself.
+    for (const name of ['results', '..results'])
+      expect(checkOutput(join(repo, '..', name), repo)).toBe(join(base, name));
+    expect(readdirSync(repo).sort()).toEqual(['.git', 'file.txt']);
+    expect(readdirSync(other).sort()).toEqual(['.git', 'file.txt']);
+    expect(readdirSync(base).sort()).toEqual(['other', 'repo']);
+  });
+
+  it('refuses the common Git directory, also when it lies outside every worktree', () => {
+    const work = join(base, 'work');
+    const store = join(base, 'store');
+    git(base, 'clone', '-q', '--separate-git-dir', store, repo, work);
+    for (const place of [store, join(store, '..results'), join(store, 'a/b')])
+      expect(() => checkOutput(place, work), place).toThrow(/outside the repository/);
+    expect(checkOutput(join(base, 'store-results'), work)).toBe(join(base, 'store-results'));
+  });
+
+  it('refuses a nested symlink that leads back, also at the place of the commit', () => {
+    const sha = git(repo, 'rev-parse', 'HEAD').trim();
+    const results = join(base, 'results');
+    mkdirSync(join(results, 'deep'), { recursive: true });
+    mkdirSync(join(repo, 'inner'));
+    symlinkSync(join(repo, 'inner'), join(results, 'deep/back'));
+    expect(() => checkOutput(join(results, 'deep/back/new'), repo, sha)).toThrow(
+      /outside the repository/
+    );
+    expect(checkOutput(results, repo, sha)).toBe(results);
+    symlinkSync('deep/back', join(results, sha));
+    expect(() => checkOutput(results, repo, sha)).toThrow(/outside the repository/);
+    expect(readdirSync(join(repo, 'inner'))).toEqual([]);
+  });
+
+  it('finds the repository behind another spelling of its name', (context) => {
+    // Only where the file system itself treats both spellings as one directory, as on macOS.
+    if (!existsSync(join(base, 'REPO'))) return context.skip();
+    expect(() => checkOutput(join(base, 'REPO/results'), repo)).toThrow(/outside the repository/);
+  });
+
+  it('finds the repository behind another mount name of the same directory', (context) => {
+    // macOS shows the data volume at / and at /System/Volumes/Data, without a symlink.
+    const own = realpathSync(mkdtempSync('/tmp/journey-'));
+    try {
+      const other = join('/System/Volumes/Data', own);
+      if (!existsSync(other)) return context.skip();
+      git(own, 'init', '-q');
+      expect(() => checkOutput(join(other, 'results'), own)).toThrow(/outside the repository/);
+    } finally {
+      rmSync(own, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a place that cannot become a directory before the work, not after it', () => {
+    symlinkSync(join(repo, 'nowhere'), join(base, 'dangling'));
+    writeFileSync(join(base, 'file'), '');
+    for (const place of ['dangling', 'dangling/x', 'file', 'file/x'])
+      expect(() => checkOutput(join(base, place), repo), place).toThrow(/Cannot write results/);
+  });
+
   it.each([
     ['uncommitted changes', [], /Uncommitted changes/],
     ['an output inside the repository', ['--output', 'inside'], /outside the repository/],
+    ['an output that only looks outside', ['--output', '..evidence'], /outside the repository/],
     ['an unknown step', ['--break', 'pay'], /Unknown step/],
     ['missing tools', [], /Missing on this machine[\s\S]*ffmpeg and ffprobe/],
   ])('the command refuses %s with exit code 2 and creates nothing', (what, args, message) => {
