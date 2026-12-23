@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { firstLine } from './options.mjs';
 import { STEPS, VISUAL_CHECK } from './plan.mjs';
@@ -131,24 +131,16 @@ export async function makeVisualCheck({
   };
 }
 
-/**
- * Writes the finished files into the result: all of them or, with a reason, none. Everything that a
- * result has to hold is already there.
- */
-export function addVisualCheck({ pictures, files }, target) {
-  const place = join(target, VISUAL_CHECK.directory);
-  try {
-    mkdirSync(place);
-    for (const [name, bytes] of files) writeFileSync(join(place, name), bytes);
-    return { status: 'made', pictures };
-  } catch (error) {
-    rmSync(place, { recursive: true, force: true });
-    return { status: 'failed', reason: firstLine(error) };
-  }
+/** Writes the finished files into `place` of a result that already holds all it has to. */
+export function addVisualCheck({ pictures, files }, place) {
+  mkdirSync(place);
+  for (const [name, bytes] of files) writeFileSync(join(place, name), bytes);
+  return { status: 'made', pictures };
 }
 
-export function describeVisualCheck({ status, pictures, reason }) {
-  return status === 'made'
-    ? `${pictures} frames and prompt.md in ${VISUAL_CHECK.directory}/`
-    : `not made: ${reason}`;
+/** `untold` is the reason why result.md does not say this. */
+export function describeVisualCheck({ status, pictures, reason, untold }) {
+  if (status !== 'made') return `not made: ${reason}`;
+  const made = `${pictures} frames and prompt.md in ${VISUAL_CHECK.directory}/`;
+  return untold ? `${made}; not in result.md: ${untold}` : made;
 }

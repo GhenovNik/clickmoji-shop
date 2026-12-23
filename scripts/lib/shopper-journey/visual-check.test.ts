@@ -20,7 +20,13 @@ import { checkResult } from './check.mjs';
 import { gitEnvironment } from './options.mjs';
 import { PHASES, snapshotName, STEPS, VISUAL_CHECK } from './plan.mjs';
 import { delay } from './processes.mjs';
-import { describePictures, fillTemplate, orderPictures, readFrameTimes } from './visual-check.mjs';
+import {
+  describePictures,
+  describeVisualCheck,
+  fillTemplate,
+  orderPictures,
+  readFrameTimes,
+} from './visual-check.mjs';
 
 const root = process.cwd();
 const template = readFileSync(join(root, VISUAL_CHECK.template), 'utf8');
@@ -189,12 +195,13 @@ describe('a whole run', () => {
 
   /**
    * ENOSPC for the files of the result, inside the process of the run: `full(path, size, used)` says
-   * when. Such a write is cut off, as on a real volume.
+   * when. Such a write is cut off, as on a real volume. What matches `broken` can also neither be
+   * removed nor read.
    */
-  const withoutSpace = (full: string) => `
+  const withoutSpace = (full: string, broken: RegExp) => `
     import fs from 'node:fs';
     import { syncBuiltinESMExports } from 'node:module';
-    const { writeFileSync, copyFileSync } = fs;
+    const { writeFileSync, copyFileSync, rmSync, readFileSync } = fs;
     const results = ${JSON.stringify(join(base, 'results'))};
     const used = () => fs.readdirSync(results, { recursive: true })
       .map((name) => fs.statSync(results + '/' + name))
@@ -208,10 +215,20 @@ describe('a whole run', () => {
     fs.writeFileSync = (path, data, options) =>
       guard(path, Buffer.from(data), () => writeFileSync(path, data, options));
     fs.copyFileSync = (from, to) =>
-      guard(to, fs.readFileSync(from), () => copyFileSync(from, to));
+      guard(to, readFileSync(from), () => copyFileSync(from, to));
+    const refuse = (path) => {
+      if (${broken}.test(path)) throw new Error('EIO: i/o error');
+    };
+    fs.rmSync = (path, options) => (refuse(path), rmSync(path, options));
+    fs.readFileSync = (path, options) => (refuse(path), readFileSync(path, options));
     syncBuiltinESMExports();`;
 
-  const start = (fault: '' | 'fail' | 'hang' = '', breakStep: string | null = null, full = '') => {
+  const start = (
+    fault: '' | 'fail' | 'hang' = '',
+    breakStep: string | null = null,
+    full = '',
+    broken = /^$/
+  ) => {
     const repo = join(base, 'repo');
     const git = (...args: string[]) =>
       execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t.test', ...args], {
@@ -261,7 +278,7 @@ describe('a whole run', () => {
         ),
       },
     };
-    const code = `${full && withoutSpace(full)}
+    const code = `${full && withoutSpace(full, broken)}
       import { Cancelled, runJourney } from ${moduleUrl('run')};
       const cancelled = { signal: null };
       cancelled.promise = new Promise((_, reject) => process.once('SIGTERM', () => {
@@ -269,7 +286,8 @@ describe('a whole run', () => {
         reject(new Cancelled());
       }));
       cancelled.promise.catch(() => {});
-      const result = await runJourney({ ...${JSON.stringify(input)}, cancelled, say: () => {} });
+      const result = await runJourney({ ...${JSON.stringify(input)}, cancelled, say: () => {} })
+        .catch((error) => ({ error: error.message }));
       console.log('RESULT ' + JSON.stringify(result));
       process.exit(0);`;
     const child = spawn(process.execPath, ['--input-type=module', '-e', code], {
@@ -367,6 +385,50 @@ describe('a whole run', () => {
     const run = start('', null, String.raw`(path) => /02\.png$|result\.md\.next$/.test(path)`);
     expect(await expectOnlyMandatory(run)).not.toContain('Visual check');
   }, 60_000);
+
+  it.each([
+    {
+      name: 'a frame cannot be written and the directory not removed',
+      full: String.raw`(path) => /visual-check\/02\.png$/.test(path)`,
+      broken: /\.partial\/visual-check$/,
+      reason: 'not made: ENOSPC: no space left on device',
+      rest: ['visual-check'],
+    },
+    {
+      name: 'the second report cannot be written and its file not removed',
+      full: String.raw`(path) => /result\.md\.next$/.test(path)`,
+      broken: /result\.md\.next$/,
+      reason:
+        '9 frames and prompt.md in visual-check/; not in result.md: ENOSPC: no space left on device',
+      rest: ['result.md.next', 'visual-check'],
+    },
+    {
+      name: 'ffmpeg fails and its log cannot be read',
+      fault: 'fail' as const,
+      full: '() => false',
+      broken: /visual-check-frames\.log$/,
+      reason: 'not made: frames ended with exit code 1',
+      rest: [],
+    },
+  ])(
+    'keeps its result when $name',
+    async ({ fault, full, broken, reason, rest }) => {
+      const run = start(fault, null, full, broken);
+      const result = await run.result();
+      expect(result).toMatchObject({ outcome: 'passed', failure: null });
+      expect(run.check().problem).toBeNull();
+      expect(describeVisualCheck(result.visualCheck)).toBe(reason);
+      expect(readdirSync(result.directory).sort()).toEqual([...EVIDENCE, ...rest].sort());
+      for (const step of STEPS)
+        expect(readFileSync(join(result.directory, snapshotName(step)), 'utf8')).toBe('snapshot');
+      expect(readFileSync(join(result.directory, 'journey.mp4'))).toHaveLength(24);
+      expect(readFileSync(join(result.directory, 'result.md'), 'utf8')).toMatch(
+        /\nLeft behind: nothing\n$/
+      );
+      expect(readdirSync(join(base, 'tmp'))).toEqual([]);
+    },
+    60_000
+  );
 
   it('leaves nothing when it is cancelled after the first frame', async () => {
     const run = start('hang');

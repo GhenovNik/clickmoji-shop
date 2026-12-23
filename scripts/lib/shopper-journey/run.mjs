@@ -201,16 +201,20 @@ export async function runJourney({ options, commit, output, temporary, tools, ca
     const verdictBefore = verdictOf({ options, facts, failure, walk, network, cleanup: [] });
     let visualCheck = verdictBefore
       ? null
-      : await tryVisualCheck({
-          home,
-          out,
-          tools,
-          facts,
-          steps: walk.steps,
-          ledger,
-          cancelled,
-          say,
-        });
+      : await optional(
+          () =>
+            prepareVisualCheck({
+              home,
+              out,
+              tools,
+              facts,
+              steps: walk.steps,
+              ledger,
+              cancelled,
+              say,
+            }),
+          (error) => lastLines(error.log, 1)
+        );
     const cleanup = await cleanUp(ledger, home);
     if (cancelled.signal) throw new Cancelled();
 
@@ -234,9 +238,27 @@ export async function runJourney({ options, commit, output, temporary, tools, ca
     writeFileSync(join(staged.directory, 'result.json'), `${JSON.stringify(result, null, 2)}\n`);
     const report = join(staged.directory, 'result.md');
     writeFileSync(report, renderReport(result));
-    // The result is complete. What follows is optional and is added only now.
-    if (visualCheck?.status === 'made') visualCheck = addVisualCheck(visualCheck, staged.directory);
-    if (visualCheck) replaceReport(report, renderReport(result, visualCheck));
+    // The result is complete. What follows is optional and is added only now; the longer report
+    // is written beside the first one, so that there is always a whole one.
+    if (visualCheck?.status === 'made') {
+      const place = join(staged.directory, VISUAL_CHECK.directory);
+      visualCheck = await optional(
+        () => addVisualCheck(visualCheck, place),
+        () => rmSync(place, { recursive: true, force: true })
+      );
+    }
+    if (visualCheck) {
+      const next = `${report}.next`;
+      const failed = await optional(
+        () => {
+          writeFileSync(next, renderReport(result, visualCheck));
+          renameSync(next, report);
+        },
+        () => rmSync(next, { force: true })
+      );
+      // The first failure is the one to tell.
+      if (failed && visualCheck.status === 'made') visualCheck.untold = failed.reason;
+    }
     renameSync(staged.directory, staged.final);
     return { ...result, visualCheck, directory: staged.final, diagnosis };
   } catch (error) {
@@ -253,11 +275,26 @@ export async function runJourney({ options, commit, output, temporary, tools, ca
 }
 
 /**
- * The frames for a model that looks at the screens. The pass is over and has its result, so a
- * failure is only told; a cancelled run still ends as one. The own `Phases` keep this work out of
- * the phases in result.json, and its limit out of the options.
+ * All work that a passed run can do without goes through here. An error becomes a `failed` with its
+ * first line; `after` tidies up or returns more words, and its own error is dropped. Only Cancelled
+ * gets out.
  */
-async function tryVisualCheck({ home, out, tools, facts, steps, ledger, cancelled, say }) {
+async function optional(work, after) {
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof Cancelled) throw error;
+    const more = after && (await optional(() => after(error)));
+    const words = typeof more === 'string' && more ? ` (${more})` : '';
+    return { status: 'failed', reason: firstLine(error) + words };
+  }
+}
+
+/**
+ * The frames for a model that looks at the screens. The own `Phases` keep this work out of the
+ * phases in result.json, and its limit out of the options.
+ */
+function prepareVisualCheck({ home, out, tools, facts, steps, ledger, cancelled, say }) {
   const name = VISUAL_CHECK.directory;
   const work = new Phases({
     ledger,
@@ -266,19 +303,14 @@ async function tryVisualCheck({ home, out, tools, facts, steps, ledger, cancelle
     cancelled,
     say,
   });
-  const directory = join(home, name);
-  try {
-    return await work.run(name, (context) =>
-      makeVisualCheck({
-        ...{ context, tools, environments: facts.environments, video: facts.video, steps, out },
-        ...{ workspace: join(home, 'workspace'), scratch: join(home, 'tmp', name), directory },
-      })
-    );
-  } catch (error) {
-    if (error instanceof Cancelled) throw error;
-    const said = lastLines(error.log, 1);
-    return { status: 'failed', reason: firstLine(error) + (said && ` (${said})`) };
-  }
+  return work.run(name, (context) =>
+    makeVisualCheck({
+      ...{ context, tools, environments: facts.environments, video: facts.video, steps, out },
+      workspace: join(home, 'workspace'),
+      scratch: join(home, 'tmp', name),
+      directory: join(home, name),
+    })
+  );
 }
 
 async function walkPhases({ home, out, mark, npmCache, commit, options, tools, phases, facts }) {
@@ -443,17 +475,6 @@ function stage({ output, sha, run, out, video }) {
     throw error;
   }
   return staged;
-}
-
-/** Writes the longer report beside the first one, which stays whole when this fails. */
-function replaceReport(report, text) {
-  const next = `${report}.next`;
-  try {
-    writeFileSync(next, text);
-    renameSync(next, report);
-  } catch {
-    rmSync(next, { force: true });
-  }
 }
 
 /** Removes an unfinished result and the parents that only this run made, if they are empty. */
