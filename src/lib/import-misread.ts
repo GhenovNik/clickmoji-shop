@@ -1,6 +1,6 @@
 import { ONE_QUANTITY, QUANTITY_UNITS } from '@/lib/product-name';
 
-// Numbers in which a recognizer put letters for digits: "5OO г", "l0 pcs", "0,ЗЗ л" (AGE-2096, FR-4).
+// Numbers in which a recognizer put letters for digits: "5OO g", "l0 pcs", "1/Z cup" (AGE-2096, FR-4).
 // They are found so that a person looks at them, and never corrected.
 
 /** 0, 1 and 3: next to a digit these letters are hardly ever anything else. */
@@ -19,7 +19,7 @@ const MEASURE = /^(?:%|г|гр|кг|мг|мл|л|шт|g|gr|kg|mg|ml|l|oz|lbs?|pc
 const HAS_DIGIT = new RegExp(`[${DIGIT}]`, 'u');
 const HAS_SURE = new RegExp(`[${SURE}]`, 'u');
 const HAS_LETTER = new RegExp(`[${SURE}${MAYBE}]`, 'u');
-/** "lOO", "З", "I,5": letters only, and no word such as "oil". */
+/** "lOO", "Z", "I,5": letters only, and no word such as "oil". */
 const ONLY_LETTERS = /^[lI|ЗзOО]+(?:[.,/–-][lI|ЗзOО]+)*$/u;
 const AFTER_NUMBER = new RegExp(`[${DIGIT}]\\s+$`, 'u');
 
@@ -33,7 +33,7 @@ function isMisread(number: string, unit: string, before: string, after: string):
   if (HAS_DIGIT.test(number)) {
     if (HAS_SURE.test(number) || /[.,/⁄]/u.test(number)) return true;
     if (/^\d[вВ]\d$/u.test(number)) return false; // "3 in 1" without spaces, in Russian
-    return measured || /^\d.*\p{L}.*\d$/u.test(number); // "1S0", but not "B12" and "12В"
+    return measured || /^\d.*\p{L}.*\d$/u.test(number); // "1S0", but not "B12" and "12V"
   }
   if (!ONLY_LETTERS.test(number)) return false;
   const lone = number.length === 1;
@@ -55,7 +55,7 @@ export function misreadNumbers(text: string): MisreadNumber[] {
     // A unit made of such letters may have been taken for digits: "8 oz", "5 lb".
     const before = text.slice(Math.max(0, match.index - 20), match.index);
     if (!isMisread(number, unit, before, text.slice(end, end + 20))) continue;
-    // "1 OOO г" is one number with a gap.
+    // "1 OOO g" is one number with a gap.
     const gap = /^[OОЗз0]+$/u.test(number)
       ? (before.match(/(?<!\S)\d{1,3}\s+$/u)?.[0].length ?? 0)
       : 0;
