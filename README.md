@@ -204,6 +204,7 @@ risk is limited to developer tooling.
 - [Data model](docs/data-model.md)
 - [AI features](docs/ai.md)
 - [UX flows](docs/ux-flows.md)
+- [Screen map](docs/screen-map.md)
 - [Operations](docs/ops.md)
 - [Localization](docs/localization.md)
 - [Roadmap](docs/roadmap.md)

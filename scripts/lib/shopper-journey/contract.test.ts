@@ -3,7 +3,15 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { catalogueRows, shoppingPlan } from './catalogue.mjs';
-import { PHASES, PLAYWRIGHT, STEP_REQUESTS, STEPS } from './plan.mjs';
+import {
+  DOWNLOAD_HOSTS,
+  NETWORK_SCOPE,
+  PHASES,
+  PLAYWRIGHT,
+  STEP_REQUESTS,
+  STEPS,
+} from './plan.mjs';
+import { takeNotes, watchBottomNavigation } from './visitor-navigation.mjs';
 
 const root = process.cwd();
 const read = (path: string) => readFileSync(join(root, path), 'utf8');
@@ -43,6 +51,39 @@ describe('contract of the shopper journey', () => {
     expect(text).toContain('context.routeWebSocket(isForeign,');
     expect(text).toMatch(/if \(journey\.breakStep === step\) \{[^}]*?await page\.route\(/);
     expect(text).not.toMatch(/fulfill|routeFromHAR|addInitScript|setExtraHTTPHeaders|addCookies/);
+  });
+
+  it('adds one script to the page, and that one only reads it', () => {
+    const files = sources('tests/shopper-journey');
+    const added = files.flatMap((file) =>
+      (
+        read(file).match(/addInitScript\([^)]*\)|addScriptTag|exposeFunction|exposeBinding/g) ?? []
+      ).map((use) => [file, use])
+    );
+    expect(added).toEqual([
+      ['tests/shopper-journey/observer.ts', 'addInitScript(watchBottomNavigation, OBSERVER)'],
+    ]);
+    for (const script of [watchBottomNavigation, takeNotes])
+      expect(String(script)).not.toMatch(
+        /fetch|XMLHttp|WebSocket|Beacon|import|Storage|cookie|setAttribute|innerHTML|append|remove|click|dispatch/i
+      );
+  });
+
+  it('says the same about connections in the guide as in the report', () => {
+    const guide = read('TESTING_GUIDE.md').replace(/\s+/g, ' ');
+    for (const text of Object.values(NETWORK_SCOPE)) expect(guide).toContain(text);
+    for (const host of DOWNLOAD_HOSTS) expect(guide).toContain(`\`${host.replace(':443', '')}\``);
+    expect(guide).not.toMatch(/only outside traffic/i);
+  });
+
+  it('gives automation a start without npm, with a clean environment and a check', () => {
+    const [, block] = /### A result you can trust[\s\S]*?```bash\n([\s\S]*?)```/.exec(
+      read('TESTING_GUIDE.md')
+    )!;
+    expect(block).toMatch(/env -i [^\n]*node scripts\/shopper-journey\.mjs "\$@"/);
+    expect(block).toMatch(/mktemp -d/);
+    expect(block).toMatch(/journey --output "\$output" && journey --check --output "\$output"/);
+    expect(block).not.toMatch(/npm|NODE_OPTIONS/);
   });
 
   it('names the browser of the locked Playwright', () => {

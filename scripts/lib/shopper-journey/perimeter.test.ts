@@ -1,7 +1,15 @@
 // @vitest-environment node
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
-import { createServer, type AddressInfo } from 'node:net';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { createServer, type AddressInfo, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -193,6 +201,114 @@ describe('network guard', () => {
     execute(`require('net').connect('/tmp/.s.PGSQL.5432').on('error', () => {})`);
     execute(`try { require('dgram').createSocket('udp4').send('x', 53, '127.0.0.1') } catch {}`);
     expect(refused()).toEqual(['localhost:5432', '/tmp/.s.PGSQL.5432', 'udp 127.0.0.1:53']);
+  });
+
+  describe('socket files', () => {
+    let outside: string;
+    let listener: Server;
+    let accepted: number;
+    const listen = (server: Server, path: string) =>
+      new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(path, resolve);
+      });
+    // Asynchronous: the listener lives in this process and has to be able to accept.
+    const executeHere = (code: string, policy = {}) =>
+      new Promise<string>((resolve) => {
+        const child = spawn(process.execPath, ['-e', code], {
+          cwd: run,
+          env: environment(policy),
+          stdio: ['ignore', 'pipe', 'ignore'],
+          timeout: 20_000,
+        });
+        let text = '';
+        child.stdout.on('data', (data) => (text += data));
+        child.once('close', () => resolve(text.trim()));
+      });
+    const connectTo = (options: unknown) =>
+      `require('net').connect(${JSON.stringify(options)})
+         .on('connect', function () { console.log('in'); this.destroy(); })
+         .on('error', () => console.log('refused'))`;
+
+    beforeEach(async () => {
+      // A socket path has a limit of about 100 characters, and TMPDIR may be long.
+      outside = realpathSync(mkdtempSync('/tmp/jg-'));
+      rmSync(run, { recursive: true, force: true });
+      run = realpathSync(mkdtempSync('/tmp/jr-'));
+      mkdirSync(join(run, 'network'));
+      accepted = 0;
+      listener = createServer((socket) => {
+        accepted++;
+        socket.on('error', () => {});
+        socket.end();
+      });
+      await listen(listener, join(outside, 's'));
+    });
+    afterEach(() => {
+      listener.close();
+      rmSync(outside, { recursive: true, force: true });
+    });
+
+    it.each([
+      ['a link to the socket', () => symlinkSync(join(outside, 's'), join(run, 'l')), 'l'],
+      ['a link to its directory', () => symlinkSync(outside, join(run, 'd')), 'd/s'],
+      [
+        'a chain of links',
+        () => {
+          symlinkSync(join(outside, 's'), join(run, 'one'));
+          symlinkSync('one', join(run, 'two'));
+        },
+        'two',
+      ],
+    ])('refuses and records %s that leads outside the run', async (_, link, name) => {
+      link();
+      const path = join(run, name);
+      expect(await executeHere(connectTo({ path }))).toBe('refused');
+      expect(refused()).toEqual([path]);
+      // The same place given relative to the working directory.
+      expect(await executeHere(connectTo({ path: name }))).toBe('refused');
+      expect(refused()).toEqual([path, name]);
+      expect(accepted).toBe(0);
+    });
+
+    it('refuses and records a location that cannot be resolved', async () => {
+      const absent = join(run, 'absent');
+      const dangling = join(run, 'dangling');
+      const circle = join(run, 'circle');
+      const below = join(run, 'file/s');
+      symlinkSync(join(outside, 'nowhere'), dangling);
+      symlinkSync('circle', circle);
+      writeFileSync(join(run, 'file'), '');
+      for (const path of [absent, dangling, circle, below])
+        expect(await executeHere(connectTo({ path })), path).toBe('refused');
+      expect(refused()).toEqual([absent, dangling, circle, below]);
+    });
+
+    it('is not misled by a permitted port beside the path, as http sends it', async () => {
+      const path = join(outside, 's');
+      const allow = ['127.0.0.1:50001', 'localhost:80'];
+      const options = { path, host: '127.0.0.1', port: 50001 };
+      expect(await executeHere(connectTo(options), { allow })).toBe('refused');
+      await executeHere(
+        `require('http').get({ socketPath: ${JSON.stringify(path)} }).on('error', () => {})`,
+        { allow }
+      );
+      expect(refused()).toEqual([path, path]);
+      expect(accepted).toBe(0);
+    });
+
+    it('lets an ordinary socket inside the run through, also behind a link inside it', async () => {
+      const own = createServer((socket) => socket.end());
+      await listen(own, join(run, 'own'));
+      symlinkSync('own', join(run, 'alias'));
+      try {
+        for (const name of ['own', 'alias'])
+          expect(await executeHere(connectTo({ path: join(run, name) })), name).toBe('in');
+        expect(refused()).toEqual([]);
+      } finally {
+        own.close();
+      }
+    });
   });
 
   it('lets the own address through', async () => {

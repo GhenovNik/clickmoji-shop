@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { STEPS } from './plan.mjs';
+import { snapshotName, VIDEO_FILE } from './plan.mjs';
 
 /** Reads JSON lines; a damaged line is an error, never a skipped one. */
 export function readJsonLines(file) {
@@ -102,7 +102,7 @@ export function checkProbe(probe, expectedSeconds) {
 export async function completeSnapshots({ context, tools, environments, out, steps, frames }) {
   const failed = steps.find((step) => step.status === 'failed');
   if (!failed || failed.snapshot || !frames.length) return;
-  const snapshot = `${STEPS.indexOf(failed.name) + 1}-${failed.name}.png`;
+  const snapshot = snapshotName(failed.name);
   await context.run(
     'snapshot',
     tools.ffmpeg,
@@ -126,7 +126,7 @@ export async function completeSnapshots({ context, tools, environments, out, ste
 /** Turns the frames into the MP4 and checks the file itself: format, box order, a full decode. */
 export async function makeVideo({ context, tools, environments, out, frames, endedAt, size }) {
   const list = join(out, 'frames', 'frames.ffconcat');
-  const file = join(out, 'journey.mp4');
+  const file = join(out, VIDEO_FILE);
   writeFileSync(list, frameScript(frames, endedAt));
   const env = environments.tool();
   const shown = shownFrames(frames);
@@ -165,5 +165,5 @@ export async function makeVideo({ context, tools, environments, out, frames, end
     { env }
   );
   if (complaints.trim()) throw new Error(`the MP4 does not decode cleanly: ${complaints.trim()}`);
-  return { file: 'journey.mp4', ...checkProbe(probe, seconds), boxes, frames: frames.length };
+  return { file: VIDEO_FILE, ...checkProbe(probe, seconds), boxes, frames: frames.length };
 }

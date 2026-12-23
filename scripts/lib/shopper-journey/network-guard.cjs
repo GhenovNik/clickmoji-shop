@@ -2,11 +2,18 @@
 // Loaded with NODE_OPTIONS=--require into every Node process of a run, npm and its lifecycle
 // scripts included. A connection to anything but the addresses of the run is refused and written
 // down, and the command turns the run red. A library that swallows the error cannot hide it.
+// It sees what Node's own sockets do. Native programs and native modules are not observed.
 const { execFileSync } = require('node:child_process');
-const { appendFileSync, readdirSync, readFileSync, readlinkSync } = require('node:fs');
+const {
+  appendFileSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+} = require('node:fs');
 const { Socket } = require('node:net');
 const dgram = require('node:dgram');
-const { join, resolve, sep } = require('node:path');
+const { join, sep } = require('node:path');
 
 const policy = JSON.parse(process.env.SHOPPER_JOURNEY_NETWORK ?? 'null');
 if (!policy) throw new Error('SHOPPER_JOURNEY_NETWORK is not set: the network policy is unknown');
@@ -19,7 +26,8 @@ write('loaded.jsonl', { argv: process.argv.slice(1, 3) });
 function target(args) {
   const first = Array.isArray(args[0]) ? args[0][0] : args[0];
   if (first !== null && typeof first === 'object') {
-    if (first.path && first.port === undefined) return { path: String(first.path) };
+    // Node connects to the path whenever there is one; http puts a port beside it.
+    if (first.path) return { path: String(first.path) };
     return { host: String(first.host || 'localhost').toLowerCase(), port: Number(first.port) };
   }
   if (typeof first === 'string' && !/^\d+$/.test(first)) return { path: first };
@@ -29,10 +37,22 @@ function target(args) {
   };
 }
 
+/**
+ * Where a socket file really is, every symlink resolved; null when that is unknown. The system
+ * resolves it: the JavaScript version of realpath stops at the second link of a chain to a socket.
+ */
+function realLocation(path) {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return null;
+  }
+}
+
 function permitted({ path, host, port }) {
   if (path !== undefined) {
-    const full = resolve(path);
-    return policy.paths.some((directory) => full.startsWith(directory + sep));
+    const real = realLocation(path);
+    return real !== null && policy.paths.some((directory) => real.startsWith(directory + sep));
   }
   const address = `${host}:${port}`;
   if (policy.allow.includes(address)) return true;
@@ -81,7 +101,11 @@ function parentListensOn(port) {
 
 function refuse(place) {
   const address = place.path ?? `${place.host}:${place.port}`;
-  write('refused.jsonl', { address, by: process.argv.slice(1, 3).join(' ') });
+  write('refused.jsonl', {
+    address,
+    ...(place.path !== undefined && { real: realLocation(place.path) }),
+    by: process.argv.slice(1, 3).join(' '),
+  });
   return Object.assign(new Error(`The shopper journey refuses a connection to ${address}`), {
     code: 'ECONNREFUSED',
   });

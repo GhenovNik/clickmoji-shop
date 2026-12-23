@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, lstatSync, realpathSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { PHASES, STEPS } from './plan.mjs';
 
 /** A refusal: said before anything is created, exit code 2. */
@@ -10,7 +10,8 @@ export class Refusal extends Error {}
 export const USAGE = `Usage: npm run shopper-journey -- [options]
 
 Builds the commit HEAD in a private directory, walks the shopper's path in a phone-sized browser and
-writes a recording, one snapshot per step and a step list.
+writes a recording, one snapshot per step and a step list. An automatic reader starts it with Node
+directly and checks the result afterwards; see TESTING_GUIDE.md.
 
   --output <dir>              parent directory of the results
                               (default ~/.local/share/dev-harness/artifacts/AGE-2024)
@@ -19,6 +20,8 @@ writes a recording, one snapshot per step and a step list.
   --limit <phase>=<seconds>   change the time limit of a phase; may be repeated
                               (${Object.keys(PHASES).join(', ')})
   --cold                      download the dependencies again instead of using the package cache
+  --check                     run nothing; exit 0 only when the directory given to --output holds
+                              exactly one run of HEAD, and that run is complete and passed
   --help                      show this text`;
 
 export function defaultOutput(home = homedir()) {
@@ -31,6 +34,7 @@ export function parseOptions(argv, { home = homedir(), cwd = process.cwd() } = {
     breakStep: null,
     limits: { ...PHASES },
     cold: false,
+    check: false,
     help: false,
   };
   const seen = new Set();
@@ -48,8 +52,14 @@ export function parseOptions(argv, { home = homedir(), cwd = process.cwd() } = {
     else if (name === '--break') options.breakStep = knownStep(value());
     else if (name === '--limit') Object.assign(options.limits, parseLimit(value()));
     else if (name === '--cold' && inline === undefined) options.cold = true;
+    else if (name === '--check' && inline === undefined) options.check = true;
     else if (name === '--help' && inline === undefined) options.help = true;
     else throw new Refusal(`Unknown option: ${argv[index]}\n\n${USAGE}`);
+  }
+  if (options.check && !options.help) {
+    if (!seen.has('--output')) throw new Refusal('--check needs --output: the directory to check');
+    const extra = [...seen].find((name) => !['--check', '--output'].includes(name));
+    if (extra) throw new Refusal(`${extra} belongs to a run; --check runs nothing`);
   }
   return options;
 }
@@ -118,7 +128,7 @@ export function readCommit(directory) {
     throw new Refusal(
       `Uncommitted changes to tracked files. The pass tests the commit HEAD, so commit first:\n${changes.trimEnd()}`
     );
-  return { root: realpathSync(root), sha };
+  return { root: realpathSync.native(root), sha };
 }
 
 export function firstLine(error) {
@@ -126,52 +136,76 @@ export function firstLine(error) {
   return text.split('\n')[0];
 }
 
-/** The path with every existing part resolved, so that a symlink cannot hide the repository. */
+/**
+ * The path with every existing part resolved, so that a symlink cannot hide the repository. Only a
+ * confirmed absence counts as missing: a link that leads nowhere or a part that cannot be read is
+ * an error.
+ */
 function realLocation(path) {
   let existing = path;
   const missing = [];
-  while (!existsSync(existing)) {
+  while (!lstatSync(existing, { throwIfNoEntry: false })) {
     missing.unshift(basename(existing));
-    const parent = dirname(existing);
-    if (parent === existing) break;
-    existing = parent;
+    existing = dirname(existing);
   }
-  const real = realpathSync(existing);
+  const real = realpathSync.native(existing);
+  if (!statSync(real).isDirectory()) throw new Error(`${real} is not a directory`);
   return { existing: real, full: join(real, ...missing) };
 }
 
 function isInside(path, parent) {
   const way = relative(parent, path);
-  return way === '' || (!way.startsWith('..') && !isAbsolute(way));
+  return way !== '..' && !way.startsWith(`..${sep}`) && !isAbsolute(way);
 }
 
-/** Recordings never enter the repository: neither this checkout nor another worktree of it. */
-export function checkOutput(output, root) {
-  let place;
-  try {
-    place = realLocation(output);
-    accessSync(place.existing, constants.W_OK);
-  } catch (error) {
-    throw new Refusal(`Cannot write results to ${output}: ${firstLine(error)}`);
+/** The same directory can have several names that no symlink explains, as with macOS firmlinks. */
+function isBelowSameDirectory(path, parent) {
+  const wanted = statSync(parent, { bigint: true });
+  for (let current = path; ; current = dirname(current)) {
+    const { dev, ino } = statSync(current, { bigint: true });
+    if (dev === wanted.dev && ino === wanted.ino) return true;
+    if (current === dirname(current)) return false;
   }
-  let worktrees;
+}
+
+/** This checkout, every other worktree and the common Git directory. */
+function repositoryDirectories(root) {
   try {
-    worktrees = git(root, ['worktree', 'list', '--porcelain', '-z'])
+    const worktrees = git(root, ['worktree', 'list', '--porcelain', '-z'])
       .split('\0')
       .filter((line) => line.startsWith('worktree '))
       .map((line) => line.slice('worktree '.length));
-    worktrees.push(
-      git(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']).replace(/\n$/, '')
-    );
+    const common = git(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+    return [root, ...worktrees, common.replace(/\n$/, '')];
   } catch (error) {
     throw new Refusal(`Cannot list the worktrees of the repository: ${firstLine(error)}`);
   }
-  for (const directory of [root, ...worktrees]) {
-    const real = existsSync(directory) ? realpathSync(directory) : directory;
-    if (isInside(place.full, real))
-      throw new Refusal(`The results must stay outside the repository: ${output} is in ${real}`);
-  }
-  return place.full;
+}
+
+/**
+ * Recordings never enter the repository. With `sha`, the place where the run is published,
+ * `<output>/<sha>`, is checked too: it can be a link of its own.
+ */
+export function checkOutput(output, root, sha = '') {
+  const directories = repositoryDirectories(root);
+  const places = [output, join(output, sha)].map((path) => {
+    try {
+      const place = realLocation(path);
+      accessSync(place.existing, constants.W_OK);
+      for (const directory of directories) {
+        // A worktree that was deleted by hand is still registered; its name stays taken.
+        const exists = lstatSync(directory, { throwIfNoEntry: false }) !== undefined;
+        const real = exists ? realpathSync.native(directory) : directory;
+        if (isInside(place.full, real) || (exists && isBelowSameDirectory(place.existing, real)))
+          throw new Refusal(`The results must stay outside the repository: ${path} is in ${real}`);
+      }
+      return place.full;
+    } catch (error) {
+      if (error instanceof Refusal) throw error;
+      throw new Refusal(`Cannot write results to ${path}: ${firstLine(error)}`);
+    }
+  });
+  return places[0];
 }
 
 /**
