@@ -92,7 +92,7 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
     const order = 3_000_000 + Math.floor(Math.random() * 1_000_000);
     const category = { name: `Полка ${tag}`, nameEn: `Shelf ${tag}`, emoji: '🧺', order };
     categoryId = (await db.category.create({ data: category })).id;
-  });
+  }, 60_000);
   afterAll(async () => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();

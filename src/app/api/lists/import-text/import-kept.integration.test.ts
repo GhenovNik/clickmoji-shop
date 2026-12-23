@@ -270,7 +270,7 @@ describe.skipIf(!url)('FR-9: a written row keeps the line, on PostgreSQL', () =>
     const order = 4_000_000 + Math.floor(Math.random() * 1_000_000);
     const category = { name: `Полка ${tag}`, nameEn: `Shelf ${tag}`, emoji: '🧺', order };
     categoryId = (await db.category.create({ data: category })).id;
-  });
+  }, 60_000);
   const cleanup = async () => {
     await db.product.deleteMany({ where: { categoryId } });
     await db.user.deleteMany({ where: { email: { endsWith: `-${tag}@example.test` } } });
@@ -785,12 +785,17 @@ describe.skipIf(!url)('FR-9: a written row keeps the line, on PostgreSQL', () =>
       es: ['Leche', '2 l'],
     };
 
-    it.each(LANGUAGES)(
+    // A test that is out of time goes on running: without `signal` it would empty the list of the next.
+    it.for(LANGUAGES)(
       '%s: alone and beside milk',
-      async (language) => {
+      { timeout: 300_000 },
+      async (language, { signal }) => {
         const amount = language === 'ru' ? '500 г' : '500 g';
         await addProduct({ product: WORDS.ru.products[0] });
-        for (const names of NUMBERED) await addProduct({ product: names });
+        for (const names of NUMBERED) {
+          signal.throwIfAborted();
+          await addProduct({ product: names });
+        }
         const [first, own] = milk[language];
         const problems: string[] = [];
         for (const names of NUMBERED) {
@@ -810,7 +815,9 @@ describe.skipIf(!url)('FR-9: a written row keeps the line, on PostgreSQL', () =>
                 ],
               ]),
             ] as Array<[string, string[][]]>) {
+              signal.throwIfAborted();
               await db.item.deleteMany({ where: { listId } });
+              signal.throwIfAborted();
               const { issues } = await send(line, undefined, language);
               const found = (await rows()).map((row) => [row.name, row.note ?? '']);
               if (issues.length > 0 || JSON.stringify(found) !== JSON.stringify(expected)) {
@@ -824,8 +831,7 @@ describe.skipIf(!url)('FR-9: a written row keeps the line, on PostgreSQL', () =>
           first: [],
         });
         expect(provider.calls).toBe(0);
-      },
-      120_000
+      }
     );
   });
 

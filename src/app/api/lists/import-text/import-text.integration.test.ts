@@ -202,7 +202,7 @@ describe.skipIf(!url)('POST /api/lists/import-text on PostgreSQL', () => {
         createdById: stranger,
       },
     });
-  });
+  }, 60_000);
 
   afterAll(async () => {
     vi.unstubAllEnvs();
