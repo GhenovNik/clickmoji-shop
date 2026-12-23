@@ -256,9 +256,11 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
   Nothing is created, and no AI proposal is added, without a choice of the person
 - `choices`: at most one entry per line: `{ line, pick?, single?, draft?, confirmation?, note? }`.
   `pick` is `{ productId, variantId }` of a visible card; `confirmation` is
-  `{ name, rejected, draft? }` as in `smart-create`. A malformed or repeated entry gets `400`
+  `{ name, rejected, draft? }` as in `smart-create`. `note` is only what the AI added (`addition` of the
+  answer): the note of the line itself is always made from `text`. A malformed or repeated entry, or an
+  addition above 500 characters, gets `400` and nothing is written
 - Response: `{ message, results: { added, created, unresolved, emojiOffer? } }`. Each entry of
-  `unresolved` has the line, its note, `noteToWrite` when a new product gets another note, its cards or draft, and a `kind`: `exact`, `similar`, `split`, `new`,
+  `unresolved` has the line, its note (with a draft: the one the new product gets), the `addition` of the AI to it, its cards or draft, and a `kind`: `exact`, `similar`, `split`, `new`,
   `unavailable` (not parsed yet: limit, budget, not configured, a failure before the call), `unknown`
   (a call was started and its result is not there, for example after a `503` or a timeout of the
   provider; the answer is `200` even when no line was added), `unrecognized`, `limit` (the user may not create more products)

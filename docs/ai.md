@@ -356,14 +356,22 @@ quantity are in `src/lib/product-name.ts`. No rule calls the AI. The table of ex
 
 - A line is read once. A quantity, a bracket, "to taste", a misread number or a link is a range of the
   line, and the name and the note are put together from ranges, so every word and number of the line
-  is in one of them once, in the written order (`src/lib/import-lines.property.test.ts`).
-- A quantity goes to the note as it is written. The one correction is a lone `|` after a number, which
-  is the letter "l" misread from a picture. A row that may be misread is marked, never repaired.
-  A number with letters for digits ("5OO g", `src/lib/import-misread.ts`) stays among the words whole.
-- When a card or a new product gives the name, what it does not say goes to the note in its place
-  (`noteFor`): the words of a cut and every quantity still among the words, misread or not. A number of
-  the name ("3 in 1", "B12") and other words do not. A line with such a quantity takes no card of the
-  animal without a person.
+  is in one of them once, in the written order (`src/lib/import-lines.property.test.ts`; for the stored
+  rows `src/app/api/lists/import-text/import-kept.integration.test.ts`).
+- A quantity goes to the note as it is written; nothing is corrected. A lone `|` after a number, usually
+  the letter "l" misread from a picture, belongs to the quantity ("2 |"). A row that may be misread is
+  marked, never repaired. A number with letters for digits ("5OO g", `src/lib/import-misread.ts`) stays
+  among the words whole.
+- Nothing the person typed is lost when a row is written (`noteFor`). What is left of the line without
+  its quantities must be, word for word, a name of the product (synonyms count as in the search), or the
+  animal of a cut; then the note is the rest of the line in the written order. In any other case the
+  note is the whole line: another word, a number or a sign among the words ("3 in 1"), a line that was
+  not read. Numbers are never compared with a name, so a repeat is possible and a loss is not. The one
+  place where the import writes a row (`write` in `writePlan`) makes the note from the text itself.
+- What the AI adds stands behind that note. The window sends it back as the `note` of a choice; what the
+  line already says is dropped from it. An addition above 500 characters is refused with a message before
+  anything is written, by the window and by the route; the line itself has no limit but that of the text.
+- When the AI finds several products in a line that has not as many parts, each keeps the whole line.
 - A line above 1,000 characters is not taken to pieces, and a text above 20,000 characters is not
   reviewed: the window asks to shorten it.
 - "Ingredients only" (`readIngredients`) leaves out headings, steps, times, temperatures and servings.

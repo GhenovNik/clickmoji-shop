@@ -23,7 +23,7 @@ import {
 } from '@/lib/import-words';
 import { misreadNumbers } from '@/lib/import-misread';
 import { AMOUNT, bracketRanges, quantityRanges, type TextRange } from '@/lib/product-name';
-import { fold, productWords } from '@/lib/product-words';
+import { fold, productWords, wordKey } from '@/lib/product-words';
 
 // How a typed, pasted or recognized text is read (AGE-1979, FR-9; AGE-2096). The import route and
 // the import window call the same functions, so both see the same lines, parts and notes. The word
@@ -31,6 +31,8 @@ import { fold, productWords } from '@/lib/product-words';
 
 /** The longest text one import may send; the route and the window use the same number. */
 export const MAX_IMPORT_TEXT_CHARS = 2_000;
+/** The longest addition to the note of a line; the line itself is always kept whole. */
+export const MAX_NOTE_ADDITION_CHARS = 500;
 /** The longest text the window takes to pieces: a whole recipe page, most of which is left out. */
 export const MAX_REVIEW_TEXT_CHARS = 20_000;
 // The patterns below take longer than the length of a line. A line above this is not read at all:
@@ -43,22 +45,16 @@ export type ImportCut = {
   whole: string[];
   animal: { ru: string; en: string; es: string };
 };
-/** What the name of a line says and a card may not say: it goes to the note beside such a card. */
-type Left = {
-  /** The line as it was read; everything else here is a range of it. */
+/** How a line was read. Every range is a piece of `line`, and `noteFor` needs no other source. */
+type Reading = {
   line: string;
-  notes: TextRange[];
-  /** Quantities that are still among the words, the misread ones included. */
-  numbers: TextRange[];
-  cut?: CutWords;
+  /** What the note holds whatever the name turns out to be: quantities, brackets, "to taste". */
+  noted: TextRange[];
+  /** What neither the name nor the note needs: "x" before a count, "of" behind a quantity. */
+  dropped: TextRange[];
+  cut?: ImportCut & { words: CutWord[] };
 };
-type CutWords = {
-  /** The words with the links that go with them: "de cerdo", "neck", "without bone". */
-  words: Array<TextRange & { role: 'animal' | 'cut' | 'detail' }>;
-  /** These tell whether a word of a card names the same animal or the same cut. */
-  animal: RegExp;
-  cut: RegExp;
-};
+type CutWord = TextRange & { role: 'animal' | 'cut' | 'detail'; known: boolean };
 export type ImportPart = {
   /** The text as typed. */
   text: string;
@@ -69,7 +65,8 @@ export type ImportPart = {
   unclear?: true;
   /** Set when the line may take a card of the animal without a person. */
   cut?: ImportCut;
-  left?: Left;
+  /** Absent when the line is too long to be read. */
+  read?: Reading;
 };
 export type ImportLine = ImportPart & {
   /** At least two parts when the line has separators; only candidates, never a decision. */
@@ -87,8 +84,8 @@ const LEADING_COUNT = new RegExp(
   `^(${AMOUNT})(?:\\s*[x×х]\\s+|\\s+|(?<=[¼-¾⅐-⅞]))(?!(?:${TIME_UNITS})(?!\\p{L})|\\p{L}{1,2}\\s+\\d)(?=.*\\p{L}{3})`,
   'iu'
 );
-// AC-10: the recognizer reads the "l" of "2 l" as a bar. It is the only thing ever corrected.
-const BAR_FOR_L = new RegExp(`(${AMOUNT}\\s*)\\|(?![^\\s,;)])`, 'giu');
+// AC-10: the recognizer reads the "l" of "2 l" as a bar. It stays a bar, and belongs to the number.
+const BARRED = new RegExp(`${AMOUNT}\\s*\\|(?![^\\s,;)])`, 'giu');
 // "500 r", "2 1": a unit nobody uses, or a digit that may have been one. Kept as it is written.
 const TRAILING_UNKNOWN = new RegExp(
   `^(.*?\\p{L}.*?)[\\s,;([{]+(${AMOUNT}\\s*(?!(?:${TIME_UNITS})\\s*$)(?:[¦!\\]]|\\p{L}{1,2}|(?<=\\d\\s+)1))\\s*$`,
@@ -110,6 +107,8 @@ const EVERY_TO_TASTE = new RegExp(TO_TASTE, 'giu');
 const QUANTITY_LINK = /^(?:of|del?)\s+/iu;
 // A digit inside a word, or Cyrillic and Latin letters in one word.
 const MISREAD_WORD = /\p{L}\d+\p{L}|(?=\p{L}*\p{Script=Latin})(?=\p{L}*\p{Script=Cyrillic})\p{L}+/u;
+/** "Neck of pork": the word between a cut and its animal. */
+const LINK = /^(?:of|del?)$/iu;
 const HAS_LETTER = /\p{L}/u;
 /** The words of a line are read without wide gaps, which would also make the patterns slow. */
 const readable = (text: string) => text.replace(LIST_MARKER, '').replace(/\s+/g, ' ');
@@ -143,51 +142,50 @@ const NAME_EDGE = ` ,;:.…+/–—-([{})${TAKEN}`;
 const SEAM = ' ,;+/–—-';
 
 type Pieces = {
-  /** The line; only `|` after a number has become "l", in its place. */
-  line: string;
   mask: string;
   misread: TextRange[];
-  corrected: boolean;
+  /** A number has a bar behind it. */
+  barred: boolean;
+  quantities: TextRange[];
   /** What goes to the note, in the order it was found; a bracket without its signs. */
   notes: TextRange[];
 };
 
 /** Finds the pieces that can be told without the words of the name. */
-function piecesOf(typed: string): Pieces {
-  const misread = misreadNumbers(typed);
-  const held = cover(typed, misread, HELD);
-  // One letter for one sign, so every range stays where it is.
-  const read = held.replace(BAR_FOR_L, '$1l');
-  let line = typed;
-  for (let at = read.indexOf('l'); at >= 0; at = read.indexOf('l', at + 1)) {
-    if (held[at] !== 'l') line = `${line.slice(0, at)}l${line.slice(at + 1)}`;
-  }
+function piecesOf(line: string): Pieces {
+  const misread = misreadNumbers(line);
+  const held = cover(line, misread, HELD);
+  const matches = (text: string, pattern: RegExp) =>
+    [...text.matchAll(pattern)].map(({ index, 0: found }) => ({
+      start: index,
+      end: index + found.length,
+    }));
 
   // Brackets leave a gap: "1 (400 g) can" is one can. One that is not closed is only a
   // sign, and stays one: a long row of spaces would make the patterns slow.
-  const brackets = bracketRanges(read);
-  let mask = cover(read, brackets, ' ');
-  const tastes = [...mask.matchAll(EVERY_TO_TASTE)].map(({ index, 0: phrase }) => ({
-    start: index,
-    end: index + phrase.length,
-  }));
+  const brackets = bracketRanges(held);
+  let mask = cover(held, brackets, ' ');
+  const tastes = matches(mask, EVERY_TO_TASTE);
   mask = cover(mask, tastes, TAKEN);
-  const quantities = quantityRanges(mask);
+  const bars = matches(mask, BARRED);
+  mask = cover(mask, bars, TAKEN);
+  const measured = quantityRanges(mask);
   mask = cover(
     mask,
-    quantities.map(({ start, stop }) => ({ start, end: stop })),
+    measured.map(({ start, stop }) => ({ start, end: stop })),
     TAKEN
   );
+  const quantities = [...bars, ...measured];
   const outside = brackets.filter(
     ({ start }) => !quantities.some((quantity) => start >= quantity.start && start < quantity.end)
   );
   mask = cover(mask, outside, TAKEN);
   const inside = outside.map(({ start, end }) => ({ start: start + 1, end: end - 1 }));
   return {
-    line,
     mask,
     misread,
-    corrected: line !== typed,
+    barred: held.search(BARRED) >= 0,
+    quantities,
     notes: [...tastes, ...quantities, ...inside],
   };
 }
@@ -231,48 +229,24 @@ function noteOf(line: string, notes: TextRange[], run: TextRange[] = []): string
   }
   return groups.join(', ');
 }
-// A quantity that no other rule has taken: "salt 1/2 (to taste) 1/2".
-const STANDING_AMOUNT = new RegExp(
-  `(?<=^|[\\s,;([{\uE000\uE001])(?:[x×х*]\\s*)?(${AMOUNT})`,
-  'giu'
-);
-const FRACTION = /[/⁄¼-¾⅐-⅞]/u;
-const ENDS_HERE = /^[\s,;+)}–—-]*(?:$|[\uE000\uE001])/u;
-const UNKNOWN_UNIT = new RegExp(
-  `^\\s*[¦!\\]]|^\\s+(?!(?:${TIME_UNITS})(?!\\p{L}))\\p{L}(?!\\p{L}|\\s+\\d)`,
-  'iu'
-);
-
-/**
- * The quantities among the words of a name. A number before a word ("coffee 3 in 1", "7 Up",
- * "noodles 5 minutes") is a part of the name, and so is one in a word ("B12", "WD-40", "7up").
- */
-function amountsIn(mask: string, { start, end }: TextRange): TextRange[] {
-  const name = mask.slice(start, end);
-  return [...name.matchAll(STANDING_AMOUNT)].flatMap(({ index, 0: whole, 1: amount }) => {
-    const to = index + whole.length;
-    const before = name.slice(0, index).trimEnd();
-    const after = name.slice(to);
-    if (!isCount(before, amount) || /^[\p{L}\d]/u.test(after)) return [];
-    const unit = HAS_LETTER.test(before) ? (after.match(UNKNOWN_UNIT)?.[0].length ?? 0) : 0;
-    const leads = !HAS_LETTER.test(before) && LEADING_COUNT.test(name.slice(index));
-    if (!unit && !leads && !FRACTION.test(amount) && !ENDS_HERE.test(after)) return [];
-    return [{ start: start + to - amount.length, end: start + to + unit }];
-  });
-}
 
 function readPart(typed: string): ImportPart {
   const text = typed.trim();
   if (text.length > MAX_READ_LINE_CHARS) return { text, name: text, unclear: true };
-  const { line, mask, misread, corrected, notes } = piecesOf(readable(text));
-  let unclear = corrected || misread.length > 0;
+  const line = readable(text);
+  const { mask, misread, barred, quantities, notes } = piecesOf(line);
+  const dropped: TextRange[] = [];
+  let unclear = barred || misread.length > 0;
   let name = within(mask, { start: 0, end: mask.length }, NAME_EDGE);
 
   const start = mask.slice(name.start, name.end);
   const unknownFirst = start.match(LEADING_UNKNOWN);
   const first = unknownFirst ?? start.match(LEADING_COUNT);
   if (first && !/^0\d/.test(first[1])) {
-    notes.push({ start: name.start, end: name.start + first[1].length });
+    // With the sign behind it: "3 x eggs".
+    const count = { start: name.start, end: name.start + first[0].trimEnd().length };
+    notes.push(count);
+    quantities.push(count);
     name = { ...name, start: name.start + first[0].length };
     unclear ||= !!unknownFirst;
   }
@@ -280,8 +254,10 @@ function readPart(typed: string): ImportPart {
   const unknownLast = rest.match(TRAILING_UNKNOWN);
   const last = unknownLast ?? rest.match(TRAILING_COUNT);
   if (last && isCount(last[1], last[2])) {
-    notes.push({ start: name.end - last[2].length, end: name.end });
+    const count = { start: name.end - last[2].length, end: name.end };
     name = { ...name, end: name.start + last[1].length };
+    notes.push(count);
+    dropped.push({ start: name.end, end: count.start });
     unclear ||= !!unknownLast || COUNT_LIKE_L.test(last[2]);
   }
 
@@ -289,6 +265,10 @@ function readPart(typed: string): ImportPart {
   // Only behind a piece that went to the note.
   if (name.start > 0) {
     const link = mask.slice(name.start, name.end).match(QUANTITY_LINK)?.[0].length ?? 0;
+    const linked = ({ end }: TextRange) =>
+      end <= name.start && !/[\p{L}\p{N}]/u.test(line.slice(end, name.start));
+    // Behind anything but a quantity the word may mean something, so the note must have it.
+    if (quantities.some(linked)) dropped.push({ start: name.start, end: name.start + link });
     name = within(mask, { ...name, start: name.start + link }, NAME_EDGE);
   }
   const written = nameOf(line, mask, name);
@@ -299,24 +279,21 @@ function readPart(typed: string): ImportPart {
       : written.charAt(0).toLocaleUpperCase('ru') + written.slice(1);
   const note = noteOf(line, notes);
   unclear ||= MISREAD_WORD.test(own);
-  const amounts = amountsIn(mask, name);
-  const numbers = [...misread.filter(({ start }) => mask[start] === HELD), ...amounts];
-  const cut = cutOf(cover(mask, amounts, HELD), name);
+  const inName = misread.filter(({ start }) => mask[start] === HELD);
+  const cut = cutOf(mask, name);
   return {
     text,
     name: HAS_LETTER.test(own) ? own : text,
     ...(note && { note }),
     ...(unclear && { unclear: true as const }),
-    // With a quantity among the words a person has to look at the line first.
-    ...(cut && numbers.length === 0 && { cut: cut.card }),
-    ...((cut || numbers.length > 0) && {
-      left: { line, notes, numbers, ...(cut && { cut: cut.left }) },
-    }),
+    // With a misread number among the words a person has to look at the line first.
+    ...(cut && inName.length === 0 && { cut: { whole: cut.whole, animal: cut.animal } }),
+    read: { line, noted: [...notes, ...inName], dropped, ...(cut && { cut }) },
   };
 }
 
 /** The cut a name consists of; any word that is not about the cut makes it an ordinary name. */
-function cutOf(mask: string, name: TextRange): { card: ImportCut; left: CutWords } | undefined {
+function cutOf(mask: string, name: TextRange): Reading['cut'] {
   const ranges = [...mask.slice(name.start, name.end).matchAll(/[\p{L}\p{N}-]+/gu)].map(
     ({ index, 0: word }) => ({
       start: name.start + index,
@@ -349,56 +326,95 @@ function cutOf(mask: string, name: TextRange): { card: ImportCut; left: CutWords
         : ('detail' as const);
   const roles = new Map(words.map((range, index) => [range, roleOf(index)]));
   return {
-    card: {
-      whole: languages.flatMap((language) =>
-        cut.names[language].map((own) => `${animal.names[language]} ${own}`)
-      ),
-      animal: animal.names,
-    },
-    left: {
-      words: ranges.map((range) => ({
-        start: range.start,
-        end: range.end,
-        role: roles.get(range) ?? 'animal',
-      })),
-      animal: animal.forms,
-      cut: cut.forms,
-    },
+    whole: languages.flatMap((language) =>
+      cut.names[language].map((own) => `${animal.names[language]} ${own}`)
+    ),
+    animal: animal.names,
+    words: ranges.map((range) => ({
+      start: range.start,
+      end: range.end,
+      role: roles.get(range) ?? 'animal',
+      known: animal.forms.test(range.word) || cut.forms.test(range.word) || LINK.test(range.word),
+    })),
   };
 }
 
-/**
- * The note a line gets on a product with these names. What is left in the name of the line and is
- * not in theirs goes to the note in its place: the words of a cut and the quantities. Other words
- * do not. `note` is the note of the line, or that note with more behind it. The window shows the
- * result and the route writes it.
- */
-export function noteFor(
-  part: ImportPart,
-  note: string | undefined,
-  names: ReadonlyArray<string | null | undefined>
-): string | undefined {
-  if (!part.left) return note;
-  const { line, notes, numbers, cut } = part.left;
-  const named = names.map((name) => productWords(name ?? ''));
-  const says = (forms: RegExp) => named.flat().some((word) => forms.test(word));
-  const wordsOf = ({ start, end }: TextRange) => productWords(line.slice(start, end));
+const NOT_ONLY_WORDS = /[\p{N}\p{S}%]/u;
+/** The words of a name of a card; a quantity in it is never compared with one of the line. */
+const cardWords = (name: string) => {
+  const bare = cover(name, misreadNumbers(name), ' ');
+  const quantities = quantityRanges(bare);
+  return productWords(cover(bare, quantities, ' ')).filter((word) => !/\p{N}/u.test(word));
+};
+/** The same words, each as often, by the rule of the search: synonyms are one word. */
+const sameName = (words: string[], name: string) => {
+  const keys = (list: string[]) => list.map(wordKey).sort().join(' ');
+  return words.length > 0 && keys(words) === keys(cardWords(name));
+};
+/** What is left of a line without these pieces. */
+const without = (line: string, pieces: TextRange[]) =>
+  line
+    .split('')
+    .map((sign, at) => (pieces.some(({ start, end }) => at >= start && at < end) ? ' ' : sign))
+    .join('');
 
-  const unnamed = numbers.filter((number) => {
-    const own = ` ${wordsOf(number).join(' ')} `;
-    return !named.some((words) => ` ${words.join(' ')} `.includes(own));
+/** The person's own part of `noteFor`. */
+function ownNote({ text, read }: ImportPart, names: string[]): string {
+  const whole = text.replace(LIST_MARKER, '');
+  if (!read) return whole;
+  const { line, noted, dropped, cut } = read;
+  const rest = without(line, [...noted, ...dropped]);
+  if (NOT_ONLY_WORDS.test(rest)) return whole;
+  const words = productWords(rest);
+  if (names.some((name) => sameName(words, name))) return noteOf(line, noted);
+
+  if (!cut || productWords(without(rest, cut.words)).length > 0) return whole;
+  const recognized = (known: string[]) =>
+    names.filter((name) => known.some((one) => sameName(cardWords(one), name)));
+  const meat = recognized(Object.values(cut.animal));
+  const both = recognized(cut.whole);
+  const found = both.length > 0 ? both : meat;
+  if (found.length === 0) return whole;
+  const said = (word: CutWord) =>
+    word.role === 'animal' || (word.role === 'cut' && both.length > 0);
+  const inCard = ({ start, end, known }: CutWord) =>
+    known ||
+    productWords(line.slice(start, end)).every((word) =>
+      found.some((name) => cardWords(name).includes(word))
+    );
+  if (!cut.words.filter(said).every(inCard)) return whole;
+  const kept = cut.words.filter((word) => !said(word));
+  // "of" between the cut and its animal.
+  while (kept.length > 0 && LINK.test(line.slice(kept[0].start, kept[0].end))) kept.shift();
+  return noteOf(line, noted, kept);
+}
+
+/**
+ * What a note says beyond the line itself. The AI repeats quantities of the line, and a window may
+ * send back a whole note; only the rest is an addition.
+ */
+export function additionTo(text: string, note: string | undefined): string {
+  const said = ` ${productWords(text).join(' ')} `;
+  const pieces = (note ?? '').split(/[,;]\s+/).filter((piece) => {
+    const words = productWords(piece).join(' ');
+    return words && !said.includes(` ${words} `);
   });
-  let phrase: TextRange[] = [];
-  if (cut) {
-    const said = { animal: says(cut.animal), cut: says(cut.cut), detail: false };
-    phrase = cut.words.filter(({ role }) => !said[role]);
-    while (phrase.length > 0 && CUT_LINKS.test(wordsOf(phrase[0]).join(' '))) phrase.shift();
-    if (phrase.flatMap(wordsOf).every((word) => named.flat().includes(word))) phrase = [];
-  }
-  if (unnamed.length === 0 && phrase.length === 0) return note;
-  if (note === part.note) return noteOf(line, [...notes, ...unnamed], phrase);
-  const own = noteOf(line, unnamed, phrase);
-  return note ? `${own}, ${note}` : own;
+  return pieces.map((piece) => piece.trim()).join(', ');
+}
+
+/** Such a note is refused before anything is written, never cut. */
+export const isAdditionTooLong = (text: string, note: string | undefined) =>
+  additionTo(text, note).length > MAX_NOTE_ADDITION_CHARS;
+
+/**
+ * The note a line gets on a product with these names (FR-9): everything the person typed except the
+ * name, then the addition of the AI. The name is recognized only when all that is left of the line
+ * without its quantities is a name of the product, or the animal of a cut. In any other case the
+ * note is the whole line. The window shows the result and the route writes it.
+ */
+export function noteFor(part: ImportPart, names: string[], addition?: string): string | undefined {
+  const parts = [ownNote(part, names), additionTo(part.text, addition)];
+  return parts.filter(Boolean).join(', ') || undefined;
 }
 
 /** The pieces between `;`, and between commas that are not in a number, outside brackets. */

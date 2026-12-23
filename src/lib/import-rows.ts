@@ -107,7 +107,7 @@ export function rowParts({ line, single, card }: ShownRow): ImportPart[] {
 
 /** The note of a row, with the card the person took for it if there is one. */
 export const rowNote = (part: ImportPart, card?: ProductCard) =>
-  card ? noteFor(part, part.note, cardNames(card)) : part.note;
+  card ? noteFor(part, cardNames(card)) : part.note;
 
 /** The rows a line with several products becomes; `card` was taken for the part number `part`. */
 export function divideRow(

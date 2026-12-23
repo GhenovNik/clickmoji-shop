@@ -46,6 +46,8 @@ const examples: Record<string, Example[]> = {
     ['2 to 3 carrots', 'Carrots', '2 to 3', 'in'],
     ['Eggs 3', 'Eggs', '3', 'in'],
     ['3 eggs', 'Eggs', '3', 'in'],
+    ['3 x eggs', 'Eggs', '3 x', 'in'],
+    ['Eggs x 3', 'Eggs', '3', 'in'],
     ['a pinch of salt', 'Salt', 'a pinch', 'in'],
     ['1 (400 g) can tomatoes', 'Tomatoes', '1 (400 g) can', 'in'],
     ['Black pepper to taste', 'Black pepper', 'to taste', 'in'],
@@ -72,18 +74,20 @@ const examples: Record<string, Example[]> = {
     ['Arroz 10 minutos 1 kg', 'Arroz 10 minutos', '1 kg', 'check'],
   ],
   'reading errors': [
-    // AC-10: "2 l" as the recognizer reads it on the pictures of stage 1. A lone "|" after a number
-    // is the letter "l", the only correction there is; "21" may be "2 l" and is never changed.
-    ['Milk 2 |', 'Milk', '2 l', 'check'],
+    // AC-10: "2 l" as the recognizer reads it on the pictures of stage 1. Neither a lone "|" after a
+    // number nor "21" is ever changed; a person looks at them.
+    ['Milk 2 |', 'Milk', '2 |', 'check'],
     ['Leche 21', 'Leche', '21', 'check'],
     ['Eggs 10', 'Eggs', '10', 'in'],
     ['Tomates 500 g', 'Tomates', '500 g', 'in'],
     ['Huevos 1', 'Huevos', '1', 'in'],
     ['Eggs 21 pcs', 'Eggs', '21 pcs', 'in'],
-    ['Milk 1/2|', 'Milk', '1/2l', 'check'],
+    ['Milk 1/2|', 'Milk', '1/2|', 'check'],
+    ['Milk 2 | (fresh)', 'Milk', '2 |, fresh', 'check'],
+    ['Leche entera 2|', 'Leche entera', '2|', 'check'],
     ['Молоко 2 1', 'Молоко', '2 1', 'check'],
     ['Мука 500 r', 'Мука', '500 r', 'check'],
-    ['2 | молока', 'Молока', '2 l', 'check'],
+    ['2 | молока', 'Молока', '2 |', 'check'],
     ['Milk 2 I', 'Milk', '2 I', 'check'],
     ['Мол0ко 1 л', 'Мол0ко', '1 л', 'check'],
     ['Toma7es 500 g', 'Toma7es', '500 g', 'check'],
@@ -300,7 +304,7 @@ Serve warm`)
       '+ Milk | 1 1/2 cups',
       '+ Eggs | 2',
       '+ Butter | 2 tbsp',
-      '? Milk | 2 l',
+      '? Milk | 2 |',
       '+ Salt | to taste',
       '- Whisk the flour, milk and eggs.',
       '- Fry on both sides until golden brown.',

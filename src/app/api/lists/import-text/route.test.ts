@@ -114,7 +114,7 @@ const confirm = (issue: ImportIssue): ImportLineChoice => ({
   line: 0,
   ...(issue.single && { single: true }),
   ...(issue.draft && { draft: issue.draft }),
-  ...(issue.note && { note: issue.note }),
+  ...(issue.addition && { note: issue.addition }),
   confirmation: {
     name: issue.name,
     rejected: [...issue.rejected, ...cardIds(issue)],
@@ -199,8 +199,8 @@ describe('FR-6 for the import: lines without an AI call', () => {
         { line: 2, note: '2 л' },
       ],
     });
-    expect(items()).toEqual([['oat-milk', '1 л']]);
-    expect(result.unresolved.map(({ line, note }) => [line, note])).toEqual([
+    expect(items()).toEqual([['oat-milk', 'овсяное, 1 л']]);
+    expect(result.unresolved.map(({ line, addition }) => [line, addition])).toEqual([
       [1, undefined],
       [2, '2 л'],
     ]);

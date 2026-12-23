@@ -210,7 +210,7 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
       review();
       press(copy().import);
       const create = await screen.findByRole('button', { name: copy().createOne });
-      const note = 'шея, 600 г, охлаждённая';
+      const note = '600 г, шея, охлаждённая';
       expect(screen.getByText(new RegExp(`- ${note}$`))).toBeVisible();
       fireEvent.click(create);
       await screen.findByText(new RegExp(copy().createdTitle));
@@ -285,6 +285,45 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
       await screen.findByText(copy().doneTitle);
       expect(await items()).toEqual([[card, null, written]]);
       expect(provider.prompts).toEqual([]);
+    });
+
+    const long = `Молоко (${'ж'.repeat(1050)}) 2 л`;
+    it.each([
+      ['the same number twice', 'Молоко 5OO мл 5OO мл', 'Молоко 5OO мл', '5OO мл, 5OO мл'],
+      ['a line too long to be read', long, 'Молоко', long],
+      ['a word the card does not say', 'Молоко фермерское 1 л', 'Молоко', 'Молоко фермерское 1 л'],
+      ['a bar behind the number', 'Молоко 2 |', 'Молоко', '2 |'],
+    ])('FR-9: %s is in the row as the preview shows it', async (_name, text, card, note) => {
+      await product([card, 'Milk', 'Leche']);
+      searchFor = card;
+      open(text);
+      review();
+      await takeCard(card);
+      const row = screen.getAllByRole('listitem')[0];
+      expect(row.querySelector('p')?.textContent).toBe(`${card} — ${note}`);
+      expect(posts).toBe(0);
+      press(copy().import);
+      await screen.findByText(copy().doneTitle);
+      expect(await items()).toEqual([[card, null, note]]);
+    });
+
+    it('FR-9: an addition of the AI over the limit gives a message, writes nothing and stays', async () => {
+      const draft = { nameRu: 'Тархун', nameEn: 'Tarragon', categoryName: `Shelf ${tag}` };
+      provider.reply = JSON.stringify([{ line: 1, ...draft, note: 'холодный '.repeat(60).trim() }]);
+      open('Тархун 2 л');
+      review();
+      press(copy().import);
+      const create = await screen.findByRole('button', { name: copy().createOne });
+      const before = await counts();
+      const sent = posts;
+      fireEvent.click(create);
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        copy().noteTooLong.replace('{max}', '500')
+      );
+      expect(screen.getByText(/^Новый товар: Тархун .* - 2 л, холодный/)).toBeVisible();
+      expect(posts).toBe(sent);
+      expect(await counts()).toEqual(before);
+      expect(await items()).toEqual([]);
     });
 
     it('a cut with a misread number finds no card by itself and keeps both beside a taken one', async () => {

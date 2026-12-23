@@ -321,7 +321,7 @@ describe('a row', () => {
     const { rows, onlyIngredients, review } = open('en');
     review('Milk 2 |\nEggs 10');
     onlyIngredients();
-    expect(rows()[0]).toHaveTextContent('Milk — 2 l');
+    expect(rows()[0]).toHaveTextContent('Milk — 2 |');
     expect(rows()[0]).toHaveTextContent('Check this line. In the text: Milk 2 |');
     expect(rows()[1]).not.toHaveTextContent('Check this line');
   });

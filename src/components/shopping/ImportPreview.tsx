@@ -264,7 +264,7 @@ function PartText({ part, name, card }: { part: ImportPart; name: string; card?:
       </p>
       {animal && !card && (
         <p className="text-sm text-gray-600">
-          {t('cutFallback', { animal, note: noteFor(part, note, [animal]) ?? '' })}
+          {t('cutFallback', { animal, note: noteFor(part, [animal]) ?? '' })}
         </p>
       )}
     </div>

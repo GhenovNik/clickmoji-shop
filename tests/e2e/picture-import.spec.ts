@@ -38,7 +38,7 @@ const lists: Record<Language, List> = {
       /Tomatoes 500 g/i,
       /Butter 250 g/i,
     ],
-    milk: { row: /^Milk — 2 l$/i, check: true },
+    milk: { row: /^Milk — 2 \|$/i, check: true },
     sure: /^Tomatoes — 500 g$/i,
   },
   es: {

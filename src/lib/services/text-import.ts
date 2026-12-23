@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client';
 import { CATEGORY_ID_PATTERN } from '@/lib/ai-input-validation';
 import { localizedName } from '@/lib/catalog-name';
 import {
+  additionTo,
   noteFor,
   parseImportLine,
   parseImportText,
@@ -39,7 +40,6 @@ import { searchManyProducts, visibleProductCards } from '@/lib/services/product-
 // The steps of the text import around the paid call (AGE-1979). The route handles HTTP, the request
 // store and the AI; every rule about a line is `decide`.
 
-const MAX_NOTE_LENGTH = 500;
 const WRITE_TIMEOUT_MS = 30_000;
 
 type Category = { id: string; name: string; nameEn: string; nameEs?: string | null };
@@ -71,7 +71,6 @@ export function readLineChoices(value: unknown, lineCount: number): ImportLineCh
     const draft = readDraft(raw.draft);
     if (draft === null) return null;
     if (raw.note !== undefined && typeof raw.note !== 'string') return null;
-    if (typeof raw.note === 'string' && raw.note.length > MAX_NOTE_LENGTH) return null;
     let pick: ImportLineChoice['pick'];
     if (raw.pick !== undefined) {
       const { productId, variantId = null } = (raw.pick ?? {}) as Record<string, unknown>;
@@ -97,7 +96,6 @@ export function lineTasks(text: string, choices: ImportLineChoice[]): LineTask[]
   return parseImportText(text).map((line, index) => ({ index, line, choice: choiceOf.get(index) }));
 }
 
-const noteOf = ({ line, choice }: LineTask) => choice?.note ?? line.note;
 const draftNames = ({ nameRu, nameEn }: ProductDraft) => [nameRu, nameEn];
 
 type Search = (terms: string[]) => Promise<ProductCard[][]>;
@@ -194,23 +192,23 @@ function issue(
   task: LineTask,
   kind: ImportIssue['kind'],
   cards: ProductCard[] = [],
-  { note: ownNote, ...extra }: Partial<ImportIssue> = {}
+  extra: Partial<ImportIssue> = {}
 ): ImportIssue {
   const { line, choice } = task;
-  const note = ownNote ?? noteOf(task);
-  // With the new product, also when it is offered beside cards; for a card it depends on the card.
-  const noteToWrite = extra.draft ? noteFor(line, note, draftNames(extra.draft)) : note;
+  const addition = additionTo(line.text, extra.addition ?? choice?.note);
+  // For a card the note depends on the card, so it is made when one is taken.
+  const note = extra.draft ? noteFor(line, draftNames(extra.draft), addition) : line.note;
   return {
     line: task.index,
     text: line.text,
     name: line.name,
     ...(note && { note }),
-    ...(noteToWrite !== note && { noteToWrite }),
     kind,
     cards,
     rejected: choice?.confirmation?.rejected ?? [],
     ...(choice?.single && { single: true as const }),
     ...extra,
+    addition: addition || undefined,
   };
 }
 
@@ -267,21 +265,28 @@ export async function writePlan(
       }
 
       for (const task of plan) {
-        const add = async (card: ProductCard, note: string | undefined) => {
+        // The only place where an import writes a row: its note is made here from the line itself.
+        const write = async (
+          line: ImportPart,
+          product: { id: string; matchedVariant?: { id: string } | null },
+          names: string[],
+          addition?: string
+        ) => {
+          const note = noteFor(line, names, addition);
+          const variantId = product.matchedVariant?.id ?? null;
           await tx.item.create({
-            data: {
-              listId,
-              productId: card.id,
-              variantId: card.matchedVariant?.id ?? null,
-              note: note || null,
-            },
+            data: { listId, productId: product.id, variantId, note: note ?? null },
           });
+          return note;
+        };
+        const add = async (card: ProductCard, line: ImportPart, addition?: string) => {
+          const note = await write(line, card, cardNames(card), addition);
           report.added.push(reported(cardName(card, locale), card.category, card.id, note));
         };
 
         let { decision } = task;
         if (task.picked) {
-          await add(task.picked, noteFor(task.line, noteOf(task), cardNames(task.picked)));
+          await add(task.picked, task.line, task.choice?.note);
           continue;
         }
         if (decision.action === 'create') {
@@ -294,12 +299,11 @@ export async function writePlan(
         }
         switch (decision.action) {
           case 'use':
-            await add(decision.card, noteFor(task.line, noteOf(task), cardNames(decision.card)));
+            await add(decision.card, task.line, task.choice?.note);
             break;
           case 'useParts':
             for (const [part, card] of decision.cards.entries()) {
-              const typed = task.line.parts[part];
-              await add(card, noteFor(typed, typed.note, cardNames(card)));
+              await add(card, task.line.parts[part]);
             }
             break;
           case 'analyze':
@@ -321,14 +325,8 @@ export async function writePlan(
               report.unresolved.push(issue(task, 'limit', [], draftView(draft, context)));
               break;
             }
-            const note = noteFor(task.line, noteOf(task), draftNames(draft));
-            await tx.item.create({
-              data: {
-                listId,
-                productId: created.id,
-                note: note || null,
-              },
-            });
+            const names = draftNames(draft);
+            const note = await write(task.line, created, names, task.choice?.note);
             const row = reported(localizedName(created, locale), category, created.id, note);
             report.created.push(row);
             report.added.push(row);
@@ -399,12 +397,12 @@ export async function proposeParsed(
       const draft = category && readDraft({ ...entry, categoryId: category.id });
       const card = entry.existingProductId ? referred.get(entry.existingProductId) : undefined;
       if (entries.length === 1) return { task, draft, card, note: entry.note };
-      // Several products in one line: each becomes a line of its own, as typed when possible.
-      const text =
+      // Several products in one line. Each becomes a line of its own only when the line itself has
+      // as many parts; else each keeps the whole line, because the AI's words may leave some out.
+      const own: LineTask =
         parts.length === entries.length
-          ? parts[order].text
-          : [entry.nameRu || task.line.text, entry.note].filter(Boolean).join(' ');
-      const own = { index: task.index, line: parseImportLine(text) };
+          ? { index: task.index, line: parseImportLine(parts[order].text) }
+          : { ...task, choice: { ...task.choice, line: task.index, single: true } };
       return { task: own, draft, card, note: entry.note };
     });
   });
@@ -416,8 +414,8 @@ export async function proposeParsed(
   );
   return proposals.map(({ task, draft, card, note: aiNote }, position) => {
     const { cards, draftCards } = found[position];
-    const note = mergeNotes(noteOf(task), aiNote)?.slice(0, MAX_NOTE_LENGTH);
-    const extra = { ...(note && { note }), ...(draft && draftView(draft, context)) };
+    const addition = mergeNotes(task.choice?.note, aiNote);
+    const extra = { addition, ...(draft && draftView(draft, context)) };
     const suggested = card ? [card] : [];
     const confirmation = task.choice?.confirmation;
     const decision = decide({

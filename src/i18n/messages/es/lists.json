@@ -75,6 +75,7 @@
     "oneItem": "Un solo producto",
     "cutFallback": "Si el catálogo no tiene este corte: {animal}, nota «{note}»",
     "rowsTooLong": "Las líneas elegidas superan los {max} caracteres. Quita algunas o importa la lista por partes.",
+    "noteTooLong": "El añadido a la nota supera los {max} caracteres, así que no se ha añadido nada. Edita la línea para enviarla sin ese añadido.",
     "doneTitle": "¡Importación completada!",
     "partialTitle": "Importación parcial",
     "addedLabel": "Productos añadidos:",

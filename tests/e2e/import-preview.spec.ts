@@ -207,3 +207,45 @@ for (const language of ['ru', 'en', 'es'] as const) {
     await snapshot(page, testInfo, `added-${language}`);
   });
 }
+
+const longLines: Record<Language, { name: string; line: string }> = {
+  ru: { name: 'Молоко', line: `Молоко (${'фермерское, '.repeat(60)}${'ж'.repeat(400)}) 2 л` },
+  en: { name: 'Milk', line: `Milk (${'from the farm, '.repeat(50)}${'w'.repeat(400)}) 2 l` },
+  es: { name: 'Leche', line: `Leche (${'de la granja, '.repeat(50)}${'w'.repeat(400)}) 2 l` },
+};
+for (const language of ['ru', 'en', 'es'] as const) {
+  test(`a card beside a line too long to be read keeps the whole line (${language}) @smoke`, async ({
+    page,
+  }, testInfo) => {
+    const lists: Copy = JSON.parse(
+      readFileSync(`src/i18n/messages/${language}/lists.json`, 'utf8')
+    );
+    const copy = lists.importModal;
+    const { name, line } = longLines[language];
+    await page.setViewportSize({ width: 375, height: 667 });
+    await mockAuthenticatedShopping(page, []);
+    await page
+      .context()
+      .addCookies([{ name: 'NEXT_LOCALE', value: language, domain: 'localhost', path: '/' }]);
+    const picture = { imageUrl: null, imageTextLocale: null, localizedImages: null };
+    const card = {
+      ...{ id: 'milk', name: 'Молоко', nameEn: 'Milk', nameEs: 'Leche', isCustom: false },
+      ...picture,
+      category: { id: 'dairy', name: 'Молочное', nameEn: 'Dairy', emoji: '', imageUrl: null },
+      ...{ variants: [], match: 'words', matchedVariant: null },
+    };
+    await page.route('**/api/search?**', (route) => route.fulfill({ json: [card] }));
+    await page.goto(`/lists/${E2E_LIST_ID}`);
+    await page.getByRole('button', { name: lists.listPage.importFromText }).click();
+    const dialog = page.getByRole('dialog', { name: copy.title });
+    await dialog.getByRole('textbox', { name: copy.textLabel }).fill(line);
+    await dialog.getByRole('button', { name: copy.review, exact: true }).click();
+    const row = dialog.getByRole('listitem').first();
+    await row.getByRole('button', { name: new RegExp(`^${copy.editRow}: `) }).click();
+    await row.getByRole('button', { name: new RegExp(`^${name}`) }).click();
+    const words = row.locator('p').first();
+    await expect(words).toHaveText(`${name} — ${line}`);
+    await words.evaluate((node) => node.scrollIntoView({ block: 'start' }));
+    await snapshot(page, testInfo, `long-note-${language}`);
+  });
+}

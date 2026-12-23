@@ -231,7 +231,13 @@ describe('the report of an import', () => {
       'a\nb\nc',
       report({
         unresolved: [
-          issue('овсяное', { line: 0, kind: 'similar', cards: [oatMilk], note: '1 л' }),
+          issue('овсяное', {
+            line: 0,
+            kind: 'similar',
+            cards: [oatMilk],
+            note: '1 л',
+            addition: '1 л',
+          }),
           issue('эппл', { line: 1, kind: 'exact', cards: [variant], draft }),
           issue('молочко', { line: 2, kind: 'similar', cards: [milk, oatMilk] }),
         ],
@@ -256,7 +262,13 @@ describe('the report of an import', () => {
       'тархун\nчай',
       report({
         unresolved: [
-          issue('тархун', { draft, category: 'Напитки', rejected: ['oat-milk'], note: '2' }),
+          issue('тархун', {
+            draft,
+            category: 'Напитки',
+            rejected: ['oat-milk'],
+            note: '2',
+            addition: '2',
+          }),
           issue('чай', { line: 1, draft: other }),
         ],
       })
@@ -370,7 +382,7 @@ describe('a paid parse starts only from a press', () => {
     answers.push(
       report({
         unresolved: [
-          issue('тархун', { kind: 'unknown', message, note: '2' }),
+          issue('тархун', { kind: 'unknown', message, addition: '2' }),
           issue('чай', { line: 1, kind: 'unavailable', message: 'Разбор сейчас недоступен' }),
         ],
       }),
@@ -463,7 +475,7 @@ describe('a paid parse starts only from a press', () => {
 
   it('the line number tells apart lines with one text and different notes', async () => {
     const milkLine = (line: number, note: string) =>
-      issue('молоко', { line, note, kind: 'similar', cards: [oatMilk] });
+      issue('молоко', { line, addition: note, kind: 'similar', cards: [oatMilk] });
     await importText(
       'молоко 1 л\nмолоко 2 л',
       report({ unresolved: [milkLine(0, '1 л'), milkLine(1, '2 л')] })

@@ -17,7 +17,7 @@ import {
   rateLimitResponse,
 } from '@/lib/auth-security';
 import { markLocalizedApiError } from '@/lib/api-error-source';
-import { parseImportText } from '@/lib/import-lines';
+import { isAdditionTooLong, MAX_NOTE_ADDITION_CHARS, parseImportText } from '@/lib/import-lines';
 import {
   IMPORT_REQUEST_TTL_MS,
   importRequestAge,
@@ -129,6 +129,12 @@ async function importListText(request: Request) {
     if (Math.abs(age) > IMPORT_REQUEST_TTL_MS) return conflict('IMPORT_EXPIRED', 'requestExpired');
 
     const tasks = lineTasks(text, choices);
+    if (tasks.some(({ line, choice }) => isAdditionTooLong(line.text, choice?.note))) {
+      return NextResponse.json(
+        { error: t('api.import.noteTooLong', { max: MAX_NOTE_ADDITION_CHARS }) },
+        { status: 400 }
+      );
+    }
     const step = {
       userId: user.id,
       requestId: requestId as string,

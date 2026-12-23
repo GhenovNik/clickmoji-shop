@@ -75,6 +75,7 @@
     "oneItem": "One item",
     "cutFallback": "If the catalog has no such cut: {animal}, note “{note}”",
     "rowsTooLong": "The selected lines are longer than {max} characters. Leave some out or import the list in parts.",
+    "noteTooLong": "The addition to the note is longer than {max} characters, so nothing was added. Edit the line to send it without this addition.",
     "doneTitle": "Import complete!",
     "partialTitle": "Import partially completed",
     "addedLabel": "Items added:",

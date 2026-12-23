@@ -87,6 +87,7 @@
   "import": {
     "textRequired": "Enter the list text",
     "textTooLong": "The text is too long: at most {max} characters",
+    "noteTooLong": "The addition to the note is longer than {max} characters, so nothing was added. Edit the line to send it without this addition.",
     "listIdRequired": "No list given",
     "listNotFound": "List not found",
     "invalidRequest": "Invalid request",

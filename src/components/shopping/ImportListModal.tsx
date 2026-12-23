@@ -9,8 +9,10 @@ import type { Locale } from '@/i18n/config';
 import { PendingEmojiActions } from '@/components/products/PendingEmojiActions';
 import Modal, { ModalBody, ModalFooter } from '@/components/ui/Modal';
 import {
+  isAdditionTooLong,
   isBareDetail,
   MAX_IMPORT_TEXT_CHARS,
+  MAX_NOTE_ADDITION_CHARS,
   MAX_REVIEW_TEXT_CHARS,
   parseImportText,
 } from '@/lib/import-lines';
@@ -57,7 +59,7 @@ const cancelButton =
 
 const keep = (line: OpenLine) => ({
   ...(line.single && { single: true as const }),
-  ...(line.note && { note: line.note }),
+  ...(line.addition && { note: line.addition }),
 });
 
 /** The press "none of these cards": the name and everything that was shown for it. */
@@ -220,6 +222,10 @@ export default function ImportListModal({
     if (closeTimer.current) clearTimeout(closeTimer.current);
     try {
       const lines = outgoing.filter(isOneLine);
+      if (lines.some(({ text, choice }) => isAdditionTooLong(text, choice?.note))) {
+        setError(t('importModal.noteTooLong', { max: MAX_NOTE_ADDITION_CHARS }));
+        return;
+      }
       const results = await send(stepOf(lines));
       if (!results) return;
 

@@ -41,7 +41,6 @@ export function ImportLineIssue({
   const t = useTranslations('lists.importModal');
   const tShared = useTranslations('catalog.shared');
   const { kind, draft } = line;
-  const note = line.noteToWrite ?? line.note;
 
   const explanation = line.marked
     ? t('waitsForParse')
@@ -77,7 +76,7 @@ export function ImportLineIssue({
         <p className="text-sm text-gray-700">
           {tShared('newProduct', { name: draftName(draft, locale) })}
           {line.category && ` (${line.category})`}
-          {note && ` - ${note}`}
+          {line.note && ` - ${line.note}`}
         </p>
       )}
       {edited !== null && (

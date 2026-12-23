@@ -1,0 +1,574 @@
+// @vitest-environment node
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PrismaClient } from '@prisma/client';
+import {
+  newImportRequestId,
+  type ImportIssue,
+  type ImportLineChoice,
+  type ImportReport,
+} from '@/lib/import-request';
+
+// AC-11 of AGE-2096: nothing the person typed is lost, whatever way a line takes to a row of the
+// list. The real route writes to a real PostgreSQL and the stored rows are read back. Only the AI
+// provider and the session are faked. What a line consists of is counted here, by `tokens`, and not
+// by a function of the import. Opt-in: set INTEGRATION_DATABASE_URL to a disposable, migrated
+// database. KEPT_SEED repeats a run; a failure prints the seed.
+
+const url = process.env.INTEGRATION_DATABASE_URL;
+const SEED = Number(process.env.KEPT_SEED ?? 20961);
+
+const provider = vi.hoisted(() => ({ calls: 0, reply: [] as unknown[], userId: '' }));
+vi.mock('@google/genai', () => ({
+  GoogleGenAI: class {
+    models = {
+      generateContent: async () => {
+        provider.calls += 1;
+        return { text: JSON.stringify(provider.reply) };
+      },
+    };
+  },
+}));
+vi.mock('@/lib/auth-guards', () => ({
+  requireUser: async () => ({ session: { user: { id: provider.userId, role: 'USER' } } }),
+}));
+vi.mock('@/lib/prisma', async () => {
+  const { createHookedPrisma } = await import('@/test/hooked-prisma');
+  return createHookedPrisma(process.env.INTEGRATION_DATABASE_URL);
+});
+
+type Language = 'ru' | 'en' | 'es';
+const LANGUAGES: Language[] = ['ru', 'en', 'es'];
+type Names = Record<Language, string>;
+type Issue = ImportIssue & { addition?: string };
+
+const fold = (text: string) =>
+  text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/(?!\u0306)\p{M}/gu, '')
+    .normalize('NFC');
+/** Every word, every number, and a bar right behind a number. */
+const tokens = (text: string): string[] =>
+  fold(text).match(/[\p{L}\p{N}]+|(?<=[\d½oо]\s*)\|/gu) ?? [];
+const isNumber = (token: string) => /[\p{N}|]/u.test(token);
+
+// Words that name a product without being its stored name: the animal of a cut (FR-5) and a synonym
+// of the search. A product made from an AI answer has no Spanish name of its own and is shown with
+// the one of the dictionary.
+const SAME: Record<string, string> = { свиная: 'свинина', leche: 'молоко' };
+const SHOWN: Record<string, string> = {
+  Молоко: 'Leche',
+  Свинина: 'Cerdo',
+  Гречка: 'Trigo sarraceno',
+};
+
+/** What of a line is neither in the notes nor in the names of the products it became. */
+function lost(line: string, notes: string[], products: string[][]): string[] {
+  // The closed list of FR-9: the marker of the list, "x" before a count, and the links below.
+  const typed = tokens(
+    line.replace(/^\s*(?:[-•]|\d+[.)])\s+/u, '').replace(/(?<!\p{L})[x×х]\s*(?=\d)/giu, ' ')
+  );
+  const inNotes = tokens(notes.join(' '));
+  const missing = typed.filter((token) => {
+    const at = inNotes.indexOf(token);
+    if (at >= 0) inNotes.splice(at, 1);
+    return at < 0;
+  });
+  // A product is named in one language at a time; every word of the name counts once.
+  const named = products.reduce<string[][]>(
+    (all, names) => all.flatMap((one) => names.map((name) => [...one, ...tokens(name)])),
+    [[]]
+  );
+  const rests = named.map((names) => {
+    const left = [...names];
+    return missing.filter((token) => {
+      if (isNumber(token)) return true;
+      const at = left.findIndex((word) => word === token || word === SAME[token]);
+      if (at >= 0) left.splice(at, 1);
+      return at < 0 && !/^(?:of|del?)$/.test(token);
+    });
+  });
+  return rests.reduce((best, rest) => (rest.length < best.length ? rest : best));
+}
+
+const WORDS: Record<
+  Language,
+  {
+    products: Names[];
+    extra: string;
+    amounts: string[];
+    misread: string[];
+    taste: string;
+    inName: string;
+  }
+> = {
+  ru: {
+    products: [
+      { ru: 'Молоко', en: 'Milk', es: 'Leche' },
+      { ru: 'Соль морская', en: 'Sea salt', es: 'Sal marina' },
+    ],
+    extra: 'фермерское',
+    amounts: ['2 л', '1/2 стакана', '2–3 шт', '1,5 кг', '600 г', '7'],
+    misread: ['5OO мл', '2OO г'],
+    taste: 'по вкусу',
+    inName: '3 в 1',
+  },
+  en: {
+    products: [
+      { ru: 'Молоко', en: 'Milk', es: 'Leche' },
+      { ru: 'Соль морская', en: 'Sea salt', es: 'Sal marina' },
+    ],
+    extra: 'organic',
+    amounts: ['2 l', '1/2 cup', '2–3 pcs', '1.5 kg', '600 g', '7'],
+    misread: ['5OO ml', '2OO g'],
+    taste: 'to taste',
+    inName: '3 in 1',
+  },
+  es: {
+    products: [
+      { ru: 'Молоко', en: 'Milk', es: 'Leche' },
+      { ru: 'Соль морская', en: 'Sea salt', es: 'Sal marina' },
+    ],
+    extra: 'fresca',
+    amounts: ['2 l', '1/2 taza', '2–3 uds', '1,5 kg', '600 g', '7'],
+    misread: ['5OO ml', '2OO g'],
+    taste: 'al gusto',
+    inName: '3 en 1',
+  },
+};
+const PORK: Names = { ru: 'Свинина', en: 'Pork', es: 'Cerdo' };
+const NECK: Names = { ru: 'Шея', en: 'Neck', es: 'Cuello' };
+const CUT: Names = { ru: 'свиная шея', en: 'pork neck', es: 'cuello de cerdo' };
+const OTHER: Names = { ru: 'Гречка', en: 'Buckwheat', es: 'Trigo sarraceno' };
+const FRESH: Names = { ru: 'Свежее', en: 'Fresh', es: 'Fresco' };
+const each = (change: (language: Language) => string): Names => ({
+  ru: change('ru'),
+  en: change('en'),
+  es: change('es'),
+});
+
+/** The same numbers for the same seed. */
+function dice(seed: number) {
+  let state = seed;
+  const next = () => {
+    state = (state * 1_664_525 + 1_013_904_223) % 4_294_967_296;
+    return state / 4_294_967_296;
+  };
+  return {
+    chance: (part: number) => next() < part,
+    of: <T>(list: T[]) => list[Math.floor(next() * list.length)],
+  };
+}
+type Dice = ReturnType<typeof dice>;
+
+const filled = (start: string, end: string, length: number) =>
+  `${start} (${'ж'.repeat(length - start.length - end.length - 4)}) ${end}`;
+const LINES: Record<string, (name: string, language: Language, roll: Dice) => string> = {
+  'without a quantity': (name) => name,
+  'a quantity': (name, language, { of, chance }) => {
+    const amount = of(WORDS[language].amounts);
+    return chance(0.5) ? `${name} ${amount}` : `${amount} ${name}`;
+  },
+  'a repeated number': (name, language, { of }) => {
+    const amount = of([...WORDS[language].amounts, ...WORDS[language].misread]);
+    return `${name} ${amount} ${amount}`;
+  },
+  'three misread numbers': (name, language) => {
+    const [one, two] = WORDS[language].misread;
+    return `${one} ${name} (${two}) ${one}`;
+  },
+  'a bar for the letter l': (name, _language, { of }) =>
+    of([`${name} 2 |`, `2 | ${name}`, `${name} 1/2|`]),
+  'a one for the letter l': (name) => `${name} 21`,
+  'nested brackets': (name, language, { of }) =>
+    `${name} (${WORDS[language].extra} (${of(WORDS[language].amounts)})) ${of(WORDS[language].misread)}`,
+  'an unclosed bracket': (name, language, { of }) =>
+    `${name} (${of(WORDS[language].amounts)}, ${WORDS[language].taste}`,
+  'a number of the name': (name, language, { of }) =>
+    `${name} ${WORDS[language].inName} ${of(WORDS[language].amounts)}`,
+  'one more word': (name, language, { of }) =>
+    `${name} ${WORDS[language].extra} ${of(WORDS[language].amounts)}`,
+  'the name twice': (name, language, { of }) => `${name} ${name} ${of(WORDS[language].amounts)}`,
+  'a marker and a sign': (name, language, { of }) =>
+    of([`- ${name} x 3`, `1. ${name} — ${WORDS[language].taste}`, `3 x ${name}`]),
+  'two products': (name, language, { of }) =>
+    `${name} ${of(WORDS[language].misread)}, ${OTHER[language]} ${of(WORDS[language].amounts)}`,
+  '1000 characters': (name, language, { of }) => filled(name, of(WORDS[language].amounts), 1000),
+  '1001 characters': (name, language, { of }) => filled(name, of(WORDS[language].amounts), 1001),
+  '2000 characters': (name, language, { of }) => filled(name, of(WORDS[language].misread), 2000),
+};
+
+type Card = { product: Names; variant?: Names };
+const CARDS: Record<string, (own: Names, language: Language) => Card> = {
+  'the same name': (own) => ({ product: own }),
+  'the same name with a number': (own, language) => ({
+    product: each((one) => `${own[one]} ${WORDS[language].misread[0]}`),
+  }),
+  'a part of the words': (own) => ({ product: each((one) => own[one].split(' ')[0]) }),
+  'more words': (own) => ({ product: each((one) => `${own[one]} ${WORDS[one].extra}`) }),
+  'another product': () => ({ product: OTHER }),
+  'a variant': (own) => ({ product: own, variant: FRESH }),
+  'the animal of a cut': () => ({ product: PORK }),
+  'the variant of a cut': () => ({ product: PORK, variant: NECK }),
+};
+
+const WAYS = [
+  'written by itself, else the card is taken',
+  'a taken card',
+  'a taken card, an empty note from the window',
+  'a taken card, half a note from the window',
+  'a new product',
+  'a new product from an AI answer without a note',
+  'a new product from an AI answer that adds to the note',
+  'a new product from an AI answer with half of the note',
+  'a card beside an AI answer that adds to the note',
+  'an AI answer with two products',
+] as const;
+type Way = (typeof WAYS)[number];
+
+describe.skipIf(!url)('FR-9: a written row keeps the line, on PostgreSQL', () => {
+  const tag = Array.from({ length: 6 }, () =>
+    String.fromCharCode(97 + Math.floor(Math.random() * 26))
+  ).join('');
+  let db: PrismaClient;
+  let POST: (typeof import('./route'))['POST'];
+  let categoryId: string;
+  let listId: string;
+
+  beforeAll(async () => {
+    vi.stubEnv('GOOGLE_GENAI_API_KEY', 'synthetic-google-genai-key-for-tests');
+    vi.stubEnv('AI_MONTHLY_BUDGET_USD', '1000000');
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
+    ({ prisma: db } = await import('@/lib/prisma'));
+    ({ POST } = await import('./route'));
+    const order = 4_000_000 + Math.floor(Math.random() * 1_000_000);
+    const category = { name: `Полка ${tag}`, nameEn: `Shelf ${tag}`, emoji: '🧺', order };
+    categoryId = (await db.category.create({ data: category })).id;
+  });
+  const cleanup = async () => {
+    await db.product.deleteMany({ where: { categoryId } });
+    await db.user.deleteMany({ where: { email: { endsWith: `-${tag}@example.test` } } });
+  };
+  afterAll(async () => {
+    vi.unstubAllEnvs();
+    if (!db) return;
+    await cleanup();
+    await db.category.deleteMany({ where: { id: categoryId } });
+    await db.$disconnect();
+  });
+  let users = 0;
+  const newUser = async () => {
+    const email = `kept-${(users += 1)}-${tag}@example.test`;
+    provider.userId = (await db.user.create({ data: { email } })).id;
+    listId = (await db.list.create({ data: { userId: provider.userId, name: 'Покупки' } })).id;
+    provider.calls = 0;
+    provider.reply = [];
+  };
+  beforeEach(async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    await newUser();
+  });
+
+  const addProduct = ({ product, variant }: Card) =>
+    db.product.create({
+      data: {
+        name: product.ru,
+        nameEn: product.en,
+        nameEs: product.es,
+        emoji: '',
+        categoryId,
+        isGlobal: false,
+        createdById: provider.userId,
+        ...(variant && {
+          variants: {
+            create: { name: variant.ru, nameEn: variant.en, nameEs: variant.es, emoji: '' },
+          },
+        }),
+      },
+      include: { variants: true },
+    });
+  const pickOf = ({ id, variants }: Awaited<ReturnType<typeof addProduct>>) => ({
+    pick: { productId: id, variantId: variants[0]?.id ?? null },
+  });
+  type Choice = Omit<ImportLineChoice, 'line'>;
+  async function send(text: string, choice?: Choice, language: Language = 'ru') {
+    const response = await POST(
+      new Request('http://localhost/api/lists/import-text', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie: `NEXT_LOCALE=${language}` },
+        body: JSON.stringify({
+          listId,
+          requestId: newImportRequestId(),
+          text,
+          ...(choice && { choices: [{ line: 0, ...choice }] }),
+        }),
+      })
+    );
+    const body = await response.json();
+    const results: ImportReport = body.results ?? { added: [], created: [], unresolved: [] };
+    return {
+      status: response.status,
+      error: body.error as string,
+      issues: results.unresolved as Issue[],
+    };
+  }
+  const rows = async () => {
+    const items = await db.item.findMany({
+      where: { listId },
+      include: { product: true, variant: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    return items.map(({ product, variant, note }) => {
+      const of = (one: { name: string; nameEn: string; nameEs: string | null }) =>
+        [one.name, one.nameEn, one.nameEs ?? SHOWN[one.name]].filter((name) => !!name) as string[];
+      const own = of(product);
+      const both = variant ? of(variant).flatMap((name) => own.map((one) => `${one} ${name}`)) : [];
+      return { note, name: product.name, names: [...own, ...both] };
+    });
+  };
+  const notes = async () => (await rows()).map(({ note }) => note);
+  /** What the window echoes: the addition of the AI, or a whole note, as an older window does. */
+  const echo = (issue: Issue): Choice => {
+    const note = issue.addition ?? issue.note;
+    return { ...(issue.single && { single: true }), ...(note && { note }) };
+  };
+  const reject = (issue: Issue): Choice => ({
+    ...echo(issue),
+    ...(issue.draft && { draft: issue.draft }),
+    confirmation: {
+      name: issue.name,
+      rejected: [
+        ...issue.rejected,
+        ...issue.cards.map((card) => card.matchedVariant?.id ?? card.id),
+      ],
+      ...(issue.draft && { draft: issue.draft }),
+    },
+  });
+  /** Presses "another product" until the AI has answered; the line may be written before that. */
+  async function askAi(text: string, language: Language): Promise<Issue[]> {
+    let answer = await send(text, undefined, language);
+    for (let step = 0; step < 3 && provider.calls === 0 && answer.issues.length > 0; step += 1) {
+      const [issue] = answer.issues;
+      const one: Choice = issue.kind === 'split' ? { single: true } : reject(issue);
+      answer = await send(text, one, language);
+    }
+    return answer.issues;
+  }
+  const entry = (names: Names, note?: string) => ({
+    line: 1,
+    nameRu: names.ru,
+    nameEn: names.en,
+    categoryName: `Shelf ${tag}`,
+    ...(note && { note }),
+  });
+
+  /** Takes a line the given way; the answer says which way it could only take, if another. */
+  async function take(way: Way, text: string, card: Card, language: Language): Promise<string> {
+    const [amount = ''] = text.match(/\d[^\s,()]*/u) ?? [];
+    if (way.startsWith('a taken card') || way.startsWith('written by itself')) {
+      const pick = pickOf(await addProduct(card));
+      if (way.startsWith('written by itself')) {
+        await send(text, undefined, language);
+        if ((await rows()).length > 0) return 'by itself';
+        await send(text, pick, language);
+        return 'no exact card, so it is taken';
+      }
+      const note = way.includes('an empty') ? '' : way.includes('half') ? amount : undefined;
+      await send(text, { ...pick, ...(note !== undefined && { note }) }, language);
+      return 'taken';
+    }
+    if (way === 'a new product') {
+      const draft = { nameRu: card.product.ru, nameEn: card.product.en, categoryId };
+      const seen = await send(text, { single: true, draft }, language);
+      await send(text, reject(seen.issues[0]), language);
+      return card.variant ? 'a new product has no variant' : 'created';
+    }
+    if (way === 'an AI answer with two products') {
+      provider.reply = [entry(card.product, amount), entry({ ru: 'Чай', en: 'Tea', es: 'Té' })];
+      for (const issue of await askAi(text, language)) {
+        await send(issue.text, reject(issue), language);
+      }
+      return card.variant ? 'a new product has no variant' : 'two created';
+    }
+    if (way === 'a card beside an AI answer that adds to the note') {
+      const pick = pickOf(await addProduct(card));
+      provider.reply = [entry({ ru: 'Чай', en: 'Tea', es: 'Té' }, `${amount}, холодный`)];
+      const [issue] = await askAi(text, language);
+      if (!issue) return 'an exact card goes before the AI';
+      await send(text, { ...echo(issue), ...pick }, language);
+      return 'taken';
+    }
+    const note = way.includes('adds') ? `${amount}, холодный` : way.includes('half') ? amount : '';
+    provider.reply = [entry(card.product, note)];
+    for (const issue of await askAi(text, language)) {
+      await send(issue.text, reject(issue), language);
+    }
+    return card.variant ? 'a new product has no variant' : 'created';
+  }
+
+  it(`holds for every line × card × way (seed ${SEED})`, async () => {
+    const roll = dice(SEED);
+    const problems: string[] = [];
+    const taken: Record<string, Record<string, number>> = {};
+    let tried = 0;
+    for (const [shape, write] of Object.entries(LINES)) {
+      for (const [kind, make] of Object.entries(CARDS)) {
+        for (const way of WAYS) {
+          const language = roll.of(LANGUAGES);
+          const own = kind.endsWith('of a cut') ? CUT : roll.of(WORDS[language].products);
+          const text = write(own[language], language, roll);
+          const card = make(own, language);
+          await newUser();
+          const result = await take(way, text, card, language);
+          const written = await rows();
+          tried += 1;
+          taken[way] ??= {};
+          taken[way][result] = (taken[way][result] ?? 0) + 1;
+          const left = lost(
+            text,
+            written.map((row) => row.note ?? ''),
+            written.map((row) => row.names)
+          );
+          if (written.length === 0 || left.length > 0) {
+            const shown = written.map(({ name, note }) => `${name} | ${note?.slice(0, 60)}`);
+            const what = written.length === 0 ? 'nothing written' : `lost ${left.join(' ')}`;
+            problems.push(
+              `${language}, ${shape}, ${kind}, ${way}: "${text.slice(0, 60)}" -> [${shown.join('; ')}], ${what.slice(0, 60)}`
+            );
+          }
+        }
+      }
+      await cleanup();
+    }
+    console.info(`FR-9, seed ${SEED}: ${tried} lines written`, JSON.stringify(taken, null, 1));
+    expect(tried).toBe(Object.keys(LINES).length * Object.keys(CARDS).length * WAYS.length);
+    expect({ seed: SEED, count: problems.length, first: problems.slice(0, 25) }).toEqual({
+      seed: SEED,
+      count: 0,
+      first: [],
+    });
+  }, 900_000);
+
+  const only = (name: string): Card => ({ product: { ru: name, en: name, es: name } });
+
+  describe('the examples of the review of b98d47e', () => {
+    it.each<[string, Language, string, string, string]>([
+      ['B1', 'ru', 'Молоко 5OO мл 5OO мл', 'Молоко 5OO мл', '5OO мл, 5OO мл'],
+      ['B1', 'en', 'Milk 5OO ml 5OO ml', 'Milk 5OO ml', '5OO ml, 5OO ml'],
+      ['B1', 'es', 'Leche 5OO ml 5OO ml', 'Leche 5OO ml', '5OO ml, 5OO ml'],
+      ['B1, different numbers', 'ru', 'Молоко 5OO мл 2OO мл', 'Молоко 5OO мл', '5OO мл, 2OO мл'],
+      ['one number', 'ru', 'Молоко 5OO мл', 'Молоко 5OO мл', '5OO мл'],
+      ['another word', 'ru', 'Молоко фермерское 1 л', 'Молоко', 'Молоко фермерское 1 л'],
+      ['a number of the name', 'ru', 'Кофе 3 в 1', 'Кофе', 'Кофе 3 в 1'],
+      ['a bar', 'en', 'Milk 2 |', 'Milk', '2 |'],
+      ['a one', 'es', 'Leche 21', 'Leche', '21'],
+    ])('%s, %s: "%s" + a taken "%s"', async (_name, language, text, card, note) => {
+      await send(text, pickOf(await addProduct(only(card))), language);
+      expect(await notes()).toEqual([note]);
+    });
+
+    it('B1: with a variant', async () => {
+      const card = { product: each(() => 'Молоко 5OO мл'), variant: each(() => 'Козье') };
+      await send('Молоко 5OO мл 5OO мл', pickOf(await addProduct(card)));
+      expect(await notes()).toEqual(['5OO мл, 5OO мл']);
+    });
+
+    it('B1: with a new product of the AI', async () => {
+      provider.reply = [entry({ ru: 'Молоко 5OO мл', en: 'Milk', es: 'Leche' }, '5OO мл')];
+      const [issue] = await askAi('Молоко 5OO мл 5OO мл', 'ru');
+      expect(issue.note).toBe('5OO мл, 5OO мл');
+      await send(issue.text, reject(issue));
+      expect(await notes()).toEqual(['5OO мл, 5OO мл']);
+    });
+
+    const long = (length: number) => filled('Молоко', '2 л', length);
+    it.each([1000, 1001, 1063, 2000])('B2: a line of %i characters + a card', async (length) => {
+      const text = long(length);
+      expect(text).toHaveLength(length);
+      await send(text, pickOf(await addProduct(only('Молоко'))));
+      expect(await notes()).toEqual([length > 1000 ? text : text.slice(8).replace(') ', ', ')]);
+    });
+    it('B2: a line of 2001 characters is refused and nothing is written', async () => {
+      const { status, error } = await send(long(2001), pickOf(await addProduct(only('Молоко'))));
+      expect([status, error]).toEqual([400, 'Текст слишком длинный: не больше 2000 символов']);
+      expect(await rows()).toEqual([]);
+    });
+
+    describe.each([
+      ['Молоко (5OO мл) 2OO мл', 'Молоко', '5OO мл', '5OO мл, 2OO мл'],
+      ['Молоко (5OO мл) 5OO мл', 'Молоко', '5OO мл', '5OO мл, 5OO мл'],
+      ['(5OO г) свиная шея 2OO г', 'Свинина', '5OO г', '5OO г, шея, 2OO г'],
+    ])('N1: "%s" keeps its order before what the AI adds', (text, name, repeated, own) => {
+      const note = `${own}, охлаждённая`;
+      it('on a card taken after the answer', async () => {
+        const pick = pickOf(await addProduct(only(name)));
+        provider.reply = [entry({ ru: 'Чай', en: 'Tea', es: 'Té' }, `${repeated}, охлаждённая`)];
+        const [issue] = await askAi(text, 'ru');
+        await send(text, { ...echo(issue), ...pick });
+        expect(await notes()).toEqual([note]);
+      });
+      it('on a new product', async () => {
+        provider.reply = [entry({ ru: name, en: 'New', es: 'Nuevo' }, `${repeated}, охлаждённая`)];
+        const [issue] = await askAi(text, 'ru');
+        expect(issue.note).toBe(note);
+        await send(text, reject(issue));
+        expect(await notes()).toEqual([note]);
+      });
+    });
+  });
+
+  it.each([
+    ['none', undefined],
+    ['an empty one', ''],
+    ['a part of it', '2 л'],
+    ['a whole one, as an older window sends', '2 л, 1OO г, холодное'],
+    ['another one', '7 кг'],
+  ])('the note of the window cannot replace the line: %s', async (_name, note) => {
+    const pick = pickOf(await addProduct(only('Молоко')));
+    await send('Молоко 2 л (1OO г)', { ...pick, ...(note !== undefined && { note }) });
+    const added = { '2 л, 1OO г, холодное': ', холодное', '7 кг': ', 7 кг' }[note ?? ''] ?? '';
+    expect(await notes()).toEqual([`2 л, 1OO г${added}`]);
+  });
+
+  it('several products the AI finds in one line keep the line, not the words of the AI', async () => {
+    const text = 'молоко хлеб 5OO г домашний';
+    provider.reply = [
+      entry({ ru: 'Молоко', en: 'Milk', es: 'Leche' }),
+      entry({ ru: 'Хлеб', en: 'Bread', es: 'Pan' }, '500 г'),
+    ];
+    const issues = await askAi(text, 'ru');
+    expect(issues.map((issue) => issue.text)).toEqual([text, text]);
+    for (const issue of issues) await send(issue.text, reject(issue));
+    expect((await rows()).map(({ name, note }) => [name, note])).toEqual([
+      ['Молоко', text],
+      ['Хлеб', `${text}, 500 г`],
+    ]);
+  });
+
+  it('an addition over the limit is refused with a message, and nothing of the request is written', async () => {
+    const pick = pickOf(await addProduct(only('Молоко')));
+    const addition = 'холодное '.repeat(60).trim();
+    for (const [language, words] of [
+      ['ru', 'длиннее 500 символов'],
+      ['en', 'longer than 500 characters'],
+      ['es', 'supera los 500 caracteres'],
+    ] as const) {
+      const { status, error } = await send('Молоко 2 л', { ...pick, note: addition }, language);
+      expect([status, error]).toEqual([400, expect.stringContaining(words)]);
+    }
+    expect(await rows()).toEqual([]);
+    expect(await db.importRequest.count({ where: { userId: provider.userId } })).toBe(0);
+    // It is never cut on the way to the person either.
+    provider.reply = [entry({ ru: 'Чай', en: 'Tea', es: 'Té' }, addition)];
+    const [issue] = await askAi('Чай 2 л', 'ru');
+    expect(issue.note).toBe(`2 л, ${addition}`);
+  });
+
+  it('a line with a long note of its own is written whole after a rejection too', async () => {
+    const text = `Чай (${'ж'.repeat(700)}) 2 л`;
+    provider.reply = [entry({ ru: 'Чай', en: 'Tea', es: 'Té' })];
+    const [issue] = await askAi(text, 'ru');
+    expect((await send(text, { ...reject(issue), note: issue.note })).status).toBe(200);
+    expect(await notes()).toEqual([`${'ж'.repeat(700)}, 2 л`]);
+  });
+});

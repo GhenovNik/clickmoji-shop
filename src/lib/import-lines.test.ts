@@ -95,28 +95,43 @@ describe('cuts of meat (AGE-2096, FR-5)', () => {
   });
 
   it.each([
-    ['свиная шея 600 г', 'Свинина', 'шея, 600 г', ['Свинина', 'Pork', 'Шея', 'Neck']],
-    ['Pork neck 600 g', 'Pork', 'neck, 600 g', ['Свинина', 'Pork', 'Шея', 'Neck']],
-    ['600 g de cuello de cerdo', 'Cerdo', '600 g, cuello', ['Cerdo', 'Cuello']],
+    ['свиная шея 600 г', 'Свинина', 'шея, 600 г', ['Свинина', 'Шея', 'Свинина Шея']],
+    ['Pork neck 600 g', 'Pork', 'neck, 600 g', ['Pork', 'Neck', 'Pork Neck']],
+    ['600 g de cuello de cerdo', 'Cerdo', '600 g, cuello', ['Cerdo', 'Cerdo Cuello']],
     ['Говяжья вырезка 1 кг', 'Говядина', 'вырезка, 1 кг', ['Говяжья вырезка']],
-    ['Lamb leg', 'Lamb', 'leg', ['Lamb', 'Leg']],
-    ['cuello de res 600 g', 'Carne de res', 'cuello, 600 g', ['Carne de res', 'Cuello']],
-    ['cuello de carne de res 600 g', 'Carne de res', 'cuello, 600 g', ['Res', 'Cuello']],
-    ['Carne de res cuello 600 g', 'Carne de res', 'cuello, 600 g', ['Res', 'Cuello']],
-    ['paleta de ternera 1 kg', 'Carne de res', 'paleta, 1 kg', ['Ternera', 'Paleta']],
+    ['Lamb leg', 'Lamb', 'leg', ['Lamb', 'Lamb leg']],
+    [
+      'cuello de res 600 g',
+      'Carne de res',
+      'cuello, 600 g',
+      ['Carne de res', 'Carne de res Cuello'],
+    ],
+    [
+      'cuello de carne de res 600 g',
+      'Carne de res',
+      'cuello, 600 g',
+      ['Beef', 'Beef Neck', 'Carne de res Cuello'],
+    ],
+    [
+      'Carne de res cuello 600 g',
+      'Carne de res',
+      'cuello, 600 g',
+      ['Beef', 'Beef Neck', 'Carne de res Cuello'],
+    ],
+    ['paleta de ternera 1 kg', 'Carne de res', 'paleta, 1 kg', ['Carne de res Paleta']],
   ])('"%s": the note keeps the cut only beside the animal itself', (text, animal, note, whole) => {
     const line = parseImportLine(text);
     expect(Object.values(line.cut!.animal)).toContain(animal);
-    expect(noteFor(line, line.note, [animal])).toBe(note);
-    expect(noteFor(line, line.note, whole)).toBe(line.note);
+    expect(noteFor(line, [animal])).toBe(note);
+    expect(noteFor(line, whole)).toBe(line.note);
   });
 
   it('details of a cut stay in the note beside its own card too', () => {
     const line = parseImportLine('Свиная шея без кости 1 кг');
-    expect(noteFor(line, line.note, ['Свинина'])).toBe('шея без кости, 1 кг');
-    expect(noteFor(line, line.note, ['Свинина', 'Шея'])).toBe('без кости, 1 кг');
+    expect(noteFor(line, ['Свинина'])).toBe('шея без кости, 1 кг');
+    expect(noteFor(line, ['Свинина', 'Свинина Шея'])).toBe('без кости, 1 кг');
     // The AI may have added something to the note of the line.
-    expect(noteFor(line, '1 кг, охлаждённая', ['Свинина'])).toBe(
+    expect(noteFor(line, ['Свинина'], '1 кг, охлаждённая')).toBe(
       'шея без кости, 1 кг, охлаждённая'
     );
   });
@@ -140,7 +155,8 @@ describe('cuts of meat (AGE-2096, FR-5)', () => {
   ])('"%s" is not one of them', (text) => {
     const line = parseImportLine(text);
     expect(line.cut).toBeUndefined();
-    expect(noteFor(line, '1 кг', ['Свинина'])).toBe('1 кг');
+    // The card says something else, so nothing of the line may be missing beside it.
+    expect(noteFor(line, ['Мясо'])).toBe(text);
   });
 });
 

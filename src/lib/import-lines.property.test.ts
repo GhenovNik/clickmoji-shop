@@ -37,13 +37,12 @@ const languages: Record<string, Language> = {
   },
 };
 
-/** Allowed: another case, no list marker, `|` read as "l", other punctuation. */
+/** Allowed: another case, no list marker, other punctuation; a bar behind a number is not. */
 const words = (text: string) =>
   text
     .replace(/^\s*(?:[-•]|\d+[.)])\s+/u, '')
-    .replace(/(\d\s*)\|/gu, '$1l')
     .toLowerCase()
-    .match(/[\p{L}\p{N}]+/gu) ?? [];
+    .match(/[\p{L}\p{N}]+|\|/gu) ?? [];
 /** Allowed: "of" between a quantity and its product, "de" between a cut and its animal. */
 const LINKS = /^(?:of|del?)$/;
 const kept = (text: string) => words(text).filter((word) => !LINKS.test(word));
@@ -153,10 +152,14 @@ describe.each(Object.entries(languages))('every combination of pieces in %s', (_
   // The note is all that is written beside a card, so with the name of the card it must hold the whole
   // line. The closed list of what it may leave out: the words the card says itself (`said`), LINKS.
   const beside = (text: string, said: string, card: string) => {
-    const line = parseImportLine(text);
-    const note = noteFor(line, line.note, [card]);
-    const [all, inNote] = [kept(text.replace(said, ' ')), kept(note ?? '')];
-    return all.join(' ') === inNote.join(' ') ? [] : [`"${text}" + ${card} -> "${note}"`];
+    const note = noteFor(parseImportLine(text), [card]);
+    const missing = kept(text);
+    for (const word of kept(note ?? '')) {
+      const at = missing.indexOf(word);
+      if (at >= 0) missing.splice(at, 1);
+    }
+    const allowed = missing.length === 0 || missing.join(' ') === kept(said).join(' ');
+    return allowed ? [] : [`"${text}" + ${card} -> "${note}"`];
   };
 
   it('does so for a cut of meat, and keeps all of it in the note beside a card', () => {
@@ -196,34 +199,47 @@ describe.each(Object.entries(languages))('every combination of pieces in %s', (_
 });
 
 describe('the note beside a card', () => {
-  it.each<[string, string, string | undefined]>([
+  it.each<[string, string, string]>([
     ['Свиная шея 6OO г', 'Свинина', 'шея, 6OO г'],
     ['Pork neck 5OO g', 'Pork', 'neck, 5OO g'],
     ['Cuello de cerdo 5OO g', 'Cerdo', 'Cuello, 5OO g'],
     ['Cuello de carne de res 5OO g', 'Carne de res', 'Cuello, 5OO g'],
     ['5OO г свиная шея без кости 2OO г', 'Свинина', '5OO г, шея без кости, 2OO г'],
-    ['Свиная шея 6OO г', 'Мясо', 'Свиная шея, 6OO г'],
-    ['Свиная шея 600 г', 'Шея', 'Свиная, 600 г'],
-    ['Salt 1/2 (to taste) 1/2', 'Salt', '1/2, to taste, 1/2'],
-    ['Salt 1/2 coarse 1 kg', 'Salt', '1/2, 1 kg'],
-    ['Мука 500 (белая) 1 кг', 'Мука', '500, белая, 1 кг'],
-    ['Мука 500 r (белая) 1 кг', 'Мука', '500 r, белая, 1 кг'],
-    ['1/2 (large) 2 eggs', 'Eggs', '1/2, large, 2'],
-    // The card may say the number itself.
-    ['Молоко 5OO мл', 'Молоко 5OO мл', undefined],
-    // A number of the name is not a quantity, and other words of a name are not a note.
-    ['Кофе 3 в 1 (белый) 20 шт', 'Кофе', 'белый, 20 шт'],
-    ['Coffee 3 in 1 (white) 20 pcs', 'Coffee', 'white, 20 pcs'],
-    ['Мука 00 (белая) 1 кг', 'Мука', 'белая, 1 кг'],
-    ['7up (лимон) 2 шт', 'Газировка', 'лимон, 2 шт'],
-    ['7 Up (lemon) 2 l', 'Lemonade', 'lemon, 2 l'],
-    ['Смазка WD-40 (аэрозоль) 1 шт', 'Смазка', 'аэрозоль, 1 шт'],
-    ['Витамин B12 (капли) 1 шт', 'Витамин', 'капли, 1 шт'],
-    ['Лапша 5 минут (острая) 2 шт', 'Лапша', 'острая, 2 шт'],
-    ['Молоко фермерское 1 л', 'Молоко', '1 л'],
+    ['Cuello de carne de cerdo 5OO g', 'Cerdo', 'Cuello de carne de cerdo 5OO g'],
+    ['Свиная шея 6OO г', 'Мясо', 'Свиная шея 6OO г'],
+    ['Свиная шея 600 г', 'Шея', 'Свиная шея 600 г'],
+    ['Свиная шея 600 г', 'Свинина копчёная', 'Свиная шея 600 г'],
+    // A number is in the note whatever the card says.
+    ['Молоко 5OO мл', 'Молоко 5OO мл', '5OO мл'],
+    ['Молоко 5OO мл 5OO мл', 'Молоко 5OO мл', '5OO мл, 5OO мл'],
+    ['Milk 2 l', 'Milk 1 l', '2 l'],
+    ['Milk 2 |', 'Milk', '2 |'],
+    ['Leche 21', 'Leche', '21'],
+    ['Сливки 20% 200 мл', 'Сливки 20%', '20%, 200 мл'],
+    // A name is recognized as a whole or not at all, by the words the search takes for the same.
+    ['Картошка 2 кг', 'Картофель', '2 кг'],
+    ['Морская соль 1 кг', 'Соль морская', '1 кг'],
+    ['Молоко фермерское 1 л', 'Молоко', 'Молоко фермерское 1 л'],
+    ['Молоко 1 л', 'Молоко фермерское', 'Молоко 1 л'],
+    ['Молоко молоко 1 л', 'Молоко', 'Молоко молоко 1 л'],
+    ['- [ ] Молоко 1 л', 'Кефир', 'Молоко 1 л'],
+    ['2 шт', 'Молоко', '2 шт'],
+    // So is a number the rules leave among the words, and a sign that is not punctuation.
+    ['Кофе 3 в 1', 'Кофе', 'Кофе 3 в 1'],
+    ['Кофе 3 в 1 20 шт', 'Кофе 3 в 1', 'Кофе 3 в 1 20 шт'],
+    ['Мука 00 (белая) 1 кг', 'Мука', 'Мука 00 (белая) 1 кг'],
+    ['7up (лимон) 2 шт', '7up', '7up (лимон) 2 шт'],
+    ['Витамин B12 (капли) 1 шт', 'Витамин', 'Витамин B12 (капли) 1 шт'],
+    ['Salt 1/2 (to taste) 1/2', 'Salt', 'Salt 1/2 (to taste) 1/2'],
+    ['Молоко 90 ₽ 1 л', 'Молоко', 'Молоко 90 ₽ 1 л'],
+    ['Milk 5OO |', 'Milk', 'Milk 5OO |'],
+    // The only words that may be missing: "x" before a count, "of" behind a quantity.
+    ['Milk x 2', 'Milk', '2'],
+    ['3 x eggs', 'Eggs', '3 x'],
+    ['600 g of milk', 'Milk', '600 g'],
+    ['(600 g) of milk', 'Milk', '(600 g) of milk'],
   ])('"%s" + %s', (text, card, note) => {
-    const line = parseImportLine(text);
-    expect(noteFor(line, line.note, [card])).toBe(note);
+    expect(noteFor(parseImportLine(text), [card])).toBe(note);
   });
 
   it('does not make a line with a misread number look for a card of the animal by itself', () => {
@@ -233,9 +249,21 @@ describe('the note beside a card', () => {
 
   it('keeps all of it when the AI has added something to the note', () => {
     const line = parseImportLine('Свиная шея 6OO г (без кости)');
-    expect(noteFor(line, 'без кости, охлаждённая', ['Свинина'])).toBe(
+    expect(noteFor(line, ['Свинина'], 'без кости, охлаждённая')).toBe(
       'шея, 6OO г, без кости, охлаждённая'
     );
+  });
+});
+
+describe('the addition of the AI', () => {
+  it.each<[string, string, string | undefined, string]>([
+    ['Молоко (5OO мл) 2OO мл', 'Молоко', '5OO мл, охлаждённая', '5OO мл, 2OO мл, охлаждённая'],
+    ['(5OO г) свиная шея 2OO г', 'Свинина', '5OO г, охлаждённая', '5OO г, шея, 2OO г, охлаждённая'],
+    ['Milk 2 l', 'Milk', '2 l', '2 l'],
+    ['Milk 2 l', 'Milk', undefined, '2 l'],
+    ['Milk 2 l', 'Milk', '1 l', '2 l, 1 l'],
+  ])('stands behind the note of "%s"', (text, card, addition, note) => {
+    expect(noteFor(parseImportLine(text), [card], addition)).toBe(note);
   });
 });
 
@@ -258,16 +286,10 @@ describe('single lines', () => {
     // Punctuation around what went to the note.
     ['Соль, по вкусу, крупная', 'Соль, крупная', 'по вкусу', false],
     ['Молоко; 2', 'Молоко', '2', false],
-    ['Milk (2 |) 1 |', 'Milk', '2 l, 1 l', true],
+    ['Milk (2 |) 1 |', 'Milk', '2 |, 1 |', true],
   ])('"%s"', (text, name, note, unclear) => {
     const line = parseImportLine(text);
     expect([line.name, line.note, !!line.unclear]).toEqual([name, note, unclear]);
-  });
-
-  it('two misread numbers go to the note beside a card as two', () => {
-    const line = parseImportLine('Молоко 5OO мл, 2OO мл');
-    expect(noteFor(line, line.note, ['Молоко'])).toBe('5OO мл, 2OO мл');
-    expect(noteFor(line, line.note, ['Молоко 5OO мл, 2OO мл'])).toBeUndefined();
   });
 
   it('a quantity before the only product of a line is not a product', () => {
