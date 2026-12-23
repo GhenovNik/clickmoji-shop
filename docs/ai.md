@@ -390,14 +390,16 @@ quantity are in `src/lib/product-name.ts`. No rule calls the AI. The table of ex
 - Nothing the person typed is lost when a row is written (`noteFor`). What is left of the line without
   its quantities must be, word for word, a name of the product (synonyms count as in the search), or the
   animal of a cut; then the note is the rest of the line in the written order. A number is left out of
-  the note only when every name the product may be shown with has it. In any other case the note is the
+  the note only when the line is literally a name of the product, case and accents aside: the same words,
+  numbers and signs in the same order, and every name it may be shown with has the number. The search may
+  find "Milk 5,1 l" for "Milk 1,5 l"; the note then says "1,5 l". In any other case the note is the
   whole line: another word, a number or a sign among the words that the name does not have, a line that
   was not read. So a repeat is possible and a loss is not. The one place where the import writes a row
   (`write` in `writePlan`) makes the note from the text itself.
 - What the AI adds stands behind that note. The window sends it back as the `note` of a choice; what the
-  line already says is dropped from it. The answer has it alone in `addition` and with the quantities in
-  `note`, the only field an older window knows; a window that gets no `addition` sends the `note`. An
-  addition above 500 characters is refused with a message before
+  line already says is dropped from it, a number only with all its signs. The answer has it alone in
+  `addition` and with the quantities in `note`, the only field an older window knows; a window that gets
+  no `addition` sends the `note`. An addition above 500 characters is refused with a message before
   anything is written, by the window and by the route; the line itself has no limit but that of the text.
 - When the AI finds several products in a line, each keeps the whole line: neither the order of the answer
   nor its words say which piece belongs to which product.

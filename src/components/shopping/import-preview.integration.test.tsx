@@ -275,7 +275,7 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
   const takeCard = async (name = 'Молоко') => {
     editFirst();
     // Its category is in the name too: other suites may have products named alike.
-    const card = new RegExp(`^${name}\\s*Полка`);
+    const card = new RegExp(`^${name}\\s*(?:Полка|Shelf)`);
     fireEvent.click(await screen.findByRole('button', { name: card }));
     await screen.findByText(copy().fromCatalog);
   };
@@ -394,6 +394,71 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
       await screen.findByText(copy().doneTitle);
       expect(await items()).toEqual([...expected, ...expected]);
       expect(provider.prompts).toEqual([]);
+    });
+
+    const orders = (['ru', 'en', 'es'] as const).flatMap((language) =>
+      [
+        ['1,5 l', '5,1 l'],
+        ['1/2', '2/1'],
+        ['2–3', '3–2'],
+        ['2 l 3 l', '3 l 2 l', '2 l, 3 l'],
+        ['3.2', '2.3'],
+      ].map((pair) => {
+        const [typed, own, note = typed] = pair.map((one) =>
+          language === 'ru' ? one.replaceAll('l', 'л') : one
+        );
+        return [language, typed, own, note] as const;
+      })
+    );
+    it.each(orders)('%s: "%s" on a card with "%s" stays in the note', async (...given) => {
+      const [language, typed, own, note] = given;
+      locale = language;
+      const name = digits[language][0].split(' ')[0];
+      const names = milk.map((one) => `${one} ${own}`);
+      await product(names);
+      const row = () => screen.getAllByRole('listitem')[0].querySelector('p')?.textContent;
+      // The import finds the card by itself.
+      open(`${name} ${typed}`);
+      review();
+      await waitFor(() => expect(row()).toBe(`${name} — ${note}`));
+      press(copy().import);
+      await screen.findByText(copy().doneTitle);
+      expect(await items()).toEqual([[names[0], null, note]]);
+      cleanup();
+      // The person takes it, and the preview shows it as it will be written.
+      open(`${name} ${typed}`);
+      review();
+      const card = `${name} ${own}`;
+      await takeCard(card);
+      expect(row()).toBe(`${card} — ${note}`);
+      press(copy().import);
+      await screen.findByText(copy().doneTitle);
+      expect(await items()).toEqual([
+        [names[0], null, note],
+        [names[0], null, note],
+      ]);
+      cleanup();
+      // The person divides the line first.
+      open(`${name} ${typed}; 7 Up`);
+      await product(['7 Up', '7 Up', '7 Up']);
+      review();
+      splitFirst();
+      press(copy().import);
+      await screen.findByText(copy().doneTitle);
+      expect((await items()).slice(2)).toEqual([
+        [names[0], null, note],
+        ['7 Up', null, null],
+      ]);
+      expect(provider.prompts).toEqual([]);
+    });
+
+    it.each(['7 Up', 'Omega 3'])('"%s" gets no note of its own number', async (name) => {
+      await product([name, name, name]);
+      open(name);
+      review();
+      press(copy().import);
+      await screen.findByText(copy().doneTitle);
+      expect(await items()).toEqual([[name, null, null]]);
     });
 
     it('the question of the server is answered with "different items"', async () => {

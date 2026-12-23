@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import catalogue from '@/i18n/catalog-es.json';
+import { lostNumbers, rearranged } from '@/test/kept-numbers';
 import { noteFor, parseImportLine, parseImportText, type ImportPart } from './import-lines';
 
 // AGE-2096, FR-4: whatever a line consists of, its name and its note together hold every word and
@@ -202,7 +204,7 @@ describe.each(Object.entries(languages))('every combination of pieces in %s', (_
 });
 
 describe('the note beside a card', () => {
-  it.each<[string, string, string]>([
+  it.each<[string, string, string | undefined]>([
     ['Свиная шея 6OO г', 'Свинина', 'шея, 6OO г'],
     ['Pork neck 5OO g', 'Pork', 'neck, 5OO g'],
     ['Cuello de cerdo 5OO g', 'Cerdo', 'Cuello, 5OO g'],
@@ -226,6 +228,26 @@ describe('the note beside a card', () => {
     ['🍎 Яблоки ❤️ 1 кг', 'Яблоки', '1 кг'],
     ['7 Up 7', '7 Up', '7'],
     ['Молоко 3,2% 1 л', 'Молоко 3 2', '3,2%, 1 л'],
+    // Only literally the same name has the number: its signs, its order, each as often.
+    ['Milk 1,5 l', 'Milk 5,1 l', '1,5 l'],
+    ['Milk 1,5 l', 'Milk 1.5 l', '1,5 l'],
+    ['Milk 1/2', 'Milk 2/1', '1/2'],
+    ['Milk 2–3', 'Milk 3–2', '2–3'],
+    ['Milk 2 l 3 l', 'Milk 3 l 2 l', '2 l, 3 l'],
+    ['Milk 2 l 2 l', 'Milk 2 l', '2 l'],
+    ['Milk 3.2', 'Milk 2.3', '3.2'],
+    ['MILK  2 L', 'milk 2 l', undefined],
+    ['Milk 2–3 l', 'Milk 2', '2–3 l'],
+    ['Milk 1 1/2 l', 'Milk 1', '1 1/2 l'],
+    ['Milk 1 000 g', 'Milk 1', '1 000 g'],
+    ['Milk 2x500 ml', 'Milk 2', '2x500 ml'],
+    ['Formula 1 500 g', 'Formula 1', '500 g'],
+    ['Coffee 3 in 1 - 200 g', 'Coffee 3 in 1', '200 g'],
+    ['7 Up', '7 Up', undefined],
+    ['7 Up 500 ml', '7 Up', '500 ml'],
+    ['Omega 3', 'Omega 3', undefined],
+    ['Diet 7 Up 2 l', 'Diet 7 Up', '2 l'],
+    ['4 cheese pizza', 'Pizza 4 cheese', '4'],
     // A name is recognized as a whole or not at all, by the words the search takes for the same.
     ['Картошка 2 кг', 'Картофель', '2 кг'],
     ['Морская соль 1 кг', 'Соль морская', '1 кг'],
@@ -256,6 +278,10 @@ describe('the note beside a card', () => {
     const line = parseImportLine('Молоко 2 л');
     expect(noteFor(line, ['Молоко 2 л', 'Milk'])).toBe('2 л');
     expect(noteFor(line, ['Молоко 2 л', 'Milk 2 l'])).toBeUndefined();
+    expect(noteFor(parseImportLine('Milk 1,5 l'), ['Milk 1,5 l', 'Milk 5,1 l'])).toBe('1,5 l');
+    expect(noteFor(parseImportLine('Milk 2 l'), ['Milk 2 l', 'Milk'])).toBe('2 l');
+    // A product and its variant are shown together.
+    expect(noteFor(line, ['Молоко', '2 л', 'Молоко 2 л'])).toBeUndefined();
   });
 
   it('does not make a line with a misread number look for a card of the animal by itself', () => {
@@ -278,9 +304,71 @@ describe('the addition of the AI', () => {
     ['Milk 2 l', 'Milk', '2 l', '2 l'],
     ['Milk 2 l', 'Milk', undefined, '2 l'],
     ['Milk 2 l', 'Milk', '1 l', '2 l, 1 l'],
+    // Another number is not what the line says already.
+    ['Milk 1,5 l', 'Milk', '5,1 l', '1,5 l, 5,1 l'],
+    ['Milk 1,5 l', 'Milk', '1.5 l', '1,5 l, 1.5 l'],
+    ['Milk 1,5 l', 'Milk', '5 l', '1,5 l, 5 l'],
+    ['Milk 1/2', 'Milk', '1 2', '1/2, 1 2'],
+    ['Milk 1 1/2 l', 'Milk', '1/2 l', '1 1/2 l, 1/2 l'],
+    ['Milk 2–3 l', 'Milk', '3 l', '2–3 l, 3 l'],
+    ['Milk 20%', 'Milk', '20', '20%, 20'],
+    ['Milk 1,5 l (cold)', 'Milk', '1,5 L; cold', '1,5 l, cold'],
   ])('stands behind the note of "%s"', (text, card, addition, note) => {
     expect(noteFor(parseImportLine(text), [card], addition)).toBe(note);
   });
+});
+
+describe('the numbers of a line are in every name of the card or in the note', () => {
+  it('the check itself sees another order, other signs and a missing repeat', () => {
+    expect(lostNumbers('Milk 1,5 l', '', ['Milk 5,1 l'])).toEqual(['1,5']);
+    expect(lostNumbers('Milk 1/2', '', ['Milk 2/1'])).toEqual(['1/2']);
+    expect(lostNumbers('Milk 2–3', '3 l', ['Milk 2'])).toEqual(['2–3']);
+    expect(lostNumbers('Milk 1 1/2 l', '1/2 l', ['Milk 1'])).toEqual(['1 1/2']);
+    expect(lostNumbers('Milk 2 l 3 l', '', ['Milk 3 l 2 l'])).toHaveLength(1);
+    expect(lostNumbers('Milk 2 l 3 l', '3 l, 2 l', ['Milk'])).toHaveLength(1);
+    expect(lostNumbers('Milk 2 l 2 l', '2 l', ['Milk'])).toEqual(['2']);
+    expect(lostNumbers('Milk 2 l', '', ['Молоко 2 л', 'Milk'])).toEqual(['2']);
+    expect(lostNumbers('7 Up 7', '7', ['7 Up'])).toEqual([]);
+    expect(lostNumbers('Milk 2 l 3 l', '3 l', ['Milk 2 l'])).toEqual([]);
+  });
+
+  const amounts = {
+    ru: ['2 л', '1/2', '2–3', '1,5 л', '2 л 3 л', '1 1/2 л', '3.2', '20% 1 л', '5OO мл 2 л'],
+    en: ['2 l', '1/2', '2–3', '1.5 l', '2 l 3 l', '1 1/2 l', '3.2', '20% 1 l', '5OO ml 2 l'],
+    es: ['2 l', '1/2', '2–3', '1,5 l', '2 l 3 l', '1 1/2 l', '3.2', '20% 1 l', '5OO ml 2 l'],
+  };
+  it.each(['ru', 'en', 'es'] as const)(
+    'for the whole catalogue in %s',
+    (language) => {
+      const problems: string[] = [];
+      let tried = 0;
+      for (const own of catalogue) {
+        const all = [own.ru, own.en, own.es];
+        for (const amount of amounts[language]) {
+          const cards = [
+            all,
+            all.map((name) => `${name} ${amount}`),
+            all.map((name) => `${name} ${rearranged(amount)}`),
+            all.map((name) => `${rearranged(amount)} ${name}`),
+            all.map((name) => `${name} ${amount.match(/\d+/)?.[0]}`),
+            [`${own.ru} ${amount}`, own.en, own.es],
+          ];
+          for (const typed of [`${own[language]} ${amount}`, `${amount} ${own[language]}`]) {
+            const line = parseImportLine(typed);
+            for (const names of cards) {
+              tried += 1;
+              const note = noteFor(line, names) ?? '';
+              const lost = lostNumbers(typed, note, names);
+              if (lost.length > 0) problems.push(`"${typed}" + ${names.join(' | ')} -> "${note}"`);
+            }
+          }
+        }
+      }
+      expect(tried).toBe(catalogue.length * 9 * 2 * 6);
+      expect(report(problems)).toEqual(nothing);
+    },
+    300_000
+  );
 });
 
 describe('single lines', () => {

@@ -101,6 +101,8 @@ const isCount = (before: string, count: string) =>
 // as one, and one of them may belong to the name.
 const NAME_BEFORE_TWO = /^(\d+)(?:\s+|\s*[-–—x×х*]\s*)(?=\d)/iu;
 const TWO_BEFORE_NAME = /^(\d+\s*[x×х*])\s*(?=\d)/iu;
+/** What follows a number and is one quantity with it: "2–3", "2 x 500", "1 1/2", "1 000". */
+const SAME_QUANTITY = /^\s*(?:[-–—/⁄+x×х*]|0\d|\d+\s*[/⁄])/iu;
 /** More quantities than this are those of a list, not of one name. */
 const MAX_NAME_NUMBERS = 4;
 const TO_TASTE =
@@ -309,9 +311,13 @@ function nameWith(line: string, pieces: Pieces, counts: Quantity[], kept: Quanti
       if (count.gap) dropped.push(count.gap);
       const start = count.gap?.start ?? count.start;
       mask = cover(mask, [{ start, end: count.stop }], TAKEN);
-      if (count.joined && before && !kept.includes(before)) {
-        quantities[quantities.length - 1] = { start: before.start, end: count.end };
-      } else quantities.push({ start: count.start, end: count.end });
+      const inName = before && kept.includes(before);
+      if (count.joined && before && !inName) quantities.pop();
+      // "Milk 2–3 l" beside "Milk 2": the note says "2–3 l", not "3 l".
+      const isOne = inName
+        ? !before?.own && SAME_QUANTITY.test(line.slice(before?.end, count.end))
+        : count.joined;
+      quantities.push({ start: ((isOne && before) || count).start, end: count.end });
     }
     before = count;
   }
@@ -442,28 +448,26 @@ const sameName = (words: string[], name: string) => {
   const keys = (list: string[]) => list.map(wordKey).sort().join(' ');
   return words.length > 0 && keys(words) === keys(cardWords(name));
 };
-const wordsInOrder = (text: string) => productWords(text).map(wordKey).sort().join(' ');
-/** The signs that tell numbers apart: "3,2" from "3 2", "20%" from "20". */
-const numberSigns = (text: string) =>
-  (text.match(/(?<=\d)\s*[.,/⁄–-]\s*(?=\d)|[\p{S}%]/gu) ?? []).map((sign) => sign.trim());
+/** A name as typed but for case, accents, wide gaps and the signs around it; the order stays. */
+const literal = (text: string) => {
+  const folded = fold(text).replace(/\s+/g, ' ');
+  const { start, end } = within(folded, { start: 0, end: folded.length }, NAME_EDGE);
+  return folded.slice(start, end);
+};
+/** The numbers of a name with their signs, in order: "_3_1_" of "coffee 3 in 1", "_1,5_" of "milk 1,5 l". */
+const numbersOf = (name: string) => `_${name}_`.replace(/\s*[\p{L}_][\p{L}_\s]*/gu, '_');
 /**
- * Whether these words with their numbers are a name of the product, and the number is in every name
- * it may be shown with: a card with "2 l" only in its Russian name may be shown as "Milk". A shorter
- * name inside another one is that of the product beside its variant.
+ * Whether this is literally a name of the product, with its numbers in every name it may be shown
+ * with: a card with "2 l" only in its Russian name may be shown as "Milk".
  */
-function isWholeName(words: string, names: string[]): boolean {
-  const own = wordsInOrder(words);
-  const isSame = (name: string) => {
-    const signs = numberSigns(name);
-    return wordsInOrder(name) === own && numberSigns(words).every((sign) => signs.includes(sign));
-  };
-  if (!own || !names.some(isSame)) return false;
-  const numbers = productWords(words).filter((word) => /\p{N}/u.test(word));
-  const all = names.map(productWords);
-  const numbered = all.filter((name) => numbers.every((number) => name.includes(number)));
-  return all.every((name) =>
-    numbered.some((other) => other === name || name.every((word) => other.includes(word)))
-  );
+function isWholeName(typed: string, names: string[]): boolean {
+  const own = literal(typed);
+  const all = names.map(literal);
+  const numbered = all.filter((name) => numbersOf(name).includes(numbersOf(own)));
+  // A product and its variant are shown together: "Milk" and "2 l" as "Milk 2 l".
+  const isHalf = (name: string) =>
+    all.some((one) => numbered.some((both) => [`${name} ${one}`, `${one} ${name}`].includes(both)));
+  return all.includes(own) && all.every((name) => numbered.includes(name) || isHalf(name));
 }
 /** What is left of a line without these pieces. */
 const without = (line: string, pieces: TextRange[]) =>
@@ -509,15 +513,21 @@ function ownNote({ text, read, readings }: ImportPart, names: string[]): string 
 
 /**
  * What a note says beyond the line itself. The AI repeats quantities of the line, and a window may
- * send back a whole note; only the rest is an addition.
+ * send back a whole note; only the rest is an addition. A number is a repeat only with all its signs.
  */
-export function additionTo(text: string, note: string | undefined): string {
-  const said = ` ${productWords(text).join(' ')} `;
-  const pieces = (note ?? '').split(/[,;]\s+/).filter((piece) => {
-    const words = productWords(piece).join(' ');
-    return words && !said.includes(` ${words} `);
-  });
-  return pieces.map((piece) => piece.trim()).join(', ');
+export function additionTo(text: string, note = ''): string {
+  const pieces = (from: string) => from.split(/[,;]\s+/);
+  const { read } = readPart(text);
+  const measures = [text, read ? noteOf(read.line, read.noted) : ''].flatMap(pieces).map(literal);
+  const words = (from: string) => ` ${productWords(from).join(' ')} `;
+  const isSaid = (piece: string) =>
+    NOT_ONLY_WORDS.test(piece)
+      ? measures.includes(literal(piece))
+      : words(text).includes(words(piece)) || !words(piece).trim();
+  return pieces(note)
+    .filter((piece) => !isSaid(piece))
+    .map((piece) => piece.trim())
+    .join(', ');
 }
 
 /** Such a note is refused before anything is written, never cut. */
@@ -528,7 +538,7 @@ export const isAdditionTooLong = (text: string, note: string | undefined) =>
  * The note a line gets on a product with these names (FR-9): everything the person typed except the
  * name, then the addition of the AI. The name is recognized only when all that is left of the line
  * without its quantities is a name of the product, or the animal of a cut; a number is a part of the
- * name only when the product is named with it ("7 Up"). In any other case the
+ * name only when the line is literally that name ("7 Up"). In any other case the
  * note is the whole line. The window shows the result and the route writes it.
  */
 export function noteFor(part: ImportPart, names: string[], addition?: string): string | undefined {
