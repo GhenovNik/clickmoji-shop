@@ -1,0 +1,484 @@
+import { randomBytes } from 'node:crypto';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { markCategoryId } from './catalogue.mjs';
+import { configurationFiles, createEnvironments } from './environment.mjs';
+import { firstLine, gitEnvironment } from './options.mjs';
+import { PHONE, PLAYWRIGHT, SERVICES } from './plan.mjs';
+import { ProcessLedger } from './processes.mjs';
+import { judge, plain, readSteps, renderReport } from './report.mjs';
+import { makePrivateDirectories, startPostgres, startServer } from './services.mjs';
+import { makeVideo, readJsonLines } from './video.mjs';
+
+export const RUN_PREFIX = 'clickmoji-journey-';
+
+export class Cancelled extends Error {}
+class PhaseFailure extends Error {
+  constructor(phase, reason, log) {
+    super(reason);
+    this.phase = phase;
+    this.log = log;
+  }
+}
+
+/** Runs the phases one after another, each with its limit, its children and its own failure. */
+export class Phases {
+  done = [];
+  current = 'preparation';
+  #ledger;
+  #limits;
+  #logs;
+  #cancelled;
+  #say;
+
+  constructor({ ledger, limits, logs, cancelled, say = () => {} }) {
+    this.#ledger = ledger;
+    this.#limits = limits;
+    this.#logs = logs;
+    this.#cancelled = cancelled;
+    this.#say = say;
+  }
+
+  async run(name, work) {
+    if (this.#cancelled.signal) throw new Cancelled();
+    this.current = name;
+    const started = performance.now();
+    const context = this.#context(name);
+    let timer;
+    const limit = new Promise((_, reject) => {
+      timer = setTimeout(
+        () =>
+          reject(
+            new PhaseFailure(name, `did not finish in its limit of ${this.#limits[name]} seconds`)
+          ),
+        this.#limits[name] * 1000
+      );
+    });
+    const phase = { name, status: 'failed', seconds: 0 };
+    this.done.push(phase);
+    this.#say(`${name} …`);
+    try {
+      const result = await Promise.race([work(context), limit, this.#cancelled.promise]);
+      phase.status = 'passed';
+      return result;
+    } catch (error) {
+      if (error instanceof Cancelled || error instanceof PhaseFailure) throw error;
+      throw new PhaseFailure(name, plain(error.message), context.log);
+    } finally {
+      clearTimeout(timer);
+      // Abandoned work can start nothing more.
+      context.over = true;
+      phase.seconds = Math.round((performance.now() - started) / 100) / 10;
+      this.#say(`${name}: ${phase.status} in ${phase.seconds} s`);
+    }
+  }
+
+  #context(phase) {
+    const ledger = this.#ledger;
+    const logs = this.#logs;
+    const context = {
+      over: false,
+      log: null,
+      start(name, command, args, options) {
+        if (context.over) throw new Error(`the phase ${phase} is over`);
+        const log = join(logs, `${phase}-${name}.log`);
+        writeFileSync(log, '');
+        context.log = log;
+        return ledger.start(name, command, args, { ...options, log });
+      },
+      /** Runs a child to its end and returns its output; anything but exit code 0 is an error. */
+      async run(name, command, args, options) {
+        const entry = context.start(name, command, args, options);
+        const end = await entry.exited;
+        if (end.error) throw new Error(`${name} did not start: ${end.error.message}`);
+        if (end.code !== 0)
+          throw new Error(`${name} ended with ${end.signal ?? `exit code ${end.code}`}`);
+        return readFileSync(entry.log, 'utf8');
+      },
+    };
+    return context;
+  }
+}
+
+function lastLines(file, count = 40) {
+  if (!file || !existsSync(file)) return '';
+  return plain(readFileSync(file, 'utf8')).trimEnd().split('\n').slice(-count).join('\n');
+}
+
+/**
+ * One pass. Returns the result, or null when it was cancelled and nothing of it is left.
+ * `cancelled` is { signal, promise }: the promise rejects with Cancelled on the first signal.
+ */
+export async function runJourney({ options, commit, output, temporary, tools, cancelled, say }) {
+  const startedAt = new Date();
+  const mark = randomBytes(8).toString('hex');
+  const run =
+    `${startedAt.toISOString().replace(/[-:]|\.\d+/g, '')}-${mark.slice(0, 6)}` +
+    (options.breakStep ? `-broken-${options.breakStep}` : '');
+  const home = mkdtempSync(join(temporary, RUN_PREFIX));
+  const ledger = new ProcessLedger({
+    recordPath: join(home, 'run.json'),
+    record: { run, sha: commit.sha, startedAt: startedAt.toISOString(), runner: process.pid },
+  });
+  const phases = new Phases({
+    ledger,
+    limits: options.limits,
+    logs: join(home, 'logs'),
+    cancelled,
+    say,
+  });
+  const facts = { video: { status: 'none', reason: 'the browser did not start' }, database: null };
+  const out = join(home, 'out');
+  let failure = null;
+  let staged = null;
+
+  try {
+    say(`run ${run} of commit ${commit.sha}`);
+    say(`private directory ${home}`);
+    makePrivateDirectories(home);
+    ledger.startSampling();
+    const npmCache = options.cold
+      ? join(home, 'npm-cache')
+      : join(homedir(), '.cache/clickmoji-shopper-journey/npm');
+    try {
+      await walkPhases({ home, out, mark, npmCache, commit, options, tools, phases, facts });
+    } catch (error) {
+      if (error instanceof Cancelled) throw error;
+      failure = error;
+    }
+    // The server and the database are not needed any more; what survives is named at the end.
+    await ledger.stopAll();
+
+    const walk = readWalk(out, phases, failure);
+    if (walk.events.length) {
+      try {
+        facts.video = {
+          status: 'made',
+          ...(await phases.run('video', (context) =>
+            makeVideo({
+              context,
+              tools,
+              environments: facts.environments,
+              out,
+              frames: walk.frames,
+              endedAt: walk.endedAt,
+              size: { width: PHONE.width * PHONE.scale, height: PHONE.height * PHONE.scale },
+            })
+          )),
+        };
+      } catch (error) {
+        if (error instanceof Cancelled) throw error;
+        facts.video = { status: 'failed', reason: firstLine(error) };
+        failure ??= error;
+      }
+    } else if (failure) {
+      facts.video.reason = `the run failed in the phase ${failure.phase} before the first step`;
+    }
+
+    if (cancelled.signal) throw new Cancelled();
+    const network = readNetwork(home);
+    const diagnosis = failure ? lastLines(failure.log) : '';
+    staged = stage({ output, sha: commit.sha, run, out });
+    const cleanup = await cleanUp(ledger, home);
+    if (cancelled.signal) throw new Cancelled();
+
+    const result = buildResult({
+      run,
+      startedAt,
+      commit,
+      options,
+      tools,
+      facts,
+      failure,
+      walk,
+      network,
+      cleanup,
+      phases: phases.done,
+      ledger,
+    });
+    if (diagnosis) writeFileSync(join(staged.directory, 'diagnosis.txt'), `${diagnosis}\n`);
+    writeFileSync(join(staged.directory, 'result.json'), `${JSON.stringify(result, null, 2)}\n`);
+    writeFileSync(join(staged.directory, 'result.md'), renderReport(result));
+    renameSync(staged.directory, staged.final);
+    return { ...result, directory: staged.final, diagnosis };
+  } catch (error) {
+    const cancelledRun = error instanceof Cancelled;
+    if (cancelledRun) say(`${cancelled.signal}: stopping and removing this run`);
+    if (staged) unstage(staged);
+    const left = await cleanUp(ledger, home);
+    if (left.length) throw new Error(`Could not remove: ${left.join(', ')}`, { cause: error });
+    if (cancelledRun) return null;
+    throw error;
+  } finally {
+    ledger.stopSampling();
+  }
+}
+
+async function walkPhases({ home, out, mark, npmCache, commit, options, tools, phases, facts }) {
+  const workspace = join(home, 'workspace');
+  const guard = join(home, 'network-guard.cjs');
+  copyFileSync(new URL('./network-guard.cjs', import.meta.url), guard);
+  const environments = createEnvironments({
+    run: home,
+    path: tools.path,
+    browsers: tools.browsers,
+    npmCache,
+    guard,
+    secret: randomBytes(32).toString('hex'),
+  });
+  facts.environments = environments;
+
+  await phases.run('workspace', async (context) => {
+    const archive = join(home, 'commit.tar');
+    await context.run(
+      'git',
+      tools.git,
+      ['-C', commit.root, 'archive', '--format=tar', `--output=${archive}`, commit.sha],
+      { env: { ...environments.tool(), ...gitEnvironment(tools.path) } }
+    );
+    await context.run('tar', tools.tar, ['-xf', archive, '-C', workspace], {
+      env: environments.tool(),
+    });
+    rmSync(archive);
+    const found = configurationFiles(readdirSync(workspace));
+    if (found.length)
+      throw new Error(`the commit contains local configuration: ${found.join(', ')}`);
+  });
+
+  const database = await phases.run('database', (context) =>
+    startPostgres({ context, run: home, tools, environments })
+  );
+  facts.databasePort = database.port;
+
+  const node = (context, name, args, env) =>
+    context.run(name, tools.node, args, { cwd: workspace, env });
+
+  await phases.run('install', async (context) => {
+    await context.run('npm-ci', tools.npm, ['ci', '--prefer-offline'], {
+      cwd: workspace,
+      env: environments.install(database.url),
+    });
+    requireGuard(home, 'npm');
+  });
+
+  const databaseEnvironment = environments.database(database.url);
+  await phases.run('migrate', (context) =>
+    node(
+      context,
+      'prisma',
+      ['node_modules/prisma/build/index.js', 'migrate', 'deploy'],
+      databaseEnvironment
+    )
+  );
+  await phases.run('seed', (context) =>
+    node(context, 'seed', ['tests/shopper-journey/seed.mjs', mark], databaseEnvironment)
+  );
+  await phases.run('build', (context) =>
+    context.run('npm-build', tools.npm, ['run', 'build'], {
+      cwd: workspace,
+      env: environments.build(database.url),
+    })
+  );
+  const server = await phases.run('server', async (context) => {
+    const started = await startServer({
+      context,
+      workspace,
+      tools,
+      environments,
+      databaseUrl: database.url,
+      categoryId: markCategoryId(mark),
+    });
+    requireGuard(home, 'next/dist/bin/next start');
+    return started;
+  });
+  facts.origin = server.origin;
+  facts.identity = server.identity;
+  requireNothingRefused(home);
+
+  await phases.run('walk', async (context) => {
+    await node(
+      context,
+      'playwright',
+      [
+        'node_modules/@playwright/test/cli.js',
+        ...['test', '--config', 'playwright.shopper-journey.config.ts'],
+      ],
+      environments.walk(database.url, server.origin, {
+        origin: server.origin,
+        mark,
+        out,
+        scratch: join(home, 'tmp', 'playwright'),
+        refused: join(home, 'network', 'refused.jsonl'),
+        breakStep: options.breakStep,
+      })
+    );
+    requireGuard(home, '@playwright/test/cli.js');
+    if (server.entry.ended) throw new Error('the application server ended during the walk');
+  });
+}
+
+/** The guard writes one line per process; without it the network of a phase would be unknown. */
+function requireGuard(home, program) {
+  const loaded = readJsonLines(join(home, 'network', 'loaded.jsonl'));
+  if (!loaded.some(({ argv }) => argv.join(' ').includes(program)))
+    throw new Error(`the network guard was not loaded by ${program}`);
+}
+
+function readNetwork(home) {
+  const read = (name) => [
+    ...new Set(
+      readJsonLines(join(home, 'network', `${name}.jsonl`)).map((line) => String(line.address))
+    ),
+  ];
+  return { downloads: read('downloads'), refused: read('refused') };
+}
+
+function requireNothingRefused(home) {
+  const { refused } = readNetwork(home);
+  if (refused.length)
+    throw new PhaseFailure('network', `refused connections outside the run: ${refused.join(', ')}`);
+}
+
+function readWalk(out, phases, failure) {
+  const file = join(out, 'events.jsonl');
+  const events = existsSync(file) ? readJsonLines(file) : [];
+  const frames = events.filter((event) => event.type === 'frame');
+  return {
+    events,
+    frames,
+    endedAt: events.at(-1)?.at ?? 0,
+    steps: readSteps(events, failure?.message),
+    database: events.find((event) => event.type === 'database') ?? null,
+    brokenRequests: events.filter((event) => event.type === 'broken-request').length,
+  };
+}
+
+/** Copies the evidence next to its final place; it gets the final name when it is complete. */
+function stage({ output, sha, run, out }) {
+  const parent = join(output, sha);
+  const staged = { directory: join(parent, `.${run}.partial`), final: join(parent, run) };
+  staged.firstCreated = mkdirSync(staged.directory, { recursive: true });
+  try {
+    for (const name of readdirSync(out))
+      if (/\.(png|mp4)$/.test(name)) copyFileSync(join(out, name), join(staged.directory, name));
+  } catch (error) {
+    unstage(staged);
+    throw error;
+  }
+  return staged;
+}
+
+/** Removes an unfinished result and the parents that only this run made, if they are empty. */
+function unstage({ directory, final, firstCreated }) {
+  for (const path of [directory, final]) rmSync(path, { recursive: true, force: true });
+  if (!firstCreated || firstCreated === directory) return;
+  for (let path = dirname(directory); ; path = dirname(path)) {
+    try {
+      rmdirSync(path);
+    } catch {
+      return; // A neighbour already keeps a result here.
+    }
+    if (path === firstCreated) return;
+  }
+}
+
+/** Ends the processes and removes the private directory. Returns what is still there. */
+async function cleanUp(ledger, home) {
+  const left = [];
+  try {
+    for (const { pid, command } of await ledger.stopAll()) left.push(`process ${pid} (${command})`);
+  } catch (error) {
+    left.push(`processes unknown (${firstLine(error)})`);
+  }
+  ledger.stopSampling();
+  // With processes left, the directory with their list is the way to find them.
+  if (left.length) return [...left, home];
+  ledger.forgetRecord();
+  try {
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch (error) {
+    left.push(`${home} (${firstLine(error)})`);
+  }
+  if (!left.length && existsSync(home)) left.push(home);
+  return left;
+}
+
+function buildResult(state) {
+  const { run, startedAt, commit, options, tools, facts, failure, walk, network, cleanup } = state;
+  const { phases, ledger } = state;
+  const phaseFailure = failure && {
+    phase: failure.phase ?? 'preparation',
+    reason: failure.message,
+  };
+  const { steps } = walk;
+  const verdict = judge({
+    steps,
+    phaseFailure,
+    cleanup,
+    breakStep: options.breakStep,
+    database: walk.database,
+    video: facts.video,
+    refused: network.refused,
+  });
+  return {
+    schema: 1,
+    run,
+    sha: commit.sha,
+    outcome: verdict ? 'failed' : 'passed',
+    failure: verdict,
+    negativeControl: options.breakStep && {
+      step: options.breakStep,
+      brokenRequests: walk.brokenRequests,
+      noticed:
+        walk.brokenRequests > 0 &&
+        steps.find((step) => step.name === options.breakStep).status === 'failed',
+    },
+    startedAt: startedAt.toISOString(),
+    finishedAt: new Date().toISOString(),
+    catalogue: 'synthetic',
+    services: SERVICES,
+    steps,
+    database: walk.database
+      ? {
+          status: walk.database.status,
+          evidence: walk.database.evidence,
+          ...(walk.database.reason && { reason: plain(walk.database.reason) }),
+        }
+      : { status: 'not run' },
+    video: facts.video,
+    network,
+    origin: facts.origin ?? null,
+    databasePort: facts.databasePort ?? null,
+    identity: facts.identity ?? null,
+    phases,
+    measurements: {
+      dependencies: options.cold
+        ? 'cold: npm ci with an empty package cache'
+        : 'warm: npm ci from the package cache, checked against the lockfile',
+      cpuSeconds: Math.round(ledger.cpuSeconds),
+      peakMemoryMb: Math.round(ledger.peakRssKb / 1024),
+      loadAtStart: Number(ledger.loadAtStart.toFixed(2)),
+      peakLoad: Number(ledger.peakLoad.toFixed(2)),
+      ...(ledger.samplingFailure && { incomplete: ledger.samplingFailure }),
+    },
+    versions: {
+      ...tools.versions,
+      playwright: PLAYWRIGHT.version,
+      chromium: `headless shell, Playwright revision ${PLAYWRIGHT.chromiumHeadlessShell}`,
+    },
+    cleanup,
+  };
+}

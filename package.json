@@ -44,6 +44,7 @@
     "test:e2e:variants": "playwright test --config playwright.variants.config.ts",
     "test:e2e:ui": "playwright test --ui",
     "test:e2e:debug": "playwright test --debug",
+    "shopper-journey": "node scripts/shopper-journey.mjs",
     "migrate:deploy": "prisma migrate deploy",
     "db:backup": "tsx scripts/db-backup.ts",
     "db:backup:verified": "node scripts/backup/cli.mjs",
