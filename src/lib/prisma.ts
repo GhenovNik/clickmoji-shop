@@ -1,4 +1,5 @@
 import { PrismaClient } from '@prisma/client';
+import { safeTarget } from './log-failure';
 import { createPrismaPgAdapter } from './prisma-adapter';
 
 const globalForPrisma = globalThis as unknown as {
@@ -15,7 +16,9 @@ function createPrismaClient() {
   });
   // Prisma would print the whole message, and a database error can quote the token of an own photo
   // or the photo (AGE-2111). The route that failed writes the name and the code of the error.
-  client.$on('error', ({ target }) => console.error('Prisma error:', { target }));
+  client.$on('error', ({ target }) =>
+    console.error('Prisma error:', { target: safeTarget(target) })
+  );
   return client;
 }
 

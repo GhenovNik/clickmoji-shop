@@ -348,6 +348,22 @@ describe('direct entry visit tracking (proxy)', () => {
     }
   });
 
+  it('does not write an unknown name or code of the failure', async () => {
+    const secret = 'k7-'.repeat(15);
+    doubles.funnelCreate.mockRejectedValue(
+      Object.assign(new Error('failed'), { name: secret, code: secret })
+    );
+
+    await proxy(new NextRequest('http://localhost/register'));
+
+    expect(console.error).toHaveBeenCalledWith('Funnel write failed:', {
+      action: 'record',
+      type: 'VISIT',
+      errorName: 'UnknownError',
+      errorCode: 'UnknownCode',
+    });
+  });
+
   it('does not record VISIT for non-entry routes', async () => {
     await proxy(new NextRequest('http://localhost/api/categories'));
     await proxy(new NextRequest('http://localhost/categories/favorites'));

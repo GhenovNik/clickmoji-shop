@@ -22,6 +22,7 @@ import {
   isSessionIssuedAtClaim,
   isSessionTokenFreshForUser,
 } from './guest';
+import { safeErrorName } from './log-failure';
 import { GOOGLE_PROVIDER_ID } from './guest-upgrade-intent';
 import { googleOAuthCookies, guestUpgradeOAuthCookies } from './guest-upgrade-oauth';
 import {
@@ -381,7 +382,7 @@ export async function auth() {
     return await getServerSession(authOptions);
   } catch (error) {
     console.warn('Session token rejected; treating caller as signed out', {
-      errorName: error instanceof Error ? error.name : 'UnknownError',
+      errorName: safeErrorName(error),
     });
     return null;
   }

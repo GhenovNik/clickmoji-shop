@@ -8,6 +8,7 @@ import {
 } from '@/lib/admin-owner';
 import { prisma } from '@/lib/prisma';
 import { apiText } from '@/lib/api-messages';
+import { safeErrorName } from '@/lib/log-failure';
 import { recordGuestActivity } from '@/lib/guest-activity';
 import { GUEST_ACTIVITY_TOUCH_INTERVAL_MS, isSessionTokenValidForRow } from '@/lib/guest';
 
@@ -118,7 +119,7 @@ export async function requireUser(): Promise<GuardResult> {
         recorded = await recordGuestActivity(dbUser.id, now);
       } catch (error) {
         console.error('Guest activity update failed:', {
-          errorName: error instanceof Error ? error.name : 'UnknownError',
+          errorName: safeErrorName(error),
         });
         return NextResponse.json(
           { error: await apiText(undefined, 'guestActivityFailed') },
