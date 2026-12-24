@@ -8,7 +8,7 @@ import { ImageConfigContext } from 'next/dist/shared/lib/image-config-context.sh
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import nextConfig from '../../next.config';
 import { messages } from '@/i18n/messages';
-import { queryKeys } from '@/lib/query-keys';
+import CategoryShowcase from '@/components/landing/CategoryShowcase';
 import { resolveLocale, type Locale } from '@/i18n/config';
 
 const { getLocaleMock, pushMock, refreshMock, updateSessionMock, useSessionMock } = vi.hoisted(
@@ -93,42 +93,28 @@ describe('Home landing page', () => {
     vi.unstubAllGlobals();
   });
 
-  for (const locale of ['ru', 'en'] as const) {
-    it(`renders single Start CTA and 3 localized product UI screenshots in ${locale}`, async () => {
+  it.each(['ru', 'en', 'es'] as const)(
+    'keeps the basket local and loads no categories in %s',
+    async (locale) => {
       getLocaleMock.mockResolvedValue(locale);
       await renderHome(locale);
-
-      const startLabel = locale === 'ru' ? 'Начать' : 'Start';
-      expect(screen.queryAllByRole('link')).toHaveLength(0);
-      const startButton = screen.getByRole('button', { name: startLabel });
-      expect(startButton).toBeInTheDocument();
-
-      for (const oldText of [
-        /Открыть каталог|Open catalog/i,
-        /Мои списки|My lists/i,
-        /История покупок|Purchase history/i,
-        /Умные списки|Smart lists/i,
-        /Избранное|Favorites/i,
-      ]) {
-        expect(screen.queryByText(oldText)).not.toBeInTheDocument();
+      const { basket, actions, guide } = messages[locale].home;
+      expect(screen.getByRole('button', { name: actions.start })).toBeEnabled();
+      expect(screen.getByRole('button', { name: guide.title })).toBeVisible();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      for (const name of [basket.apple, basket.bread, basket.milk]) {
+        const button = screen.getByRole('button', { name });
+        fireEvent.click(button);
+        expect(button).toHaveAttribute('aria-pressed', 'true');
       }
-
-      const images = screen.getAllByRole('img');
-      expect(images).toHaveLength(3);
-      expect(images[0]).toHaveAttribute('loading', 'eager');
-      expect(images[0]).toHaveAttribute('fetchpriority', 'high');
-      expect(images[1]).toHaveAttribute('loading', 'lazy');
-      expect(images[2]).toHaveAttribute('loading', 'lazy');
-
-      const expectedKeys = ['cards', 'list', 'grid'] as const;
-      expectedKeys.forEach((key, index) => {
-        const expected = messages[locale].home.showcase[key];
-        expect(images[index]).toHaveAttribute('alt', expected.alt);
-        expect(screen.getByRole('heading', { name: expected.title })).toBeInTheDocument();
-        expect(screen.getByText(expected.caption)).toBeInTheDocument();
-      });
-    });
-  }
+      fireEvent.click(screen.getByRole('button', { name: basket.again }));
+      expect(screen.getByRole('button', { name: basket.apple })).toHaveAttribute(
+        'aria-pressed',
+        'false'
+      );
+      expect(fetch).not.toHaveBeenCalled();
+    }
+  );
 
   it('creates a server guest session on Start click and navigates to categories', async () => {
     getLocaleMock.mockResolvedValue('en');
@@ -191,66 +177,57 @@ describe('Home landing page', () => {
     expect(pushMock).not.toHaveBeenCalled();
   });
 
-  it.each(['ru', 'en', 'es-ES'])('shows live category pictures on / for %s', async (language) => {
-    const locale = resolveLocale(undefined, language);
-    const categories = Array.from({ length: 19 }, (_, index) => ({
-      id: `category-${index}`,
-      name: `Раздел ${index}`,
-      nameEn: `Category ${index}`,
-      emoji: '📦',
-      isCustom: true,
-      imageUrl: `https://utfs.io/f/image-${index}.webp`,
-    }));
-    getLocaleMock.mockResolvedValue(locale);
-    const fetchMock = vi.fn(async () =>
-      Response.json([
-        ...categories,
-        { ...categories[0], id: 'fallback', name: 'Символ', nameEn: 'Emoji', isCustom: false },
-      ])
-    );
-    vi.stubGlobal('fetch', fetchMock);
+  it.each(['ru', 'en', 'es-ES'])(
+    'keeps the separate category showcase usable in %s',
+    async (language) => {
+      const locale = resolveLocale(undefined, language);
+      const categories = Array.from({ length: 19 }, (_, index) => ({
+        id: `category-${index}`,
+        name: `Раздел ${index}`,
+        nameEn: `Category ${index}`,
+        emoji: '📦',
+        isCustom: true,
+        imageUrl: `https://utfs.io/f/image-${index}.webp`,
+      }));
+      getLocaleMock.mockResolvedValue(locale);
+      const fetchMock = vi.fn(async () =>
+        Response.json([
+          ...categories,
+          { ...categories[0], id: 'fallback', name: 'Символ', nameEn: 'Emoji', isCustom: false },
+        ])
+      );
+      vi.stubGlobal('fetch', fetchMock);
 
-    await renderHome(locale);
-
-    const links = await screen.findAllByRole('link');
-    expect(links).toHaveLength(20);
-    categories.forEach((category, index) => {
-      expect(links[index]).toHaveAccessibleName(locale === 'ru' ? category.name : category.nameEn);
-      expect(links[index]).toHaveAttribute('href', `/categories/${category.id}/products`);
-      const image = links[index].querySelector('img');
-      expect(image).toHaveAttribute('loading', 'lazy');
-      const imageUrl = new URL(image!.src).searchParams.get('url');
-      expect(imageUrl).toBe(category.imageUrl);
-    });
-    // A category without its own picture shows the neutral tile with an icon, not its emoji.
-    expect(links[19]).not.toHaveTextContent('📦');
-    expect(
-      within(links[19]).getByTestId('category-icon-fallback').querySelector('svg')
-    ).not.toBeNull();
-    expect(links[19].querySelector('img')).toBeNull();
-    expect(fetchMock).toHaveBeenCalledWith('/api/categories');
-    const lastScreenshot = screen.getByTestId('landing-screen-grid');
-    expect(
-      lastScreenshot.compareDocumentPosition(links[0]) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy();
-  });
-
-  it('keeps the landing CTA and screenshots usable when the category API fails', async () => {
-    getLocaleMock.mockResolvedValue('en');
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => Response.json({ error: 'offline' }, { status: 500 }))
-    );
-
-    const queryClient = await renderHome('en');
-
-    await waitFor(() =>
-      expect(queryClient.getQueryState(queryKeys.categories())?.status).toBe('error')
-    );
-    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled();
-    expect(screen.getAllByRole('img')).toHaveLength(3);
-    expect(screen.queryAllByRole('link')).toHaveLength(0);
-  });
+      render(
+        <NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="UTC">
+          <QueryClientProvider client={new QueryClient()}>
+            <ImageConfigContext.Provider value={{ ...imageConfigDefault, ...nextConfig.images }}>
+              <CategoryShowcase />
+            </ImageConfigContext.Provider>
+          </QueryClientProvider>
+        </NextIntlClientProvider>
+      );
+      const links = await screen.findAllByRole('link');
+      expect(links).toHaveLength(20);
+      categories.forEach((category, index) => {
+        expect(links[index]).toHaveAccessibleName(
+          locale === 'ru' ? category.name : category.nameEn
+        );
+        expect(links[index]).toHaveAttribute('href', `/categories/${category.id}/products`);
+        const image = links[index].querySelector('img');
+        expect(image).toHaveAttribute('loading', 'lazy');
+        const imageUrl = new URL(image!.src).searchParams.get('url');
+        expect(imageUrl).toBe(category.imageUrl);
+      });
+      // A category without its own picture shows the neutral tile with an icon, not its emoji.
+      expect(links[19]).not.toHaveTextContent('📦');
+      expect(
+        within(links[19]).getByTestId('category-icon-fallback').querySelector('svg')
+      ).not.toBeNull();
+      expect(links[19].querySelector('img')).toBeNull();
+      expect(fetchMock).toHaveBeenCalledWith('/api/categories');
+    }
+  );
 
   it('ships all RU and EN landing screenshot assets and uses next/image without raw img tags', () => {
     for (const locale of ['ru', 'en'] as const) {

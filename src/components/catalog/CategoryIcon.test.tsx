@@ -5,6 +5,7 @@ import { imageConfigDefault } from 'next/dist/shared/lib/image-config';
 import { ImageConfigContext } from 'next/dist/shared/lib/image-config-context.shared-runtime';
 import nextConfig from '../../../next.config';
 import { Star } from 'lucide-react';
+import manifest from '../../../docs/emoji-batches/age-1919/manifest.json';
 import { CategoryIcon } from '@/components/catalog/CategoryIcon';
 import CategoryShowcase from '@/components/landing/CategoryShowcase';
 import { renderWithIntl } from '@/test/intl';
@@ -42,6 +43,47 @@ describe('CategoryIcon fallback', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it('renders all 19 catalogue illustrations independently of display language or order', () => {
+    const seen = new Set<string>();
+    for (const batch of manifest) {
+      for (const cell of batch.cells) {
+        const { unmount } = renderWithImageConfig(
+          <CategoryIcon
+            {...props}
+            category={{ nameEn: cell.nameEn, isCustom: false, imageUrl: null }}
+            label={cell.name}
+          />
+        );
+        const src = screen.getByRole('img', { name: cell.name }).getAttribute('src');
+        expect(src).toContain(`${batch.batch}-${cell.cell}.webp`);
+        seen.add(src!);
+        unmount();
+      }
+    }
+    expect(seen.size).toBe(19);
+  });
+
+  it('skips a retired object but prefers a new custom image over the bundled one', () => {
+    const category = {
+      nameEn: 'Beverages',
+      isCustom: true,
+      imageUrl: 'https://utfs.io/f/XJky9LxgyH013uOurNyBbvMiWPE6cGNuA9azQh0HIRkdm5Le',
+    };
+    const view = renderWithImageConfig(
+      <CategoryIcon {...props} category={category} label="Bebidas" />
+    );
+    expect(screen.getByRole('img')).toHaveAttribute('src', expect.stringContaining('002-6.webp'));
+    view.unmount();
+    renderWithImageConfig(
+      <CategoryIcon
+        {...props}
+        category={{ ...category, imageUrl: 'https://utfs.io/f/new-drinks.webp' }}
+        label="Bebidas"
+      />
+    );
+    expect(screen.getByRole('img')).toHaveAttribute('src', expect.stringContaining('new-drinks'));
   });
 
   it('replaces a broken image with the neutral tile and its icon, named by the label', () => {
@@ -151,8 +193,11 @@ describe('CategoryIcon fallback', () => {
     const img = link.querySelector('img');
     expect(img).not.toBeNull();
 
+    expect(img!.src).toContain('missing-drinks');
     fireEvent.error(img!);
-
+    const local = link.querySelector('img');
+    expect(local?.src).toContain('batch-age-1919-categories-002-6.webp');
+    fireEvent.error(local!);
     expect(link.querySelector('img')).toBeNull();
     const fallback = screen.getByTestId('category-icon-fallback');
     expect(fallback.querySelector('svg')).not.toBeNull();
