@@ -333,12 +333,12 @@ Verified production backups run via `npm run db:backup:verified` (`node scripts/
     - The current code reads both. Never write the mark into a record by hand, and never delete copies to make older code run.
     - `--confirm-encrypted-restore` accepts only a copy with the mark. For another one it stops with `сбой: у этой копии не проверены ссылки на фото…`, and a confirmation that was recorded earlier for such a copy no longer lets the job delete the unencrypted copies. Make a new copy, restore it and confirm that one. If the job refuses the new copy because of the limit, raise `BACKUP_RETENTION_COUNT` until the confirmation.
   - **Rollout order for `user_avatar_photos`:** the scheduled job runs the code of the main checkout, which a merge does not update, and that checkout can be far behind `master`. The protection therefore goes first, and the upload of photos ([PR #262](https://github.com/GhenovNik/clickmoji-shop/pull/262)) last. The table is already in Production (migration `20261224060000_add_user_avatar_photos`, applied on 2026-12-24), so the entry cannot cause the configuration error there.
-    1. Merge the PR with this protection ([PR #NNN](https://github.com/GhenovNik/clickmoji-shop/pull/NNN)). It has no upload.
+    1. Merge the PR with this protection ([PR #265](https://github.com/GhenovNik/clickmoji-shop/pull/265)). It has no upload.
     2. The curator updates the main checkout and checks it **before** the copy. The commands only read; they print no address, no key and nothing from `.env`:
 
        ```sh
        REPO=~/Projects/clickmoji-shop
-       MERGE=$(cd "$REPO" && gh pr view NNN --json mergeCommit -q .mergeCommit.oid)
+       MERGE=$(cd "$REPO" && gh pr view 265 --json mergeCommit -q .mergeCommit.oid)
        (
          cd "$REPO" || exit 1
          bad=0
