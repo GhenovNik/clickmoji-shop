@@ -409,5 +409,19 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
       expect(await answers()).toEqual(on);
       expect(personal.length).toBeGreaterThan(4);
     });
+
+    // The products of the present answers are whole rows: a new column would appear in all of them.
+    it('adds no field to the present answers', async () => {
+      const present = calls.filter(({ route }) =>
+        /^(lists|favorites|history|products|categories|account)\/.*GET/.test(route)
+      );
+      const answers = await Promise.all(
+        present.map(async ({ route, run }) => [route, await (await run('anna', 'anna')).text()])
+      );
+      expect(answers.filter(([, text]) => text.includes('"categoryId"')).length).toBeGreaterThan(2);
+      expect(
+        answers.filter(([, text]) => text.includes('familyId')).map(([route]) => route)
+      ).toEqual([]);
+    });
   });
 });

@@ -1,4 +1,4 @@
-import { PrismaClient } from '@prisma/client';
+import { type Prisma, PrismaClient } from '@prisma/client';
 import { createPrismaPgAdapter } from './prisma-adapter';
 
 const globalForPrisma = globalThis as unknown as {
@@ -6,7 +6,10 @@ const globalForPrisma = globalThis as unknown as {
 };
 
 function createPrismaClient() {
-  return new PrismaClient({
+  return new PrismaClient<Prisma.PrismaClientOptions>({
+    // A product goes out as a whole row in many answers, and they do not say whose it is
+    // (AGE-2097). A query that needs `familyId` selects it; a condition on it works as always.
+    omit: { product: { familyId: true } },
     adapter: createPrismaPgAdapter(),
     log: process.env.NODE_ENV === 'development' ? ['query', 'error', 'warn'] : ['error'],
   });
