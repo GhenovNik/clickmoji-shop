@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPrismaPgAdapter } from '../../src/lib/prisma-adapter';
 import { databaseTargetSha256 } from '../backup/database-target.mjs';
 import { libpqEnv } from '../backup/config.mjs';
@@ -463,6 +463,116 @@ it('recovers a missing receipt after the archive transaction commits', async () 
   await expect(runPin()).resolves.toBeUndefined();
   expect(db.emojiLibraryItem.createMany).toHaveBeenCalledTimes(2);
 });
+
+/** Answers for the first `count` old pictures instead of the picture itself. */
+function breakOldPictures(count: number, answer: (method?: string) => Response) {
+  const broken = pins.slice(0, count).map(({ url }) => url.split('#')[0]);
+  const fetchFixture = http.getMockImplementation()!;
+  http.mockImplementation(async (input, init) =>
+    broken.includes(String(input)) ? answer(init?.method) : fetchFixture(input, init)
+  );
+}
+
+it.each([
+  [5, 404],
+  [2, 410],
+])('replaces %i old pictures that answer %i and records them as gone', async (count, status) => {
+  const log = vi.spyOn(console, 'log');
+  breakOldPictures(count, () => new Response(null, { status }));
+  rmSync(receiptPath);
+  await expect(runPin()).resolves.toBeUndefined();
+  const { retained } = JSON.parse(readFileSync(receiptPath, 'utf8'));
+  expect(retained.map((row: { status: number }) => row.status)).toEqual([
+    ...Array(count).fill(status),
+    ...Array(5 - count).fill(200),
+  ]);
+  expect(retained[0]).not.toHaveProperty('sha256');
+  expect(retained[0]).not.toHaveProperty('contentType');
+  await runApply();
+  expect(upload).toHaveBeenCalledTimes(19);
+  await expect(runVerify()).resolves.toBeUndefined();
+  expect(log).toHaveBeenLastCalledWith(
+    expect.stringContaining(`${5 - count} из 5 прежних картинок читаются, ${count} удалены`)
+  );
+});
+
+it.each([
+  ['403', () => new Response(null, { status: 403 })],
+  ['500', () => new Response(null, { status: 500 })],
+  [
+    'HEAD_GET_MISMATCH',
+    (method?: string) => new Response(null, { status: method === 'HEAD' ? 200 : 404 }),
+  ],
+  [
+    'NETWORK_ERROR',
+    () => {
+      throw new Error('offline');
+    },
+  ],
+])('stops before any write when an old picture answers %s', async (said, answer) => {
+  breakOldPictures(1, answer);
+  rmSync(receiptPath);
+  await expect(runPin()).rejects.toThrow(new RegExp(`прежняя картинка.*${said}`));
+  expect(existsSync(receiptPath)).toBe(false);
+  expectNoEffects();
+});
+
+describe.each([405, 501])('an old picture whose HEAD answers %i', (head) => {
+  /** HEAD proves nothing here, so no GET answer may be taken for an agreed one. */
+  const unproven = (get: number) => {
+    const fetchFixture = http.getMockImplementation()!;
+    const url = pins[0].url.split('#')[0];
+    http.mockImplementation(async (input, init) => {
+      if (String(input) !== url) return fetchFixture(input, init);
+      if (init?.method === 'HEAD') return new Response(null, { status: head });
+      return get === 200 ? fetchFixture(input, init) : new Response(null, { status: get });
+    });
+  };
+  const refusal = /прежняя картинка.*HEAD_GET_MISMATCH/;
+
+  it.each([200, 404, 410])('stops pin before any write when GET answers %i', async (get) => {
+    unproven(get);
+    rmSync(receiptPath);
+    await expect(runPin()).rejects.toThrow(refusal);
+    expect(existsSync(receiptPath)).toBe(false);
+    expectNoEffects();
+  });
+
+  it.each([200, 404, 410])('stops apply, verify and replay when GET answers %i', async (get) => {
+    if (get !== 200) {
+      breakOldPictures(1, () => new Response(null, { status: get }));
+      rmSync(receiptPath);
+      await runPin();
+      vi.clearAllMocks();
+    }
+    unproven(get);
+    await expect(runApply()).rejects.toThrow(refusal);
+    expectNoEffects();
+    installResult();
+    await expect(runVerify()).rejects.toThrow(refusal);
+    await expect(runApply(batches, true, true)).rejects.toThrow(refusal);
+    expectNoEffects();
+  });
+});
+
+it('stops when an old picture kept by the receipt has disappeared since', async () => {
+  breakOldPictures(1, () => new Response(null, { status: 404 }));
+  await expect(runApply()).rejects.toThrow(/расходятся с квитанцией/);
+  expect(upload).not.toHaveBeenCalled();
+  expect(db.category.updateMany).not.toHaveBeenCalled();
+});
+
+it.each([{ status: 404, sha256: 'a'.repeat(64) }, { status: 500 }, { status: 200 }])(
+  'rejects a receipt with the malformed old picture %j',
+  async (proof) => {
+    const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
+    const { name, categoryId, libraryId, sourceRef } = receipt.retained[0];
+    receipt.retained[0] = { name, categoryId, libraryId, sourceRef, ...proof };
+    writeFileSync(receiptPath, JSON.stringify(receipt));
+    await expect(runApply()).rejects.toThrow(/Квитанция не совпадает/);
+    expectNoEffects();
+  }
+);
 
 it('does not overwrite a receipt published by a competing process', async () => {
   rmSync(receiptPath);
