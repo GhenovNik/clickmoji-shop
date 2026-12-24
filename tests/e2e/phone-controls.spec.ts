@@ -102,6 +102,20 @@ async function expectArea(target: Locator, min: number) {
   return box;
 }
 
+/** A finger on any part of the area, its corners too, meets the control itself. */
+const expectReachedEverywhere = async (target: Locator) =>
+  expect
+    .soft(
+      await target.evaluate((element) => {
+        const { left, top, right, bottom } = element.getBoundingClientRect();
+        return [left + 1, right - 1].flatMap((x) =>
+          [top + 1, bottom - 1].map((y) => element.contains(document.elementFromPoint(x, y)))
+        );
+      }),
+      `corners of ${target}`
+    )
+    .toEqual([true, true, true, true]);
+
 /** Every pair of the visible controls inside `scope` has its own area. */
 async function expectNoOverlap(controls: Locator) {
   const boxes = await Promise.all((await controls.all()).map(boxOf));
@@ -299,6 +313,85 @@ for (const locale of LOCALES) {
         await expectNoSidewaysScroll(page);
       }
     });
+
+    test('the cross of the import window has the area of a finger', async ({ page }) => {
+      await mockAuthenticatedShopping(page);
+      for (const width of WIDTHS) {
+        await phone(page, width, locale);
+        await page.goto(`/lists/${E2E_LIST_ID}`);
+        await page.getByRole('button', { name: /Импорт из текста|Import from text|texto/ }).click();
+        const dialog = page.getByRole('dialog');
+        const header = dialog.locator('.modal-header');
+        const cross = header.getByRole('button');
+        await expect(cross).toBeVisible();
+        await page.evaluate(() => document.fonts.ready);
+        const area = await expectArea(cross, 44);
+        await expectReachedEverywhere(cross);
+        await expectNoOverlap(
+          dialog.locator('button, textarea, input, label').filter({ visible: true })
+        );
+
+        const title = header.getByRole('heading');
+        const text = await textBox(title);
+        expect
+          .soft(text.left, `${width}: title`)
+          .toBeGreaterThanOrEqual((await boxOf(header)).left);
+        expect.soft(text.right, `${width}: title`).toBeLessThanOrEqual(area.left);
+        const { top, bottom } = await boxOf(header);
+        // One line of the title and the paddings, as with the small cross.
+        expect.soft(bottom - top, `${width}: header`).toBeLessThanOrEqual(64.5);
+        await expectNoSidewaysScroll(page);
+        await cross.tap({ position: { x: 2, y: 2 } });
+        await expect(dialog).toHaveCount(0);
+      }
+    });
+
+    for (const role of ['USER', 'ADMIN']) {
+      test(`"Sign out" has the area of a finger in the header of ${role}`, async ({ page }) => {
+        await mockAuthenticatedShopping(page);
+        await page.route('**/api/auth/session', (route) =>
+          route.fulfill({
+            json: {
+              user: { id: 'u', name: 'E2E User', email: 'user@example.com', role },
+              expires: '2099-01-01T00:00:00.000Z',
+            },
+          })
+        );
+        const header = page.getByRole('banner');
+        const signOut = header.locator('button').last();
+        const account = header.locator('a[href="/account"]');
+        for (const width of WIDTHS) {
+          await phone(page, width, locale);
+          // The second page has no bottom navigation: the header shows the account link there.
+          for (const path of ['/lists', '/forgot-password']) {
+            await page.goto(path);
+            await expect(signOut).not.toHaveAttribute('aria-pressed');
+            await expect(account).toBeVisible({ visible: path !== '/lists' });
+            await expect(header.locator('a[href="/admin"]')).toHaveCount(role === 'ADMIN' ? 1 : 0);
+            await page.evaluate(() => document.fonts.ready);
+            await expectArea(signOut, 44);
+            await expectReachedEverywhere(signOut);
+            await expectNoOverlap(header.locator('a, button').filter({ visible: true }));
+
+            // One row; the text keeps the margin of the page.
+            const about = `${width} ${path}`;
+            const text = await textBox(signOut);
+            expect.soft(text.right, about).toBeLessThanOrEqual(width - 15.5);
+            expect.soft(text.bottom - text.top, about).toBeLessThan(24);
+            const { top, bottom } = await boxOf(header);
+            for (const item of await header.locator('a, button').filter({ visible: true }).all()) {
+              const box = await boxOf(item);
+              expect.soft(box.left, about).toBeGreaterThanOrEqual(0);
+              expect.soft(box.right, about).toBeLessThanOrEqual(width);
+              expect.soft(box.top, about).toBeGreaterThanOrEqual(top);
+              expect.soft(box.bottom, about).toBeLessThanOrEqual(bottom);
+              expect.soft((box.top + box.bottom) / 2, about).toBeCloseTo((top + bottom - 1) / 2, 0);
+            }
+            await expectNoSidewaysScroll(page);
+          }
+        }
+      });
+    }
 
     test('a long name of a product leaves the controls of its item free', async ({ page }) => {
       const long = createShoppingItem('long', { ...PRODUCT, variants: [] });
