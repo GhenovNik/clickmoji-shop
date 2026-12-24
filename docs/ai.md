@@ -438,7 +438,7 @@ quantity are in `src/lib/product-name.ts`. No rule calls the AI. The table of ex
   line by order and neighbours, and the decisions stay with it. If the text does not tell which of
   several equal lines is gone, one decision is kept and the row is marked.
 - A temperature or a time without a letter ("180°") is shown as left out and is never sent. So is a line
-  with a number or a sign but no product ("2 |", "500 g", "4 x", a lone "x"); it is marked, and the person edits it, takes a
+  with a number or a sign but no product ("2 |", "500 g"); it is marked, and the person edits it, takes a
   card for it or moves the quantity to its product. A line that only separates ("---") is not shown.
 - A single name above the heading of the ingredients may be the title or a product: it stays in, marked.
 - A cut of pork, beef or lamb (`CUTS`) without an exact card for the typed words gets the exact card of

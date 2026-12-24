@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { productCard } from '@/test/product-cards';
-import catalogue from '@/i18n/catalog-es.json';
-import snapshot from '../../docs/emoji-batches/catalog-snapshot-2026-11-25.json';
-import { isWithoutProduct, MAX_REVIEW_TEXT_CHARS, parseImportLine } from './import-lines';
+import { MAX_REVIEW_TEXT_CHARS } from './import-lines';
 import { divideRow, previewRows, rowsToSend, showRows, type PreviewRow } from './import-rows';
 
 // AGE-2096, FR-1: what a person did with a line stays with that line when the text is changed.
@@ -128,38 +126,21 @@ describe('a line without a letter', () => {
 
 // Stage 3, FR-4.
 describe('a line without a product name', () => {
-  // Stage 4, FR-1: the second row has the signs, also the Cyrillic letters that look like them.
-  it.each([
-    ...['2 |', '12', '½', '500 g', '2 шт', '2 uds', '|', '🥛', '2 |, 500 g'],
-    ...['4 x', '3x', 'x 4', 'x', 'X', '×', '4 ×', '4 \u0445', '3\u0425', '\u0445'],
-    ...['- 4 x', '1. x', '1/2 x', '2–3 x', '1,5 x', '~4 x', '4 x.', '4 x, 3x', '2 x 3 x'],
-    ...[
-      'x4',
-      '\u04454',
-      '×5',
-      'X 4',
-      '4X',
-      '4 x x 4',
-      'x x',
-      'x, x',
-      '4 x 3',
-      '- x 4',
-      '4 x,',
-      'x 2–3',
-    ],
-    ...['4 x, x 4', 'x 4, x 4', 'x 4; 3x', '4 x; 5; x 4', '500 g, x 4', 'x 4, 500 g'],
-  ])('"%s" is in sight, marked, left out for good and never sent', (text) => {
-    const rows = rowsOf(['Milk', text, 'Bread 1 pc']);
-    expect(rows.map(({ source }) => source)).toEqual(['Milk', text, 'Bread 1 pc']);
-    const back = rows.map((row) => ({ ...row, decided: 'in' as const }));
-    for (const only of [false, true]) {
-      for (const all of [rows, back]) {
-        const shown = showRows(all, only);
-        expect(shown[1]).toMatchObject({ out: true, check: true });
-        expect(rowsToSend(shown)).toEqual([{ text: 'Milk' }, { text: 'Bread 1 pc' }]);
+  it.each(['2 |', '12', '½', '500 g', '2 шт', '2 uds', '|', '🥛', '2 |, 500 g'])(
+    '"%s" is in sight, marked, left out for good and never sent',
+    (text) => {
+      const rows = rowsOf(['Milk', text, 'Bread 1 pc']);
+      expect(rows.map(({ source }) => source)).toEqual(['Milk', text, 'Bread 1 pc']);
+      const back = rows.map((row) => ({ ...row, decided: 'in' as const }));
+      for (const only of [false, true]) {
+        for (const all of [rows, back]) {
+          const shown = showRows(all, only);
+          expect(shown[1]).toMatchObject({ out: true, check: true });
+          expect(rowsToSend(shown)).toEqual([{ text: 'Milk' }, { text: 'Bread 1 pc' }]);
+        }
       }
     }
-  });
+  );
 
   it.each(['---', '=====', '* * *', '…', '•', '☐', '───', ',;', '  '])(
     '"%s" is only a separator and is not shown',
@@ -187,105 +168,6 @@ describe('a line without a product name', () => {
         .map(({ out, check }) => [out, check]);
     const recipe = ['Borscht', 'Beetroot 2 pcs', 'Cabbage 500 g', 'Chop the cabbage.'];
     expect(verdicts(recipe.toSpliced(2, 0, '2 |'))).toEqual(verdicts(recipe));
-  });
-});
-
-// Stage 4, FR-1 and INV-1.
-describe('a multiplication sign', () => {
-  it('in a piece without a name leaves the whole line to each product', () => {
-    const line = 'Milk 2 l; 4 x, Sugar';
-    const products = parseImportLine(line).parts.map(({ name, note }) => [name, note]);
-    expect(products).toEqual([
-      ['Milk', line],
-      ['Sugar', line],
-    ]);
-  });
-
-  it.each([
-    ['Milk, 4 x', 'Milk', '4 x'],
-    ['4 \u0445; Milk', 'Milk', '4 \u0445'],
-    ['Milk 2 l; x', 'Milk', '2 l, x'],
-    // As before: the count at the end.
-    ['Milk, x 4', 'Milk', '4'],
-    ['Milk, x 4.', 'Milk', '4'],
-    ['Milk; x 4;', 'Milk', '4'],
-    ['Milk, x 4, 500 g', 'Milk', '4, 500 g'],
-    ['Milk; - x', 'Milk', '- x'],
-  ])('in a piece of "%s" is a note of the only product', (text, name, note) => {
-    expect(parseImportLine(text)).toMatchObject({ name, note, parts: [] });
-  });
-
-  // A dash, a slash, a full stop or a colon beside the sign, and a capital sign with a number right
-  // behind it: the name or the code of a product.
-  it.each([
-    ['X-100', 'X-100'],
-    ['x-100', 'X-100'],
-    ['X–100', 'X–100'],
-    ['X - 100', 'X', '100'],
-    ['X/2', 'X/2'],
-    ['X.5', 'X.5'],
-    ['X:3', 'X:3'],
-    ['4-x', '4-x'],
-    ['100-X', '100-X'],
-    ['X5', 'X5'],
-    ['X100', 'X100'],
-    ['\u04255', '\u04255'],
-    ['4x4', '4x4', '4x4'],
-    ['x86-64', 'X86-64'],
-  ])('in "%s" may be a name, so the line is a product as before', (code, name, note?: string) => {
-    const products = (text: string) =>
-      parseImportLine(text).parts.map((one) => [one.name, one.note]);
-    const [own, milk, bread] = [
-      [name, note],
-      ['Milk', undefined],
-      ['Bread', undefined],
-    ];
-    expect(parseImportLine(code)).toMatchObject({ name, parts: [] });
-    expect(parseImportLine(code).note).toBe(note);
-    expect(products(`${code}; Milk`)).toEqual([own, milk]);
-    expect(products(`${code}, Milk, Bread`)).toEqual([own, milk, bread]);
-    for (const text of [code, `${code}; Milk`, `${code}, Milk, Bread`]) {
-      expect(isWithoutProduct(text)).toBe(false);
-      for (const only of [false, true]) {
-        const [row] = showRows(rowsOf([text]), only);
-        expect(row).toMatchObject({ out: false, unnamed: false });
-        expect(rowsToSend([row])).toEqual([{ text }]);
-      }
-    }
-  });
-
-  it('is looked for in a bounded time', () => {
-    const started = performance.now();
-    for (const piece of ['x 4 ', '4 x ', 'x ', '1 ', '1 000 ', '4 x 3 ', '1/2 - ', '~ ']) {
-      parseImportLine(`${piece.repeat(240).slice(0, 960)}y`);
-    }
-    // About 0.1 s; the rest is for a busy machine.
-    expect(performance.now() - started).toBeLessThan(3_000);
-  });
-
-  it('beside a name is read as before', () => {
-    expect(parseImportLine('Milk 4 x')).toMatchObject({ name: 'Milk 4 x', parts: [] });
-    expect(parseImportLine('Milk 4 x').note).toBeUndefined();
-    expect(parseImportLine('3 x eggs')).toMatchObject({ name: 'Eggs', note: '3 x', parts: [] });
-  });
-
-  it.each([
-    ...['7 Up', 'XL', '4 xl', 'Xylitol', '3 x eggs', 'хек', 'х/б', 'Milk 4 x', 'XX', '4 xx'],
-    ...['x 500 g', 'X & Y', 'X+', 'x to taste', '4 y', '4 k', '[x]', '[x] Milk'],
-  ])('"%s" is no line without a product', (text) => {
-    expect(isWithoutProduct(text)).toBe(false);
-    expect(texts(rowsOf([text]))).toEqual([text]);
-  });
-
-  it('is not seen in any name of the catalogue', () => {
-    const names = [
-      ...catalogue.flatMap(({ ru, en, es }) => [ru, en, es]),
-      ...snapshot.categories.flatMap(({ products }) =>
-        products.flatMap(({ name, nameEn }) => [name, nameEn])
-      ),
-    ];
-    expect(names.length).toBeGreaterThan(4_000);
-    expect(names.filter(isWithoutProduct)).toEqual([]);
   });
 });
 

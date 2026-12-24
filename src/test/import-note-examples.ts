@@ -283,16 +283,6 @@ export const DIVIDED: DividedExample[] = [
       ['Сахар', 'Молоко, сахар, по вкусу'],
     ],
   },
-  // Stage 4: a number with a multiplication sign is such a piece too.
-  {
-    language: 'en',
-    text: 'Milk 2 l; 4 x, Sugar',
-    items: [
-      ['Молоко', 'Milk 2 l; 4 x, Sugar'],
-      ['Сахар', 'Milk 2 l; 4 x, Sugar'],
-    ],
-  },
-  { language: 'en', text: 'Milk, x 4', items: [['Молоко', '4']] },
   // Punctuation alone is not a piece of anything.
   {
     language: 'en',

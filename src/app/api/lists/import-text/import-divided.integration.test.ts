@@ -119,16 +119,6 @@ describe.skipIf(!url)('a line that becomes several products, on PostgreSQL', () 
     }
   );
 
-  it('the code of a product with a multiplication sign is not a note of its neighbour', async () => {
-    for (const names of PANTRY) await addProduct(names);
-    await addProduct({ ru: 'X-100', en: 'X-100', es: 'X-100' });
-    expect((await send('X-100; Milk')).issues).toEqual([]);
-    expect(await items()).toEqual([
-      ['X-100', null],
-      ['Молоко', null],
-    ]);
-  });
-
   describe('AC-2: the AI divides', () => {
     const named = (en: string, ru: string): Names => ({ ru, en, es: en });
     const lines = [

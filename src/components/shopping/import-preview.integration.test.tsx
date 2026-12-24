@@ -858,21 +858,6 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
       expect(provider.prompts).toHaveLength(1);
     });
 
-    it('stage 4, AC-1: a multiplication sign waits for the person, and nothing is asked about it', async () => {
-      await product(['Хлеб', 'Bread', 'Pan']);
-      open('Milk\n4 x\nBread 1 pc\nx');
-      review();
-      expect(rows()).toHaveLength(4);
-      for (const at of [1, 3]) expect(rows()[at]).toHaveTextContent(copy().noProduct);
-      press(copy().import);
-      await screen.findByText(copy().doneTitle);
-      expect(await stored()).toEqual([
-        ['Молоко', null],
-        ['Хлеб', '1 pc'],
-      ]);
-      expect(provider.prompts).toEqual([]);
-    });
-
     it('FR-3: a number inside a line stays with its product when the person divides it', async () => {
       await product(sugar);
       open('Milk 2 l; 2. 5 kg Sugar');

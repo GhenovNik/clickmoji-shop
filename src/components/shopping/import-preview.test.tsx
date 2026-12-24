@@ -455,36 +455,6 @@ describe('a row', () => {
     expect(sent()[1].text).toBe('Milk\nKefir 2 l');
   });
 
-  it('of a number and a multiplication sign stays in sight until it is edited', async () => {
-    const signs = ['4 x', '3x', 'x 4', 'x', '×', '4 ×', '4 \u0445', '3\u0425'];
-    const { copy, rows, press, pressIn, edit, review, onlyIngredients } = open('en');
-    review(['Milk', ...signs, 'Bread 1 pc'].join('\n'));
-    for (const _mode of ['all the lines', 'only the ingredients']) {
-      expect(rows()).toHaveLength(signs.length + 2);
-      signs.forEach((sign, index) => {
-        expect(rows()[index + 1]).toHaveTextContent(`${sign} (${copy.leftOut})`);
-        expect(rows()[index + 1]).toHaveTextContent(copy.noProduct);
-      });
-      onlyIngredients();
-    }
-    pressIn(rows()[1], copy.editRow);
-    edit(rows()[1], '4 x eggs');
-    expect(rows()[1]).not.toHaveTextContent(copy.noProduct);
-    press(copy.import);
-    await waitFor(() => expect(sent()).toHaveLength(1));
-    expect(sent()[0].text).toBe('Milk\n4 x eggs\nBread 1 pc');
-  });
-
-  it('with the code of a product is sent beside a line of quantities', async () => {
-    const { copy, rows, press, review } = open('en');
-    review('X-100\n4 x, x 4\nX-100; Milk\nX5');
-    expect(rows()[1]).toHaveTextContent(copy.noProduct);
-    for (const at of [0, 2, 3]) expect(rows()[at]).not.toHaveTextContent(copy.noProduct);
-    press(copy.import);
-    await waitFor(() => expect(sent()).toHaveLength(1));
-    expect(sent()[0].text).toBe('X-100\nX-100; Milk\nX5');
-  });
-
   it('that may be misread shows the original and stays marked with the ingredients only', () => {
     const { rows, onlyIngredients, review } = open('en');
     review('Milk 2 |\nEggs 10');
