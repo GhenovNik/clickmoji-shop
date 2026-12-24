@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useLocale, useTranslations } from 'next-intl';
 import type { Locale } from '@/i18n/config';
+import { consentQuestion, type ConsentQuestion } from '@/hooks/family/family-request';
 import { getPasswordValidationError } from '@/lib/validation/password';
 
 export interface User {
@@ -97,13 +98,30 @@ const updateUserAPI = async (
   return res.json();
 };
 
-const deleteUserAPI = async (userId: string, fallbackError: string) => {
+/** The person is in a family: the deletion takes something of it away and needs a consent. */
+class FamilyConsentNeeded extends Error {
+  constructor(readonly question: ConsentQuestion) {
+    super('Family consent needed');
+  }
+}
+
+const deleteUserAPI = async (
+  userId: string,
+  fallbackError: string,
+  familyConsent: string | null
+) => {
   const res = await fetch(`/api/users/${userId}`, {
     method: 'DELETE',
+    ...(familyConsent && {
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ familyConsent }),
+    }),
   });
 
   if (!res.ok) {
     const errorData = await res.json();
+    const question = consentQuestion(errorData);
+    if (question) throw new FamilyConsentNeeded(question);
     throw new Error(errorData.error || fallbackError);
   }
 
@@ -152,12 +170,13 @@ export function useUsers() {
 
   // Mutation for deleting user
   const deleteMutation = useMutation({
-    mutationFn: (userId: string) => deleteUserAPI(userId, t('useUsers.deleteFailed')),
+    mutationFn: ({ userId, consent }: { userId: string; consent: string | null }) =>
+      deleteUserAPI(userId, t('useUsers.deleteFailed'), consent),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['users'] });
     },
     onError: (error: Error) => {
-      alert(error.message);
+      if (!(error instanceof FamilyConsentNeeded)) alert(error.message);
     },
   });
 
@@ -183,11 +202,21 @@ export function useUsers() {
       return false;
     }
 
-    try {
-      await deleteMutation.mutateAsync(userId);
-      return true;
-    } catch (error) {
-      return false;
+    let consent: string | null = null;
+    for (;;) {
+      try {
+        await deleteMutation.mutateAsync({ userId, consent });
+        return true;
+      } catch (error) {
+        if (!(error instanceof FamilyConsentNeeded)) return false;
+        // Asked again when the family has changed since the last question.
+        const { consequences } = error.question;
+        const text = consequences
+          ? t(consequences.endsFamily ? 'familyDeletion.ends' : 'familyDeletion.keeps')
+          : t('familyDeletion.changed');
+        if (!confirm(text)) return false;
+        consent = error.question.consent;
+      }
     }
   };
 

@@ -1,45 +1,19 @@
 import { NextResponse } from 'next/server';
-import type { Messages } from '@/i18n/messages';
 import { requireUser } from '@/lib/auth-guards';
 import { getRequestLocale, getServerTranslator } from '@/lib/auth-security';
 import type { FamilyCaller } from './access';
-import {
-  FAMILY_ERROR_STATUS,
-  FamilyConsentError,
-  FamilyError,
-  type FamilyErrorCode,
-} from './errors';
+import { FAMILY_ERROR_STATUS, FAMILY_ERROR_TEXT, FamilyConsentError, FamilyError } from './errors';
 import { familyListsEnabled } from './switch';
-
-export const MEMBERSHIP_HEADER = 'x-family-membership';
+import { MEMBERSHIP_HEADER } from './protocol';
 
 const NO_STORE = { 'Cache-Control': 'private, no-store' };
-
-const ERROR_TEXT = {
-  FAMILY_OFF: 'off',
-  GUEST_ACCOUNT: 'guest',
-  FAMILY_NOT_FOUND: 'notFound',
-  ORGANIZER_ONLY: 'organizerOnly',
-  LIST_DELETE_FORBIDDEN: 'deleteForbidden',
-  ALREADY_MEMBER: 'alreadyMember',
-  INVITATION_INVALID: 'invitationInvalid',
-  CONSENT_REQUIRED: 'consentRequired',
-  LIST_EMPTY: 'listEmpty',
-  LIST_DRAFT: 'listDraft',
-  LIST_COMPLETED: 'listCompleted',
-  LIST_NOT_COMPLETED: 'listNotCompleted',
-  PRODUCT_NOT_FOUND: 'productNotFound',
-  VARIANT_MISMATCH: 'variantMismatch',
-  INVALID_REQUEST: 'invalid',
-  FAMILY_FAILED: 'failed',
-} as const satisfies Record<FamilyErrorCode, keyof Messages['family']['errors']>;
 
 /** The typed answer to a refusal. A consent refusal also carries what would be lost now. */
 export function familyErrorResponse(request: Request, error: FamilyError) {
   const t = getServerTranslator(getRequestLocale(request));
   return NextResponse.json(
     {
-      error: t(`family.errors.${ERROR_TEXT[error.code]}`),
+      error: t(`family.errors.${FAMILY_ERROR_TEXT[error.code]}`),
       code: error.code,
       ...(error instanceof FamilyConsentError && {
         consequences: error.consequences,

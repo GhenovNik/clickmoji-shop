@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from 'react';
 import { useTranslations } from 'next-intl';
+import { consentQuestion, type ConsentQuestion } from '@/hooks/family/family-request';
 import AccountSheet, { SheetButton, SheetError, sheetInputClassName } from './AccountSheet';
 import PasswordField from './PasswordField';
 import { readAccountError, useAccountErrorText, type AccountError } from './account-errors';
@@ -23,6 +24,10 @@ export default function DeleteAccountSheet({
   const [confirmation, setConfirmation] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<AccountError | null>(null);
+  // What the account takes with it from a family; the next press agrees to exactly that.
+  const [question, setQuestion] = useState<ConsentQuestion | null>(null);
+  const [asked, setAsked] = useState(false);
+  const tFamily = useTranslations('family.deletion');
   const phraseWord = t('delete.phraseWord');
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -35,9 +40,23 @@ export default function DeleteAccountSheet({
       const res = await fetch('/api/account', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(hasPassword ? { password: confirmation } : { confirmation }),
+        body: JSON.stringify({
+          ...(hasPassword ? { password: confirmation } : { confirmation }),
+          ...(question?.consent && { familyConsent: question.consent }),
+        }),
       });
       if (!res.ok) {
+        const refused = consentQuestion(
+          await res
+            .clone()
+            .json()
+            .catch(() => null)
+        );
+        if (refused) {
+          setAsked(question !== null);
+          setQuestion(refused);
+          return;
+        }
         setError(await readAccountError(res, { code: 'DELETE_FAILED' }));
         return;
       }
@@ -80,10 +99,20 @@ export default function DeleteAccountSheet({
             />
           </div>
         )}
+        {question && (
+          <SheetError>
+            {asked && <>{tFamily('changed')} </>}
+            {question.consequences && tFamily(question.consequences.endsFamily ? 'ends' : 'keeps')}
+          </SheetError>
+        )}
         {error && <SheetError>{errorText(error)}</SheetError>}
         <div className="space-y-2.5">
           <SheetButton type="submit" tone="danger" disabled={deleting || !confirmation.trim()}>
-            {deleting ? t('delete.submitting') : t('delete.submit')}
+            {deleting
+              ? t('delete.submitting')
+              : question?.consequences
+                ? tFamily('submit')
+                : t('delete.submit')}
           </SheetButton>
           <SheetButton tone="light" onClick={onClose} disabled={deleting}>
             {tCommon('cancel')}

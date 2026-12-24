@@ -8,6 +8,7 @@ import { useTranslations } from 'next-intl';
 import { useListsManagement } from '@/hooks/useListsManagement';
 import ListCard from '@/components/lists/ListCard';
 import CreateListModal from '@/components/lists/CreateListModal';
+import FamilySwitchTabs from '@/components/family/FamilySwitchTabs';
 import LoadFailed from '@/components/ui/LoadFailed';
 import { openModalFromTrigger } from '@/components/ui/Modal';
 
@@ -35,6 +36,8 @@ export default function ListsPage() {
         </h1>
         <p className="text-slate-600 font-normal">{t('listsPage.subtitle')}</p>
       </div>
+
+      <FamilySwitchTabs current="personal" />
 
       {view === 'failed' ? (
         <LoadFailed onRetry={retry} />

@@ -12,6 +12,7 @@ import { localizedName, namesOf } from '@/lib/catalog-name';
 import { LocalizedName } from '@/components/ui/LocalizedName';
 import { useLists } from '@/store/lists';
 import { useProductSelection } from '@/hooks/useProductSelection';
+import { useFamilyTarget } from '@/hooks/family/useFamilyTarget';
 import ProductCard from '@/components/products/ProductCard';
 import ProductSelectionBar from '@/components/products/ProductSelectionBar';
 import AddProductModal from '@/components/products/AddProductModal';
@@ -31,6 +32,8 @@ function ProductsPageContent() {
   const tCommon = useTranslations('common');
   const locale = useLocale();
   const queryClient = useQueryClient();
+  const tFamily = useTranslations('family.list');
+  const familyTarget = useFamilyTarget(searchParams);
 
   // Set active list from URL parameter
   useEffect(() => {
@@ -56,7 +59,7 @@ function ProductsPageContent() {
     toggleVariantFavorite,
     addToList,
     saveSelectionForLogin,
-  } = useProductSelection(categoryId);
+  } = useProductSelection(categoryId, familyTarget);
 
   // Without products the name comes from the categories: a category without products, or one that
   // failed to load, still has its own.
@@ -67,6 +70,8 @@ function ProductsPageContent() {
     (needsCategory ? categoriesQuery.data?.find(({ id }) => id === categoryId) : undefined);
   const categoryName = category ? localizedName(category, locale) : '';
   const isAuthenticated = Boolean(session?.user);
+  // Favourites and own products are personal: a family list takes neither.
+  const personal = isAuthenticated && !familyTarget;
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-6 pb-32">
@@ -100,7 +105,8 @@ function ProductsPageContent() {
             )}
           </h1>
 
-          {isAuthenticated && (
+          {familyTarget && <p className="text-sm text-gray-700">{tFamily('addingTo')}</p>}
+          {personal && (
             <button
               onClick={openModalFromTrigger(() => setIsModalOpen(true))}
               className="mt-4 bg-gradient-to-r from-purple-500 to-indigo-600 hover:from-purple-600 hover:to-indigo-700 text-white px-6 py-2 rounded-lg font-semibold transition-all flex items-center gap-2 mx-auto"
@@ -131,7 +137,7 @@ function ProductsPageContent() {
                   selectedVariantId={selectedVariants[product.id]}
                   isFavorite={favoriteProducts.has(product.id)}
                   favoriteVariantIds={favoriteVariants}
-                  showFavorite={isAuthenticated}
+                  showFavorite={personal}
                   onToggle={toggleProduct}
                   onSelectVariant={selectVariant}
                   onToggleFavorite={toggleFavorite}
@@ -141,7 +147,10 @@ function ProductsPageContent() {
         </div>
 
         <div className="text-center mt-8">
-          <Link href="/categories" className="text-blue-600 hover:text-blue-800 underline">
+          <Link
+            href={`/categories${familyTarget?.query ?? ''}`}
+            className="text-blue-600 hover:text-blue-800 underline"
+          >
             ← {t('shared.backToCategories')}
           </Link>
         </div>

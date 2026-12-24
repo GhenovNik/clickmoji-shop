@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
 import { useSessionVerificationPending } from '@/providers/QueryProvider';
@@ -9,10 +9,16 @@ import { useLocale, useTranslations } from 'next-intl';
 import { listsQueryKey, useActiveList } from './useListsQuery';
 import { useQueryView } from './useQueryView';
 import { queryKeys } from '@/lib/query-keys';
+import { useFamilyErrorText } from './family/useFamily';
+import { useAddFamilyItems } from './family/useFamilyList';
+import type { FamilyTarget } from './family/useFamilyTarget';
+import { FAMILY_LISTS_PATH } from '@/lib/family/protocol';
 import { refreshQueryCache } from '@/lib/refresh-query-cache';
 
 export type Product = {
   id: string;
+  /** False for a private product of this person. */
+  isGlobal?: boolean;
   name: string;
   nameEn: string;
   nameEs?: string | null;
@@ -117,7 +123,7 @@ const addToListAPI = async (
 
 const NO_PRODUCTS: Product[] = [];
 
-export function useProductSelection(categoryId: string) {
+export function useProductSelection(categoryId: string, familyTarget?: FamilyTarget | null) {
   const router = useRouter();
   const { data: session } = useSession();
   const sessionPending = useSessionVerificationPending();
@@ -149,7 +155,17 @@ export function useProductSelection(categoryId: string) {
     enabled: !!categoryId && !sessionPending,
   });
   const { isLoading: productsLoading, isError: productsError } = productsQuery;
-  const products = productsQuery.data ?? NO_PRODUCTS;
+  const visibleProducts = productsQuery.data ?? NO_PRODUCTS;
+  // A family list takes the shared catalogue only; the server refuses a private product too.
+  const products = useMemo(
+    () => (familyTarget ? visibleProducts.filter((one) => one.isGlobal) : visibleProducts),
+    [familyTarget, visibleProducts]
+  );
+  const addFamilyItems = useAddFamilyItems(
+    familyTarget?.membership ?? null,
+    familyTarget?.listId ?? ''
+  );
+  const familyErrorText = useFamilyErrorText();
   const loading = productsLoading || sessionPending;
   const queryView = useQueryView(productsQuery, productsKey, { empty: products.length === 0 });
 
@@ -313,7 +329,7 @@ export function useProductSelection(categoryId: string) {
       return;
     }
 
-    if (!activeListId) {
+    if (!familyTarget && !activeListId) {
       setAddError(t('selectListFirst'));
       return;
     }
@@ -330,10 +346,11 @@ export function useProductSelection(categoryId: string) {
 
     try {
       // This endpoint commits the entire validated batch or none of it.
-      await addToListAPI(activeListId, selectedItems);
+      if (familyTarget) await addFamilyItems(selectedItems);
+      else if (activeListId) await addToListAPI(activeListId, selectedItems);
     } catch (error) {
       console.error('Error adding items to list:', error);
-      setAddError(t('addProductsFailed'));
+      setAddError(familyTarget ? familyErrorText(error) : t('addProductsFailed'));
       return;
     } finally {
       addPending.current = false;
@@ -342,6 +359,10 @@ export function useProductSelection(categoryId: string) {
 
     setSelectedProducts(new Set());
     setSelectedVariants({});
+    if (familyTarget || !activeListId) {
+      router.push(`${FAMILY_LISTS_PATH}/${familyTarget?.listId ?? ''}`);
+      return;
+    }
     refreshQueryCache(queryClient, [listsQueryKey, queryKeys.list(activeListId)]);
     router.push(`/lists/${activeListId}`);
   };

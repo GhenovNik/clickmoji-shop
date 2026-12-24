@@ -13,8 +13,8 @@ import {
 } from './access';
 import { FamilyConsentError, FamilyError, type FamilyConsequences } from './errors';
 import { recordFamilyEvents } from './events';
+import { FAMILY_NAME_MAX_LENGTH } from './protocol';
 
-export const FAMILY_NAME_MAX_LENGTH = 60;
 export const INVITATION_HOURS = 24;
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');

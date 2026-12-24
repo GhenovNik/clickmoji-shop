@@ -1,3 +1,5 @@
+import type { Messages } from '@/i18n/messages';
+
 /** What a member may still lose, as the confirmation has to say it. No name of a family or a list. */
 export type FamilyConsequences = {
   /** Nobody else is in the family: it goes with its lists, journal and products. */
@@ -25,6 +27,26 @@ export const FAMILY_ERROR_STATUS = {
   FAMILY_FAILED: 500,
 } as const;
 export type FamilyErrorCode = keyof typeof FAMILY_ERROR_STATUS;
+
+/** The message of each refusal, for the answer of the server and for the screen. */
+export const FAMILY_ERROR_TEXT = {
+  FAMILY_OFF: 'off',
+  GUEST_ACCOUNT: 'guest',
+  FAMILY_NOT_FOUND: 'notFound',
+  ORGANIZER_ONLY: 'organizerOnly',
+  LIST_DELETE_FORBIDDEN: 'deleteForbidden',
+  ALREADY_MEMBER: 'alreadyMember',
+  INVITATION_INVALID: 'invitationInvalid',
+  CONSENT_REQUIRED: 'consentRequired',
+  LIST_EMPTY: 'listEmpty',
+  LIST_DRAFT: 'listDraft',
+  LIST_COMPLETED: 'listCompleted',
+  LIST_NOT_COMPLETED: 'listNotCompleted',
+  PRODUCT_NOT_FOUND: 'productNotFound',
+  VARIANT_MISMATCH: 'variantMismatch',
+  INVALID_REQUEST: 'invalid',
+  FAMILY_FAILED: 'failed',
+} as const satisfies Record<FamilyErrorCode, keyof Messages['family']['errors']>;
 
 /** A refusal of the family service. Thrown inside a transaction, so nothing of it is kept. */
 export class FamilyError extends Error {

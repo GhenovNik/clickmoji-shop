@@ -8,6 +8,8 @@ import { useSearchParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useLists } from '@/store/lists';
 import ProductSearch from '@/components/ProductSearch';
+import FamilyProductSearch from '@/components/family/FamilyProductSearch';
+import { useFamilyTarget } from '@/hooks/family/useFamilyTarget';
 import { CategoryCardSkeleton } from '@/components/ui/Skeleton';
 import { CategoryIcon } from '@/components/catalog/CategoryIcon';
 import { useCatalogCategories, type CatalogCategory } from '@/hooks/useCatalogCategories';
@@ -22,7 +24,9 @@ function CategoriesPageContent() {
   const searchParams = useSearchParams();
   const { setActiveList } = useLists();
   const t = useTranslations('catalog');
+  const tFamily = useTranslations('family.list');
   const locale = useLocale();
+  const familyTarget = useFamilyTarget(searchParams);
 
   // Set active list from URL parameter
   useEffect(() => {
@@ -37,21 +41,22 @@ function CategoriesPageContent() {
   const view = useQueryView(query, queryKeys.categories(), { empty: categories.length === 0 });
 
   // Prepare categories list with Favorites as first item (if user is logged in)
-  const displayCategories: CatalogCategory[] = session?.user
-    ? [
-        {
-          id: 'favorites',
-          name: t('categories.favorites'),
-          nameEn: t('categories.favorites'),
-          nameEs: t('categories.favorites'),
-          emoji: '',
-          isCustom: false,
-          imageUrl: null,
-          order: -1,
-        },
-        ...categories,
-      ]
-    : categories;
+  const displayCategories: CatalogCategory[] =
+    session?.user && !familyTarget
+      ? [
+          {
+            id: 'favorites',
+            name: t('categories.favorites'),
+            nameEn: t('categories.favorites'),
+            nameEs: t('categories.favorites'),
+            emoji: '',
+            isCustom: false,
+            imageUrl: null,
+            order: -1,
+          },
+          ...categories,
+        ]
+      : categories;
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-6">
@@ -65,7 +70,14 @@ function CategoriesPageContent() {
           <p className="text-gray-700 mb-6">{t('categories.subtitle')}</p>
 
           {/* Search */}
-          <ProductSearch />
+          {familyTarget ? (
+            <>
+              <p className="mb-3 text-sm text-gray-700">{tFamily('addingTo')}</p>
+              <FamilyProductSearch {...familyTarget} />
+            </>
+          ) : (
+            <ProductSearch />
+          )}
         </div>
 
         {/* Categories Grid */}
@@ -80,7 +92,11 @@ function CategoriesPageContent() {
               ? Array.from({ length: 8 }).map((_, i) => <CategoryCardSkeleton key={i} />)
               : displayCategories.map((category) => {
                   const listIdParam = searchParams.get('listId');
-                  const listQuery = listIdParam ? `?listId=${listIdParam}` : '';
+                  const listQuery = familyTarget
+                    ? familyTarget.query
+                    : listIdParam
+                      ? `?listId=${listIdParam}`
+                      : '';
                   const categoryName = localizedName(category, locale);
                   return (
                     <Link
