@@ -164,6 +164,7 @@ it('does not take "empty" for current when it was outdated while the query was o
   const { rerender, seen } = await showEmpty({ name: 'a' });
   rerender({ name: 'a', enabled: false });
   await invalidate('a');
+  await settle();
   answer.mockImplementation(never);
   seen.length = 0;
   rerender({ name: 'a', enabled: true });

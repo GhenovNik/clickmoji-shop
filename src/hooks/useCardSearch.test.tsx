@@ -152,6 +152,7 @@ describe.each([
   ])('a return before the pause of typing ends, the answer %s', async (_answer, next, status) => {
     const { result, rerender, seen } = await typeAnother();
     await outdate();
+    await settle();
     answers[url('тархун')] = next;
     seen.length = 0;
     rerender({ term: 'тархун' });
