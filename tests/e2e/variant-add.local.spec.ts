@@ -210,7 +210,7 @@ for (const failure of ['500', '403', 'network'] as const) {
     await page.touchscreen.tap(okArea.x, okArea.y);
     await expect(page).toHaveURL(`http://localhost:3136${path}`);
     expect(navigation.some((url) => new URL(url).pathname === '/history')).toBe(false);
-    // The selected chip shows the variant in the shopper's language only (AGE-2104 FR-7).
+    // The selected chip also includes its English hint in the accessible name.
     const selected = page.getByRole('button').filter({
       has: page.getByText('Яблоко Ханикрисп', { exact: true }),
     });

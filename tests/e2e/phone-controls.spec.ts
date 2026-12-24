@@ -45,6 +45,14 @@ const SHORT_NAMES = [
   { name: 'Картофель', nameEn: 'Potatoes', nameEs: 'Patatas' },
 ];
 
+const SHORT_VARIANT = {
+  id: 'short-variant',
+  name: 'Лимон',
+  nameEn: 'Lemon scent',
+  nameEs: 'Limón',
+  imageUrl: null,
+};
+
 async function phone(page: Page, width: number, locale: Locale) {
   await page.setViewportSize({ width, height: 740 });
   await page
@@ -181,7 +189,7 @@ for (const locale of LOCALES) {
     test('the variant chip leaves the name of the product free', async ({ page }) => {
       await mockAuthenticatedShopping(page);
       await page.route('**/api/products*', (route) =>
-        route.fulfill({ json: [PRODUCT, { ...PRODUCT, id: 'b' }] })
+        route.fulfill({ json: [PRODUCT, { ...PRODUCT, id: 'short', variants: [SHORT_VARIANT] }] })
       );
       for (const width of WIDTHS) {
         await phone(page, width, locale);
@@ -203,6 +211,49 @@ for (const locale of LOCALES) {
         // The card changes its size with a transition.
         await page.waitForTimeout(300);
         await check('with the variant');
+
+        const other = page.getByTestId('products-grid').locator('[aria-haspopup=dialog]').nth(1);
+        const empty = await boxOf(other);
+        await other.click();
+        await page.getByTestId('variant-card').click();
+        await expect(other).toHaveClass(/bg-green-500/);
+        await page.waitForTimeout(300);
+        for (const [picked, variant] of [
+          [chip, PRODUCT.variants[0]],
+          [other, SHORT_VARIANT],
+        ] as const) {
+          // The main name with the English one after it (AGE-1667); in English there is one name.
+          const names = {
+            ru: `${variant.name} ${variant.nameEn}`,
+            en: variant.nameEn,
+            es: `${variant.nameEs} ${variant.nameEn}`,
+          };
+          await expect.soft(picked).toHaveAccessibleName(names[locale]);
+          const box = await boxOf(picked);
+          expect
+            .soft(box.bottom - box.top, `${width}: one line`)
+            .toBeLessThanOrEqual(empty.bottom - empty.top + 0.5);
+          const [main, english] = await Promise.all(
+            (await picked.locator('span[lang]').all()).map(boxOf)
+          );
+          if (locale === 'en') expect.soft(english).toBeUndefined();
+          else {
+            expect.soft(english.left, `${width}: after the main name`).toBeGreaterThan(main.right);
+            expect.soft(english.right, `${width}: in the chip`).toBeLessThanOrEqual(box.right);
+            // Room for a letter and "…" at least.
+            expect.soft(english.right - english.left, `${width}: is seen`).toBeGreaterThan(13);
+          }
+        }
+        // The English name gives way first: a short main name stays whole.
+        expect
+          .soft(
+            await other
+              .locator('span[lang]')
+              .first()
+              .evaluate((element) => element.scrollWidth - element.clientWidth),
+            `${width}: main name`
+          )
+          .toBeLessThanOrEqual(0);
       }
     });
 
