@@ -73,16 +73,19 @@ function sameDraft(a: ProductDraft | undefined, b: ProductDraft | undefined): bo
  * `cards` are the current matches of the person's words; `draftCards` holds `[ru, en]` matches of
  * the draft's two names, and `suggestedCards` holds non-exact hints (such as `existingProductId`
  * from the AI). `parts` are the current matches of the parts of a composite line, only for the
- * import and only until the person says that the line is one product.
+ * import and only until the person says that the line is one product. `divided`: the AI made several
+ * products of the line, so its words name all of them together. A card with these words is only offered,
+ * and not even that when there is a draft: then the draft decides.
  */
 export function decide({
   name,
-  cards,
+  cards: found,
   parts,
   draft,
   draftCards,
   suggestedCards = [],
   confirmation,
+  divided = false,
 }: {
   name: string;
   cards: ProductCard[];
@@ -91,10 +94,12 @@ export function decide({
   draftCards?: [ProductCard[], ProductCard[]];
   suggestedCards?: ProductCard[];
   confirmation?: Confirmation;
+  divided?: boolean;
 }): Decision {
+  const cards = divided && draft ? [] : found;
   const exact = exactOnly(cards);
-  if (exact.length === 1) return { action: 'use', card: exact[0] };
-  if (exact.length > 1) return { action: 'choose', reason: 'exact', cards: exact };
+  if (exact.length === 1 && !divided) return { action: 'use', card: exact[0] };
+  if (exact.length > 0) return { action: 'choose', reason: 'exact', cards: exact };
 
   if (parts && parts.length > 0) {
     const partExact = parts.map(exactOnly);

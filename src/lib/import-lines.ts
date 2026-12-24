@@ -125,6 +125,8 @@ const MISREAD_WORD = /\p{L}\d+\p{L}|(?=\p{L}*\p{Script=Latin})(?=\p{L}*\p{Script
 /** "Neck of pork": the word between a cut and its animal. */
 const LINK = /^(?:of|del?)$/iu;
 const HAS_LETTER = /\p{L}/u;
+/** "4 x", "3x", "x": numbers and multiplication signs (Latin or Cyrillic) with nothing else beside them. */
+const ONLY_TIMES = /^(?=.*[x×\u0445])(?:[\p{N}\s.,;:/⁄~≈–—-]|(?<!\p{L})[x×\u0445])+$/iu;
 /** The words of a line are read without wide gaps, which would also make the patterns slow. */
 const readable = (text: string) => text.replace(LIST_MARKER, '').replace(/\s+/g, ' ');
 
@@ -193,6 +195,13 @@ function piecesOf(line: string): Pieces {
   let mask = cover(held, brackets, ' ');
   const tastes = matches(mask, EVERY_TO_TASTE);
   mask = cover(mask, tastes, TAKEN);
+  // "Milk; 4 x": a piece of its own is a quantity. The end of "Milk, x 4" is a bare count (`countsOf`).
+  const times = separated(line, 0).filter(
+    ({ start, end }) =>
+      ONLY_TIMES.test(line.slice(start, end)) &&
+      !(start > 0 && end === line.length && /\p{N}$/u.test(line))
+  );
+  mask = cover(mask, times, TAKEN);
   const bars = matches(mask, BARRED);
   mask = cover(mask, bars, TAKEN);
   const measured = quantityRanges(mask);
@@ -201,7 +210,10 @@ function piecesOf(line: string): Pieces {
     measured.map(({ start, stop }) => ({ start, end: stop })),
     TAKEN
   );
-  const quantities = [...bars.map((bar) => ({ ...bar, stop: bar.end })), ...measured];
+  const quantities = [
+    ...[...times, ...bars].map((range) => ({ ...range, stop: range.end })),
+    ...measured,
+  ];
   const outside = brackets.filter(
     ({ start }) => !quantities.some((quantity) => start >= quantity.start && start < quantity.end)
   );
@@ -577,9 +589,11 @@ const namesProduct = (piece: string) =>
 
 // "---", "=====", an empty checkbox: signs that only separate.
 const SEPARATORS = new RegExp(`^[\\p{P}\\p{Z}\\p{C}=~\u2500-\u257F${BULLETS}]*$`, 'u');
-/** "2 |", "500 g": a number or a sign without a product; the window shows such a line as left out. */
+/** "2 |", "500 g", "x": a number or a sign without a product; the window shows such a line as left out. */
 export const isWithoutProduct = (text: string) =>
-  /[\p{N}\p{S}]/u.test(text) && !SEPARATORS.test(text) && !namesProduct(text);
+  (/[\p{N}\p{S}]/u.test(text) || ONLY_TIMES.test(readable(text))) &&
+  !SEPARATORS.test(text) &&
+  !namesProduct(text);
 
 /** The products a line may stand for, as ranges of it. */
 function partRanges(text: string): Array<TextRange & { shared: boolean }> {

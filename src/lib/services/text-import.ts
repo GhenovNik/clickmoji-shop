@@ -146,7 +146,7 @@ export async function planLines(context: ImportContext, tasks: LineTask[]): Prom
   );
 
   const split = tasks.map(({ line, choice }, index) =>
-    choice?.single ? [] : partsBeside(line, found[index].cards)
+    choice?.single || choice?.divided ? [] : partsBeside(line, found[index].cards)
   );
   const partsFound = await searchNames(
     search,
@@ -155,13 +155,14 @@ export async function planLines(context: ImportContext, tasks: LineTask[]): Prom
   let offset = 0;
   return tasks.map((task, index) => {
     const parts = partsFound.slice(offset, (offset += split[index].length));
-    const { draft, confirmation } = task.choice ?? {};
+    const { draft, confirmation, divided } = task.choice ?? {};
     const decision = decide({
       name: task.line.name,
       ...found[index],
       ...(parts.length > 0 && { parts: parts.map(({ cards }) => cards) }),
       draft,
       confirmation,
+      divided,
     });
     return { ...task, decision, picked: pickedCard(task) };
   });
@@ -274,11 +275,11 @@ export async function writePlan(
         }
         if (decision.action === 'create') {
           // Search again under the lock: an earlier line or another request may have created it.
-          const { draft, confirmation } = task.choice ?? {};
+          const { draft, confirmation, divided } = task.choice ?? {};
           const search: Search = (terms) =>
             searchManyProducts({ terms, userId: user.id, locale, db: tx });
           const [found] = await searchNames(search, [{ part: task.line, draft: decision.draft }]);
-          decision = decide({ name: task.line.name, ...found, draft, confirmation });
+          decision = decide({ name: task.line.name, ...found, draft, confirmation, divided });
         }
         switch (decision.action) {
           case 'use':
@@ -413,6 +414,7 @@ export async function proposeParsed(
       suggestedCards: suggested,
       // The person rejected these cards before the draft existed; a draft is still only proposed.
       confirmation: confirmation && { ...confirmation, ...(draft && { draft }) },
+      divided: task.choice?.divided,
     });
     if (decision.action === 'use') return issue(task, 'exact', [decision.card], extra);
     if (decision.action === 'choose') return issue(task, decision.reason, decision.cards, extra);
