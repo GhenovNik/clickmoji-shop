@@ -133,6 +133,21 @@ describe('a line without a product name', () => {
     ...['2 |', '12', '½', '500 g', '2 шт', '2 uds', '|', '🥛', '2 |, 500 g'],
     ...['4 x', '3x', 'x 4', 'x', 'X', '×', '4 ×', '4 \u0445', '3\u0425', '\u0445'],
     ...['- 4 x', '1. x', '1/2 x', '2–3 x', '1,5 x', '~4 x', '4 x.', '4 x, 3x', '2 x 3 x'],
+    ...[
+      'x4',
+      '\u04454',
+      '×5',
+      'X 4',
+      '4X',
+      '4 x x 4',
+      'x x',
+      'x, x',
+      '4 x 3',
+      '- x 4',
+      '4 x,',
+      'x 2–3',
+    ],
+    ...['4 x, x 4', 'x 4, x 4', 'x 4; 3x', '4 x; 5; x 4', '500 g, x 4', 'x 4, 500 g'],
   ])('"%s" is in sight, marked, left out for good and never sent', (text) => {
     const rows = rowsOf(['Milk', text, 'Bread 1 pc']);
     expect(rows.map(({ source }) => source)).toEqual(['Milk', text, 'Bread 1 pc']);
@@ -192,8 +207,60 @@ describe('a multiplication sign', () => {
     ['Milk 2 l; x', 'Milk', '2 l, x'],
     // As before: the count at the end.
     ['Milk, x 4', 'Milk', '4'],
+    ['Milk, x 4.', 'Milk', '4'],
+    ['Milk; x 4;', 'Milk', '4'],
+    ['Milk, x 4, 500 g', 'Milk', '4, 500 g'],
+    ['Milk; - x', 'Milk', '- x'],
   ])('in a piece of "%s" is a note of the only product', (text, name, note) => {
     expect(parseImportLine(text)).toMatchObject({ name, note, parts: [] });
+  });
+
+  // A dash, a slash, a full stop or a colon beside the sign, and a capital sign with a number right
+  // behind it: the name or the code of a product.
+  it.each([
+    ['X-100', 'X-100'],
+    ['x-100', 'X-100'],
+    ['X–100', 'X–100'],
+    ['X - 100', 'X', '100'],
+    ['X/2', 'X/2'],
+    ['X.5', 'X.5'],
+    ['X:3', 'X:3'],
+    ['4-x', '4-x'],
+    ['100-X', '100-X'],
+    ['X5', 'X5'],
+    ['X100', 'X100'],
+    ['\u04255', '\u04255'],
+    ['4x4', '4x4', '4x4'],
+    ['x86-64', 'X86-64'],
+  ])('in "%s" may be a name, so the line is a product as before', (code, name, note?: string) => {
+    const products = (text: string) =>
+      parseImportLine(text).parts.map((one) => [one.name, one.note]);
+    const [own, milk, bread] = [
+      [name, note],
+      ['Milk', undefined],
+      ['Bread', undefined],
+    ];
+    expect(parseImportLine(code)).toMatchObject({ name, parts: [] });
+    expect(parseImportLine(code).note).toBe(note);
+    expect(products(`${code}; Milk`)).toEqual([own, milk]);
+    expect(products(`${code}, Milk, Bread`)).toEqual([own, milk, bread]);
+    for (const text of [code, `${code}; Milk`, `${code}, Milk, Bread`]) {
+      expect(isWithoutProduct(text)).toBe(false);
+      for (const only of [false, true]) {
+        const [row] = showRows(rowsOf([text]), only);
+        expect(row).toMatchObject({ out: false, unnamed: false });
+        expect(rowsToSend([row])).toEqual([{ text }]);
+      }
+    }
+  });
+
+  it('is looked for in a bounded time', () => {
+    const started = performance.now();
+    for (const piece of ['x 4 ', '4 x ', 'x ', '1 ', '1 000 ', '4 x 3 ', '1/2 - ', '~ ']) {
+      parseImportLine(`${piece.repeat(240).slice(0, 960)}y`);
+    }
+    // About 0.1 s; the rest is for a busy machine.
+    expect(performance.now() - started).toBeLessThan(3_000);
   });
 
   it('beside a name is read as before', () => {

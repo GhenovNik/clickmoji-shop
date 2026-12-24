@@ -475,6 +475,16 @@ describe('a row', () => {
     expect(sent()[0].text).toBe('Milk\n4 x eggs\nBread 1 pc');
   });
 
+  it('with the code of a product is sent beside a line of quantities', async () => {
+    const { copy, rows, press, review } = open('en');
+    review('X-100\n4 x, x 4\nX-100; Milk\nX5');
+    expect(rows()[1]).toHaveTextContent(copy.noProduct);
+    for (const at of [0, 2, 3]) expect(rows()[at]).not.toHaveTextContent(copy.noProduct);
+    press(copy.import);
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0].text).toBe('X-100\nX-100; Milk\nX5');
+  });
+
   it('that may be misread shows the original and stays marked with the ingredients only', () => {
     const { rows, onlyIngredients, review } = open('en');
     review('Milk 2 |\nEggs 10');
