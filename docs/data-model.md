@@ -9,7 +9,7 @@ Source of truth: `prisma/schema.prisma`.
 - `id`, `email`, `name`, `image`, `role`
 - `password` is stored as a bcrypt hash (created in registration handler)
 - `emailVerified` is nullable and used by verification-gated sign-in
-- `createdProductsCount` tracks non-admin smart-created custom products
+- `createdProductsCount` counts private products created by smart-create and confirmed imports, without a lifetime cap
 - Relations: `lists`, `favorites`, `histories`, `aiUsage`, `importRequests`
 
 ### EmailVerificationToken

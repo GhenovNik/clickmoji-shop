@@ -24,8 +24,6 @@ import {
   createProductFromDraft,
   decideByName,
   lockProductCreation,
-  PRODUCT_CREATION_LIMIT,
-  ProductCreationLimitError,
   readConfirmation,
   readDraft,
   readDraftName,
@@ -46,7 +44,7 @@ export async function POST(request: Request) {
 
     const dbUser = await prisma.user.findUnique({
       where: { id: session.user.id },
-      select: { id: true, role: true, createdProductsCount: true, isGuest: true },
+      select: { id: true, role: true, isGuest: true },
     });
 
     if (!dbUser) {
@@ -132,10 +130,6 @@ export async function POST(request: Request) {
     const confirmed =
       first.action === 'create' || (first.action === 'analyze' && first.confirmed === true);
     if (!confirmed) return answer(first, draft);
-
-    if (dbUser.role !== 'ADMIN' && dbUser.createdProductsCount >= PRODUCT_CREATION_LIMIT) {
-      throw new ProductCreationLimitError('Product creation limit reached');
-    }
 
     // Searches once more under the lock: the AI names may match a card, and another request may
     // have created the same product since the first search.
@@ -265,12 +259,6 @@ export async function POST(request: Request) {
   } catch (error) {
     if (error instanceof AiInputTooLargeError) {
       return NextResponse.json({ error: t('api.products.payloadTooLarge') }, { status: 413 });
-    }
-    if (error instanceof ProductCreationLimitError) {
-      return NextResponse.json(
-        { error: t('api.products.creationLimitReached', { limit: PRODUCT_CREATION_LIMIT }) },
-        { status: 403 }
-      );
     }
     console.error('Error in smart product creation:', textAiErrorLog(error));
     return NextResponse.json({ error: t('api.products.createFailed') }, { status: 500 });
