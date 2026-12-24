@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { readFileSync } from 'node:fs';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 // AGE-2111: the path of an own photo has its token, so it is only in the profile of its owner.
@@ -37,7 +38,7 @@ import { PUT } from '@/app/api/users/[userId]/route';
 import { GET } from '@/app/api/users/route';
 import { exportAccountData, getAccountProfile } from './account';
 import { authOptions } from './auth';
-import { imageWithoutPhoto, isPhotoPath } from './avatars';
+import { imageWithoutPhoto, isPhotoPath, photoPath } from './avatars';
 
 const put = (body: object) =>
   PUT(new Request('http://localhost/api/users/a', { method: 'PUT', body: JSON.stringify(body) }), {
@@ -92,4 +93,10 @@ it('knows the path of a photo', () => {
   for (const other of [null, undefined, '', '/avatars/egg.webp', 'https://lh3.example/photo/a'])
     expect(isPhotoPath(other)).toBe(false);
   expect(imageWithoutPhoto(undefined)).toBeNull();
+});
+
+it('the check of a backup looks for the same path', () => {
+  const sql = readFileSync('scripts/backup/container/photo-references.sql', 'utf8');
+  const paths = [...sql.matchAll(/''(\/[^']*)''/g)].map(([, path]) => path);
+  expect(paths).toEqual([photoPath(''), photoPath('')]);
 });

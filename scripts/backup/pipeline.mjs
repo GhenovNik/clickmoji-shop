@@ -26,6 +26,7 @@ import {
   BUILD_TIMEOUT_MS,
   DROP_THRESHOLD_PERCENT,
   EXIT,
+  MESSAGES,
   META_DIR,
   TEMP_MARKER,
   TEMP_PREFIX,
@@ -35,9 +36,11 @@ import {
 import {
   compareIdentities,
   findDrops,
+  listedDrops,
   parseCounts,
   parseIdentities,
   parseMigration,
+  parsePhotoReferences,
   RetentionListError,
   retentionTableNames,
 } from './compare.mjs';
@@ -315,6 +318,7 @@ async function executeBackup({
   let identities;
   let migration;
   let counts;
+  let brokenPhotos;
   let archiveDatabase;
   try {
     const sourceDir = path.join(reportDir, 'source');
@@ -326,6 +330,10 @@ async function executeBackup({
     identities = parseIdentities(readFileSync(path.join(restoredDir, 'identities.tsv'), 'utf8'));
     migration = parseMigration(readFileSync(path.join(restoredDir, 'migration.txt'), 'utf8'));
     counts = parseCounts(readFileSync(path.join(restoredDir, 'counts.tsv'), 'utf8'));
+    brokenPhotos = parsePhotoReferences(
+      readFileSync(path.join(restoredDir, 'photo-references.txt'), 'utf8'),
+      identities.has('public.users')
+    );
     archiveDatabase = backupDatabaseName(
       readFileSync(path.join(restoredDir, 'archive.list'), 'utf8')
     );
@@ -345,11 +353,22 @@ async function executeBackup({
     if (!identities.has(table)) throw new StepError('retentionTables', EXIT.failed);
   }
 
+  // The table of own photos may lose any number of rows, but a person whose picture is still such a
+  // photo must have it: that is damage and not a choice. allowRowDrop does not accept it.
+  if (brokenPhotos > 0) {
+    throw new StepError(
+      'photoReferences',
+      EXIT.failed,
+      `${MESSAGES.photoReferences} (${brokenPhotos})`
+    );
+  }
+
   const previous = latestCounts(initialPreflight.entries);
   const drops = previous ? findDrops(previous, counts, DROP_THRESHOLD_PERCENT, retentionNames) : [];
   if (drops.length > 0 && !allowRowDrop) {
     throw new StepError('drop', EXIT.suspicious);
   }
+  const expectedDrops = previous ? listedDrops(previous, counts, retentionNames) : [];
 
   let sourceToPublish = dumpFile;
   if (config.encrypt) {
@@ -425,6 +444,7 @@ async function executeBackup({
     counts: Object.fromEntries(counts),
     flagged: [],
     ...(drops.length > 0 ? { confirmedRowDrops: drops.map((drop) => drop.table) } : {}),
+    ...(expectedDrops.length > 0 ? { listedRowDrops: expectedDrops } : {}),
   };
   if (!lock.held()) throw new StepError('busy', EXIT.busy);
   publish({
@@ -533,6 +553,7 @@ async function executeBackup({
     pruned,
     waitingForConfirmation,
     waitingNote,
+    tablesWithFewerRows: retained ? expectedDrops.length : 0,
   };
 }
 
@@ -598,7 +619,8 @@ export async function removeTemp(tempDir, docker, remove = hostRemove) {
 }
 
 function classify(error) {
-  if (error instanceof StepError) return { ok: false, key: error.key, exit: error.exit };
+  if (error instanceof StepError)
+    return { ok: false, key: error.key, exit: error.exit, detail: error.detail };
   if (error instanceof Interrupted)
     return { ok: false, key: 'interrupted', exit: EXIT.interrupted };
   return { ok: false, key: 'internal', exit: EXIT.failed };

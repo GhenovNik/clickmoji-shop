@@ -30,10 +30,11 @@ import { appendStatus, formatStatusLine } from './status.mjs';
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 export class StepError extends Error {
-  constructor(key, exit) {
+  constructor(key, exit, detail = undefined) {
     super(key);
     this.key = key;
     this.exit = exit;
+    this.detail = detail; // replaces the fixed text of the key
   }
 }
 

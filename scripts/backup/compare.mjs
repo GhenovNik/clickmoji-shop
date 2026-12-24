@@ -66,6 +66,16 @@ export function parseCounts(text) {
   return map;
 }
 
+// The report of container/photo-references.sql: how many people have a picture that leads to an own
+// photo which the restored copy does not have. `no-users` is an answer only for a database without
+// that table. Everything else, an empty report too, is a failed check and never «none».
+export function parsePhotoReferences(text, hasUsers) {
+  const value = text.endsWith('\n') ? text.slice(0, -1) : text;
+  if (!hasUsers && value === 'no-users') return 0;
+  if (!hasUsers || !/^\d{1,15}$/.test(value)) throw new ReportError('photo references: bad value');
+  return Number(value);
+}
+
 // Returns the list of differences; an empty list means the identities match.
 export function compareIdentities(source, restored) {
   const problems = [];
@@ -77,6 +87,14 @@ export function compareIdentities(source, restored) {
     if (!source.has(table)) problems.push(`extra:${table}`);
   }
   return problems;
+}
+
+// Listed tables (retention-tables.mjs) with fewer rows than in the previous good copy. Nothing is
+// refused for this; it is only written down.
+export function listedDrops(previous, current, listed) {
+  return [...listed]
+    .map((table) => ({ table, before: previous.get(table) ?? 0, after: current.get(table) ?? 0 }))
+    .filter(({ before, after }) => after < before);
 }
 
 // Tables whose count fell by more than the threshold against the previous good copy. Tables named in

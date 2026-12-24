@@ -375,8 +375,11 @@ describe('the table of own photos (AGE-2111)', () => {
         FAKE_COUNTS: JSON.stringify({ 'public.import_requests': 5, ...counts }),
         ...options.extra,
       },
-      NOW,
-      { retentionTables: options.list ?? RETENTION_TABLES }
+      options.now ?? NOW,
+      {
+        retentionTables: options.list ?? RETENTION_TABLES,
+        allowRowDrop: options.allowRowDrop ?? false,
+      }
     );
   const seed = (counts) =>
     seedBackups(sandbox.backupDir, 2, {
@@ -398,9 +401,72 @@ describe('the table of own photos (AGE-2111)', () => {
         readFileSync(path.join(sandbox.backupDir, 'meta', `${NEW_NAME}.json`), 'utf8')
       );
       assert.equal(meta.counts[PHOTOS], after, 'the loss is still written down');
+      assert.deepEqual(meta.listedRowDrops, [{ table: PHOTOS, before, after }]);
+      assert.equal(result.tablesWithFewerRows, 1);
       assert.equal('confirmedRowDrops' in meta, false);
     });
   }
+
+  // Two copies are kept, so two accepted runs in a row remove both copies that were there before.
+  const twoRuns = async (counts, options = {}) => {
+    const results = [];
+    for (const day of [0, 1]) {
+      const now = new Date(NOW.getTime() + day * 86_400_000);
+      results.push(await run(counts, { ...options, now }));
+    }
+    return results;
+  };
+  const broken = (count) => ({ extra: { FAKE_PHOTO_REFERENCES: `${count}\n` } });
+
+  for (const [title, before, after, options] of [
+    ['the last photo is gone', 1, 0, broken(1)],
+    ['a photo of two is gone', 2, 1, broken(1)],
+    ['the number of the photos is the same', 2, 2, broken(2)],
+    ['the row drop is allowed', 1, 0, { ...broken(1), allowRowDrop: true }],
+  ]) {
+    it(`a picture that leads to no photo stops two copies in a row: ${title}`, async () => {
+      const old = seed({ [USERS]: 100, [PHOTOS]: before });
+      const count = Number(options.extra.FAKE_PHOTO_REFERENCES);
+      for (const result of await twoRuns({ [USERS]: 100, [PHOTOS]: after }, options)) {
+        assert.equal(result.key, 'photoReferences');
+        assert.equal(result.exit, EXIT.failed);
+        assert.equal(result.saved, false);
+      }
+      assert.deepEqual(listCopies(sandbox.backupDir).sort(), [...old].sort());
+      const lines = readStatus(sandbox).trimEnd().split('\n');
+      assert.deepEqual(
+        lines.map((line) => line.split('\t').slice(1)),
+        Array(2).fill(['failed', `${MESSAGES.photoReferences} (${count})`])
+      );
+    });
+  }
+
+  it('the same numbers without a broken reference go on, and both old copies leave', async () => {
+    const old = seed({ [USERS]: 100, [PHOTOS]: 1 });
+    for (const result of await twoRuns({ [USERS]: 100, [PHOTOS]: 0 }))
+      assert.equal(result.exit, EXIT.ok);
+    const kept = listCopies(sandbox.backupDir);
+    assert.equal(kept.length, 2);
+    assert.deepEqual(
+      kept.filter((name) => old.includes(name)),
+      []
+    );
+  });
+
+  for (const report of ['missing', '', '\n', 'no-users\n', '-1\n', '0\n0\n', ' 0\n', 'null\n']) {
+    it(`an answer of the check that is not a number is a failure: ${JSON.stringify(report)}`, async () => {
+      const old = seed({ [USERS]: 100, [PHOTOS]: 1 });
+      const extra = { FAKE_PHOTO_REFERENCES: report };
+      const result = await run({ [USERS]: 100, [PHOTOS]: 1 }, { extra, allowRowDrop: true });
+      assert.equal(result.key, 'verify');
+      assert.deepEqual(listCopies(sandbox.backupDir).sort(), [...old].sort());
+    });
+  }
+
+  it('a number for a database without users is not an answer either', async () => {
+    const result = await runWithFake(sandbox, db, { FAKE_PHOTO_REFERENCES: '0\n' });
+    assert.equal(result.key, 'verify');
+  });
 
   it('without the entry one person would stop every copy', async () => {
     seed({ [USERS]: 100, [PHOTOS]: 1 });

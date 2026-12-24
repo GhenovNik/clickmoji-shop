@@ -61,7 +61,8 @@ export const EXIT = Object.freeze({
 });
 
 // Fixed, sanitized status texts. They never contain a database address, a
-// credential, a table name or a row count; docker stderr is never echoed.
+// credential, a table name or a row count; docker stderr is never echoed. The only number
+// that is added to one is that of the broken references (photoReferences).
 export const MESSAGES = Object.freeze({
   docker: 'сбой: docker недоступен',
   image: 'сбой: не удалось получить образ',
@@ -73,6 +74,7 @@ export const MESSAGES = Object.freeze({
   verify: 'сбой: проверка не пройдена',
   retentionTables: 'сбой: ошибка в списке таблиц со сроком хранения',
   drop: 'сбой: число строк упало более чем на 20%',
+  photoReferences: 'сбой: у пользователей указаны фото, которых нет в копии',
   encrypt: 'сбой: шифрование не удалось',
   publish: 'сбой: публикация не удалась',
   confirmTarget: 'сбой: копия для подтверждения отсутствует или не подходит',

@@ -12,7 +12,8 @@ import { buildImageArgs, CONTAINER_DIR, DockerRunner } from '../docker.mjs';
 import { Ledger } from '../ledger.mjs';
 import { removeTemp } from '../pipeline.mjs';
 import { libpqEnv, LIBPQ_ENV_NAMES } from '../config.mjs';
-import { EXIT, LEDGER_NAME, POSTGRES_BASE_IMAGE, TOOLS_IMAGE } from '../constants.mjs';
+import { EXIT, LEDGER_NAME, MESSAGES, POSTGRES_BASE_IMAGE, TOOLS_IMAGE } from '../constants.mjs';
+import { RETENTION_TABLES } from '../retention-tables.mjs';
 import { listCopies, lockIsFree, makeSandbox, readStatus, seedBackups } from './helpers.mjs';
 
 const enabled = process.env.CLICKMOJI_BACKUP_INTEGRATION === '1';
@@ -482,6 +483,117 @@ describe(
         assertConfigError(run());
         assertConfigError(run('--allow-row-drop'));
         assert.deepEqual(files(), before, 'the copies are unchanged');
+      } finally {
+        own.cleanup();
+      }
+    });
+
+    it('AGE-2111 real docker: a picture that leads to no own photo stops the copy', () => {
+      // The list in use: the photos may lose rows, the pictures of the users may not lose a photo.
+      const own = makeSandbox({ retentionTables: RETENTION_TABLES });
+      const database = 'photos';
+      const sql = (text, db = database) => {
+        const result = docker(
+          ['exec', '-i', container, 'psql', '-U', 'postgres', '-d', db, '-v', 'ON_ERROR_STOP=1'],
+          { input: text }
+        );
+        assert.equal(result.status, 0, result.stderr);
+      };
+      const url = new URL(state.url);
+      url.pathname = `/${database}`;
+      const env = {
+        PATH: process.env.PATH,
+        TMPDIR: own.tmp,
+        DATABASE_URL: url.href,
+        BACKUP_DIR: own.backupDir,
+        BACKUP_STATUS_FILE: own.statusFile,
+        BACKUP_RETENTION_COUNT: '2',
+      };
+      const run = (...args) => {
+        spawnSync('sleep', ['1.1']); // the name of a copy has the second
+        return spawnSync(process.execPath, [own.cli, ...args], { env, encoding: 'utf8' });
+      };
+      const token = (letter) => letter.repeat(43);
+      const image = (end) => `'/api/account/photo/${end}'`;
+      // Two people with photos and three without; every case starts from here.
+      const reset = `
+        DELETE FROM user_avatar_photos;
+        UPDATE users SET image = '/avatars/egg.webp';
+        UPDATE users SET image = NULL WHERE id = 'e';
+        UPDATE users SET image = ${image(token('A'))} WHERE id = 'a';
+        UPDATE users SET image = ${image(token('B'))} WHERE id = 'b';
+        INSERT INTO user_avatar_photos VALUES ('a', '${token('A')}', '\\x01'), ('b', '${token('B')}', '\\x02');`;
+      const accepted = (result) =>
+        assert.equal(result.status, EXIT.ok, result.stdout + result.stderr);
+
+      try {
+        sql(`CREATE DATABASE ${database}`, 'postgres');
+        sql(`
+          CREATE TABLE users (id text PRIMARY KEY, image text);
+          INSERT INTO users SELECT unnest(ARRAY['a', 'b', 'c', 'd', 'e']);
+          CREATE TABLE user_avatar_photos (
+            "userId" text PRIMARY KEY REFERENCES users ON DELETE CASCADE,
+            token text NOT NULL UNIQUE, bytes bytea NOT NULL);
+          CREATE TABLE import_requests (id serial PRIMARY KEY);
+          CREATE TABLE _prisma_migrations (
+            migration_name varchar(255) NOT NULL, finished_at timestamptz, rolled_back_at timestamptz);
+          INSERT INTO _prisma_migrations VALUES ('20261224060000_add_user_avatar_photos', now(), NULL);
+          ${reset}`);
+        accepted(run());
+        accepted(run());
+        const good = listCopies(own.backupDir).sort();
+        assert.equal(good.length, 2);
+
+        for (const [title, change, count, ...args] of [
+          ['one row is gone', `DELETE FROM user_avatar_photos WHERE "userId" = 'a'`, 1],
+          ['all rows are gone', 'DELETE FROM user_avatar_photos', 2, '--allow-row-drop'],
+          [
+            'another token',
+            `UPDATE user_avatar_photos SET token = '${token('C')}' WHERE "userId" = 'a'`,
+            1,
+          ],
+          [
+            'the photo of somebody else',
+            `UPDATE users SET image = ${image(token('B'))} WHERE id = 'a'`,
+            1,
+          ],
+          [
+            'the row belongs to somebody else',
+            `UPDATE user_avatar_photos SET "userId" = 'c' WHERE "userId" = 'a'`,
+            1,
+          ],
+          ['a damaged end', `UPDATE users SET image = left(image, -1) WHERE id = 'a'`, 1],
+          ['no end', `UPDATE users SET image = ${image('')} WHERE id = 'a'`, 1],
+          [
+            'a host before the path',
+            `UPDATE users SET image = 'https://h.invalid' || image WHERE id = 'a'`,
+            1,
+          ],
+        ]) {
+          sql(`${reset}\n${change};`);
+          const result = run(...args);
+          assert.equal(result.status, EXIT.failed, `${title}: ${result.stdout}${result.stderr}`);
+          assert.equal(result.stdout, `backup: ${MESSAGES.photoReferences} (${count})\n`, title);
+          assert.deepEqual(listCopies(own.backupDir).sort(), good, title);
+          const visible = `${result.stdout}${result.stderr}${readStatus(own)}`;
+          assert.doesNotMatch(visible, /AAAA|BBBB|CCCC|account\/photo/, title);
+        }
+
+        // What people do: a character instead of the photo, then the account itself is deleted.
+        sql(`${reset}
+          DELETE FROM user_avatar_photos WHERE "userId" = 'a';
+          UPDATE users SET image = '/avatars/milk.webp' WHERE id = 'a';`);
+        const chosen = run();
+        accepted(chosen);
+        assert.match(chosen.stdout, /fewer rows in 1 listed table/);
+        sql(`DELETE FROM users WHERE id = 'b';`);
+        accepted(run());
+        const kept = listCopies(own.backupDir);
+        assert.equal(kept.filter((name) => good.includes(name)).length, 0, 'the rotation goes on');
+        const meta = JSON.parse(
+          readFileSync(path.join(own.backupDir, 'meta', `${kept.sort().at(-1)}.json`), 'utf8')
+        );
+        assert.equal(meta.counts['public.user_avatar_photos'], 0);
       } finally {
         own.cleanup();
       }

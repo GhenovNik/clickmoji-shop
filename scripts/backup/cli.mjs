@@ -177,8 +177,13 @@ export async function main(env = process.env, argv = process.argv.slice(2)) {
       : result.waitingForConfirmation
         ? `backup: ok ${result.name} verify=${result.verify} decrypt=unconfirmed (${waitingNote})`
         : `backup: ok ${result.name} verify=${result.verify}`
-    : `backup: ${MESSAGES[result.key]}`;
+    : `backup: ${result.detail ?? MESSAGES[result.key]}`;
   process.stdout.write(`${summary}\n`);
+  if (result.ok && result.tablesWithFewerRows > 0) {
+    process.stdout.write(
+      `backup: fewer rows in ${result.tablesWithFewerRows} listed table(s), see listedRowDrops in meta/${result.name}.json\n`
+    );
+  }
   if (!result.statusWritten) {
     process.stdout.write(`backup: ${MESSAGES[result.saved ? 'statusSaved' : 'status']}\n`);
   }

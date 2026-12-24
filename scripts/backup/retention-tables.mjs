@@ -17,7 +17,8 @@ export const RETENTION_TABLES = [
   },
   {
     // One row per person with an own photo. While few people have one, a single person who goes back
-    // to a character is already more than 20% of the table.
+    // to a character is already more than 20% of the table. A picture that still leads to a photo
+    // without a row is refused separately (container/photo-references.sql).
     table: 'public.user_avatar_photos',
     deletedBy: 'user',
     // FR-12, FR-15
