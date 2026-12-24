@@ -7,6 +7,7 @@ import {
   rateLimitResponse,
 } from '@/lib/auth-security';
 import { exportAccountData } from '@/lib/account';
+import { logFailure } from '@/lib/log-failure';
 
 export async function GET(request: Request) {
   const locale = getRequestLocale(request);
@@ -40,7 +41,7 @@ export async function GET(request: Request) {
       },
     });
   } catch (error) {
-    console.error('Error exporting account data:', error);
+    logFailure('Error exporting account data:', error);
     return NextResponse.json({ error: t('api.account.exportFailed') }, { status: 500 });
   }
 }

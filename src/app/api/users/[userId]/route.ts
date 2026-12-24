@@ -6,6 +6,7 @@ import { requireAdmin } from '@/lib/auth-guards';
 import bcrypt from 'bcryptjs';
 import { getRequestLocale, normalizeEmail } from '@/lib/auth-security';
 import { getPasswordValidationError } from '@/lib/validation/password';
+import { logFailure } from '@/lib/log-failure';
 
 export async function PUT(request: Request, { params }: { params: Promise<{ userId: string }> }) {
   try {
@@ -91,7 +92,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ user
 
     return NextResponse.json({ ...user, image: imageWithoutPhoto(user.image) });
   } catch (error) {
-    console.error('Error updating user:', error);
+    logFailure('Error updating user:', error);
     return NextResponse.json(
       { error: await apiText(request, 'updateUserFailed') },
       { status: 500 }
@@ -124,7 +125,7 @@ export async function DELETE(
 
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error('Error deleting user:', error);
+    logFailure('Error deleting user:', error);
     return NextResponse.json(
       { error: await apiText(request, 'deleteUserFailed') },
       { status: 500 }

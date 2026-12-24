@@ -10,6 +10,7 @@ import { saveAvatarPhoto } from '@/lib/avatar-photo';
 import { PHOTO_BODY_MAX_BYTES, type PhotoIssue } from '@/lib/avatar-photo-format';
 import { normalizePhoto } from '@/lib/avatar-photo-image';
 import { readBodyWithinLimit } from '@/lib/bounded-body';
+import { logFailure } from '@/lib/log-failure';
 
 const STATUS = {
   PHOTO_TYPE: 415,
@@ -67,10 +68,7 @@ export async function PUT(request: Request) {
     );
   } catch (error) {
     // The text of a database error can quote the refused row, with the token and the picture.
-    console.error('Error saving avatar photo:', {
-      errorName: error instanceof Error ? error.name : 'UnknownError',
-      code: (error as { code?: unknown } | null)?.code,
-    });
+    logFailure('Error saving avatar photo:', error);
     return NextResponse.json(
       { error: t('account.avatar.photoSaveFailed'), code: 'PHOTO_SAVE_FAILED' },
       { status: 500 }

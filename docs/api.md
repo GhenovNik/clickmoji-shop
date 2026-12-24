@@ -109,6 +109,9 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
   see the photo. The service worker does not keep it, and `images.localPatterns` closes it to the image optimizer
 - The path is given to its owner only, by `GET /api/account` and the upload. The export, the session and the user lists of
   an administrator have `null` in `image` instead
+- An administrator can replace or remove the picture of another user, and with it the photo (`PUT /api/users/:userId`)
+- Failures are logged with the name and the code of the error only (`src/lib/log-failure.ts`), and Prisma does not print its
+  own messages (`src/lib/prisma.ts`): the text of a database error can quote the token or the picture
 
 ### `GET /api/account/export`
 
@@ -139,8 +142,10 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 
 - Auth: admin
 - Body: `email?`, `name?`, `password?`, `role?`, `image?`
-- Notes: hashes password when provided; an `image` replaces the picture and deletes the own photo of that user, the path
-  of a photo is refused with `400`
+- Notes: hashes password when provided. Without `image` the picture and the own photo of that user stay as they are
+- The one exception to «only the owner changes the own photo»: an `image`, also `null`, replaces the picture of that user and
+  deletes the own photo. The administrator does not see the token: in the answers a photo is `null`, the path of a photo is
+  refused with `400`, and `GET /api/account/photo/:token` of somebody else is always `404`
 
 ### `DELETE /api/users/:userId`
 

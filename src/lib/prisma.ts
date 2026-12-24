@@ -6,10 +6,17 @@ const globalForPrisma = globalThis as unknown as {
 };
 
 function createPrismaClient() {
-  return new PrismaClient({
+  const client = new PrismaClient({
     adapter: createPrismaPgAdapter(),
-    log: process.env.NODE_ENV === 'development' ? ['query', 'error', 'warn'] : ['error'],
+    log: [
+      { emit: 'event', level: 'error' },
+      ...(process.env.NODE_ENV === 'development' ? (['query', 'warn'] as const) : []),
+    ],
   });
+  // Prisma would print the whole message, and a database error can quote the token of an own photo
+  // or the photo (AGE-2111). The route that failed writes the name and the code of the error.
+  client.$on('error', ({ target }) => console.error('Prisma error:', { target }));
+  return client;
 }
 
 function getPrismaClient() {

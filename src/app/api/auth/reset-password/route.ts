@@ -13,6 +13,7 @@ import {
   normalizeEmail,
   rateLimitResponse,
 } from '@/lib/auth-security';
+import { logFailure } from '@/lib/log-failure';
 
 export async function POST(request: Request) {
   const locale = getRequestLocale(request);
@@ -77,7 +78,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ message: t('api.auth.passwordUpdated') });
   } catch (error) {
-    console.error('Reset password error:', error);
+    logFailure('Reset password error:', error);
     return NextResponse.json({ error: t('api.auth.resetFailed') }, { status: 500 });
   }
 }

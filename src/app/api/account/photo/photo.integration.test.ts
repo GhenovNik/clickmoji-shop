@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { inspect } from 'node:util';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@prisma/client';
 import sharp from 'sharp';
@@ -105,6 +107,20 @@ describe.skipIf(!url)('the own photo on PostgreSQL', () => {
     } & {
       image: string;
     };
+  }
+  const SAFE_FAILURE = /errorName: 'PrismaClient\w+',\s+code: 'P\d+'/;
+  /** Everything that went to the log, by any method: Prisma prints too, and not as an error. */
+  async function withLogs<T>(operation: () => Promise<T>) {
+    const logs = (['error', 'warn', 'log', 'info', 'debug'] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(() => undefined)
+    );
+    try {
+      const result = await operation();
+      const calls = logs.flatMap((log) => log.mock.calls);
+      return { result, logged: inspect(calls, { depth: 9, maxStringLength: null }) };
+    } finally {
+      logs.forEach((log) => log.mockRestore());
+    }
   }
   /** At most one row, and `User.image` is the token of that row or not a photo at all. */
   async function expectConsistent(id: string) {
@@ -344,7 +360,7 @@ describe.skipIf(!url)('the own photo on PostgreSQL', () => {
         { params: Promise.resolve({ userId: a.id }) }
       );
     await keep(await put({ name: 'Renamed' }));
-    expect((await state(a.id)).user?.image).toBe(a.image);
+    expect(await state(a.id)).toMatchObject({ user: { image: a.image }, photo: { token } });
     for (const text of shown) {
       expect(text).not.toContain(token);
       expect(text).not.toContain('/photo/');
@@ -355,42 +371,146 @@ describe.skipIf(!url)('the own photo on PostgreSQL', () => {
     expect((await put({ image: admin.image })).status).toBe(400);
     expect((await put({ image: a.image })).status).toBe(400);
     expect(await state(a.id)).toEqual(before);
-    expect((await put({ image: null })).status).toBe(200);
-    expect(await state(a.id)).toMatchObject({ user: { image: null }, photo: null });
+    for (const image of ['/avatars/milk.webp', null]) {
+      await store.saveAvatarPhoto(a.id, new Uint8Array([1]));
+      expect((await put({ image })).status).toBe(200);
+      expect(await state(a.id)).toMatchObject({ user: { image }, photo: null });
+    }
   });
 
-  it('a failure in the middle leaves the old photo readable and writes no token to the log', async () => {
+  it('a failure in the middle leaves the old photo readable', async () => {
     const user = await addWithPhoto('#c030c0');
     const before = await state(user.id);
     // The table refuses the picture after `User.image` has been written.
     await expect(store.saveAvatarPhoto(user.id, new Uint8Array(150 * 1024 + 1))).rejects.toThrow();
     expect(await state(user.id)).toEqual(before);
+    expect((await read(user.image)).status).toBe(200);
+  });
 
+  it('a database error that quotes the photo leaves neither its token nor its bytes in the log', async () => {
+    const user = await addWithPhoto('#c030c0');
+    const admin = await add({ role: 'ADMIN' });
+    vi.stubEnv('ADMIN_OWNER_ID', admin.id);
+    const before = await state(user.id);
+    const secrets = [
+      user.image.split('/').at(-1)!,
+      Buffer.from(before.photo!.bytes).toString('hex').slice(0, 60),
+    ];
+    const file = await photoFile({ width: 30, height: 30 });
+    const context = { params: Promise.resolve({ userId: user.id }) };
+    const send = (method: string, body?: object) =>
+      new Request('http://localhost/api', { method, body: JSON.stringify(body) });
+    const operations: [string, object, () => Promise<Response>][] = [
+      ['PUT the photo', user, () => upload(file)],
+      ['PATCH the account', user, () => patch({ avatar: 'egg' })],
+      ['DELETE the account', user, () => account.DELETE(send('DELETE', { password: PASSWORD }))],
+      ['PUT by an administrator', admin, () => userById.PUT(send('PUT', { image: null }), context)],
+      ['DELETE by an administrator', admin, () => userById.DELETE(send('DELETE'), context)],
+    ];
     await db.$executeRawUnsafe(`
       CREATE OR REPLACE FUNCTION refuse_photo_change() RETURNS trigger LANGUAGE plpgsql AS
-      $$ BEGIN RAISE EXCEPTION 'fixture refuses % %', TG_OP, OLD.token; END $$`);
-    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      $$ BEGIN RAISE EXCEPTION 'fixture refuses % % %', TG_OP, OLD.token, encode(OLD.bytes, 'hex');
+      END $$`);
+    await db.$executeRawUnsafe(`
+      CREATE TRIGGER refuse_photo_change BEFORE UPDATE OR DELETE ON user_avatar_photos
+      FOR EACH ROW WHEN (OLD."userId" = '${user.id}') EXECUTE FUNCTION refuse_photo_change()`);
     try {
-      await db.$executeRawUnsafe(`
-        CREATE TRIGGER refuse_photo_change BEFORE UPDATE OR DELETE ON user_avatar_photos
-        FOR EACH ROW WHEN (OLD."userId" = '${user.id}') EXECUTE FUNCTION refuse_photo_change()`);
-      const refused = await upload(await photoFile({ width: 30, height: 30 }));
-      expect(refused.status).toBe(500);
-      const body = await refused.text();
-      expect(JSON.parse(body)).toMatchObject({ code: 'PHOTO_SAVE_FAILED' });
-      expect((await patch({ avatar: 'egg' })).status).toBe(500);
-      const token = user.image.split('/').at(-1)!;
-      const { inspect } = await import('node:util');
-      expect(body).not.toContain(token);
-      expect(log.mock.calls.length).toBeGreaterThan(1);
-      expect(inspect(log.mock.calls[0], { depth: 9 })).not.toContain(token);
+      for (const [title, caller, operation] of operations) {
+        await hold(caller as typeof user);
+        const { result, logged } = await withLogs(operation);
+        const seen = `${await result.text()} ${logged}`;
+        expect([title, result.status]).toEqual([title, 500]);
+        expect(seen, title).toMatch(SAFE_FAILURE);
+        for (const secret of secrets) expect(seen, title).not.toContain(secret);
+        expect(seen, title).not.toContain('fixture refuses');
+        expect(await state(user.id), title).toEqual(before);
+      }
     } finally {
-      log.mockRestore();
       await db.$executeRawUnsafe('DROP TRIGGER refuse_photo_change ON user_avatar_photos');
       await db.$executeRawUnsafe('DROP FUNCTION refuse_photo_change()');
     }
-    expect(await state(user.id)).toEqual(before);
+    await hold(user);
     expect((await read(user.image)).status).toBe(200);
+  });
+
+  it('the other changes of a user do not write the picture of the row to the log either', async () => {
+    const user = await addWithPhoto('#c030c0');
+    const before = await state(user.id);
+    const token = user.image.split('/').at(-1)!;
+    const { createEmailVerificationToken, createPasswordResetToken } =
+      await import('@/lib/auth-tokens');
+    const { linkGoogleAccount } = await import('@/lib/google-account');
+    const verify = await import('@/app/api/auth/verify/route');
+    const reset = await import('@/app/api/auth/reset-password/route');
+    const password = await import('../password/route');
+    const { email, id } = user;
+    const verification = await createEmailVerificationToken(email);
+    const recovery = (await createPasswordResetToken(email)) as unknown;
+    const recoveryToken =
+      typeof recovery === 'string' ? recovery : (recovery as { token: string }).token;
+    const post = (body: object) =>
+      new Request('http://localhost/api', { method: 'POST', body: JSON.stringify(body) });
+    const operations: Record<string, () => Promise<unknown>> = {
+      'the confirmation of the address': () =>
+        verify.GET(
+          new Request(`http://localhost/api/auth/verify?token=${verification}&email=${email}`)
+        ),
+      'the reset of the password': () =>
+        reset.POST(post({ email, token: recoveryToken, password: 'password22' })),
+      'the change of the password': () =>
+        password.POST(post({ currentPassword: PASSWORD, newPassword: 'password22' })),
+      // next-auth writes this message into the address of its error page.
+      'the link to Google': () =>
+        linkGoogleAccount({ userId: id, sessionId: 's', createdAt: user.createdAt }, 'subject', {
+          email,
+          email_verified: true,
+        }).catch((error: Error) => error.message),
+    };
+    await db.$executeRawUnsafe(`
+      CREATE OR REPLACE FUNCTION refuse_user_change() RETURNS trigger LANGUAGE plpgsql AS
+      $$ BEGIN RAISE EXCEPTION 'fixture refuses %', OLD.image; END $$`);
+    await db.$executeRawUnsafe(`
+      CREATE TRIGGER refuse_user_change BEFORE UPDATE ON users
+      FOR EACH ROW WHEN (OLD.id = '${id}') EXECUTE FUNCTION refuse_user_change()`);
+    try {
+      for (const [title, operation] of Object.entries(operations)) {
+        const { result, logged } = await withLogs(operation);
+        const answer =
+          result instanceof Response
+            ? `${result.headers.get('location')} ${await result.text()}`
+            : String(result);
+        expect(logged, title).toMatch(SAFE_FAILURE);
+        expect(`${answer} ${logged}`, title).not.toContain(token);
+        expect(await state(id), title).toEqual(before);
+      }
+    } finally {
+      await db.$executeRawUnsafe('DROP TRIGGER refuse_user_change ON users');
+      await db.$executeRawUnsafe('DROP FUNCTION refuse_user_change()');
+    }
+  });
+
+  it('the check of a backup knows the photos that the application stores', async () => {
+    const sql = readFileSync('scripts/backup/container/photo-references.sql', 'utf8');
+    const broken = async () => {
+      const [row] = await db.$queryRawUnsafe<Record<string, string>[]>(sql);
+      return Number(Object.values(row)[0]);
+    };
+    const others = await broken();
+    const a = await addWithPhoto('#c03030');
+    const b = await addWithPhoto('#3030c0');
+    expect(await broken()).toBe(others);
+    const { photo: row } = await state(a.id);
+    await db.userAvatarPhoto.delete({ where: { userId: a.id } });
+    expect(await broken()).toBe(others + 1);
+    await db.user.update({ where: { id: a.id }, data: { image: b.image } });
+    expect(await broken()).toBe(others + 1);
+    await db.user.update({ where: { id: a.id }, data: { image: a.image } });
+    await db.userAvatarPhoto.create({ data: row! });
+    expect(await broken()).toBe(others);
+    await hold(a);
+    expect((await patch({ avatar: 'milk' })).status).toBe(200);
+    await db.user.delete({ where: { id: b.id } });
+    expect(await broken()).toBe(others);
   });
 
   it('a failure of the commit undoes both writes, of an upload and of a choice', async () => {

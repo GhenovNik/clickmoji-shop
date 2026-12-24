@@ -86,7 +86,9 @@ Source of truth: `prisma/schema.prisma`.
   change of the two is one transaction in `src/lib/avatar-photo.ts` (for an administrator in `/api/users/:userId`) that
   writes the `users` row first; that write is the lock for an upload, a choice and a deletion at the same time
 - The token is 256 random bits, new for every upload. The photo is not part of the account export
-- The verified backup accepts lost rows here (`docs/ops.md`, "Tables that lose rows by design")
+- An administrator who replaces or removes the `image` of a user deletes the photo of that user; a change of the name does not
+- The verified backup accepts fewer rows here, but not a `User.image` without its row (`docs/ops.md`, "Tables that lose rows
+  by design")
 
 ### ListHistoryItem
 

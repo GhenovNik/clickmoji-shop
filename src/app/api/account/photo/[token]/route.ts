@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireUser } from '@/lib/auth-guards';
 import { readAvatarPhoto } from '@/lib/avatar-photo';
+import { logFailure } from '@/lib/log-failure';
 
 // The next person at the same browser must not get the photo from a cache, and must not learn from
 // a kept refusal that there was one.
@@ -23,9 +24,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ tok
     return new NextResponse(bytes, { headers: { ...HEADERS, 'Content-Type': 'image/webp' } });
   } catch (error) {
     // A failed read is not a missing photo. The error itself can quote the token.
-    console.error('Error reading avatar photo:', {
-      errorName: error instanceof Error ? error.name : 'UnknownError',
-    });
+    logFailure('Error reading avatar photo:', error);
     return new NextResponse(null, { status: 500, headers: HEADERS });
   }
 }

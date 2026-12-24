@@ -6,6 +6,7 @@ import { requireAdmin } from '@/lib/auth-guards';
 import bcrypt from 'bcryptjs';
 import { getRequestLocale, normalizeEmail } from '@/lib/auth-security';
 import { getPasswordValidationError } from '@/lib/validation/password';
+import { logFailure } from '@/lib/log-failure';
 
 export async function GET(request?: Request) {
   try {
@@ -49,7 +50,7 @@ export async function GET(request?: Request) {
 
     return NextResponse.json(usersWithStats);
   } catch (error) {
-    console.error('Error fetching users:', error);
+    logFailure('Error fetching users:', error);
     return NextResponse.json(
       { error: await apiText(request, 'fetchUsersFailed') },
       { status: 500 }
@@ -110,7 +111,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json(user);
   } catch (error) {
-    console.error('Error creating user:', error);
+    logFailure('Error creating user:', error);
     return NextResponse.json(
       { error: await apiText(request, 'createUserFailed') },
       { status: 500 }
