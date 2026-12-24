@@ -45,6 +45,7 @@ export async function POST(request: Request) {
         id: {
           in: productIds,
         },
+        familyId: null,
       },
       data: {
         categoryId: newCategoryId,

@@ -4,7 +4,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
-import { useCategories } from '@/hooks/admin/useCategories';
+import { CategoryInUseError, useCategories } from '@/hooks/admin/useCategories';
 import CategoryForm, { FormData } from '@/components/admin/categories/CategoryForm';
 import CategoriesTable from '@/components/admin/categories/CategoriesTable';
 import ProductMoveModal from '@/components/admin/categories/ProductMoveModal';
@@ -118,7 +118,7 @@ export default function AdminCategoriesPage() {
       await deleteCategory(id);
     } catch (error) {
       console.error('Error deleting category:', error);
-      alert(t('categoriesPage.deleteFailed'));
+      alert(error instanceof CategoryInUseError ? error.message : t('categoriesPage.deleteFailed'));
     }
   };
 

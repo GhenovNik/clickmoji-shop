@@ -76,9 +76,22 @@ export async function DELETE(
     const { categoryId } = await params;
 
     // Delete category from database (cascade will delete products)
-    await prisma.category.delete({
-      where: { id: categoryId },
-    });
+    try {
+      await prisma.category.delete({
+        where: { id: categoryId },
+      });
+    } catch (error) {
+      // The database refuses the whole deletion when it would take a product of a family with it.
+      // The reason is looked up after the refusal, so a product that appears meanwhile is seen too.
+      const usedByFamily = await prisma.product.count({
+        where: { categoryId, familyId: { not: null } },
+      });
+      if (usedByFamily === 0) throw error;
+      return NextResponse.json(
+        { code: 'CATEGORY_IN_USE', error: await apiText(request, 'categoryInUse') },
+        { status: 409 }
+      );
+    }
 
     return NextResponse.json({ success: true });
   } catch (error) {

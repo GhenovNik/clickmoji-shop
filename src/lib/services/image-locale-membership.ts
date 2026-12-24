@@ -22,10 +22,12 @@ export async function readImageLocaleCatalog(
   tx: Prisma.TransactionClient
 ): Promise<CatalogPicture[]> {
   const products = await tx.product.findMany({
+    where: { familyId: null },
     select: CATALOG_PICTURE,
     orderBy: { id: 'asc' },
   });
   const variants = await tx.productVariant.findMany({
+    where: { product: { familyId: null } },
     select: CATALOG_PICTURE,
     orderBy: { id: 'asc' },
   });

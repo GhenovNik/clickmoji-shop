@@ -257,7 +257,7 @@ async function addNewCategories() {
   }
 
   const totalCategories = await db().category.count();
-  const totalProducts = await db().product.count();
+  const totalProducts = await db().product.count({ where: { familyId: null } });
 
   console.log('\n🎉 Done!');
   console.log(`📊 Total categories: ${totalCategories}`);
