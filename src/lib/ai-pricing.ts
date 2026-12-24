@@ -706,7 +706,7 @@ export function resolveImagePricingConfig(options?: {
   if (!spec || spec.provider !== active.provider) {
     throw new EmojiImageGenerationError(
       'configuration',
-      `Invalid ${active.env} value "${active.model}": expected a supported ${active.provider} image model with verified enforceable cost bounds (${SUPPORTED_GOOGLE_IMAGE_MODELS.join(', ')})`
+      `Invalid ${active.env} value "${active.model}": expected a supported ${active.provider} image model with verified rates and a reservation estimate (${SUPPORTED_GOOGLE_IMAGE_MODELS.join(', ')})`
     );
   }
 
