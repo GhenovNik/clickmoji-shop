@@ -107,7 +107,7 @@ describe.each([
   ['the ordinary search', (term: string) => useCardSearch(term)],
   ['the search of an import line', (term: string) => usePartSearch(partOf(term), true)],
 ])('%s: "nothing found" outdated while another term was typed', (_name, useSearch) => {
-  /** "тархун" has found nothing; then "хлеб" is typed, whose answer does not come. */
+  /** The first term has found nothing; then the second is typed, whose answer does not come. */
   async function typeAnother() {
     answers[url('тархун')] = () => Response.json([]);
     answers[url('хлеб')] = () => new Promise(() => {});
@@ -124,7 +124,7 @@ describe.each([
     view.rerender({ term: 'хлеб' });
     return { ...view, seen };
   }
-  // Only the answer of "тархун": a mark on the term shown now would hide a mark that was missed.
+  // Only the answer of the first term: a mark on the term shown now would hide a mark that was missed.
   const outdate = () =>
     act(() => client.invalidateQueries({ predicate: ({ state }) => state.data !== undefined }));
   const asked = (term: string) =>
