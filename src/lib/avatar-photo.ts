@@ -48,10 +48,13 @@ export async function replaceImage(
   }, OPTIONS);
 }
 
-/** The photo with this token, if it belongs to this account. The two are one question. */
+/**
+ * The photo with this token, if it belongs to this account and is its picture now. All of it is one
+ * question. A row that lost its reference, for example while an older version ran, is not shown.
+ */
 export async function readAvatarPhoto(userId: string, token: string) {
   const photo = await prisma.userAvatarPhoto.findFirst({
-    where: { token, userId, user: { isGuest: false } },
+    where: { token, userId, user: { isGuest: false, image: photoPath(token) } },
     select: { bytes: true },
   });
   return photo?.bytes ?? null;

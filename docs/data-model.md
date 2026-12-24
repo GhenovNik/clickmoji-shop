@@ -7,12 +7,13 @@ Source of truth: `prisma/schema.prisma`.
 ### User
 
 - `id`, `email`, `name`, `image`, `role`
-- `image` is the path of a character (`/avatars/<key>.webp`) or the address of a Google picture. A new row gets a random
+- `image` is the path of a character (`/avatars/<key>.webp`), the address of a Google picture or the path of the own photo
+  (`/api/account/photo/<token>`, see `UserAvatarPhoto`). A new row gets a random
   character when no picture is supplied; an older row may be `null` and is not filled (`src/lib/avatars.ts`)
 - `password` is stored as a bcrypt hash (created in registration handler)
 - `emailVerified` is nullable and used by verification-gated sign-in
 - `createdProductsCount` counts private products created by smart-create and confirmed imports, without a lifetime cap
-- Relations: `lists`, `favorites`, `histories`, `aiUsage`, `importRequests`
+- Relations: `lists`, `favorites`, `histories`, `aiUsage`, `importRequests`, `avatarPhoto`
 
 ### EmailVerificationToken
 
@@ -75,13 +76,17 @@ Source of truth: `prisma/schema.prisma`.
 - A temporary service copy of what is in the lists: expired rows are deleted by later imports, and
   the table is not part of the account export
 
-### Personal photo (table only, not used yet)
+### UserAvatarPhoto
 
-- Table `user_avatar_photos`, added by the migration `20261224060000_add_user_avatar_photos`. It is not in
-  `prisma/schema.prisma`, and no code reads or writes it
+- Table `user_avatar_photos`: the own photo of an account, at most 512 × 512 WebP without metadata
 - `userId`: primary key, so one row per user; deleted with the user (cascade)
 - `token`: unique text; `bytes`: the picture, 1 to 153600 bytes (150 KB), enforced by the database constraint
-  `user_avatar_photos_bytes_check`; `updatedAt`. All columns are required
+  `user_avatar_photos_bytes_check`, which Prisma does not know; `updatedAt`. All columns are required
+- Rule: `User.image` has the token of this row, or it is a picture that is not a photo; then there is no row. Every
+  change of the two is one transaction in `src/lib/avatar-photo.ts` (for an administrator in `/api/users/:userId`) that
+  writes the `users` row first; that write is the lock for an upload, a choice and a deletion at the same time
+- The token is 256 random bits, new for every upload. The photo is not part of the account export
+- The verified backup accepts lost rows here (`docs/ops.md`, "Tables that lose rows by design")
 
 ### ListHistoryItem
 

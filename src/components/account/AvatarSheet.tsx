@@ -1,13 +1,14 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslations } from 'next-intl';
-import { Check } from 'lucide-react';
+import { Camera, Check } from 'lucide-react';
 import { Avatar, CharacterPicture } from '@/components/ui/Avatar';
 import { AVATAR_KEYS, currentAvatar, type AvatarKey } from '@/lib/avatars';
 import AccountSheet, { SheetButton, SheetError } from './AccountSheet';
 import { readAccountError, useAccountErrorText, type AccountError } from './account-errors';
 import type { AccountProfile } from './account-profile';
+import { preparePhoto } from './prepare-photo';
 
 interface AvatarChoiceProps {
   profile: AccountProfile;
@@ -28,36 +29,70 @@ export function AvatarChoice({
   const t = useTranslations('account');
   const tCommon = useTranslations('common');
   const errorText = useAccountErrorText();
-  // Null: the person has a picture of Google and has not chosen a character instead of it.
+  // Null: the picture is not a character. It is the stored one, or the photo that was just chosen.
   const [chosen, setChosen] = useState<AvatarKey | null>(() =>
     currentAvatar(profile.id, profile.image)
   );
+  const [photo, setPhoto] = useState<{ blob: Blob; url: string } | null>(null);
+  const [preparing, setPreparing] = useState(false);
   const [error, setError] = useState<AccountError | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  // The last choice wins: a file that is still being read must not replace a later one.
+  const choice = useRef(0);
+
+  useEffect(() => () => void (photo && URL.revokeObjectURL(photo.url)), [photo]);
+  useEffect(() => () => void (choice.current += 1), []);
+
+  function chooseCharacter(key: AvatarKey) {
+    choice.current += 1;
+    setPreparing(false);
+    setError(null);
+    setPhoto(null);
+    setChosen(key);
+  }
+
+  async function choosePhoto(file: File) {
+    const current = (choice.current += 1);
+    setError(null);
+    setPreparing(true);
+    const prepared = await preparePhoto(file);
+    if (current !== choice.current) return;
+    setPreparing(false);
+    if ('issue' in prepared) {
+      setError({ code: prepared.issue });
+      return;
+    }
+    setPhoto({ blob: prepared.blob, url: URL.createObjectURL(prepared.blob) });
+    setChosen(null);
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving || !chosen) return;
+    if (saving || preparing || (!photo && !chosen)) return;
+    const failed = { code: photo ? 'PHOTO_SAVE_FAILED' : 'PROFILE_UPDATE_FAILED' } as const;
     setError(null);
     onSavingChange(true);
     try {
-      const res = await fetch('/api/account', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ avatar: chosen }),
-      });
+      const res = photo
+        ? await fetch('/api/account/photo', { method: 'PUT', body: photo.blob })
+        : await fetch('/api/account', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ avatar: chosen }),
+          });
       if (!res.ok) {
-        setError(await readAccountError(res, { code: 'PROFILE_UPDATE_FAILED' }));
+        setError(await readAccountError(res, failed));
         return;
       }
       // The stored picture: only this answer says that it was saved.
       const saved = ((await res.json()) as { user?: { image?: unknown } } | null)?.user?.image;
       if (typeof saved !== 'string') {
-        setError({ code: 'PROFILE_UPDATE_FAILED' });
+        setError(failed);
         return;
       }
       onSaved(saved);
     } catch {
-      setError({ code: 'PROFILE_UPDATE_FAILED' });
+      setError(failed);
     } finally {
       onSavingChange(false);
     }
@@ -72,7 +107,7 @@ export function AvatarChoice({
         {chosen ? (
           <CharacterPicture character={chosen} className="size-full" />
         ) : (
-          <Avatar userId={profile.id} image={profile.image} className="size-full" />
+          <Avatar userId={profile.id} image={photo?.url ?? profile.image} className="size-full" />
         )}
       </div>
       <fieldset disabled={saving} aria-label={t('avatar.title')} className="min-w-0">
@@ -90,7 +125,7 @@ export function AvatarChoice({
                 value={key}
                 aria-label={t(`avatar.names.${key}`)}
                 checked={chosen === key}
-                onChange={() => setChosen(key)}
+                onChange={() => chooseCharacter(key)}
                 className="absolute inset-0 size-full cursor-pointer appearance-none rounded-full focus:outline-none"
               />
               {chosen === key && (
@@ -102,9 +137,36 @@ export function AvatarChoice({
           ))}
         </div>
       </fieldset>
+      <SheetButton
+        tone="light"
+        disabled={saving}
+        aria-busy={preparing}
+        onClick={() => fileRef.current?.click()}
+      >
+        <Camera size={22} className="shrink-0" aria-hidden="true" />
+        <span className="min-w-0">
+          {t(preparing ? 'avatar.preparingPhoto' : 'avatar.choosePhoto')}
+        </span>
+      </SheetButton>
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        hidden
+        data-testid="avatar-file"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          // The same file can be chosen again after an error.
+          event.target.value = '';
+          if (file) void choosePhoto(file);
+        }}
+      />
+      <span role="status" className="sr-only">
+        {photo && t('avatar.photoChosen')}
+      </span>
       {error && <SheetError>{errorText(error)}</SheetError>}
       <div className="space-y-1.5">
-        <SheetButton type="submit" disabled={saving || !chosen}>
+        <SheetButton type="submit" disabled={saving || preparing || (!photo && !chosen)}>
           {saving ? t('edit.saving') : tCommon('save')}
         </SheetButton>
         <SheetButton tone="plain" onClick={onCancel} disabled={saving}>

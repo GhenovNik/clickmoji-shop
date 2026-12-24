@@ -153,7 +153,11 @@ describe('GET /api/account/photo/[token]', () => {
     expect(headersOf(response)).toEqual(PRIVATE);
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([1, 2]));
     expect(doubles.findFirst.mock.calls.map(([query]) => query.where)).toEqual([
-      { token: 'secret', userId: 'alice', user: { isGuest: false } },
+      {
+        token: 'secret',
+        userId: 'alice',
+        user: { isGuest: false, image: '/api/account/photo/secret' },
+      },
     ]);
   });
 
