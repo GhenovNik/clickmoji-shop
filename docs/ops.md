@@ -2204,5 +2204,8 @@ or `npx tsx scripts/db-transfer.ts migrate-data` against the managed target.
 - Admin access enforced by role checks
 - API role checks centralized in `src/lib/auth-guards.ts` (use `requireAdmin`/`requireUser`)
 - Keep secrets out of `NEXT_PUBLIC_*`
-- `NEXT_PUBLIC_APP_URL` is intentionally public and must contain only the canonical site URL.
+- `NEXT_PUBLIC_APP_URL` is intentionally public and must contain only the canonical site URL. It is read at build
+  time by `canonicalOrigin()` (`src/lib/canonical-origin.ts`) for the metadata, `robots.txt`, `sitemap.xml` and the QR code and
+  link of the account page. Only its origin is used. A value that is malformed, or HTTP on a host other than this
+  machine, is replaced by the production address.
 - Production rate limiting should use Upstash rather than the per-process memory fallback.
