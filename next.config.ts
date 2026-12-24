@@ -25,6 +25,9 @@ const nextConfig: NextConfig = {
     deviceSizes: [480, 560, 640, 750, 828, 1080, 1200, 1920, 2048, 3840],
     qualities: [45, 55, 75],
     minimumCacheTTL: 2592000, // 30 days
+    // The optimizer keeps its results in a cache that everybody shares. Of this site it may read the
+    // built assets only, never a route: /api/account/photo/<token> answers its owner alone (AGE-2111).
+    localPatterns: [{ pathname: '/_next/static/media/**', search: '' }],
     remotePatterns: [
       {
         protocol: 'https',

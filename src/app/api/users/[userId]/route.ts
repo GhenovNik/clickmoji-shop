@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
+import { imageWithoutPhoto, isPhotoPath } from '@/lib/avatars';
 import { prisma } from '@/lib/prisma';
 import { requireAdmin } from '@/lib/auth-guards';
 import bcrypt from 'bcryptjs';
@@ -45,7 +46,16 @@ export async function PUT(request: Request, { params }: { params: Promise<{ user
 
     if (name !== undefined) updateData.name = name;
     if (role !== undefined) updateData.role = role;
-    if (image !== undefined) updateData.image = image;
+    if (image !== undefined) {
+      // The path of a photo belongs to the row of that photo; only its owner's upload writes it.
+      if (typeof image === 'string' && isPhotoPath(image)) {
+        return NextResponse.json(
+          { error: await apiText(request, 'invalidRequest') },
+          { status: 400 }
+        );
+      }
+      updateData.image = image;
+    }
 
     // Hash a replacement password when one is provided.
     if (password) {
@@ -57,7 +67,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ user
       updateData.password = await bcrypt.hash(password, 10);
     }
 
-    const user = await prisma.user.update({
+    const update = prisma.user.update({
       where: { id: userId },
       data: updateData,
       select: {
@@ -70,8 +80,16 @@ export async function PUT(request: Request, { params }: { params: Promise<{ user
         updatedAt: true,
       },
     });
+    // Another picture takes the place of the own photo. The user comes first, as in avatar-photo.ts.
+    const [user] =
+      image === undefined
+        ? [await update]
+        : await prisma.$transaction([
+            update,
+            prisma.userAvatarPhoto.deleteMany({ where: { userId } }),
+          ]);
 
-    return NextResponse.json(user);
+    return NextResponse.json({ ...user, image: imageWithoutPhoto(user.image) });
   } catch (error) {
     console.error('Error updating user:', error);
     return NextResponse.json(

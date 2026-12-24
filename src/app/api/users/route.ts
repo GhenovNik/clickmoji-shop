@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
-import { pictureForNewUser } from '@/lib/avatars';
+import { imageWithoutPhoto, pictureForNewUser } from '@/lib/avatars';
 import { prisma } from '@/lib/prisma';
 import { requireAdmin } from '@/lib/auth-guards';
 import bcrypt from 'bcryptjs';
@@ -42,6 +42,7 @@ export async function GET(request?: Request) {
     // Include the number of completed shopping sessions.
     const usersWithStats = users.map((user) => ({
       ...user,
+      image: imageWithoutPhoto(user.image),
       completedSessions: user.lists.filter((list) => !list.isActive).length,
       lists: undefined,
     }));

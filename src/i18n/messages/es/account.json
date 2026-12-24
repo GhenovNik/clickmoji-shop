@@ -83,6 +83,18 @@
     "change": "Cambiar avatar",
     "saved": "Avatar guardado.",
     "invalid": "Elige uno de los personajes",
+    "choosePhoto": "Elegir mi propia foto",
+    "preparingPhoto": "Preparando la foto…",
+    "photoChosen": "Foto elegida",
+    "photoSaveFailed": "No se pudo guardar la foto. Inténtalo de nuevo.",
+    "photoIssue": {
+      "PHOTO_TYPE": "Solo se admiten fotos JPEG, PNG o WebP",
+      "PHOTO_ANIMATED": "No se admiten animaciones. Elige una foto fija.",
+      "PHOTO_FILE_TOO_LARGE": "El archivo supera los 10 MB. Elige una foto más pequeña.",
+      "PHOTO_TOO_LARGE": "La foto es demasiado grande. Elige otra.",
+      "PHOTO_DIMENSIONS": "La resolución de la foto es demasiado alta. Elige otra.",
+      "PHOTO_UNREADABLE": "No se pudo abrir la foto: el archivo está dañado o no es una foto"
+    },
     "names": {
       "apple": "Manzana",
       "cheese": "Queso",

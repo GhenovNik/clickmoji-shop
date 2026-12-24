@@ -6,6 +6,7 @@ const doubles = vi.hoisted(() => ({
   requireUser: vi.fn(),
   checkRateLimit: vi.fn(),
   updateMany: vi.fn(),
+  deletePhoto: vi.fn(),
 }));
 
 vi.mock('@/lib/auth-guards', () => ({ requireUser: doubles.requireUser }));
@@ -13,15 +14,19 @@ vi.mock('@/lib/auth-security', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/auth-security')>()),
   checkRateLimit: doubles.checkRateLimit,
 }));
-vi.mock('@/lib/prisma', () => ({
-  prisma: {
+vi.mock('@/lib/prisma', () => {
+  const prisma = {
     user: {
       updateMany: doubles.updateMany,
       findUnique: async ({ where }: { where: { id: string } }) =>
         doubles.users.get(where.id) ?? null,
     },
-  },
-}));
+    // The choice of a character also removes the own photo, in one transaction.
+    userAvatarPhoto: { deleteMany: doubles.deletePhoto },
+    $transaction: async (run: (tx: unknown) => unknown) => run(prisma),
+  };
+  return { prisma };
+});
 
 import { PATCH } from './route';
 
@@ -80,6 +85,7 @@ describe('PATCH /api/account', () => {
       isGuest: false,
     });
     expect(nameOf('bob')).toBe('Bob');
+    expect(doubles.deletePhoto).not.toHaveBeenCalled();
     expect(doubles.updateMany.mock.calls.map(([args]) => args.data)).toEqual([
       { name: 'Alice Cooper' },
     ]);
@@ -142,6 +148,7 @@ describe('PATCH /api/account', () => {
     expect(await res.json()).toEqual({ user: { image: '/avatars/egg.webp' } });
     const both = await patch('{"name":" Ann ","avatar":"milk"}');
     expect(await both.json()).toEqual({ user: { name: 'Ann', image: '/avatars/milk.webp' } });
+    expect(doubles.deletePhoto.mock.calls).toEqual(Array(2).fill([{ where: { userId: 'alice' } }]));
     // One statement for the two fields: they are written together or not at all.
     expect(doubles.updateMany.mock.calls.map(([args]) => args)).toEqual([
       { where: { id: 'alice', isGuest: false }, data: { image: '/avatars/egg.webp' } },
@@ -184,6 +191,7 @@ describe('PATCH /api/account', () => {
       expect((await patch('{"avatar":"egg"}')).status).toBe(403);
     }
     expect(doubles.users.get('guest')).not.toHaveProperty('image');
+    expect(doubles.deletePhoto).not.toHaveBeenCalled();
   });
 
   it('refuses a signed-out caller with the answer of the guard', async () => {

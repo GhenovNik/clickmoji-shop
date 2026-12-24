@@ -4,7 +4,7 @@ import type { User } from '@prisma/client';
 import Credentials from 'next-auth/providers/credentials';
 import Google from 'next-auth/providers/google';
 import bcrypt from 'bcryptjs';
-import { pictureForNewUser } from './avatars';
+import { imageWithoutPhoto, pictureForNewUser } from './avatars';
 import { prisma } from './prisma';
 import { authConfig } from './auth.config';
 import { isEmailVerificationRequired } from './email';
@@ -79,7 +79,8 @@ const providers: NextAuthOptions['providers'] = [
         id: user.id,
         email: user.email,
         name: user.name,
-        image: user.image,
+        // It is kept in the session token and given out by /api/auth/session.
+        image: imageWithoutPhoto(user.image),
         role: user.role,
         isGuest: user.isGuest,
       };
