@@ -99,7 +99,6 @@ const ADMIN_API_METHODS = [
  */
 const ROLE_READS_OUTSIDE_ADMINISTRATION: Record<string, string> = {
   // Product-creation and AI quota rules for an ADMIN role, unchanged by the owner check.
-  'products/smart-create/route.ts': 'creation limit for regular accounts',
   // POST/PUT serve the owner of a private product; only the GET queue is administrative.
   'admin/products/pending-emoji/route.ts': 'generated picture enters the shared library',
 };

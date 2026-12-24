@@ -31,7 +31,6 @@ import {
 import {
   createProductFromDraft,
   lockProductCreation,
-  ProductCreationLimitError,
   readConfirmation,
   readDraft,
 } from '@/lib/services/product-creation';
@@ -300,15 +299,7 @@ export async function writePlan(
               report.unresolved.push(issue(task, 'unrecognized'));
               break;
             }
-            let created;
-            try {
-              created = await createProductFromDraft(tx, user, draft);
-            } catch (error) {
-              // Thrown before its first write, so the transaction is still usable.
-              if (!(error instanceof ProductCreationLimitError)) throw error;
-              report.unresolved.push(issue(task, 'limit', [], draftView(draft, context)));
-              break;
-            }
+            const created = await createProductFromDraft(tx, user, draft);
             const names = draftNames(draft);
             const note = await write(task.line, created, names, task.choice?.note);
             const row = reported(localizedName(created, locale), category, created.id, note);
