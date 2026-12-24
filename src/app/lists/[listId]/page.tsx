@@ -22,6 +22,7 @@ import ShoppingListItem from '@/components/shopping/ShoppingListItem';
 import ShoppingListEmptyState from '@/components/shopping/ShoppingListEmptyState';
 import ProductSearch from '@/components/ProductSearch';
 import ImportListModal from '@/components/shopping/ImportListModal';
+import LoadFailed from '@/components/ui/LoadFailed';
 import { openModalFromTrigger } from '@/components/ui/Modal';
 import { cn } from '@/lib/utils';
 
@@ -41,7 +42,8 @@ export default function ShoppingListPage({ params }: { params: Promise<{ listId:
   const {
     list,
     items,
-    loading,
+    view: listView,
+    retry,
     togglePurchased,
     removeItem,
     updateNote,
@@ -86,13 +88,13 @@ export default function ShoppingListPage({ params }: { params: Promise<{ listId:
     setActiveList(listId);
   }, [session, status, router, listId, setActiveList]);
 
-  if (status === 'loading' || loading || !session?.user) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="text-2xl">{tCommon('loading')}</div>
-      </div>
-    );
-  }
+  const loadingScreen = (
+    <div className="min-h-screen flex items-center justify-center">
+      <div className="text-2xl">{tCommon('loading')}</div>
+    </div>
+  );
+
+  if (status === 'loading' || !session?.user) return loadingScreen;
 
   const pendingItems = items.filter((item) => !item.isPurchased);
   const purchasedItems = items.filter((item) => item.isPurchased);
@@ -170,7 +172,16 @@ export default function ShoppingListPage({ params }: { params: Promise<{ listId:
 
   return (
     <>
-      {items.length === 0 ? (
+      {listView === 'loading' ? (
+        loadingScreen
+      ) : listView === 'failed' ? (
+        <div className="mx-auto max-w-2xl space-y-6 py-6">
+          <Link href="/lists" className="text-blue-600 hover:text-blue-800 font-medium">
+            ← {t('listPage.backToLists')}
+          </Link>
+          <LoadFailed onRetry={retry} />
+        </div>
+      ) : items.length === 0 ? (
         <ShoppingListEmptyState
           listName={list?.name || t('listPage.listFallback')}
           onImport={() => setIsImportModalOpen(true)}
@@ -333,6 +344,7 @@ export default function ShoppingListPage({ params }: { params: Promise<{ listId:
         </div>
       )}
 
+      {/* Outside the states above: its report must survive the refresh its own import causes. */}
       <ImportListModal
         listId={listId}
         isOpen={isImportModalOpen}

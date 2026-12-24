@@ -113,7 +113,7 @@ describe('an empty list', () => {
   it('offers text import beside adding products and shows the imported items', async () => {
     renderPage();
 
-    expect(await screen.findByText('Покупки пуст')).toBeTruthy();
+    expect(await screen.findByText('Список «Покупки» пуст')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /Импорт из текста/ }));
     const textarea = await screen.findByLabelText('Вставьте список покупок');
@@ -125,7 +125,7 @@ describe('an empty list', () => {
     expect(await screen.findByText('Импорт завершён!')).toBeTruthy();
 
     await screen.findByRole('button', { name: 'Куплено: Молоко' });
-    expect(screen.queryByText('Покупки пуст')).toBeNull();
+    expect(screen.queryByText('Список «Покупки» пуст')).toBeNull();
     expect(listRequests).toBeGreaterThanOrEqual(2);
   });
 });
@@ -1451,7 +1451,7 @@ describe('F7 malformed list GET page regressions (AGE-1649)', () => {
       await retryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
     });
 
-    expect(await screen.findByText('Покупки пуст')).toBeTruthy();
+    expect(await screen.findByText('Список «Покупки» пуст')).toBeTruthy();
     expect(retryClient.getQueryData<{ items: Item[] }>(queryKeys.list('list-1'))?.items).toEqual(
       []
     );
@@ -1462,7 +1462,7 @@ describe('F7 malformed list GET page regressions (AGE-1649)', () => {
       await retryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
     });
 
-    expect(screen.getByText('Покупки пуст')).toBeTruthy();
+    expect(screen.getByText('Список «Покупки» пуст')).toBeTruthy();
     expect(retryClient.getQueryData<{ items: Item[] }>(queryKeys.list('list-1'))?.items).toEqual(
       []
     );

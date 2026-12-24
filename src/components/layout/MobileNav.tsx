@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useSession } from 'next-auth/react';
 import { ShoppingCart, History, Star, Grid, LogIn, User } from 'lucide-react';
+import { useSessionVerificationPending } from '@/providers/QueryProvider';
 import { cn } from '@/lib/utils';
 
 const authenticatedNavItems = [
@@ -32,8 +33,11 @@ export function isMobileNavShown(pathname: string | null) {
 export default function MobileNav() {
   const pathname = usePathname();
   const t = useTranslations('nav');
-  const { data: session } = useSession();
-  const navItems = session?.user ? authenticatedNavItems : anonymousNavItems;
+  const { data: session, status } = useSession();
+  const sessionPending = useSessionVerificationPending() || status === 'loading';
+  // Until the session is known the bar keeps its place without links: a signed-in shopper must
+  // never see the visitor's navigation.
+  const navItems = session?.user ? authenticatedNavItems : sessionPending ? [] : anonymousNavItems;
 
   if (!isMobileNavShown(pathname)) {
     return null;

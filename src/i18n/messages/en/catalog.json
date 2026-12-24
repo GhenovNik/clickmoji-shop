@@ -95,5 +95,9 @@
     "updateProposal": "Check new name",
     "cancel": "Cancel",
     "loadingCategories": "Loading categories..."
+  },
+  "productsState": {
+    "title": "Products",
+    "empty": "There are no products in this category yet"
   }
 }

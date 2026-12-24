@@ -30,8 +30,9 @@ export default function DeleteHistoryDialog({ id, title, onClose }: Props) {
       client.setQueryData<{ id: string }[]>(queryKey, (rows) =>
         rows?.filter((row) => row.id !== id)
       );
-      // Fetch the next older snapshot when the server's 50-entry window shifts.
-      void client.invalidateQueries({ queryKey });
+      // Fetch the next older snapshot when the server's 50-entry window shifts. The rows are not
+      // marked as outdated: this screen has just changed them, and an emptied one stays "empty".
+      void client.refetchQueries({ queryKey });
       onClose();
     } catch {
       setState('failed');

@@ -103,7 +103,13 @@ export default function ProductCard({
           `}
         >
           {pickedVariant ? (
-            <LocalizedName names={namesOf(pickedVariant)} locale={locale} />
+            // One line: a second one would grow the chip up over the name of the product.
+            <LocalizedName
+              names={namesOf(pickedVariant)}
+              locale={locale}
+              primaryOnly
+              primaryClassName="block truncate"
+            />
           ) : (
             t('variantsButton', { count: variants.length })
           )}

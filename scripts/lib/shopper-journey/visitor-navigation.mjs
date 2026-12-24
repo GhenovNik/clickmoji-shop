@@ -1,8 +1,8 @@
 import { RELOADED_STEPS } from './plan.mjs';
 
 // Does a signed-in shopper see the visitor's bottom navigation after a reload? An observation for
-// the report, not a check: today it is seen, and the repair of the application is a separate
-// decision. It reads the page and touches no request.
+// the report, not a check: `MobileNav` shows no links until the session is known, so it must not be
+// seen, whether before the shopper's own navigation, after it or together with it. It reads the page and touches no request.
 
 /** Where the observer keeps its notes in the page. */
 export const OBSERVER = '__shopperJourneyBottomNavigation';
@@ -17,13 +17,14 @@ export function watchBottomNavigation(key) {
   const samples = [];
   window[key] = { samples };
   const shows = () => {
+    let shopper = false;
     for (const navigation of document.querySelectorAll('nav')) {
       if (!navigation.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
         continue;
-      if (navigation.querySelector('a[href="/account"]')) return 'shopper';
       if (navigation.querySelector('a[href="/login"]')) return 'visitor';
+      if (navigation.querySelector('a[href="/account"]')) shopper = true;
     }
-    return 'none';
+    return shopper ? 'shopper' : 'none';
   };
   const look = () => {
     const now = shows();
@@ -68,9 +69,11 @@ export function judgeObservation(notes) {
   const seen = shown.some(({ shows }) => shows === 'visitor')
     ? { milliseconds: Math.round(milliseconds), inFirstPaint: shown[0].shows === 'visitor' }
     : null;
+  // The visitor's navigation next to the shopper's is an answer, whatever came after it.
+  if (seen && shown.some(({ shows }) => shows === 'shopper')) return { status: 'seen', ...seen };
   if (shown.at(-1).shows !== 'shopper')
     return incomplete("the shopper's navigation was not there at the end", seen ?? {});
-  return seen ? { status: 'seen', ...seen } : { status: 'not seen' };
+  return { status: 'not seen' };
 }
 
 /** One observation for every reload of the plan, also for one that the pass did not reach. */

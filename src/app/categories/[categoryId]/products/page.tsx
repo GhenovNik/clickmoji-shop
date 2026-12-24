@@ -16,6 +16,8 @@ import ProductCard from '@/components/products/ProductCard';
 import ProductSelectionBar from '@/components/products/ProductSelectionBar';
 import AddProductModal from '@/components/products/AddProductModal';
 import { openModalFromTrigger } from '@/components/ui/Modal';
+import LoadFailed from '@/components/ui/LoadFailed';
+import { useCatalogCategories } from '@/hooks/useCatalogCategories';
 import { ProductCardSkeleton } from '@/components/ui/Skeleton';
 
 function ProductsPageContent() {
@@ -44,7 +46,8 @@ function ProductsPageContent() {
     selectedVariants,
     favoriteProducts,
     favoriteVariants,
-    loading,
+    view,
+    retry,
     adding,
     addError,
     toggleProduct,
@@ -55,7 +58,13 @@ function ProductsPageContent() {
     saveSelectionForLogin,
   } = useProductSelection(categoryId);
 
-  const category = products[0]?.category;
+  // Without products the name comes from the categories: a category without products, or one that
+  // failed to load, still has its own.
+  const needsCategory = view !== 'loading' && products.length === 0;
+  const categoriesQuery = useCatalogCategories({ enabled: needsCategory });
+  const category =
+    products[0]?.category ??
+    (needsCategory ? categoriesQuery.data?.find(({ id }) => id === categoryId) : undefined);
   const categoryName = category ? localizedName(category, locale) : '';
   const isAuthenticated = Boolean(session?.user);
 
@@ -85,7 +94,9 @@ function ProductsPageContent() {
                 />
               </>
             ) : (
-              <span className="text-xl font-bold">{tCommon('loading')}</span>
+              <span className="text-xl font-bold">
+                {view === 'loading' ? tCommon('loading') : t('productsState.title')}
+              </span>
             )}
           </h1>
 
@@ -100,11 +111,17 @@ function ProductsPageContent() {
           )}
         </div>
 
+        {view === 'failed' && <LoadFailed onRetry={retry} />}
+        {view === 'ready' && products.length === 0 && (
+          <p className="rounded-2xl bg-white p-8 text-center text-gray-700 shadow-md">
+            {t('productsState.empty')}
+          </p>
+        )}
         <div
           data-testid="products-grid"
           className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 md:gap-4"
         >
-          {loading
+          {view === 'loading'
             ? Array.from({ length: 12 }).map((_, i) => <ProductCardSkeleton key={i} />)
             : products.map((product) => (
                 <ProductCard
