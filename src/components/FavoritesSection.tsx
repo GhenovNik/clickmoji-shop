@@ -2,11 +2,13 @@
 
 import { Star } from 'lucide-react';
 import { useRef, useState } from 'react';
+import LoadFailed from '@/components/ui/LoadFailed';
 import { ProductImage } from '@/components/ui/ProductImage';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
 import { useLocale, useTranslations } from 'next-intl';
 import { listsQueryKey, useActiveList } from '@/hooks/useListsQuery';
+import { useQueryView } from '@/hooks/useQueryView';
 import { queryKeys } from '@/lib/query-keys';
 import { localizedName } from '@/lib/catalog-name';
 import { refreshQueryCache } from '@/lib/refresh-query-cache';
@@ -109,10 +111,14 @@ export default function FavoritesSection() {
   const [feedback, setFeedback] = useState<Record<string, AddFeedback>>({});
   const pendingTargets = useRef(new Set<string>());
 
-  const { data: favorites = [], isLoading: loading } = useQuery({
+  const favoritesQuery = useQuery({
     queryKey: queryKeys.favorites(),
     queryFn: fetchFavoritesAPI,
     enabled: !!session?.user,
+  });
+  const favorites = favoritesQuery.data ?? [];
+  const view = useQueryView(favoritesQuery, queryKeys.favorites(), {
+    empty: favorites.length === 0,
   });
 
   const removeMutation = useMutation({
@@ -135,7 +141,8 @@ export default function FavoritesSection() {
       }
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.favorites() });
+      // As on the favourites page: an emptied section stays "empty" while it is read again.
+      void queryClient.refetchQueries({ queryKey: queryKeys.favorites() });
     },
   });
 
@@ -205,7 +212,9 @@ export default function FavoritesSection() {
     return null;
   }
 
-  if (loading) {
+  if (view === 'failed') return <LoadFailed onRetry={favoritesQuery.refetch} />;
+
+  if (view === 'loading') {
     return (
       <div className="text-center py-8">
         <div className="text-gray-500">{t('favoritesSection.loading')}</div>

@@ -3,6 +3,7 @@
 import { ShoppingCart, ClipboardList } from 'lucide-react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
+import { shortenListName } from '@/lib/list-name';
 
 interface ShoppingListEmptyStateProps {
   listName: string;
@@ -37,8 +38,8 @@ export default function ShoppingListEmptyState({
         >
           <div className="text-center">
             <ShoppingCart className="mx-auto mb-4 size-20 text-gray-400" aria-hidden="true" />
-            <h1 className="text-3xl font-bold mb-4 text-gray-900">
-              {t('emptyState.title', { listName })}
+            <h1 className="text-3xl font-bold mb-4 text-gray-900 wrap-anywhere">
+              {t('emptyState.title', { listName: shortenListName(listName) })}
             </h1>
             <p className="text-gray-700 mb-8">{t('emptyState.subtitle')}</p>
             <div className="flex flex-col sm:flex-row items-center justify-center gap-3">

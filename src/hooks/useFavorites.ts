@@ -6,6 +6,7 @@ import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { listsQueryKey, useActiveList } from './useListsQuery';
+import { useQueryView } from './useQueryView';
 import { queryKeys } from '@/lib/query-keys';
 import { refreshQueryCache } from '@/lib/refresh-query-cache';
 import {
@@ -85,10 +86,14 @@ export function useFavorites() {
   }, [status, router]);
 
   // Query for favorites with React Query
-  const { data: favorites = [], isLoading: loading } = useQuery({
+  const favoritesQuery = useQuery({
     queryKey: queryKeys.favorites(),
     queryFn: fetchFavoritesAPI,
     enabled: !!session?.user,
+  });
+  const favorites = favoritesQuery.data ?? [];
+  const view = useQueryView(favoritesQuery, queryKeys.favorites(), {
+    empty: favorites.length === 0,
   });
 
   // Mutation for removing from favorites with optimistic updates
@@ -119,7 +124,9 @@ export function useFavorites() {
       }
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.favorites() });
+      // Read again without marking the cache as outdated: the page itself has just changed it, so
+      // an emptied screen stays "empty" during this read.
+      void queryClient.refetchQueries({ queryKey: queryKeys.favorites() });
     },
   });
 
@@ -175,7 +182,8 @@ export function useFavorites() {
   return {
     favorites,
     selectedProducts,
-    loading,
+    view,
+    retry: favoritesQuery.refetch,
     adding,
     addError,
     toggleProduct,

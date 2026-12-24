@@ -22,8 +22,8 @@ const milk = {
 };
 
 function ListWithImport() {
-  const { items, loading } = useShoppingListItems('list-1');
-  if (loading) return <p>loading</p>;
+  const { items, view } = useShoppingListItems('list-1');
+  if (view === 'loading') return <p>loading</p>;
   return (
     <>
       <ul aria-label="items">

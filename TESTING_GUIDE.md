@@ -153,8 +153,9 @@ step itself noticed.
 
 The visitor's navigation is an observation and does not change the result. After each of the two
 reloads of a signed-in page (steps `shop` and `history`) it says whether the bottom navigation of a
-visitor was on the screen before the shopper's own, and for how many milliseconds, the first paint
-included. `incomplete` means that the question has no answer, not that nothing was seen.
+visitor was on the screen, before or after the shopper's own or together with it, and for how many
+milliseconds, the first paint included. `incomplete` means that the question has no answer, not that
+nothing was seen.
 
 ### A result you can trust
 

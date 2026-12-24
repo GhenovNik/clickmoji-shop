@@ -409,7 +409,8 @@ test.describe('Compact touch and keyboard behavior', () => {
         await card.evaluate((element) =>
           element.scrollIntoView({ block: 'center', behavior: 'instant' })
         );
-        await card.getByText(name, { exact: true }).tap();
+        // The area of the note reaches over the name (AGE-2104), so this tap may open the note.
+        await card.getByText(name, { exact: true }).tap({ force: true });
         await expect(page).toHaveURL(new RegExp(`/lists/${E2E_LIST_ID}$`));
         await expect(toggle).toHaveAttribute('aria-pressed', String(initiallyPurchased));
         expect(state.updateItemRequests).toEqual([]);

@@ -103,7 +103,15 @@ export default function ProductCard({
           `}
         >
           {pickedVariant ? (
-            <LocalizedName names={namesOf(pickedVariant)} locale={locale} />
+            // One line: a second one would grow the chip up over the name of the product. The small
+            // English name (AGE-1667) gives way first, down to a letter and "…" (14px).
+            <LocalizedName
+              names={namesOf(pickedVariant)}
+              locale={locale}
+              className="flex items-baseline gap-[3px]"
+              primaryClassName="shrink-0 truncate max-w-full not-last:max-w-[calc(100%-17px)]"
+              secondaryClassName="min-w-[14px] truncate text-[9px] font-medium text-current"
+            />
           ) : (
             t('variantsButton', { count: variants.length })
           )}

@@ -3,13 +3,14 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderWithIntl } from '@/test/intl';
 import RegisterPage from './page';
 
-const router = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn() }));
+const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }));
 const auth = vi.hoisted(() => ({
   signIn: vi.fn(),
   getProviders: vi.fn(async () => ({
     google: { id: 'google' },
   })),
   session: null as null | { user: { isGuest: boolean } },
+  loading: false,
 }));
 vi.mock('next/navigation', () => ({ useRouter: () => router }));
 vi.mock('next-auth/react', () => ({
@@ -17,7 +18,7 @@ vi.mock('next-auth/react', () => ({
   getProviders: auth.getProviders,
   useSession: () => ({
     data: auth.session,
-    status: auth.session ? 'authenticated' : 'unauthenticated',
+    status: auth.loading ? 'loading' : auth.session ? 'authenticated' : 'unauthenticated',
   }),
 }));
 
@@ -45,8 +46,10 @@ beforeEach(() => {
   window.history.replaceState({}, '', '/register');
   router.push.mockReset();
   router.refresh.mockReset();
+  router.replace.mockReset();
   auth.signIn.mockReset();
   auth.session = null;
+  auth.loading = false;
   window.localStorage.clear();
   window.sessionStorage.clear();
 });
@@ -62,6 +65,33 @@ describe('RegisterPage', () => {
     expect(screen.getByRole('heading', { name: /Регистрация/ })).toBeTruthy();
     expect(screen.getByLabelText('Электронная почта')).toBeTruthy();
     expect(screen.getByPlaceholderText('Минимум 8 символов')).toBeTruthy();
+  });
+
+  it('takes no input before the session is known: the providers mount the page again then', () => {
+    auth.loading = true;
+    renderWithIntl(<RegisterPage />);
+
+    expect(screen.getByLabelText('Электронная почта')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Зарегистрироваться' })).toBeDisabled();
+  });
+
+  it('shows an account that is already signed in no form, and leads it on', async () => {
+    auth.session = { user: { isGuest: false } };
+    renderWithIntl(<RegisterPage />);
+
+    expect(document.querySelector('form')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('Загрузка');
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/'));
+  });
+
+  it('keeps the form and its values after a refused registration', async () => {
+    stubRegister({ error: 'Эта почта уже зарегистрирована' }, false);
+    renderWithIntl(<RegisterPage />);
+    submit('password1');
+
+    expect(await screen.findByText('Эта почта уже зарегистрирована')).toBeVisible();
+    expect(screen.getByLabelText('Электронная почта')).toHaveValue('user@example.com');
+    expect(screen.getByLabelText('Пароль')).toHaveValue('password1');
   });
 
   it('explains list retention to a guest, in both locales', () => {

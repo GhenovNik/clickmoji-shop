@@ -23,6 +23,8 @@ import { ProductImage } from '@/components/ui/ProductImage';
 import { LocalizedName } from '@/components/ui/LocalizedName';
 import { productImageUrl, type ProductPicture } from '@/lib/product-image';
 import { openModalFromTrigger } from '@/components/ui/Modal';
+import LoadFailed from '@/components/ui/LoadFailed';
+import { useQueryView } from '@/hooks/useQueryView';
 import DeleteHistoryDialog from './DeleteHistoryDialog';
 
 type HistoryItem = {
@@ -84,6 +86,8 @@ function matchesHistory(list: HistoryList, term: string) {
   );
 }
 
+const NO_HISTORY: HistoryList[] = [];
+
 export default function HistoryPage() {
   const router = useRouter();
   const { data: session, status } = useSession();
@@ -103,11 +107,14 @@ export default function HistoryPage() {
     }
   }, [status, router]);
 
-  const { data: history = [], isLoading } = useQuery({
-    queryKey: queryKeys.history(),
+  const historyKey = queryKeys.history();
+  const query = useQuery({
+    queryKey: historyKey,
     queryFn: fetchHistory,
     enabled: !!session?.user,
   });
+  const history = query.data ?? NO_HISTORY;
+  const view = useQueryView(query, historyKey, { empty: history.length === 0 });
 
   const term = search.trim().toLowerCase();
   const visible = useMemo(() => {
@@ -180,8 +187,9 @@ export default function HistoryPage() {
           <p className="text-gray-700">{t('page.subtitle')}</p>
         </div>
 
-        {/* Empty State */}
-        {isLoading ? (
+        {view === 'failed' ? (
+          <LoadFailed onRetry={query.refetch} />
+        ) : view === 'loading' ? (
           <div className="text-center text-gray-500">{tCommon('loading')}</div>
         ) : history.length === 0 ? (
           <div className="bg-white rounded-2xl p-8 shadow-lg text-center">
@@ -242,7 +250,7 @@ export default function HistoryPage() {
                         <Folder className="size-7 shrink-0 text-blue-600" aria-hidden="true" />
                       )}
                       <div className="text-left min-w-0">
-                        <h3 className="text-lg font-semibold text-gray-900 wrap-anywhere">
+                        <h3 className="text-lg font-semibold text-gray-900 line-clamp-3 wrap-anywhere">
                           {hasName ? list.listName : completedDate}
                         </h3>
                         {hasName && (

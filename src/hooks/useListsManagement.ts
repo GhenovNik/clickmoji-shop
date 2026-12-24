@@ -5,6 +5,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
+import { useQueryView } from './useQueryView';
 import { listsQueryKey, useListsQuery } from './useListsQuery';
 
 export type { List } from './useListsQuery';
@@ -42,7 +43,10 @@ export function useListsManagement() {
   }, [status, router]);
 
   // Query for fetching lists
-  const { data: lists = [], isLoading: loading } = useListsQuery();
+  const listsQuery = useListsQuery();
+  const lists = listsQuery.data ?? [];
+  // An account always has a list, so there is no empty screen to prove here.
+  const view = useQueryView(listsQuery, listsQueryKey, { empty: false });
 
   // Mutation for creating list
   const createMutation = useMutation({
@@ -92,7 +96,8 @@ export function useListsManagement() {
 
   return {
     lists,
-    loading,
+    view,
+    retry: listsQuery.refetch,
     createList,
     deleteList,
   };
