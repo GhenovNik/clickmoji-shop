@@ -6,24 +6,13 @@ import { useSession } from 'next-auth/react';
 import { useTranslations } from 'next-intl';
 import { FAMILY_ERROR_TEXT } from '@/lib/family/errors';
 import type { FamilyView } from '@/lib/family/membership';
+import { familyKeys } from '@/lib/query-keys';
 import { useFamilySwitch } from '@/providers/FamilySwitch';
 import { useSessionVerificationPending } from '@/providers/QueryProvider';
 import { familyRequest, FamilyRequestError } from './family-request';
 
 /** Changes of others have to appear within 10 seconds (FR-6). */
 export const FAMILY_REFRESH_MS = 5_000;
-
-// Everything of a family is stored under its membership, and that names the family and the moment
-// of joining: an answer for a former membership never lands under the key of the present one.
-export const familyKeys = {
-  mine: ['family', 'mine'] as const,
-  data: ['family', 'data'] as const,
-  lists: (membership: string) => ['family', 'data', membership, 'lists'] as const,
-  list: (membership: string, listId: string) =>
-    ['family', 'data', membership, 'list', listId] as const,
-  search: (membership: string, term: string, locale: string) =>
-    ['family', 'data', membership, 'search', term, locale] as const,
-};
 
 /** Forgets the data of every membership but the present one, also the answers still on the way. */
 export function forgetFormerFamilies(client: QueryClient, membership: string | null) {

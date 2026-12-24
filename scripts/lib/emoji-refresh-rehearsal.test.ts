@@ -172,6 +172,8 @@ function fakeBackend(seed: { categories: Row[]; products: Row[] }) {
         products.push({
           id: `new-${products.length + 1}`,
           category: { name: category?.name },
+          // The default of the column, as the database fills it.
+          familyId: null,
           ...data,
         } as Row);
         return {};
@@ -220,6 +222,7 @@ function seedFromSnapshot() {
         category: { name: category.name },
         isGlobal: true,
         isCustom: true,
+        familyId: null,
         imageUrl: product.hasImage ? `https://old.example/${id}.webp` : null,
         imageUrlEn: null,
         localizedImages: null,

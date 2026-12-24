@@ -21,6 +21,20 @@ export const queryKeys = {
   searchLine: (line: string, locale: string) => ['search', 'line', line, locale] as const,
 };
 
+// Everything of a family is stored under its membership, and that names the family and the moment
+// of joining: an answer for a former membership never lands under the key of the present one.
+export const familyKeys = {
+  /** Every family key: the family of the person and the data of every membership. */
+  all: ['family'] as const,
+  mine: ['family', 'mine'] as const,
+  data: ['family', 'data'] as const,
+  lists: (membership: string) => ['family', 'data', membership, 'lists'] as const,
+  list: (membership: string, listId: string) =>
+    ['family', 'data', membership, 'list', listId] as const,
+  search: (membership: string, term: string, locale: string) =>
+    ['family', 'data', membership, 'search', term, locale] as const,
+};
+
 type QueryKey = readonly unknown[];
 
 // Operation -> server entities it changes. A mutation invalidates exactly these keys.

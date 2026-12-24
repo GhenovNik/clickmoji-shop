@@ -14,6 +14,7 @@ import type { FamilyListView } from '@/lib/family/lists';
 import type { FamilyView } from '@/lib/family/membership';
 import { forgetInvitation, pendingInvitation } from '@/lib/family/pending-invitation';
 import { invitationLink, invitationToken, MEMBERSHIP_HEADER } from '@/lib/family/protocol';
+import { familyKeys } from '@/lib/query-keys';
 import { FamilySwitchProvider } from '@/providers/FamilySwitch';
 import { renderWithIntl } from '@/test/intl';
 import FamilyListScreen from './FamilyListScreen';
@@ -194,7 +195,7 @@ describe('the switch is off', () => {
     answers['GET /api/family'] = () => refusal('FAMILY_OFF', 503);
     await act(() => client.invalidateQueries());
     await waitFor(() => expect(screen.queryByRole('button', { name: /Моя семья/ })).toBeNull());
-    expect(client.getQueriesData({ queryKey: ['family', 'data'] })).toEqual([]);
+    expect(client.getQueriesData({ queryKey: familyKeys.data })).toEqual([]);
   });
 
   it('asks nothing for a guest', async () => {
@@ -216,12 +217,12 @@ describe('a former family', () => {
     await waitFor(() => expect(callsTo('GET /api/family/lists')).toHaveLength(1));
 
     answers['GET /api/family'] = () => ({ family: family('B') });
-    await act(() => client.invalidateQueries({ queryKey: ['family', 'mine'] }));
+    await act(() => client.invalidateQueries({ queryKey: familyKeys.mine }));
     expect(await screen.findByText('Список Б')).toBeVisible();
     await act(async () => answerOfA({ lists: [{ ...summary, name: 'Тайна семьи А' }] }));
 
     expect(screen.queryByText('Тайна семьи А')).toBeNull();
-    expect(JSON.stringify(client.getQueriesData({ queryKey: ['family'] }))).not.toMatch(
+    expect(JSON.stringify(client.getQueriesData({ queryKey: familyKeys.all }))).not.toMatch(
       /Тайна|A:1/
     );
   });
@@ -233,11 +234,11 @@ describe('a former family', () => {
 
     answers['GET /api/family/lists/supper'] = () => refusal('FAMILY_NOT_FOUND', 404);
     answers['GET /api/family'] = () => ({ family: null });
-    await act(() => client.invalidateQueries({ queryKey: ['family', 'data'] }));
+    await act(() => client.invalidateQueries({ queryKey: familyKeys.data }));
     expect(await screen.findByText(/доступ к семье закрыт/)).toBeVisible();
     expect(screen.queryByText('Товар one')).toBeNull();
     await waitFor(() =>
-      expect(JSON.stringify(client.getQueriesData({ queryKey: ['family'] }))).not.toMatch(
+      expect(JSON.stringify(client.getQueriesData({ queryKey: familyKeys.all }))).not.toMatch(
         /A:1|Товар|Семья/
       )
     );

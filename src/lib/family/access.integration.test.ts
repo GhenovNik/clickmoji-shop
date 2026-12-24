@@ -50,7 +50,8 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
     await h?.db.$disconnect();
   });
 
-  // Everything personal of this person carries `<id>-` in its id and СЕКРЕТ-<id> in its text.
+  // Everything personal of this person carries `<id>-` in its id and the word
+  // for a secret with the same id in its text.
   async function personalData(id: string) {
     const secret = `СЕКРЕТ-${id}`;
     await h.db.product.create({
@@ -340,6 +341,75 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
     }
     quiet.mockRestore();
     expect([await stars(), await variantStars()]).toEqual(before);
+  });
+
+  // PR D of AGE-2097 brings family products into the search. Until then nobody meets one, the
+  // members included: shared-catalog-readiness.test.ts relies on these cases.
+  describe('a product of the family put in by hand', () => {
+    const JAM = 'Наше варенье';
+    const post = async (route: string, id: string, body: unknown) => {
+      const response = await as(id, async () => (await load(route)).POST(request('POST', body)));
+      return { status: response.status, text: await response.text() };
+    };
+    const search = (route: string, id: string, term: string) =>
+      as(id, async () =>
+        (await load(route)).GET(
+          request('GET', undefined, { path: `/api/x?q=${encodeURIComponent(term)}` })
+        )
+      ).then((response) => response.text());
+
+    beforeEach(async () => {
+      const { familyId } = await h.db.familyMember.findUniqueOrThrow({ where: { userId: 'anna' } });
+      await h.familyProduct(familyId);
+      await h.db.list.create({ data: { id: 'carl-list', name: 'Мой', userId: 'carl' } });
+    });
+
+    // boris is a member, carl an outsider.
+    it.each(['anna', 'boris', 'carl'])('is not found by a search of %s', async (id) => {
+      expect(JSON.parse(await search('search/route.ts', id, JAM))).toEqual([]);
+      expect(await search('search/route.ts', id, 'Яблоко')).toContain('"apple"');
+    });
+
+    it.each(['anna', 'boris'])('is not found by the search of the family of %s', async (id) => {
+      expect(JSON.parse(await search('family/search/route.ts', id, JAM))).toEqual({ products: [] });
+      expect(await search('family/search/route.ts', id, 'Яблоко')).toContain('"apple"');
+    });
+
+    it.each(['anna', 'boris', 'carl'])('is not a card of the form of %s', async (id) => {
+      const form = (nameRu: string, nameEn: string) =>
+        post('products/smart-create/route.ts', id, {
+          productName: nameRu,
+          draft: { nameRu, nameEn, categoryId: 'home' },
+        });
+      const { status, text } = await form(JAM, 'Our jam');
+      expect(status).toBe(409);
+      expect(JSON.parse(text)).toMatchObject({ code: 'PRODUCT_CONFIRMATION_REQUIRED', cards: [] });
+      expect(text).not.toContain('fam-jam');
+      // The same request for a product the person may see is answered with its card.
+      expect((await form('Яблоко', 'Apple')).text).toContain('"apple"');
+    });
+
+    it.each(['anna', 'boris', 'carl'])('is not taken by an import of %s', async (id) => {
+      const list = `${id}-list`;
+      const before = await h.db.item.findMany({ where: { listId: list } });
+      for (const choices of [undefined, [{ line: 0, pick: { productId: 'fam-jam' } }]]) {
+        const { status, text } = await post('lists/import-text/route.ts', id, {
+          listId: list,
+          requestId: newImportRequestId(),
+          text: `${JAM}\nЯблоко`,
+          choices,
+        });
+        expect(status).toBe(200);
+        expect(text).not.toContain('fam-jam');
+        const { results } = JSON.parse(text);
+        expect(results.unresolved).toMatchObject([{ line: 0, cards: [] }]);
+        expect(results.added).toHaveLength(1);
+      }
+      const added = (await h.db.item.findMany({ where: { listId: list } })).filter(
+        (item) => !before.some((old) => old.id === item.id)
+      );
+      expect(new Set(added.map((item) => item.productId))).toEqual(new Set(['apple']));
+    });
   });
 
   it('counts every route a member can call', () => {

@@ -3,8 +3,9 @@
 import { useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { FamilyListSummary } from '@/lib/family/lists';
+import { familyKeys } from '@/lib/query-keys';
 import { familyRequest, FamilyRequestError } from './family-request';
-import { FAMILY_REFRESH_MS, familyKeys, familyRetry, useFamilyRefusal } from './useFamily';
+import { FAMILY_REFRESH_MS, familyRetry, useFamilyRefusal } from './useFamily';
 
 /** The server understood the request and refused it; asking again would change nothing. */
 export const isRefused = (error: Error | null) =>

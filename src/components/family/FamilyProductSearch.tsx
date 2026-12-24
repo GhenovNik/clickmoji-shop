@@ -7,15 +7,11 @@ import { useLocale, useTranslations } from 'next-intl';
 import { Search } from 'lucide-react';
 import { ProductSearchRows } from '@/components/products/ProductSearchRows';
 import { familyRequest } from '@/hooks/family/family-request';
-import {
-  familyKeys,
-  familyRetry,
-  useFamilyErrorText,
-  useFamilyRefusal,
-} from '@/hooks/family/useFamily';
+import { familyRetry, useFamilyErrorText, useFamilyRefusal } from '@/hooks/family/useFamily';
 import { useAddFamilyItems } from '@/hooks/family/useFamilyList';
 import { FAMILY_LISTS_PATH } from '@/lib/family/protocol';
 import type { ProductCard } from '@/lib/product-card';
+import { familyKeys } from '@/lib/query-keys';
 
 /**
  * The search of a family list: the shared catalogue only. A product that is not in it cannot be

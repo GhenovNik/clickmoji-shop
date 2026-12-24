@@ -168,25 +168,104 @@ expired, replaced and unknown one; `VARIANT_MISMATCH`, `INVALID_REQUEST` (`400`)
 `{ code: "CONSENT_REQUIRED", consequences: { endsFamily }, consent }`. The second one sends `consent` back. When something
 has changed in between, the answer is a new question.
 
-| Route                                                   | Body                                        | What it does                                                                            |
-| ------------------------------------------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `GET /api/family`                                       |                                             | The family of the caller with its members, or `null`                                    |
-| `POST /api/family`                                      | `name`, 1 to 60 characters                  | Creates a family; the caller is its organizer                                           |
-| `POST /api/family/invitation`                           |                                             | Organizer: a new invitation for 24 hours and one person; the previous one stops working |
-| `DELETE /api/family/invitation`                         |                                             | Organizer: revokes the invitation                                                       |
-| `POST /api/family/join`                                 | `token`                                     | Joins the family of the invitation                                                      |
-| `POST /api/family/leave`                                | `consent?`                                  | Leaves; the own drafts are deleted; the last one takes the family along                 |
-| `DELETE /api/family/members/:userId`                    | `consent?`                                  | Organizer: removes a member                                                             |
-| `GET /api/family/lists`                                 |                                             | Published and completed lists and the own drafts                                        |
-| `POST /api/family/lists`                                | `name`                                      | A new draft                                                                             |
-| `GET /api/family/lists/:listId`                         |                                             | The list with its items; a draft only for its author                                    |
-| `DELETE /api/family/lists/:listId`                      |                                             | Deletes the list; allowed to its author and to the organizer                            |
-| `POST /api/family/lists/:listId/publish`                |                                             | Shows the draft to the family; an empty one is refused                                  |
-| `POST /api/family/lists/:listId/complete`               |                                             | Completes the list; a second press changes nothing                                      |
-| `POST /api/family/lists/:listId/again`                  |                                             | A new draft of the caller with the items of a completed list                            |
-| `POST /api/family/lists/:listId/items`                  | `items: { productId, variantId?, note? }[]` | Adds up to 100 products of the shared catalogue, all or none                            |
-| `PUT`, `DELETE /api/family/lists/:listId/items/:itemId` | `isPurchased?`, `note?`                     | Marks, notes or removes an item                                                         |
-| `GET /api/family/search`                                | query `q`, `locale?`                        | Products a family list accepts: the shared catalogue only                               |
+### `GET /api/family`
+
+- Auth: signed-in, not a guest
+- Response: `{ family }` with its members and `membership`, or `null`
+
+### `POST /api/family`
+
+- Auth: signed-in, not a guest
+- Body: `name` (1 to 60 characters)
+- Notes: creates a family; the caller is its organizer
+
+### `POST /api/family/invitation`
+
+- Auth: organizer
+- Notes: a new invitation for 24 hours and one person; the previous one stops working
+
+### `DELETE /api/family/invitation`
+
+- Auth: organizer
+- Notes: revokes the invitation
+
+### `POST /api/family/join`
+
+- Auth: signed-in, not a guest
+- Body: `token`
+- Notes: joins the family of the invitation
+
+### `POST /api/family/leave`
+
+- Auth: family member
+- Body: `consent?`
+- Notes: the own drafts are deleted; the last member takes the family along
+
+### `DELETE /api/family/members/:userId`
+
+- Auth: organizer
+- Body: `consent?`
+- Notes: removes a member
+
+### `GET /api/family/lists`
+
+- Auth: family member
+- Notes: published and completed lists and the own drafts
+
+### `POST /api/family/lists`
+
+- Auth: family member
+- Body: `name`
+- Notes: a new draft
+
+### `GET /api/family/lists/:listId`
+
+- Auth: family member
+- Notes: the list with its items; a draft only for its author
+
+### `DELETE /api/family/lists/:listId`
+
+- Auth: family member
+- Notes: deletes the list: a draft by its author, any other list by its author or the organizer
+
+### `POST /api/family/lists/:listId/publish`
+
+- Auth: family member
+- Notes: shows the draft to the family; an empty one is refused
+
+### `POST /api/family/lists/:listId/complete`
+
+- Auth: family member
+- Notes: completes the list; a second press changes nothing
+
+### `POST /api/family/lists/:listId/again`
+
+- Auth: family member
+- Notes: a new draft of the caller with the items of a completed list
+
+### `POST /api/family/lists/:listId/items`
+
+- Auth: family member
+- Body: `items: { productId, variantId?, note? }[]`, up to 100
+- Notes: adds products of the shared catalogue, all or none
+
+### `PUT /api/family/lists/:listId/items/:itemId`
+
+- Auth: family member
+- Body: `isPurchased?`, `note?`
+- Notes: marks an item or writes its note
+
+### `DELETE /api/family/lists/:listId/items/:itemId`
+
+- Auth: family member
+- Notes: removes the item
+
+### `GET /api/family/search`
+
+- Auth: family member
+- Query: `q`, `locale?`
+- Response: `{ products }`
+- Notes: only products a family list accepts: the shared catalogue
 
 ## Products
 

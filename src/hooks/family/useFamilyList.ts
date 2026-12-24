@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { FamilyListView } from '@/lib/family/lists';
+import { familyKeys } from '@/lib/query-keys';
 import { familyRequest } from './family-request';
-import { familyKeys, familyRetry, useFamilyErrorText, useFamilyRefusal } from './useFamily';
+import { familyRetry, useFamilyErrorText, useFamilyRefusal } from './useFamily';
 import { isRefused, refreshUntilRefused } from './useFamilyLists';
 
 type ItemChange =
