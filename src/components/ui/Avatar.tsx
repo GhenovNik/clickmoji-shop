@@ -17,7 +17,7 @@ function Circle({ src, className, onError }: CircleProps) {
     // The colour is the background of the characters, so a picture has no visible square.
     <span
       className={cn(
-        'block size-[44px] shrink-0 overflow-hidden rounded-full bg-[#fefaf4]',
+        'relative block size-[44px] shrink-0 overflow-hidden rounded-full bg-[#fefaf4]',
         className
       )}
     >
@@ -33,7 +33,8 @@ function Circle({ src, className, onError }: CircleProps) {
         referrerPolicy="no-referrer"
         loading="eager"
         onError={onError}
-        className="size-full object-cover"
+        // Absolute: Safari has no height for a percentage inside a box that is sized by its ratio.
+        className="absolute inset-0 size-full object-cover"
       />
     </span>
   );

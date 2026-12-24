@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type ruAccount from '../../src/i18n/messages/ru/account.json';
+import { AVATAR_KEYS } from '../../src/lib/avatars';
 import { decodeQr } from '../../src/test/decode-qr';
 import { mockAuthenticatedShopping } from './fixtures/auth';
 
@@ -19,6 +20,8 @@ const account = (locale: Locale) =>
 const messages = { ru: account('ru'), en: account('en'), es: account('es') };
 
 const ORIGIN = 'https://clickmoji-shop.vercel.app';
+// A picture of Google: another host, so it shows how the browser asks for it.
+const GOOGLE_PICTURE = 'https://lh3.example.test/a/photo=s96-c';
 const WIDTHS = [320, 375, 390, 430];
 const shots = process.env.ACCOUNT_SHOTS_DIR;
 
@@ -32,9 +35,15 @@ const LONG = {
 
 const accounts: Record<Kind, object> = {
   password: { hasPassword: true, hasGoogle: false },
-  google: { hasPassword: false, hasGoogle: true },
+  google: { hasPassword: false, hasGoogle: true, image: GOOGLE_PICTURE },
   admin: { hasPassword: true, hasGoogle: false, role: 'ADMIN', isOnlyAdmin: true },
-  guest: { hasPassword: false, hasGoogle: false, isGuest: true, name: null },
+  guest: {
+    hasPassword: false,
+    hasGoogle: false,
+    isGuest: true,
+    name: null,
+    image: '/avatars/carrot.webp',
+  },
 };
 
 type Sent = { method: string; path: string; body: unknown };
@@ -50,6 +59,14 @@ async function openAccount(
 ) {
   const sent: Sent[] = [];
   await mockAuthenticatedShopping(page);
+  await page.route(GOOGLE_PICTURE, async (route) => {
+    // A photo is not square, and it must not learn which page shows it.
+    expect(route.request().headers().referer).toBeUndefined();
+    await route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="64"><rect width="96" height="64" fill="#7c93b5"/><circle cx="48" cy="26" r="12" fill="#fff"/><ellipse cx="48" cy="60" rx="24" ry="18" fill="#fff"/></svg>',
+    });
+  });
   await page
     .context()
     .addCookies([{ name: 'NEXT_LOCALE', value: locale, domain: 'localhost', path: '/' }]);
@@ -73,6 +90,7 @@ async function openAccount(
             id: 'e2e-user',
             email: 'alex@example.com',
             name: 'Алексей',
+            image: '/avatars/apple.webp',
             role: 'USER',
             isGuest: false,
             isOnlyAdmin: false,
@@ -86,7 +104,10 @@ async function openAccount(
     }
     const body = request.postDataJSON();
     sent.push({ method: request.method(), path: new URL(request.url()).pathname, body });
-    if (request.method() === 'PATCH') await route.fulfill({ json: { user: { name: body.name } } });
+    if (request.method() === 'PATCH')
+      await route.fulfill({
+        json: { user: body.avatar ? { image: `/avatars/${body.avatar}.webp` } : body },
+      });
     else if (request.method() === 'POST') await route.fulfill({ json: { success: true } });
     else await route.fulfill({ status: 400, json: { code: 'INCORRECT_PASSWORD' } });
   });
@@ -95,9 +116,11 @@ async function openAccount(
   return sent;
 }
 
-type Row = 'editProfile' | 'access' | 'share' | 'remove';
+type Row = 'avatar' | 'editProfile' | 'access' | 'share' | 'remove';
+const rowName = (name: Row, locale: Locale) =>
+  name === 'avatar' ? messages[locale].avatar.change : messages[locale].menu[name];
 const row = (page: Page, name: Row, locale: Locale) =>
-  page.getByRole('main').getByRole('button', { name: messages[locale].menu[name], exact: true });
+  page.getByRole('main').getByRole('button', { name: rowName(name, locale), exact: true });
 
 async function openSheet(page: Page, name: Row, locale: Locale) {
   await row(page, name, locale).click();
@@ -106,9 +129,27 @@ async function openSheet(page: Page, name: Row, locale: Locale) {
   return dialog;
 }
 
+/** Every avatar has its picture, in a circle that is as wide as it is high. */
+async function expectPicturesLoaded(scope: Locator) {
+  await expect
+    .poll(() =>
+      scope.locator('img').evaluateAll((images) =>
+        images
+          .filter((image): image is HTMLImageElement => image instanceof HTMLImageElement)
+          .filter((image) => {
+            const circle = image.parentElement!.getBoundingClientRect();
+            return !image.naturalWidth || Math.abs(circle.width - circle.height) > 0.5;
+          })
+          .map((image) => image.src)
+      )
+    )
+    .toEqual([]);
+}
+
 /** Overflow, cut text and small targets inside `scope`; an empty list is a good screen. */
 async function layoutProblems(page: Page, scope: Locator) {
   await page.evaluate(() => document.fonts.ready);
+  await expectPicturesLoaded(scope);
   return scope.evaluate((root) => {
     const problems: string[] = [];
     const name = (node: Element) =>
@@ -139,7 +180,10 @@ async function layoutProblems(page: Page, scope: Locator) {
 
 /** Presses Tab through `scope` and expects to stand on every control, visible and not covered. */
 async function expectKeyboardReachesAll(page: Page, scope: Locator) {
-  const controls = scope.locator('button:enabled, a[href], input:enabled');
+  // Tab stops once at a group of radio buttons: at the chosen one, or at the first.
+  const controls = scope.locator(
+    'button:enabled, a[href], input:enabled:not([type=radio]), input[type=radio]:checked, fieldset:not(:has(:checked)) div:first-child > input[type=radio]'
+  );
   const total = await controls.count();
   await controls.first().focus();
   for (let index = 0; index < total; index += 1) {
@@ -161,8 +205,19 @@ async function expectKeyboardReachesAll(page: Page, scope: Locator) {
   }
 }
 
+/** The avatar keeps its size, and the name stands right of it however long it is. */
+async function expectNameBeside(main: Locator) {
+  const avatar = (await main.locator('img').boundingBox())!;
+  expect([avatar.width, avatar.height]).toEqual([68, 68]);
+  const name = (await main.locator('h1 + div p').first().boundingBox())!;
+  expect(name.x).toBeGreaterThan(avatar.x + avatar.width);
+  expect(name.y).toBeLessThan(avatar.y + avatar.height);
+  expect(avatar.y - name.y).toBeLessThan(1);
+}
+
 async function shoot(page: Page, name: string) {
   if (!shots) return;
+  await expectPicturesLoaded(page.locator('body'));
   mkdirSync(shots, { recursive: true });
   await page.screenshot({ path: path.join(shots, `${name}.png`), animations: 'disabled' });
 }
@@ -177,8 +232,8 @@ test.describe('AGE-2111 account: layout', () => {
           test.setTimeout(90_000);
           await page.setViewportSize({ width, height: 700 });
           const sheets: Record<Kind, Row[]> = {
-            password: ['editProfile', 'access', 'share', 'remove'],
-            google: ['access', 'remove'],
+            password: ['avatar', 'editProfile', 'access', 'share', 'remove'],
+            google: ['avatar', 'access', 'remove'],
             admin: [],
             guest: ['share'],
           };
@@ -191,9 +246,14 @@ test.describe('AGE-2111 account: layout', () => {
             const largest = scale === 200 && width === 320;
             if (largest) await shoot(page, `text200-${kind}-${locale}`);
             expect(await layoutProblems(page, main), `${kind}: main screen`).toEqual([]);
+            await expectNameBeside(main);
             await expectKeyboardReachesAll(page, main);
             for (const name of sheets[kind]) {
               const dialog = await openSheet(page, name, locale);
+              if (name === 'editProfile') {
+                const size = await dialog.locator('img').boundingBox();
+                expect([size?.width, size?.height]).toEqual([44, 44]);
+              }
               if (name === 'share') {
                 await page.evaluate(() =>
                   Object.defineProperty(navigator, 'clipboard', { value: undefined })
@@ -239,21 +299,25 @@ test.describe('AGE-2111 account: behaviour at 375 px', () => {
       for (const kind of ['password', 'google', 'admin', 'guest'] as const) {
         await openAccount(page, { kind, locale });
         const main = page.getByRole('main');
-        await expect(main.getByRole('button')).toHaveText(rows[kind]);
+        // The button of the avatar has no text; a guest has only the picture.
+        await expect(main.getByRole('button')).toHaveText(
+          kind === 'guest' ? rows[kind] : ['', ...rows[kind]]
+        );
+        await expect(main.locator('img')).toHaveCount(1);
         await expect(main.getByRole('textbox')).toHaveCount(0);
         await expect(main.getByText(messages[locale].delete.onlyAdmin)).toHaveCount(
           kind === 'admin' ? 1 : 0
         );
         await shoot(page, `${kind === 'password' ? 'main' : kind}-${locale}`);
         if (kind === 'password') {
-          for (const name of ['editProfile', 'access', 'share', 'remove'] as const) {
+          for (const name of ['avatar', 'editProfile', 'access', 'share', 'remove'] as const) {
             await openSheet(page, name, locale);
             await shoot(page, `${name}-${locale}`);
             await page.keyboard.press('Escape');
           }
         }
         if (kind === 'google') {
-          for (const name of ['access', 'remove'] as const) {
+          for (const name of ['avatar', 'access', 'remove'] as const) {
             await openSheet(page, name, locale);
             await shoot(page, `google-${name}-${locale}`);
             await page.keyboard.press('Escape');
@@ -283,6 +347,77 @@ test.describe('AGE-2111 account: behaviour at 375 px', () => {
     await openSheet(page, 'remove', 'ru');
     await expect(page.locator('#deletePassword')).toHaveValue('');
     expect(sent).toEqual([]);
+  });
+
+  for (const from of ['avatar', 'editProfile'] as const) {
+    test(`a choice opened by ${from} is saved only by its button @smoke`, async ({ page }) => {
+      const sent = await openAccount(page);
+      const { avatar } = messages.ru;
+      const picture = (scope: Locator) => scope.locator('img').first();
+      const dialog = page.getByRole('dialog');
+      const chooser = page.getByRole('dialog', { name: avatar.title });
+      // In the sheet of the profile the choice gives the place and the focus back to the form.
+      const opener =
+        from === 'avatar'
+          ? row(page, 'avatar', 'ru')
+          : dialog.getByRole('button', { name: avatar.change });
+      if (from === 'editProfile') await openSheet(page, 'editProfile', 'ru');
+
+      const closings = [
+        () => chooser.getByRole('button', { name: 'Закрыть', exact: true }).click(),
+        () => chooser.getByRole('button', { name: 'Отмена', exact: true }).click(),
+        () => page.keyboard.press('Escape'),
+        () => page.touchscreen.tap(180, 20),
+      ];
+      const onPage = page.locator('main img');
+      for (const close of closings) {
+        await opener.click();
+        await expect(chooser.getByRole('radio', { name: avatar.names.apple })).toBeChecked();
+        await chooser.getByRole('radio', { name: avatar.names.toast }).tap();
+        await expect(picture(chooser)).toHaveAttribute('src', /toast/);
+        await close();
+        await expect(chooser).toHaveCount(0);
+        await expect(opener).toBeFocused();
+        await expect(onPage).toHaveAttribute('src', /apple/);
+      }
+      expect(sent).toEqual([]);
+
+      // The keyboard alone: Tab to the group, an arrow to the next character, Tab to the button.
+      await page.keyboard.press('Enter');
+      await expect(chooser.getByRole('button', { name: 'Закрыть', exact: true })).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(chooser.getByRole('radio', { name: avatar.names.apple })).toBeFocused();
+      await page.keyboard.press('ArrowRight');
+      await expect(chooser.getByRole('radio', { name: avatar.names.cheese })).toBeChecked();
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Enter');
+      await expect(chooser).toHaveCount(0);
+      await expect(opener).toBeFocused();
+      await expect(onPage).toHaveAttribute('src', /cheese/);
+      expect(sent).toEqual([{ method: 'PATCH', path: '/api/account', body: { avatar: 'cheese' } }]);
+    });
+  }
+
+  test('pictures come without the optimizer, a broken one becomes a character @smoke', async ({
+    page,
+  }) => {
+    const asked: string[] = [];
+    page.on('request', (request) => asked.push(request.url()));
+    await openAccount(page, { kind: 'google' });
+    const avatar = page.locator('main img');
+    await expect(avatar).toHaveAttribute('src', GOOGLE_PICTURE);
+    const dialog = await openSheet(page, 'avatar', 'ru');
+    await expect(dialog.getByRole('button', { name: 'Сохранить' })).toBeDisabled();
+    await expectPicturesLoaded(dialog);
+    const served = asked.map((url) => new URL(url).pathname);
+    expect(served.filter((name) => name.startsWith('/_next/image'))).toEqual([]);
+    for (const key of AVATAR_KEYS) expect(served).toContain(`/avatars/${key}.webp`);
+
+    await page.unroute(GOOGLE_PICTURE);
+    await page.route(GOOGLE_PICTURE, (route) => route.fulfill({ status: 404 }));
+    await page.reload();
+    await expect(avatar).toHaveAttribute('src', /^\/avatars\/[a-z]+\.webp$/);
+    await expectPicturesLoaded(page.getByRole('main'));
   });
 
   test('a saved name and a refusal of Google follow the language switch @smoke', async ({

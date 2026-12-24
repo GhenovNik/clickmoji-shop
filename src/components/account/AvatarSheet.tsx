@@ -75,15 +75,14 @@ export function AvatarChoice({
           <Avatar userId={profile.id} image={profile.image} className="size-full" />
         )}
       </div>
-      <fieldset disabled={saving} className="min-w-0">
-        <legend className="sr-only">{t('avatar.title')}</legend>
+      <fieldset disabled={saving} aria-label={t('avatar.title')} className="min-w-0">
         <div className="grid grid-cols-4 gap-[6px]">
           {AVATAR_KEYS.map((key) => (
             <div
               key={key}
-              className="relative aspect-square rounded-full border-2 border-slate-200 p-px transition-colors has-checked:border-primary has-checked:bg-primary/10 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-primary"
+              className="relative rounded-full border-2 border-slate-200 p-px transition-colors has-checked:border-primary has-checked:bg-primary/10 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-primary"
             >
-              <CharacterPicture character={key} className="size-full" />
+              <CharacterPicture character={key} className="aspect-square h-auto w-full" />
               {/* The whole circle is the radio button; what it looks like is around it. */}
               <input
                 type="radio"

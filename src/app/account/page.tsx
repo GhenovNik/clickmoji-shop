@@ -261,7 +261,8 @@ export default function AccountPage() {
         {t('page.title')}
       </h1>
 
-      <div className="mb-6 mt-4 flex items-center gap-[12px]">
+      {/* The middle of a short name, the top of a long one: the avatar must not leave the screen. */}
+      <div className="mb-6 mt-4 flex items-start gap-[12px]">
         {profile.isGuest ? (
           <Avatar userId={profile.id} image={profile.image} className="size-[68px]" />
         ) : (
@@ -281,7 +282,7 @@ export default function AccountPage() {
             </span>
           </button>
         )}
-        <div className="min-w-0 flex-1">
+        <div className="flex min-h-[68px] min-w-0 flex-1 flex-col justify-center">
           <p className="hyphens-none font-heading text-[1.3125rem] font-semibold leading-snug text-foreground">
             {name || t(profile.isGuest ? 'profile.signInMethodGuest' : 'menu.nameMissing')}
           </p>
