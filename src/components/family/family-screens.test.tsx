@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import { StrictMode, type ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import AccountPage from '@/app/account/page';
 import AdminUsersPage from '@/app/admin/users/page';
@@ -588,6 +588,7 @@ describe('the catalogue opened for a family list', () => {
     const OFF = 'Семейные списки сейчас недоступны.';
     const GUEST = 'Семейные списки доступны после регистрации.';
     const GONE = /доступ к семье закрыт/;
+    const chosen = () => renderHook(() => useLists((state) => state.activeListId)).result.current;
     const writes = () => calls.filter(({ method }) => method !== 'GET');
 
     beforeEach(() => {
@@ -682,7 +683,7 @@ describe('the catalogue opened for a family list', () => {
       expect(await screen.findByText(text)).toBeVisible();
       await tryToAdd();
       expect(writes()).toEqual([]);
-      expect(useLists.getState().activeListId).toBe('chosen');
+      expect(chosen()).toBe('chosen');
       expect(screen.queryByRole('button', { name: /Добавить свой/ })).toBeNull();
       const back = screen.getByRole('link', { name: /Назад к категориям/ });
       const kept = new URL(back.getAttribute('href')!, 'http://localhost').searchParams;
@@ -704,7 +705,7 @@ describe('the catalogue opened for a family list', () => {
       expect(screen.queryByRole('textbox')).toBeNull();
       expect(screen.getByRole('link', { name: 'Каталог' })).toHaveAttribute('href', '/categories');
       expect(writes()).toEqual([]);
-      expect(useLists.getState().activeListId).toBe('chosen');
+      expect(chosen()).toBe('chosen');
     });
 
     it('stays closed after a refusal and a reload', async () => {
@@ -728,7 +729,7 @@ describe('the catalogue opened for a family list', () => {
       show(<ProductsPage />);
       await tryToAdd();
       expect(writes()).toEqual([]);
-      expect(useLists.getState().activeListId).toBe('chosen');
+      expect(chosen()).toBe('chosen');
       expect(screen.getByRole('link', { name: 'Войти и добавить' })).toBeVisible();
     });
 
@@ -769,7 +770,7 @@ describe('the catalogue opened for a family list', () => {
       show(<FavoritesPage />, enabled);
       await tryToAdd();
       expect(writes()).toEqual([]);
-      expect(useLists.getState().activeListId).toBe('chosen');
+      expect(chosen()).toBe('chosen');
       expect(screen.getByRole('alert')).toBeVisible();
     });
 
@@ -780,7 +781,7 @@ describe('the catalogue opened for a family list', () => {
       await tryToAdd();
       await waitFor(() => expect(nav.router.push).toHaveBeenCalledWith('/lists/family/supper'));
       expect(writes().map(({ path }) => path)).toEqual(['/api/family/lists/supper/items']);
-      expect(useLists.getState().activeListId).toBe('chosen');
+      expect(chosen()).toBe('chosen');
     });
 
     it.each([true, false])('leaves a personal address as it was, the switch on: %s', async (on) => {
@@ -789,7 +790,7 @@ describe('the catalogue opened for a family list', () => {
       await tryToAdd();
       await waitFor(() => expect(nav.router.push).toHaveBeenCalledWith('/lists/mine'));
       expect(writes().map(({ path }) => path)).toEqual(['/api/lists/mine/items']);
-      expect(useLists.getState().activeListId).toBe('mine');
+      expect(chosen()).toBe('mine');
     });
   });
 });

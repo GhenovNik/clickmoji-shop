@@ -28,6 +28,7 @@ export const familyKeys = {
   all: ['family'] as const,
   mine: ['family', 'mine'] as const,
   data: ['family', 'data'] as const,
+  of: (membership: string) => ['family', 'data', membership] as const,
   lists: (membership: string) => ['family', 'data', membership, 'lists'] as const,
   list: (membership: string, listId: string) =>
     ['family', 'data', membership, 'list', listId] as const,

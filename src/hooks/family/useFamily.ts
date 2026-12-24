@@ -49,7 +49,7 @@ async function forgetRefused(client: QueryClient, { subject }: FamilyRequestErro
     client.getQueryData<FamilyView | null>(familyKeys.mine)?.membership === membership;
   if (membership && !part && isPresent()) return adoptFamily(client, null);
   if (membership) {
-    const data = { queryKey: [...familyKeys.data, membership] };
+    const data = { queryKey: familyKeys.of(membership) };
     client.removeQueries(part ? { ...data, type: 'inactive' } : data);
   }
   await client.invalidateQueries({ queryKey: familyKeys.mine });
