@@ -137,14 +137,9 @@ export function createFakeCatalog() {
     },
     category: { findMany: async () => FAKE_CATEGORIES },
     user: {
-      updateMany: async ({
-        where,
-      }: {
-        where: { id: string; createdProductsCount: { lt: number } };
-      }) => {
+      updateMany: async ({ where }: { where: { id: string } }) => {
         const user = state.users.find(({ id }) => id === where.id);
-        if (!user || user.createdProductsCount >= where.createdProductsCount.lt)
-          return { count: 0 };
+        if (!user) return { count: 0 };
         user.createdProductsCount += 1;
         return { count: 1 };
       },

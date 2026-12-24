@@ -529,7 +529,7 @@ describe('FR-6 for the import: lines for the AI', () => {
     expect(items().map(([, note]) => note)).toEqual(['1 л', '2 л']);
   });
 
-  it('stops at the creation limit and keeps the rest', async () => {
+  it('imports confirmed products past ten and reuses existing cards', async () => {
     doubles.catalog.state.users[0].createdProductsCount = 9;
     const choice = (line: number, name: string): ImportLineChoice => {
       const draft = { nameRu: name, nameEn: name, categoryId: 'cat-dairy' };
@@ -539,9 +539,10 @@ describe('FR-6 for the import: lines for the AI', () => {
       text: 'тархун\nситро\nмолоко',
       choices: [choice(0, 'тархун'), choice(1, 'ситро')],
     });
-    expect(kinds(unresolved)).toEqual([['ситро', 'limit']]);
-    expect(ownProducts()).toHaveLength(1);
-    expect(items()).toHaveLength(2);
+    expect(unresolved).toEqual([]);
+    expect(ownProducts()).toHaveLength(2);
+    expect(items()).toHaveLength(3);
+    expect(doubles.catalog.state.users[0].createdProductsCount).toBe(11);
   });
 
   it('writes nothing when one insert fails', async () => {
