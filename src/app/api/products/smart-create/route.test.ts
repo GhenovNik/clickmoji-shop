@@ -620,19 +620,19 @@ describe('visibility and generation limits', () => {
     expect(response.status).toBe(200);
     expect(doubles.enforceAiQuota).toHaveBeenCalledTimes(1);
     expect(doubles.updateUser).toHaveBeenCalledExactlyOnceWith({
-      where: { id: 'user-b', createdProductsCount: { lt: 10 } },
+      where: { id: 'user-b' },
       data: { createdProductsCount: { increment: 1 } },
     });
   });
 
-  it('still returns an existing card to a user at the creation limit', async () => {
+  it('still returns an existing card to a user after ten creations', async () => {
     doubles.findUnique.mockResolvedValue({ id: 'user-1', role: 'USER', createdProductsCount: 10 });
     found({ молоко: [card('milk', 'exact')] });
     expect((await POST(smartCreateRequest())).status).toBe(200);
     expectNothingSpent();
   });
 
-  it('writes nothing when a concurrent request took the last creation', async () => {
+  it('writes nothing when the creator disappeared', async () => {
     doubles.findUnique.mockResolvedValue({ id: 'user-1', role: 'USER', createdProductsCount: 9 });
     doubles.updateUser.mockResolvedValue({ count: 0 });
     const response = await POST(
@@ -641,7 +641,7 @@ describe('visibility and generation limits', () => {
         confirmation: { name: 'молоко', rejected: [], draft: DRAFT },
       })
     );
-    expect(response.status).toBe(403);
+    expect(response.status).toBe(500);
     expect(doubles.createProduct).not.toHaveBeenCalled();
   });
 
@@ -668,11 +668,11 @@ describe('visibility and generation limits', () => {
     expectNothingSpent();
   });
 
-  it('blocks a non-admin at the product generation limit before any generation or write', async () => {
+  it('still checks the AI quota after ten products and asks for confirmation', async () => {
     doubles.findUnique.mockResolvedValue({ id: 'user-1', role: 'USER', createdProductsCount: 10 });
     const response = await POST(smartCreateRequest());
-    expect(response.status).toBe(403);
-    expect(doubles.analyzeSmartProduct).not.toHaveBeenCalled();
+    expect(response.status).toBe(409);
+    expect(doubles.enforceAiQuota).toHaveBeenCalledTimes(1);
     expect(doubles.generateAndUploadEmojiAsset).not.toHaveBeenCalled();
     expect(doubles.createProduct).not.toHaveBeenCalled();
     expect(doubles.updateUser).not.toHaveBeenCalled();

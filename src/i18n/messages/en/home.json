@@ -1,7 +1,7 @@
 {
   "hero": {
-    "title": "Shopping with <brand>ClickMoji</brand>",
-    "subtitle": "Visual shopping lists instead of plain text — tap product cards and check items off as you shop."
+    "title": "What are we <brand>buying?</brand>",
+    "subtitle": "ClickMoji is a shopping list in pictures. Build yours in a few taps."
   },
   "actions": {
     "start": "Start",
@@ -28,5 +28,28 @@
   "cart": {
     "clear": "Empty the cart",
     "addToCart": "Add to cart!"
+  },
+  "basket": {
+    "apple": "Apple",
+    "bread": "Baguette",
+    "milk": "Milk",
+    "try": "Try catching the groceries!",
+    "progress": "{count} of 3 in the basket",
+    "again": "Play again"
+  },
+  "guide": {
+    "title": "How to use",
+    "close": "Close",
+    "catalog": "I’m Moji! Let’s buy an apple. Open the catalog.",
+    "fruit": "Where am I hiding? Take a look in Fruits.",
+    "pick": "Here I am! Tap the apple.",
+    "add": "Great! Now add the apple to your list.",
+    "check": "Got the apple? Check it off your list.",
+    "done": "All done! Time to make your own list.",
+    "vegetables": "Vegetables",
+    "fruits": "Fruits",
+    "addButton": "Add",
+    "finish": "Got it",
+    "practice": "This is a practice run. Your lists stay the same."
   }
 }

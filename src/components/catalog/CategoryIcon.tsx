@@ -3,10 +3,11 @@
 import { useState } from 'react';
 import Image from 'next/image';
 import { ShoppingBasket, type LucideIcon } from 'lucide-react';
+import { categoryPicture, isMissingCategoryPicture } from './category-pictures';
 import { cn } from '@/lib/utils';
 
 interface CategoryIconProps {
-  category: { imageUrl?: string | null; isCustom?: boolean };
+  category: { nameEn?: string | null; imageUrl?: string | null; isCustom?: boolean };
   label: string;
   size: number;
   imageClassName: string;
@@ -17,7 +18,7 @@ interface CategoryIconProps {
 }
 
 /**
- * A category's own picture, or a neutral tile with a project icon (AGE-2088). The stored category
+ * A custom picture, the bundled catalogue picture, or a neutral tile with a project icon (AGE-2088). The stored category
  * emoji is never shown: a font glyph looks different on every device.
  */
 export function CategoryIcon({
@@ -30,17 +31,41 @@ export function CategoryIcon({
 }: CategoryIconProps) {
   // Remember the URL that failed rather than a boolean so a new URL retries automatically.
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const [failedPicture, setFailedPicture] = useState<ReturnType<typeof categoryPicture>>();
   const trimmedUrl = category.imageUrl?.trim() ?? '';
 
-  if (category.isCustom && category.imageUrl && trimmedUrl && failedUrl !== trimmedUrl) {
+  const picture = Icon === ShoppingBasket ? categoryPicture(category.nameEn) : undefined;
+  if (
+    category.isCustom &&
+    category.imageUrl &&
+    trimmedUrl &&
+    failedUrl !== trimmedUrl &&
+    !(picture && isMissingCategoryPicture(trimmedUrl))
+  ) {
     return (
       <Image
         src={category.imageUrl}
+        key={trimmedUrl}
         alt={label}
         width={size}
         height={size}
         loading="lazy"
         onError={() => setFailedUrl(trimmedUrl)}
+        className={imageClassName}
+      />
+    );
+  }
+
+  if (picture && failedPicture !== picture) {
+    return (
+      <Image
+        key={category.nameEn}
+        src={picture}
+        alt={label}
+        width={size}
+        height={size}
+        unoptimized
+        onError={() => setFailedPicture(picture)}
         className={imageClassName}
       />
     );

@@ -1,7 +1,7 @@
 {
   "hero": {
-    "title": "De compras con <brand>ClickMoji</brand>",
-    "subtitle": "Crea listas visuales. Toca las tarjetas para añadir productos y márcalos a medida que compras."
+    "title": "¿Qué <brand>compramos hoy?</brand>",
+    "subtitle": "ClickMoji es tu lista de compras en imágenes. Ármala con unos toques."
   },
   "actions": {
     "start": "Empezar",
@@ -28,5 +28,28 @@
   "cart": {
     "clear": "Vaciar el carrito",
     "addToCart": "¡Añadir al carrito!"
+  },
+  "basket": {
+    "apple": "Manzana",
+    "bread": "Barra de pan",
+    "milk": "Leche",
+    "try": "¡Atrapa los productos!",
+    "progress": "{count} de 3 en la canasta",
+    "again": "Otra vez"
+  },
+  "guide": {
+    "title": "Cómo usarlo",
+    "close": "Cerrar",
+    "catalog": "¡Soy Moji! Vamos a comprar una manzana. Abre el catálogo.",
+    "fruit": "¿Dónde estoy? Busca en Frutas.",
+    "pick": "¡Aquí estoy! Toca la manzana.",
+    "add": "¡Muy bien! Ahora agrega la manzana a la lista.",
+    "check": "¿Ya tienes la manzana? Márcala en la lista.",
+    "done": "¡Listo! Ya puedes armar tu propia lista.",
+    "vegetables": "Verduras",
+    "fruits": "Frutas",
+    "addButton": "Agregar",
+    "finish": "Entendido",
+    "practice": "Es una práctica. Tus listas no cambiarán."
   }
 }
