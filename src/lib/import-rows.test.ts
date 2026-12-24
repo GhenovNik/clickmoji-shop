@@ -148,6 +148,7 @@ describe('a line without a product name', () => {
       'x 2–3',
     ],
     ...['4 x, x 4', 'x 4, x 4', 'x 4; 3x', '4 x; 5; x 4', '500 g, x 4', 'x 4, 500 g'],
+    ...['4 x 3 x 2', '4 x 3 4 x 3', '4 x 3 2 x', 'x 4 x 3 x4', '4x 3', 'x.', 'x 4 3 x 2.'],
   ])('"%s" is in sight, marked, left out for good and never sent', (text) => {
     const rows = rowsOf(['Milk', text, 'Bread 1 pc']);
     expect(rows.map(({ source }) => source)).toEqual(['Milk', text, 'Bread 1 pc']);
@@ -232,6 +233,7 @@ describe('a multiplication sign', () => {
     ['\u04255', '\u04255'],
     ['4x4', '4x4', '4x4'],
     ['x86-64', 'X86-64'],
+    ['4x3x2', '4x3x2'],
   ])('in "%s" may be a name, so the line is a product as before', (code, name, note?: string) => {
     const products = (text: string) =>
       parseImportLine(text).parts.map((one) => [one.name, one.note]);
@@ -254,9 +256,10 @@ describe('a multiplication sign', () => {
     }
   });
 
+  const LONG = ['4 x 3 x 2 ', '4 x 3 4 x 3 ', 'x x4 4x ', '1,1,', '1 000,', 'x4,4x ', '1 1/2 – '];
   it('is looked for in a bounded time', () => {
     const started = performance.now();
-    for (const piece of ['x 4 ', '4 x ', 'x ', '1 ', '1 000 ', '4 x 3 ', '1/2 - ', '~ ']) {
+    for (const piece of ['x 4 ', '4 x ', 'x ', '1 ', '1 000 ', '4 x 3 ', '1/2 - ', '~ ', ...LONG]) {
       parseImportLine(`${piece.repeat(240).slice(0, 960)}y`);
     }
     // About 0.1 s; the rest is for a busy machine.
@@ -286,6 +289,113 @@ describe('a multiplication sign', () => {
     ];
     expect(names.length).toBeGreaterThan(4_000);
     expect(names.filter(isWithoutProduct)).toEqual([]);
+  });
+});
+
+// Whatever the form of a count, it is never a product and never takes the name of one beside it. The
+// expectations come from the meaning: `numbers` are written beside each form.
+describe('counts with a multiplication sign in every place of a line', () => {
+  type Count = { text: string; numbers: string[] };
+  const few: Count[] = [
+    { text: '4 x', numbers: ['4'] },
+    { text: '3x', numbers: ['3'] },
+    { text: 'x 5', numbers: ['5'] },
+    { text: 'x6', numbers: ['6'] },
+    { text: 'x', numbers: [] },
+    { text: '4 x 3', numbers: ['4', '3'] },
+    { text: '2–3 \u0445', numbers: ['2', '3'] },
+  ];
+  const forms: Count[] = [
+    ...few,
+    { text: '1/2 x', numbers: ['1/2'] },
+    { text: '1,5 x', numbers: ['1,5'] },
+    { text: '~4 X', numbers: ['4'] },
+    { text: 'X 21', numbers: ['21'] },
+    { text: 'x 0', numbers: ['0'] },
+    { text: 'x 1 000', numbers: ['1 000'] },
+    { text: 'x 7–8', numbers: ['7', '8'] },
+    { text: '\u04459', numbers: ['9'] },
+    { text: '×', numbers: [] },
+    { text: '2 × 3 × 4', numbers: ['2', '3', '4'] },
+  ];
+  const list = (counts: Count[], between: string): Count => ({
+    text: counts.map(({ text }) => text).join(between),
+    numbers: counts.flatMap(({ numbers }) => numbers),
+  });
+  const lists = [' ', ', ', '; '].flatMap((between) => [
+    ...forms.flatMap((a) => forms.map((b) => list([a, b], between))),
+    ...few.flatMap((a) => few.flatMap((b) => few.map((c) => list([a, b, c], between)))),
+  ]);
+  const every = [...forms, ...lists].flatMap((one) => [one, { ...one, text: `${one.text}.` }]);
+  /** The forms, and what a failure shows of them. */
+  const wrong = (isRight: (count: Count) => boolean) =>
+    every.filter((one) => !isRight(one)).map(({ text }) => text);
+
+  it('alone is in sight and never sent', () => {
+    expect(every.length).toBeGreaterThan(3_000);
+    expect(
+      wrong(({ text }) =>
+        [false, true].every((only) => {
+          const shown = showRows(rowsOf([text]), only);
+          return shown.length === 1 && shown[0].unnamed && rowsToSend(shown).length === 0;
+        })
+      )
+    ).toEqual([]);
+  });
+
+  it.each<[string, (count: string) => string]>([
+    ['Milk, C', (count) => `Milk, ${count}`],
+    ['C, Milk', (count) => `${count}, Milk`],
+    ['Milk 2 l, C', (count) => `Milk 2 l, ${count}`],
+    ['Milk 2, C', (count) => `Milk 2, ${count}`],
+  ])('in "%s" is a note of the only product', (_place, line) => {
+    expect(
+      wrong(({ text, numbers }) => {
+        const { name, note = '', parts } = parseImportLine(line(text));
+        const all = numbers.every((number) => note.includes(number));
+        return name === 'Milk' && parts.length === 0 && all;
+      })
+    ).toEqual([]);
+  });
+
+  it.each<[string, (count: string) => string]>([
+    ['Milk, C; Bread', (count) => `Milk, ${count}; Bread`],
+    ['C; Milk; Bread', (count) => `${count}; Milk; Bread`],
+    ['Milk; Bread, C', (count) => `Milk; Bread, ${count}`],
+    ['Milk; C; Bread', (count) => `Milk; ${count}; Bread`],
+    ['Milk 2 l, C; Bread', (count) => `Milk 2 l, ${count}; Bread`],
+    ['Milk 2, C; Bread', (count) => `Milk 2, ${count}; Bread`],
+  ])('in "%s" leaves both names, each with the whole line', (_place, line) => {
+    expect(
+      wrong(({ text }) => {
+        const [milk, bread, ...more] = parseImportLine(line(text)).parts;
+        const names = milk?.name === 'Milk' && bread?.name === 'Bread' && more.length === 0;
+        return names && [milk, bread].every(({ note }) => note === line(text));
+      })
+    ).toEqual([]);
+  });
+
+  it('a name with a number keeps it beside a count', () => {
+    const names = parseImportLine('7 Up, x 4; Bread').parts.map(({ name }) => name);
+    expect(names).toEqual(['7 Up', 'Bread']);
+  });
+
+  it.each([
+    ['X-100', 'X-100'],
+    ['X5', 'X5'],
+    ['4x4', '4x4'],
+    ['X/2', 'X/2'],
+    ['x86-64', 'X86-64'],
+  ])('the code "%s" is a product in each of them, as before', (code, name) => {
+    const names = (line: string) => parseImportLine(line).parts.map((part) => part.name);
+    expect(texts(rowsOf([code]))).toEqual([code]);
+    expect(names(`Milk, ${code}`)).toEqual(['Milk', name]);
+    expect(names(`${code}, Milk`)).toEqual([name, 'Milk']);
+    expect(names(`Milk, ${code}; Bread`)).toEqual(['Milk', name, 'Bread']);
+    expect(names(`${code}; Milk; Bread`)).toEqual([name, 'Milk', 'Bread']);
+    expect(names(`Milk; Bread, ${code}`)).toEqual(['Milk', 'Bread', name]);
+    expect(names(`Milk; ${code}; Bread`)).toEqual(['Milk', name, 'Bread']);
+    expect(names(`Milk 2 l, ${code}; Bread`)).toEqual(['Milk', name, 'Bread']);
   });
 });
 

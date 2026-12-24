@@ -292,6 +292,22 @@ export const DIVIDED: DividedExample[] = [
       ['Сахар', 'Milk 2 l; 4 x, Sugar'],
     ],
   },
+  {
+    language: 'en',
+    text: 'Milk, 4 x x 4; Bread',
+    items: [
+      ['Молоко', 'Milk, 4 x x 4; Bread'],
+      ['Хлеб', 'Milk, 4 x x 4; Bread'],
+    ],
+  },
+  {
+    language: 'en',
+    text: 'Milk, 4x x4; Bread',
+    items: [
+      ['Молоко', 'Milk, 4x x4; Bread'],
+      ['Хлеб', 'Milk, 4x x4; Bread'],
+    ],
+  },
   { language: 'en', text: 'Milk, x 4', items: [['Молоко', '4']] },
   // Punctuation alone is not a piece of anything.
   {
