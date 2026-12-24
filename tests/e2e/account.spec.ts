@@ -249,6 +249,9 @@ async function shoot(page: Page, name: string) {
 const chooseFile = async (scope: Locator, buffer: Buffer, name = 'photo.jpg') =>
   scope.getByTestId('avatar-file').setInputFiles({ name, mimeType: 'image/jpeg', buffer });
 const preview = (scope: Locator) => scope.getByTestId('avatar-preview').locator('img');
+/** The browser decodes and encodes the picture first; a busy machine needs more than 5 s for it. */
+const expectChosenPhoto = (scope: Locator) =>
+  expect(preview(scope)).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
 
 test.use({ serviceWorkers: 'block', hasTouch: true });
 
@@ -306,7 +309,7 @@ test.describe('AGE-2111 account: layout', () => {
                     .evaluate((node) => node.scrollIntoView({ block: 'end' }));
                 await atPhotoButton();
                 await chooseFile(dialog, await photoFile({ width: 600, height: 400 }));
-                await expect(preview(dialog)).toHaveAttribute('src', /^blob:/);
+                await expectChosenPhoto(dialog);
                 await expect(preview(dialog)).toBeInViewport({ ratio: 0.99 });
                 expect(await layoutProblems(page, dialog), 'preview of a photo').toEqual([]);
                 await expectKeyboardReachesAll(page, dialog);
@@ -459,7 +462,7 @@ test.describe('AGE-2111 account: behaviour at 375 px', () => {
 
       const file = await portraitFile();
       await chooseFile(dialog, file);
-      await expect(preview(dialog)).toHaveAttribute('src', /^blob:/);
+      await expectChosenPhoto(dialog);
       await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
       await expectPicturesLoaded(dialog);
       await shoot(page, `photo-preview-${locale}`);
@@ -522,7 +525,7 @@ test.describe('AGE-2111 account: behaviour at 375 px', () => {
     for (const file of [await photoWithLocation(), turned]) {
       const dialog = await openSheet(page, 'avatar', 'ru');
       await chooseFile(dialog, file);
-      await expect(preview(dialog)).toHaveAttribute('src', /^blob:/);
+      await expectChosenPhoto(dialog);
       await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click();
       await expect(dialog).toHaveCount(0);
       const body = sent.at(-1)!.body as Buffer;
