@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
+import type { ImportPart } from '@/lib/import-lines';
 import { IMPORT_REQUEST_TTL_MS, type ImportReport } from '@/lib/import-request';
 import { prisma } from '@/lib/prisma';
 import type { ParsedShoppingListProduct } from '@/lib/services/ai-products';
@@ -38,9 +39,17 @@ export class ImportReusedError extends Error {}
 /** Covers everything the server acts on; `lines` are the parsed lines with their choices. */
 export function importFingerprint(
   listId: string,
-  lines: Array<{ line: { text: string }; choice?: unknown }>
+  lines: Array<{ line: Pick<ImportPart, 'text' | 'whole' | 'shared'>; choice?: unknown }>
 ): string {
-  const content = [listId, lines.map(({ line, choice }) => [line.text, choice ?? null])];
+  const content = [
+    listId,
+    lines.map(({ line, choice }) => [
+      line.text,
+      choice ?? null,
+      // A product that shares its line depends on all of it.
+      ...(line.shared ? [line.whole] : []),
+    ]),
+  ];
   return createHash('sha256').update(JSON.stringify(content)).digest('hex');
 }
 

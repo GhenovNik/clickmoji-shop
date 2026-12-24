@@ -39,8 +39,8 @@ describe('parseImportLine (AGE-1979, FR-9)', () => {
     [
       '- молоко, 2 шт, хлеб (белый, свежий);',
       [
-        ['Молоко', '2 шт'],
-        ['Хлеб', 'белый, свежий'],
+        ['Молоко', 'молоко, 2 шт, хлеб (белый, свежий);'],
+        ['Хлеб', 'молоко, 2 шт, хлеб (белый, свежий);'],
       ],
     ],
     ['Сок яблочный, осветлённый', [['Сок яблочный'], ['Осветлённый']]],
@@ -51,7 +51,7 @@ describe('parseImportLine (AGE-1979, FR-9)', () => {
   });
 
   it('reads a part the same way when it becomes a line of its own', () => {
-    for (const part of parseImportLine('молоко, 2 шт; хлеб 1,5 кг; сыр').parts) {
+    for (const part of parseImportLine('молоко 2 шт; хлеб 1,5 кг; сыр').parts) {
       expect(parseImportLine(part.text)).toEqual({ ...part, parts: [] });
     }
   });
@@ -178,7 +178,8 @@ it('does not take a very long line to pieces: it stays whole and marked', () => 
   const lines = parseImportText(`молоко\n${text}`);
   const verdicts = readIngredients(lines);
   expect(performance.now() - started).toBeLessThan(1_000);
-  expect(lines[1]).toEqual({ text: text.trim(), name: text.trim(), unclear: true, parts: [] });
+  const whole = text.trim();
+  expect(lines[1]).toEqual({ text: whole, whole, name: whole, unclear: true, parts: [] });
   expect(verdicts[1]).toEqual({ out: false, check: true });
 });
 

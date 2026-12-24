@@ -28,7 +28,9 @@ export function ImportLineHints({
   const t = useTranslations('catalog.shared');
   if (!place) return null;
 
-  const byPart = partsBeside(place.line, whole.cards).length > 0 && ofPart.cards.length > 0;
+  // Until the catalog has answered about the whole line, nobody knows whether it has parts.
+  const divided = whole.status === 'ready' && partsBeside(place.line, whole.cards).length > 0;
+  const byPart = divided && ofPart.cards.length > 0;
   const cards = byPart ? ofPart.cards : whole.cards;
   const failed = [whole, ofPart].find((search) => search.status === 'failed');
 
