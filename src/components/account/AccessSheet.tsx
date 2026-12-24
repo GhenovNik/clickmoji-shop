@@ -103,7 +103,6 @@ export default function AccessSheet({
             <PasswordField
               id="currentPassword"
               label={t('password.currentLabel')}
-              placeholder={t('password.currentPlaceholder')}
               autoComplete="current-password"
               value={currentPassword}
               onChange={setCurrentPassword}
@@ -111,7 +110,7 @@ export default function AccessSheet({
             <PasswordField
               id="newPassword"
               label={t('password.newLabel')}
-              placeholder={tAuth('common.passwordMinPlaceholder', { min: PASSWORD_MIN_LENGTH })}
+              hint={tAuth('common.passwordMinPlaceholder', { min: PASSWORD_MIN_LENGTH })}
               autoComplete="new-password"
               value={newPassword}
               onChange={setNewPassword}
@@ -119,7 +118,6 @@ export default function AccessSheet({
             <PasswordField
               id="confirmNewPassword"
               label={t('password.confirmLabel')}
-              placeholder={tAuth('common.confirmPasswordPlaceholder')}
               autoComplete="new-password"
               value={confirmPassword}
               onChange={setConfirmPassword}

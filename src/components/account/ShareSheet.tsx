@@ -85,7 +85,7 @@ export default function ShareSheet({ onClose }: { onClose: () => void }) {
               <p
                 ref={addressRef}
                 data-testid="share-address"
-                className="mt-1 select-all rounded-xl bg-slate-100 px-3 py-2.5 font-semibold [overflow-wrap:anywhere]"
+                className="mt-1 select-all rounded-xl bg-slate-100 px-3 py-2.5 font-semibold hyphens-none"
               >
                 {address}
               </p>

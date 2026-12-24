@@ -9,7 +9,8 @@ import { sheetInputClassName } from './AccountSheet';
 interface PasswordFieldProps {
   id: string;
   label: string;
-  placeholder: string;
+  /** A rule of the field. Text under it and not a placeholder, which large text would cut off. */
+  hint?: string;
   autoComplete: 'current-password' | 'new-password';
   value: string;
   onChange: (value: string) => void;
@@ -18,7 +19,7 @@ interface PasswordFieldProps {
 export default function PasswordField({
   id,
   label,
-  placeholder,
+  hint,
   autoComplete,
   value,
   onChange,
@@ -39,7 +40,7 @@ export default function PasswordField({
           value={value}
           onChange={(event) => onChange(event.target.value)}
           required
-          placeholder={placeholder}
+          aria-describedby={hint ? `${id}Hint` : undefined}
           className={cn(sheetInputClassName, 'pr-12')}
         />
         <button
@@ -51,6 +52,11 @@ export default function PasswordField({
           {shown ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
         </button>
       </div>
+      {hint && (
+        <p id={`${id}Hint`} className="mt-1 text-sm text-muted-foreground">
+          {hint}
+        </p>
+      )}
     </div>
   );
 }

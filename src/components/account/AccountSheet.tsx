@@ -33,8 +33,9 @@ export default function AccountSheet({
       sheet
       className="rounded-t-[28px] sm:max-w-md sm:rounded-[28px]"
     >
-      <div className="flex shrink-0 items-center justify-between gap-3 px-5 pb-2 pt-4">
-        <h2 className="min-w-0 break-words font-heading text-[1.375rem] font-bold leading-tight text-foreground">
+      {/* The margins and the cross are in px: with large text they would take the width of the title. */}
+      <div className="wrap-long-words flex shrink-0 items-center justify-between gap-[12px] px-[20px] pb-2 pt-4">
+        <h2 className="min-w-0 font-heading text-[1.375rem] font-bold leading-tight text-foreground">
           {title}
         </h2>
         <button
@@ -42,12 +43,12 @@ export default function AccountSheet({
           onClick={onClose}
           disabled={busy}
           aria-label={tCommon('close')}
-          className="flex size-11 shrink-0 items-center justify-center rounded-full bg-slate-100 text-foreground transition-colors hover:bg-slate-200 disabled:opacity-50"
+          className="flex size-[44px] shrink-0 items-center justify-center rounded-full bg-slate-100 text-foreground transition-colors hover:bg-slate-200 disabled:opacity-50"
         >
-          <X className="size-5" aria-hidden="true" />
+          <X size={20} aria-hidden="true" />
         </button>
       </div>
-      <ModalBody className="pb-safe-4 px-5 pt-2">{children}</ModalBody>
+      <ModalBody className="wrap-long-words pb-safe-4 px-[20px] pt-2">{children}</ModalBody>
     </Modal>
   );
 }
@@ -82,11 +83,7 @@ export const sheetInputClassName =
 
 export function SheetError({ id, children }: { id?: string; children: ReactNode }) {
   return (
-    <p
-      id={id}
-      role="alert"
-      className="break-words rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700"
-    >
+    <p id={id} role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">
       {children}
     </p>
   );

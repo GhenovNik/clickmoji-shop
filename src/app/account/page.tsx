@@ -31,6 +31,10 @@ const GOOGLE_REFUSALS = {
   failed: 'failed',
 } as const;
 
+// The header and the bottom navigation are fixed over the page. Without these margins a control
+// that gets the focus from the keyboard can stay behind them.
+const CLEAR_OF_BARS = 'scroll-mt-20 scroll-mb-24';
+
 function AccountRow({
   icon: Icon,
   tint,
@@ -47,14 +51,17 @@ function AccountRow({
       type="button"
       aria-haspopup="dialog"
       onClick={openModalFromTrigger(onOpen)}
-      className="flex min-h-16 w-full items-center gap-3 px-3.5 py-3 text-left text-[1.0625rem] font-bold leading-tight text-foreground transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+      className={cn(
+        CLEAR_OF_BARS,
+        'flex min-h-16 w-full items-center gap-3 px-3.5 py-3 text-left text-[1.0625rem] font-bold leading-tight text-foreground transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary'
+      )}
     >
       <span
         className={cn('flex size-[39px] shrink-0 items-center justify-center rounded-[13px]', tint)}
       >
         <Icon size={22} aria-hidden="true" />
       </span>
-      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{label}</span>
+      <span className="min-w-0 flex-1">{label}</span>
       <ChevronRight size={19} className="shrink-0 text-slate-500" aria-hidden="true" />
     </button>
   );
@@ -222,16 +229,22 @@ export default function AccountPage() {
   const name = profile.name?.trim();
 
   return (
-    <div className="mx-auto max-w-[480px] py-5">
+    <div className="wrap-long-words mx-auto max-w-[480px] py-5">
       <h1 className="font-heading text-[1.8125rem] font-bold leading-tight tracking-tight text-foreground">
         {t('page.title')}
       </h1>
 
-      <div className="mb-6 mt-4 [overflow-wrap:anywhere]">
-        <p className="font-heading text-[1.3125rem] font-semibold leading-snug text-foreground">
+      <div className="mb-6 mt-4">
+        <p className="hyphens-none font-heading text-[1.3125rem] font-semibold leading-snug text-foreground">
           {name || t(profile.isGuest ? 'profile.signInMethodGuest' : 'menu.nameMissing')}
         </p>
-        <p className="text-[0.9375rem] text-muted-foreground">
+        {/* An address must not get a hyphen that is not part of it. */}
+        <p
+          className={cn(
+            'text-[0.9375rem] text-muted-foreground',
+            !profile.isGuest && 'hyphens-none'
+          )}
+        >
           {profile.isGuest ? t('page.guestSubtitle') : profile.email}
         </p>
       </div>
@@ -267,7 +280,10 @@ export default function AccountPage() {
             <p className="mb-4 mt-3 text-muted-foreground">{t('page.guestSaveHint')}</p>
             <Link
               href="/register"
-              className="flex min-h-12 w-full items-center justify-center rounded-2xl bg-primary px-3 py-3 text-center text-[1.0625rem] font-bold leading-tight text-primary-foreground transition-colors hover:bg-primary/90"
+              className={cn(
+                CLEAR_OF_BARS,
+                'flex min-h-12 w-full items-center justify-center rounded-2xl bg-primary px-3 py-3 text-center text-[1.0625rem] font-bold leading-tight text-primary-foreground transition-colors hover:bg-primary/90'
+              )}
             >
               {t('menu.createAccount')}
             </Link>
@@ -311,10 +327,13 @@ export default function AccountPage() {
               type="button"
               aria-haspopup="dialog"
               onClick={openModalFromTrigger(() => setSheet('delete'))}
-              className="mx-auto flex min-h-11 items-center gap-2.5 rounded-xl px-4 py-2 text-[0.9375rem] font-bold text-red-700 transition-colors hover:bg-red-50"
+              className={cn(
+                CLEAR_OF_BARS,
+                'mx-auto flex min-h-11 items-center gap-2.5 rounded-xl px-4 py-2 text-[0.9375rem] font-bold text-red-700 transition-colors hover:bg-red-50'
+              )}
             >
               <Trash2 size={18} className="shrink-0" aria-hidden="true" />
-              <span className="min-w-0 [overflow-wrap:anywhere]">{t('menu.remove')}</span>
+              <span className="min-w-0">{t('menu.remove')}</span>
             </button>
           ))}
       </div>

@@ -57,7 +57,6 @@ export default function DeleteAccountSheet({
           <PasswordField
             id="deletePassword"
             label={t('delete.passwordLabel')}
-            placeholder={t('delete.passwordPlaceholder')}
             autoComplete="current-password"
             value={confirmation}
             onChange={setConfirmation}

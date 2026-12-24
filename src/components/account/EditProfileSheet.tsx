@@ -81,7 +81,7 @@ export default function EditProfileSheet({ profile, onClose, onSaved }: EditProf
 
         <dl className="rounded-2xl bg-slate-100/70 p-3.5">
           <dt className="text-[0.9375rem] text-muted-foreground">{t('profile.emailLabel')}</dt>
-          <dd className="[overflow-wrap:anywhere]">{profile.email}</dd>
+          <dd className="hyphens-none">{profile.email}</dd>
           <dt className="mt-1.5 text-[0.9375rem] text-muted-foreground">
             {t('profile.createdAtLabel')}
           </dt>

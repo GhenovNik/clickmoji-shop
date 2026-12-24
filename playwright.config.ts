@@ -69,6 +69,8 @@ export default defineConfig({
       DATABASE_URL: modalFooterDatabase ?? MODAL_FOOTER_UNREACHABLE_DATABASE_URL,
       // AGE-2094: administration is owner-only; the owner is the synthetic fixture admin row.
       ADMIN_OWNER_ID: MODAL_FOOTER_ADMIN.id,
+      // AGE-2111: the build reads it. The share sheet must give out the origin alone.
+      NEXT_PUBLIC_APP_URL: 'https://clickmoji-shop.vercel.app/lists/private?token=fixture#part',
     },
     command:
       `npm run build && PLAYWRIGHT_AUTH_BYPASS=1 PLAYWRIGHT_AUTH_BYPASS_TOKEN=e2e-auth-bypass npm run start -- --hostname localhost --port ${port}`,

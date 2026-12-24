@@ -1,0 +1,338 @@
+import { mkdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import type ruAccount from '../../src/i18n/messages/ru/account.json';
+import { decodeQr } from '../../src/test/decode-qr';
+import { mockAuthenticatedShopping } from './fixtures/auth';
+
+// AGE-2111. The API is replaced; the real route and database are covered by
+// src/app/api/account/profile*.test.ts. ACCOUNT_SHOTS_DIR=<absolute dir> also writes the pictures
+// of every screen at 375 px and at 320 px with 200 % text.
+type Locale = 'ru' | 'en' | 'es';
+type Kind = 'password' | 'google' | 'admin' | 'guest';
+
+// Node does not import the dictionaries as modules, so they are read as files.
+const account = (locale: Locale) =>
+  JSON.parse(
+    readFileSync(path.join(process.cwd(), `src/i18n/messages/${locale}/account.json`), 'utf8')
+  ) as typeof ruAccount;
+const messages = { ru: account('ru'), en: account('en'), es: account('es') };
+
+const ORIGIN = 'https://clickmoji-shop.vercel.app';
+const WIDTHS = [320, 375, 390, 430];
+const shots = process.env.ACCOUNT_SHOTS_DIR;
+
+const LONG = {
+  name: 'Александра-Константина Преображенская-Воскресенская Maximiliana Wolfeschlegelsteinhausen'.slice(
+    0,
+    80
+  ),
+  email: 'alexandra.konstantina.preobrazhenskaya-voskresenskaya@very-long-subdomain.example.com',
+};
+
+const accounts: Record<Kind, object> = {
+  password: { hasPassword: true, hasGoogle: false },
+  google: { hasPassword: false, hasGoogle: true },
+  admin: { hasPassword: true, hasGoogle: false, role: 'ADMIN', isOnlyAdmin: true },
+  guest: { hasPassword: false, hasGoogle: false, isGuest: true, name: null },
+};
+
+type Sent = { method: string; path: string; body: unknown };
+
+async function openAccount(
+  page: Page,
+  {
+    kind = 'password',
+    locale = 'ru',
+    query = '',
+    profile = {},
+  }: { kind?: Kind; locale?: Locale; query?: string; profile?: object } = {}
+) {
+  const sent: Sent[] = [];
+  await mockAuthenticatedShopping(page);
+  await page
+    .context()
+    .addCookies([{ name: 'NEXT_LOCALE', value: locale, domain: 'localhost', path: '/' }]);
+  await page.route('**/api/auth/providers', (route) =>
+    route.fulfill({ json: { google: { id: 'google', name: 'Google', type: 'oauth' } } })
+  );
+  await page.route('**/api/auth/session', (route) =>
+    route.fulfill({
+      json: {
+        user: { id: 'e2e-user', name: 'JWT name', role: 'USER', isGuest: kind === 'guest' },
+        expires: '2099-01-01T00:00:00.000Z',
+      },
+    })
+  );
+  await page.route(/\/api\/account(\/password)?$/, async (route) => {
+    const request = route.request();
+    if (request.method() === 'GET') {
+      await route.fulfill({
+        json: {
+          user: {
+            id: 'e2e-user',
+            email: 'alex@example.com',
+            name: 'Алексей',
+            role: 'USER',
+            isGuest: false,
+            isOnlyAdmin: false,
+            createdAt: '2026-12-12T12:00:00.000Z',
+            ...accounts[kind],
+            ...profile,
+          },
+        },
+      });
+      return;
+    }
+    const body = request.postDataJSON();
+    sent.push({ method: request.method(), path: new URL(request.url()).pathname, body });
+    if (request.method() === 'PATCH') await route.fulfill({ json: { user: { name: body.name } } });
+    else if (request.method() === 'POST') await route.fulfill({ json: { success: true } });
+    else await route.fulfill({ status: 400, json: { code: 'INCORRECT_PASSWORD' } });
+  });
+  await page.goto(`/account${query}`);
+  await expect(row(page, 'share', locale)).toBeVisible();
+  return sent;
+}
+
+type Row = 'editProfile' | 'access' | 'share' | 'remove';
+const row = (page: Page, name: Row, locale: Locale) =>
+  page.getByRole('main').getByRole('button', { name: messages[locale].menu[name], exact: true });
+
+async function openSheet(page: Page, name: Row, locale: Locale) {
+  await row(page, name, locale).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+/** Overflow, cut text and small targets inside `scope`; an empty list is a good screen. */
+async function layoutProblems(page: Page, scope: Locator) {
+  await page.evaluate(() => document.fonts.ready);
+  return scope.evaluate((root) => {
+    const problems: string[] = [];
+    const name = (node: Element) =>
+      `<${node.tagName.toLowerCase()}> ${(node.getAttribute('aria-label') ?? node.textContent ?? '').slice(0, 40)}`;
+    const page = document.documentElement;
+    if (page.scrollWidth > page.clientWidth) problems.push(`page is ${page.scrollWidth} px wide`);
+    for (const node of [root, ...root.querySelectorAll('*')]) {
+      const box = node.getBoundingClientRect();
+      if (!box.width || !box.height) continue;
+      if (box.left < -0.5 || box.right > window.innerWidth + 0.5)
+        problems.push(`${name(node)} leaves the screen: ${box.left}..${box.right}`);
+      if (node instanceof HTMLElement) {
+        // The value of a field scrolls inside it; that is how a field works.
+        const field = node instanceof HTMLInputElement;
+        if (!field && node.scrollWidth > node.clientWidth + 1 && node.clientWidth)
+          problems.push(`${name(node)} is wider than its box`);
+        const scrolls = /auto|scroll/.test(getComputedStyle(node).overflowY);
+        const clips = getComputedStyle(node).overflowY === 'hidden';
+        if (!field && clips && !scrolls && node.scrollHeight > node.clientHeight + 1)
+          problems.push(`${name(node)} is cut off at the bottom`);
+      }
+      if (node.matches('button, a, input') && (box.width < 44 || box.height < 44))
+        problems.push(`${name(node)} is ${box.width}x${box.height}`);
+    }
+    return problems;
+  });
+}
+
+/** Presses Tab through `scope` and expects to stand on every control, visible and not covered. */
+async function expectKeyboardReachesAll(page: Page, scope: Locator) {
+  const controls = scope.locator('button:enabled, a[href], input:enabled');
+  const total = await controls.count();
+  await controls.first().focus();
+  for (let index = 0; index < total; index += 1) {
+    const control = controls.nth(index);
+    await expect(control).toBeFocused();
+    const seen = await control.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return node === hit || node.contains(hit);
+    });
+    expect(seen, `${await control.innerText()} is on the screen when it has the focus`).toBe(true);
+    if (index < total - 1) await page.keyboard.press('Tab');
+  }
+}
+
+async function shoot(page: Page, name: string) {
+  if (!shots) return;
+  mkdirSync(shots, { recursive: true });
+  await page.screenshot({ path: path.join(shots, `${name}.png`), animations: 'disabled' });
+}
+
+test.use({ serviceWorkers: 'block', hasTouch: true });
+
+test.describe('AGE-2111 account: layout', () => {
+  for (const locale of ['ru', 'en', 'es'] as const) {
+    for (const width of WIDTHS) {
+      for (const scale of [100, 200]) {
+        test(`${locale}, ${width} px, text ${scale} % @smoke`, async ({ page }) => {
+          test.setTimeout(90_000);
+          await page.setViewportSize({ width, height: 700 });
+          const sheets: Record<Kind, Row[]> = {
+            password: ['editProfile', 'access', 'share', 'remove'],
+            google: ['access', 'remove'],
+            admin: [],
+            guest: ['share'],
+          };
+          for (const kind of ['password', 'google', 'admin', 'guest'] as const) {
+            const profile = kind === 'guest' ? {} : LONG;
+            await openAccount(page, { kind, locale, profile, query: '?google=email-mismatch' });
+            // The size a person sets in the browser: every `rem` of the page follows it.
+            await page.addStyleTag({ content: `html { font-size: ${scale}% }` });
+            const main = page.getByRole('main');
+            const largest = scale === 200 && width === 320;
+            if (largest) await shoot(page, `text200-${kind}-${locale}`);
+            expect(await layoutProblems(page, main), `${kind}: main screen`).toEqual([]);
+            await expectKeyboardReachesAll(page, main);
+            for (const name of sheets[kind]) {
+              const dialog = await openSheet(page, name, locale);
+              if (name === 'share') {
+                await page.evaluate(() =>
+                  Object.defineProperty(navigator, 'clipboard', { value: undefined })
+                );
+                await dialog.getByRole('button', { name: messages[locale].share.copy }).click();
+                await expect(dialog.getByTestId('share-address')).toHaveText(ORIGIN);
+              }
+              if (name === 'access' && kind === 'password') {
+                await dialog
+                  .getByRole('button', { name: messages[locale].password.submit })
+                  .click();
+                await expect(dialog.getByRole('alert')).toBeVisible();
+              }
+              if (largest) await shoot(page, `text200-${kind}-${name}-${locale}`);
+              expect(await layoutProblems(page, dialog), `${kind}: ${name}`).toEqual([]);
+              await expectKeyboardReachesAll(page, dialog);
+              await page.keyboard.press('Escape');
+              await expect(dialog).toHaveCount(0);
+              await expect(row(page, name, locale)).toBeFocused();
+            }
+          }
+        });
+      }
+    }
+  }
+});
+
+test.describe('AGE-2111 account: behaviour at 375 px', () => {
+  test.use({ viewport: { width: 375, height: 812 } });
+
+  for (const locale of ['ru', 'en', 'es'] as const) {
+    test(`each kind of account has its own rows in ${locale} @smoke`, async ({ page }) => {
+      const menu = messages[locale].menu;
+      const rows: Record<Kind, string[]> = {
+        password: [menu.editProfile, menu.access, menu.share, menu.remove],
+        google: [menu.editProfile, menu.access, menu.share, menu.remove],
+        admin: [menu.editProfile, menu.access, menu.share],
+        guest: [menu.share],
+      };
+      await page.addInitScript(() =>
+        Object.defineProperty(navigator, 'share', { value: async () => undefined })
+      );
+      for (const kind of ['password', 'google', 'admin', 'guest'] as const) {
+        await openAccount(page, { kind, locale });
+        const main = page.getByRole('main');
+        await expect(main.getByRole('button')).toHaveText(rows[kind]);
+        await expect(main.getByRole('textbox')).toHaveCount(0);
+        await expect(main.getByText(messages[locale].delete.onlyAdmin)).toHaveCount(
+          kind === 'admin' ? 1 : 0
+        );
+        await shoot(page, `${kind === 'password' ? 'main' : kind}-${locale}`);
+        if (kind === 'password') {
+          for (const name of ['editProfile', 'access', 'share', 'remove'] as const) {
+            await openSheet(page, name, locale);
+            await shoot(page, `${name}-${locale}`);
+            await page.keyboard.press('Escape');
+          }
+        }
+        if (kind === 'google') {
+          for (const name of ['access', 'remove'] as const) {
+            await openSheet(page, name, locale);
+            await shoot(page, `google-${name}-${locale}`);
+            await page.keyboard.press('Escape');
+          }
+        }
+      }
+    });
+  }
+
+  test('a closed deletion sheet sends nothing and forgets the text @smoke', async ({ page }) => {
+    const sent = await openAccount(page);
+    const closings: ((dialog: Locator) => Promise<void>)[] = [
+      (dialog) => dialog.getByRole('button', { name: 'Закрыть', exact: true }).click(),
+      (dialog) => dialog.getByRole('button', { name: 'Отмена', exact: true }).click(),
+      () => page.keyboard.press('Escape'),
+      () => page.touchscreen.tap(180, 40),
+    ];
+    for (const close of closings) {
+      const dialog = await openSheet(page, 'remove', 'ru');
+      const field = dialog.getByLabel('Текущий пароль', { exact: true });
+      await expect(field).toHaveValue('');
+      await field.fill('Fixture-password-1');
+      await close(dialog);
+      await expect(dialog).toHaveCount(0);
+      await expect(row(page, 'remove', 'ru')).toBeFocused();
+    }
+    await openSheet(page, 'remove', 'ru');
+    await expect(page.locator('#deletePassword')).toHaveValue('');
+    expect(sent).toEqual([]);
+  });
+
+  test('a saved name and a refusal of Google follow the language switch @smoke', async ({
+    page,
+  }) => {
+    const sent = await openAccount(page, { query: '?google=conflict' });
+    const main = page.getByRole('main');
+    await expect(main.getByRole('alert')).toHaveText(messages.ru.google.conflict);
+    const dialog = await openSheet(page, 'editProfile', 'ru');
+    await dialog.getByLabel('Имя', { exact: true }).fill('  Мария ');
+    await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(main.getByText('Мария', { exact: true })).toBeVisible();
+    expect(sent).toEqual([{ method: 'PATCH', path: '/api/account', body: { name: 'Мария' } }]);
+
+    await page.locator('header').getByRole('button', { name: 'es', exact: true }).click();
+    await expect(main.getByRole('alert')).toHaveText(messages.es.google.conflict);
+    await expect(main.getByText(messages.es.edit.saved)).toBeVisible();
+    await expect(main.getByText('Мария', { exact: true })).toBeVisible();
+  });
+
+  test('the address is canonical in the code, the menu and the copy, also offline @smoke', async ({
+    page,
+    context,
+  }) => {
+    await page.addInitScript(() => {
+      const given: unknown[] = [];
+      Object.assign(window, { given });
+      Object.defineProperty(navigator, 'share', {
+        value: async (data: unknown) => given.push(data),
+      });
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText: async (text: string) => given.push(text) },
+      });
+    });
+    await openAccount(page, { query: '?listId=secret-list&google=failed#part' });
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', ORIGIN);
+    await context.setOffline(true);
+    const asked: string[] = [];
+    page.on('request', (request) => asked.push(request.url()));
+
+    const dialog = await openSheet(page, 'share', 'ru');
+    expect(await decodeQr(await dialog.getByRole('img').screenshot())).toBe(ORIGIN);
+    // The whole screen, as another phone sees it.
+    expect(await decodeQr(await page.screenshot())).toBe(ORIGIN);
+    await dialog.getByRole('button', { name: 'Поделиться ссылкой' }).click();
+    await dialog.getByRole('button', { name: 'Скопировать ссылку' }).click();
+    await expect(dialog.getByText('Ссылка скопирована.')).toBeVisible();
+    expect(await page.evaluate(() => (window as unknown as { given: unknown }).given)).toEqual([
+      { title: 'ClickMoji', url: ORIGIN },
+      ORIGIN,
+    ]);
+    // Next.js itself tries to preload the links of the page; nothing else may ask for anything.
+    const ours = new URL(page.url()).origin;
+    expect(
+      asked.filter((url) => new URL(url).origin !== ours || /\/api\/|image/.test(url))
+    ).toEqual([]);
+  });
+});
