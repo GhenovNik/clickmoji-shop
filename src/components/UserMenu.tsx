@@ -1,6 +1,6 @@
 'use client';
 
-import { useSession, signOut } from 'next-auth/react';
+import { signOut } from 'next-auth/react';
 import { useTranslations } from 'next-intl';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -8,9 +8,10 @@ import { User } from 'lucide-react';
 import LanguageSwitcher from '@/components/LanguageSwitcher';
 import { isMobileNavShown } from '@/components/layout/MobileNav';
 import { cn } from '@/lib/utils';
+import { useRefreshedSession } from '@/providers/SessionRefresh';
 
 export default function UserMenu() {
-  const { data: session, status } = useSession();
+  const { data: session, status } = useRefreshedSession();
   const t = useTranslations();
   const pathname = usePathname();
 

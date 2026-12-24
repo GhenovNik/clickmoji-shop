@@ -331,7 +331,7 @@ export const authOptions: NextAuthOptions = {
 
       const dbUser = await prisma.user.findUnique({
         where: { id: token.id },
-        select: { id: true, role: true, email: true, isGuest: true, createdAt: true },
+        select: { id: true, role: true, email: true, name: true, isGuest: true, createdAt: true },
       });
 
       if (!dbUser || !isSessionTokenFreshForUser(token.sessionIssuedAt, dbUser.createdAt)) {
@@ -347,6 +347,8 @@ export const authOptions: NextAuthOptions = {
 
       token.role = dbUser.role;
       token.email = dbUser.email;
+      // The header shows this name; without it an own change is visible only after a new sign-in.
+      token.name = dbUser.name;
       token.isGuest = dbUser.isGuest;
 
       return token;

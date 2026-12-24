@@ -243,6 +243,9 @@ also have PostgreSQL coverage:
 INTEGRATION_DATABASE_URL="${INTEGRATION_DATABASE_URL:?}" npx vitest run src/app/api/lists/import-text src/components/shopping src/lib/ai-quota
 ```
 
+`src/app/api/account/profile.integration.test.ts` changes the own name through the real guard and route. It
+creates and removes its own rows, so it can share that database.
+
 Use UTF-8 with Unicode case conversion (tested on PostgreSQL 17 with ICU locale `und`).
 The guest upgrade suite enables the simulated Google callbacks with fixture settings.
 Quota and import tests use a synthetic monthly limit for simulated provider accounting.

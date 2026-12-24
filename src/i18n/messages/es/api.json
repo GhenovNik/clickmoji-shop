@@ -48,7 +48,9 @@
     "deleted": "Cuenta eliminada",
     "deleteFailed": "No se pudo eliminar la cuenta",
     "guestDeleteForbidden": "No se puede eliminar una cuenta de invitado desde esta página",
-    "lastAdminDeleteForbidden": "No puedes eliminar al único administrador"
+    "lastAdminDeleteForbidden": "No puedes eliminar al único administrador",
+    "guestProfileForbidden": "Un invitado no puede cambiar el perfil. Crea primero una cuenta.",
+    "profileUpdateFailed": "No se pudo guardar el perfil"
   },
   "lists": {
     "defaultNames": {

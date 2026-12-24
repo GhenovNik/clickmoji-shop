@@ -10,9 +10,10 @@ import SiteFooter from '@/components/layout/SiteFooter';
 import UserMenu from '@/components/UserMenu';
 import Link from 'next/link';
 import { Home } from 'lucide-react';
+import { canonicalOrigin } from '@/lib/canonical-origin';
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || 'https://clickmoji-shop.vercel.app'),
+  metadataBase: new URL(canonicalOrigin()),
   applicationName: 'ClickMoji',
   title: {
     default: 'ClickMoji - Visual Shopping Lists',
