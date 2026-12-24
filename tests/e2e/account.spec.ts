@@ -56,6 +56,31 @@ const accounts: Record<Kind, object> = {
   },
 };
 
+const inWebKit = (page: Page) => page.context().browser()!.browserType().name() === 'webkit';
+/** On macOS, Safari stops only at text fields with Tab; Option+Tab stops at every control. */
+const pressTab = (page: Page) =>
+  page.keyboard.press(inWebKit(page) && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab');
+
+/**
+ * Playwright cannot read a Blob that WebKit sends (postDataBuffer() is null, and the server gets the
+ * bytes), so the page keeps what it gives to fetch().
+ */
+async function keepSentBlob(page: Page) {
+  await page.addInitScript(() => {
+    const send = window.fetch;
+    window.fetch = (input, init) => {
+      const body = init?.body;
+      if (!(body instanceof Blob)) return send(input, init);
+      return body.arrayBuffer().then((bytes) => {
+        Object.assign(window, { sentBlob: [...new Uint8Array(bytes)] });
+        return send(input, init);
+      });
+    };
+  });
+  return async () =>
+    Buffer.from(await page.evaluate(() => (window as unknown as { sentBlob: number[] }).sentBlob));
+}
+
 type Sent = { method: string; path: string; body: unknown };
 
 async function openAccount(
@@ -79,13 +104,15 @@ async function openAccount(
   });
   // The picture that was sent last, or the one of a person who already has a photo.
   let photo: Buffer = await portraitFile();
+  const sentBlob = await keepSentBlob(page);
   await page.route('**/api/account/photo**', async (route) => {
     const request = route.request();
     if (request.method() === 'GET') {
       await route.fulfill({ body: photo, contentType: 'image/jpeg' });
       return;
     }
-    photo = request.postDataBuffer()!;
+    photo = await sentBlob();
+    if (!inWebKit(page)) expect(request.postDataBuffer()!.equals(photo)).toBe(true);
     sent.push({ method: request.method(), path: new URL(request.url()).pathname, body: photo });
     await route.fulfill({ json: { user: { image: `${PHOTO}-${sent.length}` } } });
   });
@@ -225,7 +252,7 @@ async function expectKeyboardReachesAll(page: Page, scope: Locator) {
         { message: `control ${index} is on the screen when it has the focus`, timeout: 2000 }
       )
       .toBe(true);
-    if (index < total - 1) await page.keyboard.press('Tab');
+    if (index < total - 1) await pressTab(page);
   }
 }
 
@@ -435,13 +462,13 @@ test.describe('AGE-2111 account: behaviour at 375 px', () => {
       // The keyboard alone: Tab to the group, an arrow to the next character, Tab to the button.
       await page.keyboard.press('Enter');
       await expect(chooser.getByRole('button', { name: 'Закрыть', exact: true })).toBeFocused();
-      await page.keyboard.press('Tab');
+      await pressTab(page);
       await expect(chooser.getByRole('radio', { name: avatar.names.apple })).toBeFocused();
       await page.keyboard.press('ArrowRight');
       await expect(chooser.getByRole('radio', { name: avatar.names.cheese })).toBeChecked();
-      await page.keyboard.press('Tab');
+      await pressTab(page);
       await expect(chooser.getByRole('button', { name: avatar.choosePhoto })).toBeFocused();
-      await page.keyboard.press('Tab');
+      await pressTab(page);
       await page.keyboard.press('Enter');
       await expect(chooser).toHaveCount(0);
       await expect(opener).toBeFocused();
@@ -504,6 +531,39 @@ test.describe('AGE-2111 account: behaviour at 375 px', () => {
       await shoot(page, `photo-current-${locale}`);
     });
   }
+
+  test('the button opens the choice of a file, and a photo that is not saved is forgotten @smoke', async ({
+    page,
+  }) => {
+    const { avatar } = messages.ru;
+    const sent = await openAccount(page);
+    // In place before the click: the browser holds back its own window only for a listener.
+    page.on('filechooser', () => {});
+    const closings: ((dialog: Locator) => Promise<void>)[] = [
+      (dialog) => dialog.getByRole('button', { name: 'Отмена', exact: true }).click(),
+      (dialog) => dialog.getByRole('button', { name: 'Закрыть', exact: true }).click(),
+      () => page.keyboard.press('Escape'),
+    ];
+    for (const close of closings) {
+      const dialog = await openSheet(page, 'avatar', 'ru');
+      await expect(preview(dialog)).toHaveAttribute('src', /apple/);
+      const opened = page.waitForEvent('filechooser');
+      await dialog.getByRole('button', { name: avatar.choosePhoto }).click();
+      const chooser = await opened;
+      expect(chooser.isMultiple()).toBe(false);
+      await chooser.setFiles({
+        name: 'photo.jpg',
+        mimeType: 'image/jpeg',
+        buffer: await portraitFile(),
+      });
+      await expectChosenPhoto(dialog);
+      await close(dialog);
+      await expect(dialog).toHaveCount(0);
+      await expect(row(page, 'avatar', 'ru')).toBeFocused();
+      await expect(page.locator('main img')).toHaveAttribute('src', /apple/);
+    }
+    expect(sent).toEqual([]);
+  });
 
   test('a photo leaves the device as an upright square without its location @smoke', async ({
     page,
