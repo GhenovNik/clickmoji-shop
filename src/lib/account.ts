@@ -6,6 +6,9 @@ import { localizedImagesOf } from '@/lib/product-image';
 import { legacyEnglishOf } from '@/lib/picture-storage';
 import type { Locale } from '@/i18n/config';
 import { normalizeEmail } from '@/lib/auth-security';
+import { FamilyConsentError } from '@/lib/family/errors';
+import { retryDeadlock } from '@/lib/family/access';
+import { departForAccountDeletion } from '@/lib/family/membership';
 import {
   keepSnapshotVariant,
   visibleItemsWhere,
@@ -478,7 +481,8 @@ export type DeleteAccountResult =
   | { status: 'confirmation_required' }
   | { status: 'guest_account' }
   | { status: 'last_admin' }
-  | { status: 'concurrent_change' };
+  | { status: 'concurrent_change' }
+  | { status: 'family_consent'; refusal: FamilyConsentError };
 
 export function isValidDeleteConfirmationPhrase(confirmation: string | undefined): boolean {
   if (typeof confirmation !== 'string') return false;
@@ -551,12 +555,14 @@ async function referencedProductIds(
   return referenced;
 }
 
-export async function deleteAccount(params: {
+async function deleteAccountOnce(params: {
   userId: string;
   password?: string;
   confirmation?: string;
+  /** What the person agreed to lose in a family; see `departForAccountDeletion`. */
+  familyConsent?: unknown;
 }): Promise<DeleteAccountResult> {
-  const { userId, password, confirmation } = params;
+  const { userId, password, confirmation, familyConsent } = params;
 
   const user = await prisma.user.findUnique({
     where: { id: userId },
@@ -591,7 +597,8 @@ export async function deleteAccount(params: {
         // Lock `users` rows first (`users` -> tokens -> `products`) so deletion, password change,
         // and password reset always acquire locks in the same order and cannot deadlock.
         // Every active administrator row (ADMIN and not a guest, as requireAdmin counts them) is
-        // locked in id order before this account's own row. Two deletions therefore take the
+        // locked together with this account's own row, all of them in id order: a removal from a
+        // family locks two people in that order too. Two deletions therefore take the
         // administrator rows in the same order and run one after the other, and the second one
         // counts the administrators the first one left. Under READ COMMITTED a row that is changed
         // or deleted while this waits is re-checked against the condition, so a demoted or deleted
@@ -599,7 +606,7 @@ export async function deleteAccount(params: {
         // which can only refuse a deletion, never allow one too many.
         const lockedAdmins = await tx.$queryRaw<Array<{ id: string }>>`
           SELECT id FROM users
-          WHERE role = 'ADMIN' AND "isGuest" = false
+          WHERE role = 'ADMIN' AND "isGuest" = false OR id = ${userId}
           ORDER BY id
           FOR UPDATE`;
         const lockedUsers = await tx.$queryRaw<
@@ -626,6 +633,13 @@ export async function deleteAccount(params: {
         if (current.role === 'ADMIN' && !current.isGuest && otherAdmins === 0) {
           return { status: 'last_admin' };
         }
+
+        await departForAccountDeletion(tx, {
+          userId,
+          actorId: userId,
+          action: 'delete_account',
+          consent: familyConsent,
+        });
 
         const emailFilter = emailLookupFilter(current.email);
         await tx.emailVerificationToken.deleteMany({
@@ -733,6 +747,16 @@ export async function deleteAccount(params: {
     if (error instanceof AccountDeleteAbortedError) {
       return { status: error.status };
     }
+    if (error instanceof FamilyConsentError) {
+      return { status: 'family_consent', refusal: error };
+    }
     throw error;
   }
+}
+
+/** The deletion of the own account; it is repeated only when it lost a deadlock (FR-8). */
+export function deleteAccount(
+  params: Parameters<typeof deleteAccountOnce>[0]
+): Promise<DeleteAccountResult> {
+  return retryDeadlock(() => deleteAccountOnce(params));
 }

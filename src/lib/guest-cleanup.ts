@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { guestMilestoneLockKey, SHARED_MILESTONE_TYPES } from '@/lib/funnel';
 import { prisma } from '@/lib/prisma';
 
@@ -27,6 +27,8 @@ export type GuestCleanupResult = {
   dryRun: boolean;
   matchedCount: number;
   deletedCount: number;
+  /** Present when the database refused to delete guests; they stay, the others are gone. */
+  refusedCount?: number;
 };
 
 /**
@@ -227,6 +229,11 @@ export async function lockStaleDonorIds(
   return donors.map((row) => row.id);
 }
 
+// A row that must not lose its user (ON DELETE RESTRICT) refuses the delete with P2003.
+function isRefusedByReference(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003';
+}
+
 /**
  * Deletes server-backed guest accounts inactive longer than `inactiveDays` (and their owned
  * lists, items, history, favorites, AI usage counters and user-scoped funnel events via schema
@@ -234,7 +241,8 @@ export async function lockStaleDonorIds(
  * (see `lockStaleDonorIds`). For those donors, the shared funnel milestones move to an active guest
  * of the same chain when one exists (see `handOffSharedMilestones`), and then the donors are
  * deleted with the same conditional filter. The batch is one transaction: if a locked donor is not
- * deleted, the whole batch rolls back, so no milestone moves without its donor going.
+ * deleted, the whole batch rolls back, so no milestone moves without its donor going. A guest the
+ * database refuses to delete stays and does not keep the others.
  */
 export async function cleanupInactiveGuests({
   db = prisma,
@@ -273,30 +281,14 @@ export async function cleanupInactiveGuests({
     };
   }
 
-  let matchedCount = 0;
-  let deletedCount = 0;
-
-  for (;;) {
-    const candidates = await db.user.findMany({
-      where: eligibleWhere,
-      select: { id: true },
-      orderBy: [{ guestLastActiveAt: 'asc' }, { id: 'asc' }],
-      take: batchSize,
-    });
-
-    if (candidates.length === 0) {
-      break;
-    }
-
-    matchedCount += candidates.length;
-    const candidateIds = candidates.map((row) => row.id);
-    // One transaction: the donor lock, the hand-off and the conditional delete run together. The
-    // donors are locked and re-checked before anything moves, so a guest touched after the scan is
-    // kept with its milestones. A failure rolls everything back, and a start that joins the chain
-    // waits for the commit, so its own VISIT is never ahead of a cascade that removes the chain.
-    const result = await db.$transaction(async (tx) => {
+  // One transaction: the donor lock, the hand-off and the conditional delete run together. The
+  // donors are locked and re-checked before anything moves, so a guest touched after the scan is
+  // kept with its milestones. A failure rolls everything back, and a start that joins the chain
+  // waits for the commit, so its own VISIT is never ahead of a cascade that removes the chain.
+  const deleteDonors = (candidateIds: string[]) =>
+    db.$transaction(async (tx) => {
       const donorIds = await lockStaleDonorIds(candidateIds, eligibleWhere, tx);
-      if (donorIds.length === 0) return { count: 0 };
+      if (donorIds.length === 0) return 0;
 
       await handOff({ donorIds, cutoff }, tx);
       const deleted = await tx.user.deleteMany({
@@ -311,9 +303,44 @@ export async function cleanupInactiveGuests({
           `Guest cleanup batch changed under its lock: ${deleted.count} of ${donorIds.length} deleted; batch rolled back`
         );
       }
-      return deleted;
+      return deleted.count;
     });
-    deletedCount += result.count;
+
+  let matchedCount = 0;
+  let deletedCount = 0;
+  const refusedIds: string[] = [];
+
+  for (;;) {
+    const candidates = await db.user.findMany({
+      // A refused guest is not asked for again, or the loop would never end.
+      where:
+        refusedIds.length > 0 ? { ...eligibleWhere, id: { notIn: refusedIds } } : eligibleWhere,
+      select: { id: true },
+      orderBy: [{ guestLastActiveAt: 'asc' }, { id: 'asc' }],
+      take: batchSize,
+    });
+
+    if (candidates.length === 0) {
+      break;
+    }
+
+    matchedCount += candidates.length;
+    const candidateIds = candidates.map((row) => row.id);
+    try {
+      deletedCount += await deleteDonors(candidateIds);
+    } catch (error) {
+      if (!isRefusedByReference(error)) throw error;
+      // The database refuses one of these guests (a member of a family, for example). The batch
+      // was rolled back as a whole, so its guests are deleted one by one and only that one stays.
+      for (const id of candidateIds) {
+        try {
+          deletedCount += await deleteDonors([id]);
+        } catch (single) {
+          if (!isRefusedByReference(single)) throw single;
+          refusedIds.push(id);
+        }
+      }
+    }
 
     if (candidates.length < batchSize) {
       break;
@@ -326,5 +353,6 @@ export async function cleanupInactiveGuests({
     dryRun: false,
     matchedCount,
     deletedCount,
+    ...(refusedIds.length > 0 && { refusedCount: refusedIds.length }),
   };
 }

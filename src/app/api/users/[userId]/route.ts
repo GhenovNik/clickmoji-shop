@@ -5,6 +5,9 @@ import { requireAdmin } from '@/lib/auth-guards';
 import bcrypt from 'bcryptjs';
 import { getRequestLocale, normalizeEmail } from '@/lib/auth-security';
 import { getPasswordValidationError } from '@/lib/validation/password';
+import { FamilyConsentError } from '@/lib/family/errors';
+import { familyErrorResponse } from '@/lib/family/http';
+import { deleteUserAsAdministrator } from '@/lib/family/membership';
 
 export async function PUT(request: Request, { params }: { params: Promise<{ userId: string }> }) {
   try {
@@ -100,12 +103,17 @@ export async function DELETE(
       );
     }
 
-    await prisma.user.delete({
-      where: { id: userId },
+    // The consent is the only part of the body; a request without one is the first question.
+    const body = (await request.json().catch(() => null)) as { familyConsent?: unknown } | null;
+    await deleteUserAsAdministrator({
+      userId,
+      actorId: session.user.id,
+      consent: body?.familyConsent,
     });
 
     return NextResponse.json({ success: true });
   } catch (error) {
+    if (error instanceof FamilyConsentError) return familyErrorResponse(request, error);
     console.error('Error deleting user:', error);
     return NextResponse.json(
       { error: await apiText(request, 'deleteUserFailed') },
