@@ -317,8 +317,11 @@ const layoutProblems = (scope: Locator) =>
     if (page.scrollWidth > page.clientWidth) problems.push(`page is ${page.scrollWidth} px wide`);
     // The name of a product must stay readable next to the buttons of its row.
     for (const row of root.querySelectorAll('[data-testid="shopping-item"]')) {
-      const { width } = row.querySelector('.font-bold')!.getBoundingClientRect();
-      if (width < 32) problems.push(`a product name is ${width} px wide`);
+      const name = row.querySelector('.font-bold')!;
+      const { width } = name.getBoundingClientRect();
+      // A short name may need less than that.
+      if (width < Math.min(32, name.scrollWidth - 1))
+        problems.push(`a product name is ${width} px wide`);
     }
     const present =
       '[data-testid="shopping-item"] *, [role="group"] > button, h2 > button, h3 > button';
