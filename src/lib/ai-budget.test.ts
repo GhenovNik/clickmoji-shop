@@ -926,6 +926,7 @@ describe('cost calculation & provider reconciliation', () => {
   });
 
   it('reconciles full actual spend and fails closed with MonthlyBudgetAccountingError when mocked Gemini image provider emits missing, partial, multi-image, or overspend usage', async () => {
+    vi.stubEnv('GOOGLE_IMAGE_MODEL', 'gemini-3.1-flash-image');
     const validPng = TINY_PNG_BASE64;
     const monthKey = startOfUtcMonth(new Date()).toISOString();
     vi.stubEnv(AI_MONTHLY_BUDGET_USD_ENV, '10.00');
@@ -1043,7 +1044,7 @@ describe('cost calculation & provider reconciliation', () => {
   it('rejects unproven/unknown image bounds (model, size, quality, imageSize, outputCount) before DB reservation or SDK call', async () => {
     vi.stubEnv(AI_MONTHLY_BUDGET_USD_ENV, '10.00');
     for (const unprovenModel of [
-      'gemini-3.1-flash-lite-image',
+      'gemini-unknown-image',
       'gemini-2.5-flash-image',
       'gemini-2.5-flash-image-preview',
       'gemini-3-pro-image',
@@ -1060,7 +1061,7 @@ describe('cost calculation & provider reconciliation', () => {
       ).rejects.toThrow(/GOOGLE_IMAGE_MODEL/);
     }
     delete process.env.GOOGLE_IMAGE_MODEL;
-    vi.stubEnv('IMAGEN_MODEL', 'gemini-3.1-flash-lite-image');
+    vi.stubEnv('IMAGEN_MODEL', 'gemini-unknown-image');
     await expect(
       runImageAiCall({ id: 'admin-1', role: 'ADMIN' }, 'en', () =>
         generateEmojiImage({ productName: 'Milk' })

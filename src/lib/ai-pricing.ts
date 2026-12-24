@@ -22,7 +22,8 @@ export const DEFAULT_TEXT_PROMPT_TOKEN_BOUND =
 export const DEFAULT_IMAGE_PROMPT_TOKEN_BOUND =
   AI_INPUT_LIMITS.MAX_IMAGE_PROMPT_BYTES + IMAGE_PROMPT_FRAMING_TOKEN_OVERHEAD;
 
-export const DEFAULT_GOOGLE_IMAGE_MODEL = 'gemini-3.1-flash-image';
+export const DEFAULT_GOOGLE_IMAGE_MODEL = 'gemini-3.1-flash-lite-image';
+export const BRANDED_GOOGLE_IMAGE_MODEL = 'gemini-nano-banana-3';
 const DEFAULT_OPENAI_IMAGE_MODEL = 'gpt-image-2.5-flare';
 const DEFAULT_GOOGLE_ASPECT_RATIO = '1:1';
 const DEFAULT_OUTPUT_COUNT = 1;
@@ -57,9 +58,9 @@ type GoogleGenerateContentImageSpec = {
   imageSizeTokens: Record<string, number>;
   defaultImageSize: string;
   supportedAspectRatios: readonly string[];
-  // Documented hard output-token ceiling passed as `maxOutputTokens` on `generateContent`
-  // (covers combined candidate outputs, including multiple images, and thinking tokens).
+  // Reservation estimate, never sent: Google image models have no billing cap parameter.
   maxOutputTokens: number;
+  explicitImageSize?: boolean;
   candidateCount: 1;
   maxOutputCount: number;
 };
@@ -67,25 +68,40 @@ type GoogleGenerateContentImageSpec = {
 export type SupportedImageModelSpec = GoogleGenerateContentImageSpec;
 
 /**
- * Official image model pricing and enforceable request bounds registry.
+ * Official image model pricing and the per-call reservation registry.
  * Sources:
- * - https://ai.google.dev/gemini-api/docs/pricing
+ * - https://aistudio.google.com/docs/models/gemini-nano-banana-3
+ * - https://aistudio.google.com/docs/models/gemini-3.1-flash-lite-image
  * - https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-image
- * - https://discuss.ai.google.dev/t/gemini-3-1-flash-image-generatecontent-enforceable-billing-bounds-for-six-inline-images/187561
- *   (Google staff confirmation that for `gemini-3.1-flash-image` on `generateContent`,
- *   `candidateCount` is fixed to 1 and `maxOutputTokens` sets a hard ceiling on combined
- *   thinking tokens, output text, and generated image tokens).
- *
- * Models without a verifiable enforceable ceiling over all billable outputs (including multiple
- * generated images), retired models, and OpenAI GPT Image models fail closed before DB reservation
- * or SDK construction:
- * - `gemini-3.1-flash-lite-image`, `gemini-2.5-flash-image`, `gemini-3-pro-image`: no verifiable
- *   provider contract that `maxOutputTokens` strictly caps combined multi-image/thinking/text output.
- * - `gemini-2.5-flash-image-preview` (shut down 2026-01-15) and `imagen-4.0-*` (shut down
- *   2026-08-17, removed from pricing docs / `/api/generate-images` 404): retired, no live contract.
- * - `gpt-image-*`: OpenAI `images.generate` provides no fixed per-image price or enforceable ceiling.
+ * - https://aistudio.google.com/docs/thinking#token-limits
+ * The reservation is the published output limit at the most expensive output rate. It is an
+ * estimate, not a proven maximum: Google confirms no request parameter that caps the billable
+ * output of these models (the earlier confirmation for gemini-3.1-flash-image was withdrawn on
+ * 2026-12-14). A call that costs more is recorded in full and counts against the month.
  */
+const squareImage = {
+  provider: 'gemini',
+  adapter: 'generateContent',
+  imageOutputUsdPerMillion: 30,
+  imageSizeTokens: { '1K': 1_120 },
+  defaultImageSize: '1K',
+  supportedAspectRatios: ['1:1'],
+  maxOutputTokens: 65_536,
+  explicitImageSize: true,
+  candidateCount: 1,
+  maxOutputCount: 1,
+} as const;
 const SUPPORTED_IMAGE_MODEL_SPECS: Record<string, SupportedImageModelSpec> = {
+  [DEFAULT_GOOGLE_IMAGE_MODEL]: {
+    ...squareImage,
+    inputUsdPerMillion: 0.25,
+    textOutputUsdPerMillion: 1.5,
+  },
+  [BRANDED_GOOGLE_IMAGE_MODEL]: {
+    ...squareImage,
+    inputUsdPerMillion: 1.5,
+    textOutputUsdPerMillion: 7.5,
+  },
   'gemini-3.1-flash-image': {
     provider: 'gemini',
     adapter: 'generateContent',
@@ -326,11 +342,18 @@ export function estimateShoppingListPromptTokens({
   return promptTokenUpperBoundFromBytes(inputBytes, TEXT_PROMPT_FRAMING_TOKEN_OVERHEAD);
 }
 
-export function estimateEmojiPromptTokens(productName: string, description?: string): number {
+// A single JPEG of at most 384 x 384 pixels, with headroom for framing.
+export const REFERENCE_TOKEN_BOUND = 1024;
+export function estimateEmojiPromptTokens(
+  productName: string,
+  description?: string,
+  hasPhoto = false
+): number {
   const inputBytes =
     Buffer.byteLength(productName, 'utf8') +
     (description ? Buffer.byteLength(description, 'utf8') : 0) +
-    1_024;
+    1_024 +
+    (hasPhoto ? REFERENCE_TOKEN_BOUND : 0);
   return promptTokenUpperBoundFromBytes(inputBytes, IMAGE_PROMPT_FRAMING_TOKEN_OVERHEAD);
 }
 
@@ -592,7 +615,10 @@ function readTrimmedEnv(name: string): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-export function activeImageModelSelection(providerOverride?: EmojiProvider): {
+export function activeImageModelSelection(
+  providerOverride?: EmojiProvider,
+  branded = false
+): {
   provider: EmojiProvider;
   model: string;
   env: string;
@@ -603,6 +629,7 @@ export function activeImageModelSelection(providerOverride?: EmojiProvider): {
     const model = readTrimmedEnv('OPENAI_IMAGE_MODEL') ?? DEFAULT_OPENAI_IMAGE_MODEL;
     return { provider, model, env: 'OPENAI_IMAGE_MODEL' };
   }
+  if (branded) return { provider, model: BRANDED_GOOGLE_IMAGE_MODEL, env: 'branded' };
   const googleModel = readTrimmedEnv('GOOGLE_IMAGE_MODEL');
   if (googleModel !== undefined) {
     return { provider, model: googleModel, env: 'GOOGLE_IMAGE_MODEL' };
@@ -679,7 +706,7 @@ export function resolveImagePricingConfig(options?: {
   if (!spec || spec.provider !== active.provider) {
     throw new EmojiImageGenerationError(
       'configuration',
-      `Invalid ${active.env} value "${active.model}": expected a supported ${active.provider} image model with verified enforceable cost bounds (${SUPPORTED_GOOGLE_IMAGE_MODELS.join(', ')})`
+      `Invalid ${active.env} value "${active.model}": expected a supported ${active.provider} image model with verified rates and a reservation estimate (${SUPPORTED_GOOGLE_IMAGE_MODELS.join(', ')})`
     );
   }
 
@@ -715,8 +742,7 @@ export function resolveImagePricingConfig(options?: {
     );
   }
 
-  // `candidateCount` is explicitly set to 1 and `maxOutputTokens` strictly bounds combined
-  // thinking + text + generated image tokens, with `imageOutputUsdPerMillion >= textOutputUsdPerMillion`.
+  // Price the full output allowance at the higher image rate, including thinking.
   const ceilingMicroUsd =
     usdPerMillionToMicroUsd(maxPromptTokens, spec.inputUsdPerMillion) +
     usdPerMillionToMicroUsd(spec.maxOutputTokens, spec.imageOutputUsdPerMillion);

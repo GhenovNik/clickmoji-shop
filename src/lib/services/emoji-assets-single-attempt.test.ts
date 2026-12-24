@@ -127,7 +127,7 @@ describe('AC-6 returned model id and unchanged metadata', () => {
   it('reports the default Gemini image model and unchanged metadata', async () => {
     const result = await generateEmojiImage(ASSET_INPUT);
 
-    expect(result.model).toBe('gemini-3.1-flash-image');
+    expect(result.model).toBe('gemini-3.1-flash-lite-image');
     expectUnchangedMetadata(result, 'gemini');
   });
 
@@ -140,14 +140,14 @@ describe('AC-6 returned model id and unchanged metadata', () => {
     expectUnchangedMetadata(result, 'gemini');
   });
 
-  it('rejects retired imagen-4.0-* and unproven gemini-3.1-flash-lite-image before SDK call', async () => {
+  it('rejects retired imagen-4.0-* and unproven gemini-unknown-image before SDK call', async () => {
     setEnv({ GOOGLE_IMAGE_MODEL: 'imagen-4.0-generate-001' });
     await expect(generateEmojiImage(ASSET_INPUT)).rejects.toThrow(/GOOGLE_IMAGE_MODEL/);
 
     setEnv({ GOOGLE_IMAGE_MODEL: undefined, IMAGEN_MODEL: 'imagen-4.0-fast-generate-001' });
     await expect(generateEmojiImage(ASSET_INPUT)).rejects.toThrow(/IMAGEN_MODEL/);
 
-    setEnv({ GOOGLE_IMAGE_MODEL: 'gemini-3.1-flash-lite-image', IMAGEN_MODEL: undefined });
+    setEnv({ GOOGLE_IMAGE_MODEL: 'gemini-unknown-image', IMAGEN_MODEL: undefined });
     await expect(generateEmojiImage(ASSET_INPUT)).rejects.toThrow(/GOOGLE_IMAGE_MODEL/);
 
     expect(sdk.generateImagesCalls).toHaveLength(0);
@@ -191,7 +191,7 @@ describe('AC-6 returned model id and unchanged metadata', () => {
     const asset = await generateAndUploadEmojiAsset(ASSET_INPUT);
 
     expect(asset.imageUrl).toBe('https://utfs.io/f/synthetic.png');
-    expect(asset.model).toBe('gemini-3.1-flash-image');
+    expect(asset.model).toBe('gemini-3.1-flash-lite-image');
     expectUnchangedMetadata(asset, 'gemini');
     expect(sdk.uploadFilesCalls).toHaveLength(1);
   });
@@ -326,7 +326,7 @@ describe('AC-8 exactly one adapter attempt per generation', () => {
     await expect(generateAndUploadEmojiAsset(ASSET_INPUT)).rejects.toThrow('provider unavailable');
 
     expect(sdk.generateContentCalls).toHaveLength(1);
-    expect(sdk.generateContentCalls[0]?.model).toBe('gemini-3.1-flash-image');
+    expect(sdk.generateContentCalls[0]?.model).toBe('gemini-3.1-flash-lite-image');
     expect(sdk.generateImagesCalls).toHaveLength(0);
     expect(sdk.imagesGenerateCalls).toHaveLength(0);
     expect(sdk.uploadFilesCalls).toHaveLength(0);
@@ -365,7 +365,7 @@ describe('AC-8 exactly one adapter attempt per generation', () => {
     const asset = await generateAndUploadEmojiAsset(ASSET_INPUT);
 
     expect(sdk.generateContentCalls).toHaveLength(1);
-    expect(sdk.generateContentCalls[0]?.model).toBe('gemini-3.1-flash-image');
+    expect(sdk.generateContentCalls[0]?.model).toBe('gemini-3.1-flash-lite-image');
     expect(sdk.generateImagesCalls).toHaveLength(0);
     expect(sdk.uploadFilesCalls).toHaveLength(1);
     const bytes = Buffer.from(await sdk.uploadFilesCalls[0].arrayBuffer());

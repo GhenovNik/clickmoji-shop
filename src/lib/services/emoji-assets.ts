@@ -14,6 +14,8 @@ export type { EmojiProvider };
 type GenerateEmojiImageOptions = {
   productName: string;
   description?: string;
+  branded?: boolean;
+  referenceJpeg?: string;
   provider?: string;
   clients?: EmojiImageClientFactory;
 };
@@ -36,6 +38,8 @@ function emojiFileName(productName?: string) {
 export async function generateEmojiImage({
   productName,
   description,
+  branded,
+  referenceJpeg,
   provider: providerInput = process.env.AI_PROVIDER,
   clients,
 }: GenerateEmojiImageOptions) {
@@ -59,7 +63,10 @@ export async function generateEmojiImage({
   }
 
   const apiKey = process.env.GOOGLE_GENAI_API_KEY ?? '';
-  const generated = await generateWithGoogleImage({ productName, description, apiKey }, clients);
+  const generated = await generateWithGoogleImage(
+    { productName, description, branded, referenceJpeg, apiKey },
+    clients
+  );
   return {
     ...generated,
     provider,
@@ -123,10 +130,19 @@ export async function uploadEmojiBase64Image({
 export async function generateAndUploadEmojiAsset({
   productName,
   description,
+  branded,
+  referenceJpeg,
   provider,
   clients,
 }: GenerateEmojiImageOptions) {
-  const generated = await generateEmojiImage({ productName, description, provider, clients });
+  const generated = await generateEmojiImage({
+    productName,
+    description,
+    branded,
+    referenceJpeg,
+    provider,
+    clients,
+  });
   const uploaded = await uploadEmojiImage({
     imageBuffer: generated.imageBuffer,
     productName,

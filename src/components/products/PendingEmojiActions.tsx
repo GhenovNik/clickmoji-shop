@@ -34,6 +34,7 @@ export function PendingEmojiActions({
   onSaved?: () => void;
 }) {
   const t = useTranslations('common.pendingEmoji');
+  const [branded, setBranded] = useState(false);
   const [generated, setGenerated] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -50,7 +51,11 @@ export function PendingEmojiActions({
       const response = await fetch(PENDING_EMOJI_API, {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scope: offer.scope, productId }),
+        body: JSON.stringify({
+          scope: offer.scope,
+          productId,
+          ...(method === 'POST' && branded && { branded }),
+        }),
       });
       const data = await response.json();
       if (!response.ok || typeof data.imageUrl !== 'string') {
@@ -88,6 +93,17 @@ export function PendingEmojiActions({
         </>
       ) : (
         <>
+          {offer.available && offer.scope && !preview?.attempted && (
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={branded}
+                disabled={busy}
+                onChange={(event) => setBranded(event.target.checked)}
+              />
+              {t('branded')}
+            </label>
+          )}
           <button
             type="button"
             className={actionClass}

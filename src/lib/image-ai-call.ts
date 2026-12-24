@@ -15,6 +15,7 @@ import { AiCostUnboundedError, type EmojiProvider } from '@/lib/services/emoji-e
 
 export type ImageAiCallOptions = {
   provider?: EmojiProvider;
+  branded?: boolean;
   prompt?: string;
   maxPromptTokens?: number;
 };
@@ -40,7 +41,7 @@ export async function runImageAiCall<T>(
   let pricing: ResolvedImagePricingConfig;
   try {
     pricing = resolveImagePricingConfig({
-      ...(options?.provider && activeImageModelSelection(options.provider)),
+      ...activeImageModelSelection(options?.provider, options?.branded),
       prompt: options?.prompt,
       maxPromptTokens: options?.maxPromptTokens,
     });

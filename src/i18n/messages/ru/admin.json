@@ -154,6 +154,8 @@
     "import": "🚀 Импортировать"
   },
   "emojiPicker": {
+    "photo": "Фото упаковки для Gemini (необязательно)",
+    "branded": "Брендовый товар",
     "libraryLoadFailed": "Не удалось загрузить библиотеку",
     "enterNameToSearch": "Введите название для поиска emoji",
     "searchFailed": "Ошибка при поиске emoji",

@@ -108,13 +108,12 @@ const UNSET_MODEL_ENV: Array<{ label: string; value: string | undefined }> = [
 ];
 
 const EXPECTED_GEMINI_CONTENT_CALL = {
-  model: 'gemini-3.1-flash-image',
+  model: 'gemini-3.1-flash-lite-image',
   contents: GEMINI_PROMPT,
   config: {
     candidateCount: 1,
     responseModalities: ['IMAGE'],
-    maxOutputTokens: 32_768,
-    imageConfig: { aspectRatio: '1:1' },
+    imageConfig: { aspectRatio: '1:1', imageSize: '1K' },
   },
 };
 
@@ -185,7 +184,7 @@ describe('AC-1 provider branch selection stays as before', () => {
       code: 'image_provider_unavailable',
       reason: 'missing-key',
       provider: 'gemini',
-      model: 'gemini-3.1-flash-image',
+      model: 'gemini-3.1-flash-lite-image',
     });
     expect(sdk.constructorCalls).toHaveLength(0);
   });
@@ -212,7 +211,7 @@ describe('AC-1 provider branch selection stays as before', () => {
   });
 });
 
-describe('AC-1 default Google model is proven Gemini 3.1 Flash Image', () => {
+describe('AC-1 default Google model is Nano Banana 2 Lite', () => {
   for (const providerCase of GEMINI_BRANCH_PROVIDERS) {
     for (const envCase of UNSET_MODEL_ENV) {
       it(`calls generateContent with the default for ${providerCase.label} and ${envCase.label} GOOGLE_IMAGE_MODEL/IMAGEN_MODEL`, async () => {
@@ -232,7 +231,7 @@ describe('AC-1 default Google model is proven Gemini 3.1 Flash Image', () => {
         expect(sdk.generateContentCalls[0]).toEqual(EXPECTED_GEMINI_CONTENT_CALL);
         expect(sdk.generateImagesCalls).toHaveLength(0);
         expect(sdk.imagesGenerateCalls).toHaveLength(0);
-        expect(result.model).toBe('gemini-3.1-flash-image');
+        expect(result.model).toBe('gemini-3.1-flash-lite-image');
         expect(result.provider).toBe('gemini');
         expect(result.imageBuffer.equals(TINY_PNG_BYTES)).toBe(true);
       });
@@ -287,7 +286,15 @@ describe('AC-2 Google model env resolution', () => {
     const result = await generateEmojiImage(GENERATION_INPUT);
 
     expect(sdk.generateContentCalls).toHaveLength(1);
-    expect(sdk.generateContentCalls[0]).toEqual(EXPECTED_GEMINI_CONTENT_CALL);
+    expect(sdk.generateContentCalls[0]).toEqual({
+      model: 'gemini-3.1-flash-image',
+      contents: GEMINI_PROMPT,
+      config: {
+        candidateCount: 1,
+        responseModalities: ['IMAGE'],
+        imageConfig: { aspectRatio: '1:1' },
+      },
+    });
     expect(sdk.generateImagesCalls).toHaveLength(0);
     expect(result.model).toBe('gemini-3.1-flash-image');
     expect(result.provider).toBe('gemini');
@@ -295,7 +302,7 @@ describe('AC-2 Google model env resolution', () => {
 
   it('rejects explicitly configured unproven or retired Google models before SDK construction', async () => {
     for (const [envName, model] of [
-      ['GOOGLE_IMAGE_MODEL', 'gemini-3.1-flash-lite-image'],
+      ['GOOGLE_IMAGE_MODEL', 'gemini-unknown-image'],
       ['IMAGEN_MODEL', 'imagen-4.0-generate-001'],
     ] as const) {
       setEnv({ GOOGLE_IMAGE_MODEL: undefined, IMAGEN_MODEL: undefined, [envName]: model });
