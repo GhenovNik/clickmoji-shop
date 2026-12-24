@@ -393,6 +393,31 @@ describe.skipIf(!url)('the own photo on PostgreSQL', () => {
     expect((await read(user.image)).status).toBe(200);
   });
 
+  it('a failure of the commit undoes both writes, of an upload and of a choice', async () => {
+    const user = await addWithPhoto('#30c0c0');
+    const before = await state(user.id);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    // Runs at the end of the transaction, when the user and the photo are both written.
+    await db.$executeRawUnsafe(`
+      CREATE OR REPLACE FUNCTION refuse_commit() RETURNS trigger LANGUAGE plpgsql AS
+      $$ BEGIN RAISE EXCEPTION 'fixture refuses the commit'; END $$`);
+    try {
+      await db.$executeRawUnsafe(`
+        CREATE CONSTRAINT TRIGGER refuse_commit AFTER UPDATE ON users
+        DEFERRABLE INITIALLY DEFERRED
+        FOR EACH ROW WHEN (OLD.id = '${user.id}') EXECUTE FUNCTION refuse_commit()`);
+      expect((await upload(await photoFile({ width: 30, height: 30 }))).status).toBe(500);
+      expect(await state(user.id)).toEqual(before);
+      expect((await patch({ avatar: 'egg' })).status).toBe(500);
+    } finally {
+      log.mockRestore();
+      await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS refuse_commit ON users');
+      await db.$executeRawUnsafe('DROP FUNCTION refuse_commit()');
+    }
+    expect(await state(user.id)).toEqual(before);
+    expect((await read(user.image)).status).toBe(200);
+  });
+
   describe('at the same time', () => {
     /** Runs the two in the given order: both wait for the same row, and then it is released. */
     async function race(id: string, first: () => Promise<unknown>, second: () => Promise<unknown>) {
