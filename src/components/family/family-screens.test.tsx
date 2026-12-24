@@ -722,6 +722,17 @@ describe('the catalogue opened for a family list', () => {
       expect(await screen.findByText(OFF)).toBeVisible();
     });
 
+    it('lets nobody mark anything for a list that a sign-in would not open', async () => {
+      nav.search = new URLSearchParams('familyListId=supper');
+      auth.data = null;
+      auth.status = 'unauthenticated';
+      show(<ProductsPage />, false);
+      expect(await screen.findByText(OFF)).toBeVisible();
+      await waitFor(() => expect(callsTo('GET /api/products?categoryId=dairy')).toHaveLength(1));
+      await act(async () => {});
+      expect(screen.queryByText('Молоко')).toBeNull();
+    });
+
     it('chooses no personal list while the session is still loading', async () => {
       nav.search = new URLSearchParams('listId=mine&familyListId=supper');
       auth.data = null;

@@ -75,7 +75,8 @@ function ProductsPageContent() {
   // Favourites and own products are personal: a family list takes neither.
   const personal = isAuthenticated && !familyTarget;
   // Nothing to mark when nothing can be added; a signed-out person marks first and then signs in.
-  const closed = isAuthenticated && familyTarget?.canAdd === false;
+  const closed =
+    familyTarget?.canAdd === false && (isAuthenticated || familyTarget.refusal !== 'guest');
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-6 pb-32">
