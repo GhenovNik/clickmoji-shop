@@ -1,16 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
-import { getProviders, signIn } from 'next-auth/react';
+import { getProviders, signIn, signOut } from 'next-auth/react';
 import type { Locale } from '@/i18n/config';
 import { messages } from '@/i18n/messages';
 import { decodeQr } from '@/test/decode-qr';
 
 const nav = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => nav }));
+// The name in the session is old on purpose: the page shows the one of the profile.
+const signedIn = vi.hoisted(() => ({
+  status: 'authenticated',
+  data: { user: { id: 'u1', name: 'JWT name' } } as object | null,
+}));
+const session = vi.hoisted(() => ({ current: signedIn }));
 vi.mock('next-auth/react', () => ({
-  // The name in the session is old on purpose: the page shows the one of the profile.
-  useSession: () => ({ status: 'authenticated', data: { user: { id: 'u1', name: 'JWT name' } } }),
+  useSession: () => session.current,
   signOut: vi.fn(async () => undefined),
   signIn: vi.fn(),
   getProviders: vi.fn(async () => ({ google: { id: 'google' } })),
@@ -92,6 +97,7 @@ const closings: [string, (dialog: HTMLElement) => void][] = [
 
 beforeEach(() => {
   vi.clearAllMocks();
+  session.current = signedIn;
   window.history.replaceState(null, '', '/account');
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -164,6 +170,29 @@ describe('closing a sheet (AC-3)', () => {
       expect(valueOf(id)).toBe(initial);
     }
   );
+
+  it('says that the account is deleted although the page is mounted again', async () => {
+    serve(PASSWORD_ACCOUNT, { DELETE: () => Response.json({ success: true }) });
+    const page = (key: string) => (
+      <NextIntlClientProvider locale="en" messages={messages.en} timeZone="UTC">
+        <AccountPage key={key} />
+      </NextIntlClientProvider>
+    );
+    const view = render(page('before'));
+    // What QueryProvider does when the identity changes.
+    vi.mocked(signOut).mockImplementationOnce((async () => {
+      session.current = { status: 'unauthenticated', data: null };
+      view.rerender(page('after'));
+    }) as never);
+    await openSheet('remove');
+    type('deletePassword', 'secret');
+    submit('deletePassword');
+
+    await waitFor(() => expect(nav.push).toHaveBeenCalled());
+    await act(async () => undefined);
+    expect(new Set(nav.push.mock.calls.flat())).toEqual(new Set(['/login?deleted=true']));
+    expect(document.body.textContent).toBe(messages.en.common.loading);
+  });
 
   it('drops the error too', async () => {
     serve(PASSWORD_ACCOUNT, {

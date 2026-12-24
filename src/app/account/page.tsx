@@ -35,6 +35,10 @@ const GOOGLE_REFUSALS = {
 // that gets the focus from the keyboard can stay behind them.
 const CLEAR_OF_BARS = 'scroll-mt-20 scroll-mb-24';
 
+// The end of the session gives the providers a new key, so the page is mounted again during the
+// deletion and its state is lost. This says to the new copy why nobody is signed in.
+let accountWasDeleted = false;
+
 function AccountRow({
   icon: Icon,
   tint,
@@ -141,10 +145,11 @@ export default function AccountPage() {
   useEffect(() => {
     if (accountDeleted) return;
     if (status === 'unauthenticated') {
-      routerRef.current.push('/login');
+      routerRef.current.push(accountWasDeleted ? '/login?deleted=true' : '/login');
       return;
     }
     if (status === 'authenticated') {
+      accountWasDeleted = false;
       void loadProfile();
     }
   }, [status, accountDeleted, loadProfile]);
@@ -152,6 +157,7 @@ export default function AccountPage() {
   async function handleDeleted() {
     setSheet(null);
     setAccountDeleted(true);
+    accountWasDeleted = true;
     try {
       await signOut({ redirect: false });
     } catch {
@@ -188,7 +194,7 @@ export default function AccountPage() {
     );
   }
 
-  if (status === 'loading' || (status === 'authenticated' && loadingProfile)) {
+  if (status !== 'authenticated' || loadingProfile) {
     return (
       <div className="py-12 text-center text-muted-foreground text-base">{tCommon('loading')}</div>
     );
