@@ -168,6 +168,7 @@ test('recovers a mixed-case passwordless account, links Google and signs in agai
     expect(recovered.password).toBeTruthy();
 
     await page.goto('/account');
+    await page.getByRole('button', { name: 'Вход и пароль' }).click();
     const linkStart = page.waitForResponse(
       (response) =>
         response.url() === `${app}/api/auth/signin/google` &&
@@ -187,6 +188,7 @@ test('recovers a mixed-case passwordless account, links Google and signs in agai
       const login = await fresh.newPage();
       await login.goto('/login?callbackUrl=%2Faccount');
       await login.getByRole('button', { name: 'Войти через Google' }).click();
+      await login.getByRole('button', { name: 'Вход и пароль' }).click();
       await expect(login.getByText('Google привязан', { exact: true })).toBeVisible();
       expect((await (await fresh.request.get('/api/account')).json()).user.id).toBe(fixture.id);
     } finally {

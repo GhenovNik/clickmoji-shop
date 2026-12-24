@@ -6,7 +6,13 @@ import {
   getServerTranslator,
   rateLimitResponse,
 } from '@/lib/auth-security';
-import { ACCOUNT_DELETE_PHRASES, deleteAccount, getAccountProfile } from '@/lib/account';
+import {
+  ACCOUNT_DELETE_PHRASES,
+  changeAccountName,
+  deleteAccount,
+  getAccountProfile,
+} from '@/lib/account';
+import { ACCOUNT_NAME_MESSAGE_VALUES, parseAccountName } from '@/lib/validation/account-name';
 
 export async function GET(request: Request) {
   const locale = getRequestLocale(request);
@@ -31,6 +37,85 @@ export async function GET(request: Request) {
     console.error('Error fetching account:', error);
     return NextResponse.json(
       { error: t('api.account.fetchFailed'), code: 'FETCH_FAILED' },
+      { status: 500 }
+    );
+  }
+}
+
+// Changes the caller's own profile. The account comes from the session alone: only `name` is read
+// from the body, so an id, an email or a role in it has no effect.
+export async function PATCH(request: Request) {
+  const locale = getRequestLocale(request);
+  const t = getServerTranslator(locale);
+  const guestRefusal = () =>
+    NextResponse.json(
+      { error: t('api.account.guestProfileForbidden'), code: 'GUEST_PROFILE' },
+      { status: 403 }
+    );
+  try {
+    const guard = await requireUser();
+    if (guard instanceof Response) return guard;
+    if (guard.session.user.isGuest) return guestRefusal();
+    const userId = guard.session.user.id;
+
+    const rateLimit = await checkRateLimit({
+      key: `account:profile:${userId}`,
+      limit: 20,
+      windowMs: 15 * 60 * 1000,
+    });
+    if (!rateLimit.allowed) {
+      return rateLimitResponse(rateLimit.resetAt, locale);
+    }
+
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      body = undefined;
+    }
+    // An absent `name` is a request that asks for nothing; null asks for an empty name.
+    const value =
+      typeof body === 'object' && body !== null && Object.hasOwn(body, 'name')
+        ? (body as { name: unknown }).name
+        : undefined;
+    if (typeof value !== 'string' && value !== null) {
+      return NextResponse.json(
+        { error: t('api.errors.invalidRequest'), code: 'INVALID_REQUEST' },
+        { status: 400 }
+      );
+    }
+
+    const parsed = parseAccountName(value);
+    if ('issue' in parsed) {
+      return NextResponse.json(
+        {
+          error: t(`account.edit.nameIssue.${parsed.issue}`, ACCOUNT_NAME_MESSAGE_VALUES),
+          code: 'NAME_INVALID',
+          issue: parsed.issue,
+        },
+        { status: 400 }
+      );
+    }
+
+    const result = await changeAccountName({ userId, name: parsed.name });
+    switch (result.status) {
+      case 'updated':
+        return NextResponse.json(
+          { user: { name: parsed.name } },
+          { headers: { 'Cache-Control': 'private, no-store' } }
+        );
+      case 'not_found':
+        return NextResponse.json(
+          { error: t('api.errors.unauthorized'), code: 'UNAUTHORIZED' },
+          { status: 401 }
+        );
+      case 'guest_account':
+        return guestRefusal();
+    }
+  } catch (error) {
+    console.error('Error updating account profile:', error);
+    return NextResponse.json(
+      { error: t('api.account.profileUpdateFailed'), code: 'PROFILE_UPDATE_FAILED' },
       { status: 500 }
     );
   }

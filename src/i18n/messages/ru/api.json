@@ -48,7 +48,9 @@
     "deleted": "Аккаунт удалён",
     "deleteFailed": "Не удалось удалить аккаунт",
     "guestDeleteForbidden": "Гостевой аккаунт нельзя удалить этим действием",
-    "lastAdminDeleteForbidden": "Нельзя удалить единственного администратора"
+    "lastAdminDeleteForbidden": "Нельзя удалить единственного администратора",
+    "guestProfileForbidden": "Гость не может менять профиль. Сначала создайте аккаунт.",
+    "profileUpdateFailed": "Не удалось сохранить профиль"
   },
   "lists": {
     "defaultNames": {
