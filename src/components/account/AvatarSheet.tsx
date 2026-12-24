@@ -39,9 +39,19 @@ export function AvatarChoice({
   const fileRef = useRef<HTMLInputElement>(null);
   // The last choice wins: a file that is still being read must not replace a later one.
   const choice = useRef(0);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => () => void (photo && URL.revokeObjectURL(photo.url)), [photo]);
   useEffect(() => () => void (choice.current += 1), []);
+
+  // On a small screen or with large text the button of the photo is far from both.
+  useEffect(() => {
+    if (photo) previewRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [photo]);
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [error]);
 
   function chooseCharacter(key: AvatarKey) {
     choice.current += 1;
@@ -101,6 +111,7 @@ export function AvatarChoice({
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-3.5">
       <div
+        ref={previewRef}
         data-testid="avatar-preview"
         className="mx-auto size-[102px] rounded-full bg-[#fff1cf] p-[5px]"
       >
@@ -164,7 +175,11 @@ export function AvatarChoice({
       <span role="status" className="sr-only">
         {photo && t('avatar.photoChosen')}
       </span>
-      {error && <SheetError>{errorText(error)}</SheetError>}
+      {error && (
+        <div ref={errorRef}>
+          <SheetError>{errorText(error)}</SheetError>
+        </div>
+      )}
       <div className="space-y-1.5">
         <SheetButton type="submit" disabled={saving || preparing || (!photo && !chosen)}>
           {saving ? t('edit.saving') : tCommon('save')}
