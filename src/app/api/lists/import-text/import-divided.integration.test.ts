@@ -166,10 +166,16 @@ describe.skipIf(!url)('a line that becomes several products, on PostgreSQL', () 
             open = (await send(issue.text, [{ ...echo(issue), ...press }])).issues;
           }
         }
+        // As on master: once a product with the words of the whole line exists, the line is that
+        // product, and a later confirmation of the same line adds it again.
+        const again = as === 'a new product' && confirmed.length === 2 && confirmed[0] === first;
         expect(await items()).toEqual(
           confirmed
-            .map((names) => [names.ru, names === first ? `${text}, fresh` : text] as const)
-            .toSorted()
+            .map((names) => [
+              again ? first.ru : names.ru,
+              names === first ? `${text}, fresh` : text,
+            ])
+            .sort()
         );
         expect(provider.calls).toBe(1);
       }

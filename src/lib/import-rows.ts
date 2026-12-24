@@ -1,5 +1,8 @@
 import {
+  chosenLine,
   isBareDetail,
+  isWithoutProduct,
+  needsLine,
   noteFor,
   parseImportLine,
   parseImportText,
@@ -15,6 +18,7 @@ import { cardId, cardNames, type ProductCard } from '@/lib/product-card';
 // The rows of the import preview (AGE-2096, FR-1..FR-3): what the person has decided about every
 // line of the text before anything is sent. The lines are read by import-lines.ts, as on the server.
 
+export type LinePart = { text: string; part: number };
 export type PreviewRow = {
   key: number;
   /** The line of the text the row came from; the rows of a divided line share it. */
@@ -22,6 +26,8 @@ export type PreviewRow = {
   source: string;
   /** What will be sent: the source until the person edits it. */
   text: string;
+  /** The line and the number of the product in it, when the row cannot be read without its line. */
+  of?: LinePart;
   /** The person's own decision, which "Ingredients only" does not change. */
   decided?: 'in' | 'out';
   /** "This is one item" about a line with several names. */
@@ -39,6 +45,8 @@ export type ShownRow = PreviewRow & {
   check: boolean;
   /** Only a temperature or a time: left out for good, since the import has no such line. */
   bare: boolean;
+  /** A number or a sign without a product: left out until the person edits it. */
+  unnamed: boolean;
 };
 
 /** What the person did with a line, as one text to compare; empty when nothing. */
@@ -83,19 +91,23 @@ export function previewRows(
 
 export function showRows(rows: PreviewRow[], onlyIngredients: boolean): ShownRow[] {
   // The rules look at the text as it was: an edited heading still stands above its ingredients.
-  const sources = new Map(
-    rows.filter(({ source }) => !isBareDetail(source)).map(({ origin, source }) => [origin, source])
+  const lines = new Map(
+    rows.flatMap(({ origin, source }) => parseImportText(source).map((line) => [origin, line]))
   );
-  const verdicts = readIngredients([...sources.values()].map(parseImportLine));
-  const verdictOf = new Map([...sources.keys()].map((origin, index) => [origin, verdicts[index]]));
+  const verdicts = readIngredients([...lines.values()]);
+  const verdictOf = new Map([...lines.keys()].map((origin, index) => [origin, verdicts[index]]));
   return rows.map((row) => {
-    const bare = !sources.has(row.origin);
-    const line = parseImportText(row.text).at(0) ?? null;
+    const { text, of, card } = row;
+    const bare = isBareDetail(row.source);
+    const unnamed = !bare && !card && isWithoutProduct(text);
+    const line = of
+      ? chosenLine(parseImportLine(of.text), of)
+      : (parseImportText(text).at(0) ?? null);
     const verdict = onlyIngredients && !row.decided ? verdictOf.get(row.origin) : undefined;
-    const out = bare || (row.decided ? row.decided === 'out' : !!verdict?.out);
+    const out = bare || unnamed || (row.decided ? row.decided === 'out' : !!verdict?.out);
     const unclear = !!line && [line, ...line.parts].some((part) => part.unclear);
-    const check = !!row.unsure || (!out && (unclear || !!verdict?.check));
-    return { ...row, line: bare ? null : line, out, check, bare };
+    const check = !!row.unsure || unnamed || (!out && (unclear || !!verdict?.check));
+    return { ...row, line: bare ? null : line, out, check, bare, unnamed };
   });
 }
 
@@ -109,17 +121,24 @@ export function rowParts({ line, single, card }: ShownRow): ImportPart[] {
 export const rowNote = (part: ImportPart, card?: ProductCard) =>
   card ? noteFor(part, cardNames(card)) : part.note;
 
+/** The products of a line as lines of their own; one that cannot be read alone keeps its line. */
+export const dividedLine = (line: ImportLine): Array<{ text: string; of?: LinePart }> =>
+  line.parts.map((one, part) => ({
+    text: one.text,
+    ...(needsLine(one) && { of: { text: line.text, part } }),
+  }));
+
 /** The rows a line with several products becomes; `card` was taken for the part number `part`. */
 export function divideRow(
   row: ShownRow,
   newKey: () => number,
   taken?: { part: number; card: ProductCard }
 ): PreviewRow[] {
-  return (row.line?.parts ?? []).map(({ text }, part) => ({
+  return (row.line ? dividedLine(row.line) : []).map((product, part) => ({
     key: newKey(),
     origin: row.origin,
     source: row.source,
-    text,
+    ...product,
     decided: 'in',
     ...(taken?.part === part && { card: taken.card }),
   }));
@@ -129,10 +148,14 @@ export function divideRow(
 export function rowsToSend(
   rows: ShownRow[]
 ): Array<{ text: string; choice?: Omit<ImportLineChoice, 'line'> }> {
-  return rows.flatMap(({ line, out, single, card }) => {
+  return rows.flatMap(({ line, out, single, card, of }) => {
     if (out || !line) return [];
     const pick = card && { productId: card.id, variantId: card.matchedVariant?.id ?? null };
-    const choice = { ...(single && { single }), ...(pick && { pick }) };
-    return [{ text: line.text, ...(Object.keys(choice).length > 0 && { choice }) }];
+    const choice = {
+      ...(of && { part: of.part }),
+      ...(single && { single }),
+      ...(pick && { pick }),
+    };
+    return [{ text: of?.text ?? line.text, ...(Object.keys(choice).length > 0 && { choice }) }];
   });
 }

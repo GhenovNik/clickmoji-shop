@@ -92,8 +92,8 @@ function Row({
   const locale = useLocale();
   const t = useTranslations('lists.importModal');
   const tShared = useTranslations('catalog.shared');
-  const { key, line, out, single, bare } = row;
-  const open = editing && !out;
+  const { key, line, out, single, bare, unnamed } = row;
+  const open = editing && (!out || unnamed);
   const read = rowParts(row);
   // A line with several names is one product when the catalog has all of it, as for the import.
   const divisible = !out && read.length > 1;
@@ -101,12 +101,13 @@ function Row({
   const whole = division.status === 'whole';
   const parts = whole && line ? [line] : read;
   const known = whole ? division.card : row.card;
+  const shared = !out && parts.some((part) => part.shared);
   const label = parts.map(({ name }) => name).join(', ') || row.source;
 
   const stopEditing = () => {
     setEditing(false);
     // An emptied row is a row left out; its text comes back with it.
-    if (!line) onChange(key, { text: row.source, decided: 'out', card: undefined });
+    if (!line && !unnamed) onChange(key, { text: row.source, decided: 'out', card: undefined });
     editButton.current?.focus({ preventScroll: true });
   };
 
@@ -115,7 +116,7 @@ function Row({
       className={`rounded-lg border px-3 pt-2.5 ${bare ? 'pb-2.5' : 'pb-0.5'} ${
         out
           ? 'border-dashed border-gray-300 bg-gray-50'
-          : row.check
+          : row.check || shared
             ? 'border-amber-300 bg-amber-50'
             : 'border-gray-200 bg-white'
       }`}
@@ -159,10 +160,16 @@ function Row({
           )}
         </div>
       )}
-      {row.check && (
+      {(row.check || shared) && (
         <p className="mt-1 flex items-start gap-1.5 text-sm text-amber-900">
           <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          <span className="min-w-0 wrap-break-word">{t('checkRow', { text: row.source })}</span>
+          <span className="min-w-0 wrap-break-word">
+            {unnamed
+              ? t('noProduct')
+              : shared
+                ? t('sharedLine')
+                : t('checkRow', { text: row.source })}
+          </span>
         </p>
       )}
       {open && (
@@ -180,6 +187,7 @@ function Row({
               // Another text is another product: the card and "one item" were about the former one.
               onChange(key, {
                 text: event.target.value,
+                of: undefined,
                 decided: 'in',
                 card: undefined,
                 single: undefined,
@@ -207,7 +215,7 @@ function Row({
         </div>
       )}
       <div className="flex flex-wrap items-center gap-x-4">
-        {!out && (
+        {(!out || unnamed) && (
           <button
             ref={editButton}
             type="button"
@@ -255,7 +263,7 @@ function Row({
           </>
         )}
         {/* One button for both, so that keyboard focus stays on the row. */}
-        {!bare && (
+        {!bare && !unnamed && (
           <button
             key="keep"
             type="button"

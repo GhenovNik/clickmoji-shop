@@ -59,6 +59,10 @@ type CutWord = TextRange & { role: 'animal' | 'cut' | 'detail'; known: boolean }
 export type ImportPart = {
   /** The text as typed. */
   text: string;
+  /** What the person typed about the product, without a list marker: the longest note of `noteFor`. */
+  whole: string;
+  /** Nobody can tell which piece of the line is about this product: `whole` is the whole line. */
+  shared?: true;
   /** The product words without a list marker and quantities; what is searched for. */
   name: string;
   note?: string;
@@ -79,7 +83,12 @@ export type ImportLine = ImportPart & {
   parts: ImportPart[];
 };
 
-const LIST_MARKER = /^\s*(?:(?:[-–—*•·▪‣●○◦■□☐☑☒✓✔✅]|\d+[.)])\s+)?(?:\[[ xхXХ✓]?\]\s*)?/u;
+const BULLETS = '•·▪‣●○◦■□☐☑☒✓✔✅';
+const CHECKBOX = /(?:\[[ xхXХ✓]?\]\s*)?/u.source;
+const LIST_MARKER = new RegExp(`^\\s*(?:(?:[-–—*${BULLETS}]|\\d+[.)])\\s+)?${CHECKBOX}`, 'u');
+// Inside a line "2." may be a quantity, so only a sign without a number is taken off there.
+const SIGN_MARKER = new RegExp(`^(?:[-–—*${BULLETS}]\\s+)?${CHECKBOX}`, 'u');
+const NUMBER_INSIDE = /^\d+[.)](?=\s)/u;
 // "Milk 2", "Milk x2", "Milk - 2", "Eggs 2–3": a bare count at the end, after at least one letter.
 const TRAILING_COUNT = new RegExp(
   `^(.*?\\p{L}.*?)[\\s,;([{]+(?:[-–—x×х*]\\s*)?(${AMOUNT})\\s*$`,
@@ -95,6 +104,8 @@ const ONLY_COUNT = new RegExp(`^${AMOUNT}$`, 'iu');
 const BARRED = new RegExp(`${AMOUNT}\\s*\\|(?![^\\s,;)])`, 'giu');
 /** "21" may be "2 l"; it stays 21. */
 const COUNT_LIKE_L = /^\d+1$/;
+/** "21 té": a word too short to say that the number is a count. */
+const COUNT_BEFORE_SHORT = /^\d+1\s+\p{L}{1,2}$/u;
 /** "Flour 00" and "coffee 3 in 1": the number is a part of the name. */
 const isCount = (before: string, count: string) =>
   !/^0\d*$/.test(count) && !/[\d\uE000]\s*\p{L}{1,2}$/u.test(before);
@@ -276,7 +287,9 @@ function countsOf(line: string, { mask, quantities }: Pieces) {
 
   let name = within(mask, { start: 0, end: mask.length }, NAME_EDGE);
   const first = mask.slice(name.start, name.end).match(LEADING_COUNT);
+  let oneLikeL = COUNT_BEFORE_SHORT.test(mask.slice(name.start, name.end));
   if (first && !/^0\d/.test(first[1])) {
+    oneLikeL = COUNT_LIKE_L.test(first[1]);
     // With the sign behind it: "3 x eggs".
     const end = name.start + first[0].trimEnd().length;
     counts.push(...twoNumbers(line, { start: name.start, end, stop: end }, TWO_BEFORE_NAME));
@@ -286,12 +299,11 @@ function countsOf(line: string, { mask, quantities }: Pieces) {
   // "7 Sticks 2": the words may all be a quantity.
   if (ONLY_COUNT.test(rest)) counts.push({ ...name, stop: name.end });
   const last = rest.match(TRAILING_COUNT);
-  let oneLikeL = false;
   if (last) {
     const start = name.end - last[2].length;
     const gap = { start: name.start + last[1].length, end: start };
     const counted = add({ start, end: name.end, stop: name.end, gap }, last[1], true);
-    oneLikeL = counted && COUNT_LIKE_L.test(last[2]);
+    oneLikeL ||= counted && COUNT_LIKE_L.test(last[2]);
   }
   return { mask, counts: counts.sort((a, b) => a.start - b.start), oneLikeL };
 }
@@ -353,30 +365,39 @@ function keptIn(counts: Quantity[]): Quantity[][] {
   return [own, ...others].sort((a, b) => b.length - a.length);
 }
 
-function readPart(typed: string): ImportPart {
+function readPart(typed: string, inside = false): ImportPart {
   const text = typed.trim();
-  if (text.length > MAX_READ_LINE_CHARS) return { text, name: text, unclear: true };
-  const line = readable(text);
-  const found = piecesOf(line);
+  const whole = text.replace(inside ? SIGN_MARKER : LIST_MARKER, '');
+  if (text.length > MAX_READ_LINE_CHARS) return { text, whole, name: text, unclear: true };
+  const line = whole.replace(/\s+/g, ' ');
+  const number = { start: 0, end: (inside && line.match(NUMBER_INSIDE)?.[0].length) || 0 };
+  const found = piecesOf(cover(line, [number], TAKEN));
   const { mask: open, counts, oneLikeL } = countsOf(line, found);
   const pieces = { ...found, mask: open };
   const plain = counts.filter((count) => count.own);
   const { mask, range, own, notes, inName, dropped } = nameWith(line, pieces, counts, plain);
+  /** With the number in front of the part: "2. 5 kg" of "2. 5 kg Sugar". */
+  const numbered = (ranges: TextRange[]) => {
+    if (number.end === 0) return ranges;
+    const next = ranges.find(({ start }) => start === number.end + 1);
+    return [{ ...number, end: next?.end ?? number.end }, ...ranges.filter((one) => one !== next)];
+  };
   const readings = keptIn(counts)
     .map((kept) => ({ name: nameWith(line, pieces, counts, kept).own }))
     .filter((one) => HAS_LETTER.test(one.name));
-  const note = noteOf(line, notes);
+  const note = noteOf(line, numbered(notes));
   const unclear = found.barred || found.misread.length > 0 || oneLikeL || MISREAD_WORD.test(own);
   const cut = cutOf(mask, range);
   return {
     text,
+    whole,
     name: HAS_LETTER.test(own) ? own : text,
     ...(note && { note }),
     ...(unclear && { unclear: true as const }),
     // With a misread number among the words a person has to look at the line first.
     ...(cut && inName.length === 0 && { cut: { whole: cut.whole, animal: cut.animal } }),
     ...((readings.length > 1 || !HAS_LETTER.test(own)) && { readings }),
-    read: { line, noted: [...notes, ...inName], dropped, ...(cut && { cut }) },
+    read: { line, noted: numbered([...notes, ...inName]), dropped, ...(cut && { cut }) },
   };
 }
 
@@ -454,8 +475,8 @@ const without = (line: string, pieces: TextRange[]) =>
     .join('');
 
 /** The person's own part of `noteFor`. */
-function ownNote({ text, read }: ImportPart, names: string[]): string {
-  const whole = text.replace(LIST_MARKER, '');
+function ownNote({ whole, shared, read }: ImportPart, names: string[]): string {
+  if (shared) return whole;
   if (names.every((name) => literal(name) === literal(whole))) return '';
   // A number may be a part of a quantity or of the name, so nothing is taken out: "Milk 1 200 ml" is
   // not "Milk 1" with "200 ml".
@@ -491,16 +512,15 @@ function ownNote({ text, read }: ImportPart, names: string[]): string {
  * What a note says beyond the line itself. The AI repeats quantities of the line, and a window may
  * send back a whole note; only the rest is an addition. A number is a repeat only with all its signs.
  */
-export function additionTo(text: string, note = ''): string {
+export function additionTo({ whole, read }: ImportPart, note = ''): string {
   const pieces = (from: string) => from.split(/[,;]\s+/);
-  const { read } = readPart(text);
-  const own = [text.replace(LIST_MARKER, ''), read ? noteOf(read.line, read.noted) : ''];
+  const own = [whole, read ? noteOf(read.line, read.noted) : ''];
   const measures = own.flatMap(pieces).map(literal);
   const words = (from: string) => ` ${productWords(from).join(' ')} `;
   const isSaid = (piece: string) =>
     NOT_ONLY_WORDS.test(piece)
       ? measures.includes(literal(piece))
-      : words(text).includes(words(piece)) || !words(piece).trim();
+      : words(whole).includes(words(piece)) || !words(piece).trim();
   return pieces(note)
     .filter((piece) => !isSaid(piece))
     .map((piece) => piece.trim())
@@ -508,19 +528,20 @@ export function additionTo(text: string, note = ''): string {
 }
 
 /** Such a note is refused before anything is written, never cut. */
-export const isAdditionTooLong = (text: string, note: string | undefined) =>
-  additionTo(text, note).length > MAX_NOTE_ADDITION_CHARS;
+export const isAdditionTooLong = (part: ImportPart, note: string | undefined) =>
+  additionTo(part, note).length > MAX_NOTE_ADDITION_CHARS;
 
 /**
  * The note a line gets on a product with these names (FR-9): everything the person typed except the
  * name, then the addition of the AI. The name is recognized only when all that is left of the line
  * without its quantities is a name of the product, or the animal of a cut; the quantities stay in the
  * note, also when a name in one language has them. In any other case, and beside a name with a digit,
- * the note is the whole line, unless the line is the product's name in every language. The window
- * shows the result and the route writes it.
+ * the note is the whole line, unless the line is the product's name in every language. A product
+ * that shares its line with others (`shared`) always has the whole line. The window shows the result
+ * and the route writes it.
  */
 export function noteFor(part: ImportPart, names: string[], addition?: string): string | undefined {
-  const parts = [ownNote(part, names), additionTo(part.text, addition)];
+  const parts = [ownNote(part, names), additionTo(part, addition)];
   return parts.filter(Boolean).join(', ') || undefined;
 }
 
@@ -554,20 +575,34 @@ function separated(text: string, from: number): TextRange[] {
 const namesProduct = (piece: string) =>
   HAS_LETTER.test(piece.length > MAX_READ_LINE_CHARS ? piece : piecesOf(readable(piece)).mask);
 
+// "---", "=====", an empty checkbox: signs that only separate.
+const SEPARATORS = new RegExp(`^[\\p{P}\\p{Z}\\p{C}=~\u2500-\u257F${BULLETS}]*$`, 'u');
+/** "2 |", "500 g": a number or a sign without a product; the window shows such a line as left out. */
+export const isWithoutProduct = (text: string) =>
+  /[\p{N}\p{S}]/u.test(text) && !SEPARATORS.test(text) && !namesProduct(text);
+
 /** The products a line may stand for, as ranges of it. */
-function partRanges(text: string): TextRange[] {
+function partRanges(text: string): Array<TextRange & { shared: boolean }> {
   const parts: Array<TextRange & { named: boolean }> = [];
+  let shared = false;
   for (const piece of separated(text, text.match(LIST_MARKER)?.[0].length ?? 0)) {
     const named = namesProduct(text.slice(piece.start, piece.end));
     const before = parts.at(-1);
+    shared ||= !named && !SEPARATORS.test(text.slice(piece.start, piece.end));
     // "milk, 2 pcs" and "2 pcs, milk": a piece without a name is a note of its neighbour.
     if (before && !(named && before.named)) {
       before.end = piece.end;
       before.named ||= named;
     } else parts.push({ ...piece, named });
   }
-  return parts;
+  return parts.map(({ start, end }) => ({ start, end, shared }));
 }
+
+/** A product of a line whose pieces nobody can tell apart: its note is the whole line. */
+const share = <T extends ImportPart>(part: T, { whole }: ImportPart): T => ({
+  ...part,
+  ...{ whole, note: whole, shared: true },
+});
 
 /** One line as typed: "Kefir 1,5 l" stays one product, "milk, bread 2 pcs" also has two parts. */
 export function parseImportLine(typed: string): ImportLine {
@@ -577,9 +612,26 @@ export function parseImportLine(typed: string): ImportLine {
   return {
     ...line,
     parts:
-      parts.length > 1 ? parts.map(({ start, end }) => readPart(line.text.slice(start, end))) : [],
+      parts.length > 1
+        ? parts.map(({ start, end, shared }, index) => {
+            const part = readPart(line.text.slice(start, end), index > 0);
+            return shared ? share(part, line) : part;
+          })
+        : [],
   };
 }
+
+/** What a choice is about: the line, or one product of it; `divided` when the AI made several of it. */
+export function chosenLine(
+  line: ImportLine,
+  { part, divided }: { part?: number; divided?: true } = {}
+): ImportLine {
+  const own = part === undefined ? line : { ...line.parts[part], parts: [] };
+  return divided && !own.shared ? share(own, own) : own;
+}
+
+/** Whether a product of a line would be read otherwise as a line of its own, so it needs its line. */
+export const needsLine = ({ shared, whole }: ImportPart) => !!shared || NUMBER_INSIDE.test(whole);
 
 const LINE_BREAK = /\r\n|\r|\n/;
 
@@ -597,11 +649,11 @@ const BARE_DETAIL = /\d\s*(?:[°º˚′'℃℉]|:\d{2}(?!\d))/u;
 export const isBareDetail = (line: string) =>
   BARE_DETAIL.test(line) && !HAS_LETTER.test(line.replaceAll('º', ' '));
 
-/** The lines of a text the window shows, as typed: those of `parseImportText` and bare details. */
+/** The lines of a text the window shows, as typed: all but the ones that only separate. */
 export function previewLines(text: string): string[] {
   return text
     .split(LINE_BREAK)
-    .filter((line) => HAS_LETTER.test(line) || isBareDetail(line))
+    .filter((line) => HAS_LETTER.test(line) || isBareDetail(line) || isWithoutProduct(line))
     .map((line) => line.trim());
 }
 
@@ -768,15 +820,13 @@ export function readIngredients(lines: ImportLine[]): IngredientVerdict[] {
     return verdict(step === 'maybe' || TIME_OR_HEAT.test(folded) ? 'check' : 'in');
   });
 
-  // The title. With a heading over the ingredients it is the only plain line above it; without one
-  // it may also be the first thing to buy.
+  // What stands above the ingredients may be the title or the first thing to buy.
   const plain = (index: number) =>
     !verdicts[index].out && !seen[index].measured && seen[index].text.length <= MAX_READ_LINE_CHARS;
   const above = [...verdicts.keys()].filter(
     (index) => index < ingredientsAt && !verdicts[index].out
   );
-  if (above.length === 1 && plain(above[0])) verdicts[above[0]] = { out: true, check: false };
-  else for (const index of above) verdicts[index].check = true;
+  for (const index of above) verdicts[index].check = true;
   if (ingredientsAt < 0 && lines.length > 2 && plain(0) && !seen[0].list) {
     const others = [...verdicts.keys()].slice(1).filter((index) => !verdicts[index].out);
     const measured = others.filter((index) => seen[index].measured).length;

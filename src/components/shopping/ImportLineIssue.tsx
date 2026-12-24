@@ -4,11 +4,16 @@ import { useId, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { ProductCardList } from '@/components/products/ProductCardList';
 import { draftName } from '@/lib/catalog-name';
+import { parseImportLine } from '@/lib/import-lines';
 import type { ImportIssue } from '@/lib/import-request';
+import type { LinePart } from '@/lib/import-rows';
 import type { ProductCard } from '@/lib/product-card';
 
-/** A line that was not added. `marked`: the person rejected its cards and it waits for the AI. */
-export type OpenLine = ImportIssue & { key: number; marked?: true };
+/**
+ * A line that was not added. `marked`: the person rejected its cards and it waits for the AI. `of`: it
+ * is a product of a line and is sent with it.
+ */
+export type OpenLine = ImportIssue & { key: number; marked?: true; of?: LinePart };
 
 export type LineActions = {
   onPick: (line: OpenLine, card: ProductCard) => void;
@@ -41,6 +46,9 @@ export function ImportLineIssue({
   const t = useTranslations('lists.importModal');
   const tShared = useTranslations('catalog.shared');
   const { kind, draft } = line;
+  const shared =
+    line.divided ||
+    (kind === 'split' && parseImportLine(line.text).parts.some((one) => one.shared));
 
   const explanation = line.marked
     ? t('waitsForParse')
@@ -64,6 +72,7 @@ export function ImportLineIssue({
         {line.text || t('unrecognizedEntry')}
       </p>
       {explanation && <p className="text-sm text-gray-700">{explanation}</p>}
+      {shared && <p className="text-sm text-amber-900">{t('sharedLine')}</p>}
       {!line.marked && (
         <ProductCardList
           cards={line.cards}

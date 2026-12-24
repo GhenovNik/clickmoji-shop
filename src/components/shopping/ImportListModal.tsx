@@ -9,11 +9,13 @@ import type { Locale } from '@/i18n/config';
 import { PendingEmojiActions } from '@/components/products/PendingEmojiActions';
 import Modal, { ModalBody, ModalFooter } from '@/components/ui/Modal';
 import {
+  chosenLine,
   isAdditionTooLong,
   isBareDetail,
   MAX_IMPORT_TEXT_CHARS,
   MAX_NOTE_ADDITION_CHARS,
   MAX_REVIEW_TEXT_CHARS,
+  parseImportLine,
   parseImportText,
 } from '@/lib/import-lines';
 import {
@@ -22,10 +24,12 @@ import {
   type ImportLineChoice,
 } from '@/lib/import-request';
 import {
+  dividedLine,
   divideRow,
   previewRows,
   rowsToSend,
   showRows,
+  type LinePart,
   type PreviewRow,
   type ShownRow,
 } from '@/lib/import-rows';
@@ -60,13 +64,25 @@ const cancelButton =
 const keep = (line: OpenLine) => {
   // An answer of the version before `addition` has it in the note.
   const note = line.addition ?? line.note;
-  return { ...(line.single && { single: true as const }), ...(note && { note }) };
+  return {
+    ...(line.of && { part: line.of.part }),
+    ...(line.single && { single: true as const }),
+    ...(line.divided && { divided: true as const }),
+    ...(note && { note }),
+  };
 };
+/** The text that goes to the server for a line: with a product of a line goes all of it. */
+const sentText = ({ text, of }: { text: string; of?: LinePart }) => of?.text ?? text;
+const asLine = (key: number, line: { text: string; of?: LinePart }): Outgoing => ({
+  key,
+  text: sentText(line),
+  ...(line.of && { choice: { part: line.of.part } }),
+});
 
 /** The press "none of these cards": the name and everything that was shown for it. */
 const confirmation = (line: OpenLine): Outgoing => ({
   key: line.key,
-  text: line.text,
+  text: sentText(line),
   choice: {
     ...keep(line),
     ...(line.draft && { draft: line.draft }),
@@ -80,20 +96,29 @@ const confirmation = (line: OpenLine): Outgoing => ({
 
 const picked = (line: OpenLine, card: ProductCard): Outgoing => ({
   key: line.key,
-  text: line.text,
+  text: sentText(line),
   choice: {
     ...keep(line),
     pick: { productId: card.id, variantId: card.matchedVariant?.id ?? null },
   },
 });
 
-/** The content of a step; the same content is the same step, whoever sends it again. */
+/**
+ * The content of a step; the same content is the same step, whoever sends it again. A line goes once
+ * for all its products, however long it is.
+ */
 const stepOf = (outgoing: Outgoing[]) => {
-  const choices = outgoing.flatMap(({ choice }, line) => (choice ? [{ line, ...choice }] : []));
-  return {
-    text: outgoing.map(({ text }) => text).join('\n'),
-    ...(choices.length > 0 && { choices }),
-  };
+  const lines: string[] = [];
+  const choices: ImportLineChoice[] = [];
+  let before: number | undefined;
+  for (const { text, choice } of outgoing) {
+    const part = choice?.part;
+    const same = before !== undefined && part !== undefined && part > before;
+    if (!same || text !== lines.at(-1)) lines.push(text);
+    if (choice) choices.push({ line: lines.length - 1, ...choice });
+    before = part;
+  }
+  return { text: lines.join('\n'), ...(choices.length > 0 && { choices }) };
 };
 
 const isOneLine = ({ text }: Outgoing) => parseImportText(text).length === 1;
@@ -223,7 +248,11 @@ export default function ImportListModal({
     if (closeTimer.current) clearTimeout(closeTimer.current);
     try {
       const lines = outgoing.filter(isOneLine);
-      if (lines.some(({ text, choice }) => isAdditionTooLong(text, choice?.note))) {
+      if (
+        lines.some(({ text, choice }) =>
+          isAdditionTooLong(chosenLine(parseImportLine(text), choice), choice?.note)
+        )
+      ) {
         setError(t('importModal.noteTooLong', { max: MAX_NOTE_ADDITION_CHARS }));
         return;
       }
@@ -231,10 +260,11 @@ export default function ImportListModal({
       if (!results) return;
 
       const before = report ?? { added: [], created: [], lines: [] };
-      const answers = results.unresolved.map((issue) => ({
-        issue: { ...issue, key: nextKey.current++ },
-        replaces: lines[issue.line]?.key,
-      }));
+      const answers = results.unresolved.map((issue) => {
+        const { key, text, choice } = lines[issue.line] ?? {};
+        const of = text && choice?.part !== undefined && { text, part: choice.part };
+        return { issue: { ...issue, key: nextKey.current++, ...(of && { of }) }, replaces: key };
+      });
       const sent = new Set(lines.map(({ key }) => key));
       // The server lists a created product among the added ones too; show it once.
       const created = new Set(results.created.map(({ id }) => id));
@@ -341,7 +371,7 @@ export default function ImportListModal({
   const again = [...marked, ...unparsed].map((line) =>
     line.marked || line.rejected.length > 0
       ? confirmation(line)
-      : { key: line.key, text: line.text, choice: keep(line) }
+      : { key: line.key, text: sentText(line), choice: keep(line) }
   );
   const isLost =
     lostRequest !== null && (!!report || lostRequest === JSON.stringify(stepOf(toSend)));
@@ -549,7 +579,11 @@ export default function ImportListModal({
                       onPick={(one, card) => void submit([picked(one, card)])}
                       onConfirm={handleConfirm}
                       onSplit={(one) =>
-                        void submit((one.parts ?? []).map((part) => ({ key: one.key, text: part })))
+                        void submit(
+                          dividedLine(parseImportLine(one.text)).map((part) =>
+                            asLine(one.key, part)
+                          )
+                        )
                       }
                       onSingle={(one) =>
                         void submit([
@@ -561,7 +595,11 @@ export default function ImportListModal({
                         ])
                       }
                       onEdit={(one, edited) =>
-                        void submit([{ key: one.key, text: edited.replace(/\s+/g, ' ').trim() }])
+                        void submit([
+                          edited === one.text
+                            ? asLine(one.key, one)
+                            : { key: one.key, text: edited.replace(/\s+/g, ' ').trim() },
+                        ])
                       }
                       onSkip={(one) => setLines(lines.filter(({ key }) => key !== one.key))}
                     />

@@ -112,6 +112,7 @@ function normalizeImportResults(report: Record<string, unknown>): ImportResults 
       cards: entries(item.cards).filter(isCard) as ProductCard[],
       rejected: strings(item.rejected),
       ...(item.single === true && { single: true }),
+      ...(item.divided === true && { divided: true }),
       ...(Array.isArray(item.parts) && { parts: strings(item.parts) }),
       ...(usableDraft && { draft: draft as ProductDraft }),
       ...(typeof item.category === 'string' && { category: item.category }),

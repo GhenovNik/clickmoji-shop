@@ -144,7 +144,10 @@ describe.each(Object.entries(languages))('every combination of pieces in %s', (_
       for (const separator of [' ', ', ']) {
         const text = `- ${other} 7; ${joined(pieces, separator)}, ${other} ${language.misread[1]}`;
         const line = parseImportLine(text);
-        problems.push(...wrongPart(line), ...line.parts.flatMap(wrongPart));
+        // With a piece without a name every part has the whole line (stage 3, FR-1).
+        const wrongNote = (part: ImportPart) =>
+          part.shared ? (part.note === text.slice(2) ? [] : [`note: "${text}"`]) : wrongPart(part);
+        problems.push(...wrongPart(line), ...line.parts.flatMap(wrongNote));
         const all = line.parts.map((part) => part.text).join(' ');
         if (words(all).join(' ') !== words(text).join(' ')) problems.push(`parts: "${text}"`);
       }

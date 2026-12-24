@@ -65,6 +65,8 @@
     "onlyIngredients": "Ingredients only",
     "onlyIngredientsHint": "Leaves out headings, steps, times, temperatures and servings.",
     "checkRow": "Check this line. In the text: {text}",
+    "noProduct": "This line has no item, so it will not be added. Add the item, or move the quantity to the item’s line.",
+    "sharedLine": "It is not clear what belongs to which item, so the note of each item gets the whole line. Check it.",
     "leftOut": "left out",
     "leaveOut": "Leave out",
     "bringBack": "Bring back",

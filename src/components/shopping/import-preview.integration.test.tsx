@@ -756,7 +756,11 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
       const field = within(rows()[0]).getByLabelText<HTMLInputElement>(copy().editLabel);
       field.setSelectionRange(text.length, text.length);
       fireEvent.select(field);
-      fireEvent.click(await within(rows()[0]).findByRole('button', { name: /^Sugar\s*Shelf/ }));
+      // Cards like the whole line are offered until those of the part are found.
+      const hint = (name: string) =>
+        within(rows()[0]).queryByRole('button', { name: new RegExp(`^${name}\\s*Shelf`) });
+      await waitFor(() => expect([hint('Sugar'), hint('Milk')]).toEqual([expect.anything(), null]));
+      fireEvent.click(hint('Sugar')!);
       expect(products()).toEqual([`Milk — ${text}`, `Sugar — ${text}`]);
       for (const row of rows()) expect(row).toHaveTextContent(copy().sharedLine);
       press(copy().import);

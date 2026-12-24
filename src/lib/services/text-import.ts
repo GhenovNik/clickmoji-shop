@@ -3,8 +3,8 @@ import { CATEGORY_ID_PATTERN } from '@/lib/ai-input-validation';
 import { localizedName } from '@/lib/catalog-name';
 import {
   additionTo,
+  chosenLine,
   noteFor,
-  parseImportText,
   type ImportLine,
   type ImportPart,
 } from '@/lib/import-lines';
@@ -54,19 +54,27 @@ export type LineTask = { index: number; line: ImportLine; choice?: ImportLineCho
 
 export class ImportListGoneError extends Error {}
 
-/** Choices are input: null when one is malformed or names a line that is not in the text. */
-export function readLineChoices(value: unknown, lineCount: number): ImportLineChoice[] | null {
+/** Choices are input: null when one is malformed or names a line or a part that is not in the text. */
+export function readLineChoices(value: unknown, lines: ImportLine[]): ImportLineChoice[] | null {
   if (value === undefined) return [];
-  if (!Array.isArray(value) || value.length > lineCount) return null;
-  const seen = new Set<number>();
+  if (!Array.isArray(value)) return null;
+  // One choice for a line, or one for each of its products.
+  const seen = new Map<number, Set<number> | null>();
   const choices: ImportLineChoice[] = [];
   for (const entry of value) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
     const raw = entry as Record<string, unknown>;
-    const line = raw.line;
-    if (typeof line !== 'number' || !Number.isInteger(line)) return null;
-    if (line < 0 || line >= lineCount || seen.has(line)) return null;
-    seen.add(line);
+    const { line, part } = raw;
+    if (typeof line !== 'number' || !Object.hasOwn(lines, line)) return null;
+    if (part === undefined) {
+      if (seen.has(line)) return null;
+      seen.set(line, null);
+    } else {
+      if (typeof part !== 'number' || !Object.hasOwn(lines[line].parts, part)) return null;
+      const others = seen.get(line);
+      if (others === null || others?.has(part)) return null;
+      seen.set(line, new Set(others).add(part));
+    }
 
     const draft = readDraft(raw.draft);
     if (draft === null) return null;
@@ -81,7 +89,9 @@ export function readLineChoices(value: unknown, lineCount: number): ImportLineCh
     const confirmation = readConfirmation(raw.confirmation);
     choices.push({
       line,
+      ...(part !== undefined && { part }),
       ...(raw.single === true && { single: true as const }),
+      ...(raw.divided === true && { divided: true as const }),
       ...(pick && { pick }),
       ...(draft && { draft }),
       ...(confirmation && { confirmation }),
@@ -91,9 +101,17 @@ export function readLineChoices(value: unknown, lineCount: number): ImportLineCh
   return choices;
 }
 
-export function lineTasks(text: string, choices: ImportLineChoice[]): LineTask[] {
-  const choiceOf = new Map(choices.map((choice) => [choice.line, choice]));
-  return parseImportText(text).map((line, index) => ({ index, line, choice: choiceOf.get(index) }));
+/** One task for a line, or one for each of its products the choices name. */
+export function lineTasks(lines: ImportLine[], choices: ImportLineChoice[]): LineTask[] {
+  const choicesOf = Map.groupBy(choices, ({ line }) => line);
+  return lines
+    .flatMap((line, index) =>
+      (choicesOf.get(index) ?? [undefined]).map((choice) => ({
+        line: chosenLine(line, choice),
+        choice,
+      }))
+    )
+    .map((task, index) => ({ index, ...task }));
 }
 
 type Planned = LineTask & {
@@ -156,7 +174,7 @@ function issue(
   extra: Partial<ImportIssue> = {}
 ): ImportIssue {
   const { line, choice } = task;
-  const addition = additionTo(line.text, extra.addition ?? choice?.note);
+  const addition = additionTo(line, extra.addition ?? choice?.note);
   // For a card the note depends on the card, so it is made when one is taken. The addition is in both
   // fields: a window of the version before `addition` sends the note back.
   const note = extra.draft
@@ -171,6 +189,7 @@ function issue(
     cards,
     rejected: choice?.confirmation?.rejected ?? [],
     ...(choice?.single && { single: true as const }),
+    ...(choice?.divided && { divided: true as const }),
     ...extra,
     addition,
   };
@@ -356,11 +375,17 @@ export async function proposeParsed(
     );
     if (entries.length === 0) return [{ task }];
     // Several products in one line: each keeps the whole line. Neither the order of the answer nor its
-    // words say which piece of the line belongs to which product.
+    // words say which piece of the line belongs to which product. The mark goes to the window and
+    // comes back with the choice.
+    const divided = { single: true, divided: true } as const;
     const own: LineTask =
       entries.length === 1
         ? task
-        : { ...task, choice: { ...task.choice, line: task.index, single: true } };
+        : {
+            ...task,
+            line: chosenLine(task.line, { divided: true }),
+            choice: { line: task.index, ...task.choice, ...divided },
+          };
     return entries.map((entry) => {
       const category = findCategory(categories, entry.categoryName);
       const draft = category && readDraft({ ...entry, categoryId: category.id });

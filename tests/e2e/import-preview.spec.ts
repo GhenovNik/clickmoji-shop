@@ -164,14 +164,21 @@ for (const language of ['ru', 'en', 'es'] as const) {
 
     await tabTo(page, dialog.getByRole('switch', { name: copy.onlyIngredients }));
     await page.keyboard.press('Space');
-    await expect(rows.filter({ hasText: copy.leftOut })).toHaveCount(7);
+    await expect(rows.filter({ hasText: copy.leftOut })).toHaveCount(6);
     for (const row of recipe.rows) await expect(rows.filter({ hasText: row })).toHaveCount(1);
     await expect(dialog.getByRole('status')).toHaveText(
-      copy.previewCount.replace('{count}', '5').replace('{total}', '12')
+      copy.previewCount.replace('{count}', '6').replace('{total}', '12')
     );
+    // Nobody knows whether the line above the ingredients is a title: the person says so.
+    const title = rows.nth(0);
+    await expect(title).toContainText(copy.checkRow.replace('{text}', recipe.text.split('\n')[0]));
     await snapshot(page, testInfo, `switched-on-${language}`);
     await rows.nth(3).scrollIntoViewIfNeeded();
     await snapshot(page, testInfo, `ingredients-${language}`);
+
+    await tabTo(page, title.getByRole('button', { name: new RegExp(`^${copy.leaveOut}: `) }));
+    await page.keyboard.press('Enter');
+    await expect(title).toContainText(copy.leftOut);
 
     const onion = rows.nth(5);
     await tabTo(page, onion.getByRole('button', { name: new RegExp(`^${copy.editRow}: `) }));
@@ -247,5 +254,81 @@ for (const language of ['ru', 'en', 'es'] as const) {
     await expect(words).toHaveText(`${name} — ${line}`);
     await words.evaluate((node) => node.scrollIntoView({ block: 'start' }));
     await snapshot(page, testInfo, `long-note-${language}`);
+  });
+}
+
+// Stage 3: a quantity without a product, and a line whose quantity belongs to nobody for sure.
+const unclear: Record<Language, { milk: string; moved: string; bread: string; shared: string }> = {
+  ru: {
+    milk: 'Молоко',
+    moved: 'Молоко 2 |',
+    bread: 'Хлеб 1 шт',
+    shared: 'Кефир 2 л; 500 г, Сахар',
+  },
+  en: { milk: 'Milk', moved: 'Milk 2 |', bread: 'Bread 1 pc', shared: 'Kefir 2 l; 500 g, Sugar' },
+  es: { milk: 'Leche', moved: 'Leche 2 |', bread: 'Pan 1 ud', shared: 'Kéfir 2 l; 500 g, Azúcar' },
+};
+for (const language of ['ru', 'en', 'es'] as const) {
+  test(`a quantity without its product is shown before anything is sent (${language}) @smoke`, async ({
+    page,
+  }, testInfo) => {
+    const lists: Copy = JSON.parse(
+      readFileSync(`src/i18n/messages/${language}/lists.json`, 'utf8')
+    );
+    const copy = lists.importModal;
+    const { milk, moved, bread, shared } = unclear[language];
+    await page.setViewportSize({ width: 375, height: 667 });
+    await mockAuthenticatedShopping(page, []);
+    await page
+      .context()
+      .addCookies([{ name: 'NEXT_LOCALE', value: language, domain: 'localhost', path: '/' }]);
+    await page.route('**/api/search?**', (route) => route.fulfill({ json: [] }));
+    const imports: Array<{ text: string; choices?: unknown }> = [];
+    await page.route('**/api/lists/import-text', async (route) => {
+      imports.push(route.request().postDataJSON());
+      await route.fulfill({ json: { results: { added: [], created: [], unresolved: [] } } });
+    });
+    await page.goto(`/lists/${E2E_LIST_ID}`);
+    await page.getByRole('button', { name: lists.listPage.importFromText }).click();
+    const dialog = page.getByRole('dialog', { name: copy.title });
+    const text = [milk, '2 |', bread, shared, '---'].join('\n');
+    await dialog.getByRole('textbox', { name: copy.textLabel }).fill(text);
+    await dialog.getByRole('button', { name: copy.review, exact: true }).click();
+
+    const rows = dialog.getByRole('listitem');
+    await expect(rows).toHaveCount(4);
+    await expect(rows.nth(1)).toContainText(`2 | (${copy.leftOut})`);
+    await expect(rows.nth(1)).toContainText(copy.noProduct);
+    await rows.nth(1).evaluate((node) => node.scrollIntoView({ block: 'center' }));
+    await snapshot(page, testInfo, `no-product-${language}`);
+
+    await expect(rows.nth(3)).toContainText(copy.sharedLine);
+    await expect(rows.nth(3)).not.toContainText(copy.divisionChecking);
+    for (const words of await rows.nth(3).locator('p:has(.font-semibold)').allTextContents()) {
+      expect(words.endsWith(` — ${shared}`)).toBe(true);
+    }
+    await rows.nth(3).evaluate((node) => node.scrollIntoView({ block: 'center' }));
+    await snapshot(page, testInfo, `shared-line-${language}`);
+
+    await rows
+      .nth(0)
+      .getByRole('button', { name: new RegExp(`^${copy.editRow}: `) })
+      .click();
+    await rows.nth(0).getByLabel(copy.editLabel).fill(moved);
+    await rows
+      .nth(3)
+      .getByRole('button', { name: new RegExp(`^${copy.splitParts}: `) })
+      .click();
+    await expect(rows).toHaveCount(5);
+    await dialog.getByRole('button', { name: copy.import, exact: true }).click();
+    await expect(dialog.getByText(copy.doneTitle)).toBeVisible();
+    expect(imports).toHaveLength(1);
+    expect(imports[0]).toMatchObject({
+      text: [moved, bread, shared].join('\n'),
+      choices: [
+        { line: 2, part: 0 },
+        { line: 2, part: 1 },
+      ],
+    });
   });
 }
