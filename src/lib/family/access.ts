@@ -70,8 +70,11 @@ export async function lockPeople(
 
 export type Membership = { familyId: string; joinedAt: Date };
 
-export async function membershipOf(tx: Tx, userId: string): Promise<Membership | null> {
-  return tx.familyMember.findUnique({
+export async function membershipOf(
+  db: Pick<Tx, 'familyMember'>,
+  userId: string
+): Promise<Membership | null> {
+  return db.familyMember.findUnique({
     where: { userId },
     select: { familyId: true, joinedAt: true },
   });

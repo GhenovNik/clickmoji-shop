@@ -181,6 +181,96 @@ describe.skipIf(!url)('family membership on disposable PostgreSQL', () => {
       }
     });
 
+    describe('is judged after the wait for the family, not before it', () => {
+      const isOpen = async () => {
+        const [row] = await h.db.$queryRaw<{ open: boolean }[]>`
+          SELECT "inviteUntil" > (clock_timestamp() AT TIME ZONE 'UTC') AS open FROM families`;
+        return row.open;
+      };
+      // Queued last: everything before it waits already. The clock of the database, not a pause,
+      // says that the invitation was open then and has ended since.
+      const endOfInvitation = async () => {
+        expect(await isOpen()).toBe(true);
+        while (await isOpen()) await new Promise((resolve) => setTimeout(resolve, 50));
+      };
+      const guarded = ({ families, family_members, family_events }: State) => ({
+        families,
+        family_members,
+        joins: family_events.filter(({ type }) => type === 'member_joined'),
+      });
+
+      // An ordinary write of a list locks the family and does not change its row.
+      it.each([
+        ['nothing but the lock', ['join']],
+        ['a list write before it', ['write', 'join']],
+        ['a list write after it', ['join', 'write']],
+      ])('refuses one that ended during the wait: %s', async (_name, order) => {
+        const family = await makeFamily('anna');
+        const listId = await makeList('anna', 'Общий', ['plum']);
+        const { token } = (await anna.invite()).body;
+        await h.db.$executeRaw`
+          UPDATE families SET "inviteUntil" = (clock_timestamp() AT TIME ZONE 'UTC') + interval '3 seconds'`;
+        const before = await h.stateOf();
+        const steps: Record<string, () => Promise<Answer>> = {
+          write: () => anna.add(listId, { productId: 'apple' }),
+          join: () => boris.join(token),
+        };
+        const answers = (await h.inOrder(
+          'families',
+          family,
+          ...order.map((step) => steps[step]),
+          endOfInvitation
+        )) as Answer[];
+        const joined = answers[order.indexOf('join')];
+        expect([joined.status, joined.body.code]).toEqual([410, 'INVITATION_INVALID']);
+        const after = await h.stateOf();
+        if (order.includes('write')) {
+          expect(answers[order.indexOf('write')].status).toBe(200);
+          expect(guarded(after)).toEqual(guarded(before));
+        } else {
+          expect(after).toEqual(before);
+        }
+      });
+
+      it('accepts a living one next to a list write, in both orders', async () => {
+        for (const joinFirst of [false, true]) {
+          await h.seedPeople();
+          const family = await makeFamily('anna');
+          const listId = await makeList('anna', 'Общий', ['plum']);
+          const { token } = (await anna.invite()).body;
+          const queue = [() => anna.add(listId, { productId: 'apple' }), () => boris.join(token)];
+          if (joinFirst) queue.reverse();
+          const answers = await h.inOrder('families', family, ...queue);
+          expect(answers.map(({ status }) => status)).toEqual([200, 200]);
+          expect(await h.db.familyMember.count()).toBe(2);
+        }
+      });
+
+      it.each([
+        ['revoked', () => anna.revoke()],
+        ['replaced', () => anna.invite()],
+        ['used', (token: string) => carl.join(token)],
+      ] as [string, (token: string) => Promise<Answer>][])(
+        'refuses one that was %s during the wait, and accepts it before that',
+        async (_name, end) => {
+          for (const joinFirst of [false, true]) {
+            await h.seedPeople();
+            const family = await makeFamily('anna');
+            const { token } = (await anna.invite()).body;
+            const queue = [() => end(token), () => boris.join(token) as Promise<Answer>];
+            if (joinFirst) queue.reverse();
+            const answers = await h.inOrder('families', family, ...queue);
+            const joined = answers[joinFirst ? 0 : 1];
+            expect([joined.status, joined.body.code]).toEqual(
+              joinFirst ? [200, undefined] : [410, 'INVITATION_INVALID']
+            );
+            const member = await h.db.familyMember.count({ where: { userId: 'boris' } });
+            expect(member).toBe(joinFirst ? 1 : 0);
+          }
+        }
+      );
+    });
+
     it('is closed by any departure', async () => {
       await makeFamily('anna', 'boris');
       const { token } = (await anna.invite()).body;
@@ -501,6 +591,231 @@ describe.skipIf(!url)('family membership on disposable PostgreSQL', () => {
       // The holder and the two requests. A deadlock would be repeated and hidden by a fourth one.
       expect(begun).toBe(3);
     }
+  });
+
+  // Every other decision that follows a lock: what changed while the request waited is seen.
+  describe('a request that waited is judged by what is true after the wait', () => {
+    type Ids = { shared: string; item: string };
+    const leave = {
+      ask: () => anna.leave(),
+      run: (_ids: Ids, consent?: string) => anna.leave(consent),
+    };
+    const remove = {
+      ask: () => anna.remove('boris'),
+      run: (_ids: Ids, consent?: string) => anna.remove('boris', consent),
+    };
+    const apple = { productId: 'apple' };
+    type Rival = {
+      ask?: () => Promise<Answer>;
+      run: (ids: Ids, consent?: string) => Promise<Answer>;
+    };
+    it.each([
+      ['invites once the organizer', leave, () => boris.invite(), 200, undefined],
+      ['revokes once the organizer', leave, () => boris.revoke(), 200, undefined],
+      ['does not invite once removed', remove, () => boris.invite(), 404, 'FAMILY_NOT_FOUND'],
+      ['does not revoke once removed', remove, () => boris.revoke(), 404, 'FAMILY_NOT_FOUND'],
+      [
+        'adds nothing to a deleted list',
+        { run: ({ shared }: Ids) => anna.deleteList(shared) },
+        ({ shared }: Ids) => boris.add(shared, apple),
+        404,
+        'FAMILY_NOT_FOUND',
+      ],
+      [
+        'adds nothing to a completed list',
+        { run: ({ shared }: Ids) => anna.complete(shared) },
+        ({ shared }: Ids) => boris.add(shared, apple),
+        409,
+        'LIST_COMPLETED',
+      ],
+      [
+        'marks no removed item',
+        { run: ({ shared, item }: Ids) => anna.removeItem(shared, item) },
+        ({ shared, item }: Ids) => boris.update(shared, item, { isPurchased: false }),
+        404,
+        'FAMILY_NOT_FOUND',
+      ],
+    ] as [string, Rival, (ids: Ids) => Promise<Answer>, number, string | undefined][])(
+      '%s',
+      async (_name, rival, act, status, code) => {
+        const { family, ...ids } = await household();
+        const consent = rival.ask && (await consentOf(rival.ask));
+        const [first, second] = await h.inOrder(
+          'families',
+          family,
+          () => rival.run(ids, consent),
+          () => act(ids)
+        );
+        expect(first.status).toBe(200);
+        expect([second.status, second.body.code]).toEqual([status, code]);
+      }
+    );
+
+    /** Makes a change in a transaction that ends only after `run` has begun to wait for it. */
+    async function whileWaiting<T>(change: string, run: () => Promise<T>): Promise<T> {
+      const changed = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const rival = h.db.$transaction(
+        async (tx) => {
+          expect(await tx.$executeRawUnsafe(change)).toBe(1);
+          changed.resolve();
+          await release.promise;
+        },
+        { timeout: 30_000 }
+      );
+      await Promise.race([changed.promise, rival]);
+      const running = run();
+      try {
+        await h.waitForLocks(1);
+      } finally {
+        release.resolve();
+        await rival;
+      }
+      return running;
+    }
+
+    it('adds no product that was closed, and no variant that moved', async () => {
+      await makeFamily('anna');
+      const listId = await makeList('anna', 'Общий', ['plum']);
+      const closed = await whileWaiting(
+        `UPDATE products SET "isGlobal" = false WHERE id = 'apple'`,
+        () => anna.add(listId, apple)
+      );
+      expect(closed.body.code).toBe('PRODUCT_NOT_FOUND');
+      const moved = await whileWaiting(
+        `UPDATE product_variants SET "productId" = 'plum' WHERE id = 'conference'`,
+        () => anna.add(listId, { productId: 'pear', variantId: 'conference' })
+      );
+      expect(moved.body.code).toBe('VARIANT_MISMATCH');
+      expect(await h.db.familyItem.count()).toBe(1);
+    });
+
+    it('starts no family for a person who became a guest, nor a second one', async () => {
+      const guest = await whileWaiting(`UPDATE users SET "isGuest" = true WHERE id = 'dora'`, () =>
+        familyApi('dora').create()
+      );
+      expect(guest.body.code).toBe('GUEST_ACCOUNT');
+      await makeFamily('anna');
+      const { token } = (await anna.invite()).body;
+      const [joined, created] = await h.inOrder(
+        'users',
+        'boris',
+        () => boris.join(token),
+        () => boris.create()
+      );
+      expect([joined.status, created.body.code]).toEqual([200, 'ALREADY_MEMBER']);
+    });
+
+    it('deletes no user for an administrator who is none any more', async () => {
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      for (const change of [`role = 'USER'`, `"isGuest" = true`]) {
+        await h.seedPeople();
+        const refused = await whileWaiting(`UPDATE users SET ${change} WHERE id = 'admin'`, () =>
+          admin.deleteUser('dora')
+        );
+        expect(refused.status).toBe(401);
+        expect(await h.db.user.count({ where: { id: 'dora' } })).toBe(1);
+      }
+      spy.mockRestore();
+    });
+
+    it('deletes no account whose password, confirmation or guest state changed', async () => {
+      const own = await whileWaiting(`UPDATE users SET password = 'other' WHERE id = 'carl'`, () =>
+        carl.deleteAccount()
+      );
+      expect(own.status).not.toBe(200);
+      const { undoRegistration } = await import('@/lib/registration-undo');
+      await h.db.user.update({ where: { id: 'boris' }, data: { emailVerified: null } });
+      expect(
+        await whileWaiting(`UPDATE users SET "emailVerified" = now() WHERE id = 'boris'`, () =>
+          undoRegistration('boris')
+        )
+      ).toBe('kept');
+      const { cleanupInactiveGuests } = await import('@/lib/guest-cleanup');
+      await h.db.user.update({
+        where: { id: 'dora' },
+        data: { isGuest: true, guestLastActiveAt: new Date('2020-01-01') },
+      });
+      const cleaned = await whileWaiting(
+        `UPDATE users SET "isGuest" = false WHERE id = 'dora'`,
+        () => cleanupInactiveGuests({ inactiveDays: 30 })
+      );
+      expect(cleaned.deletedCount).toBe(0);
+      expect(await h.db.user.count({ where: { id: { in: ['boris', 'carl', 'dora'] } } })).toBe(3);
+    });
+  });
+
+  // N1 of the review: a tab opened before a departure names a membership that is over.
+  describe('a request that names a former membership', () => {
+    it('is refused by every route, also about what the present one may see', async () => {
+      const { family, shared, item } = await household();
+      const old = (await boris.family()).body.family.membership;
+      await boris.leave(await consentOf(() => boris.leave()));
+      await boris.join((await anna.invite()).body.token);
+      // The same family, joined again; and he leads it, so no refusal is about the organizer.
+      await h.db.$executeRaw`
+        UPDATE family_members SET "joinedAt" = "joinedAt" + interval '1 hour' WHERE "userId" = 'anna'`;
+      const present = (await boris.family()).body.family.membership;
+      expect([present.split(':')[0], present === old]).toEqual([family, false]);
+
+      const calls: Record<string, (api: typeof boris) => Promise<Answer>> = {
+        search: (api) => api.search('apple'),
+        'empty search': (api) => api.search(''),
+        lists: (api) => api.lists(),
+        list: (api) => api.list(shared),
+        newList: (api) => api.newList('X'),
+        add: (api) => api.add(shared, { productId: 'apple' }),
+        update: (api) => api.update(shared, item, { isPurchased: false }),
+        removeItem: (api) => api.removeItem(shared, item),
+        complete: (api) => api.complete(shared),
+        again: (api) => api.again(shared),
+        publish: (api) => api.publish(shared),
+        deleteList: (api) => api.deleteList(shared),
+        invite: (api) => api.invite(),
+        revoke: (api) => api.revoke(),
+        remove: (api) => api.remove('anna'),
+        leave: (api) => api.leave(),
+      };
+      const answers: Record<string, unknown> = {};
+      for (const [name, call] of Object.entries(calls)) {
+        const before = await h.stateOf();
+        const { status, body } = await call(familyApi('boris', old));
+        answers[name] = [status, body.code];
+        expect([name, await h.stateOf()]).toEqual([name, before]);
+      }
+      expect(answers).toEqual(
+        Object.fromEntries(Object.keys(calls).map((name) => [name, [404, 'FAMILY_NOT_FOUND']]))
+      );
+      // The present one is served, so the refusals are about the membership and nothing else.
+      const now = familyApi('boris', present);
+      expect((await now.search('apple')).body.products[0]).toMatchObject({ id: 'apple' });
+      expect((await now.list(shared)).status).toBe(200);
+    });
+
+    it('gets no search result when the membership ended while the search waited', async () => {
+      await makeFamily('anna', 'boris');
+      const locked = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const rival = h.db.$transaction(
+        async (tx) => {
+          await tx.$executeRaw`LOCK TABLE products IN ACCESS EXCLUSIVE MODE`;
+          await tx.$executeRaw`DELETE FROM family_members WHERE "userId" = 'boris'`;
+          locked.resolve();
+          await release.promise;
+        },
+        { timeout: 30_000 }
+      );
+      await Promise.race([locked.promise, rival]);
+      const search = boris.search('apple');
+      try {
+        await h.waitForLocks(1);
+      } finally {
+        release.resolve();
+        await rival;
+      }
+      const { status, body } = await search;
+      expect([status, body.code]).toEqual([404, 'FAMILY_NOT_FOUND']);
+    });
   });
 
   describe('the deletion of an account against a creation or a join (AC-3)', () => {

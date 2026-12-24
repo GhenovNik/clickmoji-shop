@@ -105,11 +105,14 @@ export async function DELETE(
 
     // The consent is the only part of the body; a request without one is the first question.
     const body = (await request.json().catch(() => null)) as { familyConsent?: unknown } | null;
-    await deleteUserAsAdministrator({
+    const deleted = await deleteUserAsAdministrator({
       userId,
       actorId: session.user.id,
       consent: body?.familyConsent,
     });
+    if (!deleted) {
+      return NextResponse.json({ error: await apiText(request, 'unauthorized') }, { status: 401 });
+    }
 
     return NextResponse.json({ success: true });
   } catch (error) {

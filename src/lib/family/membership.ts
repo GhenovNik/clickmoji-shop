@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { prisma } from '@/lib/prisma';
 import {
   familyTransaction,
+  isSameMembership,
   lockFamilyOf,
   lockPeople,
   membershipKey,
@@ -69,6 +70,18 @@ export async function readFamily(userId: string): Promise<FamilyView | null> {
     })),
     invitationUntil: organizerId === userId ? (row.openUntil?.getTime() ?? null) : null,
   };
+}
+
+/**
+ * For data that is not read by a statement of its own membership, like the shared catalogue: called
+ * after that read, so a person who left while it waited gets nothing. A key names one joining, so
+ * the membership it finds also held when the data was read.
+ */
+export async function requirePresentMembership(caller: FamilyCaller): Promise<void> {
+  const membership = await membershipOf(prisma, caller.userId);
+  if (!membership || !isSameMembership(caller, membership)) {
+    throw new FamilyError('FAMILY_NOT_FOUND');
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -146,12 +159,16 @@ export async function joinFamily(userId: string, token: unknown): Promise<void> 
   const inviteHash = digest(typeof token === 'string' ? token : '');
   await familyTransaction(async (tx) => {
     await requireNewcomer(tx, userId);
-    // The second of two people waits here for the row and then no longer finds this hash in it.
-    const [family] = await tx.$queryRaw<{ id: string }[]>`
-      SELECT id FROM families
-      WHERE "inviteHash" = ${inviteHash}
-        AND "inviteUntil" > (clock_timestamp() AT TIME ZONE 'UTC')
-      FOR UPDATE`;
+    const [locked] = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM families WHERE "inviteHash" = ${inviteHash} FOR UPDATE`;
+    // A new statement after the wait for the row. The one above judges the row again only when the
+    // holder of the lock changed it, and time passes without a change.
+    const [family] = locked
+      ? await tx.$queryRaw<{ id: string }[]>`
+          SELECT id FROM families
+          WHERE id = ${locked.id} AND "inviteHash" = ${inviteHash}
+            AND "inviteUntil" > (clock_timestamp() AT TIME ZONE 'UTC')`
+      : [];
     if (!family) throw new FamilyError('INVITATION_INVALID');
     await tx.family.update({
       where: { id: family.id },
@@ -260,7 +277,8 @@ export async function departForAccountDeletion(
 
 /**
  * The deletion of a user by a platform administrator: the procedure of FR-5 in one transaction.
- * A user without a family is deleted as before, and an unknown id is refused as before.
+ * A user without a family is deleted as before, and an unknown id is refused as before. False:
+ * the actor stopped being an administrator while the request waited, and nothing was deleted.
  */
 export async function deleteUserAsAdministrator({
   userId,
@@ -270,10 +288,17 @@ export async function deleteUserAsAdministrator({
   userId: string;
   actorId: string;
   consent: unknown;
-}): Promise<void> {
-  await familyTransaction(async (tx) => {
+}): Promise<boolean> {
+  return familyTransaction(async (tx) => {
     await lockPeople(tx, [userId, actorId]);
+    // The route has judged the actor before the wait for the locks.
+    const actor = await tx.user.findUnique({
+      where: { id: actorId },
+      select: { role: true, isGuest: true },
+    });
+    if (actor?.role !== 'ADMIN' || actor.isGuest) return false;
     await departForAccountDeletion(tx, { userId, actorId, action: 'delete_user', consent });
     await tx.user.delete({ where: { id: userId } });
+    return true;
   });
 }
