@@ -77,5 +77,25 @@
     "copied": "Enlace copiado.",
     "manual": "No se pudo copiar. Selecciona la dirección y cópiala:",
     "failed": "No se pudo abrir el menú para compartir. Copia el enlace."
+  },
+  "avatar": {
+    "title": "Elige un avatar",
+    "change": "Cambiar avatar",
+    "saved": "Avatar guardado.",
+    "invalid": "Elige uno de los personajes",
+    "names": {
+      "apple": "Manzana",
+      "cheese": "Queso",
+      "avocado": "Aguacate",
+      "milk": "Leche",
+      "orange": "Naranja",
+      "grapes": "Uvas",
+      "carrot": "Zanahoria",
+      "croissant": "Cruasán",
+      "strawberry": "Fresa",
+      "broccoli": "Brócoli",
+      "egg": "Huevo",
+      "toast": "Tostada"
+    }
   }
 }

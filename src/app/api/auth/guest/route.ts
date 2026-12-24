@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { encode } from 'next-auth/jwt';
 import { auth } from '@/lib/auth';
+import { pictureForNewUser } from '@/lib/avatars';
 import { prisma } from '@/lib/prisma';
 import { apiText } from '@/lib/api-messages';
 import {
@@ -91,6 +92,7 @@ export async function POST(request: Request) {
         data: {
           email: buildGuestPlaceholderEmail(),
           name: null,
+          image: pictureForNewUser(),
           password: null,
           role: 'USER',
           emailVerified: null,

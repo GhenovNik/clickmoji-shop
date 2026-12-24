@@ -77,5 +77,25 @@
     "copied": "Link copied.",
     "manual": "Copying didn’t work. Select the address and copy it yourself:",
     "failed": "The share menu couldn’t be opened. Copy the link instead."
+  },
+  "avatar": {
+    "title": "Choose an avatar",
+    "change": "Change avatar",
+    "saved": "Avatar saved.",
+    "invalid": "Choose one of the characters",
+    "names": {
+      "apple": "Apple",
+      "cheese": "Cheese",
+      "avocado": "Avocado",
+      "milk": "Milk",
+      "orange": "Orange",
+      "grapes": "Grapes",
+      "carrot": "Carrot",
+      "croissant": "Croissant",
+      "strawberry": "Strawberry",
+      "broccoli": "Broccoli",
+      "egg": "Egg",
+      "toast": "Toast"
+    }
   }
 }

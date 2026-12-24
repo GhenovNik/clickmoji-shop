@@ -7,6 +7,8 @@ Source of truth: `prisma/schema.prisma`.
 ### User
 
 - `id`, `email`, `name`, `image`, `role`
+- `image` is the path of a character (`/avatars/<key>.webp`) or the address of a Google picture. A new row gets a random
+  character when no picture is supplied; an older row may be `null` and is not filled (`src/lib/avatars.ts`)
 - `password` is stored as a bcrypt hash (created in registration handler)
 - `emailVerified` is nullable and used by verification-gated sign-in
 - `createdProductsCount` counts private products created by smart-create and confirmed imports, without a lifetime cap

@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
 import type { Prisma } from '@prisma/client';
+import { avatarPath, type AvatarKey } from '@/lib/avatars';
 import { prisma } from '@/lib/prisma';
 import { localizedImagesOf } from '@/lib/product-image';
 import { legacyEnglishOf } from '@/lib/picture-storage';
@@ -61,20 +62,28 @@ export async function getAccountProfile(userId: string) {
   };
 }
 
-export type ChangeNameResult =
-  { status: 'updated' } | { status: 'not_found' } | { status: 'guest_account' };
+export type ChangeProfileResult =
+  | { status: 'updated'; user: { name?: string; image?: string } }
+  | { status: 'not_found' }
+  | { status: 'guest_account' };
 
-export async function changeAccountName(params: {
+/** Writes the given fields in one statement; a field that is absent stays as it is. */
+export async function changeAccountProfile(params: {
   userId: string;
-  name: string;
-}): Promise<ChangeNameResult> {
-  const { userId, name } = params;
+  name?: string;
+  avatar?: AvatarKey;
+}): Promise<ChangeProfileResult> {
+  const { userId, name, avatar } = params;
+  const user = {
+    ...(name !== undefined && { name }),
+    ...(avatar !== undefined && { image: avatarPath(avatar) }),
+  };
   // The guest condition is part of the write, so a row cannot change its kind in between.
   const updated = await prisma.user.updateMany({
     where: { id: userId, isGuest: false },
-    data: { name },
+    data: user,
   });
-  if (updated.count > 0) return { status: 'updated' };
+  if (updated.count > 0) return { status: 'updated', user };
 
   const stillExists = await prisma.user.findUnique({
     where: { id: userId },

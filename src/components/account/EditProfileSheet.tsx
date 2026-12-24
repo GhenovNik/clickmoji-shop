@@ -1,9 +1,12 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useFormatter, useTranslations } from 'next-intl';
+import { ChevronRight } from 'lucide-react';
+import { Avatar } from '@/components/ui/Avatar';
 import { parseAccountName } from '@/lib/validation/account-name';
 import AccountSheet, { SheetButton, SheetError, sheetInputClassName } from './AccountSheet';
+import { AvatarChoice } from './AvatarSheet';
 import { readAccountError, useAccountErrorText, type AccountError } from './account-errors';
 import type { AccountProfile } from './account-profile';
 
@@ -11,9 +14,17 @@ interface EditProfileSheetProps {
   profile: AccountProfile;
   onClose: () => void;
   onSaved: (name: string) => void;
+  onAvatarSaved: (image: string) => void;
 }
 
-export default function EditProfileSheet({ profile, onClose, onSaved }: EditProfileSheetProps) {
+// The choice of an avatar takes the place of the form in the same sheet and gives it back, so the
+// name that is being typed stays.
+export default function EditProfileSheet({
+  profile,
+  onClose,
+  onSaved,
+  onAvatarSaved,
+}: EditProfileSheetProps) {
   const t = useTranslations('account');
   const tCommon = useTranslations('common');
   const format = useFormatter();
@@ -21,6 +32,16 @@ export default function EditProfileSheet({ profile, onClose, onSaved }: EditProf
   const [name, setName] = useState(profile.name ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<AccountError | null>(null);
+  const [choosingAvatar, setChoosingAvatar] = useState(false);
+  const [avatarSaved, setAvatarSaved] = useState(false);
+  const avatarRowRef = useRef<HTMLButtonElement>(null);
+  const wasChoosing = useRef(false);
+
+  // Runs after the effect of the sheet, which has put the focus on the cross.
+  useEffect(() => {
+    if (wasChoosing.current && !choosingAvatar) avatarRowRef.current?.focus();
+    wasChoosing.current = choosingAvatar;
+  }, [choosingAvatar]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -57,9 +78,51 @@ export default function EditProfileSheet({ profile, onClose, onSaved }: EditProf
     }
   }
 
+  if (choosingAvatar) {
+    const closeChoice = () => setChoosingAvatar(false);
+    return (
+      <AccountSheet title={t('avatar.title')} onClose={closeChoice} busy={saving} view="avatar">
+        <AvatarChoice
+          profile={profile}
+          saving={saving}
+          onSavingChange={setSaving}
+          onCancel={closeChoice}
+          onSaved={(image) => {
+            onAvatarSaved(image);
+            setAvatarSaved(true);
+            closeChoice();
+          }}
+        />
+      </AccountSheet>
+    );
+  }
+
   return (
-    <AccountSheet title={t('menu.editProfile')} onClose={onClose} busy={saving}>
+    <AccountSheet title={t('menu.editProfile')} onClose={onClose} busy={saving} view="profile">
       <form onSubmit={handleSubmit} noValidate className="space-y-3.5">
+        <div>
+          <button
+            ref={avatarRowRef}
+            type="button"
+            disabled={saving}
+            onClick={() => {
+              setAvatarSaved(false);
+              setChoosingAvatar(true);
+            }}
+            className="flex w-full items-center gap-[12px] rounded-2xl border border-border px-[12px] py-[10px] text-left font-bold leading-tight text-foreground transition-colors hover:bg-slate-50"
+          >
+            <Avatar userId={profile.id} image={profile.image} />
+            <span className="min-w-0 flex-1">{t('avatar.change')}</span>
+            <ChevronRight size={19} className="shrink-0 text-slate-500" aria-hidden="true" />
+          </button>
+          <div role="status">
+            {avatarSaved && (
+              <p className="mt-2 rounded-xl bg-green-50 px-4 py-3 text-sm text-green-800">
+                {t('avatar.saved')}
+              </p>
+            )}
+          </div>
+        </div>
         <div>
           <label htmlFor="accountName" className="mb-1.5 block font-bold text-foreground">
             {t('profile.nameLabel')}
