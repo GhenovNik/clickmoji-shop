@@ -233,11 +233,12 @@ function piecesOf(line: string): Pieces {
   // Only the end of "Milk, x 4" is left to `countsOf`, when it takes the number for a count.
   const last = times.at(-1);
   if (last && TIMES_COUNT.test(timesOf(line.slice(last.start, last.end)))) {
-    const before = within(cover(mask, times, TAKEN), { start: 0, end: last.start }, NAME_EDGE);
-    const name = mask.slice(before.start, before.end);
+    const before = cover(mask, times, TAKEN).slice(0, last.start);
+    const { start, end } = within(before, { start: 0, end: before.length }, NAME_EDGE);
+    const name = before.slice(start, end);
     const count = line.slice(last.start, last.end).replace(/^[^\p{N}]+|\.$/gu, '');
-    const isEnd = within(mask, { start: last.end, end: mask.length }, NAME_EDGE);
-    if (isEnd.start === isEnd.end && HAS_LETTER.test(name) && isCount(name, count)) times.pop();
+    const behind = within(mask, { start: last.end, end: mask.length }, NAME_EDGE);
+    if (behind.start === behind.end && HAS_LETTER.test(name) && isCount(name, count)) times.pop();
   }
   mask = cover(mask, times, TAKEN);
   const alone = ({ start }: TextRange) =>
