@@ -29,7 +29,7 @@
     "you": "tú",
     "organizer": "Organiza",
     "member": "Miembro",
-    "privacy": "Los miembros solo ven las listas familiares.",
+    "privacy": "Los miembros solo ven las listas compartidas. Las listas personales de cada uno quedan ocultas para los demás.",
     "invite": "Invitar a la familia",
     "leave": "Salir de la familia",
     "remove": "Quitar de la familia: {name}",

@@ -29,7 +29,7 @@
     "you": "you",
     "organizer": "Organizer",
     "member": "Member",
-    "privacy": "Members see only the family lists.",
+    "privacy": "Members see only the shared lists. Everyone's personal lists stay closed to the others.",
     "invite": "Invite to the family",
     "leave": "Leave the family",
     "remove": "Remove from the family: {name}",
@@ -38,7 +38,7 @@
   "invite": {
     "description": "After joining, the person will see the shared lists and can change them.",
     "qrLabel": "QR code with the invitation to the family",
-    "validity": "The invitation works for 24 hours, for one person.",
+    "validity": "The invitation works for 24 hours and for one person.",
     "create": "Create an invitation",
     "replaces": "The previous invitation will stop working.",
     "send": "Send the invitation",
