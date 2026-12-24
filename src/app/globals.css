@@ -36,8 +36,8 @@
 
 @layer base {
   :root {
-    --font-body: 'Nunito';
-    --font-heading: 'Rubik';
+    --font-body: 'Nunito', 'Nunito Fallback', 'Nunito Fallback Android';
+    --font-heading: 'Rubik', 'Rubik Fallback', 'Rubik Fallback Android';
     --z-mobile-nav: 50;
     --z-modal: 60;
     --background: 48 100% 98%;

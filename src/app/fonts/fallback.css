@@ -1,0 +1,282 @@
+/* The fonts of the phone, stretched to the width and height of Nunito and Rubik, so that nothing moves
+   when the brand font arrives. How the numbers were made: README.md. */
+@font-face {
+  font-family: 'Nunito Fallback';
+  font-weight: 300 400;
+  src: local('Arial'), local('ArialMT'), local('Liberation Sans');
+  size-adjust: 100.44%;
+  ascent-override: 100.66%;
+  descent-override: 35.15%;
+  line-gap-override: 0%;
+  unicode-range: U+0000-02FF, U+2000-206F;
+}
+@font-face {
+  font-family: 'Nunito Fallback';
+  font-weight: 300 400;
+  src: local('Arial'), local('ArialMT'), local('Liberation Sans');
+  size-adjust: 102.48%;
+  ascent-override: 98.65%;
+  descent-override: 34.45%;
+  line-gap-override: 0%;
+  unicode-range: U+0400-045F, U+2116;
+}
+@font-face {
+  font-family: 'Nunito Fallback';
+  font-weight: 500;
+  src: local('Arial'), local('ArialMT'), local('Liberation Sans');
+  size-adjust: 101.35%;
+  ascent-override: 99.75%;
+  descent-override: 34.83%;
+  line-gap-override: 0%;
+  unicode-range: U+0000-02FF, U+2000-206F;
+}
+@font-face {
+  font-family: 'Nunito Fallback';
+  font-weight: 500;
+  src: local('Arial'), local('ArialMT'), local('Liberation Sans');
+  size-adjust: 103.39%;
+  ascent-override: 97.79%;
+  descent-override: 34.14%;
+  line-gap-override: 0%;
+  unicode-range: U+0400-045F, U+2116;
+}
+@font-face {
+  font-family: 'Nunito Fallback';
+  font-weight: 600;
+  src: local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold');
+  size-adjust: 95.08%;
+  ascent-override: 106.33%;
+  descent-override: 37.13%;
+  line-gap-override: 0%;
+  unicode-range: U+0000-02FF, U+2000-206F;
+}
+@font-face {
+  font-family: 'Nunito Fallback';
+  font-weight: 600;
+  src: local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold');
+  size-adjust: 96.43%;
+  ascent-override: 104.84%;
+  descent-override: 36.61%;
+  line-gap-override: 0%;
+  unicode-range: U+0400-045F, U+2116;
+}
+@font-face {
+  font-family: 'Nunito Fallback';
+  font-weight: 700 900;
+  src: local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold');
+  size-adjust: 97.12%;
+  ascent-override: 104.1%;
+  descent-override: 36.35%;
+  line-gap-override: 0%;
+  unicode-range: U+0000-02FF, U+2000-206F;
+}
+@font-face {
+  font-family: 'Nunito Fallback';
+  font-weight: 700 900;
+  src: local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold');
+  size-adjust: 98.45%;
+  ascent-override: 102.69%;
+  descent-override: 35.86%;
+  line-gap-override: 0%;
+  unicode-range: U+0400-045F, U+2116;
+}
+@font-face {
+  font-family: 'Nunito Fallback Android';
+  font-weight: 300 400;
+  src: local('Roboto'), local('Roboto-Regular');
+  size-adjust: 100.79%;
+  ascent-override: 100.31%;
+  descent-override: 35.02%;
+  line-gap-override: 0%;
+  unicode-range: U+0000-02FF, U+2000-206F;
+}
+@font-face {
+  font-family: 'Nunito Fallback Android';
+  font-weight: 300 400;
+  src: local('Roboto'), local('Roboto-Regular');
+  size-adjust: 99.7%;
+  ascent-override: 101.4%;
+  descent-override: 35.41%;
+  line-gap-override: 0%;
+  unicode-range: U+0400-045F, U+2116;
+}
+@font-face {
+  font-family: 'Nunito Fallback Android';
+  font-weight: 500;
+  src: local('Roboto'), local('Roboto-Regular');
+  size-adjust: 101.7%;
+  ascent-override: 99.41%;
+  descent-override: 34.71%;
+  line-gap-override: 0%;
+  unicode-range: U+0000-02FF, U+2000-206F;
+}
+@font-face {
+  font-family: 'Nunito Fallback Android';
+  font-weight: 500;
+  src: local('Roboto'), local('Roboto-Regular');
+  size-adjust: 100.58%;
+  ascent-override: 100.52%;
+  descent-override: 35.1%;
+  line-gap-override: 0%;
+  unicode-range: U+0400-045F, U+2116;
+}
+@font-face {
+  font-family: 'Nunito Fallback Android';
+  font-weight: 600;
+  src: local('Roboto Bold'), local('Roboto-Bold'), local('Roboto');
+  size-adjust: 101.34%;
+  ascent-override: 99.76%;
+  descent-override: 34.83%;
+  line-gap-override: 0%;
+  unicode-range: U+0000-02FF, U+2000-206F;
+}
+@font-face {
+  font-family: 'Nunito Fallback Android';
+  font-weight: 600;
+  src: local('Roboto Bold'), local('Roboto-Bold'), local('Roboto');
+  size-adjust: 100.67%;
+  ascent-override: 100.43%;
+  descent-override: 35.07%;
+  line-gap-override: 0%;
+  unicode-range: U+0400-045F, U+2116;
+}
+@font-face {
+  font-family: 'Nunito Fallback Android';
+  font-weight: 700 900;
+  src: local('Roboto Bold'), local('Roboto-Bold'), local('Roboto');
+  size-adjust: 103.51%;
+  ascent-override: 97.67%;
+  descent-override: 34.1%;
+  line-gap-override: 0%;
+  unicode-range: U+0000-02FF, U+2000-206F;
+}
+@font-face {
+  font-family: 'Nunito Fallback Android';
+  font-weight: 700 900;
+  src: local('Roboto Bold'), local('Roboto-Bold'), local('Roboto');
+  size-adjust: 102.78%;
+  ascent-override: 98.37%;
+  descent-override: 34.35%;
+  line-gap-override: 0%;
+  unicode-range: U+0400-045F, U+2116;
+}
+@font-face {
+  font-family: 'Rubik Fallback';
+  font-weight: 300 500;
+  src: local('Arial'), local('ArialMT'), local('Liberation Sans');
+  size-adjust: 107.56%;
+  ascent-override: 86.93%;
+  descent-override: 23.24%;
+  line-gap-override: 0%;
+  unicode-range: U+0000-02FF, U+2000-206F;
+}
+@font-face {
+  font-family: 'Rubik Fallback';
+  font-weight: 300 500;
+  src: local('Arial'), local('ArialMT'), local('Liberation Sans');
+  size-adjust: 109.36%;
+  ascent-override: 85.5%;
+  descent-override: 22.86%;
+  line-gap-override: 0%;
+  unicode-range: U+0400-045F, U+2116;
+}
+@font-face {
+  font-family: 'Rubik Fallback';
+  font-weight: 600 700;
+  src: local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold');
+  size-adjust: 103.22%;
+  ascent-override: 90.58%;
+  descent-override: 24.22%;
+  line-gap-override: 0%;
+  unicode-range: U+0000-02FF, U+2000-206F;
+}
+@font-face {
+  font-family: 'Rubik Fallback';
+  font-weight: 600 700;
+  src: local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold');
+  size-adjust: 104.61%;
+  ascent-override: 89.38%;
+  descent-override: 23.9%;
+  line-gap-override: 0%;
+  unicode-range: U+0400-045F, U+2116;
+}
+@font-face {
+  font-family: 'Rubik Fallback';
+  font-weight: 800 900;
+  src: local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold');
+  size-adjust: 105.98%;
+  ascent-override: 88.22%;
+  descent-override: 23.59%;
+  line-gap-override: 0%;
+  unicode-range: U+0000-02FF, U+2000-206F;
+}
+@font-face {
+  font-family: 'Rubik Fallback';
+  font-weight: 800 900;
+  src: local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold');
+  size-adjust: 107.61%;
+  ascent-override: 86.89%;
+  descent-override: 23.23%;
+  line-gap-override: 0%;
+  unicode-range: U+0400-045F, U+2116;
+}
+@font-face {
+  font-family: 'Rubik Fallback Android';
+  font-weight: 300 500;
+  src: local('Roboto'), local('Roboto-Regular');
+  size-adjust: 107.93%;
+  ascent-override: 86.63%;
+  descent-override: 23.16%;
+  line-gap-override: 0%;
+  unicode-range: U+0000-02FF, U+2000-206F;
+}
+@font-face {
+  font-family: 'Rubik Fallback Android';
+  font-weight: 300 500;
+  src: local('Roboto'), local('Roboto-Regular');
+  size-adjust: 106.39%;
+  ascent-override: 87.88%;
+  descent-override: 23.5%;
+  line-gap-override: 0%;
+  unicode-range: U+0400-045F, U+2116;
+}
+@font-face {
+  font-family: 'Rubik Fallback Android';
+  font-weight: 600 700;
+  src: local('Roboto Bold'), local('Roboto-Bold'), local('Roboto');
+  size-adjust: 110.02%;
+  ascent-override: 84.98%;
+  descent-override: 22.72%;
+  line-gap-override: 0%;
+  unicode-range: U+0000-02FF, U+2000-206F;
+}
+@font-face {
+  font-family: 'Rubik Fallback Android';
+  font-weight: 600 700;
+  src: local('Roboto Bold'), local('Roboto-Bold'), local('Roboto');
+  size-adjust: 109.21%;
+  ascent-override: 85.61%;
+  descent-override: 22.89%;
+  line-gap-override: 0%;
+  unicode-range: U+0400-045F, U+2116;
+}
+@font-face {
+  font-family: 'Rubik Fallback Android';
+  font-weight: 800 900;
+  src: local('Roboto Bold'), local('Roboto-Bold'), local('Roboto');
+  size-adjust: 112.96%;
+  ascent-override: 82.77%;
+  descent-override: 22.13%;
+  line-gap-override: 0%;
+  unicode-range: U+0000-02FF, U+2000-206F;
+}
+@font-face {
+  font-family: 'Rubik Fallback Android';
+  font-weight: 800 900;
+  src: local('Roboto Bold'), local('Roboto-Bold'), local('Roboto');
+  size-adjust: 112.34%;
+  ascent-override: 83.23%;
+  descent-override: 22.25%;
+  line-gap-override: 0%;
+  unicode-range: U+0400-045F, U+2116;
+}
