@@ -49,6 +49,9 @@ OPENAI_API_KEY="your-openai-api-key"
 # Shared monthly monetary cap across all users and instances (UTC month, USD).
 # Unset/empty/whitespace = $10.00 default. "0" or malformed = fail closed (503, AI only).
 # AI_MONTHLY_BUDGET_USD="10"
+
+# Family lists: only "1" turns them on. See "Family lists: the switch and the rollback".
+FAMILY_LISTS_ENABLED="0"
 ```
 
 ### Text AI overload and quota accounting (AGE-1540)
@@ -2191,6 +2194,61 @@ or `npx tsx scripts/db-transfer.ts migrate-data` against the managed target.
 - Ensure all environment variables are set per environment
 - Run `prisma migrate deploy` before deploying application code that depends on a migration.
 - Seed only new, empty environments; do not seed production automatically.
+
+## Family lists: the switch and the rollback (AGE-2097)
+
+`FAMILY_LISTS_ENABLED` turns the family part on. Only the value `1` is on; an absent or any other value is off. The
+server reads it at the beginning of every family request and of every page. While it is off, no family row, tab or page is
+shown, every `/api/family` route answers `503` with the code `FAMILY_OFF` and does not touch the database, and the data
+of the families stays as it is. The deletion of an account works in both states and asks for the family consent in both.
+
+Only the curator sets the value for Production.
+
+### Turning it on or off
+
+1. Set `FAMILY_LISTS_ENABLED` for the environment in Vercel.
+2. Make a new deployment. A deployment keeps the values it was built with, so a change of the setting alone changes
+   nothing for a shopper.
+3. Check the effect on the address that serves shoppers, not in the settings. No session is needed:
+
+   ```bash
+   curl -s -w '\n%{http_code}\n' 'https://clickmoji-shop.vercel.app/api/family'
+   # off: {"error":"...","code":"FAMILY_OFF"} and 503
+   # on:  {"error":"Unauthorized"} and 401
+   ```
+
+   Any other answer, a timeout included, means that the state is unknown, not that it is off. Repeat the request a few
+   times and in a few minutes: during the change of the deployment both may answer.
+
+4. After turning it off, two things may still be at work:
+   - **Requests that began before the change.** They read the value at their beginning and finish with it, on the old
+     deployment. Wait for the longest time a function may run in the project settings of Vercel, then read
+     `family_events` and `families.revision` twice; they no longer grow.
+   - **Older deployments made with `1`.** Each still has its own address and its own value. Find them in the list of
+     deployments of the project, send the same request to the address of each, and delete those that are on, or make sure
+     that nobody can open them. The same is true for a Preview that uses the Production database, which is not allowed.
+5. Write down the time of the first activation, the deployment and its commit. The rollback rule below depends on it.
+
+An open page learns about the change by itself: its next family request gets `503`, the page says that the family lists are
+not available, and nothing it was adding goes to a personal list.
+
+### The first answer to a failure is off
+
+Turn the switch off and check the effect as above. Do not roll the application back for it, and do not change, make global
+or delete the rows of a family.
+
+### When an older version is still allowed
+
+- **Before the first activation** in any deployment that uses the Production database, and when no family operation has
+  ever begun, the ordinary rollback to an older version is open, and so is the SQL rollback in the text of
+  [PR #266](https://github.com/GhenovNik/clickmoji-shop/pull/266). Empty tables alone do not prove this: a family may have been made and
+  deleted, and a request may be under way.
+- **After it, or when it is not known** whether the switch was ever on, the lowest version is the merge commit of
+  AGE-2097 PR B (`AGE-2097: Family lists: prepare, buy, complete (switched off)`). This is also the limit for the instant
+  rollback of Vercel. Errors are corrected forward. The migration is not rolled back. An older version cannot delete
+  an account that is in a family, and it does not keep the products of a family out of the catalogue.
+- A backup and a restore contain every family table. `scripts/db-transfer.ts` copies the shared catalogue only: it neither
+  takes the products of a family nor removes them from the target.
 
 ## Branching and release flow
 
