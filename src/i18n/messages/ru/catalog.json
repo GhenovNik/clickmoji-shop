@@ -95,5 +95,9 @@
     "updateProposal": "Проверить новое название",
     "cancel": "Отмена",
     "loadingCategories": "Загрузка категорий..."
+  },
+  "productsState": {
+    "title": "Товары",
+    "empty": "В этой категории пока нет товаров"
   }
 }

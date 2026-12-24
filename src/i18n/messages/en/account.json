@@ -1,21 +1,15 @@
 {
   "page": {
     "title": "Account",
-    "subtitle": "Profile, password, and account deletion",
     "guestSubtitle": "You’re signed in as a guest. Your lists and history are stored on the server.",
-    "saveAccountCta": "Save account",
     "guestSaveHint": "Add an email and password to sign in from any device. Your lists and purchases stay where they are.",
     "backHome": "Back home",
     "loadError": "Failed to load account details"
   },
   "profile": {
-    "title": "Profile",
     "nameLabel": "Name",
-    "nameNotSet": "Not set",
     "emailLabel": "Email",
     "createdAtLabel": "Member since",
-    "signInMethodLabel": "Sign-in method",
-    "signInMethodPassword": "Email and password",
     "signInMethodGoogle": "Google",
     "signInMethodGuest": "Guest"
   },
@@ -32,7 +26,6 @@
     "title": "Change password",
     "description": "Enter your current password and choose a new password.",
     "currentLabel": "Current password",
-    "currentPlaceholder": "Your current password",
     "newLabel": "New password",
     "confirmLabel": "Confirm new password",
     "submit": "Change password",
@@ -43,13 +36,10 @@
     "googleNoticeBody": "You sign in with Google, so there is no separate ClickMoji password."
   },
   "delete": {
-    "title": "Delete account",
+    "title": "Delete account?",
     "description": "Your account, lists, history, favorites, and products you added will be deleted permanently.",
-    "passwordPrompt": "Enter your current password to confirm.",
     "passwordLabel": "Current password",
-    "passwordPlaceholder": "Enter your current password",
     "phrasePrompt": "Type {word} to confirm.",
-    "phraseLabel": "Confirmation word",
     "phraseWord": "delete",
     "submit": "Delete account permanently",
     "submitting": "Deleting...",
@@ -58,5 +48,54 @@
     "toHome": "Go to home",
     "onlyAdmin": "You can’t delete the only administrator",
     "toLogin": "Sign in again"
+  },
+  "menu": {
+    "editProfile": "Edit profile",
+    "access": "Sign-in and password",
+    "share": "Share ClickMoji",
+    "remove": "Delete account",
+    "nameMissing": "No name yet",
+    "guestCardTitle": "Save your list",
+    "createAccount": "Create account",
+    "retry": "Try again"
+  },
+  "edit": {
+    "saving": "Saving...",
+    "saved": "Name saved.",
+    "nameIssue": {
+      "required": "Enter a name",
+      "tooLong": "The name is too long: {max} characters at most",
+      "controlCharacter": "Remove the control characters from the name"
+    }
+  },
+  "share": {
+    "description": "Show the QR code or send a link to the app.",
+    "qrLabel": "QR code with the address {url}",
+    "privacy": "Your lists stay private.",
+    "native": "Share link",
+    "copy": "Copy link",
+    "copied": "Link copied.",
+    "manual": "Copying didn’t work. Select the address and copy it yourself:",
+    "failed": "The share menu couldn’t be opened. Copy the link instead."
+  },
+  "avatar": {
+    "title": "Choose an avatar",
+    "change": "Change avatar",
+    "saved": "Avatar saved.",
+    "invalid": "Choose one of the characters",
+    "names": {
+      "apple": "Apple",
+      "cheese": "Cheese",
+      "avocado": "Avocado",
+      "milk": "Milk",
+      "orange": "Orange",
+      "grapes": "Grapes",
+      "carrot": "Carrot",
+      "croissant": "Croissant",
+      "strawberry": "Strawberry",
+      "broccoli": "Broccoli",
+      "egg": "Egg",
+      "toast": "Toast"
+    }
   }
 }

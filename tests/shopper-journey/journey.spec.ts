@@ -166,7 +166,7 @@ test('the shopper registers, fills a list, shops, completes it and finds it in t
 
     async products() {
       await listCard(page).tap();
-      await expect(page.getByRole('heading', { name: `${LIST_NAME} пуст` })).toBeVisible();
+      await expect(page.getByRole('heading', { name: `Список «${LIST_NAME}» пуст` })).toBeVisible();
       await pause(page);
       for (const [index, { category, items }] of plan.entries()) {
         await page

@@ -48,7 +48,9 @@
     "deleted": "Account deleted",
     "deleteFailed": "Failed to delete account",
     "guestDeleteForbidden": "A guest account cannot be deleted from this page",
-    "lastAdminDeleteForbidden": "You can’t delete the only administrator"
+    "lastAdminDeleteForbidden": "You can’t delete the only administrator",
+    "guestProfileForbidden": "A guest can’t change the profile. Create an account first.",
+    "profileUpdateFailed": "Failed to save the profile"
   },
   "lists": {
     "defaultNames": {
@@ -134,6 +136,7 @@
     "initListsFailed": "Failed to initialize lists",
     "fetchListsFailed": "Failed to fetch lists",
     "listNameRequired": "List name is required",
+    "listNameTooLong": "The list name is too long: {max} characters at most",
     "createListFailed": "Failed to create list",
     "listNotFound": "List not found",
     "itemsRequired": "Items array is required",

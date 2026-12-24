@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
+import { checkListName, LIST_NAME_MAX_LENGTH } from '@/lib/list-name';
 import { prisma } from '@/lib/prisma';
 import { requireUser } from '@/lib/auth-guards';
 import { visibleItemsWhere } from '@/lib/product-visibility';
@@ -47,9 +48,10 @@ export async function POST(request: Request) {
 
     const { name, isActive } = await request.json();
 
-    if (!name || name.trim() === '') {
+    const checked = checkListName(name);
+    if ('issue' in checked) {
       return NextResponse.json(
-        { error: await apiText(request, 'listNameRequired') },
+        { error: await apiText(request, checked.issue, { max: LIST_NAME_MAX_LENGTH }) },
         { status: 400 }
       );
     }
@@ -69,7 +71,7 @@ export async function POST(request: Request) {
 
       return tx.list.create({
         data: {
-          name: name.trim(),
+          name: checked.name,
           isActive: Boolean(isActive),
           userId: session.user.id,
         },

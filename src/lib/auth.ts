@@ -4,6 +4,7 @@ import type { User } from '@prisma/client';
 import Credentials from 'next-auth/providers/credentials';
 import Google from 'next-auth/providers/google';
 import bcrypt from 'bcryptjs';
+import { pictureForNewUser } from './avatars';
 import { prisma } from './prisma';
 import { authConfig } from './auth.config';
 import { isEmailVerificationRequired } from './email';
@@ -257,7 +258,7 @@ export const authOptions: NextAuthOptions = {
               email: identity.email,
               googleSubject: identity.subject,
               name: user.name || null,
-              image: user.image || null,
+              image: pictureForNewUser(user.image),
               password: null,
               emailVerified: new Date(),
             },
@@ -331,7 +332,7 @@ export const authOptions: NextAuthOptions = {
 
       const dbUser = await prisma.user.findUnique({
         where: { id: token.id },
-        select: { id: true, role: true, email: true, isGuest: true, createdAt: true },
+        select: { id: true, role: true, email: true, name: true, isGuest: true, createdAt: true },
       });
 
       if (!dbUser || !isSessionTokenFreshForUser(token.sessionIssuedAt, dbUser.createdAt)) {
@@ -347,6 +348,8 @@ export const authOptions: NextAuthOptions = {
 
       token.role = dbUser.role;
       token.email = dbUser.email;
+      // The header shows this name; without it an own change is visible only after a new sign-in.
+      token.name = dbUser.name;
       token.isGuest = dbUser.isGuest;
 
       return token;

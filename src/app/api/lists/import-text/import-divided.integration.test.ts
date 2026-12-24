@@ -11,12 +11,19 @@ import { DIVIDED, PANTRY } from '@/test/import-note-examples';
 
 const url = process.env.INTEGRATION_DATABASE_URL;
 
-const provider = vi.hoisted(() => ({ calls: 0, reply: [] as unknown[], userId: '' }));
+const provider = vi.hoisted(() => ({
+  calls: 0,
+  reply: [] as unknown[],
+  userId: '',
+  /** What another request does while the AI is thinking. */
+  meanwhile: async (): Promise<unknown> => undefined,
+}));
 vi.mock('@google/genai', () => ({
   GoogleGenAI: class {
     models = {
       generateContent: async () => {
         provider.calls += 1;
+        await provider.meanwhile();
         return { text: JSON.stringify(provider.reply) };
       },
     };
@@ -67,6 +74,7 @@ describe.skipIf(!url)('a line that becomes several products, on PostgreSQL', () 
     listId = (await db.list.create({ data: { userId: provider.userId, name: 'Покупки' } })).id;
     provider.calls = 0;
     provider.reply = [];
+    provider.meanwhile = async () => undefined;
   };
   beforeEach(newUser);
 
@@ -94,6 +102,11 @@ describe.skipIf(!url)('a line that becomes several products, on PostgreSQL', () 
   const items = async () =>
     (await db.item.findMany({ where: { listId }, include: { product: true } }))
       .map(({ product, note }) => [product.name, note])
+      .sort();
+
+  const created = async () =>
+    (await db.product.findMany({ where: { createdById: provider.userId } }))
+      .map(({ name }) => name)
       .sort();
 
   it.each(DIVIDED)(
@@ -124,7 +137,7 @@ describe.skipIf(!url)('a line that becomes several products, on PostgreSQL', () 
         [first, second],
         [second, first],
       ].flatMap((answer) =>
-        [[first], [second], answer].flatMap((confirmed) =>
+        [[first], [second], [first, second], [second, first]].flatMap((confirmed) =>
           ['a card', 'a new product'].map((as) => ({ text, answer, confirmed, as, first }))
         )
       )
@@ -166,17 +179,11 @@ describe.skipIf(!url)('a line that becomes several products, on PostgreSQL', () 
             open = (await send(issue.text, [{ ...echo(issue), ...press }])).issues;
           }
         }
-        // As on master: once a product with the words of the whole line exists, the line is that
-        // product, and a later confirmation of the same line adds it again.
-        const again = as === 'a new product' && confirmed.length === 2 && confirmed[0] === first;
+        // Each is in the list once, also when the first has the words of the whole line by now.
         expect(await items()).toEqual(
-          confirmed
-            .map((names) => [
-              again ? first.ru : names.ru,
-              names === first ? `${text}, fresh` : text,
-            ])
-            .sort()
+          confirmed.map((names) => [names.ru, names === first ? `${text}, fresh` : text]).sort()
         );
+        expect(await created()).toEqual(confirmed.map(({ ru }) => ru).sort());
         expect(provider.calls).toBe(1);
       }
     );
@@ -192,6 +199,101 @@ describe.skipIf(!url)('a line that becomes several products, on PostgreSQL', () 
       const [issue] = issues.filter(({ cards }) => cards.some(({ id }) => id === card.id));
       await send(issue.text, [{ ...echo(issue), pick: { productId: card.id } }]);
       expect(await items()).toEqual([['Изюм', text]]);
+    });
+  });
+
+  // Stage 4, FR-2. The words of the whole line are "Uncatalogued mix", and a card may have them.
+  describe('a card with the words of the whole line the AI divided', () => {
+    const text = 'Uncatalogued mix 2 l';
+    const mix = { ru: 'Смесь', en: 'Uncatalogued mix', es: 'Mezcla' };
+    const raisins = { ru: 'Изюм', en: 'Raisins', es: 'Pasas' };
+    const divided = { single: true, divided: true };
+    const confirm = ({ ru, en }: Names, line = 0) => {
+      const draft = { nameRu: ru, nameEn: en, categoryId };
+      const confirmation = { name: 'Uncatalogued mix', rejected: [], draft };
+      return { line, ...divided, draft, confirmation };
+    };
+    const entry = ({ ru, en }: Names, categoryName = `Shelf ${tag}`) => ({
+      ...{ line: 1, nameRu: ru, nameEn: en, categoryName },
+    });
+
+    it('is not added for a confirmed product (the search before the write)', async () => {
+      await addProduct(mix);
+      expect((await send(text, [confirm(raisins)])).issues).toEqual([]);
+      expect(await items()).toEqual([['Изюм', text]]);
+      expect(await created()).toEqual(['Изюм', 'Смесь']);
+      expect(provider.calls).toBe(0);
+    });
+
+    it('is not added when the same step has just created it (the search under the lock)', async () => {
+      const step = await send(`${text}\n${text}`, [confirm(mix, 0), confirm(raisins, 1)]);
+      expect(step.issues).toEqual([]);
+      expect(await items()).toEqual([
+        ['Изюм', text],
+        ['Смесь', text],
+      ]);
+      expect(await created()).toEqual(['Изюм', 'Смесь']);
+      expect(provider.calls).toBe(0);
+    });
+
+    it('is not put in place of the proposals when it appears during the call of the AI', async () => {
+      provider.meanwhile = () => addProduct(mix);
+      provider.reply = [entry(raisins), entry({ ru: 'Курага', en: 'Dried apricots', es: '' })];
+      const { issues } = await send(text);
+      expect(issues.map(({ kind, draft }) => [kind, draft?.nameRu])).toEqual([
+        ['new', 'Изюм'],
+        ['new', 'Курага'],
+      ]);
+      expect(await items()).toEqual([]);
+    });
+
+    it('is offered, not taken, when there is no draft', async () => {
+      const card = await addProduct(mix);
+      const { issues } = await send(text, [{ line: 0, ...divided }]);
+      expect(issues.map(({ kind, cards }) => [kind, cards.map(({ id }) => id)])).toEqual([
+        ['exact', [card.id]],
+      ]);
+      expect(await items()).toEqual([]);
+      await send(text, [{ line: 0, ...divided, pick: { productId: card.id } }]);
+      expect(await items()).toEqual([['Смесь', text]]);
+      expect(provider.calls).toBe(0);
+    });
+
+    it('cards of its pieces are not added for a confirmed product', async () => {
+      for (const names of PANTRY) await addProduct(names);
+      const draft = { nameRu: 'Изюм', nameEn: 'Raisins', categoryId };
+      const confirmation = { name: 'Milk, sugar', rejected: [], draft };
+      // Only the mark of the division, without `single`.
+      await send('Milk, sugar', [{ line: 0, divided: true, draft, confirmation }]);
+      expect(await items()).toEqual([['Изюм', 'Milk, sugar']]);
+    });
+
+    it('AC-4: a card with both names of the confirmed draft is offered, nothing is created', async () => {
+      await addProduct(mix);
+      const card = await addProduct(raisins);
+      const { issues } = await send(text, [confirm(raisins)]);
+      expect(issues.map(({ kind, cards }) => [kind, cards.map(({ id }) => id)])).toEqual([
+        ['exact', [card.id]],
+      ]);
+      expect(await items()).toEqual([]);
+      expect(await created()).toEqual(['Изюм', 'Смесь']);
+    });
+
+    it('AC-4: a repeat with the same id adds nothing', async () => {
+      await addProduct(mix);
+      const requestId = newImportRequestId();
+      const first = await send(text, [confirm(raisins)], { requestId });
+      expect(await send(text, [confirm(raisins)], { requestId })).toEqual(first);
+      expect(await items()).toEqual([['Изюм', text]]);
+      expect(await created()).toEqual(['Изюм', 'Смесь']);
+    });
+
+    it('AC-4: without the mark of the division the line is that card, as before', async () => {
+      await addProduct(mix);
+      const { divided: _mark, ...unmarked } = confirm(raisins);
+      expect((await send(text, [unmarked])).issues).toEqual([]);
+      expect(await items()).toEqual([['Смесь', '2 l']]);
+      expect(await created()).toEqual(['Смесь']);
     });
   });
 

@@ -1,21 +1,15 @@
 {
   "page": {
     "title": "Cuenta",
-    "subtitle": "Perfil, contraseña y eliminación de la cuenta",
     "guestSubtitle": "Usas ClickMoji como invitado. Tus listas y tu historial se guardan en el servidor.",
-    "saveAccountCta": "Guardar cuenta",
     "guestSaveHint": "Añade un correo y una contraseña para acceder desde cualquier dispositivo. Conservarás tus listas y compras.",
     "backHome": "Volver al inicio",
     "loadError": "No se pudieron cargar los datos de la cuenta"
   },
   "profile": {
-    "title": "Perfil",
     "nameLabel": "Nombre",
-    "nameNotSet": "Sin especificar",
     "emailLabel": "Correo electrónico",
     "createdAtLabel": "Miembro desde",
-    "signInMethodLabel": "Método de acceso",
-    "signInMethodPassword": "Correo y contraseña",
     "signInMethodGoogle": "Google",
     "signInMethodGuest": "Invitado"
   },
@@ -32,7 +26,6 @@
     "title": "Cambiar contraseña",
     "description": "Introduce tu contraseña actual y elige una nueva.",
     "currentLabel": "Contraseña actual",
-    "currentPlaceholder": "Tu contraseña actual",
     "newLabel": "Nueva contraseña",
     "confirmLabel": "Confirmar nueva contraseña",
     "submit": "Cambiar contraseña",
@@ -43,13 +36,10 @@
     "googleNoticeBody": "Inicias sesión con Google. No tienes una contraseña independiente de ClickMoji."
   },
   "delete": {
-    "title": "Eliminar cuenta",
+    "title": "¿Eliminar cuenta?",
     "description": "Tu cuenta, tus listas, tu historial, tus favoritos y los productos que añadiste se eliminarán definitivamente.",
-    "passwordPrompt": "Introduce tu contraseña actual para confirmar.",
     "passwordLabel": "Contraseña actual",
-    "passwordPlaceholder": "Introduce tu contraseña actual",
     "phrasePrompt": "Escribe {word} para confirmar.",
-    "phraseLabel": "Palabra de confirmación",
     "phraseWord": "eliminar",
     "submit": "Eliminar cuenta definitivamente",
     "submitting": "Eliminando…",
@@ -58,5 +48,54 @@
     "toHome": "Ir al inicio",
     "onlyAdmin": "No puedes eliminar al único administrador",
     "toLogin": "Volver a iniciar sesión"
+  },
+  "menu": {
+    "editProfile": "Editar perfil",
+    "access": "Acceso y contraseña",
+    "share": "Compartir ClickMoji",
+    "remove": "Eliminar cuenta",
+    "nameMissing": "Aún sin nombre",
+    "guestCardTitle": "Guarda tu lista",
+    "createAccount": "Crear cuenta",
+    "retry": "Reintentar"
+  },
+  "edit": {
+    "saving": "Guardando…",
+    "saved": "Nombre guardado.",
+    "nameIssue": {
+      "required": "Introduce un nombre",
+      "tooLong": "El nombre es demasiado largo: {max} caracteres como máximo",
+      "controlCharacter": "Quita del nombre los caracteres de control"
+    }
+  },
+  "share": {
+    "description": "Muestra el código QR o envía un enlace a la aplicación.",
+    "qrLabel": "Código QR con la dirección {url}",
+    "privacy": "Tus listas seguirán siendo privadas.",
+    "native": "Compartir enlace",
+    "copy": "Copiar enlace",
+    "copied": "Enlace copiado.",
+    "manual": "No se pudo copiar. Selecciona la dirección y cópiala:",
+    "failed": "No se pudo abrir el menú para compartir. Copia el enlace."
+  },
+  "avatar": {
+    "title": "Elige un avatar",
+    "change": "Cambiar avatar",
+    "saved": "Avatar guardado.",
+    "invalid": "Elige uno de los personajes",
+    "names": {
+      "apple": "Manzana",
+      "cheese": "Queso",
+      "avocado": "Aguacate",
+      "milk": "Leche",
+      "orange": "Naranja",
+      "grapes": "Uvas",
+      "carrot": "Zanahoria",
+      "croissant": "Cruasán",
+      "strawberry": "Fresa",
+      "broccoli": "Brócoli",
+      "egg": "Huevo",
+      "toast": "Tostada"
+    }
   }
 }

@@ -10,6 +10,7 @@ import { useLists } from '@/store/lists';
 import { useFavorites } from '@/hooks/useFavorites';
 import FavoriteCard from '@/components/favorites/FavoriteCard';
 import ProductSelectionBar from '@/components/products/ProductSelectionBar';
+import LoadFailed from '@/components/ui/LoadFailed';
 import { favoriteKey } from '@/lib/favorites';
 
 function FavoritesPageContent() {
@@ -29,7 +30,8 @@ function FavoritesPageContent() {
   const {
     favorites,
     selectedProducts,
-    loading,
+    view,
+    retry,
     adding,
     addError,
     toggleProduct,
@@ -37,7 +39,7 @@ function FavoritesPageContent() {
     addToList,
   } = useFavorites();
 
-  if (loading) {
+  if (view === 'loading') {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="text-2xl">{tCommon('loading')}</div>
@@ -61,7 +63,9 @@ function FavoritesPageContent() {
           <p className="text-gray-700">{t('favoritesPage.subtitle')}</p>
         </div>
 
-        {favorites.length === 0 ? (
+        {view === 'failed' ? (
+          <LoadFailed onRetry={retry} />
+        ) : favorites.length === 0 ? (
           <div className="text-center py-12 bg-white rounded-2xl shadow-md">
             <div className="text-4xl mb-4">☆</div>
             <p className="text-gray-600 mb-2">{t('favoritesPage.emptyTitle')}</p>

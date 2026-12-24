@@ -826,6 +826,38 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
       await waitFor(async () => expect(await stored()).toEqual([['Кумкваты', line]]));
     });
 
+    it('stage 4, AC-5: divided by the AI, with the first product confirmed and then the second', async () => {
+      const entry = (nameRu: string, nameEn: string) => ({
+        ...{ line: 1, nameRu, nameEn, categoryName: `Shelf ${tag}` },
+      });
+      provider.reply = JSON.stringify([
+        entry('Кумкваты', 'Kumquats Pomelos'),
+        entry('Помело', 'Pomelos'),
+      ]);
+      const line = 'Kumquats 2 lb; Pomelos 3 lb';
+      open(line);
+      review();
+      press(copy().import);
+      const [create] = await screen.findAllByRole('button', { name: copy().createOne });
+      fireEvent.click(create);
+      await waitFor(async () => expect(await stored()).toEqual([['Кумкваты', line]]));
+      const second = () =>
+        screen.getByRole<HTMLButtonElement>('button', { name: copy().createOne });
+      await waitFor(() => expect(second()).toBeEnabled());
+      fireEvent.click(second());
+      // The new card has the word of the second product, so the person is asked about it once.
+      const other = messages.en.catalog.shared.notThisProduct;
+      fireEvent.click(await screen.findByRole('button', { name: other }));
+      await screen.findByText(copy().doneTitle);
+      expect(await stored()).toEqual([
+        ['Кумкваты', line],
+        ['Помело', line],
+      ]);
+      // The third product is the milk of every test here.
+      expect(await counts()).toMatchObject({ items: 2, products: 3 });
+      expect(provider.prompts).toHaveLength(1);
+    });
+
     it('FR-3: a number inside a line stays with its product when the person divides it', async () => {
       await product(sugar);
       open('Milk 2 l; 2. 5 kg Sugar');

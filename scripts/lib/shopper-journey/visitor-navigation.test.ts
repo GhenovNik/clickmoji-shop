@@ -62,6 +62,24 @@ describe('the observer in the page', () => {
     ]);
   });
 
+  it('notes the visitor also when the shopper’s navigation is there at the same time', () => {
+    watchBottomNavigation(OBSERVER);
+    frame(10, SHOPPER);
+    frame(20, SHOPPER + VISITOR);
+    frame(30, SHOPPER);
+    expect(page[OBSERVER]!.samples).toEqual([
+      { at: 10, shows: 'shopper' },
+      { at: 20, shows: 'visitor' },
+      { at: 30, shows: 'shopper' },
+    ]);
+  });
+
+  it('notes a navigation without links as nobody’s', () => {
+    watchBottomNavigation(OBSERVER);
+    frame(10, '<nav><div></div></nav>');
+    expect(page[OBSERVER]!.samples).toEqual([{ at: 10, shows: 'none' }]);
+  });
+
   it('watches only a reloaded page', () => {
     type = 'navigate';
     watchBottomNavigation(OBSERVER);
@@ -93,6 +111,19 @@ describe('the judgement of one reload', () => {
     expect(judge([90, 'visitor'], [120, 'none'], [150, 'visitor'], [180, 'shopper'])).toMatchObject(
       { milliseconds: 50 }
     );
+  });
+
+  it('counts a visitor that appears after the shopper, also when it stays to the end', () => {
+    expect(judge([90, 'shopper'], [200, 'visitor'], [250, 'shopper'])).toEqual({
+      status: 'seen',
+      milliseconds: 50,
+      inFirstPaint: false,
+    });
+    expect(judge([90, 'none'], [150, 'shopper'], [900, 'visitor'])).toEqual({
+      status: 'seen',
+      milliseconds: 100,
+      inFirstPaint: false,
+    });
   });
 
   it('says "not seen" when it was never there, or only before anything was painted', () => {

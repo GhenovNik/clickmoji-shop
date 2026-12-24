@@ -7,6 +7,7 @@ import { partNames, searchNames } from '@/lib/import-search';
 import type { ImportPart } from '@/lib/import-lines';
 import { useSessionVerificationPending } from '@/providers/QueryProvider';
 import type { ProductCard } from '@/lib/product-card';
+import { useQueryView } from '@/hooks/useQueryView';
 import { queryKeys } from '@/lib/query-keys';
 
 const DEBOUNCE_MS = 300;
@@ -65,18 +66,20 @@ function useSettledSearch(
     return () => clearTimeout(timer);
   }, [term]);
 
+  const queryKey = keyOf(settled, locale);
   const query = useQuery({
-    queryKey: keyOf(settled, locale),
+    queryKey,
     queryFn: () => search(locale),
     enabled: settled.length > 0 && settled === term && !sessionPending,
   });
+  const view = useQueryView(query, queryKey, { empty: !query.data?.length });
 
   if (!term) return { status: 'idle', cards: [] };
   if (settled !== term || sessionPending) return { status: 'searching', cards: [] };
-  if (query.fetchStatus === 'fetching' && !query.isSuccess) {
-    return { status: 'searching', cards: [] };
-  }
+  // The key holds the settled term, so data that outlived a failed refresh is about this term too.
+  if (view === 'ready' && query.data) return { status: 'ready', cards: query.data };
+  // `loading` is also an empty answer known to be outdated: a product may have been created since.
+  if (view === 'loading') return { status: 'searching', cards: [] };
   // A paused query waits for the network: the search has not answered.
-  if (query.isSuccess) return { status: 'ready', cards: query.data };
   return { status: 'failed', cards: [], retry: () => void query.refetch() };
 }

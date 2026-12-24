@@ -23,5 +23,9 @@
     "ru": "Русский",
     "en": "English",
     "es": "Español"
+  },
+  "loadState": {
+    "failed": "No se han podido cargar los datos",
+    "retry": "Reintentar"
   }
 }

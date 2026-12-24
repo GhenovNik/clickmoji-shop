@@ -36,7 +36,7 @@
   },
   "emptyState": {
     "backToLists": "К спискам",
-    "title": "{listName} пуст",
+    "title": "Список «{listName}» пуст",
     "subtitle": "Добавьте товары из категорий",
     "addProducts": "Добавить товары",
     "importFromText": "Импорт из текста"

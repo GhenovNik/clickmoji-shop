@@ -6,7 +6,14 @@ import {
   getServerTranslator,
   rateLimitResponse,
 } from '@/lib/auth-security';
-import { ACCOUNT_DELETE_PHRASES, deleteAccount, getAccountProfile } from '@/lib/account';
+import {
+  ACCOUNT_DELETE_PHRASES,
+  changeAccountProfile,
+  deleteAccount,
+  getAccountProfile,
+} from '@/lib/account';
+import { isAvatarKey } from '@/lib/avatars';
+import { ACCOUNT_NAME_MESSAGE_VALUES, parseAccountName } from '@/lib/validation/account-name';
 
 export async function GET(request: Request) {
   const locale = getRequestLocale(request);
@@ -31,6 +38,95 @@ export async function GET(request: Request) {
     console.error('Error fetching account:', error);
     return NextResponse.json(
       { error: t('api.account.fetchFailed'), code: 'FETCH_FAILED' },
+      { status: 500 }
+    );
+  }
+}
+
+// Changes the caller's own profile. The account comes from the session alone: only `name` and
+// `avatar` are read from the body, so an id, an email, a role or an address of a picture in it has
+// no effect. Everything is checked before the one write, so a refused field also keeps the other.
+export async function PATCH(request: Request) {
+  const locale = getRequestLocale(request);
+  const t = getServerTranslator(locale);
+  const guestRefusal = () =>
+    NextResponse.json(
+      { error: t('api.account.guestProfileForbidden'), code: 'GUEST_PROFILE' },
+      { status: 403 }
+    );
+  try {
+    const guard = await requireUser();
+    if (guard instanceof Response) return guard;
+    if (guard.session.user.isGuest) return guestRefusal();
+    const userId = guard.session.user.id;
+
+    const rateLimit = await checkRateLimit({
+      key: `account:profile:${userId}`,
+      limit: 20,
+      windowMs: 15 * 60 * 1000,
+    });
+    if (!rateLimit.allowed) {
+      return rateLimitResponse(rateLimit.resetAt, locale);
+    }
+
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      body = undefined;
+    }
+    // An absent field is left alone; null asks for an empty name or for no avatar, and is refused.
+    // JSON has no `undefined`, so here it always means absent.
+    const { name, avatar } = (typeof body === 'object' && body !== null ? body : {}) as {
+      name?: unknown;
+      avatar?: unknown;
+    };
+    const isMalformedName = name !== undefined && typeof name !== 'string' && name !== null;
+    if (isMalformedName || (name === undefined && avatar === undefined)) {
+      return NextResponse.json(
+        { error: t('api.errors.invalidRequest'), code: 'INVALID_REQUEST' },
+        { status: 400 }
+      );
+    }
+
+    const parsed = name === undefined ? { name } : parseAccountName(name);
+    if ('issue' in parsed) {
+      return NextResponse.json(
+        {
+          error: t(`account.edit.nameIssue.${parsed.issue}`, ACCOUNT_NAME_MESSAGE_VALUES),
+          code: 'NAME_INVALID',
+          issue: parsed.issue,
+        },
+        { status: 400 }
+      );
+    }
+
+    if (avatar !== undefined && !isAvatarKey(avatar)) {
+      return NextResponse.json(
+        { error: t('account.avatar.invalid'), code: 'AVATAR_INVALID' },
+        { status: 400 }
+      );
+    }
+
+    const result = await changeAccountProfile({ userId, name: parsed.name, avatar });
+    switch (result.status) {
+      case 'updated':
+        return NextResponse.json(
+          { user: result.user },
+          { headers: { 'Cache-Control': 'private, no-store' } }
+        );
+      case 'not_found':
+        return NextResponse.json(
+          { error: t('api.errors.unauthorized'), code: 'UNAUTHORIZED' },
+          { status: 401 }
+        );
+      case 'guest_account':
+        return guestRefusal();
+    }
+  } catch (error) {
+    console.error('Error updating account profile:', error);
+    return NextResponse.json(
+      { error: t('api.account.profileUpdateFailed'), code: 'PROFILE_UPDATE_FAILED' },
       { status: 500 }
     );
   }

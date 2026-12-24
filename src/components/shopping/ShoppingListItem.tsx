@@ -96,7 +96,7 @@ export default function ShoppingListItem({
       onTouchStart={(event) => {
         swipeStart.current = null;
         if (busy || isEditingNote || isConfirmingRemoval || event.touches.length !== 1) return;
-        if ((event.target as Element).closest('button, input, a')) return;
+        if ((event.target as Element).closest('button:not([data-swipe]), input, a')) return;
         const touch = event.touches[0];
         swipeStart.current = { x: touch.clientX, y: touch.clientY, id: touch.identifier };
       }}
@@ -118,7 +118,8 @@ export default function ShoppingListItem({
       className={cn(
         'relative group grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1 min-h-14 px-2 py-1 rounded-xl bg-white border border-border/50 shadow-sm transition-colors',
         item.isPurchased && 'bg-green-50/80 border-green-100',
-        view === 'grid' && 'px-1',
+        // A tile leaves little for the name: the areas of the buttons have their own free edges.
+        view === 'grid' && 'gap-x-0 pl-1 pr-0 max-[340px]:pl-0.5',
         view === 'grid' && isNoteExpanded && 'col-span-full',
         busy && 'ring-2 ring-primary/40'
       )}
@@ -134,7 +135,7 @@ export default function ShoppingListItem({
           src={imageUrl}
           alt={productName}
           size={32}
-          className={cn('w-8 h-8', view === 'grid' && 'w-6 h-6')}
+          className={cn('w-8 h-8', view === 'grid' && 'mr-0.5 w-6 h-6 max-[340px]:size-5')}
         />
       </div>
 
@@ -144,7 +145,13 @@ export default function ShoppingListItem({
           item.note && !isNoteExpanded && !isEditingNote ? 'self-end' : 'row-span-2'
         )}
       >
-        <div className="flex items-center gap-1 min-w-0">
+        <div
+          className={cn(
+            'flex items-center gap-1 min-w-0',
+            // No room for both on one line: the variant goes under the name.
+            view === 'grid' && 'flex-wrap gap-y-0'
+          )}
+        >
           <LocalizedName
             names={namesOf(item.product)}
             locale={locale}
@@ -152,8 +159,10 @@ export default function ShoppingListItem({
             // so a note row with an English line stays within the 64px compact row.
             className={cn('min-w-0', view === 'list' && 'leading-5')}
             primaryClassName={cn(
-              'font-bold text-base leading-5 truncate transition-all duration-300',
-              view === 'grid' && 'text-xs leading-4',
+              'font-bold transition-colors duration-300',
+              view === 'grid'
+                ? 'text-xs leading-4 line-clamp-3 hyphens-auto [overflow-wrap:anywhere] max-[340px]:text-[11px] max-[340px]:tracking-tight'
+                : 'block text-base leading-5 truncate',
               item.isPurchased ? 'line-through text-muted-foreground' : 'text-foreground'
             )}
             secondaryClassName={cn(
@@ -163,8 +172,18 @@ export default function ShoppingListItem({
             )}
           />
           {item.variant?.name && (
-            <span className="max-w-1/2 truncate text-[10px] bg-secondary/10 text-foreground px-1.5 py-0.5 rounded-full font-bold">
-              <LocalizedName names={namesOf(item.variant)} locale={locale} />
+            <span
+              className={cn(
+                'truncate text-[10px] bg-secondary/10 text-foreground px-1.5 py-0.5 rounded-full font-bold',
+                view === 'grid' ? 'max-w-full' : 'max-w-1/2'
+              )}
+            >
+              <LocalizedName
+                names={namesOf(item.variant)}
+                locale={locale}
+                primaryClassName={view === 'grid' ? 'block truncate' : undefined}
+                secondaryClassName={view === 'grid' ? 'truncate' : undefined}
+              />
             </span>
           )}
         </div>
@@ -188,9 +207,16 @@ export default function ShoppingListItem({
               e.stopPropagation();
               setIsEditingNote(true);
             }}
-            className="flex items-center justify-center w-6 h-6 text-muted-foreground hover:text-primary hover:bg-primary/5 rounded-full transition-colors disabled:opacity-50 disabled:pointer-events-none"
+            data-swipe
+            // In the list the area grows to 44px over the end of the name; the icon stays put.
+            className={cn(
+              'group/note flex items-center justify-end text-muted-foreground hover:text-primary transition-colors disabled:opacity-50 disabled:pointer-events-none',
+              view === 'grid' ? 'w-6 h-6' : 'w-11 h-11 -ml-5'
+            )}
           >
-            <MessageSquarePlus size={16} />
+            <span className="flex size-6 items-center justify-center rounded-full group-hover/note:bg-primary/5">
+              <MessageSquarePlus size={16} />
+            </span>
           </button>
         )}
 
@@ -245,12 +271,18 @@ export default function ShoppingListItem({
           inert={isConfirmingRemoval}
           aria-hidden={isConfirmingRemoval || undefined}
           aria-expanded={isNoteExpanded}
+          data-swipe
           onClick={() => setIsNoteExpanded((expanded) => !expanded)}
           className={cn(
             'min-w-0 text-left text-xs leading-4 text-muted-foreground italic rounded cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2',
             isNoteExpanded
-              ? 'col-span-3 col-start-1 row-start-3 mt-1'
-              : 'col-start-2 row-start-2 self-start'
+              ? 'col-span-3 col-start-1 row-start-3 mt-1 min-h-11'
+              : // One line of text is 16px: the area takes the 28px of the name above it as well, and
+                // leaves the end of the row to the button that edits the note.
+                cn(
+                  'col-start-2 row-start-2 self-start -mt-7 pt-7',
+                  view === 'list' && onUpdateNote && !item.isPurchased && 'mr-4'
+                )
           )}
         >
           <span className="sr-only">
@@ -302,7 +334,7 @@ export default function ShoppingListItem({
       {/* Note Editor Overlay */}
       {isEditingNote && (
         <div
-          className="absolute inset-0 bg-white/95 z-10 rounded-2xl p-2 flex items-center gap-2 shadow-md"
+          className="absolute inset-0 bg-white/95 z-10 rounded-2xl p-1 flex items-center gap-2 shadow-md"
           onClick={(e) => e.stopPropagation()}
         >
           <input
@@ -324,13 +356,13 @@ export default function ShoppingListItem({
             }}
             placeholder={t('item.notePlaceholder')}
             aria-label={t('item.editNote', { name: productName })}
-            className="min-w-0 flex-1 px-2 py-2 text-sm bg-muted border-none rounded-xl focus:ring-2 focus:ring-primary outline-none disabled:opacity-60"
+            className="min-h-11 min-w-0 flex-1 px-2 py-2 text-sm bg-muted border-none rounded-xl focus:ring-2 focus:ring-primary outline-none disabled:opacity-60"
             autoFocus
           />
           <button
             type="button"
             disabled={editorDisabled}
-            className="px-2 py-2 text-sm font-bold bg-primary text-primary-foreground rounded-xl disabled:opacity-60"
+            className="min-h-11 min-w-11 px-2 py-2 text-sm font-bold bg-primary text-primary-foreground rounded-xl disabled:opacity-60"
             onClick={() => {
               void saveNote();
             }}

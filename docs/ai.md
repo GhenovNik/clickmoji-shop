@@ -395,6 +395,8 @@ quantity are in `src/lib/product-name.ts`. No rule calls the AI. The table of ex
     sends the line, once, and the number of the product (`part` of a choice); the route reads the line again.
     For a division by the AI it sends back the mark `divided` of the answer. `single` is not that mark: a
     person sets it with "this is one item". A window from before the marks sends neither and is accepted.
+  - The words of a line the AI divided name all its products together. So a card with exactly these words
+    is never added for one of them: the confirmed draft is, and without a draft the card is only offered.
   - An edited row is a line of its own, and its new text is what counts.
 - A list marker is taken off at the start of a line only. Inside it "2." may be a quantity: "2. 5 kg Sugar"
   is sugar with the note "2. 5 kg". The card is looked for without the number.

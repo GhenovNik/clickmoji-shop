@@ -7,6 +7,8 @@ Source of truth: `prisma/schema.prisma`.
 ### User
 
 - `id`, `email`, `name`, `image`, `role`
+- `image` is the path of a character (`/avatars/<key>.webp`) or the address of a Google picture. A new row gets a random
+  character when no picture is supplied; an older row may be `null` and is not filled (`src/lib/avatars.ts`)
 - `password` is stored as a bcrypt hash (created in registration handler)
 - `emailVerified` is nullable and used by verification-gated sign-in
 - `createdProductsCount` counts private products created by smart-create and confirmed imports, without a lifetime cap
@@ -72,6 +74,14 @@ Source of truth: `prisma/schema.prisma`.
   `docs/ai.md`, "Repeating an import"
 - A temporary service copy of what is in the lists: expired rows are deleted by later imports, and
   the table is not part of the account export
+
+### Personal photo (table only, not used yet)
+
+- Table `user_avatar_photos`, added by the migration `20261224060000_add_user_avatar_photos`. It is not in
+  `prisma/schema.prisma`, and no code reads or writes it
+- `userId`: primary key, so one row per user; deleted with the user (cascade)
+- `token`: unique text; `bytes`: the picture, 1 to 153600 bytes (150 KB), enforced by the database constraint
+  `user_avatar_photos_bytes_check`; `updatedAt`. All columns are required
 
 ### ListHistoryItem
 

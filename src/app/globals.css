@@ -34,10 +34,18 @@
   padding-bottom: max(1rem, env(safe-area-inset-bottom));
 }
 
+/* A long word on a narrow screen with large text: a hyphen where the language allows one, any other
+   break before the word is cut off. Words shorter than 12 letters are not divided. */
+@utility wrap-long-words {
+  overflow-wrap: anywhere;
+  hyphens: auto;
+  hyphenate-limit-chars: 12 4 4;
+}
+
 @layer base {
   :root {
-    --font-body: 'Nunito';
-    --font-heading: 'Rubik';
+    --font-body: 'Nunito', 'Nunito Fallback', 'Nunito Fallback Android';
+    --font-heading: 'Rubik', 'Rubik Fallback', 'Rubik Fallback Android';
     --z-mobile-nav: 50;
     --z-modal: 60;
     --background: 48 100% 98%;

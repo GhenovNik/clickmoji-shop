@@ -103,7 +103,7 @@ describe('guest selection saved before sign-in', () => {
     const view = renderHook(() => useProductSelection('c1'), {
       wrapper: ({ children }) => wrapper({ children: <Providers>{children}</Providers> }),
     });
-    expect(view.result.current.loading).toBe(true);
+    expect(view.result.current.view).toBe('loading');
     expect(fetchMock).not.toHaveBeenCalled();
     expect(window.sessionStorage.getItem(storageKey)).toBe(saved);
 
@@ -233,7 +233,7 @@ describe('guest selection saved before sign-in', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const view = mount();
-    await waitFor(() => expect(view.result.current.loading).toBe(false));
+    await waitFor(() => expect(view.result.current.view).toBe('failed'));
     expect(view.result.current.selectedProducts.size).toBe(0);
     expect(window.sessionStorage.getItem(storageKey)).toBe(raw);
 
@@ -272,7 +272,7 @@ describe('guest selection saved before sign-in', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const view = mount();
-    await waitFor(() => expect(view.result.current.loading).toBe(false));
+    await waitFor(() => expect(view.result.current.view).toBe('failed'));
     expect(view.result.current.products).toHaveLength(0);
     expect(view.result.current.selectedProducts.size).toBe(0);
     expect(window.sessionStorage.getItem(storageKey)).toBe(raw);
@@ -322,7 +322,7 @@ describe('switching the interface language on an open category', () => {
     const view = renderHook(
       () => {
         const value = useProductSelection('c1');
-        seen.push({ loading: value.loading, count: value.products.length });
+        seen.push({ loading: value.view !== 'ready', count: value.products.length });
         return value;
       },
       {
@@ -370,7 +370,7 @@ describe('switching the interface language on an open category', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(queryClient.isFetching()).toBe(0));
     expect(order()).toEqual(russianOrder);
-    expect(view.result.current.loading).toBe(false);
+    expect(view.result.current.view).toBe('ready');
     expect(view.result.current.selectedProducts).toEqual(new Set(['banana']));
     view.unmount();
 

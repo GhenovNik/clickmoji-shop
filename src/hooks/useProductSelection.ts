@@ -7,6 +7,7 @@ import { useSessionVerificationPending } from '@/providers/QueryProvider';
 import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { listsQueryKey, useActiveList } from './useListsQuery';
+import { useQueryView } from './useQueryView';
 import { queryKeys } from '@/lib/query-keys';
 import { refreshQueryCache } from '@/lib/refresh-query-cache';
 
@@ -114,6 +115,8 @@ const addToListAPI = async (
   return res.json();
 };
 
+const NO_PRODUCTS: Product[] = [];
+
 export function useProductSelection(categoryId: string) {
   const router = useRouter();
   const { data: session } = useSession();
@@ -131,12 +134,9 @@ export function useProductSelection(categoryId: string) {
   const restoredRef = useRef(false);
 
   // Query for products by category
-  const {
-    data: products = [],
-    isLoading: productsLoading,
-    isError: productsError,
-  } = useQuery({
-    queryKey: queryKeys.categoryProductsIn(categoryId, locale),
+  const productsKey = queryKeys.categoryProductsIn(categoryId, locale);
+  const productsQuery = useQuery({
+    queryKey: productsKey,
     queryFn: () => fetchProductsByCategoryAPI(categoryId),
     // After a language switch the same products stay on the page, in the old order, until the order
     // of the new language arrives, and also if it never does. Time 0 marks them as stale, so they
@@ -148,7 +148,10 @@ export function useProductSelection(categoryId: string) {
     initialDataUpdatedAt: 0,
     enabled: !!categoryId && !sessionPending,
   });
+  const { isLoading: productsLoading, isError: productsError } = productsQuery;
+  const products = productsQuery.data ?? NO_PRODUCTS;
   const loading = productsLoading || sessionPending;
+  const queryView = useQueryView(productsQuery, productsKey, { empty: products.length === 0 });
 
   // Restore the guest's marks once, after the catalogue arrives; anything the catalogue no
   // longer has is dropped, and the stored copy is deleted either way.
@@ -349,7 +352,8 @@ export function useProductSelection(categoryId: string) {
     selectedVariants,
     favoriteProducts,
     favoriteVariants,
-    loading,
+    view: sessionPending ? 'loading' : queryView,
+    retry: productsQuery.refetch,
     adding,
     addError,
     toggleProduct,

@@ -48,7 +48,9 @@
     "deleted": "Аккаунт удалён",
     "deleteFailed": "Не удалось удалить аккаунт",
     "guestDeleteForbidden": "Гостевой аккаунт нельзя удалить этим действием",
-    "lastAdminDeleteForbidden": "Нельзя удалить единственного администратора"
+    "lastAdminDeleteForbidden": "Нельзя удалить единственного администратора",
+    "guestProfileForbidden": "Гость не может менять профиль. Сначала создайте аккаунт.",
+    "profileUpdateFailed": "Не удалось сохранить профиль"
   },
   "lists": {
     "defaultNames": {
@@ -134,6 +136,7 @@
     "initListsFailed": "Не удалось создать списки",
     "fetchListsFailed": "Не удалось загрузить списки",
     "listNameRequired": "Введите название списка",
+    "listNameTooLong": "Название списка слишком длинное: не больше {max} символов",
     "createListFailed": "Не удалось создать список",
     "listNotFound": "Список не найден",
     "itemsRequired": "Не переданы товары",

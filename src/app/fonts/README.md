@@ -15,3 +15,12 @@ Nunito v32 and Rubik v31 variable WOFF2 subsets come from the Google Fonts CSS A
 | `iJWKBXyIfDnIV7nDrXyw023e1Ik.woff2`  | [upstream](https://fonts.gstatic.com/s/rubik/v31/iJWKBXyIfDnIV7nDrXyw023e1Ik.woff2)   |  9352 | `e59af50ac91644907bc91d5a94bfa3be3ec32eac618fa4f841862507b21586ae` |
 | `iJWKBXyIfDnIV7nPrXyw023e1Ik.woff2`  | [upstream](https://fonts.gstatic.com/s/rubik/v31/iJWKBXyIfDnIV7nPrXyw023e1Ik.woff2)   | 19288 | `b11446f4d0b897435488492cdc6cd612f33748e2b010ac79eff74ea861cf8970` |
 | `iJWKBXyIfDnIV7nBrXyw023e.woff2`     | [upstream](https://fonts.gstatic.com/s/rubik/v31/iJWKBXyIfDnIV7nBrXyw023e.woff2)      | 35324 | `99ec7ccb40cf143f977c893649deece6cc2dcc7c0ff82ebf84b6584090f207ea` |
+
+## Fallback faces
+
+`fallback.css` keeps the page still when a font arrives late. Its faces are fonts of the phone (Arial on Apple devices, Liberation Sans of the same widths on Linux, Roboto on Android) with the metrics of the brand font; they stand after it in the font stacks. For every used weight and for Latin and Cyrillic apart:
+
+- `size-adjust` is the width of all interface texts (`src/i18n/messages`, without `admin.json`) in the brand font divided by their width in the system font;
+- `ascent-override` and `descent-override` are those of the brand font divided by `size-adjust`.
+
+A new brand font or weight needs new numbers. `tests/e2e/phone-controls.spec.ts` checks the start button of the home page on the system it runs on.

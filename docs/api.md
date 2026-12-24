@@ -67,7 +67,22 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 
 ### `GET /api/account`
 
-- Auth: signed in; returns the current account profile under `user`
+- Auth: signed in; returns the current account profile under `user`. `image` is the stored picture: the path of a
+  character, the address of a Google picture, or `null`; for `null` the page derives a character from `id`
+
+### `PATCH /api/account`
+
+- Auth: signed in, not a guest (`403`, `GUEST_PROFILE`); changes the caller's own profile
+- Body: `name?`, 1 to 80 characters (code points) after trimming, without control characters; `avatar?`, a key of
+  `AVATAR_KEYS` in `src/lib/avatars.ts`, for example `egg`. At least one of them. An absent field stays as it is; both are
+  written together or not at all. The server builds the path of the picture. The account comes from the session only;
+  every other field, such as `id`, `email`, `role` or `image`, is ignored
+- Response: `{ user: { name?, image? } }` with the stored values of the sent fields. The session has the new name after its next read, which takes it
+  from the database; a name sent in a session update has no effect
+- Errors: `400` with `NAME_INVALID` and `issue` (`required`, also for `null`; `tooLong`; `controlCharacter`), `400` with
+  `AVATAR_INVALID` for `null`, an address or an unknown key, `400` with `INVALID_REQUEST` when both fields are absent or
+  `name` is not a text, `401`, `429` (20 requests in 15 minutes for one account),
+  `500` with `PROFILE_UPDATE_FAILED`
 
 ### `DELETE /api/account`
 
@@ -200,7 +215,8 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 ### `POST /api/lists`
 
 - Auth: signed in
-- Body: `name`, `isActive?`
+- Body: `name` (a string of 1 to 100 characters after trimming, otherwise `400` before any write),
+  `isActive?`
 - Notes: deactivates existing active list when `isActive` is true
 
 ### `POST /api/lists/init`
@@ -216,7 +232,7 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 ### `PUT /api/lists/:listId`
 
 - Auth: signed in
-- Body: `name?`, `isActive?`
+- Body: `name?` (when sent, the same check as for `POST /api/lists`), `isActive?`
 - Notes: deactivates other lists when activating
 
 ### `DELETE /api/lists/:listId`
@@ -303,7 +319,8 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 ### `POST /api/history/:historyId/restore`
 
 - Auth: signed in
-- Body: `name?`
+- Body: `name?` (when sent, the same check as for `POST /api/lists`; without it the name of the
+  snapshot, shortened to 100 characters)
 - Response: `{ listId, createdCount, skippedCount }`
 - Notes: restores history snapshot into a new list and skips missing/invalid product references;
   the list and its items are created in one transaction, so a failure leaves no list behind
