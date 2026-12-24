@@ -132,6 +132,15 @@ describe('session refresh keeps the initial subject and issuance claim', () => {
     expect((await runJwt({ token })).name).toBeNull();
   });
 
+  it('ignores everything that the client puts into a session update', async () => {
+    const token = { id: USER_ID, sub: USER_ID, name: 'Old name', sessionIssuedAt: ISSUED_AT };
+    doubles.findUniqueUser.mockResolvedValue({ ...dbRow(), name: 'Stored name' });
+    const forged = { name: 'Forged', role: 'ADMIN', user: { name: 'Forged', role: 'ADMIN' } };
+    const updated = await runJwt({ token, trigger: 'update', session: forged });
+    expect(updated).toMatchObject({ id: USER_ID, name: 'Stored name', role: 'USER' });
+    expect(JSON.stringify(updated)).not.toMatch(/Forged|ADMIN/);
+  });
+
   it('keeps the issuance claim across an encode/decode round trip', async () => {
     const issued = await runJwt({
       token: { sub: USER_ID },

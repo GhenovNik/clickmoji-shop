@@ -74,7 +74,8 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 - Auth: signed in, not a guest (`403`, `GUEST_PROFILE`); changes the caller's own profile
 - Body: `name`, 1 to 80 characters (code points) after trimming, without control characters. The account comes from the
   session only; every other field, such as `id`, `email` or `role`, is ignored
-- Response: `{ user: { name } }` with the stored name
+- Response: `{ user: { name } }` with the stored name. The session has the new name after its next read, which takes it
+  from the database; a name sent in a session update has no effect
 - Errors: `400` with `NAME_INVALID` and `issue` (`required`, also for `null`; `tooLong`; `controlCharacter`), `400` with
   `INVALID_REQUEST` when `name` is absent or not a text, `401`, `429` (20 requests in 15 minutes for one account),
   `500` with `PROFILE_UPDATE_FAILED`

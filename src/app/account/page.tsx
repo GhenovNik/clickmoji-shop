@@ -18,6 +18,7 @@ import {
 import type { AccountProfile } from '@/components/account/account-profile';
 import { openModalFromTrigger } from '@/components/ui/Modal';
 import { cn } from '@/lib/utils';
+import { useRefreshSession } from '@/providers/SessionRefresh';
 
 type SheetName = 'edit' | 'access' | 'share' | 'delete';
 type SavedNotice = 'name' | 'password';
@@ -82,6 +83,7 @@ function RowGroup({ children }: { children: ReactNode }) {
 export default function AccountPage() {
   const router = useRouter();
   const { status } = useSession();
+  const refreshSession = useRefreshSession();
   const t = useTranslations('account');
   const tCommon = useTranslations('common');
   const errorText = useAccountErrorText();
@@ -353,6 +355,8 @@ export default function AccountPage() {
             setProfile({ ...profile, name: savedName });
             setSaved('name');
             closeSheet();
+            // The header takes the name from the session.
+            refreshSession();
           }}
         />
       )}

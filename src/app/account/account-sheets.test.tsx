@@ -203,7 +203,10 @@ describe('closing a sheet (AC-3)', () => {
     type('deletePassword', 'wrong');
     submit('deletePassword');
     await screen.findByRole('alert');
+    // The sheet listens to the key again only after the effects of the last answer.
+    await act(async () => undefined);
     fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
     await openSheet('remove');
     expect(screen.queryByRole('alert')).toBeNull();
   });

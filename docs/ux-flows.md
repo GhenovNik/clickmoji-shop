@@ -60,7 +60,8 @@
 ## Account
 
 1. Open the account page: the name, the email and a list of actions. No form is open
-2. "Edit profile" changes the name; the email and the date of registration are shown only
+2. "Edit profile" changes the name; the email and the date of registration are shown only. The page
+   and the header of a wide screen show the saved name at once
 3. "Sign-in and password" changes the password and links Google. An account that signs in with
    Google only reads that it has no separate password. The answer of Google (linked or refused) is
    shown on the page after the return, nothing has to be opened
