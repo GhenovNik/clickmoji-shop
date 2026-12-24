@@ -1,0 +1,124 @@
+.header,
+.coach,
+.scene,
+.target button,
+.example,
+.selected,
+.dots {
+  display: flex;
+  align-items: center;
+}
+.header {
+  padding: 10px 12px 0 20px;
+  justify-content: space-between;
+  font:
+    500 19px Rubik,
+    sans-serif;
+}
+.header button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  cursor: pointer;
+}
+.dots {
+  gap: 5px;
+  margin: 6px 4px 20px;
+}
+.dots span {
+  flex: 1;
+  border-radius: 4px;
+  height: 5px;
+  background: #e9e7f3;
+}
+.dots span[data-active='true'] {
+  background: #5143df;
+}
+.coach {
+  gap: 9px;
+  min-height: 105px;
+}
+.friend {
+  width: 28%;
+  flex: none;
+}
+.coach p {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.32;
+  background: #f1efff;
+  border-radius: 16px 16px 16px 3px;
+  color: #30285b;
+  padding: 15px;
+}
+.scene {
+  justify-content: center;
+  gap: 15px;
+  min-height: 224px;
+  padding: 18px 10px;
+  margin: 12px 0;
+  background: #fffaf0;
+  border-radius: 16px;
+}
+.target {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 11px;
+}
+.target button,
+.example {
+  border-radius: 14px;
+  justify-content: center;
+  padding: 14px 20px;
+  min-height: 55px;
+  gap: 9px;
+  background: #5143df;
+  color: white;
+  font-size: 17px;
+  font-weight: 700;
+}
+.target button {
+  cursor: pointer;
+  outline: 3px solid #5143df;
+  outline-offset: 4px;
+}
+.target button:focus-visible {
+  box-shadow: 0 0 0 9px #ffb443;
+}
+.arrow {
+  color: #5143df;
+  stroke-width: 3;
+  animation: nudge 00.8s ease-in-out 4 alternate;
+}
+.scene:is([data-step='fruit'], [data-step='pick'], [data-step='check']) button,
+.example {
+  padding: 10px 11px;
+  flex-direction: column;
+  background: white;
+  color: #25233b;
+}
+.example {
+  opacity: 0.64;
+  margin-top: 35px;
+}
+.scene[data-step='check'] button {
+  min-width: 205px;
+  flex-direction: row;
+}
+.selected {
+  gap: 8px;
+  color: #127257;
+  font-weight: 700;
+}
+@keyframes nudge {
+  to {
+    transform: translateY(-6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .arrow {
+    animation: none;
+  }
+}
