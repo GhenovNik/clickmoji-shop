@@ -37,6 +37,14 @@ const PRODUCT = {
   ],
 };
 
+const SHORT_NAMES = [
+  { name: 'Молоко', nameEn: 'Milk', nameEs: 'Leche' },
+  { name: 'Кефир', nameEn: 'Kefir', nameEs: 'Kéfir' },
+  { name: 'Сметана', nameEn: 'Sour cream', nameEs: 'Nata agria' },
+  { name: 'Помидоры', nameEn: 'Tomatoes', nameEs: 'Tomates' },
+  { name: 'Картофель', nameEn: 'Potatoes', nameEs: 'Patatas' },
+];
+
 async function phone(page: Page, width: number, locale: Locale) {
   await page.setViewportSize({ width, height: 740 });
   await page
@@ -257,6 +265,62 @@ for (const locale of LOCALES) {
           const name = await boxOf(row.locator('span[lang]').first());
           for (const icon of await row.locator('button svg').filter({ visible: true }).all())
             expect.soft(overlap(name, await boxOf(icon)), `${width} ${view}`).toBe(false);
+        }
+        await expectNoSidewaysScroll(page);
+      }
+    });
+
+    test('a short name of a product is whole in a tile', async ({ page }) => {
+      const items = SHORT_NAMES.flatMap((names, i) => {
+        const item = (id: string) => {
+          const made = createShoppingItem(`${id}-${i}`);
+          // The real answer has the names in all the languages.
+          return { ...made, product: { ...made.product, ...names, id: `short-${i}` } };
+        };
+        return [
+          { ...item('plain'), note: null },
+          { ...item('noted'), note: 'Взять две упаковки' },
+          { ...item('variant'), note: null, variantId: 'v', variant: PRODUCT.variants[0] },
+        ];
+      });
+      await mockAuthenticatedShopping(
+        page,
+        items as Parameters<typeof mockAuthenticatedShopping>[1]
+      );
+      for (const width of WIDTHS) {
+        await phone(page, width, locale);
+        await page.goto(`/lists/${E2E_LIST_ID}`);
+        await expect(page.getByTestId('shopping-item')).toHaveCount(items.length);
+        await page.locator('main [role=group] > button').nth(1).click();
+        await page.evaluate(() => document.fonts.ready);
+        for (const { id } of items) {
+          const tile = page.locator(`[data-item-id=${id}]`);
+          const name = tile.locator('span[lang]').first();
+          const text = await name.textContent();
+          const about = `${width} ${id} ${text}`;
+          const { hidden, lines } = await name.evaluate((element) => {
+            const range = document.createRange();
+            range.selectNodeContents(element);
+            return {
+              hidden: Math.max(
+                element.scrollWidth - element.clientWidth,
+                element.scrollHeight - element.clientHeight
+              ),
+              lines: new Set([...range.getClientRects()].map(({ top }) => Math.round(top))).size,
+            };
+          });
+          expect.soft(hidden, `${about}: hidden`).toBeLessThanOrEqual(0);
+          // An everyday word is not broken either.
+          if (!/\s/.test(text!) && text!.length <= 7) expect.soft(lines, `${about}: lines`).toBe(1);
+          const box = await textBox(name);
+          for (const icon of await tile.locator('button svg').filter({ visible: true }).all())
+            expect.soft(overlap(box, await boxOf(icon)), `${about}: icon`).toBe(false);
+          const others = tile.locator(
+            'button[aria-expanded] > span:last-child, .rounded-full.font-bold'
+          );
+          for (const other of await others.all())
+            expect.soft(overlap(box, await boxOf(other)), `${about}: text`).toBe(false);
+          await expectArea(tile.locator('button[aria-pressed]'), 44);
         }
         await expectNoSidewaysScroll(page);
       }
