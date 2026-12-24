@@ -432,6 +432,25 @@ export const LOCK = (backupDir) => path.join(backupDir, LOCK_NAME);
 // Where earlier versions take their lock. The name is part of what they do, so it is spelled out.
 export const BARRIER = (backupDir) => path.join(backupDir, '.backup.lock');
 
+// The launcher of every version from the first one (#156) up to the barrier, byte for byte.
+// Do not update it with lock.mjs: it stands for code that cannot change.
+export const EARLIER_LAUNCHER = `
+use strict;
+use warnings;
+use Fcntl qw(:flock O_RDWR O_CREAT O_NOFOLLOW F_GETFD F_SETFD FD_CLOEXEC);
+my ($path, @command) = @ARGV;
+sysopen(my $fh, $path, O_RDWR | O_CREAT | O_NOFOLLOW, 0600) or exit 70;
+my @named = lstat($path) or exit 70;
+my @opened = stat($fh) or exit 70;
+exit 70 unless $named[0] == $opened[0] && $named[1] == $opened[1];
+flock($fh, LOCK_EX | LOCK_NB) or exit 75;
+fcntl($fh, F_SETFD, 0) or exit 70;
+my $flags = fcntl($fh, F_GETFD, 0);
+exit 70 if !defined $flags || ($flags & FD_CLOEXEC);
+$ENV{'BACKUP_LOCK_FD'} = fileno($fh);
+exec { $command[0] } @command or exit 70;
+`;
+
 // A writer process that holds the real backup lock until `gate` exists (or until it is killed).
 // `report` resolves to its first JSON line (null when it never ran); `acquired` is true when it
 // holds the lock; `exited` resolves when it has gone. `mode` is a lock-worker.mjs mode.

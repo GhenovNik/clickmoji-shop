@@ -23,6 +23,7 @@ import { LOCK_NAME } from '../constants.mjs';
 import { heldLock, launchLocked, LAUNCH_FAILED, LOCK_FD_ENV } from '../lock.mjs';
 import {
   BARRIER,
+  EARLIER_LAUNCHER,
   listCopies,
   LOCK,
   lockIsFree,
@@ -246,24 +247,7 @@ describe('the lock file is stable', () => {
   });
 });
 
-// The launcher of every version from the first one (#156) up to the barrier, byte for byte, and the
-// check its writer makes. Do not update them with lock.mjs: they stand for code that cannot change.
-const EARLIER_LAUNCHER = `
-use strict;
-use warnings;
-use Fcntl qw(:flock O_RDWR O_CREAT O_NOFOLLOW F_GETFD F_SETFD FD_CLOEXEC);
-my ($path, @command) = @ARGV;
-sysopen(my $fh, $path, O_RDWR | O_CREAT | O_NOFOLLOW, 0600) or exit 70;
-my @named = lstat($path) or exit 70;
-my @opened = stat($fh) or exit 70;
-exit 70 unless $named[0] == $opened[0] && $named[1] == $opened[1];
-flock($fh, LOCK_EX | LOCK_NB) or exit 75;
-fcntl($fh, F_SETFD, 0) or exit 70;
-my $flags = fcntl($fh, F_GETFD, 0);
-exit 70 if !defined $flags || ($flags & FD_CLOEXEC);
-$ENV{'BACKUP_LOCK_FD'} = fileno($fh);
-exec { $command[0] } @command or exit 70;
-`;
+// The check that the writer of the earlier versions makes, as fixed as EARLIER_LAUNCHER.
 // Prints "held" when heldLock() of those versions would let the writer work, then waits for the gate.
 const EARLIER_WRITER = `
 const fs = require('node:fs');

@@ -385,7 +385,14 @@ Verified production backups run via `npm run db:backup:verified` (`node scripts/
          node ~/Projects/clickmoji-shop/scripts/backup/check-protected.mjs
        ```
 
-       Expected: `PROTECTED: clickmoji-<UTC>.dump` with the name of the new copy, and exit code 0. The command only reads and needs no address and no key. It checks the files themselves as the job does (type, size, SHA-256 of every copy, the mark of the newest one), that the last status line is the success of that very copy, and that the barrier stands. Anything else is `NOT PROTECTED: <reason>` and exit code 1; a later line in the status, for example a failed run, is enough. Then find the reason and make a new copy.
+       Expected: `PROTECTED: clickmoji-<UTC>.dump; копий проверено: 2, с отметкой: 1` with the name of the new copy, and exit code 0. The command only reads and needs no address and no key. It checks that:
+       - every copy has both its file and its record in `meta/`, and passes the integrity check of the job (type, size, SHA-256);
+       - the **newest** copy has the mark. Right after the first run the older one is from the previous code and rightly has none, so that is not a refusal; the last number says how many have it. An unmarked copy is intact, but nobody checked its references;
+       - the last status line is the success of the newest copy, and the barrier stands.
+
+       Files with other names beside the copies (old manual dumps, lists) are not looked at. An older copy that is gone together with its record is seen only in the number of copies. Anything else is `NOT PROTECTED: <reason>` and exit code 1; a later line in the status, for example a failed run, is enough. Find the reason, then make a new copy.
+       - Leftovers of an interrupted run (`.partial-…`, a file without its record, a record without its file): the next successful run removes them; check again after it. It removes a dump without its record too, so move that file out of `backups/` first if you may need it.
+       - A damaged copy stops the job too, and the job never removes a `suspicious` copy or an unknown file in `meta/`: look at it and move it out of `backups/` by hand, a copy together with its record.
 
     4. Only then merge PR #262. If step 2 or 3 is not confirmed, do not merge it.
   - **Revert:**
