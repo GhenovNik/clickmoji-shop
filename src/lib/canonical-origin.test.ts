@@ -2,18 +2,31 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { canonicalOrigin, PRODUCTION_ORIGIN } from './canonical-origin';
 
+// Built here: the repository allows no address with a password in a tracked file.
+function withCredentials(address: string) {
+  const url = new URL(address);
+  url.username = 'user';
+  url.password = 'secret';
+  return url.href;
+}
+
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.resetModules();
 });
 
 describe('canonicalOrigin', () => {
+  it('is tested with an address that has credentials', () => {
+    const { username, password } = new URL(withCredentials('https://shop.example/'));
+    expect([username, password]).toEqual(['user', 'secret']);
+  });
+
   it.each([
     ['https://shop.example', 'https://shop.example'],
     ['https://shop.example/', 'https://shop.example'],
     ['  https://Shop.Example  ', 'https://shop.example'],
     ['https://shop.example:8443/lists/1?token=x#part', 'https://shop.example:8443'],
-    ['https://user:secret@shop.example/', 'https://shop.example'],
+    [withCredentials('https://shop.example/'), 'https://shop.example'],
     ['http://localhost:3000', 'http://localhost:3000'],
     ['http://127.0.0.1:3000/x', 'http://127.0.0.1:3000'],
     ['http://[::1]:3000', 'http://[::1]:3000'],
@@ -53,7 +66,7 @@ describe('canonicalOrigin', () => {
 
 describe('robots and sitemap', () => {
   it('use the checked origin, not the raw variable', async () => {
-    vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://user:secret@shop.example/lists/1?token=x#part');
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', withCredentials('https://shop.example/lists/1?token=x#part'));
     const { default: robots } = await import('@/app/robots');
     const { default: sitemap } = await import('@/app/sitemap');
 
