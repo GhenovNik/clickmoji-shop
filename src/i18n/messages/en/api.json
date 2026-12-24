@@ -48,7 +48,9 @@
     "deleted": "Account deleted",
     "deleteFailed": "Failed to delete account",
     "guestDeleteForbidden": "A guest account cannot be deleted from this page",
-    "lastAdminDeleteForbidden": "You can’t delete the only administrator"
+    "lastAdminDeleteForbidden": "You can’t delete the only administrator",
+    "guestProfileForbidden": "A guest can’t change the profile. Create an account first.",
+    "profileUpdateFailed": "Failed to save the profile"
   },
   "lists": {
     "defaultNames": {

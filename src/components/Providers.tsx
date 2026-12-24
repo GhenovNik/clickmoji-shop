@@ -12,31 +12,13 @@ import {
 import { SessionProvider } from 'next-auth/react';
 import type { Session } from 'next-auth';
 import { purchaseIntentStore } from '@/hooks/purchaseIntent';
+import { readSession } from '@/lib/read-session';
 import { QueryProvider, type IdentityHolder } from '@/providers/QueryProvider';
+import { SessionRefresh } from '@/providers/SessionRefresh';
 
 type RequestSessionRefresh = () => void;
 
 const SessionRefreshContext = createContext<RequestSessionRefresh | null>(null);
-
-async function readSession(signal: AbortSignal): Promise<Session | null> {
-  const response = await fetch('/api/auth/session', { cache: 'no-store', signal });
-  if (!response.ok) throw new Error('Session check failed');
-  const data: unknown = await response.json();
-  if (data === null) return null;
-  if (typeof data === 'object' && !Array.isArray(data)) {
-    // NextAuth v4 returns an empty JSON object for a signed-out session.
-    if (Object.keys(data).length === 0) return null;
-    const session = data as Session;
-    if (
-      typeof session.user?.id === 'string' &&
-      session.user.id &&
-      typeof session.expires === 'string'
-    ) {
-      return session;
-    }
-  }
-  throw new Error('Invalid session response');
-}
 
 /**
  * Returns a function that makes every session consumer re-read `/api/auth/session` right away.
@@ -132,13 +114,15 @@ export default function Providers({ children }: { children: React.ReactNode }) {
           session={source.session}
           refetchOnWindowFocus={!checkingSession}
         >
-          <QueryProvider
-            holder={holder}
-            checkingSession={checkingSession}
-            onSessionChange={acceptSessionChange}
-          >
-            {children}
-          </QueryProvider>
+          <SessionRefresh>
+            <QueryProvider
+              holder={holder}
+              checkingSession={checkingSession}
+              onSessionChange={acceptSessionChange}
+            >
+              {children}
+            </QueryProvider>
+          </SessionRefresh>
         </SessionProvider>
       )}
     </SessionRefreshContext.Provider>

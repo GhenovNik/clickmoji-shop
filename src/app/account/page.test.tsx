@@ -84,6 +84,11 @@ function mockProfileFetch(hasPassword = true, isGuest = false, name = isGuest ? 
   });
 }
 
+// No form is on the page before its row is pressed (AGE-2111).
+async function openSheet(row: 'editProfile' | 'access' | 'share' | 'remove', locale: Locale) {
+  fireEvent.click(await screen.findByRole('button', { name: messages[locale].account.menu[row] }));
+}
+
 beforeEach(() => {
   nav.push.mockReset();
   nav.refresh.mockReset();
@@ -102,7 +107,7 @@ afterEach(() => {
 
 describe('AccountPage', () => {
   it.each(['ru', 'en'] as const)(
-    'renders profile, password form and deletion, without export or documents, in %s',
+    'renders profile, password form and deletion on request, without export or documents, in %s',
     async (locale) => {
       vi.stubGlobal('fetch', mockProfileFetch(true));
       renderWithIntl(<AccountPage />, { locale });
@@ -110,8 +115,11 @@ describe('AccountPage', () => {
       const headingText = locale === 'ru' ? /Аккаунт/ : /Account/;
       expect(await screen.findByRole('heading', { name: headingText })).toBeTruthy();
       expect(screen.getByText('user@example.com')).toBeTruthy();
-      expect(screen.getByText(messages[locale].account.page.subtitle)).toBeTruthy();
+      expect(document.querySelector('input')).toBeNull();
+      await openSheet('access', locale);
       expect(document.getElementById('currentPassword')).toBeTruthy();
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await openSheet('remove', locale);
       expect(document.getElementById('deletePassword')).toBeTruthy();
       expect(screen.getByText(messages[locale].account.delete.description)).toBeTruthy();
       // The data export and the documents section are gone from the account page.
@@ -128,10 +136,11 @@ describe('AccountPage', () => {
       vi.stubGlobal('fetch', mockProfileFetch(false));
       renderWithIntl(<AccountPage />, { locale });
 
-      expect(
-        await screen.findByText(messages[locale].account.password.googleNoticeBody)
-      ).toBeTruthy();
+      await openSheet('access', locale);
+      expect(screen.getByText(messages[locale].account.password.googleNoticeBody)).toBeTruthy();
       expect(document.getElementById('currentPassword')).toBeNull();
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await openSheet('remove', locale);
       expect(document.getElementById('deleteConfirmation')).toBeTruthy();
       expect(screen.getByPlaceholderText(messages[locale].account.delete.phraseWord)).toBeTruthy();
     }
@@ -147,18 +156,16 @@ describe('AccountPage', () => {
         await screen.findByText(messages[locale].account.profile.signInMethodGuest)
       ).toBeTruthy();
       expect(screen.queryByText(messages[locale].account.profile.signInMethodGoogle)).toBeNull();
-      expect(screen.queryByText(messages[locale].account.password.title)).toBeNull();
-      expect(screen.queryByText(messages[locale].account.password.googleNoticeBody)).toBeNull();
-      expect(screen.queryByText(messages[locale].account.delete.title)).toBeNull();
+      for (const row of ['editProfile', 'access', 'remove'] as const) {
+        const name = messages[locale].account.menu[row];
+        expect(screen.queryByRole('button', { name })).toBeNull();
+      }
       expect(screen.queryByText(messages[locale].account.delete.description)).toBeNull();
       expect(document.getElementById('currentPassword')).toBeNull();
       expect(document.getElementById('deleteConfirmation')).toBeNull();
       expect(document.getElementById('deletePassword')).toBeNull();
       expect(screen.queryByText(/@guest\.clickmoji\.invalid/)).toBeNull();
-      expect(screen.queryByText(messages[locale].account.profile.emailLabel)).toBeNull();
-      expect(screen.queryByText(messages[locale].account.profile.nameLabel)).toBeNull();
       expect(screen.getByText(messages[locale].account.page.guestSubtitle)).toBeTruthy();
-      expect(screen.queryByText(messages[locale].account.page.subtitle)).toBeNull();
     }
   );
 
@@ -166,7 +173,7 @@ describe('AccountPage', () => {
     vi.stubGlobal('fetch', mockProfileFetch(false, true, 'Alice'));
     renderWithIntl(<AccountPage />, { locale: 'en' });
     expect(await screen.findByText('Alice')).toBeTruthy();
-    expect(screen.getByText(messages.en.account.profile.nameLabel)).toBeTruthy();
+    expect(screen.getByText(messages.en.account.page.guestSubtitle)).toBeTruthy();
   });
 
   it.each(['ru', 'en'] as const)(
@@ -175,14 +182,13 @@ describe('AccountPage', () => {
       vi.stubGlobal('fetch', mockProfileFetch(false, false));
       renderWithIntl(<AccountPage />, { locale });
 
-      expect(
-        await screen.findByText(messages[locale].account.profile.signInMethodGoogle)
-      ).toBeTruthy();
+      expect(await screen.findByText('user@example.com')).toBeTruthy();
       expect(screen.queryByText(messages[locale].account.profile.signInMethodGuest)).toBeNull();
-      expect(screen.getByText('user@example.com')).toBeTruthy();
       expect(screen.getByText('Alice')).toBeTruthy();
-      expect(screen.getByText(messages[locale].account.page.subtitle)).toBeTruthy();
+      await openSheet('access', locale);
       expect(screen.getByText(messages[locale].account.password.googleNoticeBody)).toBeTruthy();
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await openSheet('remove', locale);
       expect(screen.getByText(messages[locale].account.delete.title)).toBeTruthy();
       expect(document.getElementById('deleteConfirmation')).toBeTruthy();
     }
@@ -193,7 +199,7 @@ describe('AccountPage', () => {
     vi.stubGlobal('fetch', fetchMock);
     renderWithIntl(<AccountPage />, { locale: 'en' });
 
-    await screen.findByText('user@example.com');
+    await openSheet('access', 'en');
     fireEvent.change(document.getElementById('currentPassword')!, {
       target: { value: 'OldPass123' },
     });
@@ -205,7 +211,8 @@ describe('AccountPage', () => {
     });
     fireEvent.submit(document.getElementById('currentPassword')!.closest('form')!);
 
-    expect(await screen.findByText('Password updated')).toBeTruthy();
+    // The text of the page, not the one of the answer: it follows a language switch.
+    expect(await screen.findByText(messages.en.account.password.success)).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/account/password',
       expect.objectContaining({
@@ -220,7 +227,7 @@ describe('AccountPage', () => {
     vi.stubGlobal('fetch', fetchMock);
     renderWithIntl(<AccountPage />, { locale: 'en' });
 
-    await screen.findByText('user@example.com');
+    await openSheet('remove', 'en');
     fireEvent.change(document.getElementById('deletePassword')!, {
       target: { value: 'OldPass123' },
     });
@@ -240,7 +247,7 @@ describe('AccountPage guest and upgraded views (AGE-1667)', () => {
       renderWithIntl(<AccountPage />, { locale });
 
       const cta = await screen.findByRole('link', {
-        name: messages[locale].account.page.saveAccountCta,
+        name: messages[locale].account.menu.createAccount,
       });
       expect(cta.getAttribute('href')).toBe('/register');
       expect(document.body.textContent).not.toContain('@guest.clickmoji.invalid');
@@ -252,9 +259,7 @@ describe('AccountPage guest and upgraded views (AGE-1667)', () => {
     renderWithIntl(<AccountPage />, { locale: 'en' });
 
     expect(await screen.findByText('user@example.com')).toBeTruthy();
-    expect(
-      screen.queryByRole('link', { name: messages.en.account.page.saveAccountCta })
-    ).toBeNull();
+    expect(screen.queryByRole('link', { name: messages.en.account.menu.createAccount })).toBeNull();
   });
 });
 
@@ -378,17 +383,17 @@ const ONLY_ADMIN_TEXT = {
 
 describe('AccountPage: the only administrator (AGE-1977)', () => {
   it.each(['ru', 'en'] as const)(
-    'replaces the whole deletion block with an explanation in %s',
+    'replaces the deletion row with an explanation in %s',
     async (locale) => {
       vi.stubGlobal('fetch', accountFetch({ role: 'ADMIN', isOnlyAdmin: true, hasPassword: true }));
       renderWithIntl(<AccountPage />, { locale });
 
       expect(await screen.findByText(ONLY_ADMIN_TEXT[locale])).toBeTruthy();
-      expect(document.getElementById('deletePassword')).toBeNull();
-      expect(document.getElementById('deleteConfirmation')).toBeNull();
-      expect(screen.queryByText(messages[locale].account.delete.description)).toBeNull();
-      expect(screen.queryByText(messages[locale].account.delete.submit)).toBeNull();
+      expect(
+        screen.queryByRole('button', { name: messages[locale].account.menu.remove })
+      ).toBeNull();
       // The rest of the account stays as it was.
+      await openSheet('access', locale);
       expect(document.getElementById('currentPassword')).toBeTruthy();
     }
   );
@@ -410,6 +415,7 @@ describe('AccountPage: the only administrator (AGE-1977)', () => {
 
       const google = messages[locale].account.google;
       expect(await screen.findByText(ONLY_ADMIN_TEXT[locale])).toBeTruthy();
+      await openSheet('access', locale);
       if (hasGoogle) {
         expect(await screen.findByText(google.linked)).toBeTruthy();
         expect(screen.queryByRole('button', { name: google.link })).toBeNull();
@@ -425,7 +431,8 @@ describe('AccountPage: the only administrator (AGE-1977)', () => {
     vi.stubGlobal('fetch', accountFetch({ role: 'ADMIN', isOnlyAdmin: false, hasPassword: true }));
     renderWithIntl(<AccountPage />, { locale: 'en' });
 
-    expect(await screen.findByText(messages.en.account.delete.description)).toBeTruthy();
+    await openSheet('remove', 'en');
+    expect(screen.getByText(messages.en.account.delete.description)).toBeTruthy();
     expect(document.getElementById('deletePassword')).toBeTruthy();
     expect(screen.queryByText(ONLY_ADMIN_TEXT.en)).toBeNull();
   });
@@ -442,7 +449,7 @@ describe('AccountPage: the only administrator (AGE-1977)', () => {
       )
     );
     const view = renderSwitchable(<AccountPage />, 'ru');
-    await screen.findByText('user@example.com');
+    await openSheet('remove', 'ru');
     fireEvent.change(document.getElementById('deletePassword')!, {
       target: { value: 'Password123' },
     });
@@ -456,8 +463,8 @@ describe('AccountPage: the only administrator (AGE-1977)', () => {
 });
 
 describe('AccountPage: visible errors follow the language switch (AGE-1977)', () => {
-  async function submitDelete(value = 'Password123') {
-    await screen.findByText('user@example.com');
+  async function submitDelete(locale: Locale, value = 'Password123') {
+    await openSheet('remove', locale);
     fireEvent.change(document.getElementById('deletePassword')!, { target: { value } });
     fireEvent.submit(document.getElementById('deletePassword')!.closest('form')!);
   }
@@ -477,7 +484,7 @@ describe('AccountPage: visible errors follow the language switch (AGE-1977)', ()
       )
     );
     const view = renderSwitchable(<AccountPage />, 'ru');
-    await submitDelete();
+    await submitDelete('ru');
 
     expect(await screen.findByText('Неверный текущий пароль')).toBeTruthy();
     view.switchTo('en');
@@ -494,7 +501,7 @@ describe('AccountPage: visible errors follow the language switch (AGE-1977)', ()
       )
     );
     const view = renderSwitchable(<AccountPage />, 'en');
-    await submitDelete();
+    await submitDelete('en');
 
     expect(await screen.findByText(messages.en.api.account.deleteFailed)).toBeTruthy();
     view.switchTo('ru');
@@ -510,7 +517,7 @@ describe('AccountPage: visible errors follow the language switch (AGE-1977)', ()
       )
     );
     const view = renderSwitchable(<AccountPage />, 'ru');
-    await submitDelete();
+    await submitDelete('ru');
 
     expect(await screen.findByText(messages.ru.api.rateLimited)).toBeTruthy();
     view.switchTo('en');
@@ -532,7 +539,7 @@ describe('AccountPage: visible errors follow the language switch (AGE-1977)', ()
       )
     );
     const view = renderSwitchable(<AccountPage />, 'ru');
-    await screen.findByText('user@example.com');
+    await openSheet('access', 'ru');
     const fill = (current: string, next: string, confirm: string) => {
       fireEvent.change(document.getElementById('currentPassword')!, {
         target: { value: current },
@@ -586,7 +593,8 @@ describe('AccountPage: confirmation word hint (AGE-1977)', () => {
     vi.stubGlobal('fetch', accountFetch({ role: 'USER', isOnlyAdmin: false, hasPassword: false }));
     renderWithIntl(<AccountPage />, { locale });
 
-    const input = (await screen.findByPlaceholderText(word)) as HTMLInputElement;
+    await openSheet('remove', locale);
+    const input = screen.getByPlaceholderText(word) as HTMLInputElement;
     expect(input.id).toBe('deleteConfirmation');
     const label = document.querySelector('label[for="deleteConfirmation"]')!;
     expect(label.textContent).toContain(word);
@@ -601,7 +609,8 @@ describe('AccountPage: confirmation word hint (AGE-1977)', () => {
     vi.stubGlobal('fetch', fetchMock);
     renderWithIntl(<AccountPage />, { locale: 'ru' });
 
-    const input = await screen.findByPlaceholderText('удалить');
+    await openSheet('remove', 'ru');
+    const input = screen.getByPlaceholderText('удалить');
     fireEvent.change(input, { target: { value: 'УдАлИтЬ' } });
     fireEvent.submit(input.closest('form')!);
 

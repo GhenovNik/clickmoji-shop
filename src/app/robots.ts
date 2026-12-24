@@ -1,6 +1,7 @@
 import type { MetadataRoute } from 'next';
+import { canonicalOrigin } from '@/lib/canonical-origin';
 
-const siteUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://clickmoji-shop.vercel.app';
+const siteUrl = canonicalOrigin();
 
 export default function robots(): MetadataRoute.Robots {
   return {
