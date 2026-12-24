@@ -9,6 +9,7 @@ import { useSession } from 'next-auth/react';
 import { useSessionVerificationPending } from '@/providers/QueryProvider';
 import { useLocale, useTranslations } from 'next-intl';
 import { listsQueryKey, useActiveList } from '@/hooks/useListsQuery';
+import { useQueryView } from '@/hooks/useQueryView';
 import { queryKeys } from '@/lib/query-keys';
 import { refreshQueryCache } from '@/lib/refresh-query-cache';
 import { draftName, localizedName, namesOf } from '@/lib/catalog-name';
@@ -30,6 +31,8 @@ import { cn } from '@/lib/utils';
 import type { PendingEmojiOffer } from '@/lib/pending-emoji-offer';
 import { PendingEmojiActions } from '@/components/products/PendingEmojiActions';
 import { settleCatalogAddAttempt, type CatalogAddAttempt } from '@/lib/catalog-add-attempt';
+
+const NO_RESULTS: ProductCard[] = [];
 
 const searchProductsAPI = async (query: string, locale: string): Promise<ProductCard[]> => {
   if (!query.trim()) return [];
@@ -126,23 +129,20 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
   }, [query]);
 
   // Search query
-  const {
-    data: results = [],
-    isLoading,
-    isSuccess,
-    isFetching,
-    refetch,
-  } = useQuery({
-    queryKey: queryKeys.searchQuery(debouncedQuery, locale),
+  const searchKey = queryKeys.searchQuery(debouncedQuery, locale);
+  const searchQuery = useQuery({
+    queryKey: searchKey,
     queryFn: () => searchProductsAPI(debouncedQuery, locale),
     enabled: debouncedQuery.trim().length > 0 && !sessionPending,
   });
+  const results = searchQuery.data ?? NO_RESULTS;
+  const searchView = useQueryView(searchQuery, searchKey, { empty: results.length === 0 });
 
   // "Nothing found" is only true for the query as it is typed now.
   const isSearching =
-    isLoading ||
     sessionPending ||
-    (results.length === 0 && (query !== debouncedQuery || (isFetching && !isSuccess)));
+    searchView === 'loading' ||
+    (results.length === 0 && query !== debouncedQuery);
 
   // Show dropdown when there are results or loading
   useEffect(() => {
@@ -460,14 +460,14 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
         <div className="absolute z-10 w-full mt-2 bg-white rounded-xl shadow-lg max-h-96 overflow-y-auto">
           {isSearching && !choice ? (
             <div className="p-4 text-center text-gray-500">{t('search.searching')}</div>
-          ) : !choice && !isSuccess && results.length === 0 ? (
+          ) : !choice && searchView === 'failed' ? (
             <div className="p-4 text-center">
               <p role="alert" className="mb-3 text-red-600">
                 {t('shared.searchFailed')}
               </p>
               <button
                 type="button"
-                onClick={() => void refetch()}
+                onClick={() => void searchQuery.refetch()}
                 className="min-h-11 text-blue-600 underline"
               >
                 {t('shared.searchRetry')}

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
+import { checkListName, LIST_NAME_MAX_LENGTH, shortenListName } from '@/lib/list-name';
 import { prisma } from '@/lib/prisma';
 import { HISTORY_ITEM_OMIT } from '@/lib/catalog-omit';
 import { requireUser } from '@/lib/auth-guards';
@@ -17,7 +18,7 @@ export async function POST(
 
     const { historyId } = await params;
     const body = await request.json().catch(() => ({}));
-    const { name } = body as { name?: string };
+    const requestedName = (body as { name?: unknown } | null)?.name;
 
     const history = await prisma.listHistory.findUnique({
       where: { id: historyId, userId: session.user.id },
@@ -28,6 +29,18 @@ export async function POST(
       return NextResponse.json(
         { error: await apiText(request, 'historyNotFound') },
         { status: 404 }
+      );
+    }
+
+    // A name from the request is checked; the snapshot's own may be older than the limit, and a
+    // purchase must not become impossible to restore because of it.
+    const checked = checkListName(
+      requestedName === undefined ? shortenListName(history.listName?.trim() ?? '') : requestedName
+    );
+    if ('issue' in checked) {
+      return NextResponse.json(
+        { error: await apiText(request, checked.issue, { max: LIST_NAME_MAX_LENGTH }) },
+        { status: 400 }
       );
     }
 
@@ -70,7 +83,7 @@ export async function POST(
       const created = await tx.list.create({
         data: {
           userId: session.user.id,
-          name: name || history.listName,
+          name: checked.name,
           isActive: false,
         },
       });

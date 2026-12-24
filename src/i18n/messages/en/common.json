@@ -22,5 +22,9 @@
     "ru": "Русский",
     "en": "English",
     "es": "Español"
+  },
+  "loadState": {
+    "failed": "Could not load the data",
+    "retry": "Try again"
   }
 }

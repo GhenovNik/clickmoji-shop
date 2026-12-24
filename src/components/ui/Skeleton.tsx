@@ -14,23 +14,21 @@ export function CategoryCardSkeleton() {
     <div className="bg-white rounded-2xl p-6 shadow-lg">
       <div className="text-center">
         <Skeleton className="w-16 h-16 mx-auto mb-3 rounded-full" />
-        <Skeleton className="h-6 w-24 mx-auto mb-1" />
-        <Skeleton className="h-4 w-16 mx-auto" />
+        <Skeleton className="h-6 w-24 max-w-full mx-auto mb-1" />
+        <Skeleton className="h-4 w-16 max-w-full mx-auto" />
       </div>
     </div>
   );
 }
 
+/** The size and the parts of a `ProductCard`, so the grid does not move when products arrive. */
 export function ProductCardSkeleton() {
   return (
-    <div className="bg-white rounded-xl p-4 shadow-md">
-      <div className="flex items-center gap-3">
-        <Skeleton className="w-12 h-12 rounded-lg" />
-        <div className="flex-1">
-          <Skeleton className="h-5 w-32 mb-2" />
-          <Skeleton className="h-4 w-24" />
-        </div>
-        <Skeleton className="w-6 h-6 rounded" />
+    <div className="h-[116px] md:h-[156px] rounded-2xl bg-white px-1.5 py-2.5 md:p-3 shadow-md">
+      <Skeleton className="mx-auto mb-1 h-12 w-12 md:h-20 md:w-20 rounded-lg" />
+      <div className="flex h-[44px] md:h-[48px] flex-col items-center justify-center gap-1.5">
+        <Skeleton className="h-3.5 w-20 max-w-full" />
+        <Skeleton className="h-3 w-12 max-w-full" />
       </div>
     </div>
   );

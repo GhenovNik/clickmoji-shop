@@ -11,6 +11,7 @@ import {
 } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
+import { useQueryView } from '@/hooks/useQueryView';
 import { queryKeys } from '@/lib/query-keys';
 import { getInFlightListPromises } from '@/lib/refresh-query-cache';
 import { useCompleteList } from '@/hooks/useListMutations';
@@ -201,11 +202,7 @@ export function useShoppingListItems(listId: string, enabled = true) {
   };
 
   // Query for fetching list
-  const {
-    data: list = null,
-    isLoading: loading,
-    refetch: fetchListItems,
-  } = useQuery({
+  const query = useQuery({
     queryKey,
     queryFn: fetchWithIntent,
     structuralSharing: (old, data) =>
@@ -213,6 +210,8 @@ export function useShoppingListItems(listId: string, enabled = true) {
     enabled: enabled && !!listId,
   });
 
+  const list = query.data ?? null;
+  const fetchListItems = query.refetch;
   const items = list?.items || [];
   const completeMutation = useCompleteList();
 
@@ -232,6 +231,11 @@ export function useShoppingListItems(listId: string, enabled = true) {
     getLockSnapshot,
     () => EMPTY_LOCK_SNAPSHOT
   );
+  // Removing the last item empties the list and reads it again while its row is still locked.
+  const listView = useQueryView(query, queryKey, {
+    empty: items.length === 0,
+    ownWrite: busyIds.size > 0,
+  });
 
   const updateCachedItems = (updater: (prev: Item[]) => Item[]) => {
     queryClient.setQueryData<ListData>(queryKey, (old) =>
@@ -469,7 +473,8 @@ export function useShoppingListItems(listId: string, enabled = true) {
   return {
     list,
     items,
-    loading,
+    view: listView,
+    retry: fetchListItems,
     togglePurchased,
     removeItem,
     updateNote,

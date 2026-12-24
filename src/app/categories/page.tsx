@@ -11,6 +11,9 @@ import ProductSearch from '@/components/ProductSearch';
 import { CategoryCardSkeleton } from '@/components/ui/Skeleton';
 import { CategoryIcon } from '@/components/catalog/CategoryIcon';
 import { useCatalogCategories, type CatalogCategory } from '@/hooks/useCatalogCategories';
+import { useQueryView } from '@/hooks/useQueryView';
+import { queryKeys } from '@/lib/query-keys';
+import LoadFailed from '@/components/ui/LoadFailed';
 import { localizedName, namesOf } from '@/lib/catalog-name';
 import { LocalizedName } from '@/components/ui/LocalizedName';
 
@@ -29,7 +32,9 @@ function CategoriesPageContent() {
     }
   }, [searchParams, setActiveList]);
 
-  const { data: categories = [], isLoading: loading } = useCatalogCategories();
+  const query = useCatalogCategories();
+  const categories = query.data ?? [];
+  const view = useQueryView(query, queryKeys.categories(), { empty: categories.length === 0 });
 
   // Prepare categories list with Favorites as first item (if user is logged in)
   const displayCategories: CatalogCategory[] = session?.user
@@ -64,60 +69,64 @@ function CategoriesPageContent() {
         </div>
 
         {/* Categories Grid */}
-        <div
-          data-testid="categories-grid"
-          className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4"
-        >
-          {loading
-            ? Array.from({ length: 8 }).map((_, i) => <CategoryCardSkeleton key={i} />)
-            : displayCategories.map((category) => {
-                const listIdParam = searchParams.get('listId');
-                const listQuery = listIdParam ? `?listId=${listIdParam}` : '';
-                const categoryName = localizedName(category, locale);
-                return (
-                  <Link
-                    key={category.id}
-                    href={
-                      category.id === 'favorites'
-                        ? `/categories/favorites${listQuery}`
-                        : `/categories/${category.id}/products${listQuery}`
-                    }
-                    data-testid="category-link"
-                    className="bg-white rounded-2xl p-2.5 shadow-lg hover:shadow-xl transition-all hover:scale-105 cursor-pointer h-[198px] md:h-[172px]"
-                  >
-                    <div className="text-center h-full flex flex-col">
-                      <div className="h-28 md:h-[88px] flex items-center justify-center">
-                        <CategoryIcon
-                          category={category}
-                          label={categoryName}
-                          size={96}
-                          imageClassName="max-h-24 max-w-24 md:max-h-20 md:max-w-20 object-contain"
-                          fallbackClassName="size-24 md:size-20"
-                          icon={category.id === 'favorites' ? Star : undefined}
-                        />
-                      </div>
-
-                      <div className="mt-auto -translate-y-1">
-                        <h3 className="h-10 mb-0 text-base font-semibold leading-[1.1] text-gray-900 flex items-center justify-center">
-                          <LocalizedName
-                            names={namesOf(category)}
-                            locale={locale}
-                            primaryOnly
-                            className="text-center"
-                            primaryClassName="text-base font-semibold leading-[1.1] text-gray-900"
+        {view === 'failed' ? (
+          <LoadFailed onRetry={query.refetch} />
+        ) : (
+          <div
+            data-testid="categories-grid"
+            className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4"
+          >
+            {view === 'loading'
+              ? Array.from({ length: 8 }).map((_, i) => <CategoryCardSkeleton key={i} />)
+              : displayCategories.map((category) => {
+                  const listIdParam = searchParams.get('listId');
+                  const listQuery = listIdParam ? `?listId=${listIdParam}` : '';
+                  const categoryName = localizedName(category, locale);
+                  return (
+                    <Link
+                      key={category.id}
+                      href={
+                        category.id === 'favorites'
+                          ? `/categories/favorites${listQuery}`
+                          : `/categories/${category.id}/products${listQuery}`
+                      }
+                      data-testid="category-link"
+                      className="bg-white rounded-2xl p-2.5 shadow-lg hover:shadow-xl transition-all hover:scale-105 cursor-pointer h-[198px] md:h-[172px]"
+                    >
+                      <div className="text-center h-full flex flex-col">
+                        <div className="h-28 md:h-[88px] flex items-center justify-center">
+                          <CategoryIcon
+                            category={category}
+                            label={categoryName}
+                            size={96}
+                            imageClassName="max-h-24 max-w-24 md:max-h-20 md:max-w-20 object-contain"
+                            fallbackClassName="size-24 md:size-20"
+                            icon={category.id === 'favorites' ? Star : undefined}
                           />
-                        </h3>
-                        {category._count && (
-                          <p className="text-sm text-gray-600 h-5 flex items-center justify-center">
-                            {t('shared.productCount', { count: category._count.products })}
-                          </p>
-                        )}
+                        </div>
+
+                        <div className="mt-auto -translate-y-1">
+                          <h3 className="h-10 mb-0 text-base font-semibold leading-[1.1] text-gray-900 flex items-center justify-center">
+                            <LocalizedName
+                              names={namesOf(category)}
+                              locale={locale}
+                              primaryOnly
+                              className="text-center"
+                              primaryClassName="text-base font-semibold leading-[1.1] text-gray-900"
+                            />
+                          </h3>
+                          {category._count && (
+                            <p className="text-sm text-gray-600 h-5 flex items-center justify-center">
+                              {t('shared.productCount', { count: category._count.products })}
+                            </p>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  </Link>
-                );
-              })}
-        </div>
+                    </Link>
+                  );
+                })}
+          </div>
+        )}
 
         {/* Navigation */}
         <div className="hidden sm:flex items-center justify-center gap-6 mt-8">

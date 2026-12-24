@@ -279,6 +279,7 @@ describe('Navigation, registration links, footer and legal stubs', () => {
   });
 
   it('shows legal links in RegisterPage and SiteFooter without using <nav> in footer', () => {
+    auth.session = { data: null, status: 'unauthenticated' };
     const reg = renderWithIntl(<RegisterPage />, { locale: 'ru' });
     expect(screen.getByRole('link', { name: 'Условия использования' })).toHaveAttribute(
       'href',

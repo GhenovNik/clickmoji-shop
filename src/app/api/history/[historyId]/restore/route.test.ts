@@ -31,7 +31,7 @@ const historyItem = (id: string, productId: string | null, variantId: string | n
 
 function restore(
   historyId = 'history-b',
-  body: { name?: string } = { name: 'Список от 1 октября' }
+  body: { name?: unknown } | null = { name: 'Список от 1 октября' }
 ) {
   return POST(
     new Request(`http://localhost/api/history/${historyId}/restore`, {
@@ -119,6 +119,50 @@ describe('POST /api/history/[historyId]/restore', () => {
     expect(holder.db.state.lists.find((list) => list.id === listId)?.name).toBe(
       'Список от 1 октября'
     );
+  });
+
+  describe('the name of the restored list', () => {
+    it.each([
+      ['spaces', '   '],
+      ['nothing', ''],
+      ['a number', 7],
+      ['null', null],
+      ['101 characters', 'я'.repeat(101)],
+      ['501 characters', 'я'.repeat(501)],
+    ])('refuses %s before any write', async (_what, name) => {
+      const response = await restore('history-b', { name });
+
+      expect(response.status).toBe(400);
+      expect((await response.json()).error).toEqual(expect.any(String));
+      expect(holder.db.calls.filter((call) => /create|transaction/i.test(call))).toEqual([]);
+      expect(holder.db.state.lists.map((list) => list.id)).toEqual(['list-b']);
+    });
+
+    it('trims the name and accepts 100 characters', async () => {
+      const name = 'я'.repeat(100);
+      const response = await restore('history-b', { name: `  ${name} ` });
+
+      expect(response.status).toBe(200);
+      expect(holder.db.state.lists.at(-1)?.name).toBe(name);
+    });
+
+    it('shortens an old long name of the snapshot instead of refusing', async () => {
+      holder.db.state.histories[0].listName = 'я'.repeat(501);
+      const response = await restore('history-b', {});
+
+      expect(response.status).toBe(200);
+      const { name } = holder.db.state.lists.at(-1)!;
+      expect(name).toMatch(/^я+…$/);
+      expect(name).toHaveLength(100);
+    });
+
+    it('refuses a snapshot without a name when the request brings none', async () => {
+      holder.db.state.histories[0].listName = '  ';
+      const response = await restore('history-b', {});
+
+      expect(response.status).toBe(400);
+      expect(holder.db.state.lists.map((list) => list.id)).toEqual(['list-b']);
+    });
   });
 
   it('leaves no list behind when inserting the items fails', async () => {

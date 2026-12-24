@@ -77,7 +77,9 @@ test.describe('Shopping list smoke flows', () => {
           })
         ).toBeVisible();
 
-        await page.getByText('Молоко', { exact: true }).tap();
+        // The area of the note reaches over the name (AGE-2104): this tap opens the note, buys nothing.
+        await page.getByText('Молоко', { exact: true }).tap({ force: true });
+        await page.getByRole('button', { name: /^Свернуть комментарий/ }).tap();
         await card.tap({ position: { x: 8, y: 24 } });
         await noteButton.tap();
         const expanded = page.getByRole('button', { name: /^Свернуть комментарий/ });
@@ -167,7 +169,7 @@ test.describe('Shopping list smoke flows', () => {
       await page.getByRole('button', { name: 'Удалить товар: Молоко' }).tap();
       await page.getByRole('button', { name: 'Удалить', exact: true }).tap();
       await expect.poll(() => state.items).toEqual([]);
-      await expect(page.getByRole('heading', { name: 'E2E список пуст' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Список «E2E список» пуст' })).toBeVisible();
       expect(state.updateItemRequests).toHaveLength(1);
     });
   });

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
+import { checkListName, LIST_NAME_MAX_LENGTH } from '@/lib/list-name';
 import { prisma } from '@/lib/prisma';
 import { PRODUCT_OMIT, VARIANT_OMIT } from '@/lib/catalog-omit';
 import { requireUser } from '@/lib/auth-guards';
@@ -67,6 +68,14 @@ export async function PUT(request: Request, { params }: { params: Promise<{ list
 
     const { listId } = await params;
     const { name, isActive } = await request.json();
+    // A request without a name keeps the stored one, also an old one over the limit.
+    const checked = name === undefined ? null : checkListName(name);
+    if (checked && 'issue' in checked) {
+      return NextResponse.json(
+        { error: await apiText(request, checked.issue, { max: LIST_NAME_MAX_LENGTH }) },
+        { status: 400 }
+      );
+    }
 
     const list = await prisma.$transaction(async (tx) => {
       const existingList = await tx.list.findFirst({
@@ -100,7 +109,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ list
           id: listId,
         },
         data: {
-          ...(name && { name: name.trim() }),
+          ...(checked && { name: checked.name }),
           ...(isActive !== undefined && { isActive }),
         },
         include: {

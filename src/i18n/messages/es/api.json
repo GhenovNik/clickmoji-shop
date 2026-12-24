@@ -136,6 +136,7 @@
     "initListsFailed": "No se pudieron crear las listas iniciales",
     "fetchListsFailed": "No se pudieron cargar las listas",
     "listNameRequired": "El nombre de la lista es obligatorio",
+    "listNameTooLong": "El nombre de la lista es demasiado largo: {max} caracteres como máximo",
     "createListFailed": "No se pudo crear la lista",
     "listNotFound": "No se encontró la lista",
     "itemsRequired": "Se requiere una lista de productos",

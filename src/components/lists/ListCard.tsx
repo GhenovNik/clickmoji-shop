@@ -23,7 +23,7 @@ export default function ListCard({ list, onDelete }: ListCardProps) {
           className="mb-3 size-12 sm:size-14 text-primary group-hover:scale-105 transition-transform duration-300"
           aria-hidden="true"
         />
-        <h3 className="font-semibold text-lg sm:text-xl text-center leading-tight mb-2 text-slate-900 group-hover:text-primary transition-colors">
+        <h3 className="font-semibold text-lg sm:text-xl text-center leading-tight mb-2 line-clamp-3 wrap-anywhere text-slate-900 group-hover:text-primary transition-colors">
           {list.name}
         </h3>
         <div className="flex items-center gap-1.5 bg-slate-100 text-slate-600 px-3 py-1.5 rounded-full border border-slate-200">
@@ -39,10 +39,13 @@ export default function ListCard({ list, onDelete }: ListCardProps) {
           e.preventDefault();
           onDelete(list.id, list.name);
         }}
-        className="absolute top-3 right-3 p-2 bg-rose-50 text-rose-500 rounded-full opacity-0 group-hover:opacity-100 transition-all hover:bg-rose-500 hover:text-white"
+        // Hidden until the pointer comes only where every pointer can hover.
+        className="group/delete absolute top-1.5 right-1.5 flex size-11 items-center justify-center rounded-full transition-opacity focus-visible:outline-none [@media(hover:hover)_and_(not_(any-pointer:coarse))]:not-group-hover:not-focus-visible:opacity-0"
         title={t('listCard.deleteList')}
       >
-        <Trash2 size={16} />
+        <span className="flex size-8 items-center justify-center rounded-full bg-rose-50 text-rose-500 transition-colors group-hover/delete:bg-rose-500 group-hover/delete:text-white group-focus-visible/delete:ring-2 group-focus-visible/delete:ring-rose-500 group-focus-visible/delete:ring-offset-2">
+          <Trash2 size={16} aria-hidden="true" />
+        </span>
       </button>
     </div>
   );
