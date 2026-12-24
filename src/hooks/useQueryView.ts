@@ -30,9 +30,10 @@ export function useQueryView(
   { empty, ownWrite = false }: { empty: boolean; ownWrite?: boolean }
 ): QueryView {
   const client = useQueryClient();
-  const { data, dataUpdatedAt, fetchStatus, isStale, status } = query;
+  const { data, dataUpdatedAt, fetchStatus, status } = query;
   const key = hashKey(queryKey);
-  // The key whose answer this screen has seen as current, until somebody marks it as outdated.
+  // The key on the screen, if its answer has been seen as current and nobody has marked it as
+  // outdated since. Only the key on the screen is watched, so another key ends the confirmation.
   const [confirmed, setConfirmed] = useState<string | null>(null);
 
   // The mark itself is an event: the state cannot tell it from a failed refresh, which sets
@@ -50,13 +51,16 @@ export function useQueryView(
     });
   }, [client, key, ownWrite]);
 
-  const invalidated = isStale && Boolean(client.getQueryState(queryKey)?.isInvalidated);
+  // Not `isStale`: it is false for a query that is switched off, whatever happened to its data.
+  const invalidated = Boolean(client.getQueryState(queryKey)?.isInvalidated);
   // Time 0 marks data borrowed from another query. A failed refresh keeps the data but does not
   // prove it, so only a successful state can confirm.
   const current = status === 'success' && dataUpdatedAt > 0 && (!invalidated || ownWrite);
-  if (current && confirmed !== key) setConfirmed(key);
+  const proven = current || confirmed === key;
+  const next = proven ? key : null;
+  if (confirmed !== next) setConfirmed(next);
 
-  if (data !== undefined && (!empty || current || confirmed === key)) return 'ready';
+  if (data !== undefined && (!empty || proven)) return 'ready';
   // `paused` is a request that waits for the network.
   const failed = fetchStatus === 'paused' || (status === 'error' && fetchStatus === 'idle');
   return failed ? 'failed' : 'loading';

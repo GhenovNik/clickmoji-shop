@@ -389,7 +389,8 @@ export default function ImportListModal({
           onClick={handleClose}
           disabled={isImporting}
           aria-label={tCommon('close')}
-          className="text-gray-400 hover:text-gray-600 text-2xl leading-none"
+          // The area of a finger; the margins give back the room, so the sign and the header stay.
+          className="-my-1.5 -mr-[15px] flex h-11 w-11 shrink-0 items-center justify-center text-gray-400 hover:text-gray-600 text-2xl leading-none"
         >
           ×
         </button>
