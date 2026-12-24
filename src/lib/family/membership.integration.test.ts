@@ -1,4 +1,5 @@
 // @vitest-environment node
+import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   PASSWORD,
@@ -480,6 +481,26 @@ describe.skipIf(!url)('family membership on disposable PostgreSQL', () => {
         spy.mockRestore();
       }
     });
+  });
+
+  it('runs a removal and the deletion by the removed member without a deadlock, in both orders', async () => {
+    for (const deletionFirst of [false, true]) {
+      await h.seedPeople();
+      const { family } = await household();
+      const removal = await consentOf(() => anna.remove('boris'));
+      const deletion = await consentOf(() => boris.deleteAccount());
+      const queue = [() => anna.remove('boris', removal), () => boris.deleteAccount(deletion)];
+      if (deletionFirst) queue.reverse();
+      const queries = vi.spyOn(pg.Client.prototype, 'query');
+      const [first, second] = await h.inOrder('families', family, ...queue);
+      const begun = queries.mock.calls.filter((call) =>
+        /"BEGIN/.test(JSON.stringify(call[0]))
+      ).length;
+      queries.mockRestore();
+      expect([first.status, second.status]).toEqual(deletionFirst ? [200, 404] : [200, 409]);
+      // The holder and the two requests. A deadlock would be repeated and hidden by a fourth one.
+      expect(begun).toBe(3);
+    }
   });
 
   describe('the deletion of an account against a creation or a join (AC-3)', () => {
