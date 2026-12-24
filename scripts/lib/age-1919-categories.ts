@@ -210,7 +210,24 @@ export function readAge1919Approval(path: string, context: ProofContext) {
   return sha256(bytes);
 }
 
-export type OldImageProof = { status: number; contentType: string; sha256: string };
+/** A picture that was read, or the proof that its file is gone from the storage (AGE-2088). */
+export type OldImageProof =
+  | { status: 200; contentType: string; sha256: string }
+  | { status: 404 | 410; contentType?: undefined; sha256?: undefined };
+
+export const isGoneStatus = (status: unknown): status is 404 | 410 =>
+  status === 404 || status === 410;
+
+function isOldImageProof(row: { status?: unknown; contentType?: unknown; sha256?: unknown }) {
+  if (isGoneStatus(row?.status)) return row.contentType === undefined && row.sha256 === undefined;
+  return (
+    row?.status === 200 &&
+    typeof row.contentType === 'string' &&
+    isAllowedImageMime(row.contentType) &&
+    typeof row.sha256 === 'string' &&
+    SHA256.test(row.sha256)
+  );
+}
 
 export type RetentionReceipt = ProofContext & {
   approvalSha256: string;
@@ -238,14 +255,7 @@ export function readAge1919Receipt(path: string, context: ProofContext, approval
     new Set(receipt.categoryIds).size !== 19 ||
     !Array.isArray(receipt.retained) ||
     receipt.retained.length !== 5 ||
-    !receipt.retained.every(
-      (row) =>
-        row?.status === 200 &&
-        typeof row.contentType === 'string' &&
-        isAllowedImageMime(row.contentType) &&
-        typeof row.sha256 === 'string' &&
-        SHA256.test(row.sha256)
-    )
+    !receipt.retained.every(isOldImageProof)
   ) {
     stopAge1919('Квитанция не совпадает с базой, допуском или комплектом');
   }
