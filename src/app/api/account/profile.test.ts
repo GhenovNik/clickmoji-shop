@@ -136,6 +136,56 @@ describe('PATCH /api/account', () => {
     expect(doubles.updateMany).not.toHaveBeenCalled();
   });
 
+  it('stores the character of the caller, and the name with it when it is sent', async () => {
+    const res = await patch('{"avatar":"egg","id":"bob","image":"https://example.com/x.png"}');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ user: { image: '/avatars/egg.webp' } });
+    const both = await patch('{"name":" Ann ","avatar":"milk"}');
+    expect(await both.json()).toEqual({ user: { name: 'Ann', image: '/avatars/milk.webp' } });
+    // One statement for the two fields: they are written together or not at all.
+    expect(doubles.updateMany.mock.calls.map(([args]) => args)).toEqual([
+      { where: { id: 'alice', isGuest: false }, data: { image: '/avatars/egg.webp' } },
+      {
+        where: { id: 'alice', isGuest: false },
+        data: { name: 'Ann', image: '/avatars/milk.webp' },
+      },
+    ]);
+  });
+
+  it.each([null, '', 'pear', 'EGG', '/avatars/egg.webp', 'https://example.com/x.png', 5, ['egg']])(
+    'refuses the avatar %j, also next to a good name, and changes nothing',
+    async (avatar) => {
+      for (const body of [{ avatar }, { name: 'Eve', avatar }]) {
+        const res = await patch(JSON.stringify(body));
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({
+          error: 'Choose one of the characters',
+          code: 'AVATAR_INVALID',
+        });
+      }
+      expect(doubles.updateMany).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    [null, 'NAME_INVALID'],
+    ['', 'NAME_INVALID'],
+    [5, 'INVALID_REQUEST'],
+  ])('refuses a good avatar with the name %j and changes nothing', async (name, code) => {
+    const res = await patch(JSON.stringify({ name, avatar: 'egg' }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe(code);
+    expect(doubles.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('refuses the avatar of a guest, whatever the session says', async () => {
+    for (const isGuest of [true, false]) {
+      signIn('guest', isGuest);
+      expect((await patch('{"avatar":"egg"}')).status).toBe(403);
+    }
+    expect(doubles.users.get('guest')).not.toHaveProperty('image');
+  });
+
   it('refuses a signed-out caller with the answer of the guard', async () => {
     doubles.requireUser.mockResolvedValue(Response.json({ error: 'no' }, { status: 401 }));
     expect((await patchName('Eve')).status).toBe(401);

@@ -167,6 +167,7 @@ export type PromotionInput = {
   passwordHash: string | null;
   googleSubject?: string;
   name: string | null;
+  /** The picture of the Google profile. Without one the row keeps the picture it has. */
   image?: string | null;
   emailVerified: Date | null;
   /**
@@ -208,7 +209,7 @@ export async function promoteGuestAccount(input: PromotionInput): Promise<Promot
             password: input.passwordHash,
             ...(input.googleSubject ? { googleSubject: input.googleSubject } : {}),
             name: input.name,
-            ...(input.image !== undefined ? { image: input.image } : {}),
+            ...(input.image ? { image: input.image } : {}),
             emailVerified: input.emailVerified,
             isGuest: false,
           },

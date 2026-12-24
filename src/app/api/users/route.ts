@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
+import { pictureForNewUser } from '@/lib/avatars';
 import { prisma } from '@/lib/prisma';
 import { requireAdmin } from '@/lib/auth-guards';
 import bcrypt from 'bcryptjs';
@@ -91,6 +92,7 @@ export async function POST(request: Request) {
       data: {
         email,
         name: name || null,
+        image: pictureForNewUser(),
         password: hashedPassword,
         role: role || 'USER',
       },

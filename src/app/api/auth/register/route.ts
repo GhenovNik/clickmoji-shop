@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
+import { pictureForNewUser } from '@/lib/avatars';
 import { prisma } from '@/lib/prisma';
 import { createEmailVerificationToken } from '@/lib/auth-tokens';
 import { isEmailVerificationRequired, sendVerificationEmail } from '@/lib/email';
@@ -118,6 +119,7 @@ export async function POST(request: Request) {
         email: normalizedEmail,
         password: hashedPassword,
         name: trimmedName,
+        image: pictureForNewUser(),
         emailVerified: requiresEmailVerification ? null : new Date(),
       },
     });
