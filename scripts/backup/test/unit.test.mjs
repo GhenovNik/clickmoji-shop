@@ -32,6 +32,7 @@ import {
   CONFIRMED_RECIPIENT_STATE_NAME,
   ENCRYPTED_CONFIRM_STATE_NAME,
   EXIT,
+  VERIFY_CHECKED,
 } from '../constants.mjs';
 import { verifyBackupDirGitIgnored } from '../git.mjs';
 import { listBackups, StepError } from '../pipeline.mjs';
@@ -314,6 +315,7 @@ describe('retention', () => {
       name: `clickmoji-${stamp}${encrypted ? '.dump.age' : '.dump'}`,
       time,
       encrypted,
+      referencesChecked: true,
     };
   };
 
@@ -483,6 +485,17 @@ describe('retention', () => {
     assert.deepEqual(withOldEnc.keep.sort(), [p2.name, p1.name, e1.name].sort());
     assert.deepEqual(withOldEnc.remove, [eOld.name, e2.name]);
 
+    // A copy that cannot be confirmed does not hold the place of the first one.
+    const unchecked = { ...e1, referencesChecked: false };
+    const afterUnchecked = selectTransitionRetention({
+      entries: [p2, p1, unchecked, e2, e3],
+      keepCount: 2,
+      encrypt: true,
+      confirmed: false,
+    });
+    assert.deepEqual(afterUnchecked.keep.sort(), [p2.name, p1.name, e2.name].sort());
+    assert.deepEqual(afterUnchecked.remove, [unchecked.name, e3.name]);
+
     // Confirmed cutover (N=2): keeps confirmed e1 + newest e4, removes intermediate e3 before plain p2/p1
     const e4 = day(0, true);
     const afterConfirm = selectTransitionRetention({
@@ -518,6 +531,53 @@ describe('retention', () => {
         confirmedFile: 'clickmoji-20261120T000000Z.dump.age',
       })
     );
+  });
+
+  it('a copy with checked photo references has a mark that the code before the check refuses', () => {
+    // That code reads `suspicious` as a copy to ignore and throws corruptBackup for all but `ok`.
+    // This is the whole protection against it, so the value must not change to one of the two.
+    assert.equal(VERIFY_CHECKED, 'ok-references');
+
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'clickmoji-mark-unit-'));
+    try {
+      mkdirSync(path.join(dir, 'meta'));
+      const name = 'clickmoji-20261124T120000Z.dump.age';
+      writeFileSync(path.join(dir, name), 'BYTES');
+      const record = {
+        name,
+        encrypted: true,
+        sizeBytes: 5,
+        sha256: crypto.createHash('sha256').update('BYTES').digest('hex'),
+        verify: VERIFY_CHECKED,
+        counts: { a: 1 },
+      };
+      const read = (change) => {
+        writeFileSync(
+          path.join(dir, 'meta', `${name}.json`),
+          JSON.stringify({ ...record, ...change })
+        );
+        return listBackups(dir);
+      };
+      assert.equal(read({})[0].referencesChecked, true);
+      assert.equal(read({ verify: 'ok' })[0].referencesChecked, false);
+      // An old record may lack its name and format, but not one with the mark.
+      assert.equal(read({ verify: 'ok', name: undefined, encrypted: undefined }).length, 1);
+      for (const change of [
+        { name: undefined },
+        { encrypted: undefined },
+        { verify: 'ok-reference' },
+        { verify: true },
+        { verify: undefined },
+      ]) {
+        assert.throws(
+          () => read(change),
+          (e) => e instanceof StepError && e.key === 'corruptBackup',
+          JSON.stringify(change)
+        );
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('B4: fails closed on non-zero truncation, same-size byte substitution, and missing digest without modifying metadata', () => {
@@ -821,6 +881,16 @@ describe('list of tables with a retention period (AGE-1979)', () => {
     assert.equal(RETENTION_TABLES.find((e) => e.table === 'public.import_requests').hours, 48);
   });
 
+  it('AGE-2111: the list in use holds the own photos, which people remove themselves', () => {
+    assert.deepEqual([...retentionTableNames(RETENTION_TABLES)].sort(), [
+      'public.import_requests',
+      'public.user_avatar_photos',
+    ]);
+    const photos = RETENTION_TABLES.find((e) => e.table === 'public.user_avatar_photos');
+    assert.equal(photos.deletedBy, 'user');
+    assert.equal('hours' in photos, false, 'no period is invented');
+  });
+
   it('AC-4: accepts an empty list and names quoted as the reports quote them', () => {
     assert.deepEqual([...retentionTableNames([])], []);
     const tables = ['public."User"', '"My schema"."a ""b"" c"', 'audit.event'];
@@ -844,6 +914,11 @@ describe('list of tables with a retention period (AGE-1979)', () => {
     ['fractional hours', [entry({ hours: 1.5 })]],
     ['infinite hours', [entry({ hours: Infinity })]],
     ['hours as text', [entry({ hours: '48' })]],
+    ['a period together with people', [entry({ deletedBy: 'user' })]],
+    ['an unknown reason', [entry({ hours: undefined, deletedBy: 'someone' })]],
+    ['an empty reason', [entry({ hours: undefined, deletedBy: '' })]],
+    ['a null reason', [entry({ deletedBy: null })]],
+    ['people without a spec', [entry({ hours: undefined, deletedBy: 'user', spec: undefined })]],
     ['no spec', [entry({ spec: undefined })]],
     ['an empty spec', [entry({ spec: '' })]],
     ['a spec that is not a link', [entry({ spec: 'AGE-1979.md' })]],
