@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import {
   closeSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -21,6 +22,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import { LOCK_NAME } from '../constants.mjs';
 import { heldLock, launchLocked, LAUNCH_FAILED, LOCK_FD_ENV } from '../lock.mjs';
 import {
+  BARRIER,
   listCopies,
   LOCK,
   lockIsFree,
@@ -241,5 +243,124 @@ describe('the lock file is stable', () => {
   it('a lock file with junk in it does not block: only the kernel lock decides', async () => {
     writeFileSync(LOCK(sandbox.backupDir), 'not json');
     assert.equal(await lockIsFree(sandbox.backupDir), true, 'acquired');
+  });
+});
+
+// The launcher of every version from the first one (#156) up to the barrier, byte for byte, and the
+// check its writer makes. Do not update them with lock.mjs: they stand for code that cannot change.
+const EARLIER_LAUNCHER = `
+use strict;
+use warnings;
+use Fcntl qw(:flock O_RDWR O_CREAT O_NOFOLLOW F_GETFD F_SETFD FD_CLOEXEC);
+my ($path, @command) = @ARGV;
+sysopen(my $fh, $path, O_RDWR | O_CREAT | O_NOFOLLOW, 0600) or exit 70;
+my @named = lstat($path) or exit 70;
+my @opened = stat($fh) or exit 70;
+exit 70 unless $named[0] == $opened[0] && $named[1] == $opened[1];
+flock($fh, LOCK_EX | LOCK_NB) or exit 75;
+fcntl($fh, F_SETFD, 0) or exit 70;
+my $flags = fcntl($fh, F_GETFD, 0);
+exit 70 if !defined $flags || ($flags & FD_CLOEXEC);
+$ENV{'BACKUP_LOCK_FD'} = fileno($fh);
+exec { $command[0] } @command or exit 70;
+`;
+// Prints "held" when heldLock() of those versions would let the writer work, then waits for the gate.
+const EARLIER_WRITER = `
+const fs = require('node:fs');
+const [dir, gate] = process.argv.slice(1);
+const opened = fs.fstatSync(Number(process.env.BACKUP_LOCK_FD));
+const named = fs.lstatSync(dir + '/.backup.lock');
+if (opened.dev !== named.dev || opened.ino !== named.ino) process.exit(1);
+console.log('held');
+setInterval(() => fs.existsSync(gate) && process.exit(0), 10);
+`;
+
+describe('the barrier that stops earlier versions', () => {
+  const GATE = () => path.join(sandbox.root, 'gate');
+  const started = [];
+  afterEach(() => {
+    for (const child of started.splice(0)) child.kill('SIGKILL'); // after a failed assertion
+  });
+
+  // Starts the earlier launcher. `pauseAfter` is a line of it after which it waits for `resume`.
+  function earlier({ pauseAfter = null, resume = null } = {}) {
+    const wait = `print STDOUT "paused\n"; until (-e '${resume}') { select(undef, undef, undef, 0.01) }`;
+    const text = pauseAfter
+      ? EARLIER_LAUNCHER.replace(pauseAfter, (line) => `${line}\n$| = 1; ${wait}`)
+      : EARLIER_LAUNCHER;
+    const writer = [process.execPath, '-e', EARLIER_WRITER, sandbox.backupDir, GATE()];
+    const args = ['-e', text, BARRIER(sandbox.backupDir), ...writer];
+    const child = spawn('/usr/bin/perl', args, { stdio: ['ignore', 'pipe', 'inherit'] });
+    started.push(child);
+    let out = '';
+    child.stdout.on('data', (chunk) => {
+      out += chunk;
+    });
+    return { exited: exitCodeOf(child), out: () => out };
+  }
+
+  // Starts the current launcher and reports its exit status and whether its command ran.
+  async function current() {
+    const marker = path.join(sandbox.root, `ran-${Math.random()}`);
+    const child = launchLocked(
+      sandbox.backupDir,
+      [process.execPath, '-e', `require('node:fs').writeFileSync(${JSON.stringify(marker)}, '')`],
+      { stdio: 'ignore' }
+    );
+    return { code: await exitCodeOf(child), ran: existsSync(marker) };
+  }
+
+  it('a directory stands in the place of the earlier lock, and the earlier launcher stops there', async () => {
+    assert.deepEqual(await current(), { code: 0, ran: true });
+    const inode = lstatSync(BARRIER(sandbox.backupDir)).ino;
+    assert.equal(lstatSync(BARRIER(sandbox.backupDir)).isDirectory(), true);
+    const old = earlier();
+    assert.equal(await old.exited, 70);
+    assert.equal(old.out(), '', 'its writer never ran');
+    assert.deepEqual(await current(), { code: 0, ran: true }, 'a second start is not disturbed');
+    assert.equal(lstatSync(BARRIER(sandbox.backupDir)).ino, inode, 'the same directory');
+  });
+
+  it('a free lock file of an earlier version is replaced, whatever is in it', async () => {
+    writeFileSync(BARRIER(sandbox.backupDir), 'not json');
+    assert.deepEqual(await current(), { code: 0, ran: true });
+    assert.equal(lstatSync(BARRIER(sandbox.backupDir)).isDirectory(), true);
+  });
+
+  it('while an earlier version works, the current one is busy and changes nothing', async () => {
+    const old = earlier();
+    assert.equal(await until(() => old.out() === 'held\n', 10_000), true);
+    const inode = lstatSync(BARRIER(sandbox.backupDir)).ino;
+    assert.deepEqual(await current(), { code: 75, ran: false });
+    assert.equal(lstatSync(BARRIER(sandbox.backupDir)).ino, inode);
+    assert.equal(lstatSync(BARRIER(sandbox.backupDir)).isFile(), true);
+    writeFileSync(GATE(), '');
+    assert.equal(await old.exited, 0);
+    assert.deepEqual(await current(), { code: 0, ran: true }, 'free afterwards');
+  });
+
+  for (const [when, line, code] of [
+    ['opened the file', 'O_NOFOLLOW, 0600) or exit 70;', 70],
+    ['compared the file with its name', '$named[1] == $opened[1];', 1],
+  ]) {
+    it(`an earlier version that ${when} before the change does not work after it`, async () => {
+      const resume = path.join(sandbox.root, 'resume');
+      const old = earlier({ pauseAfter: line, resume });
+      assert.equal(await until(() => old.out() === 'paused\n', 10_000), true);
+      assert.deepEqual(await current(), { code: 0, ran: true });
+      writeFileSync(GATE(), ''); // a writer that did start would end with 0
+      writeFileSync(resume, '');
+      assert.equal(await old.exited, code);
+      assert.equal(old.out(), 'paused\n', 'its writer never held the lock');
+    });
+  }
+
+  it('a symbolic link in that place is refused: nothing runs, the link and its target stay', async () => {
+    const target = path.join(sandbox.root, 'elsewhere');
+    mkdirSync(target);
+    symlinkSync(target, BARRIER(sandbox.backupDir));
+    assert.deepEqual(await current(), { code: 71, ran: false });
+    assert.equal(lstatSync(BARRIER(sandbox.backupDir)).isSymbolicLink(), true);
+    assert.deepEqual(readdirSync(target), []);
   });
 });

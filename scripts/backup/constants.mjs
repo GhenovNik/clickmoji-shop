@@ -39,7 +39,11 @@ export const BACKUP_ENCRYPTED_SUFFIX = '.dump.age';
 export const BACKUP_SUFFIX = BACKUP_ENCRYPTED_SUFFIX;
 export const BACKUP_NAME_PATTERN = /^clickmoji-(\d{8}T\d{6}Z)\.dump(\.age)?$/;
 export const META_DIR = 'meta';
-export const LOCK_NAME = '.backup.lock';
+export const LOCK_NAME = '.backup.writer.lock';
+// Where every version up to #265 takes its lock. A directory stands there now, so those versions stop
+// before they do anything (lock.mjs). Never use this name for a file again, and never remove it.
+export const BARRIER_NAME = '.backup.lock';
+export const BARRIER_README = 'README.txt';
 // Containers started by a run that the daemon has not yet been seen to remove (the recovery marker).
 export const LEDGER_NAME = '.backup.ledger';
 // Operator confirmation state for the first restored encrypted copy before purging plaintext dumps.
@@ -99,6 +103,8 @@ export const MESSAGES = Object.freeze({
   confirmFirstEncrypted:
     'сбой: первая зашифрованная копия не подтверждена; подтвердите восстановление копии или поднимите BACKUP_RETENTION_COUNT',
   corruptBackup: 'сбой: нарушена или не подтверждена целостность существующей резервной копии',
+  barrier:
+    'сбой: на месте .backup.lock нет каталога, который останавливает старые версии, или в нём посторонние файлы',
   busy: 'сбой: уже выполняется другое снятие',
   cleanup: 'сбой: очистка временной папки не удалась',
   containers: 'сбой: не удалось подтвердить остановку контейнера',

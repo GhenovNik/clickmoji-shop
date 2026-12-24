@@ -12,6 +12,7 @@ import {
   VERIFY_LEGACY,
 } from './constants.mjs';
 import { canonicalPath, isInsidePath, verifyBackupDirGitIgnored } from './git.mjs';
+import { completeBarrier } from './lock.mjs';
 import {
   ensurePrivateDir,
   isValidCounts,
@@ -381,6 +382,9 @@ export function confirmEncryptedRestore({
   }
 
   if (!lock?.held()) return reportBusy(config, now);
+  if (!completeBarrier(config.backupDir)) {
+    return reportFailure(config, 'barrier', EXIT.failed, now);
+  }
 
   let saved = false;
   let result;

@@ -212,6 +212,7 @@ export function inspectCompletedBackup(backupDir, name, match) {
       encrypted,
       counts: new Map(Object.entries(meta.counts)),
       referencesChecked,
+      sizeBytes: meta.sizeBytes,
       sha256: actualSha256,
       databaseSha256: meta.verifyScope === 'plaintext' ? meta.databaseSha256 : undefined,
       recipientSha256:

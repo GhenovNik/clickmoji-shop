@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import {
+  BARRIER_NAME,
   BACKUP_ENCRYPTED_SUFFIX,
   BACKUP_PLAIN_SUFFIX,
   BACKUP_PREFIX,
@@ -374,6 +375,7 @@ export function verifyBackupDirGitIgnored({
     `${physicalPath}/`,
     `${physicalPath}/${META_DIR}/`,
     `${physicalPath}/${LOCK_NAME}`,
+    `${physicalPath}/${BARRIER_NAME}`,
     `${physicalPath}/${LEDGER_NAME}`,
     `${physicalPath}/${LEDGER_NAME}.tmp`,
     `${physicalPath}/${BACKUP_PREFIX}probe${BACKUP_PLAIN_SUFFIX}`,

@@ -25,6 +25,7 @@ import {
   CONFIRMED_RECIPIENT_STATE_NAME,
   ENCRYPTED_CONFIRM_STATE_NAME,
   LEDGER_NAME,
+  LOCK_NAME,
   VERIFY_CHECKED,
   WAITING_CONFIRMATION_NOTE,
   WAITING_FIRST_CONFIRMATION_NOTE,
@@ -33,6 +34,7 @@ import { heldLock, launchLocked } from '../lock.mjs';
 import { listBackups, runBackup, writePrivateCopy } from '../pipeline.mjs';
 import { RETENTION_TABLES } from '../retention-tables.mjs';
 import {
+  BARRIER,
   containersLeft,
   daemonLog,
   envFor,
@@ -608,11 +610,11 @@ describe('tables with a retention period (AGE-1979)', () => {
     });
   const newMeta = () =>
     JSON.parse(readFileSync(path.join(sandbox.backupDir, 'meta', `${NEW_NAME}.json`), 'utf8'));
-  // Every copy and sidecar with its bytes; the lock file is not a copy.
+  // Every copy and sidecar with its bytes; the lock and the barrier are not copies.
   const snapshot = () =>
     Object.fromEntries(
       readdirSync(sandbox.backupDir, { recursive: true, withFileTypes: true })
-        .filter((entry) => entry.isFile() && entry.name !== '.backup.lock')
+        .filter((entry) => entry.isFile() && ![LOCK_NAME, 'README.txt'].includes(entry.name))
         .map((entry) => path.join(entry.parentPath, entry.name))
         .sort()
         .map((file) => [file, readFileSync(file, 'utf8')])
@@ -854,6 +856,53 @@ describe('encryption transition and atomic temp publish', () => {
     assert.deepEqual(listCopies(sandbox.backupDir).sort(), [...old].sort());
     assert.equal(existsSync(path.join(sandbox.backupDir, `.partial-${NEW_NAME}`)), false);
     assert.equal(existsSync(path.join(sandbox.backupDir, NEW_NAME)), false);
+  });
+
+  it('a barrier that disappears after the publication stops the rotation: every copy stays', async () => {
+    const old = seedBackups(sandbox.backupDir, 2, { encrypted: false });
+    const env = envFor(sandbox, db, { BACKUP_ENCRYPT: '0' });
+    const module = (name) => JSON.stringify(path.resolve('scripts/backup', name));
+    const writer = launchLocked(
+      sandbox.backupDir,
+      [
+        process.execPath,
+        '--input-type=module',
+        '-e',
+        `
+        import { rmSync } from 'node:fs';
+        import { loadConfig } from ${module('config.mjs')};
+        import { DockerRunner } from ${module('docker.mjs')};
+        import { heldLock } from ${module('lock.mjs')};
+        import { runBackup } from ${module('pipeline.mjs')};
+        const env = ${JSON.stringify(env)};
+        const config = loadConfig(env);
+        const lock = heldLock(config.backupDir, process.env);
+        const docker = new DockerRunner({ bin: config.dockerBin, containerEnv: config.containerEnv, timeoutMs: config.dockerTimeoutMs, env });
+        const res = await runBackup({
+          config, docker, lock, now: () => new Date(${JSON.stringify(NOW.toISOString())}),
+          tempRoot: ${JSON.stringify(sandbox.tmp)},
+          projectRoot: ${JSON.stringify(sandbox.repo)},
+          retentionTables: [],
+          onBeforeMetaRename: () => rmSync(${JSON.stringify(BARRIER(sandbox.backupDir))}, { recursive: true }),
+        });
+        console.log(JSON.stringify(res));
+        `,
+      ],
+      { env, stdio: ['ignore', 'pipe', 'pipe'] }
+    );
+    let out = '';
+    writer.stdout.on('data', (chunk) => {
+      out += chunk;
+    });
+    await new Promise((resolve) => writer.on('close', resolve));
+    const result = JSON.parse(out.trim().split('\n').pop());
+    assert.equal(result.key, 'barrier');
+    assert.equal(result.exit, EXIT.failed);
+    assert.equal(result.saved, true);
+    assert.deepEqual(
+      listCopies(sandbox.backupDir),
+      [...old, NEW_NAME.replace(/\.age$/, '')].sort()
+    );
   });
 
   it('partial file and directory permissions stay 0600/0700 even under permissive umask 0000', async () => {

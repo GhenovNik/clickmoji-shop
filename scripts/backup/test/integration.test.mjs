@@ -15,6 +15,7 @@ import { libpqEnv, LIBPQ_ENV_NAMES } from '../config.mjs';
 import {
   EXIT,
   LEDGER_NAME,
+  LOCK_NAME,
   MESSAGES,
   POSTGRES_BASE_IMAGE,
   TOOLS_IMAGE,
@@ -426,7 +427,7 @@ describe(
         spawnSync(process.execPath, [own.cli, ...args], { env, encoding: 'utf8' });
       const files = () =>
         filesUnder(own.backupDir)
-          .filter((file) => !file.endsWith('.backup.lock'))
+          .filter((file) => !file.endsWith(LOCK_NAME) && !file.endsWith('.backup.lock/README.txt'))
           .sort()
           .map((file) => [file, readFileSync(file).toString('base64')]);
       const assertConfigError = (result) => {

@@ -58,7 +58,7 @@ import {
   isTempRootUnsafeForGit,
   verifyBackupDirGitIgnored,
 } from './git.mjs';
-import { pidAlive } from './lock.mjs';
+import { barrierStands, completeBarrier, pidAlive } from './lock.mjs';
 import { Ledger, LedgerError } from './ledger.mjs';
 import { RETENTION_TABLES } from './retention-tables.mjs';
 import { selectRetention, selectTransitionRetention } from './retention.mjs';
@@ -445,6 +445,7 @@ async function executeBackup({
     ...(drops.length > 0 ? { confirmedRowDrops: drops.map((drop) => drop.table) } : {}),
   };
   if (!lock.held()) throw new StepError('busy', EXIT.busy);
+  if (!barrierStands(config.backupDir)) throw new StepError('barrier', EXIT.failed);
   publish({
     backupDir: config.backupDir,
     sourceFile: sourceToPublish,
@@ -464,6 +465,7 @@ async function executeBackup({
     pruned = 'skipped';
   } else {
     try {
+      if (!barrierStands(config.backupDir)) throw new StepError('barrier', EXIT.failed);
       cleanupIncompletePublishes(config.backupDir);
       const entries = listBackups(config.backupDir);
       const recipientPolicy = readRecipientPolicy(config.backupDir);
@@ -682,6 +684,9 @@ export async function runBackup({
 
   ensurePrivateDir(config.backupDir);
   if (!lock?.held()) return reportBusy(config, now);
+  if (!completeBarrier(config.backupDir)) {
+    return reportFailure(config, 'barrier', EXIT.failed, now);
+  }
 
   const ledger = new Ledger(config.backupDir);
   docker.bindLedger(ledger);

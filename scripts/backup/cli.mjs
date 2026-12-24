@@ -36,10 +36,17 @@ import {
   parseCliArgs,
 } from './config.mjs';
 import { confirmEncryptedRestore, confirmationTargetPaths } from './confirm.mjs';
-import { MESSAGES, WAITING_CONFIRMATION_NOTE } from './constants.mjs';
+import { EXIT, MESSAGES, WAITING_CONFIRMATION_NOTE } from './constants.mjs';
 import { DockerRunner } from './docker.mjs';
 import { canonicalPath, isInsidePath, verifyBackupDirGitIgnored } from './git.mjs';
-import { heldLock, LAUNCH_BUSY, LAUNCH_FAILED, LOCK_FD_ENV, launchLocked } from './lock.mjs';
+import {
+  heldLock,
+  LAUNCH_BARRIER,
+  LAUNCH_BUSY,
+  LAUNCH_FAILED,
+  LOCK_FD_ENV,
+  launchLocked,
+} from './lock.mjs';
 import { reportBusy, reportFailure, runBackup } from './pipeline.mjs';
 
 const SELF = fileURLToPath(import.meta.url);
@@ -98,7 +105,7 @@ export async function main(env = process.env, argv = process.argv.slice(2)) {
 
   if (env[LOCK_FD_ENV] === undefined) {
     // Check git ignore before launchLocked so a non-ignored directory or missing git never
-    // creates backupDir or .backup.lock inside the repository.
+    // creates backupDir or a lock inside the repository.
     const gitCheck = verifyBackupDirGitIgnored({
       backupDir: config.backupDir,
       gitBin: config.gitBin,
@@ -202,6 +209,11 @@ async function startWriter(config, env, argv) {
   if (status.code === LAUNCH_BUSY || status.code === LAUNCH_FAILED) {
     const result = reportBusy(config);
     process.stdout.write(`backup: ${MESSAGES.busy}\n`);
+    return result.exit;
+  }
+  if (status.code === LAUNCH_BARRIER) {
+    const result = reportFailure(config, 'barrier', EXIT.failed);
+    process.stdout.write(`backup: ${MESSAGES.barrier}\n`);
     return result.exit;
   }
   if (status.signal) return 128 + (os.constants.signals[status.signal] ?? 0);

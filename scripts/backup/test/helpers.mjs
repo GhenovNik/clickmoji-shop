@@ -19,14 +19,16 @@ import { fileURLToPath } from 'node:url';
 import {
   BACKUP_NAME_PATTERN,
   CONFIRMED_RECIPIENT_STATE_NAME,
+  EXIT,
   LEDGER_NAME,
+  LOCK_NAME,
   META_DIR,
   PROJECT_NAME,
   VERIFY_CHECKED,
 } from '../constants.mjs';
 import { loadConfig, readRecipient } from '../config.mjs';
-import { LAUNCH_BUSY, LAUNCH_FAILED, launchLocked } from '../lock.mjs';
-import { reportBusy } from '../pipeline.mjs';
+import { LAUNCH_BARRIER, LAUNCH_BUSY, LAUNCH_FAILED, launchLocked } from '../lock.mjs';
+import { reportBusy, reportFailure } from '../pipeline.mjs';
 
 export const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const BACKUP_SRC = path.resolve(HERE, '..');
@@ -166,7 +168,7 @@ export function envFor(sandbox, db, extra = {}) {
     FAKE_DOCKER_LOG: sandbox.logFile,
     FAKE_DOCKER_STATE: sandbox.dockerState,
     FAKE_DAEMON_LOG: sandbox.daemonLog,
-    FAKE_WATCH_LOCK: path.join(sandbox.backupDir, '.backup.lock'),
+    FAKE_WATCH_LOCK: LOCK(sandbox.backupDir),
     FAKE_WATCH_LEDGER: path.join(sandbox.backupDir, LEDGER_NAME),
     ...extra,
   };
@@ -235,6 +237,10 @@ export function startLockedRun({
     child.on('close', (code) => {
       if (code === LAUNCH_BUSY || code === LAUNCH_FAILED) {
         resolve(reportBusy(loadConfig(env), () => now));
+        return;
+      }
+      if (code === LAUNCH_BARRIER) {
+        resolve(reportFailure(loadConfig(env), 'barrier', EXIT.failed, () => now));
         return;
       }
       // A writer killed before it printed its result has no line: that is null, not an error.
@@ -422,7 +428,9 @@ export function readDockerLog(sandbox) {
     .map((line) => JSON.parse(line));
 }
 
-export const LOCK = (backupDir) => path.join(backupDir, '.backup.lock');
+export const LOCK = (backupDir) => path.join(backupDir, LOCK_NAME);
+// Where earlier versions take their lock. The name is part of what they do, so it is spelled out.
+export const BARRIER = (backupDir) => path.join(backupDir, '.backup.lock');
 
 // A writer process that holds the real backup lock until `gate` exists (or until it is killed).
 // `report` resolves to its first JSON line (null when it never ran); `acquired` is true when it

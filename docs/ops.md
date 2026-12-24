@@ -288,7 +288,7 @@ Verified production backups run via `npm run db:backup:verified` (`node scripts/
        npm run db:backup:verified -- --confirm-encrypted-restore "$BACKUP_FILE" --sha256 "${RESTORED_SHA256:?Complete the restore successfully before confirming}"
        ```
 
-       (or `node scripts/backup/cli.mjs --confirm-encrypted-restore "$BACKUP_FILE" --sha256 "$RESTORED_SHA256"` with `BACKUP_DIR` and `BACKUP_STATUS_FILE` set). Under the shared `.backup.lock` and Git guard, this verifies that the on-disk `.dump.age` and its `meta/<copy>.json` still match `"$RESTORED_SHA256"`, that the record has the mark of checked photo references (`verify` is `ok-references`, see _Tables that lose rows by design_), and records the confirmation into `backups/meta/.encrypted-restore-confirmed.json` (`0600`) as well as the durable confirmed public-key policy in `backups/meta/.confirmed-recipient.json` (`0600`). Missing, incomplete, foreign, corrupted/substituted, digest-mismatched, unmarked, or stale files (older than a newer `.dump`) are rejected without deleting anything.
+       (or `node scripts/backup/cli.mjs --confirm-encrypted-restore "$BACKUP_FILE" --sha256 "$RESTORED_SHA256"` with `BACKUP_DIR` and `BACKUP_STATUS_FILE` set). Under the shared lock (`.backup.writer.lock`) and Git guard, this verifies that the on-disk `.dump.age` and its `meta/<copy>.json` still match `"$RESTORED_SHA256"`, that the record has the mark of checked photo references (`verify` is `ok-references`, see _Tables that lose rows by design_), and records the confirmation into `backups/meta/.encrypted-restore-confirmed.json` (`0600`) as well as the durable confirmed public-key policy in `backups/meta/.confirmed-recipient.json` (`0600`). Missing, incomplete, foreign, corrupted/substituted, digest-mismatched, unmarked, or stale files (older than a newer `.dump`) are rejected without deleting anything.
 
     5. **Run the next successful encrypted backup to complete the cutover:**
 
@@ -329,9 +329,14 @@ Verified production backups run via `npm run db:backup:verified` (`node scripts/
     - To repair, compare the photos with the last good copy, which is still there. Restore the lost rows, or give the affected users another picture, and run the job again.
     - **What it cannot notice:** when the reference and the row disappear together, one copy looks exactly like a person who went back to a character. No copy is refused for that, and two such copies replace the good ones.
   - **The mark of a checked copy:** `verify` in `meta/<copy>.json` is `ok-references` when the references were checked, and `ok` in a copy of the previous code, which did not check them. The status line and the output say `verify=ok` for both.
-    - The previous code takes a copy with `ok-references` for a damaged one. It stops with `сбой: нарушена или не подтверждена целостность существующей резервной копии` before the dump; it publishes nothing and removes nothing, with `--allow-row-drop` too. So from the first checked copy on, no older code (an old checkout, a revert) can replace the good copies.
+    - The previous code takes a copy with `ok-references` for a damaged one. It stops with `сбой: нарушена или не подтверждена целостность существующей резервной копии` before the dump. This is a second layer only: the first version (#156) does not read the mark, and no version notices a marked copy whose file is gone. What stops all of them is the barrier below.
     - The current code reads both. Never write the mark into a record by hand, and never delete copies to make older code run.
     - `--confirm-encrypted-restore` accepts only a copy with the mark. For another one it stops with `сбой: у этой копии не проверены ссылки на фото…`, and a confirmation that was recorded earlier for such a copy no longer lets the job delete the unencrypted copies. Make a new copy, restore it and confirm that one. If the job refuses the new copy because of the limit, raise `BACKUP_RETENTION_COUNT` until the confirmation.
+  - **The barrier against earlier versions:** every version of `scripts/backup` before [PR #265](https://github.com/GhenovNik/clickmoji-shop/pull/265) takes its lock on the file `backups/.backup.lock`. The current code locks `.backup.writer.lock` and keeps a **directory** with a `README.txt` under the earlier name.
+    - An earlier version cannot open a directory as its lock. It stops before the dump with a non-zero exit code and `сбой: уже выполняется другое снятие` in the status (or, from a separate clone, with the error about the directory). It publishes and removes nothing, also with `--allow-row-drop`, also when a copy is missing.
+    - **From when:** from the first run of the current code that takes the lock, even if that run fails later. Merging or updating the checkout alone changes nothing. If an earlier version is working at that moment, the current one reports busy and changes nothing; run it again.
+    - Every run and every `--confirm-encrypted-restore` checks the barrier, a run again before it publishes and before it removes copies. If there is a link, another file or anything unexpected in its place, the run stops with `сбой: на месте .backup.lock нет каталога…`. Look at what is there and move it away; the next run puts the barrier back.
+    - **What it does not stop:** a person who deletes the directory or the copies, and code that does not use this lock. Do not delete `.backup.lock` to make older code run.
   - **Rollout order for `user_avatar_photos`:** the scheduled job runs the code of the main checkout, which a merge does not update, and that checkout can be far behind `master`. The protection therefore goes first, and the upload of photos ([PR #262](https://github.com/GhenovNik/clickmoji-shop/pull/262)) last. The table is already in Production (migration `20261224060000_add_user_avatar_photos`, applied on 2026-12-24), so the entry cannot cause the configuration error there.
     1. Merge the PR with this protection ([PR #265](https://github.com/GhenovNik/clickmoji-shop/pull/265)). It has no upload.
     2. The curator updates the main checkout and checks it **before** the copy. The commands only read; they print no address, no key and nothing from `.env`:
@@ -350,17 +355,20 @@ Verified production backups run via `npm run db:backup:verified` (`node scripts/
          node --input-type=module -e '
            import { readFileSync } from "node:fs";
            const dir = process.cwd() + "/scripts/backup/";
-           const { VERIFY_CHECKED } = await import(dir + "constants.mjs");
+           const { VERIFY_CHECKED, BARRIER_NAME, LOCK_NAME } = await import(dir + "constants.mjs");
            const { RETENTION_TABLES } = await import(dir + "retention-tables.mjs");
            const has = (file, text) => readFileSync(dir + file, "utf8").includes(text);
            const good = VERIFY_CHECKED === "ok-references" &&
              RETENTION_TABLES.some((entry) => entry.table === "public.user_avatar_photos") &&
              has("container/photo-references.sql", "/api/account/photo/") &&
              has("container/verify.sh", "photo-references.sql") &&
-             has("pipeline.mjs", "verify: VERIFY_CHECKED");
+             has("pipeline.mjs", "verify: VERIFY_CHECKED") &&
+             BARRIER_NAME === ".backup.lock" && LOCK_NAME !== BARRIER_NAME &&
+             has("lock.mjs", "mkdir($barrier") && has("pipeline.mjs", "completeBarrier(") &&
+             has("check-protected.mjs", "barrierStands(");
            process.exit(good ? 0 : 1);
          ' 2>/dev/null
-         check $? "the check of the references, the table and the mark are there"
+         check $? "the check of the references, the table, the mark and the barrier are there"
          imports=$(grep -hoE "from '[^']+'" scripts/backup/*.mjs) && [ -z "$(echo "$imports" | grep -vE "from '(\./|node:)")" ]
          check $? "the backup needs no npm packages, nothing to install"
          if [ "$bad" = 0 ]; then echo READY; else echo "NOT READY"; exit 1; fi
@@ -369,30 +377,20 @@ Verified production backups run via `npm run db:backup:verified` (`node scripts/
 
        Expected: four lines with `ok:` and `READY`. With any `FAIL:` do not start a copy. `npm ci` is not needed for the job, and the image of the tools is the same as before.
 
-    3. One copy succeeds with the new code. **After** it, this reads the newest record and the last status line:
+    3. One copy succeeds with the new code. **After** it, and while no backup is running:
 
        ```sh
-       node -e '
-         const fs = require("node:fs");
-         const [backups, statusFile] = process.argv.slice(1);
-         const files = fs.readdirSync(backups + "/meta").filter((f) => /^clickmoji-.*\.json$/.test(f));
-         const record = JSON.parse(fs.readFileSync(backups + "/meta/" + files.sort().at(-1), "utf8"));
-         const last = fs.readFileSync(statusFile, "utf8").trimEnd().split("\n").at(-1).split("\t");
-         const file = (/ file=(\S+)/.exec(last[2]) ?? [])[1];
-         console.log("record: " + record.name + " verify=" + record.verify);
-         console.log("status: " + last[0] + " " + last[1] + " file=" + file);
-         const good = record.verify === "ok-references" && last[1] === "ok" && file === record.name;
-         console.log(good ? "PROTECTED" : "NOT PROTECTED");
-         process.exit(good ? 0 : 1);
-       ' ~/Projects/clickmoji-shop/backups ~/Library/Logs/clickmoji-backup/status.tsv
+       BACKUP_DIR=~/Projects/clickmoji-shop/backups \
+       BACKUP_STATUS_FILE=~/Library/Logs/clickmoji-backup/status.tsv \
+         node ~/Projects/clickmoji-shop/scripts/backup/check-protected.mjs
        ```
 
-       Expected: `verify=ok-references`, `ok` with the same file name, and `PROTECTED`. From now on older code cannot replace the copies.
+       Expected: `PROTECTED: clickmoji-<UTC>.dump` with the name of the new copy, and exit code 0. The command only reads and needs no address and no key. It checks the files themselves as the job does (type, size, SHA-256 of every copy, the mark of the newest one), that the last status line is the success of that very copy, and that the barrier stands. Anything else is `NOT PROTECTED: <reason>` and exit code 1; a later line in the status, for example a failed run, is enough. Then find the reason and make a new copy.
 
     4. Only then merge PR #262. If step 2 or 3 is not confirmed, do not merge it.
   - **Revert:**
     - PR #262 may be reverted. The protection stays: the photos remain in the table, and the deletion of an account still removes them.
-    - Do not revert the protection. If its code is reverted anyway, the copies stop with the integrity error above and the earlier ones stay. Bring the code back; there is no other repair.
+    - Do not revert the protection. If its code is reverted anyway, or the main checkout goes back to an earlier commit, **no new copies are made**: every run stops at the barrier, and the existing copies stay. The status then gets only failures. To repair, bring the code of PR #265 back and run the job; the barrier and the copies need no change.
     - Never bring back only the entry in `retention-tables.mjs` without the check of the references: that code would accept a loss of photos and rotate the good copies out.
 
 - **Choosing between retained copies and Neon PITR:**
