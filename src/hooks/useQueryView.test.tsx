@@ -26,15 +26,21 @@ afterEach(() => {
 });
 
 /** Every value the hook has given is kept, so a flicker of one render is seen too. */
-function show(initial: { name: string; ownWrite?: boolean; staleTime?: number }) {
+function show(initial: {
+  name: string;
+  ownWrite?: boolean;
+  staleTime?: number;
+  enabled?: boolean;
+}) {
   const seen: QueryView[] = [];
   const view = renderHook(
-    ({ name, ownWrite, staleTime }: typeof initial) => {
+    ({ name, ownWrite, staleTime, enabled }: typeof initial) => {
       const queryKey = rowsKey(name);
       const query = useQuery({
         queryKey,
         queryFn: () => answer(),
         refetchOnWindowFocus: true,
+        enabled,
         ...(staleTime !== undefined && { staleTime }),
       });
       const now = useQueryView(query, queryKey, { empty: !query.data?.length, ownWrite });
@@ -106,6 +112,62 @@ it('does not pass the confirmation of one key to another one with the same time'
   seen.length = 0;
   rerender({ name: 'b' });
   expect(client.getQueryState(rowsKey('b'))?.dataUpdatedAt).toBe(at);
+  expect(new Set(seen)).toEqual(new Set(['loading']));
+});
+
+describe('a return to an empty answer after another key', () => {
+  /** Another key without an answer takes the place of the empty "a". */
+  async function leaveEmpty() {
+    const view = await showEmpty({ name: 'a' });
+    answer.mockImplementation(never);
+    view.rerender({ name: 'b' });
+    await waitFor(() => expect(view.result.current).toBe('loading'));
+    return view;
+  }
+
+  it.each([
+    ['is running', never, 'loading'],
+    ['fails', failed, 'failed'],
+  ] as const)('that was outdated meanwhile: the request %s', async (_name, next, view) => {
+    const { result, rerender, seen } = await leaveEmpty();
+    await invalidate('a');
+    answer.mockImplementation(next);
+    seen.length = 0;
+    rerender({ name: 'a' });
+    await settle();
+    expect(seen).not.toContain('ready');
+    expect(seen[0]).toBe('loading');
+    expect(result.current).toBe(view);
+  });
+
+  it('that was outdated meanwhile: the new answer is shown', async () => {
+    const { result, rerender } = await leaveEmpty();
+    await invalidate('a');
+    answer.mockImplementation(empty);
+    rerender({ name: 'a' });
+    expect(result.current).toBe('loading');
+    await waitFor(() => expect(result.current).toBe('ready'));
+  });
+
+  it('that nobody marked as outdated: it is shown at once, without a request', async () => {
+    const { rerender, seen } = await leaveEmpty();
+    const before = answer.mock.calls.length;
+    seen.length = 0;
+    rerender({ name: 'a' });
+    await settle();
+    expect(new Set(seen)).toEqual(new Set(['ready']));
+    expect(answer.mock.calls.length).toBe(before);
+  });
+});
+
+it('does not take "empty" for current when it was outdated while the query was off', async () => {
+  const { rerender, seen } = await showEmpty({ name: 'a' });
+  rerender({ name: 'a', enabled: false });
+  await invalidate('a');
+  answer.mockImplementation(never);
+  seen.length = 0;
+  rerender({ name: 'a', enabled: true });
+  await settle();
   expect(new Set(seen)).toEqual(new Set(['loading']));
 });
 
