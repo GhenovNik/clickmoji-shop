@@ -230,7 +230,7 @@ function publish({
   }
 }
 
-// The names of the tables with a retention period. A malformed list is a configuration error.
+// The names of the tables that lose rows by design. A malformed list is a configuration error.
 function readRetentionTables(entries) {
   try {
     return retentionTableNames(entries);

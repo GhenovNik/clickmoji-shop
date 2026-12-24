@@ -821,6 +821,16 @@ describe('list of tables with a retention period (AGE-1979)', () => {
     assert.equal(RETENTION_TABLES.find((e) => e.table === 'public.import_requests').hours, 48);
   });
 
+  it('AGE-2111: the list in use holds the own photos, which people remove themselves', () => {
+    assert.deepEqual([...retentionTableNames(RETENTION_TABLES)].sort(), [
+      'public.import_requests',
+      'public.user_avatar_photos',
+    ]);
+    const photos = RETENTION_TABLES.find((e) => e.table === 'public.user_avatar_photos');
+    assert.equal(photos.deletedBy, 'user');
+    assert.equal('hours' in photos, false, 'no period is invented');
+  });
+
   it('AC-4: accepts an empty list and names quoted as the reports quote them', () => {
     assert.deepEqual([...retentionTableNames([])], []);
     const tables = ['public."User"', '"My schema"."a ""b"" c"', 'audit.event'];
@@ -844,6 +854,11 @@ describe('list of tables with a retention period (AGE-1979)', () => {
     ['fractional hours', [entry({ hours: 1.5 })]],
     ['infinite hours', [entry({ hours: Infinity })]],
     ['hours as text', [entry({ hours: '48' })]],
+    ['a period together with people', [entry({ deletedBy: 'user' })]],
+    ['an unknown reason', [entry({ hours: undefined, deletedBy: 'someone' })]],
+    ['an empty reason', [entry({ hours: undefined, deletedBy: '' })]],
+    ['a null reason', [entry({ deletedBy: null })]],
+    ['people without a spec', [entry({ hours: undefined, deletedBy: 'user', spec: undefined })]],
     ['no spec', [entry({ spec: undefined })]],
     ['an empty spec', [entry({ spec: '' })]],
     ['a spec that is not a link', [entry({ spec: 'AGE-1979.md' })]],

@@ -301,7 +301,7 @@ Verified production backups run via `npm run db:backup:verified` (`node scripts/
 
 - **Row-count drop guard (>20%) and single-run confirmation:**
   - Each verified restore compares exact row counts per table against the **latest accepted copy of any age** (even if that previous accepted copy is older than 2 days).
-  - A drop greater than **20%** on any table, except a table with a retention period (below), rejects the new copy, preserves all existing copies intact, and writes the failure reason to `BACKUP_STATUS_FILE`.
+  - A drop greater than **20%** on any table, except a table that loses rows by design (below), rejects the new copy, preserves all existing copies intact, and writes the failure reason to `BACKUP_STATUS_FILE`.
   - Legitimate bulk deletions (such as cleaning test data) can trigger this guard. Once you confirm the deletion is intentional, run **one explicit single-run confirmation** with the standard CLI flag:
 
     ```sh
@@ -310,18 +310,25 @@ Verified production backups run via `npm run db:backup:verified` (`node scripts/
 
     (or `node scripts/backup/cli.mjs --allow-row-drop` with the same environment variables). Do not put `--allow-row-drop` in scheduled jobs. It still runs the full dump, temporary PostgreSQL 17 restore, schema identity, and migration checks, publishes the copy with `verify=ok`, and updates the comparison baseline for subsequent runs.
 
-- **Tables with a retention period:**
-  - `scripts/backup/retention-tables.mjs` lists the tables whose rows are deleted on schedule. Losing rows there, even all of them, is not a drop: the copy is published without `--allow-row-drop`, and the table is not recorded in `confirmedRowDrops`. It is still dumped, restored, checked and counted in `meta/<copy>.json` like any other table. The guard therefore does not notice a real loss of data in a listed table; list only data you can afford to lose.
-  - To add a table, first apply its migration to the database, then add one entry. All three fields are required:
+- **Tables that lose rows by design:**
+  - `scripts/backup/retention-tables.mjs` lists the tables whose rows are deleted on schedule or by the people they belong to. Losing rows there, even all of them, is not a drop: the copy is published without `--allow-row-drop`, and the table is not recorded in `confirmedRowDrops`. It is still dumped, restored, checked and counted in `meta/<copy>.json` like any other table. The guard therefore does not notice a real loss of data in a listed table; list only data you can afford to lose.
+  - To add a table, first apply its migration to the database, then add one entry. It has `table`, `spec` and exactly one of `hours` and `deletedBy`:
     - `table`: the name with its schema, spelled as a key of `counts` in `meta/<copy>.json`, for example `audit.event` or `public."User"`. Only this exact name is matched.
     - `hours`: the retention period, a positive whole number. It documents the rule; the backup does not check that rows are deleted on time.
-    - `spec`: an `https://` link to the spec that sets the period.
+    - `deletedBy: 'user'`: there is no period; a row stays until its person removes it. No other value is accepted.
+    - `spec`: an `https://` link to the spec that sets the rule.
   - **Configuration error:** a listed table that the dumped database does not have, or a malformed or repeated entry, fails the run with `сбой: ошибка в списке таблиц со сроком хранения`. Nothing is published, existing copies stay as they are, and `--allow-row-drop` does not bypass it. Correct the list, or apply the missing migration, and run the backup again.
   - **Rollout order for `import_requests`** (the scheduled job runs the code of the main checkout `~/Projects/clickmoji-shop`, which a merge to `master` does not update):
     1. Merge the PR that adds this list.
     2. Merge [PR #221](https://github.com/GhenovNik/clickmoji-shop/pull/221), run **Production migration** and verify that the table exists.
     3. The curator or the operator updates the main checkout. Earlier, every scheduled copy would fail with the configuration error. Until then the job keeps running the previous code.
     4. Merge [PR #220](https://github.com/GhenovNik/clickmoji-shop/pull/220). If the main checkout were still on the previous code, the normal clean-up could reject copies as a row drop.
+  - **`user_avatar_photos` (own photos, AGE-2111):** a person removes the photo by choosing a character or deleting the account. While few people have one, a single choice is more than 20% of the table and would stop every later copy, so the table is listed with `deletedBy: 'user'`. The price: the backup does not notice when photos are lost by mistake. `users` is not listed, so a loss of accounts is still refused; the number of photos in every copy is in `counts` of `meta/<copy>.json`.
+  - **Rollout order for `user_avatar_photos`:** the table is already in Production (migration `20261224060000_add_user_avatar_photos`, applied on 2026-12-24), so the entry cannot cause the configuration error there.
+    1. The curator merges the PR that adds the entry together with the upload.
+    2. The curator updates the main checkout `~/Projects/clickmoji-shop` right after the merge, before the next scheduled copy. Until then the job runs the previous code. That is harmless for the first copy that contains photos, because the copy before it has none; after that one, a removed photo could reject a copy as a row drop.
+    3. If a copy was rejected in between, update the main checkout and run the job again. `--allow-row-drop` is not needed: with the entry the same numbers pass.
+    4. After a revert of that PR keep the entry, or restore it before the next copy: the photos stay in the table, and the deletion of an account still removes them.
 
 - **Choosing between retained copies and Neon PITR:**
   - Always check the actual `createdAt` timestamps in `meta/<copy>.json` against the time of corruption or bad migration.
@@ -1011,11 +1018,11 @@ Each encrypted copy has a record `meta/<copy>.json` written next to it. Its fiel
 
 - `name`: the copy's file name.
 - `createdAt`: the UTC start of the backup run, written before the dump was taken. This is the copy's recovery point.
-- `verify`: `ok` for an accepted copy (including one accepted via `--allow-row-drop`). Copies with a >20% table row drop without `--allow-row-drop` are rejected before publishing, unless every such table has a retention period; legacy records may carry `suspicious`, which is an operator decision, not a pass.
+- `verify`: `ok` for an accepted copy (including one accepted via `--allow-row-drop`). Copies with a >20% table row drop without `--allow-row-drop` are rejected before publishing, unless every such table loses rows by design; legacy records may carry `suspicious`, which is an operator decision, not a pass.
 - `migration`: the latest applied migration of the copied database.
 - `counts`: exact `count(*)` per table, keyed `schema.table`.
 - `flagged`: tables flagged as suspicious.
-- `confirmedRowDrops`: the tables whose >20% row drop was accepted via `--allow-row-drop`; absent when there were none. A table with a retention period is never listed here: its lost rows show only in `counts`.
+- `confirmedRowDrops`: the tables whose >20% row drop was accepted via `--allow-row-drop`; absent when there were none. A table that loses rows by design is never listed here: its lost rows show only in `counts`.
 
 Read them without printing the whole record:
 

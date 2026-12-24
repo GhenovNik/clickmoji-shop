@@ -30,6 +30,7 @@ import {
 } from '../constants.mjs';
 import { heldLock, launchLocked } from '../lock.mjs';
 import { listBackups, runBackup, writePrivateCopy } from '../pipeline.mjs';
+import { RETENTION_TABLES } from '../retention-tables.mjs';
 import {
   containersLeft,
   daemonLog,
@@ -357,6 +358,77 @@ describe('drops against the previous accepted copy of any age', () => {
     });
     assert.equal(result.ok, true);
     assert.equal(result.verify, 'ok');
+  });
+});
+
+describe('the table of own photos (AGE-2111)', () => {
+  const PHOTOS = 'public.user_avatar_photos';
+  const USERS = 'public.users';
+  // The list in use, not a copy of it: this is what the scheduled job runs with.
+  const tables = ['public.import_requests', USERS, PHOTOS];
+  const run = (counts, options = {}) =>
+    runWithFake(
+      sandbox,
+      db,
+      {
+        FAKE_IDENTITIES: tables.map((table) => `${table}\tid int4 NOT NULL`).join('\n'),
+        FAKE_COUNTS: JSON.stringify({ 'public.import_requests': 5, ...counts }),
+        ...options.extra,
+      },
+      NOW,
+      { retentionTables: options.list ?? RETENTION_TABLES }
+    );
+  const seed = (counts) =>
+    seedBackups(sandbox.backupDir, 2, {
+      counts: { 'public.import_requests': 5, ...counts },
+      recipientFile: sandbox.recipientFile,
+    });
+
+  for (const [before, after] of [
+    [1, 0],
+    [3, 2],
+    [100, 0],
+  ]) {
+    it(`${before} photos that became ${after} do not stop the copy`, async () => {
+      seed({ [USERS]: 100, [PHOTOS]: before });
+      const result = await run({ [USERS]: 100, [PHOTOS]: after });
+      assert.equal(result.key, undefined);
+      assert.equal(result.exit, EXIT.ok);
+      const meta = JSON.parse(
+        readFileSync(path.join(sandbox.backupDir, 'meta', `${NEW_NAME}.json`), 'utf8')
+      );
+      assert.equal(meta.counts[PHOTOS], after, 'the loss is still written down');
+      assert.equal('confirmedRowDrops' in meta, false);
+    });
+  }
+
+  it('without the entry one person would stop every copy', async () => {
+    seed({ [USERS]: 100, [PHOTOS]: 1 });
+    const list = RETENTION_TABLES.filter(({ table }) => table !== PHOTOS);
+    const result = await run({ [USERS]: 100, [PHOTOS]: 0 }, { list });
+    assert.equal(result.key, 'drop');
+  });
+
+  it('a real loss in another table is still refused, with or without lost photos', async () => {
+    const old = seed({ [USERS]: 100, [PHOTOS]: 10 });
+    for (const photos of [10, 0]) {
+      const result = await run({ [USERS]: 79, [PHOTOS]: photos });
+      assert.equal(result.key, 'drop');
+      assert.equal(result.exit, EXIT.suspicious);
+      assert.deepEqual(listCopies(sandbox.backupDir).sort(), [...old].sort());
+    }
+  });
+
+  it('a photo table that does not restore is refused like any other', async () => {
+    seed({ [USERS]: 100, [PHOTOS]: 10 });
+    const restored = tables
+      .filter((table) => table !== PHOTOS)
+      .map((table) => `${table}\tid int4 NOT NULL`);
+    const result = await run(
+      { [USERS]: 100, [PHOTOS]: 10 },
+      { extra: { FAKE_RESTORED_IDENTITIES: restored.join('\n') } }
+    );
+    assert.equal(result.key, 'verify');
   });
 });
 

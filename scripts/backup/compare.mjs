@@ -11,16 +11,21 @@ export class RetentionListError extends Error {}
 const NAME_PART = String.raw`(?:[a-z_][a-z0-9_]*|"(?:[^"\t\r\n]|"")+")`;
 const QUALIFIED_NAME = new RegExp(`^${NAME_PART}\\.${NAME_PART}$`);
 
-// Names in a list of tables with a retention period. Any malformed entry throws: a list that cannot
+// Names in the list of tables that lose rows by design (retention-tables.mjs). Any malformed entry throws: a list that cannot
 // be trusted must not decide which row drops are accepted.
 export function retentionTableNames(entries) {
   if (!Array.isArray(entries)) throw new RetentionListError('not a list');
   const names = new Set();
   for (const entry of entries) {
-    const { table, hours, spec } = entry ?? {};
+    const { table, hours, deletedBy, spec } = entry ?? {};
     if (typeof table !== 'string' || !QUALIFIED_NAME.test(table))
       throw new RetentionListError('bad table');
-    if (!Number.isSafeInteger(hours) || hours <= 0) throw new RetentionListError('bad hours');
+    // Exactly one reason: a period, or the people themselves. Any other word is not a rule.
+    if (deletedBy === undefined) {
+      if (!Number.isSafeInteger(hours) || hours <= 0) throw new RetentionListError('bad hours');
+    } else if (deletedBy !== 'user' || hours !== undefined) {
+      throw new RetentionListError('bad deletedBy');
+    }
     if (typeof spec !== 'string' || !/^https:\/\/\S+$/.test(spec))
       throw new RetentionListError('bad spec');
     if (names.has(table)) throw new RetentionListError('duplicate table');
