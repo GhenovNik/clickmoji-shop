@@ -5,26 +5,17 @@ import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
-import {
-  ChevronDown,
-  ChevronUp,
-  LayoutGrid,
-  List,
-  ShoppingCart,
-  ClipboardList,
-} from 'lucide-react';
+import { ShoppingCart, ClipboardList } from 'lucide-react';
 import { useLists } from '@/store/lists';
 import { useShoppingListItems } from '@/hooks/useShoppingListItems';
 import { useShoppingListFocus } from '@/hooks/useShoppingListFocus';
 import { useShoppingListPresentation } from '@/hooks/useShoppingListPresentation';
-import ShoppingCategoryGroup from '@/components/shopping/ShoppingCategoryGroup';
-import ShoppingListItem from '@/components/shopping/ShoppingListItem';
+import ShoppingSections from '@/components/shopping/ShoppingSections';
 import ShoppingListEmptyState from '@/components/shopping/ShoppingListEmptyState';
 import ProductSearch from '@/components/ProductSearch';
 import ImportListModal from '@/components/shopping/ImportListModal';
 import LoadFailed from '@/components/ui/LoadFailed';
 import { openModalFromTrigger } from '@/components/ui/Modal';
-import { cn } from '@/lib/utils';
 
 export default function ShoppingListPage({ params }: { params: Promise<{ listId: string }> }) {
   const router = useRouter();
@@ -36,8 +27,8 @@ export default function ShoppingListPage({ params }: { params: Promise<{ listId:
   const canImportFromText = !session?.user?.isGuest;
   const t = useTranslations('lists');
   const tCommon = useTranslations('common');
-  const { rememberFocus, registerTarget, isFocusTarget } = useShoppingListFocus();
-  const { view, collapsed, setView, toggleGroup, expandGroups } = useShoppingListPresentation();
+  const focus = useShoppingListFocus();
+  const presentation = useShoppingListPresentation();
 
   const {
     list,
@@ -54,25 +45,6 @@ export default function ShoppingListPage({ params }: { params: Promise<{ listId:
     isListBusy,
     isCompleteDisabled,
   } = useShoppingListItems(listId, status === 'authenticated' && !!session?.user?.id);
-
-  const handleToggle = async (itemId: string) => {
-    const item = items.find((entry) => entry.id === itemId);
-    if (item && isFocusTarget(itemId)) {
-      // A focused circle must remain reachable when it moves into a folded
-      // section. The existing list-level intent still owns focus restoration.
-      expandGroups([
-        `${listId}:${item.isPurchased ? 'pending' : 'purchased'}:${item.product.category.name}`,
-        ...(!item.isPurchased ? [`${listId}:purchased`] : []),
-      ]);
-    }
-    try {
-      await togglePurchased(itemId);
-    } catch (error) {
-      // The mutation hook has already reconciled the cache. Consume the rejected
-      // UI action; focus follows DOM commits, never the network promise.
-      console.error('Error toggling purchased item:', error);
-    }
-  };
 
   useEffect(() => {
     if (status === 'loading') {
@@ -98,77 +70,6 @@ export default function ShoppingListPage({ params }: { params: Promise<{ listId:
 
   const pendingItems = items.filter((item) => !item.isPurchased);
   const purchasedItems = items.filter((item) => item.isPurchased);
-
-  // Group products by category for the shopping view.
-  const groupItemsByCategory = (itemsToGroup: typeof items) => {
-    const grouped = itemsToGroup.reduce(
-      (acc, item) => {
-        const categoryId = item.product.category.name;
-        if (!acc[categoryId]) {
-          acc[categoryId] = {
-            category: item.product.category,
-            items: [],
-          };
-        }
-        acc[categoryId].items.push(item);
-        return acc;
-      },
-      {} as Record<
-        string,
-        {
-          category: {
-            name: string;
-            nameEn?: string | null;
-            nameEs?: string | null;
-            emoji: string;
-            order: number;
-          };
-          items: typeof items;
-        }
-      >
-    );
-
-    // Preserve the catalog-defined category order.
-    return Object.values(grouped).sort((a, b) => a.category.order - b.category.order);
-  };
-
-  const groupedPendingItems = groupItemsByCategory(pendingItems);
-  const groupedPurchasedItems = groupItemsByCategory(purchasedItems);
-  const purchasedKey = `${listId}:purchased`;
-  const purchasedExpanded = !collapsed.includes(purchasedKey);
-  const PurchasedChevron = purchasedExpanded ? ChevronUp : ChevronDown;
-
-  const renderGroups = (groups: typeof groupedPendingItems, purchased: boolean) =>
-    groups.map((group) => {
-      const key = `${listId}:${purchased ? 'purchased' : 'pending'}:${group.category.name}`;
-      const groupView = purchased ? 'list' : view;
-      return (
-        <ShoppingCategoryGroup
-          key={key}
-          category={group.category}
-          count={group.items.length}
-          expanded={!collapsed.includes(key)}
-          onToggle={() => toggleGroup(key)}
-          view={groupView}
-          purchased={purchased}
-        >
-          {group.items.map((item) => (
-            <ShoppingListItem
-              key={item.id}
-              item={item}
-              view={groupView}
-              busy={isItemBusy(item.id)}
-              purchaseDisabled={isPurchaseDisabled(item.id)}
-              onToggle={handleToggle}
-              toggleButtonRef={(node) => registerTarget(item.id, node)}
-              onToggleFocus={(event) => rememberFocus(item.id, event.currentTarget)}
-              onRemove={removeItem}
-              onUpdateNote={updateNote}
-            />
-          ))}
-        </ShoppingCategoryGroup>
-      );
-    });
 
   return (
     <>
@@ -237,68 +138,17 @@ export default function ShoppingListPage({ params }: { params: Promise<{ listId:
               </div>
             </div>
 
-            {items.length > 0 && (
-              <section
-                aria-labelledby="shopping-to-buy"
-                // Compact list: 2px between the heading and the groups keeps seven items above
-                // the bottom navigation at 375x812; grid keeps its 4px rhythm.
-                className={cn(
-                  'mb-3 rounded-2xl bg-white/30 p-1',
-                  view === 'list' ? 'space-y-0.5' : 'space-y-1'
-                )}
-              >
-                <div className="flex items-center justify-between gap-2 px-1">
-                  <h2 id="shopping-to-buy" className="text-xl font-semibold text-gray-900">
-                    {t('listPage.toBuy')}
-                  </h2>
-                  <div
-                    role="group"
-                    aria-label={t('listPage.viewLabel')}
-                    className="inline-flex rounded-lg bg-white/60 p-0.5"
-                  >
-                    {(['list', 'grid'] as const).map((option) => {
-                      const Icon = option === 'list' ? List : LayoutGrid;
-                      return (
-                        <button
-                          key={option}
-                          type="button"
-                          aria-label={t(
-                            option === 'list' ? 'listPage.listView' : 'listPage.gridView'
-                          )}
-                          aria-pressed={view === option}
-                          onClick={() => setView(option)}
-                          className={`flex min-h-9 min-w-9 items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${view === option ? 'bg-primary/10 text-primary shadow-sm' : 'text-muted-foreground hover:bg-white'}`}
-                        >
-                          <Icon size={18} aria-hidden="true" />
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-                {renderGroups(groupedPendingItems, false)}
-              </section>
-            )}
-
-            {purchasedItems.length > 0 && (
-              <section className="mb-3 rounded-2xl bg-green-50/80 p-2 space-y-2">
-                <h2>
-                  <button
-                    type="button"
-                    aria-expanded={purchasedExpanded}
-                    aria-controls="shopping-purchased"
-                    title={t(purchasedExpanded ? 'listPage.collapseGroup' : 'listPage.expandGroup')}
-                    onClick={() => toggleGroup(purchasedKey)}
-                    className="flex w-full items-center justify-between min-h-9 gap-2 px-1 text-left text-lg font-semibold text-gray-900 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                  >
-                    {t('listPage.purchased', { count: purchasedItems.length })}
-                    <PurchasedChevron size={18} aria-hidden="true" />
-                  </button>
-                </h2>
-                <div id="shopping-purchased" className="space-y-2">
-                  {purchasedExpanded && renderGroups(groupedPurchasedItems, true)}
-                </div>
-              </section>
-            )}
+            <ShoppingSections
+              listId={listId}
+              items={items}
+              presentation={presentation}
+              focus={focus}
+              onToggle={togglePurchased}
+              onRemove={removeItem}
+              onUpdateNote={updateNote}
+              isItemBusy={isItemBusy}
+              isPurchaseDisabled={isPurchaseDisabled}
+            />
 
             {pendingItems.length === 0 && purchasedItems.length > 0 && (
               <div className="mb-6">
