@@ -57,7 +57,7 @@ function AccountRow({
       onClick={openModalFromTrigger(onOpen)}
       className={cn(
         CLEAR_OF_BARS,
-        'flex min-h-16 w-full items-center gap-3 px-3.5 py-3 text-left text-[1.0625rem] font-bold leading-tight text-foreground transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary'
+        'flex min-h-16 w-full items-center gap-[12px] px-[14px] py-3 text-left text-[1.0625rem] font-bold leading-tight text-foreground transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary'
       )}
     >
       <span

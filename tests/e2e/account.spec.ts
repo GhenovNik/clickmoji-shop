@@ -145,12 +145,18 @@ async function expectKeyboardReachesAll(page: Page, scope: Locator) {
   for (let index = 0; index < total; index += 1) {
     const control = controls.nth(index);
     await expect(control).toBeFocused();
-    const seen = await control.evaluate((node) => {
-      const box = node.getBoundingClientRect();
-      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-      return node === hit || node.contains(hit);
-    });
-    expect(seen, `${await control.innerText()} is on the screen when it has the focus`).toBe(true);
+    // WebKit scrolls to the focus a moment later.
+    await expect
+      .poll(
+        () =>
+          control.evaluate((node) => {
+            const box = node.getBoundingClientRect();
+            const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+            return node === hit || node.contains(hit);
+          }),
+        { message: `control ${index} is on the screen when it has the focus`, timeout: 2000 }
+      )
+      .toBe(true);
     if (index < total - 1) await page.keyboard.press('Tab');
   }
 }
