@@ -341,6 +341,81 @@ afterEach(() => {
 });
 
 describe('monthly AI budget across all HTTP AI entry points', () => {
+  it.each([false, true])(
+    'routes branded products to Nano Banana 3 once (photo %s)',
+    async (photo) => {
+      const referenceJpeg = photo
+        ? (await sharp(Buffer.from(VALID_PNG, 'base64')).jpeg().toBuffer()).toString('base64')
+        : undefined;
+      doubles.googleImageBehavior.mockResolvedValueOnce({
+        candidates: [
+          {
+            finishReason: 'STOP',
+            content: { parts: [{ inlineData: { mimeType: 'image/png', data: VALID_PNG } }] },
+          },
+        ],
+        usageMetadata: {
+          promptTokenCount: 300,
+          candidatesTokenCount: 1120,
+          thoughtsTokenCount: 10,
+          totalTokenCount: 1430,
+        },
+      });
+      const result = await emojiGenerateRoute.POST(
+        jsonReq(
+          '/api/emoji/generate',
+          { productName: 'Lucerne Milk', branded: true, referenceJpeg },
+          'ru',
+          photo ? { 'x-product-photo': '1' } : {}
+        )
+      );
+      expect(result.status).toBe(200);
+      expect(doubles.googleImageCalls).toHaveLength(1);
+      const call = doubles.googleImageCalls[0];
+      expect(call.model).toBe('gemini-nano-banana-3');
+      expect(call.config).toEqual({
+        candidateCount: 1,
+        responseModalities: ['IMAGE'],
+        imageConfig: { aspectRatio: '1:1', imageSize: '1K' },
+      });
+      const text = expect.stringContaining('Lucerne Milk');
+      expect(call.prompt).toEqual(
+        photo
+          ? [
+              { text },
+              { inlineData: { mimeType: 'image/jpeg', data: expect.stringMatching(/^\/9j\//) } },
+            ]
+          : text
+      );
+      expect([...doubles.dailyCounts.values()]).toEqual([1]);
+      expect([...doubles.monthlyRows.values()]).toEqual([
+        { reservedMicroUsd: BigInt(0), spentMicroUsd: BigInt(300 * 1.5 + 1120 * 30 + 10 * 7.5) },
+      ]);
+    }
+  );
+
+  it('rejects a broken reference before charging and never retries a rejected branded request', async () => {
+    const invalid = await emojiGenerateRoute.POST(
+      jsonReq(
+        '/api/emoji/generate',
+        { productName: 'Milk', branded: true, referenceJpeg: '/9j/invalid' },
+        'ru',
+        { 'x-product-photo': '1' }
+      )
+    );
+    expect(invalid.status).toBe(400);
+    expect(doubles.googleImageCalls).toHaveLength(0);
+    expect(doubles.dailyCounts.size).toBe(0);
+    doubles.googleImageBehavior.mockRejectedValueOnce(new Error('rejected'));
+    const failure = await emojiGenerateRoute.POST(
+      jsonReq('/api/emoji/generate', { productName: 'Milk', branded: true })
+    );
+    expect(failure.status).toBe(500);
+    expect(doubles.googleImageCalls).toHaveLength(1);
+    expect(doubles.googleImageCalls[0].model).toBe('gemini-nano-banana-3');
+    expect(doubles.uploadCalls).toBe(0);
+  });
+
   async function checkPaidResponse(mimeType: string, bytes: Buffer, valid: boolean) {
     const data = bytes.toString('base64');
     doubles.googleImageBehavior.mockResolvedValueOnce({
@@ -363,7 +438,7 @@ describe('monthly AI budget across all HTTP AI entry points', () => {
     expect(doubles.googleImageCalls).toHaveLength(1);
     expect([...doubles.dailyCounts.values()]).toEqual([1]);
     expect([...doubles.monthlyRows.values()]).toEqual([
-      { reservedMicroUsd: BigInt(0), spentMicroUsd: BigInt(80 * 0.5 + 1120 * 60) },
+      { reservedMicroUsd: BigInt(0), spentMicroUsd: BigInt(80 * 0.25 + 1120 * 30) },
     ]);
   }
 
@@ -1002,8 +1077,8 @@ describe('server-side input bounds before providers (400/413)', () => {
       ],
       usageMetadata: {
         promptTokenCount: 100,
-        candidatesTokenCount: 35_000, // exceeds 32,768 maxOutputTokens on gemini-3.1-flash-image
-        totalTokenCount: 35_100,
+        candidatesTokenCount: 70_000, // exceeds 65,536 reserved output tokens
+        totalTokenCount: 70_100,
       },
     });
     const imgRes = await emojiGenerateRoute.POST(
@@ -1013,14 +1088,13 @@ describe('server-side input bounds before providers (400/413)', () => {
     expect(doubles.uploadCalls).toBe(0);
     const [monthRow] = [...doubles.monthlyRows.values()];
     expect(monthRow.reservedMicroUsd).toBe(BigInt(0));
-    expect(monthRow.spentMicroUsd).toBe(BigInt(Math.ceil(100 * 0.5) + Math.ceil(35_000 * 60)));
+    expect(monthRow.spentMicroUsd).toBe(BigInt(Math.ceil(100 * 0.25) + Math.ceil(70_000 * 30)));
 
-    // Default route uses proven gemini-3.1-flash-image and passes explicit candidateCount: 1 & maxOutputTokens: 32768.
+    // Default route uses proven gemini-3.1-flash-lite-image and passes candidateCount: 1; no output cap is sent.
     expect(doubles.googleImageCalls.at(-1)).toMatchObject({
-      model: 'gemini-3.1-flash-image',
+      model: 'gemini-3.1-flash-lite-image',
       config: {
         candidateCount: 1,
-        maxOutputTokens: 32_768,
       },
     });
 
@@ -1028,7 +1102,7 @@ describe('server-side input bounds before providers (400/413)', () => {
     doubles.monthlyRows.clear();
     doubles.dailyCounts.clear();
     doubles.googleImageCalls.length = 0;
-    process.env.GOOGLE_IMAGE_MODEL = 'gemini-3.1-flash-lite-image';
+    process.env.GOOGLE_IMAGE_MODEL = 'gemini-unknown-image';
     const unprovenRes = await emojiGenerateRoute.POST(
       jsonReq('/api/emoji/generate', { productName: 'Milk' }, 'en')
     );

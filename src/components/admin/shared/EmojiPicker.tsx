@@ -33,6 +33,22 @@ interface EmojiResult {
   shortcodes?: string[];
 }
 
+async function preparePhoto(file: File) {
+  const bitmap = await createImageBitmap(file);
+  try {
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1, 384 / Math.max(bitmap.width, bitmap.height));
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas unavailable');
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.88).split(',')[1];
+  } finally {
+    bitmap.close();
+  }
+}
+
 export default function EmojiPicker({
   value = '',
   onChange,
@@ -44,6 +60,8 @@ export default function EmojiPicker({
   onGenerateImage,
   onSelectLibraryImage,
 }: EmojiPickerProps) {
+  const [photo, setPhoto] = useState<File>();
+  const [branded, setBranded] = useState(false);
   const t = useTranslations('admin');
   const locale = useLocale();
   // Each button's explanation is linked to it with aria-describedby (AGE-1620).
@@ -117,11 +135,18 @@ export default function EmojiPicker({
     setGenerating(true);
     try {
       // The server stores the generated picture in the emoji library at once and returns its URL.
+      const referenceJpeg = !onChange && branded && photo ? await preparePhoto(photo) : undefined;
+      if (!isCurrent()) return;
       const generateRes = await fetch('/api/emoji/generate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(referenceJpeg && { 'x-product-photo': '1' }),
+        },
         body: JSON.stringify({
+          referenceJpeg,
           productName: nameToUse,
+          ...(!onChange && branded && { branded }),
           name: productName || undefined,
           nameEn: productNameEn || undefined,
           description: productDescription?.trim() || undefined,
@@ -188,6 +213,32 @@ export default function EmojiPicker({
           )}
           {onGenerateImage && (
             <div className="flex flex-col gap-1">
+              {!onChange && (
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={branded}
+                    disabled={generating}
+                    onChange={(event) => {
+                      setBranded(event.target.checked);
+                      setPhoto(undefined);
+                    }}
+                  />
+                  {t('emojiPicker.branded')}
+                </label>
+              )}
+              {!onChange && branded && (
+                <label className="text-sm">
+                  {t('emojiPicker.photo')}
+                  <input
+                    className="block w-full text-sm"
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    disabled={generating}
+                    onChange={(event) => setPhoto(event.target.files?.[0])}
+                  />
+                </label>
+              )}
               <button
                 type="button"
                 onClick={generateAI}
