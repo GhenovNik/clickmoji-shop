@@ -157,6 +157,7 @@ describe('a line without a product name', () => {
       'x.',
       'x 4 3 x 2.',
       '4 x 3 500 g',
+      '5, 4 x, 6, x 4',
     ],
   ])('"%s" is in sight, marked, left out for good and never sent', (text) => {
     const rows = rowsOf(['Milk', text, 'Bread 1 pc']);
@@ -382,6 +383,34 @@ describe('counts with a multiplication sign in every place of a line', () => {
       })
     ).toEqual([]);
   });
+
+  it.each(['x4, ~', '~, x4', 'x 4, 7', '7; x4', 'x4; 4-', '4 x; 5:', '2, 4 x, 3', '* x4', '- - x'])(
+    'a piece without a word beside a count, "%s", takes no name either',
+    (count) => {
+      for (const line of [
+        `Milk, ${count}; Bread`,
+        `${count}; Milk; Bread`,
+        `Milk; ${count}; Bread`,
+      ]) {
+        expect(parseImportLine(line).parts).toMatchObject([
+          { name: 'Milk', note: line },
+          { name: 'Bread', note: line },
+        ]);
+      }
+    }
+  );
+
+  it.each(['4x4', '4x3x2', 'X5', 'X-100'])(
+    'the code "%s" keeps its name beside a count',
+    (code) => {
+      for (const count of ['4 x 3', 'x 4', '4 x x 4', '7, 4 x']) {
+        for (const text of [`${code}, ${count}`, `${count}; ${code}`]) {
+          const names = parseImportLine(`Milk; ${text}; Bread`).parts.map(({ name }) => name);
+          expect(names).toEqual(['Milk', code, 'Bread']);
+        }
+      }
+    }
+  );
 
   it('a name with a number keeps it beside a count', () => {
     const names = parseImportLine('7 Up, x 4; Bread').parts.map(({ name }) => name);

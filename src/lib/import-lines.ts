@@ -145,7 +145,10 @@ const ONLY_TIMES = new RegExp(`^(?=.*${TIMES})${TIMES_WORD}(?:[ ,;]+${TIMES_WORD
 const TIMES_COUNT = new RegExp(`^${TIMES} ?(${NUMBER_OR_RANGE})\\.?$`, 'u');
 /** The words of a line are read without wide gaps, which would also make the patterns slow. */
 const readable = (text: string) => text.replace(LIST_MARKER, '').replace(/\s+/g, ' ');
-const timesOf = (text: string) => readable(text).replace(NUMBERS, NUMBER);
+const numbersIn = (text: string) => text.replace(NUMBERS, NUMBER);
+/** Without any list marker: "- - 4 x" is a count too. */
+const LIST_MARKERS = new RegExp(`^(?:${LIST_MARKER.source.slice(1)})+`, 'u');
+const timesOf = (text: string) => numbersIn(readable(text).replace(LIST_MARKERS, ''));
 
 // A line is read once. Every piece of it (a quantity, a bracket, "to taste", a misread number, a link)
 // is a range of the line, and the name and the note are put together from ranges in the order they
@@ -225,14 +228,23 @@ function piecesOf(line: string): Pieces {
   // "Milk; 4 x", "Milk; 4 x 3 500 g": a piece of its own is a quantity. Not "x 500 g", where nothing
   // tells what the sign is.
   const left = line.replace(/[^]/g, (sign, at) => (mask[at] === TAKEN ? ' ' : sign));
-  const times = separated(line, 0).filter(({ start, end }) => {
+  const isTimes = ({ start, end }: TextRange) => {
     const text = timesOf(left.slice(start, end));
     const isWhole = left.slice(start, end) === line.slice(start, end);
     return ONLY_TIMES.test(text) && (isWhole || text.includes(NUMBER));
-  });
+  };
+  // Beside it another piece without a word, "7" of "Milk, 7, x 4", does not go to the name either.
+  const isBare = (piece: TextRange) => {
+    const { start, end } = within(mask, piece, NAME_EDGE);
+    return start < end && !HAS_LETTER.test(mask.slice(start, end));
+  };
+  const pieces = separated(line, 0);
+  const times = pieces.some(isTimes)
+    ? pieces.filter((piece) => isTimes(piece) || isBare(piece))
+    : [];
   // Only the end of "Milk, x 4" is left to `countsOf`, when it takes the number for a count.
   const last = times.at(-1);
-  if (last && TIMES_COUNT.test(timesOf(line.slice(last.start, last.end)))) {
+  if (last && TIMES_COUNT.test(numbersIn(line.slice(last.start, last.end)))) {
     const before = cover(mask, times, TAKEN).slice(0, last.start);
     const { start, end } = within(before, { start: 0, end: before.length }, NAME_EDGE);
     const name = before.slice(start, end);
@@ -437,10 +449,14 @@ function readPart(typed: string, inside = false): ImportPart {
   const note = noteOf(line, numbered(notes));
   const unclear = found.barred || found.misread.length > 0 || oneLikeL || MISREAD_WORD.test(own);
   const cut = cutOf(mask, range);
+  // "4x4" of "4x4, 4 x 3" may be a name; the piece beside it is not.
+  const code =
+    found.quantities.some(({ apart }) => apart) &&
+    nameOf(line, found.mask, { start: 0, end: line.length });
   return {
     text,
     whole,
-    name: HAS_LETTER.test(own) ? own : text,
+    name: HAS_LETTER.test(own) ? own : code || text,
     ...(note && { note }),
     ...(unclear && { unclear: true as const }),
     // With a misread number among the words a person has to look at the line first.
