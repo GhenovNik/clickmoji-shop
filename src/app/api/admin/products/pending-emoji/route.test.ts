@@ -336,6 +336,19 @@ describe('pending emoji route through import and smart-create', () => {
     expect(state.products.at(-1)).toMatchObject({ emojiPending: true, imageUrl: null });
   });
 
+  it('reserves Nano Banana 3 for branded previews and leaves the product unchanged', async () => {
+    const { results } = await (await importList()).json();
+    const productId = results.created[0].id;
+    const response = await route.POST(
+      json(api, 'POST', { scope: results.emojiOffer.scope, productId, branded: true })
+    );
+    expect(response.status).toBe(200);
+    expect(state.generate).toHaveBeenCalledTimes(1);
+    expect(state.generate.mock.calls[0][0].model).toBe('gemini-nano-banana-3');
+    expect(imageReservations()[0].value.bounds.model).toBe('gemini-nano-banana-3');
+    expect(state.products.at(-1)).toMatchObject({ emojiPending: true, imageUrl: null });
+  });
+
   it('rejects existing, private, arbitrary and cross-user ids before rate or budget', async () => {
     const { results } = await (await importList()).json();
     const { scope } = results.emojiOffer;

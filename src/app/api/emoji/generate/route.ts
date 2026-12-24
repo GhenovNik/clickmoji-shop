@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
 import {
@@ -25,9 +26,10 @@ export async function POST(request: Request) {
     const { session } = guard;
 
     const locale = getRequestLocale(request);
+    const withPhoto = request.headers.get('x-product-photo') === '1';
     const parsedBody = await readBoundedJsonBody({
       request,
-      maxBytes: AI_INPUT_LIMITS.EMOJI_GENERATE_BODY_MAX_BYTES,
+      maxBytes: withPhoto ? 256 * 1024 : AI_INPUT_LIMITS.EMOJI_GENERATE_BODY_MAX_BYTES,
       locale,
       namespace: 'errors',
     });
@@ -38,6 +40,8 @@ export async function POST(request: Request) {
       description: rawDescription,
       name,
       nameEn,
+      branded,
+      referenceJpeg: photo,
     } = parsedBody.body;
 
     if (typeof rawProductName !== 'string' || rawProductName.trim().length === 0) {
@@ -83,6 +87,10 @@ export async function POST(request: Request) {
     }
 
     if (
+      (withPhoto
+        ? branded !== true || typeof photo !== 'string' || !photo.startsWith('/9j/')
+        : photo !== undefined) ||
+      (branded !== undefined && typeof branded !== 'boolean') ||
       (name !== undefined &&
         name !== null &&
         (typeof name !== 'string' || name.length > AI_INPUT_LIMITS.MAX_PRODUCT_NAME_LENGTH)) ||
@@ -108,13 +116,29 @@ export async function POST(request: Request) {
     // Image generation is the only provider call of this route, so it is the only place where a
     // provider error can appear: FR-10 logging is applied here, and the catch below therefore only
     // ever sees a failure of the request itself.
+    let referenceJpeg: string | undefined;
+    if (typeof photo === 'string') {
+      try {
+        // Decode a single bounded JPEG and strip metadata before sending it to Gemini.
+        const bytes = await sharp(Buffer.from(photo, 'base64'), { limitInputPixels: 384 * 384 })
+          .resize(384, 384, { fit: 'inside', withoutEnlargement: true })
+          .jpeg()
+          .toBuffer();
+        referenceJpeg = bytes.toString('base64');
+      } catch {
+        return NextResponse.json(
+          { error: await apiText(request, 'invalidRequest') },
+          { status: 400 }
+        );
+      }
+    }
     let generated: Awaited<ReturnType<typeof generateEmojiImage>>;
     try {
       const generation = await runImageAiCall(
         session.user,
         locale,
-        () => generateEmojiImage({ productName, description }),
-        { maxPromptTokens: estimateEmojiPromptTokens(productName, description) }
+        () => generateEmojiImage({ productName, description, branded, referenceJpeg }),
+        { branded, maxPromptTokens: estimateEmojiPromptTokens(productName, description, withPhoto) }
       );
       if (generation instanceof Response) return generation;
       generated = generation;

@@ -40,11 +40,11 @@ OPENAI_API_KEY="your-openai-api-key"
 
 # Optional image model overrides. Leave them unset to use the defaults (see docs/ai.md).
 # Uncomment a line only to switch the model on purpose; copied as they are, they keep the defaults:
-# GOOGLE_IMAGE_MODEL="gemini-3.1-flash-image"        # models.generateContent (sole verified bounded Google model)
+# GOOGLE_IMAGE_MODEL="gemini-3.1-flash-lite-image"   # ordinary products and categories
 # OPENAI_IMAGE_MODEL="gpt-image-2.5-flare"           # images.generate, background transparent
 
 # Deprecated synonym of GOOGLE_IMAGE_MODEL; read only when that variable is unset/empty/whitespace.
-# IMAGEN_MODEL="gemini-3.1-flash-image"
+# IMAGEN_MODEL="gemini-3.1-flash-lite-image"
 
 # Shared monthly monetary cap across all users and instances (UTC month, USD).
 # Unset/empty/whitespace = $10.00 default. "0" or malformed = fail closed (503, AI only).
@@ -101,15 +101,16 @@ independent evidence of the original reservation and whether the UPDATE committe
 ### Image model switch (Vercel)
 
 `GOOGLE_IMAGE_MODEL` and `OPENAI_IMAGE_MODEL` are optional. While `AI_PROVIDER` is unset (or
-anything other than `"gpt-image"`) production uses Google `gemini-3.1-flash-image` through
-`models.generateContent` (`candidateCount: 1`, `maxOutputTokens: 32768`). Setting
+anything other than `"gpt-image"`) the default is `gemini-3.1-flash-lite-image` for ordinary products.
+Branded products use `gemini-nano-banana-3` independently of the ordinary override.
+Check [reservation assumptions](ai.md#image-model-selection) before release. Setting
 `AI_PROVIDER="gpt-image"` (with any `OPENAI_IMAGE_MODEL`, such
 as `gpt-image-2.5-flare`, `gpt-image-2.5-sunburst`, `gpt-image-2`, or `gpt-image-1.5`) is rejected
 fail-closed **before** reserving budget or calling OpenAI because OpenAI `images.generate` lacks a
 documented fixed per-image price or enforceable output-token ceiling; `POST /api/emoji/generate`
 returns `503` (`api.aiQuota.unavailable`), while the Gemini text analysis of smart-create and the
 imports keeps working. Explicit unproven or retired Google
-models (e.g. `gemini-3.1-flash-lite-image`, `imagen-4.0-*`) also fail closed before reservation or SDK dispatch.
+models (e.g. `imagen-4.0-*`) also fail closed before reservation or SDK dispatch.
 
 - Before any change, write down the current values and whether each of `AI_PROVIDER`,
   `GOOGLE_IMAGE_MODEL`, `IMAGEN_MODEL` and `OPENAI_IMAGE_MODEL` is present (no secrets).
@@ -118,7 +119,7 @@ models (e.g. `gemini-3.1-flash-lite-image`, `imagen-4.0-*`) also fail closed bef
 - Model EOL to plan against: `imagen-4.0-*` was retired by Google on 2026-08-17, `gpt-image-1.5` is
   retired by OpenAI on 2026-12-01. `gemini-3.1-flash-image` has no announced shutdown date.
 - Verify the value against the proven allowlist (`SUPPORTED_GOOGLE_IMAGE_MODELS` in
-  `src/lib/ai-pricing.ts`, currently `gemini-3.1-flash-image`) before saving, otherwise generation
+  `src/lib/ai-pricing.ts`) before saving, otherwise generation
   fails with a configuration error naming the variable before budget reservation or SDK dispatch.
 - Three separate actions, do not mix them up:
   - **roll back the configuration**: restore exactly the values written down above and redeploy;

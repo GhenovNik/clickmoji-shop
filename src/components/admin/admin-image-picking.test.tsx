@@ -212,6 +212,16 @@ describe('AC-1 large image view', () => {
     );
   });
 
+  it('keeps the reference optional and only offers it for branded products', () => {
+    renderProductForm(plainProduct);
+    const mode = screen.getByRole('checkbox', { name: 'Брендовый товар' });
+    expect(mode).not.toBeChecked();
+    fireEvent.click(mode);
+    expect(screen.getByLabelText(/Фото упаковки/)).toHaveAttribute('type', 'file');
+    fireEvent.click(mode);
+    expect(screen.queryByLabelText(/Фото упаковки/)).toBeNull();
+  });
+
   it('product form: an AI-generated image shows a preview button that opens the large view', async () => {
     mockFetch([
       {
