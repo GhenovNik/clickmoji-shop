@@ -69,13 +69,14 @@ export default function UserMenu() {
 
   const isAdmin = session.user?.role === 'ADMIN';
 
+  // The links give way when the row is too long for the screen, "Sign out" does not.
   return (
-    <div className="flex items-center gap-2 sm:gap-3">
+    <div className="flex min-w-0 items-center gap-2 sm:gap-3">
       <LanguageSwitcher />
       {isAdmin && (
         <Link
           href="/admin"
-          className="text-xs sm:text-sm bg-purple-600 hover:bg-purple-700 text-white px-2 sm:px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap"
+          className="text-xs sm:text-sm bg-purple-600 hover:bg-purple-700 text-white px-2 sm:px-3 py-1.5 rounded-lg transition-colors min-w-0 truncate"
         >
           {t('nav.admin')}
         </Link>
@@ -84,7 +85,7 @@ export default function UserMenu() {
         href="/account"
         aria-label={t('nav.account')}
         className={cn(
-          'items-center gap-1.5 text-xs sm:text-sm font-medium text-gray-700 hover:text-primary transition-colors whitespace-nowrap',
+          'min-w-0 items-center gap-1.5 text-xs sm:text-sm font-medium text-gray-700 hover:text-primary transition-colors whitespace-nowrap',
           // Below `sm` the bottom navigation already links to the account.
           isMobileNavShown(pathname) ? 'hidden sm:inline-flex' : 'inline-flex'
         )}
@@ -93,11 +94,13 @@ export default function UserMenu() {
         <span className="hidden md:inline max-w-[160px] truncate">
           {session.user?.name || session.user?.email || t('nav.account')}
         </span>
-        <span className="md:hidden">{t('nav.account')}</span>
+        <span className="truncate md:hidden">{t('nav.account')}</span>
       </Link>
       <button
         onClick={() => signOut({ callbackUrl: '/' })}
-        className="text-xs sm:text-sm text-red-600 hover:text-red-700 transition-colors whitespace-nowrap"
+        // The area of a finger. It grows into the gap on the left only: on the right is the margin of
+        // the page, and in landscape the notch.
+        className="-ml-2 min-h-11 min-w-11 shrink-0 pl-2 text-right text-xs sm:text-sm text-red-600 hover:text-red-700 transition-colors whitespace-nowrap"
       >
         {t('nav.logout')}
       </button>

@@ -69,8 +69,9 @@ The reservation is an estimate, not a proven maximum: Google image models have n
 caps the billable output, and the earlier confirmation for `gemini-3.1-flash-image` was withdrawn on
 2026-12-14. No `maxOutputTokens` is sent. A call that costs more than its reservation is recorded in
 full, returns an error and counts against the month, so the calls already in flight can exceed the
-monthly cap. The next call is refused only when the month's spending plus its own reservation no
-longer fits the cap; one call over its reservation does not stop later calls by itself.
+monthly cap. The next call is refused only when the month's spending, the reservations of other
+calls that are still open and its own reservation together exceed the cap (exactly equal still
+passes); one call over its reservation does not stop later calls by itself.
 [Standard rates](https://aistudio.google.com/docs/pricing) per million input and thinking tokens
 are $0.25 and $1.50 for Lite, $1.50 and $7.50 for Nano Banana 3. Reconcile against reported usage.
 
