@@ -275,7 +275,8 @@ describe('the own name (FR-2)', () => {
     expect(await screen.findByText('Боб')).toBeTruthy();
     expect(screen.queryByText('Alice')).toBeNull();
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(document.activeElement).toBe(opener);
+    // The focus is moved by an effect, which can run after the sheet has gone.
+    await waitFor(() => expect(document.activeElement).toBe(opener));
     expect(requests).toEqual([{ method: 'PATCH', url: '/api/account', body: { name: 'Боб' } }]);
     expect(screen.getByText('Name saved.')).toBeTruthy();
     view.switchTo('es');
@@ -338,7 +339,7 @@ describe('sign-in and password (FR-4)', () => {
     type('confirmNewPassword', 'NewPass456');
     submit('newPassword');
     expect(await screen.findByText(messages.en.account.password.success)).toBeTruthy();
-    expect(document.activeElement).toBe(opener);
+    await waitFor(() => expect(document.activeElement).toBe(opener));
     view.switchTo('ru');
     expect(screen.getByText(messages.ru.account.password.success)).toBeTruthy();
   });

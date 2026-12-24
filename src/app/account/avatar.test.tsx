@@ -146,7 +146,8 @@ describe.each(Object.entries(ways))('the choice opened by %s', (way, openChoice)
       { method: 'PATCH', url: '/api/account', body: { avatar: 'cheese' } },
     ]);
     expect(src(opener())).toBe('/avatars/cheese.webp');
-    expect(document.activeElement).toBe(opener());
+    // The focus is moved by an effect, which can run after the new view is on the screen.
+    await waitFor(() => expect(document.activeElement).toBe(opener()));
     // The page behind the sheet has it too.
     if (way !== 'avatar') fireEvent.keyDown(window, { key: 'Escape' });
     expect(src(screen.getByRole('button', { name: text.avatar.change }))).toBe(
@@ -249,5 +250,6 @@ it('keeps the typed name while an avatar is chosen in the profile sheet', async 
   expect(screen.getByText('Alice Cooper')).toBeTruthy();
   const avatar = screen.getByRole('button', { name: text.avatar.change });
   expect(src(avatar)).toBe('/avatars/cheese.webp');
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: text.menu.editProfile }));
+  const row = screen.getByRole('button', { name: text.menu.editProfile });
+  await waitFor(() => expect(document.activeElement).toBe(row));
 });
