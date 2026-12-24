@@ -64,7 +64,6 @@
   },
   "products": {
     "userNotFound": "Usuario no encontrado",
-    "creationLimitReached": "Has alcanzado el límite de productos personalizados ({limit}/{limit}).",
     "nameRequired": "Introduce el nombre del producto",
     "nameTooLong": "El nombre del producto supera el límite de {max} caracteres",
     "invalidCategoryId": "Identificador de categoría no válido",

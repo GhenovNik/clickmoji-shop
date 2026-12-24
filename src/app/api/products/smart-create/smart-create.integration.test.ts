@@ -187,20 +187,28 @@ describe.skipIf(!url)('smart-create on PostgreSQL', () => {
     });
   });
 
-  it('rolls the creation back together with its limit', async () => {
+  it('allows an eleventh product with a single text analysis', async () => {
     await db.user.update({ where: { id: owner }, data: { createdProductsCount: 10 } });
-    answerWith(`Айва${tag}`, `Quince${tag}`);
-    const productName = `айва${tag}`;
+    const suffix = randomTag();
+    answerWith(`Айва${suffix}`, `Quince${suffix}`);
+    const productName = `айва${suffix}`;
     const confirmation = { name: productName, rejected: [] };
-    expect((await create({ productName, confirmation })).status).toBe(403);
-    expect(provider).not.toHaveBeenCalled();
-    expect(await spent(owner)).toEqual({ units: 0, products: 0 });
+    const proposal = await create({ productName, confirmation });
+    expect(proposal.status).toBe(409);
+    const { draft } = await proposal.json();
+    expect(draft).toMatchObject({ nameRu: `Айва${suffix}`, categoryId });
+    expect(
+      (await create({ productName, draft, confirmation: { ...confirmation, draft } })).status
+    ).toBe(200);
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect(await spent(owner)).toEqual({ units: 1, products: 1 });
+    expect(await createdCount()).toBe(11);
   });
 
   const createdCount = async () =>
     (await db.user.findUniqueOrThrow({ where: { id: owner } })).createdProductsCount;
 
-  it('keeps the limit when two confirmed requests for different products run together', async () => {
+  it('counts both when two confirmed requests for different products run together', async () => {
     await db.user.update({ where: { id: owner }, data: { createdProductsCount: 9 } });
     // A shared tag could make the names similar, and the second request would get a choice (409).
     const persimmon = {
@@ -227,10 +235,10 @@ describe.skipIf(!url)('smart-create on PostgreSQL', () => {
       statuses,
       products: (await spent(owner)).products,
       counter: await createdCount(),
-    }).toEqual({ statuses: [200, 403], products: 1, counter: 10 });
+    }).toEqual({ statuses: [200, 200], products: 2, counter: 11 });
   });
 
-  it('gives the limit back when the product insert fails after the increment', async () => {
+  it('rolls back the counter when the product insert fails after the increment', async () => {
     await db.user.update({ where: { id: owner }, data: { createdProductsCount: 5 } });
     const name = `Doomed ${tag}`;
     const doomed = await db.category.create({

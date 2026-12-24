@@ -64,7 +64,6 @@
   },
   "products": {
     "userNotFound": "User not found",
-    "creationLimitReached": "You have used up your custom product limit ({limit}/{limit}).",
     "nameRequired": "Enter the product name",
     "nameTooLong": "Product name is too long: at most {max} characters",
     "invalidCategoryId": "Invalid category ID",

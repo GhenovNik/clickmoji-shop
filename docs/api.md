@@ -180,7 +180,7 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
   for a confirmed name without a draft (see "Existing cards before paid AI" in `docs/ai.md`). Then
   it is limited to 20 requests/hour per user and takes a unit of the daily AI budget and a monthly
   monetary reservation (`403` off, `429` daily used up, `503` monthly cap reached or unreadable
-  budget; no provider call then). Non-admin users are limited by `User.createdProductsCount` and
+  budget; no provider call then). Non-admin users have no lifetime creation cap and
   create user-scoped products, while admins create global products. The route makes no picture and
   does not self-call `/api/emoji/generate` or `/api/emoji/upload`: `emojiOffer` lets the creator
   ask for one through `POST /api/admin/products/pending-emoji`
@@ -267,7 +267,7 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
   `similar`, `split`, `new`,
   `unavailable` (not parsed yet: limit, budget, not configured, a failure before the call), `unknown`
   (a call was started and its result is not there, for example after a `503` or a timeout of the
-  provider; the answer is `200` even when no line was added), `unrecognized`, `limit` (the user may not create more products)
+  provider; the answer is `200` even when no line was added), `unrecognized`.
 - Errors: `503` `IMPORT_SEARCH_FAILED` when a search failed (nothing is written); `409`
   `IMPORT_EXPIRED` for a request older than 24 hours and `IMPORT_REUSED` for the same `requestId`
   with another list, text or choices; `429` with `Retry-After` for a new request of a user with too
