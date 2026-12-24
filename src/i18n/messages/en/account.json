@@ -58,5 +58,14 @@
     "toHome": "Go to home",
     "onlyAdmin": "You can’t delete the only administrator",
     "toLogin": "Sign in again"
+  },
+  "edit": {
+    "saving": "Saving...",
+    "saved": "Name saved.",
+    "nameIssue": {
+      "required": "Enter a name",
+      "tooLong": "The name is too long: {max} characters at most",
+      "controlCharacter": "Remove the control characters from the name"
+    }
   }
 }

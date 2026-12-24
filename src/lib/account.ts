@@ -61,6 +61,28 @@ export async function getAccountProfile(userId: string) {
   };
 }
 
+export type ChangeNameResult =
+  { status: 'updated' } | { status: 'not_found' } | { status: 'guest_account' };
+
+export async function changeAccountName(params: {
+  userId: string;
+  name: string;
+}): Promise<ChangeNameResult> {
+  const { userId, name } = params;
+  // The guest condition is part of the write, so a row cannot change its kind in between.
+  const updated = await prisma.user.updateMany({
+    where: { id: userId, isGuest: false },
+    data: { name },
+  });
+  if (updated.count > 0) return { status: 'updated' };
+
+  const stillExists = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true },
+  });
+  return stillExists ? { status: 'guest_account' } : { status: 'not_found' };
+}
+
 export type ChangePasswordResult =
   | { status: 'updated' }
   | { status: 'not_found' }

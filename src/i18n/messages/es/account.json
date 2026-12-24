@@ -58,5 +58,14 @@
     "toHome": "Ir al inicio",
     "onlyAdmin": "No puedes eliminar al único administrador",
     "toLogin": "Volver a iniciar sesión"
+  },
+  "edit": {
+    "saving": "Guardando…",
+    "saved": "Nombre guardado.",
+    "nameIssue": {
+      "required": "Introduce un nombre",
+      "tooLong": "El nombre es demasiado largo: {max} caracteres como máximo",
+      "controlCharacter": "Quita del nombre los caracteres de control"
+    }
   }
 }

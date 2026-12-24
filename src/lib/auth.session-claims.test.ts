@@ -119,9 +119,17 @@ describe('session refresh keeps the initial subject and issuance claim', () => {
     // The refresh resolves the row by id only; it never looks the account up by email.
     expect(doubles.findUniqueUser).toHaveBeenCalledWith({
       where: { id: USER_ID },
-      select: { id: true, role: true, email: true, isGuest: true, createdAt: true },
+      select: { id: true, role: true, email: true, name: true, isGuest: true, createdAt: true },
     });
     expect(doubles.findUniqueUser.mock.calls.every(([arg]) => !('email' in arg.where))).toBe(true);
+  });
+
+  it('takes the name of the refreshed session from the row, also after it was changed', async () => {
+    const token = { id: USER_ID, sub: USER_ID, name: 'Old name', sessionIssuedAt: ISSUED_AT };
+    doubles.findUniqueUser.mockResolvedValue({ ...dbRow(), name: 'New name' });
+    expect(await runJwt({ token })).toMatchObject({ name: 'New name' });
+    doubles.findUniqueUser.mockResolvedValue({ ...dbRow(), name: null });
+    expect((await runJwt({ token })).name).toBeNull();
   });
 
   it('keeps the issuance claim across an encode/decode round trip', async () => {
