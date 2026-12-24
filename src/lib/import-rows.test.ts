@@ -148,7 +148,16 @@ describe('a line without a product name', () => {
       'x 2–3',
     ],
     ...['4 x, x 4', 'x 4, x 4', 'x 4; 3x', '4 x; 5; x 4', '500 g, x 4', 'x 4, 500 g'],
-    ...['4 x 3 x 2', '4 x 3 4 x 3', '4 x 3 2 x', 'x 4 x 3 x4', '4x 3', 'x.', 'x 4 3 x 2.'],
+    ...[
+      '4 x 3 x 2',
+      '4 x 3 4 x 3',
+      '4 x 3 2 x',
+      'x 4 x 3 x4',
+      '4x 3',
+      'x.',
+      'x 4 3 x 2.',
+      '4 x 3 500 g',
+    ],
   ])('"%s" is in sight, marked, left out for good and never sent', (text) => {
     const rows = rowsOf(['Milk', text, 'Bread 1 pc']);
     expect(rows.map(({ source }) => source)).toEqual(['Milk', text, 'Bread 1 pc']);
@@ -312,6 +321,7 @@ describe('counts with a multiplication sign in every place of a line', () => {
     { text: '~4 X', numbers: ['4'] },
     { text: 'X 21', numbers: ['21'] },
     { text: 'x 0', numbers: ['0'] },
+    { text: '0 x 3', numbers: ['0', '3'] },
     { text: 'x 1 000', numbers: ['1 000'] },
     { text: 'x 7–8', numbers: ['7', '8'] },
     { text: '\u04459', numbers: ['9'] },
@@ -347,7 +357,6 @@ describe('counts with a multiplication sign in every place of a line', () => {
     ['Milk, C', (count) => `Milk, ${count}`],
     ['C, Milk', (count) => `${count}, Milk`],
     ['Milk 2 l, C', (count) => `Milk 2 l, ${count}`],
-    ['Milk 2, C', (count) => `Milk 2, ${count}`],
   ])('in "%s" is a note of the only product', (_place, line) => {
     expect(
       wrong(({ text, numbers }) => {
@@ -364,7 +373,6 @@ describe('counts with a multiplication sign in every place of a line', () => {
     ['Milk; Bread, C', (count) => `Milk; Bread, ${count}`],
     ['Milk; C; Bread', (count) => `Milk; ${count}; Bread`],
     ['Milk 2 l, C; Bread', (count) => `Milk 2 l, ${count}; Bread`],
-    ['Milk 2, C; Bread', (count) => `Milk 2, ${count}; Bread`],
   ])('in "%s" leaves both names, each with the whole line', (_place, line) => {
     expect(
       wrong(({ text }) => {

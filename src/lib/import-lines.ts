@@ -131,21 +131,21 @@ const MISREAD_WORD = /\p{L}\d+\p{L}|(?=\p{L}*\p{Script=Latin})(?=\p{L}*\p{Script
 /** "Neck of pork": the word between a cut and its animal. */
 const LINK = /^(?:of|del?)$/iu;
 const HAS_LETTER = /\p{L}/u;
-// Counts with a multiplication sign (Latin or Cyrillic) and nothing else: "4 x", "2–3 x", "x 4", "x4", a
-// lone "x", "4 x 3", or several with a gap or a comma between them. Any other form may be a name:
-// "X-100", "X/2", "4x4", "x86-64". So may a capital sign with a number right behind it, "X5".
-const NUMBER = `(?:[~≈]\\s*)?${ONE_NUMBER}`;
-const TIMES_NUMBER = `${NUMBER}(?:\\s*[-–—]\\s*${ONE_NUMBER})?`;
+// Numbers and multiplication signs (Latin or Cyrillic) and nothing else, with gaps between them: "4 x",
+// "2–3 x", "x 4", a lone "x", "4 x 3 x 2". A sign may stand right behind a number and a small one right
+// before it: "4x", "x4". Any other form may be a name: "X-100", "X/2", "X5", "4x4", "x86-64".
 const TIMES = '[xX×\u0445\u0425]';
-// A count can be read in one way only; with two, a line of many counts would take forever.
-const ONE_TIMES = `(?:${TIMES_NUMBER}\\s*${TIMES}\\.?|(?:${TIMES}\\s+${TIMES_NUMBER}|[x×\u0445]${NUMBER})\\.?|${TIMES})`;
-const TWO_TIMES = `${TIMES_NUMBER}\\s+${TIMES}\\s+${TIMES_NUMBER}\\.?`;
-const ONLY_TIMES = new RegExp(
-  `^(?:${ONE_TIMES}(?:[\\s,;]+${ONE_TIMES})*|${TWO_TIMES})[\\s,;]*$`,
-  'u'
-);
+/** Stands for a number, so that a text of many numbers can be read in one way only. */
+const NUMBER = '\uE002';
+const NUMBERS = new RegExp(ONE_NUMBER, 'gu');
+const NUMBER_OR_RANGE = `(?:[~≈] ?)?${NUMBER}(?: ?[-–—] ?${NUMBER})?`;
+const TIMES_WORD = `(?:${NUMBER_OR_RANGE}${TIMES}?|${TIMES}|[x×\u0445](?:[~≈] ?)?${NUMBER})\\.?`;
+const ONLY_TIMES = new RegExp(`^(?=.*${TIMES})${TIMES_WORD}(?:[ ,;]+${TIMES_WORD})*[ ,;]*$`, 'u');
+/** "x 4" and "x4": behind a name `countsOf` reads all of it. */
+const TIMES_COUNT = new RegExp(`^${TIMES} ?(${NUMBER_OR_RANGE})\\.?$`, 'u');
 /** The words of a line are read without wide gaps, which would also make the patterns slow. */
 const readable = (text: string) => text.replace(LIST_MARKER, '').replace(/\s+/g, ' ');
+const timesOf = (text: string) => readable(text).replace(NUMBERS, NUMBER);
 
 // A line is read once. Every piece of it (a quantity, a bracket, "to taste", a misread number, a link)
 // is a range of the line, and the name and the note are put together from ranges in the order they
@@ -185,6 +185,8 @@ type Quantity = TextRange & {
   joined?: 'ahead' | 'behind';
   /** "3 in 1", "7 Up 2": by its look a part of the name; the catalogue may say otherwise. */
   own?: true;
+  /** A piece of its own, "4 x 3" of "Milk, 4 x 3": no number of it is a part of the name. */
+  apart?: true;
 };
 type Pieces = {
   mask: string;
@@ -220,21 +222,30 @@ function piecesOf(line: string): Pieces {
     measured.map(({ start, stop }) => ({ start, end: stop })),
     TAKEN
   );
-  // "Milk; 4 x": a piece of its own is a quantity.
-  const times = separated(line, 0).filter(({ start, end }) =>
-    ONLY_TIMES.test(readable(line.slice(start, end)))
-  );
-  // Behind a name the end of "Milk, x 4" is a bare count, which `countsOf` finds.
+  // "Milk; 4 x", "Milk; 4 x 3 500 g": a piece of its own is a quantity. Not "x 500 g", where nothing
+  // tells what the sign is.
+  const left = line.replace(/[^]/g, (sign, at) => (mask[at] === TAKEN ? ' ' : sign));
+  const times = separated(line, 0).filter(({ start, end }) => {
+    const text = timesOf(left.slice(start, end));
+    const isWhole = left.slice(start, end) === line.slice(start, end);
+    return ONLY_TIMES.test(text) && (isWhole || text.includes(NUMBER));
+  });
+  // Only the end of "Milk, x 4" is left to `countsOf`, when it takes the number for a count.
   const last = times.at(-1);
-  const { end } = within(mask, { start: 0, end: mask.length }, NAME_EDGE);
-  if (last && last.end >= end && /\p{N}/u.test(mask[end - 1] ?? '')) {
-    const before = cover(mask, times.slice(0, -1), TAKEN).slice(0, last.start);
-    if (HAS_LETTER.test(before)) times.pop();
+  if (last && TIMES_COUNT.test(timesOf(line.slice(last.start, last.end)))) {
+    const before = within(cover(mask, times, TAKEN), { start: 0, end: last.start }, NAME_EDGE);
+    const name = mask.slice(before.start, before.end);
+    const count = line.slice(last.start, last.end).replace(/^[^\p{N}]+|\.$/gu, '');
+    const isEnd = within(mask, { start: last.end, end: mask.length }, NAME_EDGE);
+    if (isEnd.start === isEnd.end && HAS_LETTER.test(name) && isCount(name, count)) times.pop();
   }
   mask = cover(mask, times, TAKEN);
+  const alone = ({ start }: TextRange) =>
+    !times.some((piece) => start >= piece.start && start < piece.end);
   const quantities = [
-    ...[...times, ...bars].map((range) => ({ ...range, stop: range.end })),
-    ...measured,
+    ...times.map((range) => ({ ...range, stop: range.end, apart: true as const })),
+    ...bars.filter(alone).map((range) => ({ ...range, stop: range.end })),
+    ...measured.filter(alone),
   ];
   const outside = brackets.filter(
     ({ start }) => !quantities.some((quantity) => start >= quantity.start && start < quantity.end)
@@ -246,7 +257,7 @@ function piecesOf(line: string): Pieces {
     misread,
     barred: held.search(BARRED) >= 0,
     quantities,
-    notes: [...tastes, ...inside],
+    notes: [...tastes.filter(alone), ...inside],
   };
 }
 
@@ -317,7 +328,10 @@ function countsOf(line: string, { mask, quantities }: Pieces) {
     counts.push({ ...first, ...(!counted && { own: true as const }) }, ...second);
     return counted;
   };
-  for (const quantity of quantities) add(quantity, mask.slice(0, quantity.start), false);
+  for (const quantity of quantities) {
+    if (quantity.apart) counts.push(quantity);
+    else add(quantity, mask.slice(0, quantity.start), false);
+  }
 
   let name = within(mask, { start: 0, end: mask.length }, NAME_EDGE);
   const first = mask.slice(name.start, name.end).match(LEADING_COUNT);
@@ -613,7 +627,7 @@ const namesProduct = (piece: string) =>
 const SEPARATORS = new RegExp(`^[\\p{P}\\p{Z}\\p{C}=~\u2500-\u257F${BULLETS}]*$`, 'u');
 /** "2 |", "500 g", "x": a number or a sign without a product; the window shows such a line as left out. */
 export const isWithoutProduct = (text: string) =>
-  (/[\p{N}\p{S}]/u.test(text) || ONLY_TIMES.test(readable(text))) &&
+  (/[\p{N}\p{S}]/u.test(text) || ONLY_TIMES.test(timesOf(text))) &&
   !SEPARATORS.test(text) &&
   !namesProduct(text);
 
