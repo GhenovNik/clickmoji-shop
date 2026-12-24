@@ -5,8 +5,17 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { getProviders, signOut, useSession } from 'next-auth/react';
 import { useTranslations } from 'next-intl';
-import { ChevronRight, KeyRound, PencilLine, Share2, Trash2, type LucideIcon } from 'lucide-react';
+import {
+  Camera,
+  ChevronRight,
+  KeyRound,
+  PencilLine,
+  Share2,
+  Trash2,
+  type LucideIcon,
+} from 'lucide-react';
 import AccessSheet from '@/components/account/AccessSheet';
+import AvatarSheet from '@/components/account/AvatarSheet';
 import DeleteAccountSheet from '@/components/account/DeleteAccountSheet';
 import EditProfileSheet from '@/components/account/EditProfileSheet';
 import ShareSheet from '@/components/account/ShareSheet';
@@ -16,12 +25,18 @@ import {
   type AccountError,
 } from '@/components/account/account-errors';
 import type { AccountProfile } from '@/components/account/account-profile';
+import { Avatar } from '@/components/ui/Avatar';
 import { openModalFromTrigger } from '@/components/ui/Modal';
 import { cn } from '@/lib/utils';
 import { useRefreshSession } from '@/providers/SessionRefresh';
 
-type SheetName = 'edit' | 'access' | 'share' | 'delete';
-type SavedNotice = 'name' | 'password';
+type SheetName = 'avatar' | 'edit' | 'access' | 'share' | 'delete';
+type SavedNotice = 'avatar' | 'name' | 'password';
+const SAVED_TEXTS = {
+  avatar: 'avatar.saved',
+  name: 'edit.saved',
+  password: 'password.success',
+} as const satisfies Record<SavedNotice, string>;
 
 // `?google=` of the return from Google (src/lib/auth.ts) and the message of each refusal.
 const GOOGLE_REFUSALS = {
@@ -235,6 +250,10 @@ export default function AccountPage() {
   // Anybody can write `?google=linked` into a link; the profile says whether it is true.
   const googleLinked = googleResult === 'linked' && profile.hasGoogle;
   const name = profile.name?.trim();
+  const showSavedAvatar = (image: string) => {
+    setProfile({ ...profile, image });
+    setSaved('avatar');
+  };
 
   return (
     <div className="wrap-long-words mx-auto max-w-[480px] py-5">
@@ -242,19 +261,40 @@ export default function AccountPage() {
         {t('page.title')}
       </h1>
 
-      <div className="mb-6 mt-4">
-        <p className="hyphens-none font-heading text-[1.3125rem] font-semibold leading-snug text-foreground">
-          {name || t(profile.isGuest ? 'profile.signInMethodGuest' : 'menu.nameMissing')}
-        </p>
-        {/* An address must not get a hyphen that is not part of it. */}
-        <p
-          className={cn(
-            'text-[0.9375rem] text-muted-foreground',
-            !profile.isGuest && 'hyphens-none'
-          )}
-        >
-          {profile.isGuest ? t('page.guestSubtitle') : profile.email}
-        </p>
+      <div className="mb-6 mt-4 flex items-center gap-[12px]">
+        {profile.isGuest ? (
+          <Avatar userId={profile.id} image={profile.image} className="size-[68px]" />
+        ) : (
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            aria-label={t('avatar.change')}
+            onClick={openModalFromTrigger(() => setSheet('avatar'))}
+            className={cn(
+              CLEAR_OF_BARS,
+              'relative shrink-0 rounded-full pr-[3px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary'
+            )}
+          >
+            <Avatar userId={profile.id} image={profile.image} className="size-[68px]" />
+            <span className="absolute bottom-0 right-0 flex size-[27px] items-center justify-center rounded-full border-2 border-white bg-primary text-primary-foreground">
+              <Camera size={15} aria-hidden="true" />
+            </span>
+          </button>
+        )}
+        <div className="min-w-0 flex-1">
+          <p className="hyphens-none font-heading text-[1.3125rem] font-semibold leading-snug text-foreground">
+            {name || t(profile.isGuest ? 'profile.signInMethodGuest' : 'menu.nameMissing')}
+          </p>
+          {/* An address must not get a hyphen that is not part of it. */}
+          <p
+            className={cn(
+              'text-[0.9375rem] text-muted-foreground',
+              !profile.isGuest && 'hyphens-none'
+            )}
+          >
+            {profile.isGuest ? t('page.guestSubtitle') : profile.email}
+          </p>
+        </div>
       </div>
 
       {!profile.isGuest && (
@@ -272,7 +312,7 @@ export default function AccountPage() {
             )}
             {saved && (
               <p className="mb-4 rounded-2xl bg-green-50 px-4 py-3 text-green-800">
-                {t(saved === 'name' ? 'edit.saved' : 'password.success')}
+                {t(SAVED_TEXTS[saved])}
               </p>
             )}
           </div>
@@ -347,10 +387,21 @@ export default function AccountPage() {
       </div>
 
       {sheet === 'share' && <ShareSheet onClose={closeSheet} />}
+      {!profile.isGuest && sheet === 'avatar' && (
+        <AvatarSheet
+          profile={profile}
+          onClose={closeSheet}
+          onSaved={(image) => {
+            showSavedAvatar(image);
+            closeSheet();
+          }}
+        />
+      )}
       {!profile.isGuest && sheet === 'edit' && (
         <EditProfileSheet
           profile={profile}
           onClose={closeSheet}
+          onAvatarSaved={showSavedAvatar}
           onSaved={(savedName) => {
             setProfile({ ...profile, name: savedName });
             setSaved('name');

@@ -12,6 +12,7 @@ const SERVER_ERROR_CODES = [
   'INCORRECT_CURRENT_PASSWORD',
   'CURRENT_PASSWORD_REQUIRED',
   'CONFIRMATION_REQUIRED',
+  'AVATAR_INVALID',
   'GUEST_ACCOUNT',
   'GUEST_PROFILE',
   'LAST_ADMIN',
@@ -87,6 +88,8 @@ export function useAccountErrorText() {
         return t('password.currentRequired');
       case 'CONFIRMATION_REQUIRED':
         return tApi('account.deleteConfirmationRequired', { word: t('delete.phraseWord') });
+      case 'AVATAR_INVALID':
+        return t('avatar.invalid');
       case 'GUEST_ACCOUNT':
         return tApi('account.guestDeleteForbidden');
       case 'GUEST_PROFILE':
