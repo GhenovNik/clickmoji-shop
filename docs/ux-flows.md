@@ -57,6 +57,23 @@
 6. Lines with an exact card are added at once; AI reads the rest and proposes new products
 7. Choose a card or confirm a new product for each line that still waits
 
+## Account
+
+1. Open the account page: the name, the email and a list of actions. No form is open
+2. "Edit profile" changes the name; the email and the date of registration are shown only
+3. "Sign-in and password" changes the password and links Google. An account that signs in with
+   Google only reads that it has no separate password. The answer of Google (linked or refused) is
+   shown on the page after the return, nothing has to be opened
+4. "Share ClickMoji" shows a QR code of the public address, drawn on the device, the system menu
+   where the browser has one, and a copy button. The address never contains the open page or a list
+5. "Delete account" asks for the password, or for a typed word when there is none. The cross,
+   Cancel, Escape and a press outside send nothing and drop what was typed. The only administrator
+   reads the reason instead of the button
+6. A guest sees "Create account" and the sharing
+
+Every action opens its own bottom sheet. An error stays in its sheet, a success is shown on the
+page; both follow the language switch.
+
 ## E2E smoke contract
 
 1. Public catalog can be browsed without signing in
