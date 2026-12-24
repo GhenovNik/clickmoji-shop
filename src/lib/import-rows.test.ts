@@ -112,7 +112,7 @@ describe('when the text does not tell which of the equal lines is gone', () => {
 
 describe('a line without a letter', () => {
   it('that is a temperature or a time is shown as left out and never sent', () => {
-    const rows = rowsOf(['180°', '1:20', '180º', '---', '12', 'Milk 2 l']);
+    const rows = rowsOf(['180°', '1:20', '180º', '---', 'Milk 2 l']);
     expect(rows.map(({ source }) => source)).toEqual(['180°', '1:20', '180º', 'Milk 2 l']);
     for (const only of [false, true]) {
       const shown = showRows(rows, only);
@@ -121,6 +121,53 @@ describe('a line without a letter', () => {
     }
     const back = rows.map((row) => ({ ...row, decided: 'in' as const }));
     expect(texts(back)).toEqual(['Milk 2 l']);
+  });
+});
+
+// Stage 3, FR-4.
+describe('a line without a product name', () => {
+  it.each(['2 |', '12', '½', '500 g', '2 шт', '2 uds', '|', '🥛', '2 |, 500 g'])(
+    '"%s" is in sight, marked, left out for good and never sent',
+    (text) => {
+      const rows = rowsOf(['Milk', text, 'Bread 1 pc']);
+      expect(rows.map(({ source }) => source)).toEqual(['Milk', text, 'Bread 1 pc']);
+      const back = rows.map((row) => ({ ...row, decided: 'in' as const }));
+      for (const only of [false, true]) {
+        for (const all of [rows, back]) {
+          const shown = showRows(all, only);
+          expect(shown[1]).toMatchObject({ out: true, check: true });
+          expect(rowsToSend(shown)).toEqual([{ text: 'Milk' }, { text: 'Bread 1 pc' }]);
+        }
+      }
+    }
+  );
+
+  it.each(['---', '=====', '* * *', '…', '•', '☐', '───', ',;', '  '])(
+    '"%s" is only a separator and is not shown',
+    (text) => {
+      expect(rowsOf(['Milk', text, 'Bread']).map(({ source }) => source)).toEqual([
+        'Milk',
+        'Bread',
+      ]);
+    }
+  );
+
+  it('becomes a product when it is edited, or when a card says that it is one', () => {
+    const rows = rowsOf(['2 |', '7 Sticks']);
+    expect(sent(edit(rows, { 0: 'Milk 2 l' }))).toEqual([{ text: 'Milk 2 l' }]);
+    const card = productCard('sticks', '7 Sticks', '7 Sticks');
+    expect(sent([rows[0], { ...rows[1], card }])).toEqual([
+      { text: '7 Sticks', choice: { pick: { productId: 'sticks', variantId: null } } },
+    ]);
+  });
+
+  it('does not change what the rules say about its neighbours', () => {
+    const verdicts = (lines: string[]) =>
+      showRows(rowsOf(lines), true)
+        .filter(({ source }) => source !== '2 |')
+        .map(({ out, check }) => [out, check]);
+    const recipe = ['Borscht', 'Beetroot 2 pcs', 'Cabbage 500 g', 'Chop the cabbage.'];
+    expect(verdicts(recipe.toSpliced(2, 0, '2 |'))).toEqual(verdicts(recipe));
   });
 });
 

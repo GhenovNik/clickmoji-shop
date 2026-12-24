@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { locales, type Locale } from '@/i18n/config';
@@ -227,7 +227,7 @@ describe.each(locales)('the rows of a recipe in %s', (locale) => {
 
   it('says so when no line names a product, or no row is left', () => {
     const { copy, press, rows, pressIn, review } = open(locale);
-    review('---\n12');
+    review('---\n* * *');
     expect(screen.getByRole('alert')).toHaveTextContent(copy.noLines);
     review(recipe.milk);
     pressIn(rows()[0], copy.leaveOut);
@@ -421,6 +421,40 @@ describe('a row', () => {
     expect(sent()[0].text).toBe('Milk 2 l');
   });
 
+  it.each(locales)('without a product stays in sight until it is edited (%s)', async (locale) => {
+    const { copy, rows, press, pressIn, edit, review, onlyIngredients } = open(locale);
+    review('Milk\n2 |\nBread 1 pc\n180°\n---');
+    for (const _mode of ['all the lines', 'only the ingredients']) {
+      expect(rows()).toHaveLength(4);
+      expect(rows()[1]).toHaveTextContent(`2 | (${copy.leftOut})`);
+      expect(rows()[1]).toHaveTextContent(copy.noProduct);
+      expect(within(rows()[1]).getAllByRole('button')).toHaveLength(1);
+      expect(rows()[3]).not.toHaveTextContent(copy.noProduct);
+      onlyIngredients();
+    }
+    // The editor stays open while there is no name yet.
+    pressIn(rows()[1], copy.editRow);
+    edit(rows()[1], '2 | k');
+    edit(rows()[1], '2 |');
+    edit(rows()[1], '2');
+    pressIn(rows()[1], copy.editDone);
+    expect(rows()[1]).toHaveTextContent(`2 (${copy.leftOut})`);
+    press(copy.import);
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0].text).toBe('Milk\nBread 1 pc');
+    cleanup();
+
+    const again = open(locale);
+    again.review('Milk\n2 |');
+    again.pressIn(again.rows()[1], copy.editRow);
+    again.edit(again.rows()[1], 'Kefir 2 l');
+    expect(again.rows()[1]).toHaveTextContent('Kefir — 2 l');
+    expect(again.rows()[1]).not.toHaveTextContent(copy.noProduct);
+    again.press(copy.import);
+    await waitFor(() => expect(sent()).toHaveLength(2));
+    expect(sent()[1].text).toBe('Milk\nKefir 2 l');
+  });
+
   it('that may be misread shows the original and stays marked with the ingredients only', () => {
     const { rows, onlyIngredients, review } = open('en');
     review('Milk 2 |\nEggs 10');
@@ -451,5 +485,139 @@ describe('a row', () => {
     expect(await take('Свинина(?! \\()')).toBe('Свинина — шея, 600 г');
     pressIn(rows()[0], copy.withoutCard);
     expect(rows()[0]).toHaveTextContent('Свиная шея — 600 г');
+  });
+});
+
+// Stage 3, FR-1 and FR-2: a piece without a name belongs to nobody for sure.
+describe('a line with a piece without a name', () => {
+  const text = 'Milk 2 l; 500 g, Sugar';
+
+  it.each(locales)('says so, and is one product when the person says so (%s)', async (locale) => {
+    const { copy, rows, pressIn, press, review } = open(locale);
+    review(text);
+    await waitFor(() => expect(rows()[0]).not.toHaveTextContent(copy.divisionChecking));
+    expect(rows()[0]).toHaveTextContent(copy.sharedLine);
+    pressIn(rows()[0], copy.splitSingle);
+    expect(rows()[0]).not.toHaveTextContent(copy.sharedLine);
+    press(copy.import);
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0]).toMatchObject({ text, choices: [{ line: 0, single: true }] });
+  });
+
+  it('is not marked when the catalog has all of it', async () => {
+    found = [productCard('set', 'Набор', 'Set', 'exact')];
+    const { copy, rows, review } = open('en');
+    review(text);
+    await waitFor(() => expect(rows()[0]).toHaveTextContent(copy.fromCatalog));
+    expect(rows()[0]).not.toHaveTextContent(copy.sharedLine);
+  });
+
+  it('is sent once for all its products, so a long line can be divided', async () => {
+    const names = Array.from({ length: 25 }, (_, index) => `Product${'x'.repeat(index)}`);
+    const long = `500 g; ${names.join(', ')}`;
+    expect(long.length * names.length).toBeGreaterThan(MAX_IMPORT_TEXT_CHARS);
+    const { copy, rows, pressIn, press, review } = open('en');
+    review(`${long}\nMilk`);
+    pressIn(rows()[0], copy.splitParts);
+    expect(rows()).toHaveLength(26);
+    pressIn(rows()[1], copy.leaveOut);
+    press(copy.import);
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0].text).toBe(`${long}\nMilk`);
+    expect(sent()[0].choices).toEqual(
+      names.flatMap((_, part) => (part === 1 ? [] : [{ line: 0, part }]))
+    );
+  });
+
+  it('typed twice is two lines', async () => {
+    const { copy, rows, pressIn, press, review } = open('en');
+    review(`${text}\n${text}`);
+    pressIn(rows()[0], copy.splitParts);
+    pressIn(rows()[2], copy.splitParts);
+    press(copy.import);
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0]).toMatchObject({
+      text: `${text}\n${text}`,
+      choices: [0, 1].flatMap((line) => [0, 1].map((part) => ({ line, part }))),
+    });
+  });
+
+  it('that names every product divides into lines of their own, as before', async () => {
+    const { copy, rows, pressIn, press, review } = open('en');
+    review('Milk 2 l; Bread 1 pc');
+    expect(rows()[0]).not.toHaveTextContent(copy.sharedLine);
+    pressIn(rows()[0], copy.splitParts);
+    press(copy.import);
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0].text).toBe('Milk 2 l\nBread 1 pc');
+    expect(sent()[0].choices).toBeUndefined();
+  });
+});
+
+// Stage 3, FR-7.
+describe('AC-6: a hint for a part of a line', () => {
+  const text = 'salt, sea';
+  const part = productCard('sea', 'Морская', 'Sea');
+  const whole = productCard('salt', 'Соль, морская', 'Sea salt');
+  /** The search of the whole line waits for the test; the one of a part answers at once. */
+  const hold = () => {
+    const waiting: Array<(answer: Response) => void> = [];
+    network.mockImplementation(async (url: string) => {
+      const term = new URL(url, 'http://localhost').searchParams.get('q')?.toLowerCase();
+      if (term !== text) return Response.json(term === 'sea' ? [part] : []);
+      return new Promise<Response>((resolve) => waiting.push(resolve));
+    });
+    return async (answer: () => Response) => {
+      await waitFor(() => expect(waiting.length).toBeGreaterThan(0));
+      for (const resolve of waiting.splice(0)) resolve(answer());
+    };
+  };
+  const start = () => {
+    const window = open('en');
+    window.review(text);
+    window.pressIn(window.rows()[0], window.copy.editRow);
+    const field = screen.getByLabelText<HTMLInputElement>(window.copy.editLabel);
+    field.setSelectionRange(text.length, text.length);
+    fireEvent.select(field);
+    return window;
+  };
+  const hint = () => screen.queryByRole('button', { name: /^Sea(?! salt)/ });
+  const askedForPart = () =>
+    waitFor(() => expect(network.mock.calls.some(([url]) => /[?&]q=sea&/i.test(url))).toBe(true));
+  /** Time for an answer to reach the screen. */
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+
+  it('is not offered while the whole line is looked for, nor after that search fails', async () => {
+    const answer = hold();
+    start();
+    await askedForPart();
+    await settle();
+    expect(hint()).toBeNull();
+    await answer(() => Response.json({}, { status: 500 }));
+    await screen.findByText(new RegExp(messages.en.catalog.shared.searchFailed));
+    await settle();
+    expect(hint()).toBeNull();
+  });
+
+  it('is not offered when the catalog has the whole line', async () => {
+    const answer = hold();
+    const { rows, copy } = start();
+    await askedForPart();
+    await settle();
+    expect(hint()).toBeNull();
+    await answer(() => Response.json([whole]));
+    fireEvent.click(await screen.findByRole('button', { name: /^Sea salt/ }));
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toHaveTextContent(copy.fromCatalog);
+  });
+
+  it('is offered once the catalog says that it has no such line', async () => {
+    const answer = hold();
+    const { rows } = start();
+    await askedForPart();
+    await answer(() => Response.json([]));
+    await waitFor(() => expect(hint()).toBeVisible());
+    fireEvent.click(hint()!);
+    expect(rows()).toHaveLength(2);
   });
 });

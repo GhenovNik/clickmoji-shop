@@ -51,7 +51,7 @@ describe('parseImportLine (AGE-1979, FR-9)', () => {
   });
 
   it('reads a part the same way when it becomes a line of its own', () => {
-    for (const part of parseImportLine('молоко, 2 шт; хлеб 1,5 кг; сыр').parts) {
+    for (const part of parseImportLine('молоко 2 шт; хлеб 1,5 кг; сыр').parts) {
       expect(parseImportLine(part.text)).toEqual({ ...part, parts: [] });
     }
   });
