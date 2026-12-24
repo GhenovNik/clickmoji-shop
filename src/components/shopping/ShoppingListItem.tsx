@@ -118,7 +118,8 @@ export default function ShoppingListItem({
       className={cn(
         'relative group grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1 min-h-14 px-2 py-1 rounded-xl bg-white border border-border/50 shadow-sm transition-colors',
         item.isPurchased && 'bg-green-50/80 border-green-100',
-        view === 'grid' && 'px-1',
+        // A tile leaves little for the name: the areas of the buttons have their own free edges.
+        view === 'grid' && 'gap-x-0 pl-1 pr-0 max-[340px]:pl-0.5',
         view === 'grid' && isNoteExpanded && 'col-span-full',
         busy && 'ring-2 ring-primary/40'
       )}
@@ -134,7 +135,7 @@ export default function ShoppingListItem({
           src={imageUrl}
           alt={productName}
           size={32}
-          className={cn('w-8 h-8', view === 'grid' && 'w-6 h-6')}
+          className={cn('w-8 h-8', view === 'grid' && 'mr-0.5 w-6 h-6 max-[340px]:size-5')}
         />
       </div>
 
@@ -144,7 +145,13 @@ export default function ShoppingListItem({
           item.note && !isNoteExpanded && !isEditingNote ? 'self-end' : 'row-span-2'
         )}
       >
-        <div className="flex items-center gap-1 min-w-0">
+        <div
+          className={cn(
+            'flex items-center gap-1 min-w-0',
+            // No room for both on one line: the variant goes under the name.
+            view === 'grid' && 'flex-wrap gap-y-0'
+          )}
+        >
           <LocalizedName
             names={namesOf(item.product)}
             locale={locale}
@@ -152,8 +159,10 @@ export default function ShoppingListItem({
             // so a note row with an English line stays within the 64px compact row.
             className={cn('min-w-0', view === 'list' && 'leading-5')}
             primaryClassName={cn(
-              'block font-bold text-base leading-5 truncate transition-all duration-300',
-              view === 'grid' && 'text-xs leading-4',
+              'font-bold transition-colors duration-300',
+              view === 'grid'
+                ? 'text-xs leading-4 line-clamp-3 hyphens-auto [overflow-wrap:anywhere] max-[340px]:text-[11px] max-[340px]:tracking-tight'
+                : 'block text-base leading-5 truncate',
               item.isPurchased ? 'line-through text-muted-foreground' : 'text-foreground'
             )}
             secondaryClassName={cn(
@@ -163,8 +172,18 @@ export default function ShoppingListItem({
             )}
           />
           {item.variant?.name && (
-            <span className="max-w-1/2 truncate text-[10px] bg-secondary/10 text-foreground px-1.5 py-0.5 rounded-full font-bold">
-              <LocalizedName names={namesOf(item.variant)} locale={locale} />
+            <span
+              className={cn(
+                'truncate text-[10px] bg-secondary/10 text-foreground px-1.5 py-0.5 rounded-full font-bold',
+                view === 'grid' ? 'max-w-full' : 'max-w-1/2'
+              )}
+            >
+              <LocalizedName
+                names={namesOf(item.variant)}
+                locale={locale}
+                primaryClassName={view === 'grid' ? 'block truncate' : undefined}
+                secondaryClassName={view === 'grid' ? 'truncate' : undefined}
+              />
             </span>
           )}
         </div>
