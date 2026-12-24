@@ -1459,10 +1459,24 @@ describe('F7 malformed list GET page regressions (AGE-1649)', () => {
     control.queueResponse('GET', listUrl, () => Response.json({ id: 'list-1', name: 'Покупки' }));
     control.queueResponse('GET', listUrl, () => Response.json({ error: 'boom' }, { status: 500 }));
     await act(async () => {
-      await retryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
+      await retryClient.refetchQueries({ queryKey: queryKeys.list('list-1') });
     });
 
     expect(screen.getByText('Список «Покупки» пуст')).toBeTruthy();
+    expect(retryClient.getQueryData<{ items: Item[] }>(queryKeys.list('list-1'))?.items).toEqual(
+      []
+    );
+
+    // After a write elsewhere the same malformed answers leave the cache alone too, but the page
+    // does not know any more that the list is empty (AGE-2104).
+    control.queueResponse('GET', listUrl, () => Response.json({ id: 'list-1', name: 'Покупки' }));
+    control.queueResponse('GET', listUrl, () => Response.json({ error: 'boom' }, { status: 500 }));
+    await act(async () => {
+      await retryClient.invalidateQueries({ queryKey: queryKeys.list('list-1') });
+    });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось загрузить данные');
+    expect(screen.queryByText('Список «Покупки» пуст')).toBeNull();
     expect(retryClient.getQueryData<{ items: Item[] }>(queryKeys.list('list-1'))?.items).toEqual(
       []
     );

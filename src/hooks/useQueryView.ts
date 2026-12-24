@@ -1,7 +1,13 @@
 'use client';
 
-import { useState } from 'react';
-import { useQueryClient, type QueryKey, type UseQueryResult } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import {
+  hashKey,
+  notifyManager,
+  useQueryClient,
+  type QueryKey,
+  type UseQueryResult,
+} from '@tanstack/react-query';
 
 /** What a screen may say: `ready` includes "empty", so it needs an answer that is still current. */
 export type QueryView = 'loading' | 'failed' | 'ready';
@@ -10,12 +16,13 @@ export type QueryView = 'loading' | 'failed' | 'ready';
  * Tells a screen whether its data can be shown, and first of all whether it may say "empty".
  *
  * Rows are shown as soon as there are some, also while they are refreshed or when a refresh
- * fails. An empty answer is a claim that needs a proof: one that was marked as outdated before
- * this screen showed it (a product was added elsewhere) is unknown until the server answers.
- * Once the screen has truthfully said "empty", a background refresh does not take it back.
+ * fails. An empty answer is a claim that needs a proof: once the data is marked as outdated (a
+ * product was added elsewhere), "empty" is unknown until the server answers, no matter whether
+ * this screen has said it before. An ordinary background refresh (focus, age, reconnection) marks
+ * nothing, so neither it nor its failure takes a truthful "empty" back.
  *
- * `ownWrite`: the cached answer was emptied by a confirmed write of this very screen, which marks
- * it as outdated at the same moment only to read it once more.
+ * `ownWrite`: a confirmed write of this very screen is running. It changes the cached answer and
+ * marks it as outdated at the same moment only to read it once more.
  */
 export function useQueryView(
   query: UseQueryResult<unknown>,
@@ -24,18 +31,32 @@ export function useQueryView(
 ): QueryView {
   const client = useQueryClient();
   const { data, dataUpdatedAt, fetchStatus, isStale, status } = query;
-  // The time of the last answer this screen has shown as current.
-  const [confirmedAt, setConfirmedAt] = useState<number | null>(null);
+  const key = hashKey(queryKey);
+  // The key whose answer this screen has seen as current, until somebody marks it as outdated.
+  const [confirmed, setConfirmed] = useState<string | null>(null);
+
+  // The mark itself is an event: the state cannot tell it from a failed refresh, which sets
+  // `isInvalidated` too. Data that has the flag already gets no second mark, only a request; a
+  // request for it is therefore taken for a mark, also when it is one more ordinary refresh.
+  useEffect(() => {
+    if (ownWrite) return;
+    return client.getQueryCache().subscribe((event) => {
+      if (event.type !== 'updated' || event.query.queryHash !== key) return;
+      const { type } = event.action;
+      if (type === 'invalidate' || (type === 'fetch' && event.query.state.isInvalidated)) {
+        // Together with the updates of the query itself.
+        notifyManager.schedule(() => setConfirmed(null));
+      }
+    });
+  }, [client, key, ownWrite]);
 
   const invalidated = isStale && Boolean(client.getQueryState(queryKey)?.isInvalidated);
-  // Time 0 marks data borrowed from another query. A failed refresh marks the data as invalid
-  // too, so only a successful state can confirm.
+  // Time 0 marks data borrowed from another query. A failed refresh keeps the data but does not
+  // prove it, so only a successful state can confirm.
   const current = status === 'success' && dataUpdatedAt > 0 && (!invalidated || ownWrite);
-  if (current && confirmedAt !== dataUpdatedAt) setConfirmedAt(dataUpdatedAt);
+  if (current && confirmed !== key) setConfirmed(key);
 
-  if (data !== undefined && (!empty || current || (confirmedAt && confirmedAt === dataUpdatedAt))) {
-    return 'ready';
-  }
+  if (data !== undefined && (!empty || current || confirmed === key)) return 'ready';
   // `paused` is a request that waits for the network.
   const failed = fetchStatus === 'paused' || (status === 'error' && fetchStatus === 'idle');
   return failed ? 'failed' : 'loading';

@@ -23,7 +23,7 @@ The access rules live in `src/proxy.ts`; `src/app/admin/layout.tsx` checks the a
 - **Header:** home, language (RU, EN, ES; not in `/admin`), and by session: sign in and register for a visitor; the guest
   label with sign in (and register on a wide screen) for a guest; the account (on a phone only where there is no
   bottom navigation) and sign out for an account; `/admin` as well for an administrator.
-- **Bottom navigation**, narrower than `sm` (640 px) only; without links while the session loads. Visitor: catalogue, sign in. Guest and account: lists, categories, favourites,
+- **Bottom navigation**, narrower than `sm` (640 px) only; without links until the session is known. Visitor: catalogue, sign in. Guest and account: lists, categories, favourites,
   history, account. Not shown on `/login`, `/register`, `/forgot-password` and `/reset-password`.
 - **Footer:** `/terms` and `/privacy`.
 

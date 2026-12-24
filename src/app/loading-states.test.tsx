@@ -3,7 +3,9 @@ import { Suspense, type ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
+import { useImportListText } from '@/hooks/useListMutations';
 import { queryKeys } from '@/lib/query-keys';
+import { refreshQueryCache } from '@/lib/refresh-query-cache';
 import { renderWithIntl } from '@/test/intl';
 import ProductsPage from '@/app/categories/[categoryId]/products/page';
 import CategoriesPage from '@/app/categories/page';
@@ -261,6 +263,34 @@ describe.each(screens)('$name', (page) => {
     expect(screen.queryByText(emptyText)).toBeNull();
   });
 
+  it('takes an open "empty" back when the data was changed elsewhere, until the new answer', async () => {
+    answers[url] = () => Response.json(empty);
+    const { queryClient } = show(ui);
+    await screen.findByText(emptyText);
+    let answer!: (response: Response) => void;
+    answers[url] = () => new Promise((resolve) => (answer = resolve));
+    act(() => refreshQueryCache(queryClient, [key]));
+    await waitFor(() => expect(screen.queryByText(emptyText)).toBeNull());
+    expect(screen.getAllByText(LOADING)[0]).toBeVisible();
+
+    await act(async () => answer(Response.json(filled)));
+    expect((await screen.findAllByText(row))[0]).toBeVisible();
+  });
+
+  it('says that loading failed when the refresh of such an open "empty" fails', async () => {
+    answers[url] = () => Response.json(empty);
+    const { queryClient } = show(ui);
+    await screen.findByText(emptyText);
+    answers[url] = failed;
+    act(() => refreshQueryCache(queryClient, [key]));
+    await waitFor(() => expect(alertText()).toContain(FAILED));
+    expect(screen.queryByText(emptyText)).toBeNull();
+
+    answers[url] = () => Response.json(filled);
+    fireEvent.click(screen.getByRole('button', { name: RETRY }));
+    expect((await screen.findAllByText(row))[0]).toBeVisible();
+  });
+
   it('keeps the earlier rows when a refresh fails', async () => {
     answers[url] = () => Response.json(filled);
     const { queryClient } = show(ui);
@@ -307,6 +337,106 @@ describe('the list after products were added', () => {
     await waitFor(() => expect(asked.filter((url) => url === '/api/lists/list-1')).toHaveLength(2));
     expect(screen.getByText(/пуст$/)).toBeVisible();
     expect(screen.queryByText(LOADING)).toBeNull();
+  });
+});
+
+// The real mutation of the import window, which refreshes the cache by itself.
+function ImportButton() {
+  const { mutate } = useImportListText();
+  return (
+    <button onClick={() => mutate({ listId: 'list-1', requestId: 'r', text: 'молоко' })}>
+      import
+    </button>
+  );
+}
+
+describe('an open empty list after a successful import', () => {
+  const url = '/api/lists/list-1';
+
+  async function importIntoEmptyList(next: () => Response | Promise<Response>) {
+    answers[url] = () => Response.json(screens[1].empty);
+    answers['POST /api/lists/import-text'] = () =>
+      Response.json({ results: { added: [], created: [], unresolved: [] } });
+    show(
+      <>
+        <ListPage params={params} />
+        <ImportButton />
+      </>
+    );
+    await screen.findByText(/пуст$/);
+    answers[url] = next;
+    fireEvent.click(screen.getByRole('button', { name: 'import' }));
+  }
+
+  it('says loading until the new answer', async () => {
+    let answer!: (response: Response) => void;
+    await importIntoEmptyList(() => new Promise((resolve) => (answer = resolve)));
+    await waitFor(() => expect(screen.queryByText(/пуст$/)).toBeNull());
+    expect(screen.getByText(LOADING)).toBeVisible();
+    await act(async () => answer(Response.json(screens[1].filled)));
+    expect(await screen.findByText('Молоко')).toBeVisible();
+  });
+
+  it('says that loading failed when the refresh fails, and the retry works', async () => {
+    await importIntoEmptyList(failed);
+    await waitFor(() => expect(alertText()).toContain(FAILED));
+    expect(screen.queryByText(/пуст$/)).toBeNull();
+    answers[url] = () => Response.json(screens[1].filled);
+    fireEvent.click(screen.getByRole('button', { name: RETRY }));
+    expect(await screen.findByText('Молоко')).toBeVisible();
+  });
+});
+
+describe('the own write that empties a screen', () => {
+  const EMPTY_LIST = /пуст$/;
+
+  /** Fails on "loading" or an error at any moment, not only at the end. */
+  function watchForFlicker() {
+    const seen: string[] = [];
+    const observer = new MutationObserver(() => {
+      const text = document.body.textContent ?? '';
+      if (LOADING.test(text) || text.includes(FAILED)) seen.push(text);
+    });
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    return { seen, stop: () => observer.disconnect() };
+  }
+
+  it.each([
+    ['succeeds', () => Response.json(screens[1].empty)],
+    ['fails', failed],
+  ])('clearing the list does not flicker when its refresh %s', async (_name, next) => {
+    vi.stubGlobal('confirm', () => true);
+    vi.stubGlobal('alert', vi.fn());
+    answers['/api/lists/list-1'] = () => Response.json(screens[1].filled);
+    // As every real request, it takes longer than one render.
+    answers['DELETE /api/lists/list-1/items/i'] = () =>
+      new Promise((resolve) => setTimeout(() => resolve(Response.json({})), 10));
+    show(<ListPage params={params} />);
+    const clear = await screen.findByRole('button', { name: 'Очистить всё' });
+    const watch = watchForFlicker();
+    answers['/api/lists/list-1'] = next;
+    fireEvent.click(clear);
+    expect(await screen.findByText(EMPTY_LIST)).toBeVisible();
+    await waitFor(() => expect(asked.filter((url) => url === '/api/lists/list-1')).toHaveLength(2));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    watch.stop();
+    expect(watch.seen).toEqual([]);
+    expect(screen.getByText(EMPTY_LIST)).toBeVisible();
+  });
+
+  it('removing the last favourite does not flicker when its refresh fails', async () => {
+    answers['/api/favorites'] = () => Response.json(screens[2].filled);
+    answers['DELETE /api/favorites?productId=milk'] = () => Response.json({});
+    show(<FavoritesPage />);
+    const remove = await screen.findByTitle('Убрать из избранного');
+    const watch = watchForFlicker();
+    answers['/api/favorites'] = failed;
+    fireEvent.click(remove);
+    await waitFor(() => expect(asked.filter((url) => url === '/api/favorites')).toHaveLength(2));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    watch.stop();
+    expect(watch.seen).toEqual([]);
+    expect(screen.getByText('У вас пока нет избранных товаров')).toBeVisible();
   });
 });
 

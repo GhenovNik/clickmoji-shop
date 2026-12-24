@@ -76,11 +76,10 @@ function useSettledSearch(
 
   if (!term) return { status: 'idle', cards: [] };
   if (settled !== term || sessionPending) return { status: 'searching', cards: [] };
+  // The key holds the settled term, so data that outlived a failed refresh is about this term too.
+  if (view === 'ready' && query.data) return { status: 'ready', cards: query.data };
   // `loading` is also an empty answer known to be outdated: a product may have been created since.
-  if (view === 'loading' || (query.fetchStatus === 'fetching' && !query.isSuccess)) {
-    return { status: 'searching', cards: [] };
-  }
+  if (view === 'loading') return { status: 'searching', cards: [] };
   // A paused query waits for the network: the search has not answered.
-  if (query.isSuccess && view === 'ready') return { status: 'ready', cards: query.data };
   return { status: 'failed', cards: [], retry: () => void query.refetch() };
 }
