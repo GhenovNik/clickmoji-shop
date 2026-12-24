@@ -75,6 +75,14 @@ Source of truth: `prisma/schema.prisma`.
 - A temporary service copy of what is in the lists: expired rows are deleted by later imports, and
   the table is not part of the account export
 
+### Personal photo (table only, not used yet)
+
+- Table `user_avatar_photos`, added by the migration `20261224060000_add_user_avatar_photos`. It is not in
+  `prisma/schema.prisma`, and no code reads or writes it
+- `userId`: primary key, so one row per user; deleted with the user (cascade)
+- `token`: unique text; `bytes`: the picture, 1 to 153600 bytes (150 KB), enforced by the database constraint
+  `user_avatar_photos_bytes_check`; `updatedAt`. All columns are required
+
 ### ListHistoryItem
 
 - Snapshot fields for product/category/variant/name/emoji/image
