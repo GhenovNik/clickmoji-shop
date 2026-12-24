@@ -342,9 +342,6 @@ async function generateWithGoogleGenerateContent({
         config: {
           candidateCount: pricing.candidateCount,
           responseModalities: ['IMAGE'],
-          ...(pricing.spec.requestMaxOutputTokens && {
-            maxOutputTokens: pricing.spec.requestMaxOutputTokens,
-          }),
           imageConfig: {
             aspectRatio: GOOGLE_IMAGE_ASPECT_RATIO,
             ...(pricing.spec.explicitImageSize && { imageSize: pricing.imageSize }),

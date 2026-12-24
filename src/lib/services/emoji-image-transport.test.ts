@@ -64,7 +64,6 @@ describe('real SDK image transport single-attempt boundary (no network)', () => 
       const body = JSON.parse(String(init.body));
       expect(body.generationConfig).toMatchObject({
         candidateCount: 1,
-        maxOutputTokens: 4096,
         responseModalities: ['IMAGE'],
         imageConfig: { aspectRatio: '1:1', imageSize: '1K' },
       });

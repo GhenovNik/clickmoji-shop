@@ -1090,12 +1090,11 @@ describe('server-side input bounds before providers (400/413)', () => {
     expect(monthRow.reservedMicroUsd).toBe(BigInt(0));
     expect(monthRow.spentMicroUsd).toBe(BigInt(Math.ceil(100 * 0.25) + Math.ceil(70_000 * 30)));
 
-    // Default route uses proven gemini-3.1-flash-lite-image and passes explicit candidateCount: 1 & maxOutputTokens: 4096.
+    // Default route uses proven gemini-3.1-flash-lite-image and passes candidateCount: 1; no output cap is sent.
     expect(doubles.googleImageCalls.at(-1)).toMatchObject({
       model: 'gemini-3.1-flash-lite-image',
       config: {
         candidateCount: 1,
-        maxOutputTokens: 4096,
       },
     });
 

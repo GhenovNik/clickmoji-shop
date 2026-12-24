@@ -113,7 +113,6 @@ const EXPECTED_GEMINI_CONTENT_CALL = {
   config: {
     candidateCount: 1,
     responseModalities: ['IMAGE'],
-    maxOutputTokens: 4096,
     imageConfig: { aspectRatio: '1:1', imageSize: '1K' },
   },
 };
@@ -293,7 +292,6 @@ describe('AC-2 Google model env resolution', () => {
       config: {
         candidateCount: 1,
         responseModalities: ['IMAGE'],
-        maxOutputTokens: 32768,
         imageConfig: { aspectRatio: '1:1' },
       },
     });

@@ -58,9 +58,8 @@ type GoogleGenerateContentImageSpec = {
   imageSizeTokens: Record<string, number>;
   defaultImageSize: string;
   supportedAspectRatios: readonly string[];
-  // Accounting ceiling. Only send the request parameter on models that support it.
+  // Reservation estimate, never sent: Google image models have no billing cap parameter.
   maxOutputTokens: number;
-  requestMaxOutputTokens?: number;
   explicitImageSize?: boolean;
   candidateCount: 1;
   maxOutputCount: number;
@@ -69,20 +68,16 @@ type GoogleGenerateContentImageSpec = {
 export type SupportedImageModelSpec = GoogleGenerateContentImageSpec;
 
 /**
- * Official image model pricing and enforceable request bounds registry.
+ * Official image model pricing and the per-call reservation registry.
  * Sources:
- * - https://ai.google.dev/gemini-api/docs/pricing
- * - https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-image
- * - https://discuss.ai.google.dev/t/gemini-3-1-flash-image-generatecontent-enforceable-billing-bounds-for-six-inline-images/187561
- *   (Google staff confirmation that for `gemini-3.1-flash-image` on `generateContent`,
- *   `candidateCount` is fixed to 1 and `maxOutputTokens` sets a hard ceiling on combined
- *   thinking tokens, output text, and generated image tokens).
- *
  * - https://aistudio.google.com/docs/models/gemini-nano-banana-3
  * - https://aistudio.google.com/docs/models/gemini-3.1-flash-lite-image
- * Reserve the larger of the published and models.list output limits (65,536 for both)
- * at the most expensive output rate. Do not assume one returned image or rely on a
- * request cap for these models. Nano Banana 3 rejects maxOutputTokens.
+ * - https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-image
+ * - https://aistudio.google.com/docs/thinking#token-limits
+ * The reservation is the published output limit at the most expensive output rate. It is an
+ * estimate, not a proven maximum: Google confirms no request parameter that caps the billable
+ * output of these models (the earlier confirmation for gemini-3.1-flash-image was withdrawn on
+ * 2026-12-14). A call that costs more is recorded in full and counts against the month.
  */
 const squareImage = {
   provider: 'gemini',
@@ -101,7 +96,6 @@ const SUPPORTED_IMAGE_MODEL_SPECS: Record<string, SupportedImageModelSpec> = {
     ...squareImage,
     inputUsdPerMillion: 0.25,
     textOutputUsdPerMillion: 1.5,
-    requestMaxOutputTokens: 4096,
   },
   [BRANDED_GOOGLE_IMAGE_MODEL]: {
     ...squareImage,
@@ -118,7 +112,6 @@ const SUPPORTED_IMAGE_MODEL_SPECS: Record<string, SupportedImageModelSpec> = {
     defaultImageSize: '1K',
     supportedAspectRatios: ['1:1'],
     maxOutputTokens: 32_768,
-    requestMaxOutputTokens: 32_768,
     candidateCount: 1,
     maxOutputCount: 1,
   },

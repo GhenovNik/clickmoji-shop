@@ -65,9 +65,11 @@ Pending products use their existing name. List OCR is independent of image gener
 Both new models use one square 1K IMAGE candidate without forcing a response format.
 Reserve 65,536 output tokens at $30 per million plus bounded input including a 1,024-token
 photo allowance. This uses the higher of the model page and models.list output limits.
-The reservation assumes the model limit covers all billable outputs. The previous
-[combined request cap confirmation](https://discuss.ai.google.dev/t/gemini-3-1-flash-image-generatecontent-enforceable-billing-bounds-for-six-inline-images/187561)
-only covers the legacy model. Recheck provider limits before deployment.
+The reservation is an estimate, not a proven maximum: Google image models have no parameter that
+caps the billable output, and the earlier confirmation for `gemini-3.1-flash-image` was withdrawn on
+2026-12-14. No `maxOutputTokens` is sent. A call that costs more than its reservation is recorded in
+full, returns an error and counts against the month, so the calls already in flight can exceed the
+monthly cap; the next call is refused.
 [Standard rates](https://aistudio.google.com/docs/pricing) per million input and thinking tokens
 are $0.25 and $1.50 for Lite, $1.50 and $7.50 for Nano Banana 3. Reconcile against reported usage.
 
@@ -82,8 +84,8 @@ fails closed **before** reserving budget or constructing the OpenAI SDK (`AiCost
 direct service calls; HTTP `503` localized `api.aiQuota.unavailable` in `POST /api/emoji/generate`;
 the text calls of smart-create and the imports are not affected).
 
-Only models with verified official pricing and enforceable request bounds are dispatched so
-reservation ceilings and reconciliation rates stay aligned before any provider call.
+Only models with verified official pricing and a published output limit are dispatched, so
+reservations and reconciliation rates stay aligned before any provider call.
 
 ### Adapter error classes
 
@@ -550,8 +552,8 @@ In addition to the per-user daily call counters, all paid HTTP AI routes and the
   the raw value).
 - **Atomic pre-call reservation & reconciliation**: before contacting a provider, `runTextAiCall` /
   `runMonthlyBudgetedTextAiCall` (`src/lib/text-ai-call.ts`) and `runImageAiCall`
-  (`src/lib/image-ai-call.ts`) validate that the active configuration has an enforceable cost
-  ceiling (`src/lib/ai-pricing.ts`, tied to verified Google models, UTF-8 byte input bounds of the
+  (`src/lib/image-ai-call.ts`) validate that the active configuration has a known cost reservation
+  (`src/lib/ai-pricing.ts`, tied to verified Google models, UTF-8 byte input bounds of the
   sent request, `candidateCount: 1` and `maxOutputTokens = 4096` combined cap on `candidates + thoughts`
   for up to 3 text attempts including `GOOGLE_TEXT_MODEL_FALLBACK`, and `candidateCount: 1` with
   the model-specific output reservation described above via

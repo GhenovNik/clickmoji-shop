@@ -174,7 +174,6 @@ describe('AC-4 generateContent request shape and image part selection', () => {
       config: {
         candidateCount: 1,
         responseModalities: ['IMAGE'],
-        maxOutputTokens: 32_768,
         imageConfig: { aspectRatio: '1:1' },
       },
     });
