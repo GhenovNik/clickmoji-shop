@@ -36,6 +36,7 @@ case "$name" in
   psql)
     case "$*" in
       *_prisma_migrations*) cat "$SHIM_MIGRATION" ;;
+      *user_avatar_photos*) printf '7\\n' ;;
       *query_to_xml*) cat "$SHIM_COUNTS" ;;
       *string_agg*) cat "$SHIM_IDENTITIES" ;;
     esac ;;
@@ -195,6 +196,7 @@ describe('verify.sh as the inner process', () => {
       'restored/migration.txt',
       'restored/counts.tsv',
       'restored/archive.list',
+      'restored/photo-references.txt',
     ]) {
       assert.equal(existsSync(path.join(out, file)), true, `${file} written`);
     }
@@ -202,6 +204,7 @@ describe('verify.sh as the inner process', () => {
       readFileSync(path.join(out, 'restored/counts.tsv'), 'utf8'),
       readFileSync(fixtures.counts, 'utf8')
     );
+    assert.equal(readFileSync(path.join(out, 'restored/photo-references.txt'), 'utf8'), '7\n');
     assert.equal(
       readFileSync(path.join(out, 'source/identities.tsv'), 'utf8'),
       readFileSync(fixtures.identities, 'utf8')
@@ -240,6 +243,24 @@ describe('verify.sh as the inner process', () => {
       )
     );
     assertNoSecretInLog('verify local');
+  });
+
+  it('counts the broken references to own photos in the restored copy, not in the source', () => {
+    assert.equal(runScript('verify.sh', innerEnv()).status, 0);
+    const queries = shimCalls().filter((call) =>
+      call.args.some((arg) => arg.startsWith('-- Own photos (AGE-2111)'))
+    );
+    assert.equal(queries.length, 1);
+    assert.ok(queries[0].args.includes('restored') && queries[0].args.includes('-h'));
+    assert.equal(queries[0].env.includes('PGPASSWORD:set'), false);
+  });
+
+  it('fails when the check of the own photos fails', () => {
+    writeShim(
+      'psql',
+      SHIM.replace("*user_avatar_photos*) printf '7\\n'", '*user_avatar_photos*) exit 3')
+    );
+    assert.notEqual(runScript('verify.sh', innerEnv()).status, 0);
   });
 
   it('runs the server as the postgres user in the cluster directory, and removes it on exit', () => {

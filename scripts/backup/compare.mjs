@@ -11,16 +11,21 @@ export class RetentionListError extends Error {}
 const NAME_PART = String.raw`(?:[a-z_][a-z0-9_]*|"(?:[^"\t\r\n]|"")+")`;
 const QUALIFIED_NAME = new RegExp(`^${NAME_PART}\\.${NAME_PART}$`);
 
-// Names in a list of tables with a retention period. Any malformed entry throws: a list that cannot
-// be trusted must not decide which row drops are accepted.
+// Names in the list of tables that lose rows by design (retention-tables.mjs). Any malformed entry
+// throws: a list that cannot be trusted must not decide which row drops are accepted.
 export function retentionTableNames(entries) {
   if (!Array.isArray(entries)) throw new RetentionListError('not a list');
   const names = new Set();
   for (const entry of entries) {
-    const { table, hours, spec } = entry ?? {};
+    const { table, hours, deletedBy, spec } = entry ?? {};
     if (typeof table !== 'string' || !QUALIFIED_NAME.test(table))
       throw new RetentionListError('bad table');
-    if (!Number.isSafeInteger(hours) || hours <= 0) throw new RetentionListError('bad hours');
+    // Exactly one reason: a period, or the people themselves. Any other word is not a rule.
+    if (deletedBy === undefined) {
+      if (!Number.isSafeInteger(hours) || hours <= 0) throw new RetentionListError('bad hours');
+    } else if (deletedBy !== 'user' || hours !== undefined) {
+      throw new RetentionListError('bad deletedBy');
+    }
     if (typeof spec !== 'string' || !/^https:\/\/\S+$/.test(spec))
       throw new RetentionListError('bad spec');
     if (names.has(table)) throw new RetentionListError('duplicate table');
@@ -59,6 +64,16 @@ export function parseCounts(text) {
     map.set(parts[0], Number(parts[1]));
   }
   return map;
+}
+
+// The report of container/photo-references.sql: how many people have a picture that leads to an own
+// photo which the restored copy does not have. `no-users` is an answer only for a database without
+// that table. Everything else, an empty report too, is a failed check and never «none».
+export function parsePhotoReferences(text, hasUsers) {
+  const value = text.endsWith('\n') ? text.slice(0, -1) : text;
+  if (!hasUsers && value === 'no-users') return 0;
+  if (!hasUsers || !/^\d{1,15}$/.test(value)) throw new ReportError('photo references: bad value');
+  return Number(value);
 }
 
 // Returns the list of differences; an empty list means the identities match.

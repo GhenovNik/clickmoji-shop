@@ -19,6 +19,8 @@
 // client has been killed: the create lands at a time the test chooses.
 // FAKE_SWAP_STATUS=<path> replaces the status file by a directory when the run starts, so the
 // status line cannot be written any more (the path was replaced after configuration).
+// FAKE_PHOTO_REFERENCES=<text> is the whole report of the broken references to own photos; missing
+// writes none. The default is the answer of a sound database.
 // Each `docker create` with --name is logged with ledgerHas: whether FAKE_WATCH_LEDGER (the ledger
 // file) already named that container at the moment it started.
 //
@@ -152,6 +154,10 @@ function writeReports(workDir) {
     `${process.env.FAKE_RESTORED_MIGRATION ?? process.env.FAKE_MIGRATION ?? 'm_2'}\n`
   );
   writeFileSync(path.join(out, 'restored', 'counts.tsv'), `${countLines}\n`);
+  const hasUsers = /^public\.users\t/m.test(restoredIdentities);
+  const references = process.env.FAKE_PHOTO_REFERENCES ?? (hasUsers ? '0\n' : 'no-users\n');
+  if (references !== 'missing')
+    writeFileSync(path.join(out, 'restored', 'photo-references.txt'), references);
   if (mode === 'cleanup-fail' || mode === 'cleanup-hang') {
     // A read-only directory with a file in it: the host cannot delete it without privilege.
     chmodSync(path.join(out, 'restored'), 0o555);
