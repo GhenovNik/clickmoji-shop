@@ -8,7 +8,10 @@ import { useTranslations } from 'next-intl';
 export default function FamilyNotice({ children }: { children: ReactNode }) {
   const t = useTranslations('family.join');
   return (
-    <div role="alert" className="mx-auto max-w-md rounded-2xl bg-white p-8 text-center shadow-lg">
+    <div
+      role="alert"
+      className="mx-auto max-w-md rounded-2xl bg-white p-[32px] text-center shadow-lg"
+    >
       <p className="mb-6 text-lg text-gray-700">{children}</p>
       <Link
         href="/lists"

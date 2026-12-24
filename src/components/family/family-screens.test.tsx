@@ -483,6 +483,8 @@ describe('one family list', () => {
     };
     answers[`GET ${PATH}`] = () => ({ list: list(bought) });
     show(<FamilyListScreen listId="supper" />);
+    const adding = { name: '+ Добавить товары' };
+    expect(await screen.findByRole('link', adding)).toBeVisible();
     await press('Завершить');
     const dialog = within(await screen.findByRole('dialog'));
     expect(dialog.getByText('Куплено 1 из 2')).toBeVisible();
@@ -497,7 +499,7 @@ describe('one family list', () => {
 
     // Read only: no search, no way to add, change, remove or mark.
     expect(screen.queryByRole('textbox')).toBeNull();
-    expect(screen.queryByRole('link', { name: 'Добавить продукты' })).toBeNull();
+    expect(screen.queryByRole('link', adding)).toBeNull();
     expect(screen.queryByRole('button', { name: /Удалить|заметк/i })).toBeNull();
     for (const mark of screen.getAllByRole('button', { name: /^Куплено: / }))
       expect(mark).toBeDisabled();

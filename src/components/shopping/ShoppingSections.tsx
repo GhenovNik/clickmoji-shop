@@ -120,7 +120,7 @@ export default function ShoppingSections({
           view === 'list' ? 'space-y-0.5' : 'space-y-1'
         )}
       >
-        <div className="flex items-center justify-between gap-2 px-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
           <h2 id="shopping-to-buy" className="text-xl font-semibold text-gray-900">
             {t('listPage.toBuy')}
           </h2>

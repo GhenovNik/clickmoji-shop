@@ -22,7 +22,7 @@ import FamilyNotice from './FamilyNotice';
 import FamilyProductSearch from './FamilyProductSearch';
 
 const MAIN_BUTTON =
-  'w-full bg-green-600 hover:bg-green-700 text-white px-8 py-4 rounded-xl font-bold text-lg transition-colors shadow-lg disabled:opacity-60 disabled:cursor-wait';
+  'w-full bg-green-600 hover:bg-green-700 text-white px-4 py-4 rounded-xl font-bold text-lg wrap-long-words transition-colors shadow-lg disabled:opacity-60 disabled:cursor-wait';
 
 function useActorName() {
   const t = useTranslations('family.list');
@@ -157,8 +157,8 @@ export default function FamilyListScreen({ listId }: { listId: string }) {
         </div>
 
         <div className="mb-2">
-          <div className="flex items-center justify-between gap-2">
-            <h1 className="flex min-w-0 items-center gap-2 text-xl sm:text-3xl font-bold text-gray-900">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h1 className="flex min-w-0 flex-1 basis-32 items-center gap-2 text-xl sm:text-3xl font-bold text-gray-900">
               <ShoppingCart className="size-6 sm:size-8 shrink-0" aria-hidden="true" />
               <span className="min-w-0 truncate">{list.name}</span>
             </h1>

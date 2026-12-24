@@ -199,7 +199,11 @@ export default function ShoppingListItem({
         aria-hidden={isConfirmingRemoval || undefined}
         className={cn(
           'col-start-3 row-start-1 row-span-2 flex items-center',
-          view === 'grid' && 'grid grid-cols-[24px_44px] grid-rows-2'
+          view === 'grid' && 'grid grid-cols-[24px_44px] grid-rows-2',
+          // With enlarged text the buttons leave no room for the name: they go under it. The
+          // width is in rem, so a phone with the usual text size never comes here.
+          view === 'list' &&
+            '@max-[13rem]:col-span-full @max-[13rem]:col-start-1 @max-[13rem]:row-span-1 @max-[13rem]:row-start-4 @max-[13rem]:justify-self-end'
         )}
       >
         {onUpdateNote && !readOnly && !isEditingNote && !item.isPurchased && (
@@ -215,7 +219,7 @@ export default function ShoppingListItem({
             // In the list the area grows to 44px over the end of the name; the icon stays put.
             className={cn(
               'group/note flex items-center justify-end text-muted-foreground hover:text-primary transition-colors disabled:opacity-50 disabled:pointer-events-none',
-              view === 'grid' ? 'w-6 h-6' : 'w-11 h-11 -ml-5'
+              view === 'grid' ? 'w-6 h-6' : 'w-11 h-11 -ml-5 @max-[13rem]:ml-0'
             )}
           >
             <span className="flex size-6 items-center justify-center rounded-full group-hover/note:bg-primary/5">

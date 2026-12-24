@@ -15,7 +15,8 @@ import { FAMILY_LISTS_PATH } from '@/lib/family/protocol';
 import FamilyNotice from './FamilyNotice';
 import FamilySwitchTabs from './FamilySwitchTabs';
 
-const GRID = 'grid grid-cols-2 xs:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4';
+const GRID =
+  'grid grid-cols-2 @max-[15rem]:grid-cols-1 xs:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4';
 
 /** The lists of the family: what is prepared and what is to buy, then what is completed. */
 export default function FamilyListsScreen() {
@@ -88,7 +89,7 @@ export default function FamilyListsScreen() {
       {!family || !lists.lists ? (
         <LoadFailed onRetry={failed ? retry : lists.retry} />
       ) : (
-        <>
+        <div className="@container">
           <div className={GRID}>
             {all.filter(({ state }) => state !== 'completed').map(card)}
             <button
@@ -112,7 +113,7 @@ export default function FamilyListsScreen() {
               <div className={GRID}>{completed.map(card)}</div>
             </section>
           )}
-        </>
+        </div>
       )}
 
       {showCreateModal && (

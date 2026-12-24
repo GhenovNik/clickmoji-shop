@@ -37,7 +37,7 @@ export default function ShoppingCategoryGroup({
   return (
     <section
       className={cn(
-        'rounded-xl p-0.5 bg-indigo-100/60',
+        '@container rounded-xl p-0.5 bg-indigo-100/60',
         view === 'list' && 'p-px',
         purchased && 'bg-green-100/50'
       )}

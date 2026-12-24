@@ -1,0 +1,633 @@
+import { mkdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { PrismaClient } from '@prisma/client';
+import {
+  expect,
+  test as base,
+  type Browser,
+  type BrowserContext,
+  type Locator,
+  type Page,
+} from '@playwright/test';
+import { LOCALE_COOKIE, type Locale } from '../../src/i18n/config';
+import type { Messages } from '../../src/i18n/messages';
+import { createPrismaPgAdapter } from '../../src/lib/prisma-adapter';
+import { decodeQr } from '../../src/test/decode-qr';
+import {
+  createPerson,
+  ensureCatalogue,
+  FAMILY_DB_ENV,
+  FAMILY_OFF_ORIGIN,
+  FAMILY_ON_ORIGIN,
+  FAMILY_PASSWORD,
+  familyDatabaseUrl,
+} from './fixtures/family-db';
+
+// AGE-2097, AC-6 and AC-12: two people, two browsers, the real server and database. Started by
+// playwright.family.config.ts only. FAMILY_E2E_SHOTS names a folder for the pictures, and
+// FAMILY_E2E_VIDEO one for the recordings of the walk.
+base.skip(!process.env[FAMILY_DB_ENV], 'Needs the database of playwright.family.config.ts');
+
+const messagesOf = (locale: Locale) =>
+  Object.fromEntries(
+    (['account', 'auth', 'catalog', 'common', 'family', 'lists'] as const).map((part) => [
+      part,
+      JSON.parse(
+        readFileSync(path.join(process.cwd(), `src/i18n/messages/${locale}/${part}.json`), 'utf8')
+      ),
+    ])
+  ) as Pick<Messages, 'account' | 'auth' | 'catalog' | 'common' | 'family' | 'lists'>;
+
+const PHONE = { width: 375, height: 812 };
+const shots = process.env.FAMILY_E2E_SHOTS;
+const videos = process.env.FAMILY_E2E_VIDEO;
+
+const test = base.extend<object, { db: PrismaClient }>({
+  db: [
+    async ({}, use) => {
+      const db = new PrismaClient({
+        adapter: createPrismaPgAdapter(familyDatabaseUrl(process.env[FAMILY_DB_ENV])),
+      });
+      await ensureCatalogue(db);
+      await use(db);
+      await db.$disconnect();
+    },
+    { scope: 'worker' },
+  ],
+});
+
+type Person = Awaited<ReturnType<typeof createPerson>>;
+
+async function openBrowser(
+  browser: Browser,
+  locale: Locale,
+  video?: string,
+  origin = FAMILY_ON_ORIGIN
+) {
+  const context = await browser.newContext({
+    baseURL: origin,
+    viewport: PHONE,
+    screen: PHONE,
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+    locale,
+    serviceWorkers: 'block',
+    permissions: ['clipboard-read', 'clipboard-write'],
+    ...(videos && video && { recordVideo: { dir: path.join(videos, video), size: PHONE } }),
+  });
+  await context.addCookies([{ name: LOCALE_COOKIE, value: locale, url: origin }]);
+  return context;
+}
+
+async function signIn(context: BrowserContext, { email }: Person) {
+  const { csrfToken } = await (await context.request.get('/api/auth/csrf')).json();
+  const answer = await context.request.post('/api/auth/callback/credentials', {
+    form: { csrfToken, email, password: FAMILY_PASSWORD, json: 'true' },
+  });
+  expect(answer.ok()).toBe(true);
+}
+
+async function shoot(page: Page, name: string, fullPage = false) {
+  if (!shots) return;
+  mkdirSync(shots, { recursive: true });
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForLoadState('networkidle');
+  await page.screenshot({
+    path: path.join(shots, `${name}.png`),
+    animations: 'disabled',
+    fullPage,
+  });
+}
+
+/** Seven products of three categories; the first one has a variant to choose. */
+async function chooseProducts(db: PrismaClient) {
+  const categories = await db.category.findMany({
+    orderBy: { order: 'asc' },
+    include: {
+      products: {
+        orderBy: [{ imageUrl: { sort: 'asc', nulls: 'last' } }, { name: 'asc' }],
+        include: { variants: true },
+      },
+    },
+  });
+  const withVariant = categories.find(({ products }) => products.some((p) => p.variants.length))!;
+  const first = withVariant.products.find((product) => product.variants.length)!;
+  const others = categories.filter(({ id }) => id !== withVariant.id && categories.length > 1);
+  return {
+    variant: { category: withVariant, product: first, variant: first.variants[0] },
+    batches: others
+      .filter(({ products }) => products.length >= 3)
+      .slice(0, 2)
+      .map((category) => ({ category, products: category.products.slice(0, 3) })),
+  };
+}
+
+for (const locale of ['ru', 'en', 'es'] as const) {
+  test(`prepared, bought by the other, completed: ${locale}`, async ({ browser, db }) => {
+    const t = messagesOf(locale);
+    const count = (text: string, values: Record<string, string | number>) =>
+      text.replace(/\{(\w+)\}/g, (_all, key: string) => String(values[key]));
+    const names = {
+      ru: ['Анна', 'Борис', 'Дом у реки', 'На ужин', 'спелые'],
+      en: ['Anna', 'Boris', 'River house', 'For supper', 'ripe ones'],
+      es: ['Ana', 'Boris', 'Casa del río', 'Para la cena', 'maduros'],
+    }[locale];
+    const [authorName, buyerName, familyName, listName, note] = names;
+
+    const author = await createPerson(db, authorName);
+    const buyer = await createPerson(db, buyerName);
+    const authorContext = await openBrowser(browser, locale, `${locale}-author`);
+    const buyerContext = await openBrowser(browser, locale, `${locale}-buyer`);
+    await signIn(authorContext, author);
+    const a = await authorContext.newPage();
+    const b = await buyerContext.newPage();
+    const step = (page: Page, name: string) => shoot(page, `375-${locale}-${name}`);
+
+    // --- The family and the invitation.
+    await a.goto('/account');
+    const familyRow = a.getByRole('button', { name: t.family.sheet.title });
+    await step(a, '01-account');
+    await familyRow.click();
+    await step(a, '02-sheet-without-family');
+    await a.getByRole('button', { name: t.family.sheet.create }).click();
+    await a.getByLabel(t.family.sheet.nameLabel).fill(familyName);
+    await a.getByRole('button', { name: t.family.sheet.create }).click();
+    await expect(a.getByText(`${authorName} · ${t.family.sheet.you}`)).toBeVisible();
+    await a.getByRole('button', { name: t.family.sheet.invite }).click();
+    await a.getByRole('button', { name: t.family.invite.create }).click();
+    const qr = a.getByRole('dialog').locator('svg[role="img"]');
+    await expect(qr).toBeVisible();
+    await a.getByRole('button', { name: t.account.share.copy }).click();
+    await expect(a.getByText(t.account.share.copied)).toBeVisible();
+    const link = await a.evaluate(() => navigator.clipboard.readText());
+    expect(link).toMatch(new RegExp(`^${FAMILY_ON_ORIGIN}/family/join#[\\w-]{43}$`));
+    expect(await decodeQr(await qr.screenshot())).toBe(link);
+    await step(a, '03-invitation');
+
+    // --- The other person opens it signed out, signs in and joins by a press.
+    await b.goto(link);
+    await expect(b.getByRole('heading', { name: t.family.join.title })).toBeVisible();
+    await expect(b).toHaveURL(`${FAMILY_ON_ORIGIN}/family/join`);
+    await step(b, '04-invitation-signed-out');
+    await b.getByRole('main').getByRole('link', { name: t.family.join.signIn }).click();
+    await b.locator('#email').fill(buyer.email);
+    await b.locator('#password').fill(FAMILY_PASSWORD);
+    await b.locator('button[type="submit"]').click();
+    const join = b.getByRole('button', { name: t.family.join.submit });
+    await expect(join).toBeVisible();
+    expect(await db.familyMember.count({ where: { userId: buyer.id } })).toBe(0);
+    await step(b, '05-invitation');
+    await join.click();
+    await expect(b).toHaveURL(`${FAMILY_ON_ORIGIN}/lists/family`);
+    await expect(b.getByText(familyName)).toBeVisible();
+
+    // --- The sheet of the organizer shows the new member without a reload.
+    await a.getByRole('button', { name: t.family.sheet.back }).click();
+    await expect(a.getByRole('dialog').getByText(buyerName)).toBeVisible();
+    await expect(a.getByText(buyer.email)).toHaveCount(0);
+    await step(a, '06-members');
+    await a.getByRole('button', { name: t.common.close, exact: true }).click();
+    await expect(familyRow).toContainText('2');
+
+    // --- The author prepares the list.
+    await a.goto('/lists');
+    await a.getByRole('link', { name: t.family.lists.family, exact: true }).click();
+    await a.getByRole('button', { name: t.lists.listsPage.newList }).click();
+    await a.getByPlaceholder(t.lists.createModal.namePlaceholder).fill(listName);
+    await a.getByRole('button', { name: t.lists.createModal.create, exact: true }).click();
+    await expect(a.getByRole('heading', { level: 1 })).toContainText(listName);
+    const { id: listId } = await db.familyList.findFirstOrThrow({
+      where: { authorId: author.id },
+    });
+    const listUrl = `${FAMILY_ON_ORIGIN}/lists/family/${listId}`;
+    await expect(a).toHaveURL(listUrl);
+
+    const { variant, batches } = await chooseProducts(db);
+    for (const { category, products } of [
+      { category: variant.category, products: [variant.product] },
+      ...batches,
+    ]) {
+      await a.locator('a[href^="/categories?familyListId="]').click();
+      await expect(a.getByText(t.family.list.addingTo)).toBeVisible();
+      await a.locator(`a[href*="/categories/${category.id}/products"]`).click();
+      for (const product of products) {
+        const card = a
+          .getByTestId('product-card')
+          // The English name is on the card in every language.
+          .filter({ has: a.getByText(product.nameEn, { exact: true }) })
+          .first();
+        if (product.id === variant.product.id) {
+          await card.locator('..').locator('button[aria-haspopup="dialog"]').click();
+          await a
+            .getByRole('dialog')
+            .getByRole('button')
+            .filter({ has: a.getByText(variant.variant.nameEn, { exact: true }) })
+            .first()
+            .click();
+        } else {
+          await card.click();
+        }
+      }
+      if (category.id === batches[0].category.id) await step(a, '07-catalogue');
+      await a.getByRole('button', { name: t.catalog.selectionBar.add, exact: true }).click();
+      await expect(a).toHaveURL(listUrl);
+    }
+    const rows = (page: Page) => page.getByTestId('shopping-item');
+    await expect(rows(a)).toHaveCount(7);
+    const firstRow = rows(a).first();
+    await firstRow.locator('button[data-swipe]').first().click();
+    await firstRow.locator('input').fill(note);
+    await firstRow.locator('input').press('Enter');
+    await expect(firstRow.getByText(note)).toBeVisible();
+    await step(a, '08-draft');
+
+    // --- Nobody else sees the draft; publishing shows it to an open page within 10 seconds.
+    await expect(b.getByText(listName)).toHaveCount(0);
+    expect((await b.request.get(`/api/family/lists/${listId}`)).status()).toBe(404);
+    await a.getByRole('button', { name: t.family.list.publish }).click();
+    const progress = (bought: number) => count(t.family.lists.progress, { bought, total: 7 });
+    await expect(a.getByText(progress(0))).toBeVisible();
+    const card = b.getByRole('link', { name: listName });
+    await expect(card).toBeVisible({ timeout: 10_000 });
+    await expect(card).toContainText(progress(0));
+    await step(b, '09-family-lists');
+
+    // --- The other member buys six of seven; the author watches without a reload.
+    await card.click();
+    await expect(rows(b)).toHaveCount(7);
+    await expect(b.getByText(note)).toBeVisible();
+    for (let bought = 1; bought <= 6; bought += 1) {
+      await b.locator('[data-testid="shopping-item"] button[aria-pressed="false"]').first().click();
+      await expect(b.getByText(progress(bought))).toBeVisible();
+    }
+    await expect(a.getByText(progress(6))).toBeVisible({ timeout: 10_000 });
+    await step(b, '10-bought');
+    await b.getByRole('button', { name: t.family.list.complete, exact: true }).click();
+    const question = b.getByRole('dialog');
+    await expect(question.getByText(progress(6))).toBeVisible();
+    await expect(question.getByText(`${buyerName}: 6`)).toBeVisible();
+    await step(b, '11-complete-question');
+    await question.getByRole('button', { name: t.family.list.complete, exact: true }).click();
+    const completedBy = count(t.family.list.completedBy, { name: buyerName });
+    await expect(b.getByText(completedBy)).toBeVisible();
+
+    // --- Completed for both, read only, and in its section.
+    await expect(a.getByText(completedBy)).toBeVisible({ timeout: 10_000 });
+    await expect(a.getByRole('textbox')).toHaveCount(0);
+    await expect(rows(a).locator('button[aria-pressed]:enabled')).toHaveCount(0);
+    await a.getByText(completedBy).scrollIntoViewIfNeeded();
+    await step(a, '12-completed');
+    await b.goto('/lists/family');
+    await expect(b.getByRole('heading', { name: t.family.lists.completed })).toBeVisible();
+    await step(b, '13-completed-section');
+
+    // --- Buy again: a new draft of the person who pressed.
+    await a.getByRole('button', { name: t.family.list.again }).click();
+    await expect(a.getByText(t.family.list.draftHint)).toBeVisible();
+    await expect(rows(a)).toHaveCount(7);
+    await expect(rows(a).locator('button[aria-pressed="true"]')).toHaveCount(0);
+    expect(await db.familyList.count({ where: { authorId: author.id } })).toBe(2);
+
+    const [stored] = await db.familyList.findMany({
+      where: { id: listId },
+      include: { items: true },
+    });
+    expect(stored.completedById).toBe(buyer.id);
+    expect(stored.items.filter(({ purchasedById }) => purchasedById === buyer.id)).toHaveLength(6);
+    expect(stored.items.filter(({ variantId }) => variantId)).toHaveLength(1);
+    // The personal lists of both are as new accounts have them.
+    expect(
+      await db.item.count({ where: { list: { userId: { in: [author.id, buyer.id] } } } })
+    ).toBe(0);
+    await authorContext.close();
+    await buyerContext.close();
+  });
+}
+
+/**
+ * What does not fit or is too small in `scope`. The rows, the headings of the categories and the
+ * choice of the view belong to the present list screen: their size is not a matter of this file,
+ * but they must not leave the screen either.
+ */
+const layoutProblems = (scope: Locator) =>
+  scope.evaluate((root) => {
+    const problems: string[] = [];
+    const page = document.documentElement;
+    if (page.scrollWidth > page.clientWidth) problems.push(`page is ${page.scrollWidth} px wide`);
+    // The name of a product must stay readable next to the buttons of its row.
+    for (const row of root.querySelectorAll('[data-testid="shopping-item"]')) {
+      const { width } = row.querySelector('.font-bold')!.getBoundingClientRect();
+      if (width < 32) problems.push(`a product name is ${width} px wide`);
+    }
+    const present =
+      '[data-testid="shopping-item"] *, [role="group"] > button, h2 > button, h3 > button';
+    for (const node of root.querySelectorAll('*')) {
+      const box = node.getBoundingClientRect();
+      // Text for a screen reader only is one hidden pixel.
+      if (box.width <= 1 || box.height <= 1) continue;
+      const name = `<${node.tagName.toLowerCase()}> ${(node.getAttribute('aria-label') ?? node.textContent ?? '').slice(0, 40)}`;
+      if (box.left < -0.5 || box.right > page.clientWidth + 0.5) {
+        if (!node.closest('.truncate')) problems.push(`${name}: ${box.left}..${box.right}`);
+      }
+      if (
+        node.matches('button, a') &&
+        node.textContent?.trim() &&
+        node.clientWidth &&
+        node.scrollWidth > node.clientWidth + 1
+      )
+        problems.push(`${name}: the text is wider than the control`);
+      if (
+        node.matches('button, a, input') &&
+        !node.matches(present) &&
+        (box.width < 43.9 || box.height < 43.9)
+      )
+        problems.push(`${name} is ${box.width}x${box.height}`);
+    }
+    return problems;
+  });
+
+/** Tab stands on every control of `scope` in turn, on the screen and not covered. */
+async function expectKeyboardReachesAll(page: Page, scope: Locator) {
+  const controls = scope.locator('button:enabled:visible, a[href]:visible, input:enabled:visible');
+  const total = await controls.count();
+  expect(total).toBeGreaterThan(0);
+  await controls.first().focus();
+  for (let index = 0; index < total; index += 1) {
+    const control = controls.nth(index);
+    await expect(control).toBeFocused();
+    if (index < total - 1) await page.keyboard.press('Tab');
+  }
+}
+
+type Family = { familyId: string; draft: string; published: string; completed: string };
+
+/** A family of both with one list of each kind, all names as long as they may be. */
+async function longFamily(db: PrismaClient, author: Person, other: Person): Promise<Family> {
+  const { variant, batches } = await chooseProducts(db);
+  const products = [variant.product, ...batches.flatMap((batch) => batch.products)];
+  const { id: familyId } = await db.family.create({
+    data: { name: 'Семья-с-очень-длинным-названием-которое-не-помещается-в-строку'.slice(0, 60) },
+  });
+  for (const [index, { id: userId }] of [author, other].entries()) {
+    await db.familyMember.create({
+      data: { familyId, userId, joinedAt: new Date(Date.now() - 60_000 + index) },
+    });
+  }
+  const listOf = async (publishedAt: Date | null, completedAt: Date | null) => {
+    const { id } = await db.familyList.create({
+      data: {
+        familyId,
+        authorId: author.id,
+        name: 'Праздничныйужиндлявсейбольшойсемьи и гостей '.repeat(3).slice(0, 100),
+        publishedAt,
+        completedAt,
+        completedById: completedAt && other.id,
+        items: {
+          create: products.map((product, index) => ({
+            productId: product.id,
+            productName: product.name,
+            productNameEn: product.nameEn,
+            note: index === 0 ? 'Оченьдлиннаязаметкабезпробелов'.repeat(4) : null,
+            addedById: author.id,
+            isPurchased: publishedAt !== null && index % 2 === 0,
+            purchasedById: publishedAt !== null && index % 2 === 0 ? other.id : null,
+          })),
+        },
+      },
+    });
+    return id;
+  };
+  return {
+    familyId,
+    draft: await listOf(null, null),
+    published: await listOf(new Date(), null),
+    completed: await listOf(new Date(), new Date()),
+  };
+}
+
+for (const locale of ['ru', 'en', 'es'] as const) {
+  test(`every width, 200 % text, long names, keyboard: ${locale}`, async ({ browser, db }) => {
+    const t = messagesOf(locale);
+    const author = await createPerson(db, 'Константинопольскаяанастасия'.repeat(3).slice(0, 80));
+    const other = await createPerson(db, null);
+    const lists = await longFamily(db, author, other);
+    const context = await openBrowser(browser, locale);
+    await signIn(context, author);
+    const page = await context.newPage();
+    const main = page.getByRole('main');
+    const dialog = page.getByRole('dialog');
+    const at = (path: string, ready: string) => async () => {
+      await page.goto(path);
+      await expect(page.getByText(ready).first()).toBeVisible();
+    };
+    const openSheet = async () => {
+      await page.goto('/account');
+      await page.getByRole('button', { name: t.family.sheet.title }).click();
+      await expect(dialog.getByText(t.family.sheet.privacy)).toBeVisible();
+    };
+    const press = (name: string) => dialog.getByRole('button', { name, exact: true }).click();
+    const screens: [string, Locator, () => Promise<void>][] = [
+      ['lists', main, at('/lists/family', t.family.lists.completed)],
+      ['personal', main, at('/lists', t.family.lists.personal)],
+      ['draft', main, at(`/lists/family/${lists.draft}`, t.family.list.draftHint)],
+      ['published', main, at(`/lists/family/${lists.published}`, t.family.list.complete)],
+      ['completed', main, at(`/lists/family/${lists.completed}`, t.family.list.readOnly)],
+      ['account', main, at('/account', t.family.sheet.title)],
+      ['sheet', dialog, openSheet],
+      [
+        'invite',
+        dialog,
+        async () => {
+          await openSheet();
+          await press(t.family.sheet.invite);
+          await press(t.family.invite.create);
+          await expect(dialog.locator('svg[role="img"]')).toBeVisible();
+        },
+      ],
+      [
+        'leave',
+        dialog,
+        async () => {
+          await openSheet();
+          await press(t.family.sheet.leave);
+          await expect(dialog.getByText(t.family.leave.keeps)).toBeVisible();
+        },
+      ],
+      [
+        'remove',
+        dialog,
+        async () => {
+          await openSheet();
+          await dialog.locator('li button').click();
+          await expect(dialog.getByRole('button', { name: t.family.remove.submit })).toBeEnabled();
+        },
+      ],
+      [
+        'question',
+        dialog,
+        async () => {
+          await at(`/lists/family/${lists.published}`, t.family.list.complete)();
+          await main.getByRole('button', { name: t.family.list.complete, exact: true }).click();
+          await expect(dialog).toBeVisible();
+        },
+      ],
+      ['notice', main, at('/lists/family/absent', t.family.errors.notFound)],
+    ];
+    for (const [name, scope, open] of screens) {
+      await page.setViewportSize(PHONE);
+      await open();
+      for (const width of [320, 375, 390, 430]) {
+        for (const scale of [100, 200]) {
+          await page.setViewportSize({ width, height: PHONE.height });
+          await page.evaluate((size) => {
+            document.documentElement.style.fontSize = size;
+          }, `${scale}%`);
+          await page.evaluate(() => document.fonts.ready);
+          const label = `${name}, ${width} px, text ${scale} %`;
+          expect.soft(await layoutProblems(scope), label).toEqual([]);
+          if (width !== 375 || scale === 200)
+            await shoot(page, `layout-${name}-${locale}-${width}-text${scale}`, scope === main);
+        }
+      }
+      await page.evaluate(() => (document.documentElement.style.fontSize = ''));
+      await page.setViewportSize(PHONE);
+      await expectKeyboardReachesAll(page, scope);
+    }
+    await context.close();
+  });
+}
+
+test('the list is published, bought and completed by the keyboard alone', async ({
+  browser,
+  db,
+}) => {
+  const t = messagesOf('en');
+  const author = await createPerson(db, 'Anna');
+  const lists = await longFamily(db, author, await createPerson(db, 'Boris'));
+  const context = await openBrowser(browser, 'en');
+  await signIn(context, author);
+  const page = await context.newPage();
+  await page.goto(`/lists/family/${lists.draft}`);
+  const enter = async (control: Locator) => {
+    await control.focus();
+    await page.keyboard.press('Enter');
+  };
+  await enter(page.getByRole('button', { name: t.family.list.publish }));
+  const complete = page.getByRole('button', { name: t.family.list.complete, exact: true });
+  await expect(complete).toBeVisible();
+  await enter(page.locator('[data-testid="shopping-item"] button[aria-pressed="false"]').first());
+  await expect(
+    page.locator('[data-testid="shopping-item"] button[aria-pressed="true"]')
+  ).toHaveCount(1);
+  // The mark moved to another section, and the focus went with it.
+  await expect(page.locator('button[aria-pressed="true"]:focus')).toHaveCount(1);
+  await enter(complete);
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(complete).toBeFocused();
+  await enter(complete);
+  await enter(dialog.getByRole('button', { name: t.family.list.complete, exact: true }));
+  await expect(page.getByText(t.family.list.readOnly)).toBeVisible();
+  await context.close();
+});
+
+test('a removed member loses the open list at once, and the account asks before its deletion', async ({
+  browser,
+  db,
+}) => {
+  const t = messagesOf('ru');
+  const author = await createPerson(db, 'Анна');
+  const other = await createPerson(db, 'Борис');
+  const lists = await longFamily(db, author, other);
+  const authorContext = await openBrowser(browser, 'ru');
+  const otherContext = await openBrowser(browser, 'ru');
+  await signIn(authorContext, author);
+  await signIn(otherContext, other);
+  const a = await authorContext.newPage();
+  const b = await otherContext.newPage();
+  await b.goto(`/lists/family/${lists.published}`);
+  await expect(b.getByTestId('shopping-item')).toHaveCount(7);
+
+  await a.goto('/account');
+  await a.getByRole('button', { name: t.family.sheet.title }).click();
+  const dialog = a.getByRole('dialog');
+  await dialog.locator('li button').click();
+  await dialog.getByRole('button', { name: t.family.remove.submit }).click();
+  await expect(dialog.getByText('Борис')).toHaveCount(0);
+  await expect(b.getByText(t.family.errors.notFound)).toBeVisible({ timeout: 10_000 });
+  await expect(b.getByTestId('shopping-item')).toHaveCount(0);
+  await b.goto('/lists');
+  await expect(b.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(b.getByRole('link', { name: t.family.lists.family, exact: true })).toHaveCount(0);
+
+  // The last member: the window names the end of the family, and only the second press deletes.
+  await dialog.getByRole('button', { name: t.common.close, exact: true }).click();
+  await a.getByRole('button', { name: t.account.menu.remove }).click();
+  await a.locator('#deletePassword').fill(FAMILY_PASSWORD);
+  await dialog.getByRole('button', { name: t.account.delete.submit }).click();
+  await expect(dialog.getByText(t.family.deletion.ends)).toBeVisible();
+  await shoot(a, '375-ru-14-delete-account');
+  expect(await db.family.count({ where: { id: lists.familyId } })).toBe(1);
+  await dialog.getByRole('button', { name: t.family.deletion.submit }).click();
+  await expect(a).toHaveURL(/\/login\?deleted=true/);
+  expect(await db.family.count({ where: { id: lists.familyId } })).toBe(0);
+  expect(await db.user.count({ where: { id: author.id } })).toBe(0);
+  await authorContext.close();
+  await otherContext.close();
+});
+
+test('the switch is off: no trace on the screens, 503, and the family stays', async ({
+  browser,
+  db,
+}) => {
+  const t = messagesOf('ru');
+  const author = await createPerson(db, 'Анна');
+  const lists = await longFamily(db, author, await createPerson(db, 'Борис'));
+  const stored = () =>
+    db.family.findUniqueOrThrow({
+      where: { id: lists.familyId },
+      include: { members: true, lists: { include: { items: true } } },
+    });
+  const before = await stored();
+
+  const context = await openBrowser(browser, 'ru', undefined, FAMILY_OFF_ORIGIN);
+  await signIn(context, author);
+  const page = await context.newPage();
+  const asked: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().includes('/api/family')) asked.push(request.url());
+  });
+  for (const [address, ready] of [
+    ['/', 'ClickMoji'],
+    ['/lists', t.lists.listsPage.title],
+    ['/categories', t.catalog.categories.title],
+    ['/account', t.account.menu.share],
+    ['/history', ''],
+  ]) {
+    await page.goto(address);
+    await page.waitForLoadState('networkidle');
+    await expect(page.getByRole('main').getByText(ready).first()).toBeAttached();
+    await expect(page.getByRole('main').getByText(/семь/i)).toHaveCount(0);
+  }
+  for (const address of ['/family/join', '/lists/family', `/lists/family/${lists.published}`]) {
+    expect((await page.goto(address))?.status(), address).toBe(404);
+  }
+  expect(asked).toEqual([]);
+  for (const address of ['', '/lists', `/lists/${lists.published}`, '/search?q=a']) {
+    const answer = await context.request.get(`/api/family${address}`);
+    expect([answer.status(), (await answer.json()).code], address).toEqual([503, 'FAMILY_OFF']);
+  }
+  expect(await stored()).toEqual(before);
+
+  // On again: the same family, as it was.
+  const on = await openBrowser(browser, 'ru');
+  await signIn(on, author);
+  const again = await on.newPage();
+  await again.goto(`/lists/family/${lists.published}`);
+  await expect(again.getByTestId('shopping-item')).toHaveCount(7);
+  await context.close();
+  await on.close();
+});
