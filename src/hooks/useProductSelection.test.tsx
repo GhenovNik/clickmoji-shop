@@ -95,6 +95,32 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('a family list that cannot be used', () => {
+  it.each(['off', 'notFound', null] as const)(
+    'is sent nothing, nor is a personal one: %s',
+    async (refusal) => {
+      auth.data = { user: { id: 'anna' } };
+      auth.status = 'authenticated';
+      const listId = 'supper';
+      const target = { listId, membership: null, query: '', refusal, canAdd: refusal === null };
+      fetchMock.mockImplementation(async (url: string) => {
+        if (url === '/api/products?categoryId=c1')
+          return Response.json([{ ...p1, isGlobal: true }]);
+        return Response.json([]);
+      });
+      const { result } = renderHook(() => useProductSelection('c1', target), { wrapper });
+      await waitFor(() => expect(result.current.products).toHaveLength(1));
+      act(() => result.current.toggleProduct(p1));
+      await act(() => result.current.addToList());
+      const sent = fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST');
+      // The usable one shows that the press does reach the server.
+      expect(sent.map(([url]) => url)).toEqual(
+        refusal === null ? ['/api/family/lists/supper/items'] : []
+      );
+    }
+  );
+});
+
 describe('guest selection saved before sign-in', () => {
   it('waits for identity before fetching the scoped catalog or consuming saved selection', async () => {
     auth.status = 'loading';

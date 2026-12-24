@@ -7,6 +7,7 @@ import AccountPage from '@/app/account/page';
 import AdminUsersPage from '@/app/admin/users/page';
 import CategoriesPage from '@/app/categories/page';
 import ProductsPage from '@/app/categories/[categoryId]/products/page';
+import FavoritesPage from '@/app/categories/favorites/page';
 import ListsPage from '@/app/lists/page';
 import LoginPage from '@/app/login/page';
 import DeleteAccountSheet from '@/components/account/DeleteAccountSheet';
@@ -16,6 +17,7 @@ import { forgetInvitation, pendingInvitation } from '@/lib/family/pending-invita
 import { invitationLink, invitationToken, MEMBERSHIP_HEADER } from '@/lib/family/protocol';
 import { familyKeys } from '@/lib/query-keys';
 import { FamilySwitchProvider } from '@/providers/FamilySwitch';
+import { useLists } from '@/store/lists';
 import { renderWithIntl } from '@/test/intl';
 import FamilyListScreen from './FamilyListScreen';
 import FamilyListsScreen from './FamilyListsScreen';
@@ -522,6 +524,8 @@ describe('one family list', () => {
 });
 
 describe('the catalogue opened for a family list', () => {
+  beforeEach(() => useLists.setState({ activeListId: 'chosen' }));
+
   const milk = {
     id: 'milk',
     name: 'Молоко',
@@ -576,6 +580,319 @@ describe('the catalogue opened for a family list', () => {
     }
     expect(await screen.findByText('Семейные списки сейчас недоступны.')).toBeVisible();
     expect(calls.filter(({ method }) => method === 'POST')).toHaveLength(2);
+  });
+
+  // The address alone says that the target is a family list. When that list cannot be used, the
+  // page says why; it never turns to the personal list, which takes everything it is given here.
+  describe('and that list cannot be used', () => {
+    const OFF = 'Семейные списки сейчас недоступны.';
+    const GUEST = 'Семейные списки доступны после регистрации.';
+    const GONE = /доступ к семье закрыт/;
+    const writes = () => calls.filter(({ method }) => method !== 'GET');
+
+    beforeEach(() => {
+      answers['GET /api/products?categoryId=dairy'] = () => [milk];
+      answers['GET /api/lists'] = () => [
+        { id: 'mine', name: 'Мой', isActive: true, _count: { items: 1 } },
+        { id: 'chosen', name: 'Выбранный', isActive: false, _count: { items: 1 } },
+      ];
+      for (const id of ['mine', 'chosen']) answers[`POST /api/lists/${id}/items`] = () => ({});
+      answers['GET /api/family/lists/supper'] = () => ({ list: list() });
+      answers['POST /api/family/lists/supper/items'] = () => refusal('FAMILY_NOT_FOUND', 404);
+    });
+
+    /** Does what a person can do to add milk: marks the card and presses the button. */
+    async function tryToAdd() {
+      await waitFor(() =>
+        expect(screen.queryByText('Молоко') ?? screen.queryByRole('alert')).not.toBeNull()
+      );
+      await act(async () => {});
+      const card = screen.queryByRole('button', { name: /Молоко/ });
+      if (card) fireEvent.click(card);
+      const add = screen.queryByRole('button', { name: 'Добавить' });
+      if (add) fireEvent.click(add);
+      await act(async () => {});
+    }
+
+    const cases: [string, string, string | RegExp, { enabled?: boolean; before?: () => void }][] = [
+      ['a fresh load with the switch off', 'familyListId=supper', OFF, { enabled: false }],
+      [
+        'both parameters, the switch off',
+        'listId=mine&familyListId=supper',
+        OFF,
+        { enabled: false },
+      ],
+      [
+        'a guest',
+        'familyListId=supper',
+        GUEST,
+        { before: () => (auth.data = { user: { id: 'anna', isGuest: true } }) },
+      ],
+      [
+        'a person who signed out',
+        'familyListId=supper',
+        GUEST,
+        {
+          before: () => {
+            auth.data = null;
+            auth.status = 'unauthenticated';
+          },
+        },
+      ],
+      [
+        'a person who left the family',
+        'familyListId=supper',
+        GONE,
+        { before: () => (answers['GET /api/family'] = () => ({ family: null })) },
+      ],
+      [
+        'a list of a former family',
+        'listId=mine&familyListId=supper',
+        GONE,
+        {
+          before: () => {
+            answers['GET /api/family'] = () => ({ family: family('B') });
+            answers['GET /api/family/lists/supper'] = () => refusal('FAMILY_NOT_FOUND', 404);
+          },
+        },
+      ],
+      [
+        'a completed list',
+        'familyListId=supper',
+        'Список уже завершён, изменить его нельзя.',
+        {
+          before: () =>
+            (answers['GET /api/family/lists/supper'] = () => ({
+              list: list({ state: 'completed' }),
+            })),
+        },
+      ],
+      ['an empty value', 'familyListId=', GONE, {}],
+      ['an empty value next to a personal list', 'listId=mine&familyListId=', GONE, {}],
+      ['a repeated value', 'familyListId=supper&familyListId=other', GONE, {}],
+      ['a value that is not an id', 'familyListId=..%2F..%2Flists', GONE, {}],
+    ];
+
+    it.each(cases)('adds nothing from a category: %s', async (_name, address, text, more) => {
+      nav.search = new URLSearchParams(address);
+      more.before?.();
+      show(<ProductsPage />, more.enabled ?? true);
+      await tryToAdd();
+      expect(writes()).toEqual([]);
+      expect(await screen.findByText(text)).toBeVisible();
+      await tryToAdd();
+      expect(writes()).toEqual([]);
+      expect(useLists.getState().activeListId).toBe('chosen');
+      expect(screen.queryByRole('button', { name: /Добавить свой/ })).toBeNull();
+      const back = screen.getByRole('link', { name: /Назад к категориям/ });
+      const kept = new URL(back.getAttribute('href')!, 'http://localhost').searchParams;
+      expect(kept.getAll('familyListId')).toEqual(nav.search.getAll('familyListId'));
+      // The ordinary catalogue is one press away, and only a press leads there.
+      expect(screen.getByRole('link', { name: 'Каталог' })).toHaveAttribute('href', '/categories');
+    });
+
+    it.each(cases)('searches for no personal list: %s', async (_name, address, text, more) => {
+      nav.search = new URLSearchParams(address);
+      more.before?.();
+      show(<CategoriesPage />, more.enabled ?? true);
+      const [link] = await screen.findAllByTestId('category-link');
+      expect(link.getAttribute('href')).toMatch(/^\/categories\/dairy\/products\?familyListId=/);
+      expect(screen.getAllByTestId('category-link')).toHaveLength(1);
+      const kept = new URL(link.getAttribute('href')!, 'http://localhost').searchParams;
+      expect(kept.getAll('familyListId')).toEqual(nav.search.getAll('familyListId'));
+      expect(await screen.findByText(text)).toBeVisible();
+      expect(screen.queryByRole('textbox')).toBeNull();
+      expect(screen.getByRole('link', { name: 'Каталог' })).toHaveAttribute('href', '/categories');
+      expect(writes()).toEqual([]);
+      expect(useLists.getState().activeListId).toBe('chosen');
+    });
+
+    it('stays closed after a refusal and a reload', async () => {
+      nav.search = new URLSearchParams('familyListId=supper');
+      answers['POST /api/family/lists/supper/items'] = () => refusal('FAMILY_OFF', 503);
+      const { unmount } = show(<ProductsPage />);
+      await tryToAdd();
+      expect(await screen.findByText(OFF)).toBeVisible();
+      expect(writes()).toHaveLength(1);
+      unmount();
+      show(<ProductsPage />, false);
+      await tryToAdd();
+      expect(writes().map(({ path }) => path)).toEqual(['/api/family/lists/supper/items']);
+      expect(await screen.findByText(OFF)).toBeVisible();
+    });
+
+    it('chooses no personal list while the session is still loading', async () => {
+      nav.search = new URLSearchParams('listId=mine&familyListId=supper');
+      auth.data = null;
+      auth.status = 'loading';
+      show(<ProductsPage />);
+      await tryToAdd();
+      expect(writes()).toEqual([]);
+      expect(useLists.getState().activeListId).toBe('chosen');
+      expect(screen.getByRole('link', { name: 'Войти и добавить' })).toBeVisible();
+    });
+
+    it('keeps the target over a sign-in, with what was marked', async () => {
+      nav.search = new URLSearchParams('familyListId=supper');
+      auth.data = null;
+      auth.status = 'unauthenticated';
+      const { unmount } = show(<ProductsPage />);
+      await tryToAdd();
+      const link = screen.getByRole('link', { name: 'Войти и добавить' });
+      expect(decodeURIComponent(link.getAttribute('href')!)).toBe(
+        '/login?callbackUrl=/?familyListId=supper'
+      );
+      fireEvent.click(link);
+      unmount();
+      auth.data = { user: { id: 'anna' } };
+      auth.status = 'authenticated';
+      answers['POST /api/family/lists/supper/items'] = () => ({ added: 1 });
+      show(<ProductsPage />);
+      await press(/^Добавить/);
+      await waitFor(() => expect(nav.router.push).toHaveBeenCalledWith('/lists/family/supper'));
+      expect(writes().map(({ path }) => path)).toEqual(['/api/family/lists/supper/items']);
+    });
+
+    it.each([true, false])('starts no personal list of its own, the switch on: %s', async (on) => {
+      nav.search = new URLSearchParams('familyListId=supper');
+      answers['GET /api/lists'] = () => [];
+      answers['POST /api/lists/init'] = () => [];
+      show(<ProductsPage />, on);
+      await screen.findAllByText(on ? 'Добавляем в семейный список.' : OFF);
+      await act(async () => {});
+      expect(writes()).toEqual([]);
+    });
+
+    it.each([true, false])('takes no favourites, the switch on: %s', async (enabled) => {
+      nav.search = new URLSearchParams('listId=mine&familyListId=supper');
+      answers['GET /api/favorites'] = () => [{ id: 'f1', productId: 'milk', product: milk }];
+      show(<FavoritesPage />, enabled);
+      await tryToAdd();
+      expect(writes()).toEqual([]);
+      expect(useLists.getState().activeListId).toBe('chosen');
+      expect(screen.getByRole('alert')).toBeVisible();
+    });
+
+    it('adds to the family list when the address names a personal one too', async () => {
+      nav.search = new URLSearchParams('listId=mine&familyListId=supper');
+      answers['POST /api/family/lists/supper/items'] = () => ({ added: 1 });
+      show(<ProductsPage />);
+      await tryToAdd();
+      await waitFor(() => expect(nav.router.push).toHaveBeenCalledWith('/lists/family/supper'));
+      expect(writes().map(({ path }) => path)).toEqual(['/api/family/lists/supper/items']);
+      expect(useLists.getState().activeListId).toBe('chosen');
+    });
+
+    it.each([true, false])('leaves a personal address as it was, the switch on: %s', async (on) => {
+      nav.search = new URLSearchParams('listId=mine');
+      show(<ProductsPage />, on);
+      await tryToAdd();
+      await waitFor(() => expect(nav.router.push).toHaveBeenCalledWith('/lists/mine'));
+      expect(writes().map(({ path }) => path)).toEqual(['/api/lists/mine/items']);
+      expect(useLists.getState().activeListId).toBe('mine');
+    });
+  });
+});
+
+// N2 of the review: the server has said that the membership is over, and nothing else answers.
+describe('a membership the server has refused', () => {
+  const cached = () =>
+    client.getQueriesData({ queryKey: familyKeys.data }).filter(([, data]) => data !== undefined);
+  const silent = () => new Promise(() => {});
+
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    answers['GET /api/family/lists'] = () => ({ lists: [summary] });
+  });
+
+  it.each([
+    ['does not answer', silent],
+    ['fails', () => Response.json({}, { status: 500 })],
+  ])('is hidden and forgotten at once while /api/family %s', async (_name, answer) => {
+    show(<FamilyListsScreen />);
+    expect(await screen.findByText('На ужин')).toBeVisible();
+    answers['GET /api/family/lists'] = () => refusal('FAMILY_NOT_FOUND', 404);
+    answers['GET /api/family'] = answer;
+    await act(() => vi.advanceTimersByTimeAsync(5_500));
+    expect(screen.queryByText('На ужин')).toBeNull();
+    expect(screen.queryByText('Семья A')).toBeNull();
+    expect(screen.getByText(/доступ к семье закрыт/)).toBeVisible();
+    expect(cached()).toEqual([]);
+    expect(client.getQueryData(familyKeys.mine)).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(5_500));
+    expect(screen.queryByText('Семья A')).toBeNull();
+  });
+
+  it.each([
+    ['no answer comes', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['the server fails', () => refusal('FAMILY_FAILED', 500)],
+  ])('stays on the screen when only %s', async (_name, down) => {
+    show(<FamilyListsScreen />);
+    expect(await screen.findByText('На ужин')).toBeVisible();
+    answers['GET /api/family/lists'] = answers['GET /api/family'] = down;
+    await act(async () => void client.invalidateQueries({ queryKey: familyKeys.mine }));
+    await act(() => vi.advanceTimersByTimeAsync(12_000));
+    expect(screen.getByText('На ужин')).toBeVisible();
+    expect(screen.getByText('Семья A')).toBeVisible();
+    expect(cached()).toHaveLength(1);
+  });
+
+  it('gives way to the next one after joining again', async () => {
+    show(<FamilyListsScreen />);
+    expect(await screen.findByText('На ужин')).toBeVisible();
+    answers['GET /api/family/lists'] = ({ membership }) =>
+      membership === 'A:2'
+        ? { lists: [{ ...summary, name: 'Новый' }] }
+        : refusal('FAMILY_NOT_FOUND', 404);
+    answers['GET /api/family'] = () => ({ family: family('A', { membership: 'A:2' }) });
+    await act(() => vi.advanceTimersByTimeAsync(5_500));
+    expect(await screen.findByText('Новый')).toBeVisible();
+    expect(screen.queryByText('На ужин')).toBeNull();
+  });
+
+  it('does not take the present one with it when its answer is late', async () => {
+    let refuse = () => {};
+    vi.spyOn(window, 'alert').mockImplementation(() => {});
+    answers['POST /api/family/lists'] = () =>
+      new Promise((resolve) => (refuse = () => resolve(refusal('FAMILY_NOT_FOUND', 404))));
+    show(<FamilyListsScreen />);
+    await press(/Новый список/);
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Х' } });
+    await press('Создать');
+    await waitFor(() => expect(callsTo('POST /api/family/lists')).toHaveLength(1));
+    answers['GET /api/family'] = () => ({ family: family('A', { membership: 'A:2' }) });
+    await act(() => client.invalidateQueries({ queryKey: familyKeys.mine }));
+    // Nothing answers any more, so what is on the screen is what was kept.
+    answers['GET /api/family'] = silent;
+    await act(async () => refuse());
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(client.getQueryData(familyKeys.mine)).toMatchObject({ membership: 'A:2' });
+    expect(screen.getByText('На ужин')).toBeVisible();
+  });
+
+  // One list may be gone while the family is not, so the refusal alone does not say which it is.
+  it('is hidden when a list is refused and /api/family cannot say why', async () => {
+    answers['GET /api/family/lists/supper'] = () => ({ list: list() });
+    show(<FamilyListScreen listId="supper" />);
+    expect(await screen.findByText('Товар one')).toBeVisible();
+    client.setQueryData(familyKeys.lists('A:1'), [summary]);
+    answers['GET /api/family/lists/supper'] = () => refusal('FAMILY_NOT_FOUND', 404);
+    answers['GET /api/family'] = () => Response.json({}, { status: 500 });
+    await act(() => vi.advanceTimersByTimeAsync(5_500));
+    expect(screen.queryByText('Товар one')).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(cached()).toEqual([]);
+    expect(client.getQueryData(familyKeys.mine)).toBeUndefined();
+  });
+
+  it('stays when a list alone is gone, and the page asks no more', async () => {
+    answers['GET /api/family/lists/supper'] = () => refusal('FAMILY_NOT_FOUND', 404);
+    show(<FamilyListScreen listId="supper" />);
+    expect(await screen.findByText(/доступ к семье закрыт/)).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(client.getQueryData(familyKeys.mine)).toMatchObject({ membership: 'A:1' });
+    expect(callsTo('GET /api/family/lists/supper')).toHaveLength(1);
+    expect(callsTo('GET /api/family').length).toBeLessThan(4);
   });
 });
 

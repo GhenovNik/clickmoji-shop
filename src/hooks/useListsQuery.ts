@@ -40,19 +40,20 @@ export function resolveActiveListId(lists: List[], selectedListId: string | null
   return selectedList?.id || lists.find((list) => list.isActive)?.id || lists[0]?.id || null;
 }
 
-export function useListsQuery() {
+export function useListsQuery({ enabled = true }: { enabled?: boolean } = {}) {
   const { data: session } = useSession();
 
   return useQuery({
     queryKey: listsQueryKey,
     queryFn: fetchListsAPI,
-    enabled: !!session?.user,
+    enabled: enabled && !!session?.user,
   });
 }
 
-export function useActiveList() {
+/** `enabled: false` for a page that adds to no personal list: the first read may create one. */
+export function useActiveList(options?: { enabled?: boolean }) {
   const selectedListId = useLists((state) => state.activeListId);
-  const query = useListsQuery();
+  const query = useListsQuery(options);
   const lists = query.data || [];
   const activeListId = resolveActiveListId(lists, selectedListId);
   const activeList = activeListId ? lists.find((list) => list.id === activeListId) || null : null;

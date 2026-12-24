@@ -9,6 +9,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { useLists } from '@/store/lists';
 import ProductSearch from '@/components/ProductSearch';
 import FamilyProductSearch from '@/components/family/FamilyProductSearch';
+import FamilyNotice from '@/components/family/FamilyNotice';
 import { useFamilyTarget } from '@/hooks/family/useFamilyTarget';
 import { CategoryCardSkeleton } from '@/components/ui/Skeleton';
 import { CategoryIcon } from '@/components/catalog/CategoryIcon';
@@ -24,17 +25,18 @@ function CategoriesPageContent() {
   const searchParams = useSearchParams();
   const { setActiveList } = useLists();
   const t = useTranslations('catalog');
-  const tFamily = useTranslations('family.list');
+  const tFamily = useTranslations('family');
   const locale = useLocale();
   const familyTarget = useFamilyTarget(searchParams);
+  const hasFamilyTarget = familyTarget !== null;
 
   // Set active list from URL parameter
   useEffect(() => {
     const listIdFromUrl = searchParams.get('listId');
-    if (listIdFromUrl) {
+    if (listIdFromUrl && !hasFamilyTarget) {
       setActiveList(listIdFromUrl);
     }
-  }, [searchParams, setActiveList]);
+  }, [hasFamilyTarget, searchParams, setActiveList]);
 
   const query = useCatalogCategories();
   const categories = query.data ?? [];
@@ -70,10 +72,15 @@ function CategoriesPageContent() {
           <p className="text-gray-700 mb-6">{t('categories.subtitle')}</p>
 
           {/* Search */}
-          {familyTarget ? (
+          {familyTarget?.refusal ? (
+            <FamilyNotice catalogue>{tFamily(`errors.${familyTarget.refusal}`)}</FamilyNotice>
+          ) : familyTarget ? (
             <>
-              <p className="mb-3 text-sm text-gray-700">{tFamily('addingTo')}</p>
-              <FamilyProductSearch {...familyTarget} />
+              <p className="mb-3 text-sm text-gray-700">{tFamily('list.addingTo')}</p>
+              <FamilyProductSearch
+                listId={familyTarget.listId}
+                membership={familyTarget.membership}
+              />
             </>
           ) : (
             <ProductSearch />

@@ -127,6 +127,7 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 - Notes: prevents deleting own account
 - Family: for a member of a family the first answer is `409` with `CONSENT_REQUIRED` and nothing is deleted; the request is
   repeated with the body `{ familyConsent }`. The answer does not name the family or its lists
+- Errors: `401` also when the caller stops being an administrator while the request waits; nothing is deleted
 
 ## Categories
 
@@ -193,7 +194,7 @@ has changed in between, the answer is a new question.
 
 - Auth: signed-in, not a guest
 - Body: `token`
-- Notes: joins the family of the invitation
+- Notes: joins the family of the invitation; its term is judged again after the wait for the family
 
 ### `POST /api/family/leave`
 
@@ -265,7 +266,8 @@ has changed in between, the answer is a new question.
 - Auth: family member
 - Query: `q`, `locale?`
 - Response: `{ products }`
-- Notes: only products a family list accepts: the shared catalogue
+- Notes: only products a family list accepts: the shared catalogue. The membership is checked after the products are read,
+  so a person who left meanwhile gets `FAMILY_NOT_FOUND`
 
 ## Products
 

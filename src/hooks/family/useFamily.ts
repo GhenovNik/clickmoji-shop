@@ -37,6 +37,29 @@ export async function adoptFamily(client: QueryClient, family: FamilyView | null
   void client.invalidateQueries({ queryKey: familyKeys.mine });
 }
 
+/**
+ * The server has refused a membership, so its data leaves the screen and the memory before anything
+ * else is asked: that answer may never come. A later membership is not touched. A refusal about one
+ * list or member does not say whether the family is over or only that part; then the family is asked,
+ * and without an answer it is forgotten too.
+ */
+async function forgetRefused(client: QueryClient, { subject }: FamilyRequestError) {
+  const { membership, part } = subject;
+  const isPresent = () =>
+    client.getQueryData<FamilyView | null>(familyKeys.mine)?.membership === membership;
+  if (membership && !part && isPresent()) return adoptFamily(client, null);
+  if (membership) {
+    const data = { queryKey: [...familyKeys.data, membership] };
+    client.removeQueries(part ? { ...data, type: 'inactive' } : data);
+  }
+  await client.invalidateQueries({ queryKey: familyKeys.mine });
+  const mine = client.getQueryCache().find({ queryKey: familyKeys.mine });
+  if (membership && mine?.state.status === 'error' && isPresent()) {
+    mine.setState({ data: undefined });
+    forgetFormerFamilies(client, null);
+  }
+}
+
 /** A refusal is final; only a request without a readable answer is worth another try. */
 export const familyRetry = (failures: number, error: Error) =>
   failures < 1 && error instanceof FamilyRequestError && error.code === 'FAMILY_FAILED';
@@ -52,8 +75,7 @@ export function useFamilyRefusal() {
     (error: unknown) => {
       if (!(error instanceof FamilyRequestError)) return;
       if (error.code === 'FAMILY_OFF') turnOff();
-      if (error.code === 'FAMILY_NOT_FOUND')
-        void client.invalidateQueries({ queryKey: familyKeys.mine });
+      if (error.code === 'FAMILY_NOT_FOUND') void forgetRefused(client, error);
     },
     [client, turnOff]
   );

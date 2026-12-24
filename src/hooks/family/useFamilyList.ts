@@ -15,25 +15,33 @@ type ItemChange =
 const without = (ids: ReadonlySet<string>, id: string) =>
   new Set([...ids].filter((one) => one !== id));
 
+const listPath = (listId: string) => `/lists/${encodeURIComponent(listId)}`;
+
+/** The read of one family list, for its screen and for the catalogue that adds to it. */
+export const familyListQuery = (membership: string | null, listId: string) => ({
+  queryKey: familyKeys.list(membership ?? '', listId),
+  queryFn: ({ signal }: { signal: AbortSignal }) =>
+    familyRequest<{ list: FamilyListView }>(listPath(listId), { membership, signal }).then(
+      ({ list }) => list
+    ),
+  enabled: membership !== null,
+  staleTime: 0,
+  retry: familyRetry,
+});
+
 /** One family list on the screen: the read that repeats, and the changes of its items. */
 export function useFamilyList(membership: string | null, listId: string) {
   const client = useQueryClient();
   const refuse = useFamilyRefusal();
   const errorText = useFamilyErrorText();
-  const queryKey = familyKeys.list(membership ?? '', listId);
+  const read = familyListQuery(membership, listId);
+  const { queryKey } = read;
   const changeKey = [...queryKey, 'change'];
-  const path = `/lists/${encodeURIComponent(listId)}`;
+  const path = listPath(listId);
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
 
   const query = useQuery({
-    queryKey,
-    queryFn: ({ signal }) =>
-      familyRequest<{ list: FamilyListView }>(path, { membership, signal }).then(
-        ({ list }) => list
-      ),
-    enabled: membership !== null,
-    staleTime: 0,
-    retry: familyRetry,
+    ...read,
     // An answer read before a change of this screen was written would take the change back for a
     // moment; the end of the last change asks anyway.
     refetchInterval: (current) =>
@@ -132,7 +140,7 @@ export function useAddFamilyItems(membership: string | null, listId: string) {
   const refuse = useFamilyRefusal();
   return async (items: { productId: string; variantId: string | null }[]) => {
     try {
-      await familyRequest(`/lists/${encodeURIComponent(listId)}/items`, {
+      await familyRequest(`${listPath(listId)}/items`, {
         method: 'POST',
         body: { items },
         membership,

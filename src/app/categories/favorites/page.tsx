@@ -8,6 +8,8 @@ import { useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useLists } from '@/store/lists';
 import { useFavorites } from '@/hooks/useFavorites';
+import { useFamilyTarget } from '@/hooks/family/useFamilyTarget';
+import FamilyNotice from '@/components/family/FamilyNotice';
 import FavoriteCard from '@/components/favorites/FavoriteCard';
 import ProductSelectionBar from '@/components/products/ProductSelectionBar';
 import LoadFailed from '@/components/ui/LoadFailed';
@@ -19,14 +21,17 @@ function FavoritesPageContent() {
   const { setActiveList } = useLists();
   const t = useTranslations('catalog');
   const tCommon = useTranslations('common');
+  const tFamily = useTranslations('family.errors');
+  const familyTarget = useFamilyTarget(searchParams);
+  const hasFamilyTarget = familyTarget !== null;
 
   // Set active list from URL parameter
   useEffect(() => {
     const listIdFromUrl = searchParams.get('listId');
-    if (listIdFromUrl) {
+    if (listIdFromUrl && !hasFamilyTarget) {
       setActiveList(listIdFromUrl);
     }
-  }, [searchParams, setActiveList]);
+  }, [hasFamilyTarget, searchParams, setActiveList]);
   const {
     favorites,
     selectedProducts,
@@ -38,6 +43,11 @@ function FavoritesPageContent() {
     removeFromFavorites,
     addToList,
   } = useFavorites();
+
+  // Favourites are personal: no link leads here with a family list, and a typed address adds nothing.
+  if (familyTarget) {
+    return <FamilyNotice catalogue>{tFamily(familyTarget.refusal ?? 'notFound')}</FamilyNotice>;
+  }
 
   if (view === 'loading') {
     return (

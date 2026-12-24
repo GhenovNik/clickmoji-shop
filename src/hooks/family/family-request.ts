@@ -5,11 +5,15 @@ import {
 } from '@/lib/family/errors';
 import { MEMBERSHIP_HEADER } from '@/lib/family/protocol';
 
+/** What a refused request was about: the membership it named, and one list or member of it. */
+type FamilyRequestSubject = { membership: string | null; part: boolean };
+
 /** A refusal of a family request; no answer at all is `FAMILY_FAILED` too. */
 export class FamilyRequestError extends Error {
   constructor(
     readonly code: FamilyErrorCode,
-    readonly question: ConsentQuestion | null = null
+    readonly question: ConsentQuestion | null = null,
+    readonly subject: FamilyRequestSubject = { membership: null, part: false }
   ) {
     super(`Family request refused: ${code}`);
     this.name = 'FamilyRequestError';
@@ -68,6 +72,7 @@ export async function familyRequest<T>(
     typeof code === 'string' && Object.hasOwn(FAMILY_ERROR_TEXT, code)
       ? (code as FamilyErrorCode)
       : 'FAMILY_FAILED',
-    consentQuestion(answer)
+    consentQuestion(answer),
+    { membership: membership ?? null, part: /^\/(lists|members)\/./.test(path) }
   );
 }

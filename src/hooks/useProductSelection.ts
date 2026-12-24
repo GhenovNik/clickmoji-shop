@@ -127,7 +127,7 @@ export function useProductSelection(categoryId: string, familyTarget?: FamilyTar
   const router = useRouter();
   const { data: session } = useSession();
   const sessionPending = useSessionVerificationPending();
-  const { activeListId } = useActiveList();
+  const { activeListId } = useActiveList({ enabled: !familyTarget });
   const queryClient = useQueryClient();
   const t = useTranslations('catalog.shared');
   const locale = useLocale();
@@ -329,6 +329,7 @@ export function useProductSelection(categoryId: string, familyTarget?: FamilyTar
       return;
     }
 
+    if (familyTarget && !familyTarget.canAdd) return;
     if (!familyTarget && !activeListId) {
       setAddError(t('selectListFirst'));
       return;

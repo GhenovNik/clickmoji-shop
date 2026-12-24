@@ -81,7 +81,8 @@ page; both follow the language switch.
 
 ## Family
 
-Behind the switch `FAMILY_LISTS_ENABLED`; while it is off nothing of this section is on the screens.
+Behind the switch `FAMILY_LISTS_ENABLED`; while it is off nothing of this section is on the screens,
+except that an old address of a family list says that the family lists are not available.
 
 1. "My family" in the account opens the sheet: create a family, or join by the link of an invitation. A guest does
    not have the row
@@ -90,7 +91,9 @@ Behind the switch `FAMILY_LISTS_ENABLED`; while it is off nothing of this sectio
 3. The link opens a page that says what the family will see. Opening it uses nothing up. A person without a session signs
    in or registers first; the invitation waits in the tab. "Join the family" joins
 4. A member has "Personal / Family" above the lists. "New list" makes a draft that only its author sees; products come
-   from the search in the list or from the categories, and go to that list
+   from the search in the list or from the categories, and go to that list. The address of the catalogue names it
+   (`familyListId`). When it cannot be used (switched off, a guest, a former family, a completed list, a broken
+   address), the catalogue says why and adds nothing; "Catalog" there leads to the ordinary one
 5. "Publish for the family" shows the list to everybody. Any member adds, notes, marks and removes; the page of the
    other follows within a few seconds
 6. "Complete" says how much is bought and by whom, and asks. A completed list is read only and stays with the family.

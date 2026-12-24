@@ -5,8 +5,16 @@ import type { ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 
 /** Stands in place of a family screen that cannot be shown, with the way back to the lists. */
-export default function FamilyNotice({ children }: { children: ReactNode }) {
+export default function FamilyNotice({
+  children,
+  catalogue = false,
+}: {
+  children: ReactNode;
+  /** In the catalogue: also the way to the ordinary one, which adds to a personal list. */
+  catalogue?: boolean;
+}) {
   const t = useTranslations('family.join');
+  const tNav = useTranslations('nav');
   return (
     <div
       role="alert"
@@ -19,6 +27,16 @@ export default function FamilyNotice({ children }: { children: ReactNode }) {
       >
         {t('toLists')}
       </Link>
+      {catalogue && (
+        <p className="mt-4">
+          <Link
+            href="/categories"
+            className="inline-flex min-h-11 items-center text-blue-600 underline hover:text-blue-800"
+          >
+            {tNav('catalog')}
+          </Link>
+        </p>
+      )}
     </div>
   );
 }

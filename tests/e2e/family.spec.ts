@@ -30,13 +30,13 @@ base.skip(!process.env[FAMILY_DB_ENV], 'Needs the database of playwright.family.
 
 const messagesOf = (locale: Locale) =>
   Object.fromEntries(
-    (['account', 'auth', 'catalog', 'common', 'family', 'lists'] as const).map((part) => [
+    (['account', 'auth', 'catalog', 'common', 'family', 'lists', 'nav'] as const).map((part) => [
       part,
       JSON.parse(
         readFileSync(path.join(process.cwd(), `src/i18n/messages/${locale}/${part}.json`), 'utf8')
       ),
     ])
-  ) as Pick<Messages, 'account' | 'auth' | 'catalog' | 'common' | 'family' | 'lists'>;
+  ) as Pick<Messages, 'account' | 'auth' | 'catalog' | 'common' | 'family' | 'lists' | 'nav'>;
 
 const PHONE = { width: 375, height: 812 };
 const shots = process.env.FAMILY_E2E_SHOTS;
@@ -580,6 +580,63 @@ test('a removed member loses the open list at once, and the account asks before 
   expect(await db.user.count({ where: { id: author.id } })).toBe(0);
   await authorContext.close();
   await otherContext.close();
+});
+
+test('the switch is off: the address of a family list adds nothing to a personal one', async ({
+  browser,
+  db,
+}) => {
+  const t = messagesOf('ru');
+  const author = await createPerson(db, 'Анна');
+  const { published } = await longFamily(db, author, await createPerson(db, 'Борис'));
+  const personal = await db.list.create({
+    data: { name: 'Личный', userId: author.id, isActive: true },
+  });
+  const context = await openBrowser(browser, 'ru', undefined, FAMILY_OFF_ORIGIN);
+  await signIn(context, author);
+  const page = await context.newPage();
+  const writes: string[] = [];
+  page.on('request', (request) => {
+    const { pathname } = new URL(request.url());
+    if (request.method() !== 'GET' && /^\/api\/(family|lists)\b/.test(pathname)) {
+      writes.push(pathname);
+    }
+  });
+  const card = page.getByTestId('products-grid').getByRole('button').first();
+  const refused = async () => {
+    await expect(page.getByText(t.family.errors.off)).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    await expect(card).toHaveCount(0);
+    await expect(page.getByRole('main').getByRole('textbox')).toHaveCount(0);
+    expect(new URL(page.url()).searchParams.get('familyListId')).toBe(published);
+  };
+
+  // A fresh load of both pages, the way between them, and a reload.
+  await page.goto(`/categories?listId=${personal.id}&familyListId=${published}`);
+  await refused();
+  await page.goto(`/categories?familyListId=${published}`);
+  await refused();
+  await page.getByTestId('category-link').first().click();
+  await page.waitForURL(/\/products\?/);
+  await refused();
+  await page.reload();
+  await refused();
+  await page.getByRole('link', { name: t.catalog.shared.backToCategories }).click();
+  await page.waitForURL(/\/categories\?/);
+  await refused();
+  expect(writes).toEqual([]);
+  expect(await db.item.count({ where: { list: { userId: author.id } } })).toBe(0);
+
+  // On purpose: the ordinary catalogue, and there the same presses do write to the personal list.
+  await page.getByRole('main').getByRole('link', { name: t.nav.catalog, exact: true }).click();
+  await expect(page.getByText(t.family.errors.off)).toHaveCount(0);
+  await page.getByTestId('category-link').nth(1).click();
+  await card.click();
+  await page.getByRole('button', { name: t.catalog.selectionBar.add, exact: true }).click();
+  await page.waitForURL(`**/lists/${personal.id}`);
+  expect(writes).toEqual([`/api/lists/${personal.id}/items`]);
+  expect(await db.item.count({ where: { listId: personal.id } })).toBe(1);
+  await context.close();
 });
 
 test('the switch is off: no trace on the screens, 503, and the family stays', async ({

@@ -12,6 +12,7 @@ import { localizedName, namesOf } from '@/lib/catalog-name';
 import { LocalizedName } from '@/components/ui/LocalizedName';
 import { useLists } from '@/store/lists';
 import { useProductSelection } from '@/hooks/useProductSelection';
+import FamilyNotice from '@/components/family/FamilyNotice';
 import { useFamilyTarget } from '@/hooks/family/useFamilyTarget';
 import ProductCard from '@/components/products/ProductCard';
 import ProductSelectionBar from '@/components/products/ProductSelectionBar';
@@ -32,16 +33,17 @@ function ProductsPageContent() {
   const tCommon = useTranslations('common');
   const locale = useLocale();
   const queryClient = useQueryClient();
-  const tFamily = useTranslations('family.list');
+  const tFamily = useTranslations('family');
   const familyTarget = useFamilyTarget(searchParams);
+  const hasFamilyTarget = familyTarget !== null;
 
   // Set active list from URL parameter
   useEffect(() => {
     const listIdFromUrl = searchParams.get('listId');
-    if (listIdFromUrl) {
+    if (listIdFromUrl && !hasFamilyTarget) {
       setActiveList(listIdFromUrl);
     }
-  }, [searchParams, setActiveList]);
+  }, [hasFamilyTarget, searchParams, setActiveList]);
 
   const {
     products,
@@ -72,6 +74,8 @@ function ProductsPageContent() {
   const isAuthenticated = Boolean(session?.user);
   // Favourites and own products are personal: a family list takes neither.
   const personal = isAuthenticated && !familyTarget;
+  // Nothing to mark when nothing can be added; a signed-out person marks first and then signs in.
+  const closed = isAuthenticated && familyTarget?.canAdd === false;
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-6 pb-32">
@@ -105,7 +109,9 @@ function ProductsPageContent() {
             )}
           </h1>
 
-          {familyTarget && <p className="text-sm text-gray-700">{tFamily('addingTo')}</p>}
+          {familyTarget && !familyTarget.refusal && (
+            <p className="text-sm text-gray-700">{tFamily('list.addingTo')}</p>
+          )}
           {personal && (
             <button
               onClick={openModalFromTrigger(() => setIsModalOpen(true))}
@@ -117,6 +123,11 @@ function ProductsPageContent() {
           )}
         </div>
 
+        {familyTarget?.refusal && !addError && (
+          <div className="mb-6">
+            <FamilyNotice catalogue>{tFamily(`errors.${familyTarget.refusal}`)}</FamilyNotice>
+          </div>
+        )}
         {view === 'failed' && <LoadFailed onRetry={retry} />}
         {view === 'ready' && products.length === 0 && (
           <p className="rounded-2xl bg-white p-8 text-center text-gray-700 shadow-md">
@@ -129,7 +140,8 @@ function ProductsPageContent() {
         >
           {view === 'loading'
             ? Array.from({ length: 12 }).map((_, i) => <ProductCardSkeleton key={i} />)
-            : products.map((product) => (
+            : !closed &&
+              products.map((product) => (
                 <ProductCard
                   key={product.id}
                   product={product}
@@ -157,7 +169,7 @@ function ProductsPageContent() {
       </div>
 
       <ProductSelectionBar
-        count={selectedProducts.size}
+        count={closed ? 0 : selectedProducts.size}
         adding={adding}
         error={addError}
         isAuthenticated={isAuthenticated}
@@ -165,7 +177,7 @@ function ProductsPageContent() {
         onBeforeLogin={saveSelectionForLogin}
       />
 
-      {category && (
+      {category && !familyTarget && (
         <AddProductModal
           categoryId={categoryId}
           categoryName={categoryName}
