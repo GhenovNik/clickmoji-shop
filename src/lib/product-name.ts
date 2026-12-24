@@ -1,5 +1,5 @@
 // One number as people write it in a list or a recipe: 1 000, 1 1/2, 1/2, 1½, ½, 1,5.
-const ONE_NUMBER =
+export const ONE_NUMBER =
   /(?:(?<!\p{L}-?)[1-9]\d{0,2}(?:[ \u00a0]\d{3})+(?![\d.,/⁄])|\d+\s+\d+\s*[/⁄]\s*\d+|\d+\s*[/⁄]\s*\d+|\d*\s*[¼-¾⅐-⅞]|\d+(?:[.,]\d+)?)/u
     .source;
 const ABOUT = /(?:(?:[~≈]|(?<!\p{L})(?:по|около|примерно|about|approx\.?|aprox\.?|unos|unas))\s*)?/u

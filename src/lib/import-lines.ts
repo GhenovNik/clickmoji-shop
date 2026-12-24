@@ -22,7 +22,13 @@ import {
   YIELD_START,
 } from '@/lib/import-words';
 import { misreadNumbers } from '@/lib/import-misread';
-import { AMOUNT, bracketRanges, quantityRanges, type TextRange } from '@/lib/product-name';
+import {
+  AMOUNT,
+  bracketRanges,
+  ONE_NUMBER,
+  quantityRanges,
+  type TextRange,
+} from '@/lib/product-name';
 import { fold, productWords, wordKey } from '@/lib/product-words';
 
 // How a typed, pasted or recognized text is read (AGE-1979, FR-9; AGE-2096). The import route and
@@ -125,8 +131,19 @@ const MISREAD_WORD = /\p{L}\d+\p{L}|(?=\p{L}*\p{Script=Latin})(?=\p{L}*\p{Script
 /** "Neck of pork": the word between a cut and its animal. */
 const LINK = /^(?:of|del?)$/iu;
 const HAS_LETTER = /\p{L}/u;
-/** "4 x", "3x", "x": numbers and multiplication signs (Latin or Cyrillic) with nothing else beside them. */
-const ONLY_TIMES = /^(?=.*[x×\u0445])(?:[\p{N}\s.,;:/⁄~≈–—-]|(?<!\p{L})[x×\u0445])+$/iu;
+// Counts with a multiplication sign (Latin or Cyrillic) and nothing else: "4 x", "2–3 x", "x 4", "x4", a
+// lone "x", "4 x 3", or several with a gap or a comma between them. Any other form may be a name:
+// "X-100", "X/2", "4x4", "x86-64". So may a capital sign with a number right behind it, "X5".
+const NUMBER = `(?:[~≈]\\s*)?${ONE_NUMBER}`;
+const TIMES_NUMBER = `${NUMBER}(?:\\s*[-–—]\\s*${ONE_NUMBER})?`;
+const TIMES = '[xX×\u0445\u0425]';
+// A count can be read in one way only; with two, a line of many counts would take forever.
+const ONE_TIMES = `(?:${TIMES_NUMBER}\\s*${TIMES}\\.?|(?:${TIMES}\\s+${TIMES_NUMBER}|[x×\u0445]${NUMBER})\\.?|${TIMES})`;
+const TWO_TIMES = `${TIMES_NUMBER}\\s+${TIMES}\\s+${TIMES_NUMBER}\\.?`;
+const ONLY_TIMES = new RegExp(
+  `^(?:${ONE_TIMES}(?:[\\s,;]+${ONE_TIMES})*|${TWO_TIMES})[\\s,;]*$`,
+  'u'
+);
 /** The words of a line are read without wide gaps, which would also make the patterns slow. */
 const readable = (text: string) => text.replace(LIST_MARKER, '').replace(/\s+/g, ' ');
 
@@ -195,13 +212,6 @@ function piecesOf(line: string): Pieces {
   let mask = cover(held, brackets, ' ');
   const tastes = matches(mask, EVERY_TO_TASTE);
   mask = cover(mask, tastes, TAKEN);
-  // "Milk; 4 x": a piece of its own is a quantity. The end of "Milk, x 4" is a bare count (`countsOf`).
-  const times = separated(line, 0).filter(
-    ({ start, end }) =>
-      ONLY_TIMES.test(line.slice(start, end)) &&
-      !(start > 0 && end === line.length && /\p{N}$/u.test(line))
-  );
-  mask = cover(mask, times, TAKEN);
   const bars = matches(mask, BARRED);
   mask = cover(mask, bars, TAKEN);
   const measured = quantityRanges(mask);
@@ -210,6 +220,18 @@ function piecesOf(line: string): Pieces {
     measured.map(({ start, stop }) => ({ start, end: stop })),
     TAKEN
   );
+  // "Milk; 4 x": a piece of its own is a quantity.
+  const times = separated(line, 0).filter(({ start, end }) =>
+    ONLY_TIMES.test(readable(line.slice(start, end)))
+  );
+  // Behind a name the end of "Milk, x 4" is a bare count, which `countsOf` finds.
+  const last = times.at(-1);
+  const { end } = within(mask, { start: 0, end: mask.length }, NAME_EDGE);
+  if (last && last.end >= end && /\p{N}/u.test(mask[end - 1] ?? '')) {
+    const before = cover(mask, times.slice(0, -1), TAKEN).slice(0, last.start);
+    if (HAS_LETTER.test(before)) times.pop();
+  }
+  mask = cover(mask, times, TAKEN);
   const quantities = [
     ...[...times, ...bars].map((range) => ({ ...range, stop: range.end })),
     ...measured,
