@@ -75,6 +75,77 @@ it('waits for the session before redirecting a direct history visit', () => {
   expect(router.push).not.toHaveBeenCalled();
 });
 
+describe('an unknown history is never called empty', () => {
+  const EMPTY = 'История покупок пуста';
+  const FAILED = 'Не удалось загрузить данные';
+
+  it('says loading while the session is loading, before any request', () => {
+    auth.data = undefined;
+    auth.status = 'loading';
+    renderHistory('На неделю');
+
+    expect(screen.queryByText(EMPTY)).toBeNull();
+    expect(screen.getByText('Загрузка...')).toBeVisible();
+  });
+
+  it('says loading while the request is pending', () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise(() => {}))
+    );
+    showPage();
+
+    expect(screen.queryByText(EMPTY)).toBeNull();
+    expect(screen.getByText('Загрузка...')).toBeVisible();
+  });
+
+  it('says that loading failed, and the retry shows the answer', async () => {
+    const get = vi.fn().mockResolvedValueOnce(new Response(null, { status: 500 }));
+    vi.stubGlobal('fetch', get);
+    showPage();
+    await waitFor(() => expect(screen.queryByText('Загрузка...')).toBeNull());
+
+    expect(screen.queryByText(EMPTY)).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent(FAILED);
+    get.mockResolvedValueOnce(
+      Response.json([{ id: 'a', listName: 'На неделю', completedAt, items: [] }])
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Попробовать ещё раз' }));
+    expect(await screen.findByText('На неделю')).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it('says empty after a successful empty answer', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json([]))
+    );
+    showPage();
+
+    expect(await screen.findByText(EMPTY)).toBeVisible();
+  });
+
+  it('does not flicker after the last purchase is deleted', async () => {
+    let answerRefresh!: (response: Response) => void;
+    const get = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json([{ id: 'a', listName: 'Дом', completedAt, items: [] }]))
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockReturnValueOnce(new Promise((resolve) => (answerRefresh = resolve)));
+    vi.stubGlobal('fetch', get);
+    showPage();
+    fireEvent.click(await screen.findByText('Дом'));
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Удалить' }));
+
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
+    expect(await screen.findByText(EMPTY)).toBeVisible();
+    expect(screen.queryByText('Загрузка...')).toBeNull();
+    answerRefresh(Response.json([]));
+  });
+});
+
 it('filters whole snapshots by list, bilingual product, variant or note without requesting more data', async () => {
   const orders = [
     {
