@@ -11,6 +11,7 @@ const failed: Answer = async () => {
   throw new Error('down');
 };
 
+const rowsKey = (name: string) => ['rows', name];
 let client: QueryClient;
 let answer: ReturnType<typeof vi.fn<Answer>>;
 
@@ -29,7 +30,7 @@ function show(initial: { name: string; ownWrite?: boolean; staleTime?: number })
   const seen: QueryView[] = [];
   const view = renderHook(
     ({ name, ownWrite, staleTime }: typeof initial) => {
-      const queryKey = ['rows', name];
+      const queryKey = rowsKey(name);
       const query = useQuery({
         queryKey,
         queryFn: () => answer(),
@@ -58,7 +59,7 @@ async function showEmpty(initial: Parameters<typeof show>[0]) {
 }
 
 const invalidate = (name = 'a') =>
-  act(async () => void client.invalidateQueries({ queryKey: ['rows', name] }));
+  act(async () => void client.invalidateQueries({ queryKey: rowsKey(name) }));
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 
 describe('an empty answer after a write elsewhere', () => {
@@ -83,7 +84,7 @@ describe('an empty answer after a write elsewhere', () => {
   it('is unknown also when an ordinary refresh had failed before the write', async () => {
     const { result } = await showEmpty({ name: 'a' });
     answer.mockImplementation(failed);
-    await act(() => client.refetchQueries({ queryKey: ['rows', 'a'] }));
+    await act(() => client.refetchQueries({ queryKey: rowsKey('a') }));
     await settle();
     expect(result.current).toBe('ready');
 
@@ -95,16 +96,16 @@ describe('an empty answer after a write elsewhere', () => {
 
 it('does not pass the confirmation of one key to another one with the same time', async () => {
   const at = Date.now();
-  client.setQueryData(['rows', 'a'], [], { updatedAt: at });
-  client.setQueryData(['rows', 'b'], [], { updatedAt: at });
-  await client.invalidateQueries({ queryKey: ['rows', 'b'] });
+  client.setQueryData(rowsKey('a'), [], { updatedAt: at });
+  client.setQueryData(rowsKey('b'), [], { updatedAt: at });
+  await client.invalidateQueries({ queryKey: rowsKey('b') });
   answer.mockImplementation(never);
 
   const { result, rerender, seen } = show({ name: 'a' });
   expect(result.current).toBe('ready');
   seen.length = 0;
   rerender({ name: 'b' });
-  expect(client.getQueryState(['rows', 'b'])?.dataUpdatedAt).toBe(at);
+  expect(client.getQueryState(rowsKey('b'))?.dataUpdatedAt).toBe(at);
   expect(new Set(seen)).toEqual(new Set(['loading']));
 });
 
@@ -136,8 +137,8 @@ describe('the own write of the screen', () => {
     const { rerender, seen } = await showEmpty({ name: 'a', ownWrite: true });
     answer.mockImplementation(next);
     await act(async () => {
-      client.setQueryData(['rows', 'a'], []);
-      void client.invalidateQueries({ queryKey: ['rows', 'a'] });
+      client.setQueryData(rowsKey('a'), []);
+      void client.invalidateQueries({ queryKey: rowsKey('a') });
     });
     await settle();
     rerender({ name: 'a', ownWrite: false });

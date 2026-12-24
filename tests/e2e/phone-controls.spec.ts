@@ -394,6 +394,8 @@ for (const locale of LOCALES) {
         await expect.poll(() => held.length).toBeGreaterThan(0);
         // Longer than the time the browser waits for a font before it draws the text.
         await page.waitForTimeout(400);
+        // The page is mounted anew when the session answers; a button taken out has no box.
+        await expect.poll(async () => (await boxOf(start)).bottom).toBeGreaterThan(0);
         const before = await boxOf(start);
         expect(await drawnFonts(page, 'main h1, main button, main p')).not.toMatch(/Nunito|Rubik/);
         late = false;
