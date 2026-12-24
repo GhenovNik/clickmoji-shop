@@ -683,6 +683,181 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
     });
   });
 
+  // Stage 3. The note on the screen is compared with a note written by hand, and so is the stored one.
+  describe('a line nobody can take apart for sure', () => {
+    const text = 'Milk 2 l; 500 g, Sugar';
+    const sugar = ['Сахар', 'Sugar', 'Azúcar'];
+    const rows = () => screen.getAllByRole('listitem');
+    const products = () =>
+      rows()
+        .flatMap((row) => [...row.querySelectorAll('p')])
+        .filter((p) => p.querySelector('.font-semibold'))
+        .map((p) => p.textContent);
+    const pressOn = (row: HTMLElement, name: string) =>
+      fireEvent.click(within(row).getByRole('button', { name: new RegExp(`^${name}: `) }));
+    const typeIn = (row: HTMLElement, value: string) =>
+      fireEvent.change(within(row).getByLabelText(copy().editLabel), { target: { value } });
+    const stored = async () => (await items()).map(([name, , note]) => [name, note]).sort();
+    beforeEach(async () => {
+      locale = 'en';
+      await product(milk);
+    });
+
+    it('AC-3: the import divides it as the marked row says', async () => {
+      await product(sugar);
+      open(text);
+      review();
+      expect(products()).toEqual([`Milk — ${text}`, `Sugar — ${text}`]);
+      expect(rows()[0]).toHaveTextContent(copy().sharedLine);
+      press(copy().import);
+      await screen.findByText(copy().doneTitle);
+      expect(await stored()).toEqual([
+        ['Молоко', text],
+        ['Сахар', text],
+      ]);
+    });
+
+    it('AC-3: divided in the preview, and the step is repeated after a lost answer', async () => {
+      await product(sugar);
+      loseAnswer = true;
+      open(text);
+      review();
+      pressOn(rows()[0], copy().splitParts);
+      expect(products()).toEqual([`Milk — ${text}`, `Sugar — ${text}`]);
+      expect(rows()).toHaveLength(2);
+      for (const row of rows()) expect(row).toHaveTextContent(copy().sharedLine);
+      press(copy().import);
+      await screen.findByText(copy().outcomeUnknown);
+      press(new RegExp(copy().parseAgain));
+      await screen.findByText(copy().doneTitle);
+      expect(posts).toBe(2);
+      expect(await stored()).toEqual([
+        ['Молоко', text],
+        ['Сахар', text],
+      ]);
+    });
+
+    it('AC-3: only one of its products is left in', async () => {
+      await product(sugar);
+      open(text);
+      review();
+      pressOn(rows()[0], copy().splitParts);
+      pressOn(rows()[0], copy().leaveOut);
+      press(copy().import);
+      await screen.findByText(copy().doneTitle);
+      expect(await stored()).toEqual([['Сахар', text]]);
+    });
+
+    it('AC-3: divided by a card taken for a part of it', async () => {
+      await product(sugar);
+      open(text);
+      review();
+      editFirst();
+      const field = within(rows()[0]).getByLabelText<HTMLInputElement>(copy().editLabel);
+      field.setSelectionRange(text.length, text.length);
+      fireEvent.select(field);
+      // Cards like the whole line are offered until those of the part are found.
+      const hint = (name: string) =>
+        within(rows()[0]).queryByRole('button', { name: new RegExp(`^${name}\\s*Shelf`) });
+      await waitFor(() => expect([hint('Sugar'), hint('Milk')]).toEqual([expect.anything(), null]));
+      fireEvent.click(hint('Sugar')!);
+      expect(products()).toEqual([`Milk — ${text}`, `Sugar — ${text}`]);
+      for (const row of rows()) expect(row).toHaveTextContent(copy().sharedLine);
+      press(copy().import);
+      await screen.findByText(copy().doneTitle);
+      expect(await stored()).toEqual([
+        ['Молоко', text],
+        ['Сахар', text],
+      ]);
+    });
+
+    it('AC-3: a row edited afterwards has the note of its new text', async () => {
+      await product(sugar);
+      open(text);
+      review();
+      pressOn(rows()[0], copy().splitParts);
+      pressOn(rows()[1], copy().editRow);
+      typeIn(rows()[1], 'Sugar 500 g');
+      expect(products()).toEqual([`Milk — ${text}`, 'Sugar — 500 g']);
+      expect(rows()[1]).not.toHaveTextContent(copy().sharedLine);
+      press(copy().import);
+      await screen.findByText(copy().doneTitle);
+      expect(await stored()).toEqual([
+        ['Молоко', text],
+        ['Сахар', '500 g'],
+      ]);
+    });
+
+    it('AC-3: divided by the answer to the question of the server', async () => {
+      await product(['Сахар тростниковый', 'Cane sugar', 'Azúcar de caña']);
+      open(text);
+      review();
+      expect(products()).toEqual([`Milk — ${text}`, `Sugar — ${text}`]);
+      press(copy().import);
+      const divide = await screen.findByRole('button', { name: copy().splitParts });
+      expect(screen.getByText(copy().sharedLine)).toBeVisible();
+      expect(await stored()).toEqual([]);
+      fireEvent.click(divide);
+      fireEvent.click(await screen.findByRole('button', { name: /^Cane sugar\s*Shelf/ }));
+      await screen.findByText(copy().doneTitle);
+      expect(await stored()).toEqual([
+        ['Молоко', text],
+        ['Сахар тростниковый', text],
+      ]);
+      expect(provider.prompts).toEqual([]);
+    });
+
+    it('AC-2: divided by the AI, with one product confirmed and the other left', async () => {
+      const entry = (nameRu: string, nameEn: string) => ({
+        ...{ line: 1, nameRu, nameEn, categoryName: `Shelf ${tag}` },
+      });
+      provider.reply = JSON.stringify([
+        entry('Кумкваты', 'Kumquats Pomelos'),
+        entry('Помело', 'Pomelos'),
+      ]);
+      const line = 'Kumquats 2 lb; Pomelos 3 lb';
+      open(line);
+      review();
+      press(copy().import);
+      const [create] = await screen.findAllByRole('button', { name: copy().createOne });
+      expect(screen.getAllByText(copy().sharedLine)).toHaveLength(2);
+      expect(screen.getAllByText(new RegExp(`- ${line}$`))).toHaveLength(2);
+      fireEvent.click(create);
+      await waitFor(async () => expect(await stored()).toEqual([['Кумкваты', line]]));
+    });
+
+    it('FR-3: a number inside a line stays with its product when the person divides it', async () => {
+      await product(sugar);
+      open('Milk 2 l; 2. 5 kg Sugar');
+      review();
+      pressOn(rows()[0], copy().splitParts);
+      expect(products()).toEqual(['Milk — 2 l', 'Sugar — 2. 5 kg']);
+      press(copy().import);
+      await screen.findByText(copy().doneTitle);
+      expect(await stored()).toEqual([
+        ['Молоко', '2 l'],
+        ['Сахар', '2. 5 kg'],
+      ]);
+    });
+
+    it('AC-4: a line without a product waits for the person and is moved to its product', async () => {
+      await product(['Хлеб', 'Bread', 'Pan']);
+      open('Milk\n2 |\nBread 1 pc\n180°\n---');
+      review();
+      expect(rows()).toHaveLength(4);
+      expect(rows()[1]).toHaveTextContent(`2 | (${copy().leftOut})`);
+      expect(rows()[1]).toHaveTextContent(copy().noProduct);
+      editFirst();
+      typeIn(rows()[0], 'Milk 2 |');
+      press(copy().import);
+      await screen.findByText(copy().doneTitle);
+      expect(await stored()).toEqual([
+        ['Молоко', '2 |'],
+        ['Хлеб', '1 pc'],
+      ]);
+    });
+  });
+
   describe('AC-3: a cancel', () => {
     const text = 'Молоко 2 л\nЯйца 10';
     const stages: Array<[string, () => void | Promise<void>]> = [
@@ -772,7 +947,7 @@ describe.skipIf(!url)('the preview of an import on PostgreSQL', () => {
 
   describe('AC-6: a recipe', () => {
     const recipe = (more = '') =>
-      `Омлет\n\nИнгредиенты:\nМолоко 100 мл\nЯйца 3 шт\n${more}\nПриготовление:\n` +
+      `Ингредиенты:\nМолоко 100 мл\nЯйца 3 шт\n${more}\nПриготовление:\n` +
       '1. Взбейте яйца с молоком.\n2. Жарьте 5 минут на среднем огне.\n';
 
     it.each([

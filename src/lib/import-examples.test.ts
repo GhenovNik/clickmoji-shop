@@ -83,6 +83,16 @@ const examples: Record<string, Example[]> = {
     ['Eggs 10', 'Eggs', '10', 'in'],
     ['Tomates 500 g', 'Tomates', '500 g', 'in'],
     ['Huevos 1', 'Huevos', '1', 'in'],
+    // The same number in front of the name.
+    ['21 Leche', 'Leche', '21', 'check'],
+    ['21 молоко', 'Молоко', '21', 'check'],
+    ['121 eggs', 'Eggs', '121', 'check'],
+    ['21 té', '21 té', none, 'check'],
+    ['1 huevo', 'Huevo', '1', 'in'],
+    ['12 huevos', 'Huevos', '12', 'in'],
+    ['21 uds huevos', 'Huevos', '21 uds', 'in'],
+    ['21 шт яиц', 'Яиц', '21 шт', 'in'],
+    ['21 min', '21 min', none, 'out'],
     ['Eggs 21 pcs', 'Eggs', '21 pcs', 'in'],
     ['Milk 1/2|', 'Milk', '1/2|', 'check'],
     ['Milk 2 | (fresh)', 'Milk', '2 |, fresh', 'check'],
@@ -264,7 +274,7 @@ describe('a whole recipe', () => {
 и перемешайте.
 3. Запекайте 60 минут.`)
     ).toEqual([
-      '- Свинина с картофелем',
+      '? Свинина с картофелем',
       '- Время приготовления: 1 час 20 минут',
       '- Порций: 4',
       '- Ингредиенты:',
@@ -300,7 +310,7 @@ Whisk the flour, milk and eggs.
 Fry on both sides until golden brown.
 Serve warm`)
     ).toEqual([
-      '- Apple Pancakes',
+      '? Apple Pancakes',
       '- Serves 4 | Prep time: 10 min',
       '- Ingredients',
       '+ Flour | 2 cups',
@@ -329,7 +339,7 @@ Pelar las patatas y cortar en rodajas.
 Freír 20 minutos a fuego lento.
 Perejil 1 manojo`)
     ).toEqual([
-      '- Tortilla de patatas',
+      '? Tortilla de patatas',
       '- Raciones: 4',
       '- lngredientes',
       '+ Huevos | 4',
@@ -350,6 +360,15 @@ Perejil 1 manojo`)
       '+ Сыр',
       '+ Масло, яйца | 10 шт',
     ]);
+  });
+
+  // Stage 3, FR-5: nobody knows whether it is a title or the first thing to buy.
+  it.each([
+    ['Соль\nИнгредиенты:\nМасло 30 мл', ['? Соль', '- Ингредиенты:', '+ Масло | 30 мл']],
+    ['Salt\nIngredients:\nOil 30 ml', ['? Salt', '- Ingredients:', '+ Oil | 30 ml']],
+    ['Sal\nIngredientes:\nAceite 30 ml', ['? Sal', '- Ingredientes:', '+ Aceite | 30 ml']],
+  ])('keeps a single name above the heading and marks it: %j', (text, expected) => {
+    expect(read(text)).toEqual(expected);
   });
 
   it('marks what may be a title when nothing says where the ingredients begin', () => {

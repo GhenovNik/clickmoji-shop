@@ -407,15 +407,24 @@ quantity are in `src/lib/product-name.ts`. No rule calls the AI. The table of ex
   `addition` and with the quantities in `note`, the only field an older window knows; a window that gets
   no `addition` sends the `note`. An addition above 500 characters is refused with a message before
   anything is written, by the window and by the route; the line itself has no limit but that of the text.
-- When the AI finds several products in a line, each keeps the whole line: neither the order of the answer
-  nor its words say which piece belongs to which product.
+- Nobody can tell whose quantity it is when the AI finds several products in a line, or when a line of
+  several products has a piece without a name ("Milk 2 l; 500 g, Sugar"). Then each product has the whole
+  line in its note (`shared`), whatever way it is written and also when only one is confirmed, and the
+  window says so on the row. In any other divided line each product keeps its own piece.
+  - The window never sends a note that decides this. For a product that cannot be read without its line it
+    sends the line, once, and the number of the product (`part` of a choice); the route reads the line again.
+    For a division by the AI it sends back the mark `divided` of the answer. `single` is not that mark: a
+    person sets it with "this is one item". A window from before the marks sends neither and is accepted.
+  - An edited row is a line of its own, and its new text is what counts.
+- A list marker is taken off at the start of a line only. Inside it "2." may be a quantity: "2. 5 kg Sugar"
+  is sugar with the note "2. 5 kg". The card is looked for without the number.
 - A line with several names ("salt, sea") is divided only while the catalogue has no exact card for all of
   it. The rule is in `src/lib/import-search.ts`, for the route and for the preview. The preview asks
   `GET /api/search` about such a line (all its names) and about no other before the confirmation;
-  without an answer it says that the division is not final. So a row that is one line shows the name
+  without an answer it says that the division is not final, and a hint for a part does not divide the line. So a row that is one line shows the name
   without its numbers ("Up Zero — 7, 500 ml") until it is imported or edited.
 - Accepted limits. A piece that is only a number and a unit belongs to its neighbour ("milk, 2 bottles"),
-  also when a product has such a name ("Milk; 7 Sticks"): it is found on a line of its own. A name with
+  also when a product has such a name ("Milk; 7 Sticks"): on a line of its own the person takes its card. A name with
   numbers that is not typed to its end takes the exact card of the shorter name, with the line in the
   note: "Omega 3 6 500 g" is "Omega 3" with that note, not a question about "Omega 3 6 9".
 - A line above 1,000 characters is not read, only divided into its parts, up to the 2,000 characters the
@@ -426,7 +435,10 @@ quantity are in `src/lib/product-name.ts`. No rule calls the AI. The table of ex
 - When the text is changed after the preview, `src/lib/match-lines.ts` finds the former line of each
   line by order and neighbours, and the decisions stay with it. If the text does not tell which of
   several equal lines is gone, one decision is kept and the row is marked.
-- A temperature or a time without a letter ("180°") is shown as left out and is never sent.
+- A temperature or a time without a letter ("180°") is shown as left out and is never sent. So is a line
+  with a number or a sign but no product ("2 |", "500 g"); it is marked, and the person edits it, takes a
+  card for it or moves the quantity to its product. A line that only separates ("---") is not shown.
+- A single name above the heading of the ingredients may be the title or a product: it stays in, marked.
 - A cut of pork, beef or lamb (`CUTS`) without an exact card for the typed words gets the exact card of
   the animal with the cut, usually a variant, else the animal with the cut in the note (`noteFor`).
   Poultry, offal and minced meat are products of their own and are not in the list.
@@ -471,7 +483,7 @@ The order is: age of the id and fingerprint, search, write, AI parse of the rema
 The row does not depend on the items and products it names: a list row that the person has removed
 does not come back, however often the step is repeated. A new import may add it again.
 
-The same id with another list, line, card, "one product", note, confirmation or draft is refused
+The same id with another list, line, part, card, "one product", mark of a division, note, confirmation or draft is refused
 (`409`) before anything is searched or written. An id older than 24 hours is refused too, before the
 table is read. A row lives 48 hours, because the clock of the window may be wrong by up to 24 hours
 in either direction. Every new step deletes at most 100 expired rows of any user, skips the ones

@@ -198,3 +198,131 @@ export const CONTROL: NoteExample[] = [
     note: 'pinch',
   },
 ];
+
+export type DividedExample = {
+  language: 'ru' | 'en' | 'es';
+  text: string;
+  /** What is written: the Russian name of the product and its note. */
+  items: Array<[product: string, note: string | null]>;
+};
+
+/** The products of `DIVIDED`. */
+export const PANTRY: Names[] = [
+  milk,
+  { ru: 'Хлеб', en: 'Bread', es: 'Pan' },
+  { ru: 'Яйца', en: 'Eggs', es: 'Huevos' },
+  { ru: 'Сахар', en: 'Sugar', es: 'Azúcar' },
+];
+
+/** Stage 3 (FR-1, FR-3): the import divides the line by itself, and every product has a card. */
+export const DIVIDED: DividedExample[] = [
+  {
+    language: 'ru',
+    text: 'молоко, хлеб, яйца',
+    items: [
+      ['Молоко', null],
+      ['Хлеб', null],
+      ['Яйца', null],
+    ],
+  },
+  {
+    language: 'en',
+    text: 'Milk 2 l; Bread 1 pc',
+    items: [
+      ['Молоко', '2 l'],
+      ['Хлеб', '1 pc'],
+    ],
+  },
+  { language: 'en', text: 'milk, 2 pcs', items: [['Молоко', '2 pcs']] },
+  // A piece without a name: nobody can tell whose it is.
+  {
+    language: 'en',
+    text: 'Milk 2 l; 500 g, Sugar',
+    items: [
+      ['Молоко', 'Milk 2 l; 500 g, Sugar'],
+      ['Сахар', 'Milk 2 l; 500 g, Sugar'],
+    ],
+  },
+  {
+    language: 'ru',
+    text: 'Молоко 2 л; 500 г, Сахар',
+    items: [
+      ['Молоко', 'Молоко 2 л; 500 г, Сахар'],
+      ['Сахар', 'Молоко 2 л; 500 г, Сахар'],
+    ],
+  },
+  {
+    language: 'es',
+    text: 'Leche 2 l; 500 g, Azúcar',
+    items: [
+      ['Молоко', 'Leche 2 l; 500 g, Azúcar'],
+      ['Сахар', 'Leche 2 l; 500 g, Azúcar'],
+    ],
+  },
+  {
+    language: 'en',
+    text: '- 500 g; Milk, Sugar',
+    items: [
+      ['Молоко', '500 g; Milk, Sugar'],
+      ['Сахар', '500 g; Milk, Sugar'],
+    ],
+  },
+  {
+    language: 'en',
+    text: 'Milk, Sugar, 2 |',
+    items: [
+      ['Молоко', 'Milk, Sugar, 2 |'],
+      ['Сахар', 'Milk, Sugar, 2 |'],
+    ],
+  },
+  {
+    language: 'ru',
+    text: 'Молоко, сахар, по вкусу',
+    items: [
+      ['Молоко', 'Молоко, сахар, по вкусу'],
+      ['Сахар', 'Молоко, сахар, по вкусу'],
+    ],
+  },
+  // Punctuation alone is not a piece of anything.
+  {
+    language: 'en',
+    text: 'Milk 2 l; -, Sugar',
+    items: [
+      ['Молоко', '2 l'],
+      ['Сахар', null],
+    ],
+  },
+  // A number with a full stop inside a line is not the marker of a list.
+  {
+    language: 'en',
+    text: 'Milk 2 l; 2. 5 kg Sugar',
+    items: [
+      ['Молоко', '2 l'],
+      ['Сахар', '2. 5 kg'],
+    ],
+  },
+  {
+    language: 'ru',
+    text: 'Молоко 2 л; 2. 5 кг сахар',
+    items: [
+      ['Молоко', '2 л'],
+      ['Сахар', '2. 5 кг'],
+    ],
+  },
+  {
+    language: 'es',
+    text: 'Leche 2 l; 2. 5 kg azúcar',
+    items: [
+      ['Молоко', '2 l'],
+      ['Сахар', '2. 5 kg'],
+    ],
+  },
+  {
+    language: 'en',
+    text: '1. Milk 2 l, 2) Sugar',
+    items: [
+      ['Молоко', '2 l'],
+      ['Сахар', '2)'],
+    ],
+  },
+];

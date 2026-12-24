@@ -116,20 +116,20 @@ async function importListText(request: Request) {
       return NextResponse.json({ error: t('api.import.listIdRequired') }, { status: 400 });
     }
     const listId = rawListId.trim();
-    const lineCount = parseImportText(text).length;
-    const choices = readLineChoices(rawChoices, lineCount);
+    const lines = parseImportText(text);
+    const choices = readLineChoices(rawChoices, lines);
     const age = importRequestAge(requestId);
     if (!CATEGORY_ID_PATTERN.test(listId) || choices === null || age === null) {
       return NextResponse.json({ error: t('api.import.invalidRequest') }, { status: 400 });
     }
-    if (lineCount === 0) {
+    if (lines.length === 0) {
       return NextResponse.json({ error: t('api.import.noProductsFound') }, { status: 400 });
     }
 
     if (Math.abs(age) > IMPORT_REQUEST_TTL_MS) return conflict('IMPORT_EXPIRED', 'requestExpired');
 
-    const tasks = lineTasks(text, choices);
-    if (tasks.some(({ line, choice }) => isAdditionTooLong(line.text, choice?.note))) {
+    const tasks = lineTasks(lines, choices);
+    if (tasks.some(({ line, choice }) => isAdditionTooLong(line, choice?.note))) {
       return NextResponse.json(
         { error: t('api.import.noteTooLong', { max: MAX_NOTE_ADDITION_CHARS }) },
         { status: 400 }

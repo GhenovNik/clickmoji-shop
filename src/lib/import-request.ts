@@ -27,6 +27,10 @@ export function importRequestAge(id: unknown, now = Date.now()): number | null {
 /** What the person decided about one line; `line` counts the lines of `parseImportText`. */
 export type ImportLineChoice = {
   line: number;
+  /** The choice is about this product of the line only; each of its products has its own choice. */
+  part?: number;
+  /** The AI found several products in the line, so nobody can tell whose its quantities are. */
+  divided?: true;
   /** "This is one product": the line is not offered as several any more. */
   single?: true;
   /** A card the person took. */
@@ -57,7 +61,10 @@ export type ImportIssueKind =
 
 /** A line that was not added and waits for a person. Nothing was written for it. */
 export type ImportIssue = {
-  /** The line of the request; several issues share it when the AI read several products in it. */
+  /**
+   * The line of the request, where every product chosen by its `part` counts as one; several issues
+   * share it when the AI read several products in it.
+   */
   line: number;
   text: string;
   /** The product words of the line; a confirmation names them. */
@@ -71,6 +78,8 @@ export type ImportIssue = {
   /** Ids the person has already rejected for this name; the next confirmation repeats them. */
   rejected: string[];
   single?: true;
+  /** The AI divided the line; a choice repeats it. */
+  divided?: true;
   parts?: string[];
   draft?: ProductDraft;
   /** The category of the draft in the language of the request. */

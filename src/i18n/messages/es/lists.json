@@ -65,6 +65,8 @@
     "onlyIngredients": "Solo ingredientes",
     "onlyIngredientsHint": "Quita títulos, pasos, tiempos, temperaturas y raciones.",
     "checkRow": "Revisa esta línea. En el texto: {text}",
+    "noProduct": "Esta línea no tiene ningún producto, así que no se añadirá. Escribe el producto o pasa la cantidad a su línea.",
+    "sharedLine": "No está claro qué corresponde a cada producto, así que la nota de cada uno lleva la línea entera. Revísala.",
     "leftOut": "no se añadirá",
     "leaveOut": "Quitar",
     "bringBack": "Recuperar",
