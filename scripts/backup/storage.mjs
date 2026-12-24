@@ -23,6 +23,8 @@ import {
   EXIT,
   MESSAGES,
   META_DIR,
+  VERIFY_CHECKED,
+  VERIFY_LEGACY,
   WAITING_CONFIRMATION_NOTE,
 } from './constants.mjs';
 import { appendStatus, formatStatusLine } from './status.mjs';
@@ -173,7 +175,12 @@ export function inspectCompletedBackup(backupDir, name, match) {
   if (meta.verify === 'suspicious') {
     return { status: 'legacy-suspicious' };
   }
-  if (meta.verify !== 'ok' || !isValidCounts(meta.counts)) {
+  const referencesChecked = meta.verify === VERIFY_CHECKED;
+  if ((!referencesChecked && meta.verify !== VERIFY_LEGACY) || !isValidCounts(meta.counts)) {
+    throw new StepError('corruptBackup', EXIT.failed);
+  }
+  // Records of the first versions may lack these two; a record with the mark names its own file.
+  if (referencesChecked && (meta.name !== name || meta.encrypted !== encrypted)) {
     throw new StepError('corruptBackup', EXIT.failed);
   }
   if (
@@ -204,6 +211,8 @@ export function inspectCompletedBackup(backupDir, name, match) {
       time: parseStampTime(match[1]),
       encrypted,
       counts: new Map(Object.entries(meta.counts)),
+      referencesChecked,
+      sizeBytes: meta.sizeBytes,
       sha256: actualSha256,
       databaseSha256: meta.verifyScope === 'plaintext' ? meta.databaseSha256 : undefined,
       recipientSha256:

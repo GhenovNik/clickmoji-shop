@@ -26,13 +26,24 @@ export const BUILD_TIMEOUT_MS = 15 * 60_000;
 // Keep the N newest successful copies (default 2).
 export const DEFAULT_RETENTION_COUNT = 2;
 
+// `verify` in the record of a copy. A copy with VERIFY_LEGACY was accepted by code that did not check
+// whether the pictures of the users lead to photos that exist (container/photo-references.sql). New
+// copies get VERIFY_CHECKED. That code takes any value but its own `ok` for a damaged copy and stops
+// before the dump, so it cannot replace checked copies by unchecked ones. Never publish `ok` again.
+export const VERIFY_LEGACY = 'ok';
+export const VERIFY_CHECKED = 'ok-references';
+
 export const BACKUP_PREFIX = 'clickmoji-';
 export const BACKUP_PLAIN_SUFFIX = '.dump';
 export const BACKUP_ENCRYPTED_SUFFIX = '.dump.age';
 export const BACKUP_SUFFIX = BACKUP_ENCRYPTED_SUFFIX;
 export const BACKUP_NAME_PATTERN = /^clickmoji-(\d{8}T\d{6}Z)\.dump(\.age)?$/;
 export const META_DIR = 'meta';
-export const LOCK_NAME = '.backup.lock';
+export const LOCK_NAME = '.backup.writer.lock';
+// Where every version up to #265 takes its lock. A directory stands there now, so those versions stop
+// before they do anything (lock.mjs). Never use this name for a file again, and never remove it.
+export const BARRIER_NAME = '.backup.lock';
+export const BARRIER_README = 'README.txt';
 // Containers started by a run that the daemon has not yet been seen to remove (the recovery marker).
 export const LEDGER_NAME = '.backup.ledger';
 // Operator confirmation state for the first restored encrypted copy before purging plaintext dumps.
@@ -80,6 +91,8 @@ export const MESSAGES = Object.freeze({
   confirmTarget: 'сбой: копия для подтверждения отсутствует или не подходит',
   confirmCorrupt: 'сбой: копия для подтверждения повреждена или подменена',
   confirmDigestMismatch: 'сбой: SHA-256 копии не совпадает с восстановленным снимком',
+  confirmUnchecked:
+    'сбой: у этой копии не проверены ссылки на фото, подтвердить её нельзя; сделайте новую копию текущей версией и подтвердите её',
   confirmStale: 'сбой: копия устарела для текущего перехода к шифрованию',
   confirmState: 'сбой: состояние подтверждения повреждено',
   confirmStatusSaved: 'сбой: подтверждение сохранено, статус не записан',
@@ -90,6 +103,8 @@ export const MESSAGES = Object.freeze({
   confirmFirstEncrypted:
     'сбой: первая зашифрованная копия не подтверждена; подтвердите восстановление копии или поднимите BACKUP_RETENTION_COUNT',
   corruptBackup: 'сбой: нарушена или не подтверждена целостность существующей резервной копии',
+  barrier:
+    'сбой: на месте .backup.lock нет каталога, который останавливает старые версии, или в нём посторонние файлы',
   busy: 'сбой: уже выполняется другое снятие',
   cleanup: 'сбой: очистка временной папки не удалась',
   containers: 'сбой: не удалось подтвердить остановку контейнера',

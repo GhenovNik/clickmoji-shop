@@ -30,13 +30,13 @@ import {
   META_DIR,
   TEMP_MARKER,
   TEMP_PREFIX,
+  VERIFY_CHECKED,
   WAITING_CONFIRMATION_NOTE,
   WAITING_FIRST_CONFIRMATION_NOTE,
 } from './constants.mjs';
 import {
   compareIdentities,
   findDrops,
-  listedDrops,
   parseCounts,
   parseIdentities,
   parseMigration,
@@ -58,7 +58,7 @@ import {
   isTempRootUnsafeForGit,
   verifyBackupDirGitIgnored,
 } from './git.mjs';
-import { pidAlive } from './lock.mjs';
+import { barrierStands, completeBarrier, pidAlive } from './lock.mjs';
 import { Ledger, LedgerError } from './ledger.mjs';
 import { RETENTION_TABLES } from './retention-tables.mjs';
 import { selectRetention, selectTransitionRetention } from './retention.mjs';
@@ -368,7 +368,6 @@ async function executeBackup({
   if (drops.length > 0 && !allowRowDrop) {
     throw new StepError('drop', EXIT.suspicious);
   }
-  const expectedDrops = previous ? listedDrops(previous, counts, retentionNames) : [];
 
   let sourceToPublish = dumpFile;
   if (config.encrypt) {
@@ -434,7 +433,7 @@ async function executeBackup({
     createdAt: startedAt.toISOString(),
     sizeBytes: statSync(sourceToPublish).size,
     sha256: sha256File(sourceToPublish),
-    verify: 'ok',
+    verify: VERIFY_CHECKED, // brokenPhotos is 0 here
     verifyScope: 'plaintext',
     ...(databaseSha256 ? { databaseSha256 } : {}),
     ...(config.encrypt && snapshotRecipientSha256
@@ -444,9 +443,9 @@ async function executeBackup({
     counts: Object.fromEntries(counts),
     flagged: [],
     ...(drops.length > 0 ? { confirmedRowDrops: drops.map((drop) => drop.table) } : {}),
-    ...(expectedDrops.length > 0 ? { listedRowDrops: expectedDrops } : {}),
   };
   if (!lock.held()) throw new StepError('busy', EXIT.busy);
+  if (!barrierStands(config.backupDir)) throw new StepError('barrier', EXIT.failed);
   publish({
     backupDir: config.backupDir,
     sourceFile: sourceToPublish,
@@ -466,6 +465,7 @@ async function executeBackup({
     pruned = 'skipped';
   } else {
     try {
+      if (!barrierStands(config.backupDir)) throw new StepError('barrier', EXIT.failed);
       cleanupIncompletePublishes(config.backupDir);
       const entries = listBackups(config.backupDir);
       const recipientPolicy = readRecipientPolicy(config.backupDir);
@@ -553,7 +553,6 @@ async function executeBackup({
     pruned,
     waitingForConfirmation,
     waitingNote,
-    tablesWithFewerRows: retained ? expectedDrops.length : 0,
   };
 }
 
@@ -685,6 +684,9 @@ export async function runBackup({
 
   ensurePrivateDir(config.backupDir);
   if (!lock?.held()) return reportBusy(config, now);
+  if (!completeBarrier(config.backupDir)) {
+    return reportFailure(config, 'barrier', EXIT.failed, now);
+  }
 
   const ledger = new Ledger(config.backupDir);
   docker.bindLedger(ledger);

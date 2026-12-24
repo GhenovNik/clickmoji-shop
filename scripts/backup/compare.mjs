@@ -11,8 +11,8 @@ export class RetentionListError extends Error {}
 const NAME_PART = String.raw`(?:[a-z_][a-z0-9_]*|"(?:[^"\t\r\n]|"")+")`;
 const QUALIFIED_NAME = new RegExp(`^${NAME_PART}\\.${NAME_PART}$`);
 
-// Names in the list of tables that lose rows by design (retention-tables.mjs). Any malformed entry throws: a list that cannot
-// be trusted must not decide which row drops are accepted.
+// Names in the list of tables that lose rows by design (retention-tables.mjs). Any malformed entry
+// throws: a list that cannot be trusted must not decide which row drops are accepted.
 export function retentionTableNames(entries) {
   if (!Array.isArray(entries)) throw new RetentionListError('not a list');
   const names = new Set();
@@ -87,14 +87,6 @@ export function compareIdentities(source, restored) {
     if (!source.has(table)) problems.push(`extra:${table}`);
   }
   return problems;
-}
-
-// Listed tables (retention-tables.mjs) with fewer rows than in the previous good copy. Nothing is
-// refused for this; it is only written down.
-export function listedDrops(previous, current, listed) {
-  return [...listed]
-    .map((table) => ({ table, before: previous.get(table) ?? 0, after: current.get(table) ?? 0 }))
-    .filter(({ before, after }) => after < before);
 }
 
 // Tables whose count fell by more than the threshold against the previous good copy. Tables named in

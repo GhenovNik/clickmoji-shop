@@ -12,7 +12,15 @@ import { buildImageArgs, CONTAINER_DIR, DockerRunner } from '../docker.mjs';
 import { Ledger } from '../ledger.mjs';
 import { removeTemp } from '../pipeline.mjs';
 import { libpqEnv, LIBPQ_ENV_NAMES } from '../config.mjs';
-import { EXIT, LEDGER_NAME, MESSAGES, POSTGRES_BASE_IMAGE, TOOLS_IMAGE } from '../constants.mjs';
+import {
+  EXIT,
+  LEDGER_NAME,
+  LOCK_NAME,
+  MESSAGES,
+  POSTGRES_BASE_IMAGE,
+  TOOLS_IMAGE,
+  VERIFY_CHECKED,
+} from '../constants.mjs';
 import { RETENTION_TABLES } from '../retention-tables.mjs';
 import { listCopies, lockIsFree, makeSandbox, readStatus, seedBackups } from './helpers.mjs';
 
@@ -231,7 +239,7 @@ describe(
       const meta = JSON.parse(
         readFileSync(path.join(sandbox.backupDir, 'meta', `${copy}.json`), 'utf8')
       );
-      assert.equal(meta.verify, 'ok');
+      assert.equal(meta.verify, VERIFY_CHECKED);
       assert.equal(meta.migration, '20261124000000_add_ai_monthly_budgets');
       assert.equal(meta.counts['public."User"'], 50);
       assert.equal(meta.counts['public."Product"'], 7);
@@ -419,7 +427,7 @@ describe(
         spawnSync(process.execPath, [own.cli, ...args], { env, encoding: 'utf8' });
       const files = () =>
         filesUnder(own.backupDir)
-          .filter((file) => !file.endsWith('.backup.lock'))
+          .filter((file) => !file.endsWith(LOCK_NAME) && !file.endsWith('.backup.lock/README.txt'))
           .sort()
           .map((file) => [file, readFileSync(file).toString('base64')]);
       const assertConfigError = (result) => {
@@ -583,9 +591,7 @@ describe(
         sql(`${reset}
           DELETE FROM user_avatar_photos WHERE "userId" = 'a';
           UPDATE users SET image = '/avatars/milk.webp' WHERE id = 'a';`);
-        const chosen = run();
-        accepted(chosen);
-        assert.match(chosen.stdout, /fewer rows in 1 listed table/);
+        accepted(run());
         sql(`DELETE FROM users WHERE id = 'b';`);
         accepted(run());
         const kept = listCopies(own.backupDir);

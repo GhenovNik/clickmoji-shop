@@ -1,6 +1,6 @@
 // One backup at a time per backup directory, enforced by the operating system.
 //
-// The lock is an exclusive flock(2) on a stable file, `.backup.lock`. That file is created once
+// The lock is an exclusive flock(2) on a stable file, `.backup.writer.lock`. That file is created once
 // and never renamed, replaced or removed. The kernel releases the lock when every open file
 // description of it is closed: the holder's exit, including SIGKILL, closes them all.
 //
@@ -17,25 +17,37 @@
 //
 // Child processes do not receive the descriptor: libuv starts them with only their stdio, so a
 // docker client cannot keep the lock alive after the writer has gone (checked by a test).
+//
+// The barrier. Earlier versions delete copies that they do not understand (#156 goes by the names of
+// the files alone), so none of them may work in this directory again. All of them take their lock on
+// `.backup.lock` with O_RDWR and stop when that is a directory, before the dump. The launcher puts a
+// directory there. An earlier version may be working at that moment, so the launcher first takes the
+// new lock, then the earlier one, and replaces the file while it holds both. An earlier version that
+// opened the file before that finds another inode under the name and stops. mkdir() does not replace
+// anything: if an earlier version creates the file again after the unlink(), this start is refused.
 import { spawn } from 'node:child_process';
-import { chmodSync, closeSync, fstatSync, lstatSync, mkdirSync } from 'node:fs';
+import { chmodSync, closeSync, fstatSync, lstatSync, mkdirSync, readdirSync } from 'node:fs';
 import path from 'node:path';
-import { LOCK_NAME } from './constants.mjs';
+import { BARRIER_NAME, BARRIER_README, LOCK_NAME } from './constants.mjs';
+import { writePrivateText } from './storage.mjs';
 
 const PERL = '/usr/bin/perl';
 
 export const LOCK_FD_ENV = 'BACKUP_LOCK_FD';
-// Launcher exit statuses. A writer never exits with either of them.
+// Launcher exit statuses. A writer never exits with any of them.
 export const LAUNCH_BUSY = 75; // another process holds the lock
 export const LAUNCH_FAILED = 70; // the lock could not be taken or the writer could not start
+export const LAUNCH_BARRIER = 71; // the barrier could not be put in its place
 
-// The launcher. Exits LAUNCH_BUSY when the lock is held elsewhere, LAUNCH_FAILED when anything
-// it relies on cannot be verified; otherwise the exec replaces it with the writer.
+// The launcher. Exits LAUNCH_BUSY when the lock (or that of an earlier version) is held elsewhere,
+// LAUNCH_BARRIER when the barrier cannot be put in its place, LAUNCH_FAILED when anything else it
+// relies on cannot be verified; otherwise the exec replaces it with the writer.
 const LAUNCHER = `
 use strict;
 use warnings;
+use Errno qw(ENOENT);
 use Fcntl qw(:flock O_RDWR O_CREAT O_NOFOLLOW F_GETFD F_SETFD FD_CLOEXEC);
-my ($path, @command) = @ARGV;
+my ($path, $barrier, @command) = @ARGV;
 sysopen(my $fh, $path, O_RDWR | O_CREAT | O_NOFOLLOW, 0600) or exit ${LAUNCH_FAILED};
 my @named = lstat($path) or exit ${LAUNCH_FAILED};
 my @opened = stat($fh) or exit ${LAUNCH_FAILED};
@@ -44,6 +56,23 @@ flock($fh, LOCK_EX | LOCK_NB) or exit ${LAUNCH_BUSY};
 fcntl($fh, F_SETFD, 0) or exit ${LAUNCH_FAILED};
 my $flags = fcntl($fh, F_GETFD, 0);
 exit ${LAUNCH_FAILED} if !defined $flags || ($flags & FD_CLOEXEC);
+my $earlier;
+if (my @found = lstat($barrier)) {
+  if (-f _) {
+    sysopen($earlier, $barrier, O_RDWR | O_NOFOLLOW) or exit ${LAUNCH_BARRIER};
+    flock($earlier, LOCK_EX | LOCK_NB) or exit ${LAUNCH_BUSY};
+    @named = lstat($barrier) or exit ${LAUNCH_BARRIER};
+    @opened = stat($earlier) or exit ${LAUNCH_BARRIER};
+    exit ${LAUNCH_BARRIER} unless $named[0] == $opened[0] && $named[1] == $opened[1];
+    unlink($barrier) or exit ${LAUNCH_BARRIER};
+    mkdir($barrier, 0700) or exit ${LAUNCH_BARRIER};
+  } elsif (!-d _) {
+    exit ${LAUNCH_BARRIER};
+  }
+} else {
+  exit ${LAUNCH_BARRIER} unless $! == ENOENT;
+  mkdir($barrier, 0700) or exit ${LAUNCH_BARRIER};
+}
 $ENV{'${LOCK_FD_ENV}'} = fileno($fh);
 exec { $command[0] } @command or exit ${LAUNCH_FAILED};
 `;
@@ -60,17 +89,52 @@ export function pidAlive(pid) {
 
 // Starts `command` as the writer of backupDir's lock. The returned child is the writer itself
 // (the launcher execs it, so the PID is the same) and holds the lock while it lives. Resolves
-// its exit through `child.on('exit')`: LAUNCH_BUSY or LAUNCH_FAILED mean it never ran.
+// its exit through `child.on('exit')`: LAUNCH_BUSY, LAUNCH_FAILED or LAUNCH_BARRIER mean it never ran.
 export function launchLocked(backupDir, command, { env = process.env, stdio = 'inherit' } = {}) {
   // The lock file lives in the backup directory, which is created private, as the run would.
   mkdirSync(backupDir, { recursive: true, mode: 0o700 });
   chmodSync(backupDir, 0o700);
   const childEnv = { ...env };
   delete childEnv[LOCK_FD_ENV];
-  return spawn(PERL, ['-e', LAUNCHER, path.join(backupDir, LOCK_NAME), ...command], {
-    env: childEnv,
-    stdio,
-  });
+  const places = [path.join(backupDir, LOCK_NAME), path.join(backupDir, BARRIER_NAME)];
+  return spawn(PERL, ['-e', LAUNCHER, ...places, ...command], { env: childEnv, stdio });
+}
+
+const README = `Do not delete this directory.
+
+It stops earlier versions of scripts/backup, which could replace checked copies by damaged ones.
+They need a file with this name for their lock, and stop when they find a directory.
+See "The barrier" in docs/ops.md.
+`;
+
+// True when the barrier is in its place: a real directory with the README and nothing else.
+export function barrierStands(backupDir) {
+  const barrier = path.join(backupDir, BARRIER_NAME);
+  try {
+    if (!lstatSync(barrier).isDirectory()) return false;
+    const names = readdirSync(barrier);
+    return (
+      names.length === 1 &&
+      names[0] === BARRIER_README &&
+      lstatSync(path.join(barrier, BARRIER_README)).isFile()
+    );
+  } catch {
+    return false;
+  }
+}
+
+// For the writer, which holds the lock: adds the README to the directory that the launcher made, and
+// says whether the barrier stands. A directory with anything else in it is not touched.
+export function completeBarrier(backupDir) {
+  const barrier = path.join(backupDir, BARRIER_NAME);
+  try {
+    if (lstatSync(barrier).isDirectory() && readdirSync(barrier).length === 0) {
+      writePrivateText(path.join(barrier, BARRIER_README), README);
+    }
+  } catch {
+    // barrierStands() gives the answer.
+  }
+  return barrierStands(backupDir);
 }
 
 // The lock held by this process, or null. Null means the descriptor is missing or does not

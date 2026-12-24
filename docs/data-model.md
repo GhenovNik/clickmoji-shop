@@ -107,6 +107,37 @@ Source of truth: `prisma/schema.prisma`.
 - `usageCount`
 - Unique per `userId + productId`
 
+## Families (tables only, not used yet)
+
+Added by the migration `20261224200000_add_family_tables`. The tables and the column `products.familyId` are not in
+`prisma/schema.prisma`, and no code reads or writes them.
+
+- `families`: `name`, the open invitation (`inviteHash` unique, `inviteUntil`), `revision`
+- `family_members`: primary key `userId`, so a person is in at most one family; `familyId`, `joinedAt`
+- `family_lists`: `publishedAt` null is a draft; a list cannot be completed without being published (constraint
+  `family_lists_completed_published_check`); `authorId`, `assigneeId` (the buyer), `completedById`
+- `family_items`: the names of the product and the variant are copies taken when the item was added, so an item stays
+  readable without its product; `addedById`, `purchasedById`
+- `family_events`: the journal; `subjectId` is the person concerned; no name of a person is stored
+- `family_notifications`: one row per recipient, list and event; deleted with the membership of the recipient
+- `products.familyId`: a product of that family. It is not global and has no `createdById` (constraint
+  `products_family_scope_check`)
+
+What the database enforces for every writer:
+
+- **A user who is in a family cannot be deleted** (`family_members.userId` is `ON DELETE RESTRICT`). Delete the membership
+  first, then the user, in one transaction. Every other key to `users` becomes null
+- **A departure** is a `DELETE` from `family_members`; the trigger `handle_family_departure` does the rest. It closes the
+  invitation, increases `revision`, deletes the drafts of that person, clears the person as the buyer of lists that are
+  not completed, and writes one event: `member_left`, `member_removed` or `member_account_deleted`. With nobody left it
+  deletes the family, its lists, journal and products instead. The transaction-local settings
+  `clickmoji.family_departure_actor` (a user id) and `clickmoji.family_departure_reason` (`left`, `removed` or
+  `account_deleted`) name the actor and the reason; without them the event is `member_left` with no actor
+- **A family product** is inserted, changed or deleted only in a transaction where the setting
+  `clickmoji.family_product_write` equals its `familyId`. Set it with `set_config(..., true)` after the membership check;
+  it is not an authorization. A delete by a cascade is refused too, so a category with a family product cannot be
+  deleted. `familyId` never changes after the insert, and family products have no variants, with the setting too
+
 ## Indexes and constraints
 
 - Indexed: `categoryId`, `name`, `listId`, `productId`, `userId`

@@ -4,8 +4,7 @@
 -- or with a host before the path is broken as well. Prints one line: that number, or `no-users` for
 -- a database without the table. Only the number leaves this query.
 --
--- The path is PHOTO_PATH of src/lib/avatars.ts, and any image that contains it is a photo, as in
--- isPhotoPath(). photo.integration.test.ts runs this file on photos that the application stored.
+-- Any image that contains the path is a photo. The application must store exactly this path.
 SELECT CASE
   WHEN to_regclass('public.users') IS NULL THEN 'no-users'
   ELSE (xpath('/row/broken/text()', query_to_xml(
