@@ -25,11 +25,13 @@ import {
   CONFIRMED_RECIPIENT_STATE_NAME,
   ENCRYPTED_CONFIRM_STATE_NAME,
   LEDGER_NAME,
+  VERIFY_CHECKED,
   WAITING_CONFIRMATION_NOTE,
   WAITING_FIRST_CONFIRMATION_NOTE,
 } from '../constants.mjs';
 import { heldLock, launchLocked } from '../lock.mjs';
 import { listBackups, runBackup, writePrivateCopy } from '../pipeline.mjs';
+import { RETENTION_TABLES } from '../retention-tables.mjs';
 import {
   containersLeft,
   daemonLog,
@@ -121,7 +123,7 @@ describe('successful run', () => {
       readFileSync(path.join(sandbox.backupDir, 'meta', `${localResult.name}.json`), 'utf8')
     );
     assert.equal(localMeta.databaseSha256, undefined);
-    assert.equal(localMeta.verify, 'ok');
+    assert.equal(localMeta.verify, VERIFY_CHECKED);
   });
 
   it('omits the target proof if the archive header describes a different database', async () => {
@@ -221,7 +223,7 @@ describe('successful run', () => {
       readFileSync(path.join(sandbox.backupDir, 'meta', `${NEW_NAME}.json`), 'utf8')
     );
     assert.deepEqual(meta.counts, { a: 10, b: 20 });
-    assert.equal(meta.verify, 'ok');
+    assert.equal(meta.verify, VERIFY_CHECKED);
     assert.ok(!readStatus(sandbox).includes('"a"'));
   });
 });
@@ -336,7 +338,7 @@ describe('drops against the previous accepted copy of any age', () => {
     const meta = JSON.parse(
       readFileSync(path.join(sandbox.backupDir, 'meta', `${NEW_NAME}.json`), 'utf8')
     );
-    assert.equal(meta.verify, 'ok');
+    assert.equal(meta.verify, VERIFY_CHECKED);
     assert.deepEqual(meta.counts, { a: 10, b: 100 });
 
     // Next normal run without confirmation uses updated baseline (a: 10) and succeeds.
@@ -357,6 +359,231 @@ describe('drops against the previous accepted copy of any age', () => {
     });
     assert.equal(result.ok, true);
     assert.equal(result.verify, 'ok');
+  });
+});
+
+describe('the table of own photos (AGE-2111)', () => {
+  const PHOTOS = 'public.user_avatar_photos';
+  const USERS = 'public.users';
+  // The list in use, not a copy of it: this is what the scheduled job runs with.
+  const tables = ['public.import_requests', USERS, PHOTOS];
+  const run = (counts, options = {}) =>
+    runWithFake(
+      sandbox,
+      db,
+      {
+        FAKE_IDENTITIES: tables.map((table) => `${table}\tid int4 NOT NULL`).join('\n'),
+        FAKE_COUNTS: JSON.stringify({ 'public.import_requests': 5, ...counts }),
+        ...options.extra,
+      },
+      options.now ?? NOW,
+      {
+        retentionTables: options.list ?? RETENTION_TABLES,
+        allowRowDrop: options.allowRowDrop ?? false,
+      }
+    );
+  const seed = (counts) =>
+    seedBackups(sandbox.backupDir, 2, {
+      counts: { 'public.import_requests': 5, ...counts },
+      recipientFile: sandbox.recipientFile,
+    });
+
+  for (const [before, after] of [
+    [1, 0],
+    [3, 2],
+    [100, 0],
+  ]) {
+    it(`${before} photos that became ${after} do not stop the copy`, async () => {
+      seed({ [USERS]: 100, [PHOTOS]: before });
+      const result = await run({ [USERS]: 100, [PHOTOS]: after });
+      assert.equal(result.key, undefined);
+      assert.equal(result.exit, EXIT.ok);
+      const meta = JSON.parse(
+        readFileSync(path.join(sandbox.backupDir, 'meta', `${NEW_NAME}.json`), 'utf8')
+      );
+      assert.equal(meta.counts[PHOTOS], after, 'the loss is still written down');
+      assert.equal('confirmedRowDrops' in meta, false);
+    });
+  }
+
+  // Two copies are kept, so two accepted runs in a row remove both copies that were there before.
+  const twoRuns = async (counts, options = {}) => {
+    const results = [];
+    for (const day of [0, 1]) {
+      const now = new Date(NOW.getTime() + day * 86_400_000);
+      results.push(await run(counts, { ...options, now }));
+    }
+    return results;
+  };
+  const broken = (count) => ({ extra: { FAKE_PHOTO_REFERENCES: `${count}\n` } });
+
+  for (const [title, before, after, options] of [
+    ['the last photo is gone', 1, 0, broken(1)],
+    ['a photo of two is gone', 2, 1, broken(1)],
+    ['the number of the photos is the same', 2, 2, broken(2)],
+    ['the row drop is allowed', 1, 0, { ...broken(1), allowRowDrop: true }],
+  ]) {
+    it(`a picture that leads to no photo stops two copies in a row: ${title}`, async () => {
+      const old = seed({ [USERS]: 100, [PHOTOS]: before });
+      const count = Number(options.extra.FAKE_PHOTO_REFERENCES);
+      for (const result of await twoRuns({ [USERS]: 100, [PHOTOS]: after }, options)) {
+        assert.equal(result.key, 'photoReferences');
+        assert.equal(result.exit, EXIT.failed);
+        assert.equal(result.saved, false);
+      }
+      assert.deepEqual(listCopies(sandbox.backupDir).sort(), [...old].sort());
+      const lines = readStatus(sandbox).trimEnd().split('\n');
+      assert.deepEqual(
+        lines.map((line) => line.split('\t').slice(1)),
+        Array(2).fill(['failed', `${MESSAGES.photoReferences} (${count})`])
+      );
+    });
+  }
+
+  it('the same numbers without a broken reference go on, and both old copies leave', async () => {
+    const old = seed({ [USERS]: 100, [PHOTOS]: 1 });
+    for (const result of await twoRuns({ [USERS]: 100, [PHOTOS]: 0 }))
+      assert.equal(result.exit, EXIT.ok);
+    const kept = listCopies(sandbox.backupDir);
+    assert.equal(kept.length, 2);
+    assert.deepEqual(
+      kept.filter((name) => old.includes(name)),
+      []
+    );
+  });
+
+  for (const report of ['missing', '', '\n', 'no-users\n', '-1\n', '0\n0\n', ' 0\n', 'null\n']) {
+    it(`an answer of the check that is not a number is a failure: ${JSON.stringify(report)}`, async () => {
+      const old = seed({ [USERS]: 100, [PHOTOS]: 1 });
+      const extra = { FAKE_PHOTO_REFERENCES: report };
+      const result = await run({ [USERS]: 100, [PHOTOS]: 1 }, { extra, allowRowDrop: true });
+      assert.equal(result.key, 'verify');
+      assert.deepEqual(listCopies(sandbox.backupDir).sort(), [...old].sort());
+    });
+  }
+
+  it('a number for a database without users is not an answer either', async () => {
+    const result = await runWithFake(sandbox, db, { FAKE_PHOTO_REFERENCES: '0\n' });
+    assert.equal(result.key, 'verify');
+  });
+
+  it('without the entry one person would stop every copy', async () => {
+    seed({ [USERS]: 100, [PHOTOS]: 1 });
+    const list = RETENTION_TABLES.filter(({ table }) => table !== PHOTOS);
+    const result = await run({ [USERS]: 100, [PHOTOS]: 0 }, { list });
+    assert.equal(result.key, 'drop');
+  });
+
+  it('a real loss in another table is still refused, with or without lost photos', async () => {
+    const old = seed({ [USERS]: 100, [PHOTOS]: 10 });
+    for (const photos of [10, 0]) {
+      const result = await run({ [USERS]: 79, [PHOTOS]: photos });
+      assert.equal(result.key, 'drop');
+      assert.equal(result.exit, EXIT.suspicious);
+      assert.deepEqual(listCopies(sandbox.backupDir).sort(), [...old].sort());
+    }
+  });
+
+  it('a photo table that does not restore is refused like any other', async () => {
+    seed({ [USERS]: 100, [PHOTOS]: 10 });
+    const restored = tables
+      .filter((table) => table !== PHOTOS)
+      .map((table) => `${table}\tid int4 NOT NULL`);
+    const result = await run(
+      { [USERS]: 100, [PHOTOS]: 10 },
+      { extra: { FAKE_RESTORED_IDENTITIES: restored.join('\n') } }
+    );
+    assert.equal(result.key, 'verify');
+  });
+});
+
+describe('copies from before the check of the photo references (AGE-2111)', () => {
+  const at = (days) => new Date(NOW.getTime() + days * 86_400_000);
+  const digest = (value) => crypto.createHash('sha256').update(value).digest('hex');
+  const stateFile = () => confirmationPaths(sandbox.backupDir).stateFile;
+
+  // Unencrypted copies and a newer encrypted one, all with `verify: "ok"`.
+  const seedOld = () => {
+    const plain = seedBackups(sandbox.backupDir, 2, { startDay: 5, encrypted: false });
+    const [encrypted] = seedBackups(sandbox.backupDir, 1, {
+      startDay: 1,
+      recipientFile: sandbox.recipientFile,
+    });
+    return { plain, encrypted };
+  };
+
+  // What the previous --confirm-encrypted-restore wrote for that copy: all its digests are right.
+  const recordConfirmation = (file) => {
+    const dump = readFileSync(path.join(sandbox.backupDir, file));
+    const meta = readFileSync(path.join(sandbox.backupDir, 'meta', `${file}.json`));
+    writeFileSync(
+      stateFile(),
+      JSON.stringify({
+        version: 1,
+        file,
+        confirmedAt: at(-1).toISOString(),
+        sha256: digest(dump),
+        sizeBytes: dump.length,
+        metaSha256: digest(meta),
+        createdAt: at(-1).toISOString(),
+        recipientSha256: JSON.parse(meta).recipientSha256,
+      }),
+      { mode: 0o600 }
+    );
+  };
+
+  it('cannot be confirmed, and nothing is written or deleted', async () => {
+    const { plain, encrypted } = seedOld();
+    const result = await runConfirmWithFake(sandbox, encrypted);
+    assert.equal(result.ok, false);
+    assert.equal(result.key, 'confirmUnchecked');
+    assert.equal(result.exit, EXIT.failed);
+    assert.equal(existsSync(stateFile()), false);
+    assert.deepEqual(listCopies(sandbox.backupDir).sort(), [...plain, encrypted].sort());
+    assert.equal(readStatus(sandbox).trimEnd().split('\t')[2], MESSAGES.confirmUnchecked);
+    assert.match(MESSAGES.confirmUnchecked, /сделайте новую копию/);
+  });
+
+  it('a confirmation recorded earlier deletes no unencrypted copy, and a new copy completes the transition', async () => {
+    const { plain, encrypted } = seedOld();
+    recordConfirmation(encrypted);
+
+    const first = await runWithFake(sandbox, db, {}, at(0));
+    assert.equal(first.exit, EXIT.ok);
+    assert.equal(first.waitingForConfirmation, true);
+    assert.equal(first.retained, true, 'the old copy does not hold the place of the new one');
+    assert.deepEqual(listCopies(sandbox.backupDir).sort(), [...plain, first.name].sort());
+
+    const again = await runWithFake(sandbox, db, {}, at(1));
+    assert.equal(again.exit, EXIT.ok);
+    assert.equal(again.keptFile, first.name);
+    assert.deepEqual(listCopies(sandbox.backupDir).sort(), [...plain, first.name].sort());
+
+    const confirmed = await runConfirmWithFake(sandbox, first.name, {}, at(2));
+    assert.equal(confirmed.ok, true);
+    const last = await runWithFake(sandbox, db, {}, at(3));
+    assert.equal(last.waitingForConfirmation, false);
+    assert.deepEqual(listCopies(sandbox.backupDir).sort(), [first.name, last.name].sort());
+  });
+
+  it('a confirmation recorded earlier does not lift the limit of the transition either', async () => {
+    const { plain, encrypted } = seedOld();
+    recordConfirmation(encrypted);
+    const result = await runWithFake(sandbox, db, { BACKUP_RETENTION_COUNT: '1' }, at(0));
+    assert.equal(result.key, 'transitionLimitTooLow');
+    assert.deepEqual(listCopies(sandbox.backupDir).sort(), [...plain, encrypted].sort());
+  });
+
+  it('without unencrypted copies the raised limit leads to a copy that can be confirmed', async () => {
+    const old = seedBackups(sandbox.backupDir, 2, { startDay: 1 });
+    const refused = await runWithFake(sandbox, db, {}, at(0));
+    assert.equal(refused.key, 'confirmFirstEncrypted');
+    assert.deepEqual(listCopies(sandbox.backupDir).sort(), [...old].sort());
+
+    const raised = await runWithFake(sandbox, db, { BACKUP_RETENTION_COUNT: '3' }, at(1));
+    assert.equal(raised.exit, EXIT.ok);
+    assert.equal((await runConfirmWithFake(sandbox, raised.name, {}, at(2))).ok, true);
+    assert.equal((await runWithFake(sandbox, db, {}, at(3))).exit, EXIT.ok);
   });
 });
 

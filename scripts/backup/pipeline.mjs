@@ -26,9 +26,11 @@ import {
   BUILD_TIMEOUT_MS,
   DROP_THRESHOLD_PERCENT,
   EXIT,
+  MESSAGES,
   META_DIR,
   TEMP_MARKER,
   TEMP_PREFIX,
+  VERIFY_CHECKED,
   WAITING_CONFIRMATION_NOTE,
   WAITING_FIRST_CONFIRMATION_NOTE,
 } from './constants.mjs';
@@ -38,6 +40,7 @@ import {
   parseCounts,
   parseIdentities,
   parseMigration,
+  parsePhotoReferences,
   RetentionListError,
   retentionTableNames,
 } from './compare.mjs';
@@ -230,7 +233,7 @@ function publish({
   }
 }
 
-// The names of the tables with a retention period. A malformed list is a configuration error.
+// The names of the tables that lose rows by design. A malformed list is a configuration error.
 function readRetentionTables(entries) {
   try {
     return retentionTableNames(entries);
@@ -315,6 +318,7 @@ async function executeBackup({
   let identities;
   let migration;
   let counts;
+  let brokenPhotos;
   let archiveDatabase;
   try {
     const sourceDir = path.join(reportDir, 'source');
@@ -326,6 +330,10 @@ async function executeBackup({
     identities = parseIdentities(readFileSync(path.join(restoredDir, 'identities.tsv'), 'utf8'));
     migration = parseMigration(readFileSync(path.join(restoredDir, 'migration.txt'), 'utf8'));
     counts = parseCounts(readFileSync(path.join(restoredDir, 'counts.tsv'), 'utf8'));
+    brokenPhotos = parsePhotoReferences(
+      readFileSync(path.join(restoredDir, 'photo-references.txt'), 'utf8'),
+      identities.has('public.users')
+    );
     archiveDatabase = backupDatabaseName(
       readFileSync(path.join(restoredDir, 'archive.list'), 'utf8')
     );
@@ -343,6 +351,16 @@ async function executeBackup({
   // allowRowDrop accepts lost rows, not a wrong list.
   for (const table of retentionNames) {
     if (!identities.has(table)) throw new StepError('retentionTables', EXIT.failed);
+  }
+
+  // The table of own photos may lose any number of rows, but a person whose picture is still such a
+  // photo must have it: that is damage and not a choice. allowRowDrop does not accept it.
+  if (brokenPhotos > 0) {
+    throw new StepError(
+      'photoReferences',
+      EXIT.failed,
+      `${MESSAGES.photoReferences} (${brokenPhotos})`
+    );
   }
 
   const previous = latestCounts(initialPreflight.entries);
@@ -415,7 +433,7 @@ async function executeBackup({
     createdAt: startedAt.toISOString(),
     sizeBytes: statSync(sourceToPublish).size,
     sha256: sha256File(sourceToPublish),
-    verify: 'ok',
+    verify: VERIFY_CHECKED, // brokenPhotos is 0 here
     verifyScope: 'plaintext',
     ...(databaseSha256 ? { databaseSha256 } : {}),
     ...(config.encrypt && snapshotRecipientSha256
@@ -598,7 +616,8 @@ export async function removeTemp(tempDir, docker, remove = hostRemove) {
 }
 
 function classify(error) {
-  if (error instanceof StepError) return { ok: false, key: error.key, exit: error.exit };
+  if (error instanceof StepError)
+    return { ok: false, key: error.key, exit: error.exit, detail: error.detail };
   if (error instanceof Interrupted)
     return { ok: false, key: 'interrupted', exit: EXIT.interrupted };
   return { ok: false, key: 'internal', exit: EXIT.failed };

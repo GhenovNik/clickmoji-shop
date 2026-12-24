@@ -177,7 +177,7 @@ export async function main(env = process.env, argv = process.argv.slice(2)) {
       : result.waitingForConfirmation
         ? `backup: ok ${result.name} verify=${result.verify} decrypt=unconfirmed (${waitingNote})`
         : `backup: ok ${result.name} verify=${result.verify}`
-    : `backup: ${MESSAGES[result.key]}`;
+    : `backup: ${result.detail ?? MESSAGES[result.key]}`;
   process.stdout.write(`${summary}\n`);
   if (!result.statusWritten) {
     process.stdout.write(`backup: ${MESSAGES[result.saved ? 'statusSaved' : 'status']}\n`);

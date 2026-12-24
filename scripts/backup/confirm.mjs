@@ -8,6 +8,8 @@ import {
   ENCRYPTED_CONFIRM_STATE_NAME,
   EXIT,
   META_DIR,
+  VERIFY_CHECKED,
+  VERIFY_LEGACY,
 } from './constants.mjs';
 import { canonicalPath, isInsidePath, verifyBackupDirGitIgnored } from './git.mjs';
 import {
@@ -115,7 +117,7 @@ export function inspectEncryptedArtifact(backupDir, fileName) {
   if (meta.encrypted !== undefined && meta.encrypted !== true) {
     throw new StepError('confirmTarget', EXIT.failed);
   }
-  if (meta.verify !== 'ok' || !isValidCounts(meta.counts)) {
+  if (![VERIFY_CHECKED, VERIFY_LEGACY].includes(meta.verify) || !isValidCounts(meta.counts)) {
     throw new StepError('confirmTarget', EXIT.failed);
   }
 
@@ -135,6 +137,12 @@ export function inspectEncryptedArtifact(backupDir, fileName) {
   }
   if (meta.sizeBytes !== dumpLstat.size || meta.sha256 !== actualSha256) {
     throw new StepError('confirmCorrupt', EXIT.failed);
+  }
+  // A restore succeeds with broken references too, so the operator does not see them. Only the mark
+  // in the record of this very file (its name and digest are compared above) says that there are none.
+  // This also makes a confirmation worthless that an earlier version wrote for such a copy.
+  if (meta.verify !== VERIFY_CHECKED || meta.name !== fileName || meta.encrypted !== true) {
+    throw new StepError('confirmUnchecked', EXIT.failed);
   }
 
   const time = parseStampTime(match[1]);

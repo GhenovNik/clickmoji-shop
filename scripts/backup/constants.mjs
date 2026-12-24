@@ -26,6 +26,13 @@ export const BUILD_TIMEOUT_MS = 15 * 60_000;
 // Keep the N newest successful copies (default 2).
 export const DEFAULT_RETENTION_COUNT = 2;
 
+// `verify` in the record of a copy. A copy with VERIFY_LEGACY was accepted by code that did not check
+// whether the pictures of the users lead to photos that exist (container/photo-references.sql). New
+// copies get VERIFY_CHECKED. That code takes any value but its own `ok` for a damaged copy and stops
+// before the dump, so it cannot replace checked copies by unchecked ones. Never publish `ok` again.
+export const VERIFY_LEGACY = 'ok';
+export const VERIFY_CHECKED = 'ok-references';
+
 export const BACKUP_PREFIX = 'clickmoji-';
 export const BACKUP_PLAIN_SUFFIX = '.dump';
 export const BACKUP_ENCRYPTED_SUFFIX = '.dump.age';
@@ -61,7 +68,8 @@ export const EXIT = Object.freeze({
 });
 
 // Fixed, sanitized status texts. They never contain a database address, a
-// credential, a table name or a row count; docker stderr is never echoed.
+// credential, a table name or a row count; docker stderr is never echoed. The only number
+// that is added to one is that of the broken references (photoReferences).
 export const MESSAGES = Object.freeze({
   docker: 'сбой: docker недоступен',
   image: 'сбой: не удалось получить образ',
@@ -73,11 +81,14 @@ export const MESSAGES = Object.freeze({
   verify: 'сбой: проверка не пройдена',
   retentionTables: 'сбой: ошибка в списке таблиц со сроком хранения',
   drop: 'сбой: число строк упало более чем на 20%',
+  photoReferences: 'сбой: у пользователей указаны фото, которых нет в копии',
   encrypt: 'сбой: шифрование не удалось',
   publish: 'сбой: публикация не удалась',
   confirmTarget: 'сбой: копия для подтверждения отсутствует или не подходит',
   confirmCorrupt: 'сбой: копия для подтверждения повреждена или подменена',
   confirmDigestMismatch: 'сбой: SHA-256 копии не совпадает с восстановленным снимком',
+  confirmUnchecked:
+    'сбой: у этой копии не проверены ссылки на фото, подтвердить её нельзя; сделайте новую копию текущей версией и подтвердите её',
   confirmStale: 'сбой: копия устарела для текущего перехода к шифрованию',
   confirmState: 'сбой: состояние подтверждения повреждено',
   confirmStatusSaved: 'сбой: подтверждение сохранено, статус не записан',

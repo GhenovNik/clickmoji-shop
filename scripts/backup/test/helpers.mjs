@@ -22,6 +22,7 @@ import {
   LEDGER_NAME,
   META_DIR,
   PROJECT_NAME,
+  VERIFY_CHECKED,
 } from '../constants.mjs';
 import { loadConfig, readRecipient } from '../config.mjs';
 import { LAUNCH_BUSY, LAUNCH_FAILED, launchLocked } from '../lock.mjs';
@@ -343,10 +344,18 @@ export function seedConfirmedRecipient(backupDir, recipientFile, confirmedFile =
 
 // Old copies, going back from NOW, with committed acceptance metadata.
 // When `legacy` is true, writes the prior-version metadata shape (without `encrypted`).
+// `verify` is that of the code before the check of the photo references, unless `checked` is set.
 export function seedBackups(
   backupDir,
   count,
-  { counts = null, encrypted = true, startDay = 1, legacy = false, recipientFile = null } = {}
+  {
+    counts = null,
+    encrypted = true,
+    startDay = 1,
+    legacy = false,
+    recipientFile = null,
+    checked = false,
+  } = {}
 ) {
   mkdirSync(path.join(backupDir, 'meta'), { recursive: true, mode: 0o700 });
   const recipientSha256 =
@@ -383,7 +392,7 @@ export function seedBackups(
           encrypted,
           sizeBytes,
           sha256: hash,
-          verify: 'ok',
+          verify: checked ? VERIFY_CHECKED : 'ok',
           counts: rowCounts,
           ...(recipientSha256 ? { recipientSha256 } : {}),
         };

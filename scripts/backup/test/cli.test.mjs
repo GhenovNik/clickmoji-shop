@@ -633,7 +633,11 @@ describe('B2 CLI explicit confirmation and transition flow', () => {
 
   it('rejects missing, unencrypted, foreign, incomplete, tampered, and symlinked artifacts without writing confirmation or deleting anything', async () => {
     const oldPlain = seedBackups(sandbox.backupDir, 1, { startDay: 3, encrypted: false });
-    const [validEnc] = seedBackups(sandbox.backupDir, 1, { startDay: 1, encrypted: true });
+    const [validEnc] = seedBackups(sandbox.backupDir, 1, {
+      startDay: 1,
+      encrypted: true,
+      checked: true,
+    });
     const validSha = crypto
       .createHash('sha256')
       .update(readFileSync(path.join(sandbox.backupDir, validEnc)))
@@ -695,7 +699,11 @@ describe('B2 CLI explicit confirmation and transition flow', () => {
   });
 
   it('enforces early Git guard (disabled git, non-ignored state path, non-main backups) and shared lock on --confirm-encrypted-restore', async () => {
-    const [enc] = seedBackups(sandbox.backupDir, 1, { startDay: 1, encrypted: true });
+    const [enc] = seedBackups(sandbox.backupDir, 1, {
+      startDay: 1,
+      encrypted: true,
+      checked: true,
+    });
     const encSha = crypto
       .createHash('sha256')
       .update(readFileSync(path.join(sandbox.backupDir, enc)))
