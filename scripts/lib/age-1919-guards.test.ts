@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPrismaPgAdapter } from '../../src/lib/prisma-adapter';
 import { databaseTargetSha256 } from '../backup/database-target.mjs';
 import { libpqEnv } from '../backup/config.mjs';
@@ -515,6 +515,44 @@ it.each([
   await expect(runPin()).rejects.toThrow(new RegExp(`прежняя картинка.*${said}`));
   expect(existsSync(receiptPath)).toBe(false);
   expectNoEffects();
+});
+
+describe.each([405, 501])('an old picture whose HEAD answers %i', (head) => {
+  /** HEAD proves nothing here, so no GET answer may be taken for an agreed one. */
+  const unproven = (get: number) => {
+    const fetchFixture = http.getMockImplementation()!;
+    const url = pins[0].url.split('#')[0];
+    http.mockImplementation(async (input, init) => {
+      if (String(input) !== url) return fetchFixture(input, init);
+      if (init?.method === 'HEAD') return new Response(null, { status: head });
+      return get === 200 ? fetchFixture(input, init) : new Response(null, { status: get });
+    });
+  };
+  const refusal = /прежняя картинка.*HEAD_GET_MISMATCH/;
+
+  it.each([200, 404, 410])('stops pin before any write when GET answers %i', async (get) => {
+    unproven(get);
+    rmSync(receiptPath);
+    await expect(runPin()).rejects.toThrow(refusal);
+    expect(existsSync(receiptPath)).toBe(false);
+    expectNoEffects();
+  });
+
+  it.each([200, 404, 410])('stops apply, verify and replay when GET answers %i', async (get) => {
+    if (get !== 200) {
+      breakOldPictures(1, () => new Response(null, { status: get }));
+      rmSync(receiptPath);
+      await runPin();
+      vi.clearAllMocks();
+    }
+    unproven(get);
+    await expect(runApply()).rejects.toThrow(refusal);
+    expectNoEffects();
+    installResult();
+    await expect(runVerify()).rejects.toThrow(refusal);
+    await expect(runApply(batches, true, true)).rejects.toThrow(refusal);
+    expectNoEffects();
+  });
 });
 
 it('stops when an old picture kept by the receipt has disappeared since', async () => {
