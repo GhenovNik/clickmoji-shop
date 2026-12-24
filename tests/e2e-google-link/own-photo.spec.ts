@@ -125,6 +125,21 @@ test('nobody else reads the photo, directly or through the optimizer', async ({
   // Not even for the owner: what the optimizer has made is kept and served without a session.
   expect((await ask(page, optimizer(path))).status).toBe(400);
   expect((await ask(page, optimizer(app + path))).status).toBe(400);
+  for (const detour of [
+    `/_next/static/media/../../..${path}`,
+    `/_next/static/media/%2e%2e/%2e%2e/%2e%2e${path}`,
+    `/_next/static/media/..%2F..%2F..${path.replaceAll('/', '%2F')}`,
+    `/avatars/..${path.replaceAll('/', '%2F')}.webp`,
+    `/icons/icon-192.png/../..${path}`,
+    `${path}?a=1`,
+  ]) {
+    const { status } = await ask(page, optimizer(detour));
+    expect(status, detour).toBeGreaterThanOrEqual(400);
+    expect(status, detour).toBeLessThan(500);
+  }
+  // The pictures that the site ships are not closed with it.
+  for (const shipped of ['/icons/icon-192.png', '/apple-touch-icon.png', '/avatars/apple.webp'])
+    expect((await ask(page, optimizer(shipped))).status, shipped).toBe(200);
 
   const other = await browser.newContext();
   const theirs = await other.newPage();
