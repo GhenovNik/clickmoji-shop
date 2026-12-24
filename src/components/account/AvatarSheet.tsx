@@ -173,7 +173,7 @@ export function AvatarChoice({
         }}
       />
       <span role="status" className="sr-only">
-        {photo && t('avatar.photoChosen')}
+        {preparing ? t('avatar.preparingPhoto') : photo && t('avatar.photoChosen')}
       </span>
       {error && (
         <div ref={errorRef}>

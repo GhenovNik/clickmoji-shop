@@ -4,6 +4,7 @@ import { NextIntlClientProvider } from 'next-intl';
 import type { Locale } from '@/i18n/config';
 import { messages } from '@/i18n/messages';
 import { PHOTO_ISSUES } from '@/lib/avatar-photo-format';
+import { derivedAvatar } from '@/lib/avatars';
 
 const router = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => router }));
@@ -121,6 +122,9 @@ describe('the own photo', () => {
     expect(await (requests[0].body as Blob).text()).toBe('one');
     expect(onPage()).toBe(SAVED);
     expect(screen.getByText(text.avatar.saved)).toBeTruthy();
+    // The focus is moved by an effect, which can run after the new view is on the screen.
+    const opener = screen.getByRole('button', { name: text.avatar.change });
+    await waitFor(() => expect(document.activeElement).toBe(opener));
     // The memory of the preview is given back.
     expect(vi.mocked(URL.revokeObjectURL).mock.calls).toEqual([[addresses[0]]]);
   });
@@ -159,6 +163,44 @@ describe('the own photo', () => {
     ]);
   });
 
+  it('that does not load gives its place to the character of the account, which is not chosen', async () => {
+    open(STORED);
+    await screen.findByRole('button', { name: text.avatar.change });
+    const derived = `/avatars/${derivedAvatar('u1')}.webp`;
+    fireEvent.error(document.querySelector('img')!);
+    expect(onPage()).toBe(derived);
+    // The choice asks for the photo once more.
+    await openChoice();
+    expect(preview()).toBe(STORED);
+    fireEvent.error(screen.getByTestId('avatar-preview').querySelector('img')!);
+    expect(preview()).toBe(derived);
+    expect(checked()).toEqual([]);
+    expect(button('Save').disabled).toBe(true);
+    // Another photo is shown, not taken for the broken one.
+    await choosePhoto();
+    fireEvent.click(button('Save'));
+    await waitFor(() => expect(onPage()).toBe(SAVED));
+  });
+
+  it('that is being sent is not shown as saved, and nothing can be pressed twice', async () => {
+    let finish = (_response: Response) => {};
+    answer = () => new Promise<Response>((resolve) => (finish = resolve));
+    open();
+    await openChoice();
+    await choosePhoto();
+    fireEvent.click(button('Save'));
+    for (const name of [text.edit.saving, 'Cancel', 'Close', text.avatar.choosePhoto])
+      expect(button(name).disabled).toBe(true);
+    fireEvent.submit(document.querySelector('form')!);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(preview()).toBe(addresses[0]);
+    expect(onPage()).toBe('/avatars/apple.webp');
+    expect(screen.queryByText(text.avatar.saved)).toBeNull();
+    await act(async () => finish(Response.json({ user: { image: SAVED } })));
+    await waitFor(() => expect(onPage()).toBe(SAVED));
+    expect(requests).toHaveLength(1);
+  });
+
   it('gives way to a character that is chosen after it, and the other way round', async () => {
     open();
     await openChoice();
@@ -177,6 +219,7 @@ describe('the own photo', () => {
     await openChoice();
     choose();
     expect(button(text.avatar.preparingPhoto).getAttribute('aria-busy')).toBe('true');
+    expect(within(dialog()).getByRole('status').textContent).toBe(text.avatar.preparingPhoto);
     expect(button('Save').disabled).toBe(true);
     fireEvent.submit(document.querySelector('form')!);
     expect(requests).toEqual([]);
