@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useTranslations } from 'next-intl';
+import { LIST_NAME_MAX_LENGTH } from '@/lib/list-name';
 import Modal, { ModalBody, ModalFooter } from '@/components/ui/Modal';
 
 interface CreateListModalProps {
@@ -43,6 +44,7 @@ export default function CreateListModal({ onClose, onCreate }: CreateListModalPr
         <input
           type="text"
           value={name}
+          maxLength={LIST_NAME_MAX_LENGTH}
           onChange={(e) => setName(e.target.value)}
           onKeyPress={handleKeyPress}
           placeholder={t('createModal.namePlaceholder')}

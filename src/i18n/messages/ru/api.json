@@ -135,6 +135,7 @@
     "initListsFailed": "Не удалось создать списки",
     "fetchListsFailed": "Не удалось загрузить списки",
     "listNameRequired": "Введите название списка",
+    "listNameTooLong": "Название списка слишком длинное: не больше {max} символов",
     "createListFailed": "Не удалось создать список",
     "listNotFound": "Список не найден",
     "itemsRequired": "Не переданы товары",

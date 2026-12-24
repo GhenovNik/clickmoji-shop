@@ -200,7 +200,8 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 ### `POST /api/lists`
 
 - Auth: signed in
-- Body: `name`, `isActive?`
+- Body: `name` (a string of 1 to 100 characters after trimming, otherwise `400` before any write),
+  `isActive?`
 - Notes: deactivates existing active list when `isActive` is true
 
 ### `POST /api/lists/init`
@@ -216,7 +217,7 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 ### `PUT /api/lists/:listId`
 
 - Auth: signed in
-- Body: `name?`, `isActive?`
+- Body: `name?` (when sent, the same check as for `POST /api/lists`), `isActive?`
 - Notes: deactivates other lists when activating
 
 ### `DELETE /api/lists/:listId`
@@ -303,7 +304,8 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 ### `POST /api/history/:historyId/restore`
 
 - Auth: signed in
-- Body: `name?`
+- Body: `name?` (when sent, the same check as for `POST /api/lists`; without it the name of the
+  snapshot, shortened to 100 characters)
 - Response: `{ listId, createdCount, skippedCount }`
 - Notes: restores history snapshot into a new list and skips missing/invalid product references;
   the list and its items are created in one transaction, so a failure leaves no list behind

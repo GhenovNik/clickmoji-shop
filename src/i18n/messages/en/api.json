@@ -135,6 +135,7 @@
     "initListsFailed": "Failed to initialize lists",
     "fetchListsFailed": "Failed to fetch lists",
     "listNameRequired": "List name is required",
+    "listNameTooLong": "The list name is too long: {max} characters at most",
     "createListFailed": "Failed to create list",
     "listNotFound": "List not found",
     "itemsRequired": "Items array is required",
