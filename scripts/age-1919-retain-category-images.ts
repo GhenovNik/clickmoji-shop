@@ -112,9 +112,10 @@ export async function main() {
 
     if (result.receipt) publishReceipt(receiptPath, result.receipt);
     if (result.images) await checkNewImages(result.images);
+    const gone = downloads.filter(({ status }) => status !== 200).length;
     const bindings = mode === 'verify' ? ', 19/19 новых привязок подтверждены' : '';
     console.log(
-      `AGE-1919 ${mode}: 5/5 прежних URL читаются, 5/5 независимых ссылок подтверждены${bindings}`
+      `AGE-1919 ${mode}: ${5 - gone} из 5 прежних картинок читаются, ${gone} удалены из хранилища, 5/5 независимых ссылок подтверждены${bindings}`
     );
   } finally {
     await db.$disconnect();

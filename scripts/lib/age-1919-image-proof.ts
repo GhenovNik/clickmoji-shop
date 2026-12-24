@@ -2,14 +2,17 @@ import { createHash } from 'node:crypto';
 import { mapWithConcurrency, probeImageUrl } from '../../src/lib/services/catalog-image-http';
 import { canonicalStoredImageKey } from '../../src/lib/services/stored-image-references';
 import {
+  isGoneStatus,
   stopAge1919,
   type Age1919Context,
+  type OldImageProof,
   type checkAppliedCategories,
   type RetentionReceipt,
 } from './age-1919-categories';
 
-async function readImage(name: string, url: string, key: string, kind: 'прежняя' | 'новая') {
+async function probeImage(url: string, key: string) {
   const digest = createHash('sha256');
+  let headStatus: number | undefined;
   const result = await probeImageUrl(url, {
     requireHttps: true,
     fetchImpl: async (input, init) => {
@@ -17,6 +20,7 @@ async function readImage(name: string, url: string, key: string, kind: 'преж
       const destination = String(input);
       if (canonicalStoredImageKey(destination) !== key) throw new Error('Unexpected image target');
       const response = await fetch(destination, { ...init, redirect: 'manual', cache: 'no-store' });
+      if (init?.method === 'HEAD') headStatus = response.status;
       if (init?.method !== 'GET' || response.status !== 200 || !response.body) return response;
       const body = response.body.pipeThrough(
         new TransformStream<Uint8Array, Uint8Array>({
@@ -29,34 +33,53 @@ async function readImage(name: string, url: string, key: string, kind: 'преж
       return new Response(body, { status: response.status, headers: response.headers });
     },
   });
-  if (!result.ok) {
-    stopAge1919(
-      `${name}: ${kind} картинка не подтверждена (${result.kind}, HTTP ${result.status ?? 'UNKNOWN'})`
-    );
+  return { result, headStatus, sha256: digest.digest('hex') };
+}
+
+function stopUnproven(
+  name: string,
+  kind: 'прежняя' | 'новая',
+  result: { kind: string; status?: number }
+): never {
+  stopAge1919(
+    `${name}: ${kind} картинка не подтверждена (${result.kind}, HTTP ${result.status ?? 'UNKNOWN'})`
+  );
+}
+
+async function readOldImage(name: string, url: string, key: string): Promise<OldImageProof> {
+  const { result, headStatus, sha256 } = await probeImage(url, key);
+  // The shared probe lets HEAD 405 and 501 pass; an old picture is proven only when HEAD and GET agree.
+  if (result.status !== undefined && headStatus !== result.status) {
+    return stopUnproven(name, 'прежняя', { ...result, kind: 'HEAD_GET_MISMATCH' });
   }
-  return { ...result, sha256: digest.digest('hex') };
+  if (result.ok) return { status: 200, contentType: result.contentType, sha256 };
+  // HEAD and GET agree that the file is gone: there is nothing to keep, so it does not hold the replacement.
+  if (result.kind === 'NON_200_HTTP' && isGoneStatus(result.status))
+    return { status: result.status };
+  return stopUnproven(name, 'прежняя', result);
 }
 
 export async function readOldImages(context: Age1919Context, receipt: RetentionReceipt | null) {
   return mapWithConcurrency(context.pins, 4, async ({ name, expectedImageUrl, key }, index) => {
-    const { status, contentType, sha256 } = await readImage(name, expectedImageUrl, key, 'прежняя');
+    const proof = await readOldImage(name, expectedImageUrl, key);
     const expected = receipt?.retained[index];
     if (
       expected &&
-      (expected.status !== status ||
-        expected.contentType !== contentType ||
-        expected.sha256 !== sha256)
+      (expected.status !== proof.status ||
+        expected.contentType !== proof.contentType ||
+        expected.sha256 !== proof.sha256)
     ) {
       stopAge1919(`${name}: содержимое или HTTP-метаданные прежнего URL расходятся с квитанцией`);
     }
-    return { status, contentType, sha256 };
+    return proof;
   });
 }
 
 export async function checkNewImages(images: Awaited<ReturnType<typeof checkAppliedCategories>>) {
   await mapWithConcurrency(images, 4, async ({ name, url, key, imageSha256 }) => {
-    const result = await readImage(name, url, key, 'новая');
-    if (result.format !== 'webp' || result.sha256 !== imageSha256) {
+    const { result, sha256 } = await probeImage(url, key);
+    if (!result.ok) return stopUnproven(name, 'новая', result);
+    if (result.format !== 'webp' || sha256 !== imageSha256) {
       stopAge1919(`${name}: новая картинка не совпадает с принятым WebP`);
     }
   });
