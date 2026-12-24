@@ -174,7 +174,11 @@ describe('PATCH /api/account', () => {
 
     expect(res.status).toBe(429);
     expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(0);
-    expect(doubles.checkRateLimit.mock.calls[0][0]).toMatchObject({ key: 'account:profile:alice' });
+    expect(doubles.checkRateLimit.mock.calls[0][0]).toEqual({
+      key: 'account:profile:alice',
+      limit: 20,
+      windowMs: 15 * 60 * 1000,
+    });
     expect(nameOf('alice')).toBe('Alice');
   });
 

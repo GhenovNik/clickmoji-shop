@@ -53,7 +53,8 @@ function serve(
           },
         });
       }
-      requests.push({ method, url, body: JSON.parse(String(init?.body)) });
+      // A request without a body counts as well.
+      requests.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : null });
       return answers[method]?.() ?? Response.json({}, { status: 404 });
     })
   );

@@ -64,6 +64,7 @@ describe.skipIf(!url)('PATCH /api/account on PostgreSQL', () => {
 
   it.each([
     ['a guest', () => signIn(ids.guest, true), { name: 'Eve' }, 403],
+    ['a guest whose session is out of date', () => signIn(ids.guest), { name: 'Eve' }, 403],
     ['a signed-out caller', () => session.auth.mockResolvedValue(null), { name: 'Eve' }, 401],
     ['a blank name', () => signIn(ids.alice), { name: '  ' }, 400],
     ['81 characters', () => signIn(ids.alice), { name: 'a'.repeat(81) }, 400],
