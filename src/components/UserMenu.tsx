@@ -98,8 +98,9 @@ export default function UserMenu() {
       </Link>
       <button
         onClick={() => signOut({ callbackUrl: '/' })}
-        // The area of a finger; the margins give back the room, so the text keeps its place.
-        className="-ml-1 -mr-4 min-h-11 shrink-0 pl-1 pr-4 text-xs sm:text-sm text-red-600 hover:text-red-700 transition-colors whitespace-nowrap"
+        // The area of a finger. It grows into the gap on the left only: on the right is the margin of
+        // the page, and in landscape the notch.
+        className="-ml-2 min-h-11 min-w-11 shrink-0 pl-2 text-right text-xs sm:text-sm text-red-600 hover:text-red-700 transition-colors whitespace-nowrap"
       >
         {t('nav.logout')}
       </button>

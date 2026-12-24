@@ -337,6 +337,8 @@ for (const locale of LOCALES) {
           .soft(text.left, `${width}: title`)
           .toBeGreaterThanOrEqual((await boxOf(header)).left);
         expect.soft(text.right, `${width}: title`).toBeLessThanOrEqual(area.left);
+        // The window stands inside the safe area, so what is inside the window does too.
+        expect.soft(area.right, `${width}: cross`).toBeLessThan((await boxOf(header)).right);
         const { top, bottom } = await boxOf(header);
         // One line of the title and the paddings, as with the small cross.
         expect.soft(bottom - top, `${width}: header`).toBeLessThanOrEqual(64.5);
@@ -369,14 +371,14 @@ for (const locale of LOCALES) {
             await expect(account).toBeVisible({ visible: path !== '/lists' });
             await expect(header.locator('a[href="/admin"]')).toHaveCount(role === 'ADMIN' ? 1 : 0);
             await page.evaluate(() => document.fonts.ready);
-            await expectArea(signOut, 44);
+            const area = await expectArea(signOut, 44);
             await expectReachedEverywhere(signOut);
             await expectNoOverlap(header.locator('a, button').filter({ visible: true }));
 
-            // One row; the text keeps the margin of the page.
+            // One row; the whole area keeps the margin of the page, a notch may be behind it.
             const about = `${width} ${path}`;
             const text = await textBox(signOut);
-            expect.soft(text.right, about).toBeLessThanOrEqual(width - 15.5);
+            expect.soft(area.right, about).toBeLessThanOrEqual(width - 15.5);
             expect.soft(text.bottom - text.top, about).toBeLessThan(24);
             const { top, bottom } = await boxOf(header);
             for (const item of await header.locator('a, button').filter({ visible: true }).all()) {
