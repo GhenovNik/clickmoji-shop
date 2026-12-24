@@ -120,13 +120,20 @@ describe('the rows of each kind of account (AC-1)', () => {
           </NextIntlClientProvider>
         );
         await row('share', l);
-        expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(expected);
-        expect(document.querySelector('input, form, img')).toBeNull();
+        // The avatar is a button for an account and only a picture for a guest (AGE-2111, PR 2).
+        const isGuest = profile.isGuest;
+        const change = messages[l].account.avatar.change;
+        expect(
+          screen
+            .getAllByRole('button')
+            .map((button) => button.getAttribute('aria-label') ?? button.textContent)
+        ).toEqual(isGuest ? expected : [change, ...expected]);
+        expect(document.querySelectorAll('img')).toHaveLength(1);
+        expect(document.querySelector('input, form')).toBeNull();
         expect(screen.queryByText('JWT name')).toBeNull();
         expect(screen.queryAllByText(messages[l].account.delete.onlyAdmin)).toHaveLength(
           'role' in profile ? 1 : 0
         );
-        const isGuest = profile.isGuest;
         expect(screen.queryAllByRole('link', { name: menu.createAccount })).toHaveLength(
           isGuest ? 1 : 0
         );

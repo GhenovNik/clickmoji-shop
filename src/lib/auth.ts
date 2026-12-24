@@ -4,6 +4,7 @@ import type { User } from '@prisma/client';
 import Credentials from 'next-auth/providers/credentials';
 import Google from 'next-auth/providers/google';
 import bcrypt from 'bcryptjs';
+import { pictureForNewUser } from './avatars';
 import { prisma } from './prisma';
 import { authConfig } from './auth.config';
 import { isEmailVerificationRequired } from './email';
@@ -257,7 +258,7 @@ export const authOptions: NextAuthOptions = {
               email: identity.email,
               googleSubject: identity.subject,
               name: user.name || null,
-              image: user.image || null,
+              image: pictureForNewUser(user.image),
               password: null,
               emailVerified: new Date(),
             },

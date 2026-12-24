@@ -54,6 +54,9 @@ can build lists, add products, purchase, and read history, without registering.
   guest remains. A guest created before this change has no such row; it becomes a replacement
   only after it has a chain row of its own.
 
+- **Avatar.** The guest row gets a random character at its creation (`src/lib/avatars.ts`). A guest sees it on `/account`
+  and cannot change it; `PATCH /api/account` answers `403`.
+
 ## Guest to account promotion (AGE-1667)
 
 Registration with a live guest session promotes that guest **in place**. `POST /api/auth/register`
@@ -63,6 +66,8 @@ resolves the request's NextAuth session cookie (signature verified, row checked 
   write, `where { id, isGuest: true }`, which sets the real email, password hash, name and
   `emailVerified`, and `isGuest = false`. Lists, items, purchases, history and favorites keep their
   owner. No second row is created, no starter lists are re-created and no accounts are merged.
+- **The avatar stays.** The promotion does not touch `image`, except that a picture supplied by Google replaces the
+  character. A Google profile without a picture leaves the stored one.
 - **Guest token whose row is already an account** (a retry, a second tab, a stale cookie): refused
   with `400 userExists`, whatever email is sent. One browser never opens a second account.
 - **A signed guest token whose row cleanup removed, or that no longer matches it** (stale): the

@@ -37,6 +37,29 @@ describe('decide: the FR-6 table', () => {
     ).toEqual({ action: 'use', card: exact });
   });
 
+  it('2: does not use the card of the whole line for one product of a divided line', () => {
+    const whole = [card('a', 'exact'), card('b', 'words')];
+    const line = { name: 'манго', cards: whole, divided: true };
+    // Without a draft it is offered; a confirmed draft is created without a question about it.
+    expect(decide(line)).toEqual({ action: 'choose', reason: 'exact', cards: [whole[0]] });
+    const drafted = { ...line, draft, draftCards: [[], []] as [ProductCard[], ProductCard[]] };
+    expect(decide(drafted)).toEqual({ action: 'confirm' });
+    const confirmation = yes({ draft });
+    expect(decide({ ...drafted, confirmation })).toEqual({ action: 'create', draft });
+    // What is like the draft itself is still asked about.
+    const [same, like] = [card('c', 'exact'), card('d', 'words')];
+    expect(decide({ ...drafted, confirmation, draftCards: [[same], [same]] })).toEqual({
+      action: 'choose',
+      reason: 'exact',
+      cards: [same],
+    });
+    expect(decide({ ...drafted, confirmation, draftCards: [[like], []] })).toEqual({
+      action: 'choose',
+      reason: 'similar',
+      cards: [like],
+    });
+  });
+
   it('2: uses the cards of a composite line only when every part has exactly one', () => {
     const [milk, bread] = [card('milk', 'exact'), card('bread', 'exact')];
     const line = { name: 'молоко, хлеб', cards: [] };

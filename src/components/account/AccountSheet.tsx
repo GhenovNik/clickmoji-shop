@@ -1,6 +1,6 @@
 'use client';
 
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { X } from 'lucide-react';
 import Modal, { ModalBody } from '@/components/ui/Modal';
@@ -11,6 +11,8 @@ interface AccountSheetProps {
   onClose: () => void;
   /** A request is running: every way to close the sheet waits for its answer. */
   busy?: boolean;
+  /** Names what the sheet shows, when it can show something else in the same place. */
+  view?: string;
   children: ReactNode;
 }
 
@@ -22,9 +24,19 @@ export default function AccountSheet({
   title,
   onClose,
   busy = false,
+  view,
   children,
 }: AccountSheetProps) {
   const tCommon = useTranslations('common');
+  const crossRef = useRef<HTMLButtonElement>(null);
+  // The control that changed the view is gone, and the focus must not leave the sheet with it.
+  const shownView = useRef(view);
+  useEffect(() => {
+    if (shownView.current === view) return;
+    shownView.current = view;
+    crossRef.current?.focus();
+  }, [view]);
+
   return (
     <Modal
       label={title}
@@ -39,6 +51,7 @@ export default function AccountSheet({
           {title}
         </h2>
         <button
+          ref={crossRef}
           type="button"
           onClick={onClose}
           disabled={busy}
@@ -48,7 +61,10 @@ export default function AccountSheet({
           <X size={20} aria-hidden="true" />
         </button>
       </div>
-      <ModalBody className="wrap-long-words pb-safe-4 px-[20px] pt-2">{children}</ModalBody>
+      {/* Another view starts at its top, not where the previous one was scrolled to. */}
+      <ModalBody key={view} className="wrap-long-words pb-safe-4 px-[20px] pt-2">
+        {children}
+      </ModalBody>
     </Modal>
   );
 }

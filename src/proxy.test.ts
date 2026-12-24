@@ -25,6 +25,7 @@ vi.mock('@/lib/funnel', () => ({
   verifyGuestToken: () => 'g',
 }));
 
+import { AVATAR_KEYS, avatarPath } from '@/lib/avatars';
 import proxy, { config } from './proxy';
 
 const NOW = Date.now();
@@ -136,6 +137,17 @@ describe('proxy matcher', () => {
       expect(proxyRuns({ config, nextConfig: {}, url }), url).toBe(false);
     }
     for (const url of ['/ocr-v7', '/ocr-v7x', '/lists/ocr-v7/x', '/lists', '/admin', '/']) {
+      expect(proxyRuns({ config, nextConfig: {}, url }), url).toBe(true);
+    }
+  });
+});
+
+describe('proxy matcher: the characters (AGE-2111)', () => {
+  it('serves the pictures without a look at the session, and only them', () => {
+    for (const key of AVATAR_KEYS) {
+      expect(proxyRuns({ config, nextConfig: {}, url: avatarPath(key) }), key).toBe(false);
+    }
+    for (const url of ['/avatars', '/avatars/', '/avatars/apple.webp/x', '/lists/avatars/a.webp']) {
       expect(proxyRuns({ config, nextConfig: {}, url }), url).toBe(true);
     }
   });
