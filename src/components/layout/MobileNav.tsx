@@ -44,8 +44,8 @@ export default function MobileNav() {
   }
 
   return (
-    <nav className="fixed bottom-0 left-0 right-0 bg-white/80 backdrop-blur-lg border-t border-border px-safe-4 pb-safe-bottom z-(--z-mobile-nav) sm:hidden">
-      <div className="flex justify-between items-center h-16 max-w-md mx-auto">
+    <nav className="fixed bottom-0 left-0 right-0 bg-white/80 backdrop-blur-lg border-t border-border pl-[max(8px,env(safe-area-inset-left))] pr-[max(8px,env(safe-area-inset-right))] pb-safe-bottom z-(--z-mobile-nav) sm:hidden">
+      <div className="@container flex justify-between items-center h-16 max-w-md mx-auto">
         {navItems.map((item) => {
           const isFavoritesRoute = pathname.startsWith('/categories/favorites');
           const isCategoryRoute = pathname.startsWith('/categories');
@@ -62,7 +62,7 @@ export default function MobileNav() {
               key={item.href}
               href={item.href}
               className={cn(
-                'flex flex-col items-center justify-center flex-1 h-full gap-1 transition-colors',
+                'flex flex-col items-center justify-center flex-1 min-w-0 h-full gap-1 transition-colors',
                 isActive ? 'text-primary' : 'text-muted-foreground'
               )}
             >
@@ -72,7 +72,9 @@ export default function MobileNav() {
                   <div className="absolute -top-1 -right-1 w-2 h-2 bg-secondary rounded-full" />
                 )}
               </div>
-              <span className="text-[10px] font-bold uppercase tracking-wider">
+              {/* The size follows the bar, not only the font setting: the longest label of the three
+                  languages keeps inside its fifth of a 320px screen. */}
+              <span className="whitespace-nowrap text-[length:min(0.6875rem,3.3cqi)] leading-tight font-bold">
                 {t(item.label)}
               </span>
             </Link>

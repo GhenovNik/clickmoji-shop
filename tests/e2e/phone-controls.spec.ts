@@ -59,6 +59,22 @@ const textBox = (target: Locator) =>
     return { left, top, right, bottom };
   });
 
+/** The names of the fonts that the browser has really drawn the texts with. */
+async function drawnFonts(page: Page, selector: string) {
+  const client = await page.context().newCDPSession(page);
+  await client.send('DOM.enable');
+  await client.send('CSS.enable');
+  const { root } = await client.send('DOM.getDocument');
+  const { nodeIds } = await client.send('DOM.querySelectorAll', { nodeId: root.nodeId, selector });
+  const names = new Set<string>();
+  for (const nodeId of nodeIds) {
+    const { fonts } = await client.send('CSS.getPlatformFontsForNode', { nodeId });
+    fonts.forEach(({ familyName }) => names.add(familyName));
+  }
+  await client.detach();
+  return [...names].join();
+}
+
 const overlap = (a: Box, b: Box) =>
   Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 &&
   Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
@@ -83,8 +99,9 @@ async function expectNoOverlap(controls: Locator) {
 
 const expectNoSidewaysScroll = async (page: Page) =>
   expect
-    .soft(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
-    .toBeLessThanOrEqual(0);
+    .soft(await page.evaluate(() => document.documentElement.scrollWidth))
+    // Not `innerWidth`: a phone zooms out to show a page that is too wide.
+    .toBeLessThanOrEqual(page.viewportSize()!.width);
 
 async function expectMenuFits(page: Page, width: number) {
   const items = await page.locator('nav.fixed a').all();
@@ -196,6 +213,8 @@ for (const locale of LOCALES) {
         await page.goto(`/lists/${E2E_LIST_ID}`);
         const row = page.locator('[data-item-id=noted]');
         await expect(row).toBeVisible();
+        // The view is remembered from the width before.
+        await page.locator('main [role=group] > button').first().click();
         const edit = row.locator('button:has(.lucide-message-square-plus)');
         const note = row.locator('button[aria-expanded]');
         await expectArea(edit, 44);
@@ -222,6 +241,27 @@ for (const locale of LOCALES) {
       }
     });
 
+    test('a long name of a product leaves the controls of its item free', async ({ page }) => {
+      const long = createShoppingItem('long', { ...PRODUCT, variants: [] });
+      await mockAuthenticatedShopping(page, [long, NOTED]);
+      for (const width of WIDTHS) {
+        await phone(page, width, locale);
+        await page.goto(`/lists/${E2E_LIST_ID}`);
+        const row = page.locator('[data-item-id=long]');
+        await expect(row).toBeVisible();
+        for (const view of ['list', 'grid']) {
+          await page
+            .locator('main [role=group] > button')
+            .nth(view === 'list' ? 0 : 1)
+            .click();
+          const name = await boxOf(row.locator('span[lang]').first());
+          for (const icon of await row.locator('button svg').filter({ visible: true }).all())
+            expect.soft(overlap(name, await boxOf(icon)), `${width} ${view}`).toBe(false);
+        }
+        await expectNoSidewaysScroll(page);
+      }
+    });
+
     for (const width of WIDTHS) {
       // One page per width: the browser keeps a font that it has loaded once.
       test(`a font that comes late does not move the start button (${width})`, async ({ page }) => {
@@ -240,11 +280,13 @@ for (const locale of LOCALES) {
         // Longer than the time the browser waits for a font before it draws the text.
         await page.waitForTimeout(400);
         const before = await boxOf(start);
-        const loaded = page.waitForEvent('requestfinished', (r) => r.url().includes('.woff2'));
+        expect(await drawnFonts(page, 'main h1, main button, main p')).not.toMatch(/Nunito|Rubik/);
         late = false;
         held.forEach((resume) => resume());
-        await loaded;
-        await page.waitForTimeout(500);
+        await expect
+          .poll(() => drawnFonts(page, 'main h1, main button, main p'))
+          .toMatch(/^(Nunito|Rubik)[^,]*(,(Nunito|Rubik)[^,]*)*$/);
+        await page.waitForTimeout(300);
         expect(await boxOf(start)).toEqual(before);
       });
     }
