@@ -33,8 +33,8 @@ const OK_LINE =
 
 const STATE_FILES = [ENCRYPTED_CONFIRM_STATE_NAME, CONFIRMED_RECIPIENT_STATE_NAME];
 
-// Every copy of the job, complete, or an Error. listBackups() cannot be used here: it passes over a copy
-// that is not complete, because the next run removes it.
+// Unlike the writer, this check must also report interrupted publications, suspicious
+// copies, and records left by interrupted pruning. It never repairs any of them.
 function completeCopies(backupDir) {
   const files = readdirSync(backupDir);
   let records;
@@ -43,11 +43,22 @@ function completeCopies(backupDir) {
   } catch {
     throw new ConfigError('каталог meta отсутствует или не читается');
   }
+  const names = new Set(files.filter((name) => BACKUP_NAME_PATTERN.test(name)));
+  const copies = [...names].map((name) => {
+    const { status, entry } = inspectCompletedBackup(
+      backupDir,
+      name,
+      BACKUP_NAME_PATTERN.exec(name)
+    );
+    if (status === 'interrupted') throw new ConfigError('прервана публикация до записи метаданных');
+    if (!records.includes(`${name}.json`)) throw new StepError('missingMetadata');
+    if (status === 'legacy-suspicious') throw new ConfigError('есть копия с отметкой suspicious');
+    if (status !== 'complete') throw new StepError('corruptBackup');
+    return entry;
+  });
   if ([...files, ...records].some((name) => name.startsWith('.partial-'))) {
     throw new ConfigError('остались файлы прерванной публикации (.partial-…)');
   }
-
-  const names = new Set(files.filter((name) => BACKUP_NAME_PATTERN.test(name)));
   for (const record of records) {
     if (STATE_FILES.includes(record)) continue;
     const name = record.endsWith('.json') ? record.slice(0, -'.json'.length) : '';
@@ -56,17 +67,7 @@ function completeCopies(backupDir) {
     }
     if (!names.has(name)) throw new ConfigError('есть метаданные, но нет файла копии');
   }
-  return [...names].map((name) => {
-    if (!records.includes(`${name}.json`)) throw new ConfigError('у файла копии нет метаданных');
-    const { status, entry } = inspectCompletedBackup(
-      backupDir,
-      name,
-      BACKUP_NAME_PATTERN.exec(name)
-    );
-    if (status === 'legacy-suspicious') throw new ConfigError('есть копия с отметкой suspicious');
-    if (status !== 'complete') throw new StepError('corruptBackup');
-    return entry;
-  });
+  return copies;
 }
 
 // The newest copy and the numbers for the output, or an Error that says what is wrong.

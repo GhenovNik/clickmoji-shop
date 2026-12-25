@@ -1210,7 +1210,13 @@ describe('check-protected: may the upload of photos be released', () => {
       assert.match(result.stdout, /сбой: .*метадан/);
       assert.match(readStatus(sandbox), /\tfailed\tсбой: .*метадан/);
       assert.deepEqual(readDockerLog(sandbox), []);
-      await refused(loss);
+      const protection = await check();
+      assert.equal(protection.code, 1);
+      const why =
+        loss === 'whole directory'
+          ? 'каталог meta отсутствует или не читается'
+          : MESSAGES.missingMetadata;
+      assert.equal(protection.stdout, `NOT PROTECTED: ${why}\n`);
     });
   }
 
@@ -1290,7 +1296,7 @@ describe('check-protected: may the upload of photos be released', () => {
       const change = (patch) => () => writeFileSync(record, JSON.stringify({ ...meta, ...patch }));
       const integrity = MESSAGES.corruptBackup;
       for (const [what, damage, why] of [
-        ['no record', () => rmSync(record), 'у файла копии нет метаданных'],
+        ['no record', () => rmSync(record), MESSAGES.missingMetadata],
         ['no file', () => rmSync(dump), 'есть метаданные, но нет файла копии'],
         ['cut', () => writeFileSync(dump, bytes[dump].subarray(1)), integrity],
         ['same size', () => writeFileSync(dump, Buffer.alloc(bytes[dump].length, 'X')), integrity],

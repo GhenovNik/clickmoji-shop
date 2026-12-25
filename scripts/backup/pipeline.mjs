@@ -74,8 +74,10 @@ import {
 } from './docker.mjs';
 import {
   cleanupIncompletePublishes,
+  cleanupLeftovers,
   ensurePrivateDir,
   fsyncFile,
+  inspectBackups,
   listBackups,
   removeCopyWithMeta,
   report,
@@ -167,7 +169,7 @@ function latestCounts(entries) {
 function verifyPreRunState({ config, snapshotRecipientSha256 }) {
   readConfirmationState(config.backupDir);
   const recipientPolicy = readRecipientPolicy(config.backupDir);
-  const entries = listBackups(config.backupDir);
+  const { entries, interrupted } = inspectBackups(config.backupDir);
 
   if (config.encrypt) {
     if (recipientPolicy && recipientPolicy.recipientSha256 !== snapshotRecipientSha256) {
@@ -190,7 +192,7 @@ function verifyPreRunState({ config, snapshotRecipientSha256 }) {
     }
   }
 
-  return { entries, recipientPolicy };
+  return { entries, interrupted };
 }
 
 // Copy into the backup directory under a partial name (0600 from creation), then rename.
@@ -221,14 +223,15 @@ function publish({
       throw new Error('published digest mismatch');
     }
     writePrivateText(partialMeta, JSON.stringify(meta));
+    // Until the second rename the synced partial record identifies this exact dump.
     renameSync(partialDump, finalDump);
     dumpMoved = true;
     if (onBeforeMetaRename) onBeforeMetaRename(finalDump, partialMeta, finalMeta);
     renameSync(partialMeta, finalMeta);
   } catch {
     rmSync(partialDump, { force: true });
-    rmSync(partialMeta, { force: true });
     if (dumpMoved) rmSync(finalDump, { force: true });
+    rmSync(partialMeta, { force: true });
     throw new StepError('publish', EXIT.failed);
   }
 }
@@ -275,6 +278,11 @@ async function executeBackup({
   // Fail closed early on corrupted confirmation/policy state, corrupted existing copies,
   // recipient mismatch after confirmation, or incompatible transition/unconfirmed limits.
   const initialPreflight = verifyPreRunState({ config, snapshotRecipientSha256 });
+  if (initialPreflight.interrupted.length) {
+    if (!lock.held()) throw new StepError('busy', EXIT.busy);
+    if (!barrierStands(config.backupDir)) throw new StepError('barrier', EXIT.failed);
+    cleanupIncompletePublishes(config.backupDir, initialPreflight.interrupted);
+  }
 
   // A container step counts only when its start exited 0 AND the daemon has been seen to hold no
   // container of its name. A zero exit alone is not proof: the daemon may be unreachable or still
@@ -415,7 +423,9 @@ async function executeBackup({
 
   // Re-verify existing backup integrity, recipient policy, and transition bounds immediately before
   // publishing, in case any file changed during dump/verify/encrypt.
-  verifyPreRunState({ config, snapshotRecipientSha256 });
+  if (verifyPreRunState({ config, snapshotRecipientSha256 }).interrupted.length) {
+    throw new StepError('missingMetadata', EXIT.failed);
+  }
 
   const databaseSha256 = ['categories', 'emoji_library_items', 'stored_image_files'].every(
     (table) => identities.has(`public.${table}`) && counts.has(`public.${table}`)
@@ -466,8 +476,9 @@ async function executeBackup({
   } else {
     try {
       if (!barrierStands(config.backupDir)) throw new StepError('barrier', EXIT.failed);
-      cleanupIncompletePublishes(config.backupDir);
-      const entries = listBackups(config.backupDir);
+      const { entries, interrupted } = inspectBackups(config.backupDir);
+      if (interrupted.length) throw new StepError('missingMetadata', EXIT.failed);
+      cleanupLeftovers(config.backupDir);
       const recipientPolicy = readRecipientPolicy(config.backupDir);
       if (config.encrypt) {
         if (recipientPolicy && recipientPolicy.recipientSha256 !== snapshotRecipientSha256) {

@@ -1067,6 +1067,11 @@ process.exit(r.status ?? 1);
       true
     );
     assert.equal(existsSync(path.join(sandbox.backupDir, 'meta', `${crashName}.json`)), false);
+    const protection = await runCli(env, [], {
+      cli: path.join(path.dirname(sandbox.cli), 'check-protected.mjs'),
+    });
+    assert.equal(protection.code, 1);
+    assert.match(protection.stdout, /NOT PROTECTED: прервана публикация/);
     assert.deepEqual(
       listBackups(sandbox.backupDir)
         .map((e) => e.name)

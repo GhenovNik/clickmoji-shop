@@ -125,19 +125,35 @@ export function isValidCounts(counts) {
 // Recognizes both unencrypted (.dump) and encrypted (.dump.age) copies and uses a single
 // publication completeness model across baseline comparison, transition retention, and cleanup.
 export function inspectCompletedBackup(backupDir, name, match) {
+  const published = inspectPair(backupDir, name, match, `${name}.json`);
+  if (published.status !== 'incomplete') return published;
+
+  // publish() syncs this record before the dump rename and consumes it at commit.
+  // Require the exact name, format, size and digest, not just a leftover filename.
+  try {
+    const staged = inspectPair(backupDir, name, match, `.partial-${name}.json`);
+    if (staged.status === 'complete' && staged.entry.referencesChecked) {
+      return { status: 'interrupted' };
+    }
+  } catch (error) {
+    if (!(error instanceof StepError)) throw error;
+  }
+  throw new StepError('missingMetadata', EXIT.failed);
+}
+
+function inspectPair(backupDir, name, match, record) {
   const dumpPath = path.join(backupDir, name);
   let dumpLstat;
   try {
     dumpLstat = lstatSync(dumpPath);
-  } catch (error) {
-    if (error.code === 'ENOENT') return { status: 'incomplete' };
+  } catch {
     throw new StepError('corruptBackup', EXIT.failed);
   }
   if (dumpLstat.isSymbolicLink() || !dumpLstat.isFile() || dumpLstat.nlink > 1) {
     throw new StepError('corruptBackup', EXIT.failed);
   }
 
-  const metaPath = path.join(backupDir, META_DIR, `${name}.json`);
+  const metaPath = path.join(backupDir, META_DIR, record);
   let metaLstat;
   try {
     metaLstat = lstatSync(metaPath);
@@ -152,8 +168,7 @@ export function inspectCompletedBackup(backupDir, name, match) {
   let raw;
   try {
     raw = readFileSync(metaPath, 'utf8');
-  } catch (error) {
-    if (error.code === 'ENOENT') return { status: 'incomplete' };
+  } catch {
     throw new StepError('corruptBackup', EXIT.failed);
   }
   let meta;
@@ -223,16 +238,22 @@ export function inspectCompletedBackup(backupDir, name, match) {
   };
 }
 
-export function listBackups(backupDir) {
-  if (!existsSync(backupDir)) return [];
-  const completed = [];
+export function inspectBackups(backupDir) {
+  const entries = [];
+  const interrupted = [];
+  if (!existsSync(backupDir)) return { entries, interrupted };
   for (const name of readdirSync(backupDir)) {
     const match = BACKUP_NAME_PATTERN.exec(name);
     if (!match) continue;
     const inspected = inspectCompletedBackup(backupDir, name, match);
-    if (inspected.status === 'complete') completed.push(inspected.entry);
+    if (inspected.status === 'complete') entries.push(inspected.entry);
+    if (inspected.status === 'interrupted') interrupted.push(name);
   }
-  return completed;
+  return { entries, interrupted };
+}
+
+export function listBackups(backupDir) {
+  return inspectBackups(backupDir).entries;
 }
 
 export function removeCopyWithMeta(backupDir, name) {
@@ -240,18 +261,23 @@ export function removeCopyWithMeta(backupDir, name) {
   rmSync(path.join(backupDir, META_DIR, `${name}.json`), { force: true });
 }
 
-// Removes orphaned dumps lacking committed acceptance metadata (e.g. crash between the two
-// renames) and leftover .partial-* files after a successful publication under the held lock.
-export function cleanupIncompletePublishes(backupDir) {
+// Only the writer, after a complete preflight. Recheck before removing the dump first:
+// another interruption leaves a partial record, never a dump without its marker.
+export function cleanupIncompletePublishes(backupDir, interrupted) {
+  for (const name of interrupted) {
+    const match = BACKUP_NAME_PATTERN.exec(name);
+    if (!match || inspectCompletedBackup(backupDir, name, match).status !== 'interrupted') {
+      throw new StepError('missingMetadata', EXIT.failed);
+    }
+    rmSync(path.join(backupDir, name));
+    rmSync(path.join(backupDir, META_DIR, `.partial-${name}.json`));
+  }
+}
+
+// After publication, clean up temporaries and records left by interrupted pruning.
+export function cleanupLeftovers(backupDir) {
   for (const name of readdirSync(backupDir)) {
     if (name.startsWith('.partial-')) {
-      rmSync(path.join(backupDir, name), { force: true });
-      continue;
-    }
-    const match = BACKUP_NAME_PATTERN.exec(name);
-    if (!match) continue;
-    const inspected = inspectCompletedBackup(backupDir, name, match);
-    if (inspected.status === 'incomplete') {
       rmSync(path.join(backupDir, name), { force: true });
     }
   }
