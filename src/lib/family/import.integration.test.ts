@@ -28,9 +28,26 @@ vi.mock('@google/genai', () => ({
   },
 }));
 vi.mock('@/lib/auth', async () => (await import('@/test/family-harness')).authMock);
-vi.mock('@/lib/auth-security', async (original) =>
-  (await import('@/test/family-harness')).rateLimitMock(original as () => Promise<object>)
-);
+/** The hourly attempts of the imports. The limit never gives one back, so each question takes one. */
+const hourly = vi.hoisted(() => ({
+  attempts: [] as string[],
+  /** Runs once, inside the claim of the call: its last wait. */
+  meanwhile: null as (() => Promise<unknown>) | null,
+}));
+vi.mock('@/lib/auth-security', async (original) => {
+  const { rateLimitMock } = await import('@/test/family-harness');
+  const mocked = await rateLimitMock(original as () => Promise<object>);
+  const checkRateLimit = async ({ key }: { key: string }) => {
+    if (key.startsWith('ai:import:')) {
+      hourly.attempts.push(key);
+      const change = hourly.meanwhile;
+      hourly.meanwhile = null;
+      await change?.();
+    }
+    return mocked.checkRateLimit();
+  };
+  return { ...mocked, checkRateLimit };
+});
 
 const SODA = { nameRu: 'Тархун', nameEn: 'Tarragon soda', categoryId: 'home' };
 /** The press "create" for one line whose draft the person has seen. */
@@ -83,6 +100,8 @@ describe.skipIf(!url)('an import into a family list', () => {
       return Response.json({ result: 'OK' });
     });
     provider.prompts = [];
+    hourly.attempts = [];
+    hourly.meanwhile = null;
     provider.reply = async () => JSON.stringify([{ line: 1, ...SODA, categoryName: 'Home' }]);
     await h.seedPeople();
     await h.db.$executeRaw`TRUNCATE TABLE family_removals, ai_monthly_budgets`;
@@ -807,6 +826,261 @@ describe.skipIf(!url)('an import into a family list', () => {
           notShown(answer);
         }
       });
+    });
+
+    // The mark of the call is set, the right has ended, the provider was not asked. Nothing proves to
+    // a later copy that it was not, so the mark stays and only the money goes back.
+    it.each(CHANGES)('between the claim and the provider: %s', async (name, change, code) => {
+      const press = importing('Тархун');
+      hourly.meanwhile = change;
+      const answer = await boris.importText(supper, press);
+      expect(hourly.meanwhile).toBeNull();
+      expect(refusalOf(answer)).toEqual(code);
+      notShown(answer);
+      const [claimed] = await steps();
+      expect(claimed).toMatchObject({
+        parseStartedAt: expect.any(Date),
+        parse: null,
+        response: null,
+      });
+      const expectNothingPaid = async () => {
+        expect(provider.prompts).toEqual([]);
+        expect(await spending()).toEqual(BEFORE);
+        expect(hourly.attempts).toEqual(['ai:import:boris']);
+        expect(await steps()).toEqual([claimed]);
+      };
+      await expectNothingPaid();
+
+      const again = await boris.importText(supper, press);
+      const rejoined = name === 'the member leaves and joins again';
+      expect(refusalOf(again)).toEqual(rejoined ? [409, 'IMPORT_REUSED'] : code);
+      await expectNothingPaid();
+      if (code !== DONE) return;
+      // Also when nothing but the mark stands before the provider: the list is open again.
+      await h.db.familyList.update({
+        where: { id: supper },
+        data: { completedAt: null, completedById: null },
+      });
+      expect(refusalOf(await boris.importText(supper, press))).toEqual([503, 'IMPORT_AI_UNKNOWN']);
+      await expectNothingPaid();
+    });
+
+    // The answer with what the AI proposed: its last waits, and a repeat of it later.
+    describe.each([
+      ['with rows of the step', 'Яблоко\nТархун', true],
+      ['with nothing but the proposals', 'Тархун', false],
+    ])('of an answer %s', (_kind, text, hasRows) => {
+      /** A step whose parse is stored and whose answer is not: a repeat goes straight to the save. */
+      const parsedStep = async () => {
+        const press = importing(text);
+        const first = await boris.importText(supper, press);
+        expect(kinds(first)).toEqual([['Тархун', 'new']]);
+        await h.db.$executeRaw`UPDATE import_requests SET response = NULL`;
+        return press;
+      };
+      const responses = async () => (await steps()).map(({ response }) => response);
+      /** What the person may be told once `change` has ended the right to add anything. */
+      const expectNoProposals = (answer: Answer, code: readonly [number, string]) => {
+        expect(JSON.stringify(answer.body)).not.toContain('Tarragon');
+        if (code === DONE && hasRows) {
+          expect([answer.status, added(answer)]).toEqual([200, ['apple']]);
+          expect(kinds(answer)).toEqual([['Тархун', 'unavailable']]);
+          const [issue] = answer.body.results.unresolved as ImportIssue[];
+          expect(issue).toMatchObject({ line: 1, cards: [] });
+          expect(issue.message).toMatch(/./);
+          expect(issue).not.toHaveProperty('draft');
+        } else {
+          expect(refusalOf(answer)).toEqual(code);
+          notShown(answer);
+        }
+      };
+      const expectRepeatsRefused = async (
+        press: object,
+        name: string,
+        code: readonly [number, string]
+      ) => {
+        const before = await h.stateOf();
+        const rejoined = name === 'the member leaves and joins again';
+        for (let time = 0; time < 2; time += 1) {
+          expectNoProposals(
+            await boris.importText(supper, press),
+            rejoined ? [409, 'IMPORT_REUSED'] : code
+          );
+        }
+        expect(await h.stateOf()).toEqual(before);
+        expect(provider.prompts).toHaveLength(1);
+      };
+
+      // `ready` does what comes before the change itself, so its first lock is that of the change.
+      const QUEUED: [string, () => Promise<() => Promise<unknown>>, readonly [number, string]][] = [
+        [
+          'the member leaves',
+          async () => {
+            const { consent } = (await boris.leave()).body;
+            return () => boris.leave(consent);
+          },
+          GONE,
+        ],
+        [
+          'the member is removed',
+          async () => {
+            const { consent } = (await anna.remove('boris')).body;
+            return () => anna.remove('boris', consent);
+          },
+          GONE,
+        ],
+        [
+          'the member leaves and joins again',
+          async () => {
+            const { consent } = (await boris.leave()).body;
+            return async () => {
+              const left = await boris.leave(consent);
+              await joinAgain();
+              return left;
+            };
+          },
+          GONE,
+        ],
+        ['the list is completed', async () => () => anna.complete(supper), DONE],
+        ['the list is deleted', async () => () => anna.deleteList(supper), GONE],
+      ];
+      it.each(QUEUED)('the save waits and %s first', async (name, ready, code) => {
+        const press = await parsedStep();
+        const change = await ready();
+        const held = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const holder = h.db.$transaction(
+          async (tx) => {
+            await tx.$executeRawUnsafe(HOLD_STEP);
+            await tx.$executeRaw`SELECT 1 FROM families WHERE id = ${family} FOR UPDATE`;
+            held.resolve();
+            await release.promise;
+          },
+          { timeout: 30_000 }
+        );
+        await Promise.race([held.promise, holder]);
+        const changing = change();
+        let saving: Promise<Answer> | undefined;
+        try {
+          await h.waitForLocks(1);
+          saving = boris.importText(supper, press);
+          await h.waitForLocks(2);
+        } finally {
+          release.resolve();
+          await holder;
+        }
+        expect(await changing).toMatchObject({ status: 200 });
+        const answer = await saving;
+        expect(await responses()).toEqual([null]);
+        expectNoProposals(answer, code);
+        await expectRepeatsRefused(press, name, code);
+      });
+
+      it('the save comes first and the completion waits for it', async () => {
+        const press = await parsedStep();
+        const [answer, completed] = await (async () => {
+          const held = Promise.withResolvers<void>();
+          const release = Promise.withResolvers<void>();
+          const holder = h.db.$transaction(
+            async (tx) => {
+              await tx.$executeRawUnsafe(HOLD_STEP);
+              held.resolve();
+              await release.promise;
+            },
+            { timeout: 30_000 }
+          );
+          await Promise.race([held.promise, holder]);
+          const running: Promise<Answer>[] = [];
+          try {
+            running.push(boris.importText(supper, press));
+            await h.waitForLocks(1);
+            running.push(anna.complete(supper));
+            await h.waitForLocks(2);
+          } finally {
+            release.resolve();
+            await holder;
+          }
+          return Promise.all(running);
+        })();
+        expect(completed.status).toBe(200);
+        // Stored while the list was open; whether it was still open when shown is up to the race.
+        expect(await responses()).toEqual([
+          expect.objectContaining({ results: expect.anything() }),
+        ]);
+        if (JSON.stringify(answer.body).includes('Tarragon')) {
+          expect(kinds(answer)).toEqual([['Тархун', 'new']]);
+        } else {
+          expectNoProposals(answer, DONE);
+        }
+        await expectRepeatsRefused(press, 'the list is completed', DONE);
+      });
+
+      it.each(CHANGES)('saved, not yet shown, and %s', async (name, change, code) => {
+        const press = await parsedStep();
+        const { prisma } = globalThis as unknown as { prisma: (typeof h)['db'] };
+        const real = prisma.$transaction.bind(prisma) as (...args: unknown[]) => Promise<unknown>;
+        let saved: unknown[] = [];
+        // The save is the only transaction of such a repeat.
+        const spy = vi.spyOn(prisma, '$transaction').mockImplementationOnce((async (
+          ...args: unknown[]
+        ) => {
+          const result = await real(...args);
+          saved = await responses();
+          await change();
+          return result;
+        }) as never);
+        const answer = await boris.importText(supper, press);
+        spy.mockRestore();
+        expect(saved).toEqual([expect.objectContaining({ results: expect.anything() })]);
+        expectNoProposals(answer, code);
+        await expectRepeatsRefused(press, name, code);
+      });
+
+      it.each(CHANGES)('a repeat reads the stored answer while %s', async (name, change, code) => {
+        const press = importing(text);
+        expect(kinds(await boris.importText(supper, press))).toEqual([['Тархун', 'new']]);
+        const answer = await whileHeld(
+          'LOCK TABLE import_requests IN ACCESS EXCLUSIVE MODE',
+          () => boris.importText(supper, press),
+          change
+        );
+        expectNoProposals(answer, code);
+        await expectRepeatsRefused(press, name, code);
+      });
+
+      it.each(CHANGES)('a repeat long after %s', async (name, change, code) => {
+        const press = importing(text);
+        const first = await boris.importText(supper, press);
+        // While the list is open the stored answer is the answer.
+        expect(await boris.importText(supper, press)).toEqual(first);
+        await change();
+        await expectRepeatsRefused(press, name, code);
+      });
+    });
+
+    it('a repeat for a completed list keeps the new product and the offer of its picture', async () => {
+      const { choices } = creating();
+      provider.reply = async () =>
+        JSON.stringify([{ line: 1, nameRu: 'Халва', nameEn: 'Halva', categoryName: 'Home' }]);
+      const press = importing('Тархун\nХалва\nЯблоко', { choices });
+      const { body: first } = await boris.importText(supper, press);
+      expect(first.results).toMatchObject({
+        added: [{ name: 'Tarragon soda' }, { id: 'apple' }],
+        created: [{ name: 'Tarragon soda' }],
+        unresolved: [{ text: 'Халва', kind: 'new' }],
+        emojiOffer: { available: true },
+      });
+      await complete();
+      const before = await h.stateOf();
+      const { status, body } = await boris.importText(supper, press);
+      expect(status).toBe(200);
+      expect(body.message).toBe(first.message);
+      expect(body.results).toEqual({
+        ...first.results,
+        unresolved: [expect.objectContaining({ line: 1, text: 'Халва', kind: 'unavailable' })],
+      });
+      expect(JSON.stringify(body)).not.toContain('Halva');
+      expect(await h.stateOf()).toEqual(before);
     });
 
     it('no transaction is open while the AI answers', async () => {
