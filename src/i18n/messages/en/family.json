@@ -114,5 +114,44 @@
     "searchPlaceholder": "Find a product in the catalog",
     "nothingFound": "The shared catalog has no such product.",
     "addingTo": "Adding to a family list."
+  },
+  "journal": {
+    "title": "Family journal",
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "older": "Show earlier",
+    "you": "You",
+    "list": "“{name}”",
+    "accountDeleted": "A member's account was deleted",
+    "unknown": "Another action in the family",
+    "own": {
+      "family_created": "You created the family",
+      "member_joined": "You joined the family",
+      "member_left": "You left the family",
+      "member_removed": "You removed a member from the family",
+      "list_published": "You published a list",
+      "list_completed": "You completed the shopping",
+      "list_deleted": "You deleted a list",
+      "item_added": "You added “<quoted>{product}</quoted>”",
+      "item_removed": "You removed “<quoted>{product}</quoted>”",
+      "item_bought": "You bought “<quoted>{product}</quoted>”",
+      "item_unmarked": "You unmarked “<quoted>{product}</quoted>” as bought"
+    },
+    "other": {
+      "family_created": "{name} created the family",
+      "member_joined": "{name} joined the family",
+      "member_left": "{name} left the family",
+      "member_removed": "{name} removed a member from the family",
+      "list_published": "{name} published a list",
+      "list_completed": "{name} completed the shopping",
+      "list_deleted": "{name} deleted a list",
+      "item_added": "{name} added “<quoted>{product}</quoted>”",
+      "item_removed": "{name} removed “<quoted>{product}</quoted>”",
+      "item_bought": "{name} bought “<quoted>{product}</quoted>”",
+      "item_unmarked": "{name} unmarked “<quoted>{product}</quoted>” as bought"
+    }
+  },
+  "avatar": {
+    "visible": "In the family, your name and avatar are shown next to your actions."
   }
 }

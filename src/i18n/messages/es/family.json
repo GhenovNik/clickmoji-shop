@@ -114,5 +114,44 @@
     "searchPlaceholder": "Buscar un producto en el catálogo",
     "nothingFound": "El catálogo compartido no tiene ese producto.",
     "addingTo": "Añadiendo a una lista familiar."
+  },
+  "journal": {
+    "title": "Diario de la familia",
+    "today": "Hoy",
+    "yesterday": "Ayer",
+    "older": "Mostrar anteriores",
+    "you": "Tú",
+    "list": "«{name}»",
+    "accountDeleted": "Se eliminó la cuenta de un miembro",
+    "unknown": "Otra acción en la familia",
+    "own": {
+      "family_created": "Creaste la familia",
+      "member_joined": "Te uniste a la familia",
+      "member_left": "Saliste de la familia",
+      "member_removed": "Quitaste a un miembro de la familia",
+      "list_published": "Publicaste una lista",
+      "list_completed": "Terminaste la compra",
+      "list_deleted": "Eliminaste una lista",
+      "item_added": "Añadiste «<quoted>{product}</quoted>»",
+      "item_removed": "Quitaste «<quoted>{product}</quoted>»",
+      "item_bought": "Compraste «<quoted>{product}</quoted>»",
+      "item_unmarked": "Desmarcaste la compra de «<quoted>{product}</quoted>»"
+    },
+    "other": {
+      "family_created": "{name} creó la familia",
+      "member_joined": "{name} se unió a la familia",
+      "member_left": "{name} salió de la familia",
+      "member_removed": "{name} quitó a un miembro de la familia",
+      "list_published": "{name} publicó una lista",
+      "list_completed": "{name} terminó la compra",
+      "list_deleted": "{name} eliminó una lista",
+      "item_added": "{name} añadió «<quoted>{product}</quoted>»",
+      "item_removed": "{name} quitó «<quoted>{product}</quoted>»",
+      "item_bought": "{name} compró «<quoted>{product}</quoted>»",
+      "item_unmarked": "{name} desmarcó la compra de «<quoted>{product}</quoted>»"
+    }
+  },
+  "avatar": {
+    "visible": "En la familia, tu nombre y tu avatar se verán junto a tus acciones."
   }
 }

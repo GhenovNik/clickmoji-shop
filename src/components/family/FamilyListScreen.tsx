@@ -16,19 +16,14 @@ import { isRefused } from '@/hooks/family/useFamilyLists';
 import { useShoppingListFocus } from '@/hooks/useShoppingListFocus';
 import type { Item } from '@/hooks/useShoppingListItems';
 import { useShoppingListPresentation } from '@/hooks/useShoppingListPresentation';
-import type { FamilyActor, FamilyListView } from '@/lib/family/lists';
+import type { FamilyListView } from '@/lib/family/lists';
 import { FAMILY_LISTS_PATH } from '@/lib/family/protocol';
 import FamilyNotice from './FamilyNotice';
 import FamilyProductSearch from './FamilyProductSearch';
+import { useActorName } from './useActorName';
 
 const MAIN_BUTTON =
   'w-full bg-green-600 hover:bg-green-700 text-white px-4 py-4 rounded-xl font-bold text-lg wrap-long-words transition-colors shadow-lg disabled:opacity-60 disabled:cursor-wait';
-
-function useActorName() {
-  const t = useTranslations('family.list');
-  return ({ id, name }: FamilyActor) =>
-    name?.trim() || t(id === null ? 'accountGone' : 'memberUnnamed');
-}
 
 function Buyers({ list }: { list: FamilyListView }) {
   const t = useTranslations('family.list');

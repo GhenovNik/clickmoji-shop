@@ -585,6 +585,45 @@ describe('drops against the previous accepted copy of any age', () => {
   });
 });
 
+describe('the tables of the families (AGE-2097)', () => {
+  // The list in use: none of these tables is in it, so a loss there is refused like any other.
+  const tables = [
+    'families',
+    'family_members',
+    'family_lists',
+    'family_items',
+    'family_events',
+    'family_notifications',
+  ].map((table) => `public.${table}`);
+  const others = Object.fromEntries(RETENTION_TABLES.map(({ table }) => [table, 5]));
+  const rows = (count) => Object.fromEntries(tables.map((table) => [table, count]));
+
+  it('a loss above the threshold in any of them publishes nothing and removes no copy', async () => {
+    const counts = { ...others, ...rows(10) };
+    const old = seedBackups(sandbox.backupDir, 2, {
+      counts,
+      recipientFile: sandbox.recipientFile,
+    });
+    for (const lost of [rows(0), ...tables.map((table) => ({ [table]: 7 }))]) {
+      const result = await runWithFake(
+        sandbox,
+        db,
+        {
+          FAKE_IDENTITIES: Object.keys(counts)
+            .map((table) => `${table}\tid text NOT NULL`)
+            .join('\n'),
+          FAKE_COUNTS: JSON.stringify({ ...counts, ...lost }),
+        },
+        NOW,
+        { retentionTables: RETENTION_TABLES }
+      );
+      assert.equal(result.key, 'drop', JSON.stringify(lost));
+      assert.equal(result.exit, EXIT.suspicious);
+      assert.deepEqual(listCopies(sandbox.backupDir).sort(), [...old].sort());
+    }
+  });
+});
+
 describe('the table of own photos (AGE-2111)', () => {
   const PHOTOS = 'public.user_avatar_photos';
   const USERS = 'public.users';

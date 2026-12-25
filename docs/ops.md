@@ -2278,10 +2278,14 @@ or `npx tsx scripts/db-transfer.ts migrate-data` against the managed target.
 
 `FAMILY_LISTS_ENABLED` turns the family part on. Only the value `1` is on; an absent or any other value is off. The
 server reads it at the beginning of every family request and of every page. While it is off, no family row, tab or page is
-shown, every `/api/family` route answers `503` with the code `FAMILY_OFF` and does not touch the database, and the data
-of the families stays as it is. The deletion of an account works in both states and asks for the family consent in both.
+shown, every `/api/family` route answers `503` with the code `FAMILY_OFF` and does not touch the database, an own photo
+opens only for its owner, and the data of the families stays as it is. The deletion of an account works in both states and asks for the family consent in both.
 
 Only the curator sets the value for Production.
+
+**Before the first activation** the curator needs a separate solution for the backup, which tells a lawful end of a family
+from an unexplained loss: while there are few families, one that ends is more than 20% of the family tables and stops the
+copy ([row-count drop guard](#verified-production-backups-and-retention-age-1669)).
 
 ### Turning it on or off
 
