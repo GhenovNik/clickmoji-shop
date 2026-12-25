@@ -128,6 +128,9 @@ the switch `FAMILY_LISTS_ENABLED` ([ops.md](ops.md#family-lists-the-switch-and-t
 backup can tell them from a loss. **Nothing writes or reads it yet**, and `prisma/schema.prisma` does not have it.
 
 - `familyId` has no foreign key: a mark stays after its family is deleted
+- `number`: the order inside one family, above 0 and unique together with `familyId`. The marks of a family are 1, 2, 3 without a
+  gap: the writer takes the next number under the lock of the family. The database does not look for gaps
+- At most one mark of a family has `familyEnded` true (partial unique index `family_removals_one_ending_per_family_idx`)
 - `reason`: `left`, `removed`, `account_deleted`, `list_deleted`, `item_removed` or `product_deleted`; `familyEnded` has no
   default
 - `members`, `lists`, `items`, `events`, `notifications`, `products`: how many rows were removed; none is negative and at least
