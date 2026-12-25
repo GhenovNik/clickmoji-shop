@@ -533,24 +533,50 @@ describe.skipIf(!url)('the notifications of a family', () => {
       expect(JSON.stringify(body)).not.toMatch(/boris/i);
     });
 
-    it('has the unread first in the limit, counts all, and keeps the read for a day', async () => {
-      const familyId = await makeFamily('anna', 'boris');
+    /** One published list with its notification for Boris: its age and that of the reading, in hours. */
+    async function noticeOf(
+      familyId: string,
+      name: string,
+      age: number,
+      readAge: number | null
+    ): Promise<void> {
       const hour = 3_600_000;
       const now = Date.now();
-      const add = async (name: string, age: number, readAge: number | null) => {
-        const { id: listId } = await h.db.familyList.create({
-          data: { familyId, name, authorId: 'anna', publishedAt: new Date(now) },
-        });
-        await h.db.familyNotification.create({
-          data: {
-            recipientId: 'boris',
-            listId,
-            event: 'list_published',
-            createdAt: new Date(now - age * hour),
-            readAt: readAge === null ? null : new Date(now - readAge * hour),
-          },
-        });
-      };
+      const { id: listId } = await h.db.familyList.create({
+        data: { familyId, name, authorId: 'anna', publishedAt: new Date(now) },
+      });
+      await h.db.familyNotification.create({
+        data: {
+          recipientId: 'boris',
+          listId,
+          event: 'list_published',
+          createdAt: new Date(now - age * hour),
+          readAt: readAge === null ? null : new Date(now - readAge * hour),
+        },
+      });
+    }
+
+    it('answers with the unread first and then the newest, when both are mixed', async () => {
+      const familyId = await makeFamily('anna', 'boris');
+      await noticeOf(familyId, 'read, 1 h', 1, 0.5);
+      await noticeOf(familyId, 'unread, 4 h', 4, null);
+      await noticeOf(familyId, 'read, 3 h', 3, 2);
+      await noticeOf(familyId, 'unread, 2 h', 2, null);
+      const { body } = await boris.notifications();
+      expect(
+        body.notifications.map(({ list, unread }: FamilyNotice) => [list.name, unread])
+      ).toEqual([
+        ['unread, 2 h', true],
+        ['unread, 4 h', true],
+        ['read, 1 h', false],
+        ['read, 3 h', false],
+      ]);
+    });
+
+    it('has the unread first in the limit, counts all, and keeps the read for a day', async () => {
+      const familyId = await makeFamily('anna', 'boris');
+      const add = (name: string, age: number, readAge: number | null) =>
+        noticeOf(familyId, name, age, readAge);
       await add('read long ago', 30, 25);
       await add('read today', 30, 23);
       await add('new', 1, null);
