@@ -331,7 +331,7 @@ describe('retention', () => {
     assert.deepEqual(selectRetention(entries).remove, []);
   });
 
-  it('recognizes both .dump and .dump.age across multiple copies per day, excludes temp/orphans, and keeps prior-version meta compatibility', () => {
+  it('recognizes both .dump and .dump.age, refuses lost metadata and keeps prior-version compatibility', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'clickmoji-mixed-ret-'));
     try {
       mkdirSync(path.join(dir, 'meta'), { recursive: true });
@@ -365,7 +365,6 @@ describe('retention', () => {
         '.partial-clickmoji-20261125T120000Z.dump',
         'dump.custom',
         'clickmoji-20261125T120000Z.dump.tmp',
-        'clickmoji-20261124T060000Z.dump', // orphaned dump without meta/*.json
         'clickmoji-20261124T030000Z.dump.age', // legacy suspicious copy
       ];
       for (const f of unaccepted) writeFileSync(path.join(dir, f), 'x');
@@ -378,6 +377,10 @@ describe('retention', () => {
         })
       );
 
+      const unpaired = path.join(dir, 'clickmoji-20261124T060000Z.dump');
+      writeFileSync(unpaired, 'x');
+      assert.throws(() => listBackups(dir), StepError);
+      rmSync(unpaired);
       const listed = listBackups(dir);
       assert.equal(listed.length, 4, 'only recognized completed and accepted copies are listed');
       const { keep, remove } = selectRetention(listed, 2);

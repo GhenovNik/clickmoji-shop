@@ -1,6 +1,6 @@
 // Operator confirmation state and CLI handler for restoring the first encrypted (.dump.age)
 // backup before automatically purging prior unencrypted (.dump) copies on the next successful run.
-import { lstatSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { REPO_ROOT } from './config.mjs';
 import {
@@ -13,10 +13,11 @@ import {
 } from './constants.mjs';
 import { canonicalPath, isInsidePath, verifyBackupDirGitIgnored } from './git.mjs';
 import { completeBarrier } from './lock.mjs';
+import { guardedFiles } from './mutations.mjs';
 import {
   ensurePrivateDir,
+  inspectBackups,
   isValidCounts,
-  listBackups,
   parseStampTime,
   report,
   reportBusy,
@@ -311,7 +312,8 @@ export function validateConfirmationForTransition({
   return { valid: true, reason: 'ok', state };
 }
 
-function writeAtomicMetaJson(backupDir, targetFile, partialFile, record, errorKey) {
+function writeAtomicMetaJson(files, targetFile, partialFile, record, errorKey) {
+  const { backupDir } = files;
   const { metaDir } = confirmationPaths(backupDir);
   ensurePrivateDir(backupDir);
   ensurePrivateDir(metaDir);
@@ -325,29 +327,30 @@ function writeAtomicMetaJson(backupDir, targetFile, partialFile, record, errorKe
     if (error.code !== 'ENOENT') throw new StepError(errorKey, EXIT.failed);
   }
   try {
-    rmSync(partialFile, { force: true });
+    files.remove(partialFile);
     writePrivateText(partialFile, JSON.stringify(record));
-    renameSync(partialFile, targetFile);
-  } catch {
-    rmSync(partialFile, { force: true });
+    files.rename(partialFile, targetFile);
+  } catch (error) {
+    if (error instanceof StepError) throw error;
+    files.remove(partialFile);
     throw new StepError(errorKey, EXIT.failed);
   }
 }
 
-function writeConfirmationState(backupDir, record) {
-  const { stateFile, partialFile } = confirmationPaths(backupDir);
-  writeAtomicMetaJson(backupDir, stateFile, partialFile, record, 'confirmState');
+function writeConfirmationState(files, record) {
+  const { stateFile, partialFile } = confirmationPaths(files.backupDir);
+  writeAtomicMetaJson(files, stateFile, partialFile, record, 'confirmState');
 }
 
-function writeRecipientPolicy(backupDir, record) {
-  const { policyFile, partialFile } = recipientPolicyPaths(backupDir);
-  writeAtomicMetaJson(backupDir, policyFile, partialFile, record, 'recipientPolicy');
+function writeRecipientPolicy(files, record) {
+  const { policyFile, partialFile } = recipientPolicyPaths(files.backupDir);
+  writeAtomicMetaJson(files, policyFile, partialFile, record, 'recipientPolicy');
 }
 
-export function clearConfirmationState(backupDir) {
-  const { stateFile, partialFile } = confirmationPaths(backupDir);
-  rmSync(partialFile, { force: true });
-  rmSync(stateFile, { force: true });
+export function clearConfirmationState(files) {
+  const { stateFile, partialFile } = confirmationPaths(files.backupDir);
+  files.remove(partialFile);
+  files.remove(stateFile);
 }
 
 // Records explicit operator confirmation under the shared backup lock and Git guard.
@@ -396,7 +399,8 @@ export function confirmEncryptedRestore({
     }
     readConfirmationState(config.backupDir);
     const existingPolicy = readRecipientPolicy(config.backupDir);
-    const entries = listBackups(config.backupDir);
+    const { entries, records } = inspectBackups(config.backupDir);
+    const files = guardedFiles(config.backupDir, lock, records);
     const artifact = inspectEncryptedArtifact(config.backupDir, fileName);
     if (artifact.sha256 !== normalizedExpected) {
       throw new StepError('confirmDigestMismatch', EXIT.failed);
@@ -423,7 +427,7 @@ export function confirmEncryptedRestore({
     };
     if (!lock.held()) throw new StepError('busy', EXIT.busy);
     if (artifact.recipientSha256) {
-      writeRecipientPolicy(config.backupDir, {
+      writeRecipientPolicy(files, {
         version: 1,
         recipientSha256: artifact.recipientSha256,
         confirmedAt,
@@ -431,8 +435,9 @@ export function confirmEncryptedRestore({
         sha256: artifact.sha256,
       });
     }
-    writeConfirmationState(config.backupDir, record);
+    writeConfirmationState(files, record);
     saved = true;
+    files.verify();
     result = {
       ok: true,
       file: artifact.file,
