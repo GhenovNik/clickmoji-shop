@@ -1,4 +1,3 @@
-import type { PrismaClient } from '@prisma/client';
 import { CATEGORY_ID_PATTERN } from '@/lib/ai-input-validation';
 import { localizedName } from '@/lib/catalog-name';
 import {
@@ -15,43 +14,27 @@ import type {
   ImportReport,
 } from '@/lib/import-request';
 import { draftNames, partsBeside, searchNames, type Search } from '@/lib/import-search';
-import { lockOwnedList } from '@/lib/list-lock';
 import type { CatalogLocale } from '@/lib/product-image';
 import { cardName, cardNames, type ProductCard } from '@/lib/product-card';
 import { decide, mergeCards, type Decision, type ProductDraft } from '@/lib/product-choice';
 import { mergeNotes } from '@/lib/product-name';
 import type { ParsedShoppingListProduct } from '@/lib/services/ai-products';
-import {
-  beginImportWrite,
-  finishImportWrite,
-  readImportStep,
-  type ImportStep,
-  type StoredStep,
-} from '@/lib/services/import-request-store';
-import {
-  createProductFromDraft,
-  lockProductCreation,
-  readConfirmation,
-  readDraft,
-} from '@/lib/services/product-creation';
+import type { ImportStep, StoredStep } from '@/lib/services/import-request-store';
+import type { ImportTarget } from '@/lib/services/import-target';
+import { readConfirmation, readDraft } from '@/lib/services/product-creation';
 import { searchManyProducts, visibleProductCards } from '@/lib/services/product-search';
 
 // The steps of the text import around the paid call (AGE-1979). The route handles HTTP, the request
 // store and the AI; every rule about a line is `decide`.
 
-const WRITE_TIMEOUT_MS = 30_000;
-
 type Category = { id: string; name: string; nameEn: string; nameEs?: string | null };
 export type ImportContext = {
-  user: { id: string; role: string | null | undefined };
-  listId: string;
+  target: ImportTarget;
   step: ImportStep;
   locale: CatalogLocale;
   categories: Category[];
 };
 export type LineTask = { index: number; line: ImportLine; choice?: ImportLineChoice };
-
-export class ImportListGoneError extends Error {}
 
 /** Choices are input: null when one is malformed or names a line or a part that is not in the text. */
 export function readLineChoices(value: unknown, lines: ImportLine[]): ImportLineChoice[] | null {
@@ -115,7 +98,7 @@ export function lineTasks(lines: ImportLine[], choices: ImportLineChoice[]): Lin
 
 type Planned = LineTask & {
   decision: Decision;
-  /** Set when the person took a card; it is visible to them and is written as it is. */
+  /** Set when the person took a card; it is in the scope of the list and is written as it is. */
   picked?: ProductCard;
 };
 
@@ -124,12 +107,13 @@ type Planned = LineTask & {
  * search, of a line or of a part, rejects the whole call.
  */
 export async function planLines(context: ImportContext, tasks: LineTask[]): Promise<Planned[]> {
-  const { user, locale } = context;
-  const search: Search = (terms) => searchManyProducts({ terms, userId: user.id, locale });
+  const { locale } = context;
+  const { scope } = context.target;
+  const search: Search = (terms) => searchManyProducts({ terms, ...scope, locale });
 
   const picks = await visibleProductCards({
     ids: tasks.flatMap(({ choice }) => (choice?.pick ? [choice.pick.productId] : [])),
-    userId: user.id,
+    ...scope,
   });
   const pickedCard = ({ choice }: LineTask): ProductCard | undefined => {
     if (!choice?.pick) return undefined;
@@ -214,109 +198,93 @@ function issueOf(task: LineTask, decision: Decision, context: ImportContext): Im
  * Writes everything the plan allows, and the mark that the step is written, in one transaction: a
  * failure leaves neither. When another copy has written the step, gives what that copy has done.
  */
-export async function writePlan(
-  db: PrismaClient,
-  context: ImportContext,
-  plan: Planned[]
-): Promise<StoredStep> {
-  const { user, listId, step, locale, categories } = context;
+export async function writePlan(context: ImportContext, plan: Planned[]): Promise<StoredStep> {
+  const { target, step, locale, categories } = context;
 
-  return db.$transaction(
-    async (tx) => {
-      if (!(await beginImportWrite(tx, step))) {
-        const earlier = await readImportStep(step, tx);
-        if (!earlier) throw new Error('The import step has disappeared');
-        return earlier;
+  // PostgreSQL may have the transaction repeated, so nothing outside this function is changed.
+  return target.write(step, async (list) => {
+    const report: ImportReport = { added: [], created: [], unresolved: [] };
+    const waiting: number[] = [];
+    const reported = (
+      name: string,
+      category: { name: string; nameEn: string; nameEs?: string | null },
+      id: string,
+      note?: string | null
+    ): ImportedProduct => ({
+      id,
+      name,
+      category: localizedName(category, locale),
+      ...(note && { note }),
+    });
+
+    if (plan.some(({ decision }) => decision.action === 'create')) {
+      await list.beforeCreation();
+    }
+
+    for (const task of plan) {
+      // The only place where an import writes a row: its note is made here from the line itself.
+      const write = async (
+        line: ImportPart,
+        product: { id: string; matchedVariant?: { id: string } | null },
+        names: string[],
+        addition?: string
+      ) => {
+        const note = noteFor(line, names, addition);
+        const variantId = product.matchedVariant?.id ?? null;
+        await list.add({ productId: product.id, variantId, note: note ?? null });
+        return note;
+      };
+      const add = async (card: ProductCard, line: ImportPart, addition?: string) => {
+        const note = await write(line, card, cardNames(card), addition);
+        report.added.push(reported(cardName(card, locale), card.category, card.id, note));
+      };
+
+      let { decision } = task;
+      if (task.picked) {
+        await add(task.picked, task.line, task.choice?.note);
+        continue;
       }
-      if (!(await lockOwnedList(tx, listId, user.id))) throw new ImportListGoneError();
-      const report: ImportReport = { added: [], created: [], unresolved: [] };
-      const waiting: number[] = [];
-      const reported = (
-        name: string,
-        category: { name: string; nameEn: string; nameEs?: string | null },
-        id: string,
-        note?: string | null
-      ): ImportedProduct => ({
-        id,
-        name,
-        category: localizedName(category, locale),
-        ...(note && { note }),
-      });
-
-      if (plan.some(({ decision }) => decision.action === 'create')) {
-        await lockProductCreation(tx, user);
+      if (decision.action === 'create') {
+        // Search again under the lock: an earlier line or another request may have created it.
+        const { draft, confirmation, divided } = task.choice ?? {};
+        const search: Search = (terms) =>
+          searchManyProducts({ terms, ...target.scope, locale, db: list.tx });
+        const [found] = await searchNames(search, [{ part: task.line, draft: decision.draft }]);
+        decision = decide({ name: task.line.name, ...found, draft, confirmation, divided });
       }
-
-      for (const task of plan) {
-        // The only place where an import writes a row: its note is made here from the line itself.
-        const write = async (
-          line: ImportPart,
-          product: { id: string; matchedVariant?: { id: string } | null },
-          names: string[],
-          addition?: string
-        ) => {
-          const note = noteFor(line, names, addition);
-          const variantId = product.matchedVariant?.id ?? null;
-          await tx.item.create({
-            data: { listId, productId: product.id, variantId, note: note ?? null },
-          });
-          return note;
-        };
-        const add = async (card: ProductCard, line: ImportPart, addition?: string) => {
-          const note = await write(line, card, cardNames(card), addition);
-          report.added.push(reported(cardName(card, locale), card.category, card.id, note));
-        };
-
-        let { decision } = task;
-        if (task.picked) {
-          await add(task.picked, task.line, task.choice?.note);
-          continue;
-        }
-        if (decision.action === 'create') {
-          // Search again under the lock: an earlier line or another request may have created it.
-          const { draft, confirmation, divided } = task.choice ?? {};
-          const search: Search = (terms) =>
-            searchManyProducts({ terms, userId: user.id, locale, db: tx });
-          const [found] = await searchNames(search, [{ part: task.line, draft: decision.draft }]);
-          decision = decide({ name: task.line.name, ...found, draft, confirmation, divided });
-        }
-        switch (decision.action) {
-          case 'use':
-            await add(decision.card, task.line, task.choice?.note);
-            break;
-          case 'useParts':
-            for (const [part, card] of decision.cards.entries()) {
-              await add(card, task.line.parts[part]);
-            }
-            break;
-          case 'analyze':
-            waiting.push(task.index);
-            break;
-          case 'create': {
-            const { draft } = decision;
-            const category = categories.find(({ id }) => id === draft.categoryId);
-            if (!category) {
-              report.unresolved.push(issue(task, 'unrecognized'));
-              break;
-            }
-            const created = await createProductFromDraft(tx, user, draft);
-            const names = draftNames(draft);
-            const note = await write(task.line, created, names, task.choice?.note);
-            const row = reported(localizedName(created, locale), category, created.id, note);
-            report.created.push(row);
-            report.added.push(row);
+      switch (decision.action) {
+        case 'use':
+          await add(decision.card, task.line, task.choice?.note);
+          break;
+        case 'useParts':
+          for (const [part, card] of decision.cards.entries()) {
+            await add(card, task.line.parts[part]);
+          }
+          break;
+        case 'analyze':
+          waiting.push(task.index);
+          break;
+        case 'create': {
+          const { draft } = decision;
+          const category = categories.find(({ id }) => id === draft.categoryId);
+          if (!category) {
+            report.unresolved.push(issue(task, 'unrecognized'));
             break;
           }
-          default:
-            report.unresolved.push(issueOf(task, decision, context));
+          const created = await list.create(draft);
+          const names = draftNames(draft);
+          const note = await write(task.line, created, names, task.choice?.note);
+          const row = reported(localizedName(created, locale), category, created.id, note);
+          report.created.push(row);
+          report.added.push(row);
+          break;
         }
+        default:
+          report.unresolved.push(issueOf(task, decision, context));
       }
-      const written = { report, waiting };
-      await finishImportWrite(tx, step, written);
-      return { written, parseStarted: false, parse: null, response: null, ownWrite: true };
-    },
-    { timeout: WRITE_TIMEOUT_MS, maxWait: 10_000 }
-  );
+    }
+    return { report, waiting };
+  });
 }
 
 /** Lines the AI did not answer for. */
@@ -348,11 +316,12 @@ export async function proposeParsed(
   parsed: ParsedShoppingListProduct[],
   shownIds: ReadonlySet<string>
 ): Promise<ImportIssue[]> {
-  const { user, locale, categories } = context;
-  // Ids are trusted only when the model was shown them, and only while the user may see them.
+  const { locale, categories } = context;
+  const { scope } = context.target;
+  // Ids are trusted only when the model was shown them, and only while the list may show them.
   const referred = await visibleProductCards({
     ids: parsed.flatMap(({ existingProductId: id }) => (id && shownIds.has(id) ? [id] : [])),
-    userId: user.id,
+    ...scope,
   });
   type Proposal = {
     task: LineTask;
@@ -386,7 +355,7 @@ export async function proposeParsed(
     });
   });
 
-  const search: Search = (terms) => searchManyProducts({ terms, userId: user.id, locale });
+  const search: Search = (terms) => searchManyProducts({ terms, ...scope, locale });
   const found = await searchNames(
     search,
     proposals.map(({ task, draft }) => ({ part: task.line, draft }))

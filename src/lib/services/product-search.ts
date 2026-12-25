@@ -433,20 +433,19 @@ export async function searchProducts({
 
 /**
  * Visible products by id, for a card that was not found by its name: one the AI referred to or one
- * the person took from an earlier answer. Ids the user may not see are silently absent.
+ * the person took from an earlier answer. Ids outside the scope are silently absent.
  */
 export async function visibleProductCards({
   ids,
-  userId,
   db = prisma,
+  ...scope
 }: {
   ids: string[];
-  userId: string;
   db?: SearchDb;
-}): Promise<Map<string, ProductCard>> {
+} & ProductScope): Promise<Map<string, ProductCard>> {
   if (ids.length === 0) return new Map();
   const rows = await db.product.findMany({
-    where: { id: { in: ids }, ...visibleProductsWhere({ userId }) },
+    where: { id: { in: ids }, ...visibleProductsWhere(scope) },
     select: PRODUCT_SELECT,
   });
   return new Map(rows.map((row) => [row.id, { ...row, match: 'fuzzy', matchedVariant: null }]));

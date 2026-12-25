@@ -36,13 +36,16 @@ export type StoredStep = {
 /** The id was already used for another list, text or choice. */
 export class ImportReusedError extends Error {}
 
-/** Covers everything the server acts on; `lines` are the parsed lines with their choices. */
+/**
+ * Covers everything the server acts on; `lines` are the parsed lines with their choices. `target` is
+ * the id of a personal list, or everything that decides whether another kind of list is the same one.
+ */
 export function importFingerprint(
-  listId: string,
+  target: string | (string | number)[],
   lines: Array<{ line: Pick<ImportPart, 'text' | 'whole' | 'shared'>; choice?: unknown }>
 ): string {
   const content = [
-    listId,
+    target,
     lines.map(({ line, choice }) => [
       line.text,
       choice ?? null,
@@ -97,15 +100,27 @@ export async function beginImportWrite(tx: Prisma.TransactionClient, step: Impor
   return count === 1;
 }
 
+/** What the copy that came first has done, for a transaction that `beginImportWrite` refused. */
+export async function earlierImportWrite(
+  tx: Prisma.TransactionClient,
+  step: ImportStep
+): Promise<StoredStep> {
+  const earlier = await readImportStep(step, tx);
+  if (!earlier) throw new Error('The import step has disappeared');
+  return earlier;
+}
+
+/** The last statement of the transaction that has added everything in `written`. */
 export async function finishImportWrite(
   tx: Prisma.TransactionClient,
   step: ImportStep,
   written: WrittenLines
-) {
+): Promise<StoredStep> {
   await tx.importRequest.update({
     where: { userId_requestId: keyOf(step) },
     data: { written: asJson(written) },
   });
+  return { written, parseStarted: false, parse: null, response: null, ownWrite: true };
 }
 
 /** Another copy of the step has started the parse. */
