@@ -91,10 +91,15 @@ async function openBrowser(
   return context;
 }
 
+// Every person signs in from an address of their own, as people do. From one address the app
+// allows 20 sign-ins in 10 minutes, and this file makes more. 203.0.113.0/24 is for examples.
+let lastAddress = 0;
+
 async function signIn(context: BrowserContext, { email }: Person) {
   const { csrfToken } = await (await context.request.get('/api/auth/csrf')).json();
   const answer = await context.request.post('/api/auth/callback/credentials', {
     form: { csrfToken, email, password: FAMILY_PASSWORD, json: 'true' },
+    headers: { 'x-forwarded-for': `203.0.113.${++lastAddress}` },
   });
   expect(answer.ok()).toBe(true);
 }
@@ -126,6 +131,24 @@ const inventedPhoto = () =>
   )
     .jpeg()
     .toBuffer();
+
+/**
+ * The name a person reads in Spanish: the stored one, else that of the dictionary for this pair of
+ * names, else the English one. Read from the file and not through the code under test.
+ */
+function spanishNameOf(names: {
+  productName: string | null;
+  productNameEn: string | null;
+  productNameEs: string | null;
+}) {
+  const dictionary: { ru: string; en: string; es: string }[] = JSON.parse(
+    readFileSync(path.join(process.cwd(), 'src/i18n/catalog-es.json'), 'utf8')
+  );
+  const translated = dictionary.find(
+    ({ ru, en }) => ru === names.productName && en === names.productNameEn
+  );
+  return names.productNameEs ?? translated?.es ?? names.productNameEn;
+}
 
 /** Seven products of three categories; the first one has a variant to choose. */
 async function chooseProducts(db: PrismaClient) {
@@ -220,6 +243,8 @@ for (const locale of ['ru', 'en', 'es'] as const) {
     // --- The author prepares the list.
     await a.goto('/lists');
     await a.getByRole('link', { name: t.family.lists.family, exact: true }).click();
+    // The personal page has the same button: wait until that page is gone.
+    await expect(a).toHaveURL(`${FAMILY_ON_ORIGIN}/lists/family`);
     await a.getByRole('button', { name: t.lists.listsPage.newList }).click();
     await a.getByPlaceholder(t.lists.createModal.namePlaceholder).fill(listName);
     await a.getByRole('button', { name: t.lists.createModal.create, exact: true }).click();
@@ -357,7 +382,7 @@ for (const locale of ['ru', 'en', 'es'] as const) {
     const product = {
       ru: bought.productName,
       en: bought.productNameEn,
-      es: bought.productNameEs ?? bought.productNameEn,
+      es: spanishNameOf(bought),
     }[locale]!;
     await expect(entries.nth(1)).toContainText(
       entry(t.family.journal.other.item_bought, { name: buyerName, product })
