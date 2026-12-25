@@ -347,7 +347,7 @@ export async function exportAccountData(userId: string) {
         tx.favorite.findMany({
           where: {
             userId,
-            product: visibleProductsWhere(userId),
+            product: visibleProductsWhere({ userId }),
           },
           orderBy: [{ usageCount: 'desc' }, { createdAt: 'asc' }],
           select: {
@@ -361,7 +361,7 @@ export async function exportAccountData(userId: string) {
         tx.variantFavorite.findMany({
           where: {
             userId,
-            variant: { product: visibleProductsWhere(userId) },
+            variant: { product: visibleProductsWhere({ userId }) },
           },
           orderBy: [{ usageCount: 'desc' }, { createdAt: 'asc' }],
           select: {
@@ -401,7 +401,7 @@ export async function exportAccountData(userId: string) {
         ? await tx.product.findMany({
             where: {
               id: { in: snapshotProductIds },
-              ...visibleProductsWhere(userId),
+              ...visibleProductsWhere({ userId }),
             },
             select: { id: true },
           })

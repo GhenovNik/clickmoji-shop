@@ -244,7 +244,7 @@ export function openFamilyDatabase() {
     return (await Promise.all(running)) as { [K in keyof T]: Awaited<ReturnType<T[K]>> };
   }
 
-  /** PR D will write such rows; until then the test does what its service will do. */
+  /** A row as the service writes it, with a known id: for tests that are not about its creation. */
   const familyProduct = (familyId: string) =>
     db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('clickmoji.family_product_write', ${familyId}, true)`;
@@ -380,6 +380,25 @@ export function familyApi(userId: string, membership?: string) {
       call(async () =>
         (await import('@/app/api/family/search/route')).GET(
           req('GET', undefined, `/api/family/search?q=${encodeURIComponent(term)}&locale=en`)
+        )
+      ),
+    /** One press of the create button of the search of a family list. */
+    createProduct: (listId: string, press: object) =>
+      call(async () =>
+        (await import('@/app/api/family/lists/[listId]/products/route')).POST(
+          req('POST', press),
+          list(listId)
+        )
+      ),
+    picture: (method: 'POST' | 'PUT', body: object) =>
+      call(async () =>
+        (await import('@/app/api/family/products/picture/route'))[method](req(method, body))
+      ),
+    deleteProduct: (productId: string) =>
+      call(async () =>
+        (await import('@/app/api/family/products/[productId]/route')).DELETE(
+          req('DELETE'),
+          params({ productId })
         )
       ),
     /** The page that begins after `before`, exactly as the address has it. */

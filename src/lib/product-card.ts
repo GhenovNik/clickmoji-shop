@@ -32,6 +32,8 @@ export type ProductCard = CardVariant & {
   match: CardMatch;
   /** The variant whose name matched, or null when the product itself did. */
   matchedVariant: CardVariant | null;
+  /** Only in the search of a family list: a product of this family, which a member may delete. */
+  ofFamily?: true;
 };
 
 /** The id a person accepts or rejects: the variant's when the card is a variant. */

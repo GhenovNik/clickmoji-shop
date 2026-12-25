@@ -21,7 +21,7 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const categoryId = searchParams.get('categoryId');
 
-    const accessFilter = visibleProductsWhere(session?.user?.id);
+    const accessFilter = visibleProductsWhere({ userId: session?.user?.id });
     const locale = getRequestLocale(request);
 
     if (!categoryId) {

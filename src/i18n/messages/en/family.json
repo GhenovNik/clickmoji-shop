@@ -112,8 +112,16 @@
     "readOnly": "The list is completed.",
     "emptySubtitle": "Add products from the catalog, then publish the list to the family.",
     "searchPlaceholder": "Find a product in the catalog",
-    "nothingFound": "The shared catalog has no such product.",
+    "nothingFound": "Neither the shared catalog nor the family catalog has this product.",
     "addingTo": "Adding to a family list."
+  },
+  "product": {
+    "catalogue": "The product will be saved in the catalog of your family. Only members of the family will see it.",
+    "createdButAddFailed": "The product was created in the family catalog, but it could not be added to the list.",
+    "delete": "Delete the family product: {name}",
+    "deleteTitle": "Delete the product?",
+    "deleteHint": "The whole family will lose this product. Lists will keep its name without the picture.",
+    "deleting": "Deleting..."
   },
   "journal": {
     "title": "Family journal",
@@ -135,7 +143,8 @@
       "item_added": "You added “<quoted>{product}</quoted>”",
       "item_removed": "You removed “<quoted>{product}</quoted>”",
       "item_bought": "You bought “<quoted>{product}</quoted>”",
-      "item_unmarked": "You unmarked “<quoted>{product}</quoted>” as bought"
+      "item_unmarked": "You unmarked “<quoted>{product}</quoted>” as bought",
+      "product_deleted": "You deleted the product “<quoted>{product}</quoted>”"
     },
     "other": {
       "family_created": "{name} created the family",
@@ -148,7 +157,8 @@
       "item_added": "{name} added “<quoted>{product}</quoted>”",
       "item_removed": "{name} removed “<quoted>{product}</quoted>”",
       "item_bought": "{name} bought “<quoted>{product}</quoted>”",
-      "item_unmarked": "{name} unmarked “<quoted>{product}</quoted>” as bought"
+      "item_unmarked": "{name} unmarked “<quoted>{product}</quoted>” as bought",
+      "product_deleted": "{name} deleted the product “<quoted>{product}</quoted>”"
     }
   },
   "avatar": {

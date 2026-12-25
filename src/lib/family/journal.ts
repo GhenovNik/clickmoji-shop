@@ -33,6 +33,7 @@ const SHOWN = {
   item_removed: { actor: true, needs: 'product' },
   item_bought: { actor: true, needs: 'product' },
   item_unmarked: { actor: true, needs: 'product' },
+  product_deleted: { actor: true, needs: 'product' },
 } as const satisfies Record<
   FamilyEventType | 'member_left' | 'member_removed' | 'member_account_deleted',
   Shown

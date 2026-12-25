@@ -153,6 +153,7 @@ describe('every deletion of family rows leaves a mark (FR-2, FR-4)', () => {
     expect(marked).toEqual({
       'src/lib/family/lists.ts': ['familyItem.delete', 'familyList.delete'],
       'src/lib/family/membership.ts': ['familyMember.delete'],
+      'src/lib/family/products.ts': ['product.delete'],
     });
   });
 

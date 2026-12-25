@@ -11,6 +11,7 @@ import {
   requireFamily,
   type FamilyAccess,
   type FamilyCaller,
+  type Membership,
   type Tx,
 } from './access';
 import { FamilyConsentError, FamilyError, type FamilyConsequences } from './errors';
@@ -74,15 +75,16 @@ export async function readFamily(userId: string): Promise<FamilyView | null> {
 }
 
 /**
- * For data that is not read by a statement of its own membership, like the shared catalogue: called
- * after that read, so a person who left while it waited gets nothing. A key names one joining, so
- * the membership it finds also held when the data was read.
+ * For data that is not read by a statement of its own membership, like a search or an answer of the
+ * AI: called after that read, so a person who left while it waited gets nothing. A key names one
+ * joining, so the membership it finds also held when the data was read.
  */
-export async function requirePresentMembership(caller: FamilyCaller): Promise<void> {
+export async function requirePresentMembership(caller: FamilyCaller): Promise<Membership> {
   const membership = await membershipOf(prisma, caller.userId);
   if (!membership || !isSameMembership(caller, membership)) {
     throw new FamilyError('FAMILY_NOT_FOUND');
   }
+  return membership;
 }
 
 // ---------------------------------------------------------------------------

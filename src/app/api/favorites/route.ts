@@ -44,14 +44,14 @@ export async function GET(request?: Request) {
       prisma.favorite.findMany({
         where: {
           userId: session.user.id,
-          product: visibleProductsWhere(session.user.id),
+          product: visibleProductsWhere({ userId: session.user.id }),
         },
         include: { product: productArgs },
       }),
       prisma.variantFavorite.findMany({
         where: {
           userId: session.user.id,
-          variant: { product: visibleProductsWhere(session.user.id) },
+          variant: { product: visibleProductsWhere({ userId: session.user.id }) },
         },
         include: {
           variant: { select: { ...variantSelect, product: productArgs } },
@@ -93,7 +93,7 @@ export async function POST(request: Request) {
     if (variantId) {
       // The variant must exist and belong to a product the user can see.
       const variant = await prisma.productVariant.findFirst({
-        where: { id: variantId, product: visibleProductsWhere(session.user.id) },
+        where: { id: variantId, product: visibleProductsWhere({ userId: session.user.id }) },
         select: { id: true },
       });
       if (!variant) {
@@ -121,7 +121,7 @@ export async function POST(request: Request) {
 
     // Reject products that no longer exist or are another user's private product.
     const product = await prisma.product.findFirst({
-      where: { id: productId, ...visibleProductsWhere(session.user.id) },
+      where: { id: productId, ...visibleProductsWhere({ userId: session.user.id }) },
       select: { id: true },
     });
 

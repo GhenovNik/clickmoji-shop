@@ -112,8 +112,16 @@
     "readOnly": "La lista está terminada.",
     "emptySubtitle": "Añade productos del catálogo y luego publica la lista para la familia.",
     "searchPlaceholder": "Buscar un producto en el catálogo",
-    "nothingFound": "El catálogo compartido no tiene ese producto.",
+    "nothingFound": "Ese producto no está ni en el catálogo compartido ni en el de la familia.",
     "addingTo": "Añadiendo a una lista familiar."
+  },
+  "product": {
+    "catalogue": "El producto se guardará en el catálogo de tu familia. Solo lo verán sus miembros.",
+    "createdButAddFailed": "El producto se creó en el catálogo de la familia, pero no se pudo añadir a la lista.",
+    "delete": "Eliminar el producto de la familia: {name}",
+    "deleteTitle": "¿Eliminar el producto?",
+    "deleteHint": "El producto desaparecerá para toda la familia. En las listas quedará su nombre sin la imagen.",
+    "deleting": "Eliminando..."
   },
   "journal": {
     "title": "Diario de la familia",
@@ -135,7 +143,8 @@
       "item_added": "Añadiste «<quoted>{product}</quoted>»",
       "item_removed": "Quitaste «<quoted>{product}</quoted>»",
       "item_bought": "Compraste «<quoted>{product}</quoted>»",
-      "item_unmarked": "Desmarcaste la compra de «<quoted>{product}</quoted>»"
+      "item_unmarked": "Desmarcaste la compra de «<quoted>{product}</quoted>»",
+      "product_deleted": "Eliminaste el producto «<quoted>{product}</quoted>»"
     },
     "other": {
       "family_created": "{name} creó la familia",
@@ -148,7 +157,8 @@
       "item_added": "{name} añadió «<quoted>{product}</quoted>»",
       "item_removed": "{name} quitó «<quoted>{product}</quoted>»",
       "item_bought": "{name} compró «<quoted>{product}</quoted>»",
-      "item_unmarked": "{name} desmarcó la compra de «<quoted>{product}</quoted>»"
+      "item_unmarked": "{name} desmarcó la compra de «<quoted>{product}</quoted>»",
+      "product_deleted": "{name} eliminó el producto «<quoted>{product}</quoted>»"
     }
   },
   "avatar": {

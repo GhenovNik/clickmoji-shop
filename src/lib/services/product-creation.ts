@@ -5,6 +5,7 @@ import type { CatalogLocale } from '@/lib/product-image';
 import type { ProductCard } from '@/lib/product-card';
 import { decide, type Confirmation, type Decision, type ProductDraft } from '@/lib/product-choice';
 import { productWords } from '@/lib/product-words';
+import type { ProductScope } from '@/lib/product-visibility';
 import { searchManyProducts } from '@/lib/services/product-search';
 
 // Creating a product from a draft, for smart-create and the text import (AGE-1979).
@@ -74,22 +75,21 @@ export async function decideByName({
   name,
   draft,
   confirmation,
-  userId,
   locale,
   db,
+  ...scope
 }: {
   name: string;
   draft?: ProductDraft;
   confirmation?: Confirmation;
-  userId: string;
   locale: CatalogLocale;
   db?: Pick<PrismaClient, '$queryRaw' | 'product'>;
-}): Promise<Decision> {
+} & ProductScope): Promise<Decision> {
   const [cards, draftRu, draftEn]: ProductCard[][] = await searchManyProducts({
     terms: draft ? [name, draft.nameRu, draft.nameEn] : [name],
-    userId,
     locale,
     db,
+    ...scope,
   });
   return decide({
     name,
@@ -110,6 +110,25 @@ export async function lockProductCreation(tx: Prisma.TransactionClient, user: Cr
     SELECT pg_advisory_xact_lock(hashtextextended(${`product-create:${scope}`}, 0))`;
 }
 
+/** What every new product takes from its draft; whose it is comes from the caller. */
+export const productFromDraft = (draft: ProductDraft) => ({
+  name: draft.nameRu,
+  nameEn: draft.nameEn,
+  ...(draft.nameEs && { nameEs: draft.nameEs }),
+  // The column is required; nothing reads or shows a stored emoji any more.
+  emoji: '',
+  categoryId: draft.categoryId,
+  isCustom: false,
+  imageUrl: null,
+  emojiPending: true,
+});
+
+/** The new product as the answer to its creator shows it. */
+export const CREATED_PRODUCT = {
+  omit: PRODUCT_OMIT,
+  include: { category: true, variants: { omit: VARIANT_OMIT } },
+} as const;
+
 /**
  * Count private creations in the same transaction as the insert. This historical
  * counter is independent of provider quotas and image generation credits.
@@ -127,20 +146,7 @@ export async function createProductFromDraft(
     if (count === 0) throw new Error('Product creator no longer exists');
   }
   return tx.product.create({
-    data: {
-      name: draft.nameRu,
-      nameEn: draft.nameEn,
-      ...(draft.nameEs && { nameEs: draft.nameEs }),
-      // The column is required; nothing reads or shows a stored emoji any more.
-      emoji: '',
-      categoryId: draft.categoryId,
-      isCustom: false,
-      imageUrl: null,
-      emojiPending: true,
-      isGlobal: isAdmin(user),
-      createdById: user.id,
-    },
-    omit: PRODUCT_OMIT,
-    include: { category: true, variants: { omit: VARIANT_OMIT } },
+    data: { ...productFromDraft(draft), isGlobal: isAdmin(user), createdById: user.id },
+    ...CREATED_PRODUCT,
   });
 }
