@@ -165,13 +165,17 @@ describe.skipIf(!url)('family lists on disposable PostgreSQL', () => {
       expect((await anna.complete(listId)).body.code).toBe('FAMILY_FAILED');
       expect((await anna.add(listId, { productId: 'pear' })).status).toBe(500);
       expect((await anna.deleteList(listId)).status).toBe(500);
-      expect(JSON.stringify(log.mock.calls)).toContain('forced rollback');
+      // The text of the error is not written down: it can quote a row.
+      const failure = ['Family request failed:', { errorName: 'DriverAdapterError' }];
+      expect(log.mock.calls).toEqual([failure, failure, failure]);
     } finally {
       log.mockRestore();
       await h.db.$executeRawUnsafe('DROP FUNCTION test_fail() CASCADE');
     }
     expect(await h.stateOf()).toEqual(before);
     expect(await types(family)).toEqual(['family_created', 'list_published']);
+    // Only the forced failure stood in the way.
+    expect((await anna.complete(listId)).status).toBe(200);
   });
 
   it('refuses an empty list, a draft that is completed and any change after completion', async () => {

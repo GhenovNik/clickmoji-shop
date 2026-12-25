@@ -13,6 +13,7 @@ import {
   url,
   type State,
 } from '@/test/family-harness';
+import { photoPath } from '@/lib/avatars';
 import { newImportRequestId } from '@/lib/import-request';
 
 vi.mock('@/lib/auth', async () => (await import('@/test/family-harness')).authMock);
@@ -50,10 +51,17 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
     await h?.db.$disconnect();
   });
 
+  const photoToken = (id: string) => `${id}-photo`.padEnd(43, 'x');
+
   // Everything personal of this person carries `<id>-` in its id and the word
   // for a secret with the same id in its text.
   async function personalData(id: string) {
     const secret = `СЕКРЕТ-${id}`;
+    const token = photoToken(id);
+    await h.db.userAvatarPhoto.create({
+      data: { userId: id, token, bytes: Buffer.from(`SECRET-${id} photo`) },
+    });
+    await h.db.user.update({ where: { id }, data: { image: photoPath(token) } });
     await h.db.product.create({
       data: {
         id: `${id}-product`,
@@ -254,6 +262,13 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
     call('search/route.ts GET', 200, (_me, other) => ({ query: `q=${secretName(other)}` })),
     call('account/route.ts GET', 200),
     call('account/export/route.ts GET', 200),
+    // The own photo is served to its owner; the family does not open it to a member.
+    call('account/photo/[token]/route.ts GET', 200, (me) => ({
+      params: { token: photoToken(me) },
+    })),
+    call('account/photo/[token]/route.ts GET', 404, (_me, other) => ({
+      params: { token: photoToken(other) },
+    })),
     call('family/route.ts GET', 200),
     call('family/lists/route.ts GET', 200),
     call('family/search/route.ts GET', 200, (_me, other) => ({ query: `q=${secretName(other)}` })),
@@ -308,7 +323,7 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { items: draftItems } = (await familyApi(other).list(drafts[other].list)).body.list;
     const secrets = new RegExp(
-      `(СЕКРЕТ|SECRET)-${other}|"${other}-|${drafts[other].list}|${draftItems[0].id}|${other}@`
+      `(СЕКРЕТ|SECRET)-${other}|"${other}-|${drafts[other].list}|${draftItems[0].id}|${other}@|${photoToken(other)}`
     );
     const before = rowsOf(await h.stateOf(), other);
     for (const { route, status, run } of calls) {
@@ -416,9 +431,10 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
     // Administrators, sign-in and pictures: no personal data of another person is behind them.
     const elsewhere =
       /^(admin|auth|categories|emoji|uploadthing|users)\/|^products\/(\[productId\]|bulk-import|move-category)\/|^products\/route.ts POST/;
-    // The own account and the membership itself: membership.integration.test.ts.
+    // The own account and the membership itself: membership.integration.test.ts. The upload of a
+    // photo names no account but the one of the session: photo.integration.test.ts.
     const membership =
-      /^account\/(password\/route.ts POST|route.ts (PATCH|DELETE))|^family\/(invitation|join|leave|members)\/|^family\/(lists\/)?route.ts POST/;
+      /^account\/(password\/route.ts POST|photo\/route.ts PUT|route.ts (PATCH|DELETE))|^family\/(invitation|join|leave|members)\/|^family\/(lists\/)?route.ts POST/;
     const covered = new Set([...calls.map(({ route }) => route), 'favorites/route.ts DELETE']);
     expect(
       routes.filter(
