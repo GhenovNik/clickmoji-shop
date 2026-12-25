@@ -283,12 +283,37 @@ describe('the methods of a guest (AGE-2113)', () => {
     });
   });
 
-  it.each(rows('closed'))('lets an account past the refusal of %s, to its data', async (key) => {
-    who.role = 'account';
-    const { status, body } = await call(key, 'en', '{"name":"List","productId":"p1"}');
-    // The recording database breaks the method at its first own query: the guard is behind it.
-    expect(world.touched).not.toEqual([]);
-    expect(body.code).toBeUndefined();
+  const LET_IN: [Role, string][] = [
+    ...withSession
+      .filter((key) => METHODS_OF_GUEST[key] === 'open')
+      .map((key): [Role, string] => ['guest', key]),
+    ...withSession
+      .filter((key) => ['open', 'closed', 'refused before'].includes(METHODS_OF_GUEST[key]))
+      .map((key): [Role, string] => ['account', key]),
+  ];
+  // One body that passes the shape checks of all these methods.
+  const BODY = JSON.stringify({
+    name: 'List',
+    productId: 'p1',
+    productName: 'Milk',
+    listId: 'l1',
+    text: 'Milk',
+    items: [{ productId: 'p1' }],
+    isPurchased: true,
+    currentPassword: 'Shopping-2113',
+    newPassword: 'Shopping-2114',
+    confirmation: 'DELETE',
+  });
+
+  it.each(LET_IN)('lets %s past the guard of %s', async (role, key) => {
+    who.role = role;
+    const { status, body } = await call(key, 'en', BODY);
+    // The recording database breaks a method at its first own query: the guard is behind it. Some
+    // answer before a query, about the person (200) or the body (400), which a refusal never reads.
+    const reached = world.touched.length + world.limits.length > 0;
+    if (METHODS_OF_GUEST[key] === 'closed') expect(world.touched).not.toEqual([]);
+    else expect(reached || [200, 400].includes(status), `${status}`).toBe(true);
+    expect(body.code).not.toBe('GUEST_ACCOUNT');
     expect([401, 403]).not.toContain(status);
   });
 });
