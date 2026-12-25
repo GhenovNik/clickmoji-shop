@@ -40,19 +40,26 @@ export default function AccountRow({
       >
         <Icon size={22} aria-hidden="true" />
       </span>
-      <span className="min-w-0 flex-1">{label}</span>
-      {news && (
-        <span className="min-w-7 shrink-0 rounded-full bg-primary px-2 py-1 text-center text-sm font-bold leading-tight text-primary-foreground">
-          <span aria-hidden="true">{news.text}</span>
-          <span className="sr-only">{news.label}</span>
-        </span>
-      )}
-      {value && (
-        <span className="shrink-0 text-base font-medium text-muted-foreground">
-          <span aria-hidden="true">{value.text}</span>
-          <span className="sr-only">{value.label}</span>
-        </span>
-      )}
+      {/* With large text the numbers go below the label instead of breaking it into letters. */}
+      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-[12px] gap-y-1">
+        <span className="min-w-0 grow">{label}</span>
+        {(news || value) && (
+          <span className="flex shrink-0 items-center gap-[12px]">
+            {news && (
+              <span className="min-w-7 rounded-full bg-primary px-2 py-1 text-center text-sm font-bold leading-tight text-primary-foreground">
+                <span aria-hidden="true">{news.text}</span>
+                <span className="sr-only">{news.label}</span>
+              </span>
+            )}
+            {value && (
+              <span className="text-base font-medium text-muted-foreground">
+                <span aria-hidden="true">{value.text}</span>
+                <span className="sr-only">{value.label}</span>
+              </span>
+            )}
+          </span>
+        )}
+      </span>
       <ChevronRight size={19} className="shrink-0 text-slate-500" aria-hidden="true" />
     </button>
   );
