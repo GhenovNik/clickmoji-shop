@@ -45,7 +45,7 @@ export async function GET(request?: Request) {
         ? await prisma.product.findMany({
             where: {
               id: { in: snapshotProductIds },
-              ...visibleProductsWhere(session.user.id),
+              ...visibleProductsWhere({ userId: session.user.id }),
             },
             select: { id: true, imageUrl: true, imageTextLocale: true, localizedImages: true },
           })
@@ -165,7 +165,7 @@ export async function POST(request: Request) {
         items.length > 0
           ? await readVisibleSnapshotPictures(tx, {
               id: { in: [...new Set(items.map((item) => item.productId))] },
-              ...visibleProductsWhere(userId),
+              ...visibleProductsWhere({ userId }),
             })
           : new Map<string, SnapshotPictures>();
       const snapshotItems = items.flatMap((item) => {

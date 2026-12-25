@@ -289,7 +289,7 @@ against the branch SHA recorded in the log manifest.
 
 - Emoji generation: `POST /api/emoji/generate`
 - Bulk import: `POST /api/products/bulk-import`
-- Smart create: `POST /api/products/smart-create`
+- Smart create: `POST /api/products/smart-create`, and for a family list `POST /api/family/lists/:listId/products`
 - Import list from free text: `POST /api/lists/import-text`
 
 ## Service boundaries
@@ -332,6 +332,9 @@ call it, and the interface only draws the answer.
 - One `exact` card for the person's own words is used without a question. Any other match stops the
   creation until the person takes a card or rejects the shown ones. An `exact` card cannot be
   rejected: the person renames.
+- In a family list the same steps look at the shared products and those of the family instead, never
+  at a private one. The membership and the list are checked immediately before each paid request, see
+  "The last check before a paid call" below.
 - A failed search is an error (`503`), never "nothing found".
 - The AI gets a name only when no card is left: in `smart-create` after the person's confirmation,
   in `import-text` for all remaining lines in one call. What it returns is a draft (names and a
@@ -488,7 +491,8 @@ on their own they do not bound spend:
 - `POST /api/emoji/generate`: `ai:emoji-generate:<userId>`, 20 requests/hour
 - `POST /api/emoji/upload`: `ai:emoji-upload:<userId>`, 40 requests/hour
 - `POST /api/products/bulk-import`: `ai:bulk-import:<userId>`, 10 requests/hour
-- `POST /api/products/smart-create`: `ai:smart-create:<userId>`, 20 requests/hour
+- `POST /api/products/smart-create`: `ai:smart-create:<userId>`, 20 requests/hour, shared with
+  `POST /api/family/lists/:listId/products`
 - `POST /api/lists/import-text`: `ai:import:<userId>`, 10 AI calls/hour
 
 `smart-create` and `import-text` count a request only when it is about to call the AI. A request
@@ -502,7 +506,8 @@ A text unit is one **successful logical operation**, including all service retri
 response parsing. `src/lib/text-ai-call.ts` reserves once before calling the service and compensates
 once if that operation throws, including parse failures. A successful AI result stays charged if
 subsequent persistence or route validation fails. Images retain one unit per attempted generation:
-no new image refunds or retry behavior are introduced here.
+no new image refunds or retry behavior are introduced here. A call that was refused by the last check
+below was no attempt.
 
 The text service's total retry/fallback budget is 30 seconds; all three text routes export
 `maxDuration = 60`. Exhausted temporary availability is HTTP 503 with `Retry-After: 60` and a
@@ -515,15 +520,47 @@ Compensation is a single atomic conditional decrement of the captured user's ori
 with `count > 0`, in one private catch; there is no public repeatable refund operation and no DB
 transaction spanning the provider call. Failed reservations never refund. Process death or DB
 outage can conservatively retain a unit; ambiguous compensation is never blindly retried.
-See `docs/ops.md` for operational handling. Units by route:
+See `docs/ops.md` for operational handling.
 
-| Route                                    | Auth  | Units                                                           |
-| ---------------------------------------- | ----- | --------------------------------------------------------------- |
-| `POST /api/lists/import-text`            | user  | 1 for all lines without a card together; 0 when there are none  |
-| `POST /api/products/smart-create`        | user  | 1 for a confirmed name without a draft; 0 otherwise             |
-| `POST /api/admin/products/pending-emoji` | user  | 1 for the picture of a product from the user's own offer        |
-| `POST /api/emoji/generate`               | admin | 1 for the image                                                 |
-| `POST /api/products/bulk-import`         | admin | 1 for successful analysis of the whole batch (retries included) |
+### The last check before a paid call
+
+The reservations wait for the database, and the right to the call may end meanwhile. A caller whose
+right can end gives `beforeOperation` to `runTextAiCall` or `runImageAiCall`. It is asked after the
+month and the day were reserved, right before the operation, and no transaction is open then or
+during the call. Only the products of a family use it:
+
+- a text asks for the same membership and an open list that the member sees;
+- a picture asks, in one statement, for the same membership and for the product, which must still be
+  of that family and wait for a picture.
+
+When it refuses, by an error or by an answer, the provider is not called:
+
+- the daily unit goes back once, also that of a picture, because no attempt was started;
+- the month is settled with 0 and not with a cautious estimate;
+- the attempt of the product is free again (`pending-emoji-request.ts`);
+- the refusal is the answer: a `FamilyError` as it is, and `404` for a product that does not wait.
+  A failure of this accounting is logged as a code and keeps the unit or the ceiling; it never turns
+  the refusal into a call, and it is not repeated.
+
+A text is tried again after a temporary failure of the provider. `beforeRetry` of
+`generateGoogleText` asks the same question after the pause, before each further request. A refusal
+there ends a started call: the unit goes back as for any failed text, and the requests already made
+are estimated as ever. After a call the result is checked again before it is stored or shown.
+
+Without these options, so for every personal and administrator route, the order, the accounting and
+the number of queries are those described above.
+
+Units by route:
+
+| Route                                     | Auth  | Units                                                           |
+| ----------------------------------------- | ----- | --------------------------------------------------------------- |
+| `POST /api/lists/import-text`             | user  | 1 for all lines without a card together; 0 when there are none  |
+| `POST /api/products/smart-create`         | user  | 1 for a confirmed name without a draft; 0 otherwise             |
+| `POST /api/admin/products/pending-emoji`  | user  | 1 for the picture of a product from the user's own offer        |
+| `POST /api/family/lists/:listId/products` | user  | as `smart-create`, from the same counter of the caller          |
+| `POST /api/family/products/picture`       | user  | as `pending-emoji`                                              |
+| `POST /api/emoji/generate`                | admin | 1 for the image                                                 |
+| `POST /api/products/bulk-import`          | admin | 1 for successful analysis of the whole batch (retries included) |
 
 Limit per role, read on every request (`AI_DAILY_CALLS_PER_USER` for users,
 `AI_DAILY_CALLS_PER_ADMIN` for administrators):

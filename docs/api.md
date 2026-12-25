@@ -294,7 +294,7 @@ email.
 
 - Auth: family member
 - Body: `items: { productId, variantId?, note? }[]`, up to 100
-- Notes: adds products of the shared catalogue, all or none
+- Notes: adds products of the shared catalogue and of this family, all or none
 
 ### `PUT /api/family/lists/:listId/items/:itemId`
 
@@ -307,13 +307,36 @@ email.
 - Auth: family member
 - Notes: removes the item
 
+### `POST /api/family/lists/:listId/products`
+
+- Auth: family member
+- Body and response: as [`POST /api/products/smart-create`](#post-apiproductssmart-create), with its limits, budget and `409` answers
+- Notes: a new product of the family of the list; the request names no family. The name is compared with the shared catalogue
+  and the products of the family. The membership and the list are checked before the AI is called and again under the lock when
+  saving; a refusal (`FAMILY_NOT_FOUND`, `LIST_COMPLETED`) never makes a personal or a shared product, also for an administrator.
+  The product is not on the list yet: adding it is the ordinary request
+
+### `POST|PUT /api/family/products/picture`
+
+- Auth: family member
+- Body and response: as [`/api/admin/products/pending-emoji`](#getpostput-apiadminproductspending-emoji), with its limits
+- Notes: the picture of a new family product, by its creator, with the `emojiOffer` of that creation and in the same membership.
+  Neither the name nor the picture enters the shared picture library
+
+### `DELETE /api/family/products/:productId`
+
+- Auth: family member
+- Notes: deletes a product of the family for everybody and writes one entry in the journal. The lists keep its name.
+  `PRODUCT_NOT_FOUND` for anything else, also for one that is deleted already; then nothing is written
+
 ### `GET /api/family/search`
 
 - Auth: family member
 - Query: `q`, `locale?`
 - Response: `{ products }`
-- Notes: only products a family list accepts: the shared catalogue. The membership is checked after the products are read,
-  so a person who left meanwhile gets `FAMILY_NOT_FOUND`
+- Notes: only products a family list accepts: the shared catalogue and the products of the family. The latter have
+  `ofFamily: true`; no other answer has that field. The membership is checked before and after the products are read, so a
+  person who left meanwhile gets `FAMILY_NOT_FOUND`
 
 ## Products
 

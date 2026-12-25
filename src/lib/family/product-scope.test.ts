@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest';
 
 /** What makes a query safe by itself. `products_family_scope_check` keeps `isGlobal` and family apart. */
 const SCOPE =
-  /familyId: null|isGlobal: true|"isGlobal" = true|visibleProducts(Where|Sql)|pendingEmojiWhere|identityWhere|familyProductSql|accessFilter/;
+  /familyId: null|isGlobal: true|"isGlobal" = true|visibleProducts(Where|Sql)|pendingEmojiWhere|identityWhere|familyProductsSql|accessFilter/;
 
 type Reasons = Record<string, [count: number, reason: string]>;
 const BY_ID = 'the ids come from a scoped query of the same operation';
@@ -61,8 +61,15 @@ const ALLOWED: Record<string, Reasons> = {
   'src/lib/family/lists.ts': {
     'sql product_variants': [1, 'accepted only with the product of the same item; no variants'],
   },
+  'src/lib/family/products.ts': {
+    'product.findFirst': [1, '`waiting` names the family of the membership'],
+    'product.updateMany': [1, '`waiting` names the family of the membership'],
+    'product.create': [1, 'the only one with a familyId: that of the locked family'],
+    'product.delete': [1, 'the condition names the locked family'],
+    'sql products': [2, 'locks a row of the locked family; asks about one of the own family'],
+  },
   'src/lib/family/removals.ts': {
-    'sql products': [1, 'counts the products of the one family that ends'],
+    'sql products': [1, 'counts the products of the one family of the mark'],
   },
   'src/app/api/categories/[categoryId]/route.ts': {
     'product.count': [1, 'counts family products on purpose, to name the refusal'],
@@ -94,7 +101,7 @@ const ALLOWED: Record<string, Reasons> = {
     'productVariant.count': [1, '`shared` names isGlobal true'],
   },
   'src/lib/services/product-creation.ts': { 'product.create': [1, CREATES] },
-  'src/lib/services/product-search.ts': { 'product.findMany': [1, BY_ID] },
+  'src/lib/services/product-search.ts': { 'product.findMany': [2, BY_ID] },
 };
 
 const CLIENT_CALL = /^(product|productVariant)$/;

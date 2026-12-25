@@ -14,7 +14,8 @@ export type FamilyEventType =
   | 'item_added'
   | 'item_removed'
   | 'item_bought'
-  | 'item_unmarked';
+  | 'item_unmarked'
+  | 'product_deleted';
 
 type Named = {
   productName: string;

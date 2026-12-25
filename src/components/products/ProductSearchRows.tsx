@@ -1,9 +1,10 @@
 'use client';
 
-import { Loader2 } from 'lucide-react';
+import { Loader2, Trash2 } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { CategoryIcon } from '@/components/catalog/CategoryIcon';
 import { LocalizedName, VariantSuffix } from '@/components/ui/LocalizedName';
+import { openModalFromTrigger } from '@/components/ui/Modal';
 import { ProductImage } from '@/components/ui/ProductImage';
 import { localizedName, namesOf } from '@/lib/catalog-name';
 import { cardId, cardImageUrl, cardName, type ProductCard } from '@/lib/product-card';
@@ -15,6 +16,8 @@ interface ProductSearchRowsProps {
   selectedVariants: Record<string, string | null>;
   onSelectVariant: (productId: string, variantId: string | null) => void;
   onAdd: (product: ProductCard) => void;
+  /** Given in the search of a family list; only the products of the family have the button. */
+  onDelete?: (product: ProductCard) => void;
 }
 
 /** What a search found, of a personal list and of a list of the family. A press adds the row. */
@@ -24,8 +27,10 @@ export function ProductSearchRows({
   selectedVariants,
   onSelectVariant,
   onAdd,
+  onDelete,
 }: ProductSearchRowsProps) {
   const t = useTranslations('catalog.shared');
+  const tFamily = useTranslations('family.product');
   const locale = useLocale();
 
   return (
@@ -33,15 +38,16 @@ export function ProductSearchRows({
       {products.map((product) => {
         const name = cardName(product, locale);
         const imageUrl = cardImageUrl(product, locale);
-        return (
+        const deletable = Boolean(onDelete && product.ofFamily);
+        const row = (
           <button
             key={cardId(product)}
             onClick={() => onAdd(product)}
             disabled={adding}
-            className="w-full px-4 py-3 hover:bg-gray-100 flex items-center gap-3 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            className={`${deletable ? 'min-w-0 flex-[1_1_11rem] flex-wrap' : 'w-full'} px-4 py-3 hover:bg-gray-100 flex items-center gap-3 transition-colors disabled:opacity-50 disabled:cursor-not-allowed`}
           >
             <ProductImage src={imageUrl} alt={name} size={48} className="h-12 w-12" />
-            <div className="flex-1 text-left">
+            <div className={`text-left ${deletable ? 'min-w-0 flex-[1_1_4.5rem]' : 'flex-1'}`}>
               <LocalizedName
                 names={namesOf(product)}
                 locale={locale}
@@ -87,6 +93,27 @@ export function ProductSearchRows({
               {adding ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : '+'}
             </span>
           </button>
+        );
+        if (!onDelete || !deletable) return row;
+        // Beside the row and not in it: a press of it adds nothing. Large text puts it below.
+        return (
+          <div
+            key={cardId(product)}
+            className="flex flex-wrap items-center justify-end pr-1.5 wrap-anywhere"
+          >
+            {row}
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              aria-label={tFamily('delete', { name })}
+              onClick={openModalFromTrigger(() => onDelete(product))}
+              className="group/delete flex size-[44px] shrink-0 items-center justify-center rounded-full focus-visible:outline-none"
+            >
+              <span className="flex size-8 items-center justify-center rounded-full bg-rose-50 text-rose-500 transition-colors group-hover/delete:bg-rose-500 group-hover/delete:text-white group-focus-visible/delete:ring-2 group-focus-visible/delete:ring-rose-500 group-focus-visible/delete:ring-offset-2">
+                <Trash2 size={16} aria-hidden="true" />
+              </span>
+            </button>
+          </div>
         );
       })}
     </div>

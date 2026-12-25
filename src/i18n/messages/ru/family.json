@@ -112,8 +112,16 @@
     "readOnly": "Список завершён.",
     "emptySubtitle": "Добавьте товары из каталога, затем передайте список семье.",
     "searchPlaceholder": "Найти товар в каталоге",
-    "nothingFound": "В общем каталоге такого товара нет.",
+    "nothingFound": "Такого товара нет ни в общем каталоге, ни в каталоге семьи.",
     "addingTo": "Добавляем в семейный список."
+  },
+  "product": {
+    "catalogue": "Товар будет сохранён в каталоге вашей семьи. Его увидят только участники семьи.",
+    "createdButAddFailed": "Товар создан в каталоге семьи, но не удалось добавить его в список.",
+    "delete": "Удалить товар семьи: {name}",
+    "deleteTitle": "Удалить товар?",
+    "deleteHint": "Товар исчезнет у всей семьи. В списках останется его название без картинки.",
+    "deleting": "Удаляем..."
   },
   "journal": {
     "title": "Журнал семьи",
@@ -135,7 +143,8 @@
       "item_added": "Вы добавили «<quoted>{product}</quoted>»",
       "item_removed": "Вы убрали «<quoted>{product}</quoted>»",
       "item_bought": "Вы купили «<quoted>{product}</quoted>»",
-      "item_unmarked": "Вы сняли отметку о покупке «<quoted>{product}</quoted>»"
+      "item_unmarked": "Вы сняли отметку о покупке «<quoted>{product}</quoted>»",
+      "product_deleted": "Вы удалили товар «<quoted>{product}</quoted>»"
     },
     "other": {
       "family_created": "{name}: семья создана",
@@ -148,7 +157,8 @@
       "item_added": "{name}: добавлено «<quoted>{product}</quoted>»",
       "item_removed": "{name}: убрано «<quoted>{product}</quoted>»",
       "item_bought": "{name}: куплено «<quoted>{product}</quoted>»",
-      "item_unmarked": "{name}: снята отметка о покупке «<quoted>{product}</quoted>»"
+      "item_unmarked": "{name}: снята отметка о покупке «<quoted>{product}</quoted>»",
+      "product_deleted": "{name}: товар «<quoted>{product}</quoted>» удалён"
     }
   },
   "avatar": {

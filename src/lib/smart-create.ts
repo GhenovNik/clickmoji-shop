@@ -44,24 +44,31 @@ export type SmartCreateResult =
 /** A message the server wrote in the language of the request; any other failure has no text. */
 export class ServerMessageError extends Error {}
 
-/**
- * Sends one press of a create button. `shown` are the similar cards the person saw and rejected by
- * that press, an empty list when the search found nothing.
- */
-export async function smartCreate({
-  name,
-  shown,
-  draft,
-  categoryId,
-}: {
+/** One press of a create button. */
+export type CreatePress = {
   name: string;
+  /** The similar cards the person saw and rejected by it; empty when the search found nothing. */
   shown: ProductCard[];
   draft?: ProductDraft;
   categoryId?: string;
-}): Promise<SmartCreateResult> {
-  const response = await fetch('/api/products/smart-create', {
+};
+
+/** Another place a product is created in: its route takes the same body and gives the same answers. */
+export type CreatePlace = {
+  url: string;
+  headers?: Record<string, string>;
+  /** A refusal that belongs to the place and not to the product. */
+  refusalOf?: (answer: unknown) => Error | null;
+};
+
+/** Sends one press; without a place the product becomes the person's own. */
+export async function smartCreate(
+  { name, shown, draft, categoryId }: CreatePress,
+  { url, headers, refusalOf }: CreatePlace = { url: '/api/products/smart-create' }
+): Promise<SmartCreateResult> {
+  const response = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify({
       productName: name,
       ...(categoryId && { categoryId }),
@@ -79,6 +86,8 @@ export async function smartCreate({
     };
   }
   if (!response.ok) {
+    const refusal = refusalOf?.(data);
+    if (refusal) throw refusal;
     throw message ? new ServerMessageError(message) : new Error('Failed to create product');
   }
   if (typeof data?.product?.id !== 'string') throw new Error('Unusable create answer');

@@ -32,17 +32,23 @@ export function familyErrorResponse(request: Request, error: FamilyError) {
  */
 export async function familyRoute(
   request: Request,
-  run: (caller: FamilyCaller) => Promise<unknown>
+  run: (caller: FamilyCaller, user: { id: string; role: string }) => Promise<unknown>
 ): Promise<Response> {
   try {
     if (!familyListsEnabled()) throw new FamilyError('FAMILY_OFF');
     const guard = await requireUser();
     if (guard instanceof Response) return guard;
     if (guard.session.user.isGuest) throw new FamilyError('GUEST_ACCOUNT');
-    const result = await run({
-      userId: guard.session.user.id,
-      membership: request.headers.get(MEMBERSHIP_HEADER),
-    });
+    const { user } = guard.session;
+    const result = await run(
+      { userId: user.id, membership: request.headers.get(MEMBERSHIP_HEADER) },
+      user
+    );
+    // A step that personal products take too has its own statuses.
+    if (result instanceof Response) {
+      result.headers.set('Cache-Control', NO_STORE['Cache-Control']);
+      return result;
+    }
     return NextResponse.json(result ?? { success: true }, { headers: NO_STORE });
   } catch (error) {
     if (error instanceof FamilyError) return familyErrorResponse(request, error);

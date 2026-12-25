@@ -341,7 +341,7 @@ async function parseWithAi({
     const rejected = new Set(tasks.flatMap(({ choice }) => choice?.confirmation?.rejected ?? []));
     const categoryName = new Map(categories.map((category) => [category.id, category.name]));
     const visible = await prisma.product.findMany({
-      where: visibleProductsWhere(user.id),
+      where: visibleProductsWhere({ userId: user.id }),
       select: { id: true, name: true, nameEn: true, categoryId: true },
       orderBy: { createdAt: 'asc' },
     });

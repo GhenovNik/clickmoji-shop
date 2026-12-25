@@ -19,14 +19,21 @@ export type FamilyRemoval =
       endsFamily: boolean;
     }
   | { reason: 'list_deleted'; listId: string }
-  | { reason: 'item_removed'; itemId: string };
+  | { reason: 'item_removed'; itemId: string }
+  | { reason: 'product_deleted'; productId: string };
 
 const all = Prisma.sql`true`;
 const none = Prisma.sql`false`;
 
-type Removed = { members: Prisma.Sql; lists: Prisma.Sql; items: Prisma.Sql; family: boolean };
+type Removed = {
+  members: Prisma.Sql;
+  lists: Prisma.Sql;
+  items: Prisma.Sql;
+  products: Prisma.Sql;
+  family: boolean;
+};
 
-// The rows named by the action itself, as conditions on `m`, `l` and `i`.
+// The rows named by the action itself, as conditions on `m`, `l`, `i` and `p`.
 function removedBy(removal: FamilyRemoval): Removed {
   switch (removal.reason) {
     case 'list_deleted':
@@ -34,6 +41,7 @@ function removedBy(removal: FamilyRemoval): Removed {
         members: none,
         lists: Prisma.sql`l.id = ${removal.listId}`,
         items: none,
+        products: none,
         family: false,
       };
     case 'item_removed':
@@ -41,15 +49,28 @@ function removedBy(removal: FamilyRemoval): Removed {
         members: none,
         lists: none,
         items: Prisma.sql`i.id = ${removal.itemId}`,
+        products: none,
+        family: false,
+      };
+    // The items of the lists stay, with their stored names.
+    case 'product_deleted':
+      return {
+        members: none,
+        lists: none,
+        items: none,
+        products: Prisma.sql`p.id = ${removal.productId}`,
         family: false,
       };
     default:
-      if (removal.endsFamily) return { members: all, lists: all, items: all, family: true };
+      if (removal.endsFamily) {
+        return { members: all, lists: all, items: all, products: all, family: true };
+      }
       return {
         members: Prisma.sql`m."userId" = ${removal.userId}`,
         // The same drafts that `handle_family_departure` deletes.
         lists: Prisma.sql`(l."authorId" = ${removal.userId} AND l."publishedAt" IS NULL)`,
         items: none,
+        products: none,
         family: false,
       };
   }
@@ -66,7 +87,7 @@ export async function recordFamilyRemoval(
   familyId: string,
   removal: FamilyRemoval
 ): Promise<void> {
-  const { members, lists, items, family } = removedBy(removal);
+  const { members, lists, items, products, family } = removedBy(removal);
   await tx.$executeRaw`
     WITH gone_members AS (
       SELECT m."userId" FROM family_members m WHERE m."familyId" = ${familyId} AND ${members}
@@ -85,6 +106,6 @@ export async function recordFamilyRemoval(
       (SELECT count(*) FROM family_events e WHERE e."familyId" = ${familyId} AND ${family}),
       (SELECT count(*) FROM family_notifications n JOIN family_list_ids l ON l.id = n."listId"
        WHERE l.gone OR n."recipientId" IN (SELECT "userId" FROM gone_members)),
-      (SELECT count(*) FROM products WHERE "familyId" = ${familyId} AND ${family}),
+      (SELECT count(*) FROM products p WHERE p."familyId" = ${familyId} AND ${products}),
       clock_timestamp() AT TIME ZONE 'UTC'`;
 }

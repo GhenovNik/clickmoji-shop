@@ -183,16 +183,25 @@ describe.skipIf(!url)('the marks of family removals', () => {
     await marked(family, 'list_deleted', () => anna.deleteList(lists['boris published']));
     await marked(family, 'list_deleted', () => anna.deleteList(lists['boris completed']));
     await marked(family, 'list_deleted', () => boris.deleteList(lists['boris draft']));
+    // A member who did not make the product; the items stay, so only the product is counted.
+    await marked(family, 'product_deleted', () => boris.deleteProduct('fam-jam'));
     const removal = await consentOf(() => anna.remove('boris'));
     await marked(family, 'removed', () => anna.remove('boris', removal));
     const leaving = await consentOf(() => anna.leave());
     await marked(family, 'left', () => anna.leave(leaving));
     const marks = await marksOf(family);
-    expect(marks.map(({ number }) => number)).toEqual([1, 2, 3, 4, 5, 6]);
-    expect(marks.map(({ familyEnded }) => familyEnded)).toEqual([...Array(5).fill(false), true]);
+    expect(marks.map(({ number }) => number)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(marks.map(({ familyEnded }) => familyEnded)).toEqual([...Array(6).fill(false), true]);
     // No id of a person, a list or an item and no name: only the id of the family and numbers.
     const text = JSON.stringify(marks);
-    for (const word of ['anna', 'boris', 'Общий', ...Object.values(lists), items[0].id]) {
+    for (const word of [
+      'anna',
+      'boris',
+      'Общий',
+      'fam-jam',
+      ...Object.values(lists),
+      items[0].id,
+    ]) {
       expect(text).not.toContain(word);
     }
   });
@@ -241,7 +250,9 @@ describe.skipIf(!url)('the marks of family removals', () => {
       await refuse(() => boris.deleteList(lists['anna draft'])); // not visible
       await refuse(() => anna.removeItem(lists['anna completed'], items[0].id));
       await refuse(() => anna.removeItem(lists['anna published'], 'unknown'));
-      expect(statuses).toEqual([409, 409, 403, 403, 404, 409, 404]);
+      await refuse(() => anna.deleteProduct('apple'));
+      await refuse(() => familyApi('carl').deleteProduct('fam-jam'));
+      expect(statuses).toEqual([409, 409, 403, 403, 404, 409, 404, 404, 404]);
       const consent = await consentOf(() => boris.leave());
       expect((await boris.leave(consent)).status).toBe(200);
       expect((await anna.deleteList(lists['anna draft'])).status).toBe(200);
@@ -268,6 +279,7 @@ describe.skipIf(!url)('the marks of family removals', () => {
           () => boris.deleteAccount(deletion),
           () => anna.deleteList(lists['anna draft']),
           () => anna.removeItem(lists['anna published'], items[0].id),
+          () => anna.deleteProduct('fam-jam'),
         ]) {
           expect((await run()).status).toBe(500);
         }

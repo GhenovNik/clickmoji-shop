@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { familyProductsSql, visibleProductsSql } from '@/lib/product-visibility';
 import {
-  familyProductSql,
   familyTransaction,
   isSameMembership,
   requireFamily,
@@ -164,7 +164,7 @@ export async function readFamilyList(
               'localizedImages', NULL) END
         ) ORDER BY i."createdAt", i.id)
        FROM family_items i
-       LEFT JOIN products p ON p.id = i."productId" AND ${familyProductSql(Prisma.sql`me."familyId"`)}
+       LEFT JOIN products p ON p.id = i."productId" AND ${familyProductsSql(Prisma.sql`me."familyId"`)}
        LEFT JOIN categories c ON c.id = p."categoryId"
        LEFT JOIN product_variants v ON v.id = i."variantId" AND v."productId" = p.id
        WHERE i."listId" = l.id) AS items
@@ -242,7 +242,7 @@ async function lockProducts(
 ): Promise<Map<string, CatalogueRow>> {
   const rows = await tx.$queryRaw<CatalogueRow[]>`
     SELECT p.id, p.name, p."nameEn", p."nameEs" FROM products p
-    WHERE p.id = ANY(${productIds}::text[]) AND ${familyProductSql(Prisma.sql`${familyId}`)}
+    WHERE p.id = ANY(${productIds}::text[]) AND ${visibleProductsSql({ familyId })}
     ORDER BY p.id FOR SHARE OF p`;
   return new Map(rows.map((row) => [row.id, row]));
 }

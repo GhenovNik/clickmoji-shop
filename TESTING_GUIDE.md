@@ -75,7 +75,8 @@ CI=1 npx playwright test tests/e2e/picture-import.spec.ts --project=picture-webk
 
 The family lists have a run of their own, with two browsers, a production build served twice (the switch on and off)
 and a real database. Give it a migrated database on this machine whose name ends with `_test`; it adds people and
-families, and a small catalogue when there is none:
+families, and a small catalogue when there is none. The drafts of new products come from a fake provider on port 3199, so
+nothing is paid:
 
 ```bash
 FAMILY_E2E_DATABASE_URL=postgresql://postgres@127.0.0.1:55432/clickmoji_family_test \

@@ -165,4 +165,26 @@ describe.skipIf(!url)('the marks of the site in the check of the backup', () => 
       ['families', 'family_events', 'family_members'],
     ]);
   });
+
+  it('accepts a deleted product of the family, and refuses the same loss without a mark', async () => {
+    const family = await makeFamily('anna', 'boris');
+    await h.familyProduct(family);
+    await makeList('anna', 'jam', ['fam-jam']);
+    const before = compareFamilies([], await read()).entries;
+    expect((await read()).get(family)!.rows.products).toBe(1);
+
+    const byHand = await read(
+      [],
+      [
+        `SELECT set_config('clickmoji.family_product_write', '${family}', true)`,
+        `DELETE FROM products WHERE id = 'fam-jam'`,
+      ]
+    );
+    expect(compareFamilies(before, byHand)).toMatchObject({ lost: 1, tables: ['products'] });
+
+    expect((await familyApi('boris').deleteProduct('fam-jam')).status).toBe(200);
+    const after = await read();
+    expect(after.get(family)!.rows.products).toBe(0);
+    expect(compareFamilies(before, after)).toMatchObject({ history: 0, lost: 0 });
+  });
 });

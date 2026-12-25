@@ -98,7 +98,11 @@ except that an old address of a family list says that the family lists are not a
 4. A member has "Personal / Family" above the lists. "New list" makes a draft that only its author sees; products come
    from the search in the list or from the categories, and go to that list. The address of the catalogue names it
    (`familyListId`). When it cannot be used (switched off, a guest, a former family, a completed list, a broken
-   address), the catalogue says why and adds nothing; "Catalog" there leads to the ordinary one
+   address), the catalogue says why and adds nothing; "Catalog" there leads to the ordinary one.
+   What the search does not have can be created there: the form says that the product enters the catalogue of the
+   family and that only its members see it, then the product goes to the list, and its creator may ask for a picture.
+   A product of the family has a basket in its row of the search. It asks first: the product disappears for the whole
+   family, and the lists keep its name without the picture. Any member can do this
 5. "Publish for the family" shows the list to everybody. Any member adds, notes, marks and removes; the page of the
    other follows within a few seconds
 6. "Complete" says how much is bought and by whom, and asks. A completed list is read only and stays with the family.
@@ -107,7 +111,7 @@ except that an old address of a family list says that the family lists are not a
    page. Deleting the account asks the same question; for the last member it names the end of the family
 8. Under the members the sheet has the journal: who did what and when with the shared lists, the newest first, under
    "Today", "Yesterday" and dates in the time of the device. "Show earlier" adds a page. The names of products are in
-   the language of the screen. Members have their own picture or photo there; a person who left keeps the name and has a
+   the language of the screen. A deleted product is an entry too. Members have their own picture or photo there; a person who left keeps the name and has a
    character, a deleted account has neither. After leaving, neither the journal nor the photos open
 
 The personal lists, products, favorites and history of a person are never shown to the family.

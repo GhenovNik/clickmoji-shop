@@ -321,11 +321,13 @@ export async function analyzeSmartProduct({
   productName,
   categoryId,
   categories,
+  beforeRetry,
 }: {
   apiKey: string;
   productName: string;
   categoryId?: string;
   categories: ProductCategory[];
+  beforeRetry?: () => Promise<void>;
 }) {
   if (productName.trim().length > AI_INPUT_LIMITS.MAX_PRODUCT_NAME_LENGTH) {
     throw new AiInputTooLargeError('Smart product name exceeds maximum length');
@@ -335,7 +337,7 @@ export async function analyzeSmartProduct({
   }
   const prompt = buildSmartProductPrompt({ productName, categoryId, categories });
   assertPromptWithinLimit(prompt);
-  const { text: responseText, model } = await generateGoogleText({ apiKey, prompt });
+  const { text: responseText, model } = await generateGoogleText({ apiKey, prompt, beforeRetry });
   return {
     result: parseSmartProductResponse(responseText),
     promptVersion: AI_PRODUCTS_PROMPT_VERSION,

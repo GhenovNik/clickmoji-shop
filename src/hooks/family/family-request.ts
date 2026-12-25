@@ -67,12 +67,28 @@ export async function familyRequest<T>(
     throw new FamilyRequestError('FAMILY_FAILED');
   }
   if (response.ok) return answer as T;
+  throw (
+    familyRefusal(answer, path, membership) ??
+    new FamilyRequestError('FAMILY_FAILED', null, subjectOf(path, membership))
+  );
+}
+
+const subjectOf = (path: string, membership?: string | null): FamilyRequestSubject => ({
+  membership: membership ?? null,
+  part: /^\/(lists|members)\/./.test(path),
+});
+
+/** The refusal of the family service in the body of an answer; null for any other body. */
+export function familyRefusal(
+  answer: unknown,
+  path: string,
+  membership?: string | null
+): FamilyRequestError | null {
   const code = (answer as { code?: unknown } | null)?.code;
-  throw new FamilyRequestError(
-    typeof code === 'string' && Object.hasOwn(FAMILY_ERROR_TEXT, code)
-      ? (code as FamilyErrorCode)
-      : 'FAMILY_FAILED',
+  if (typeof code !== 'string' || !Object.hasOwn(FAMILY_ERROR_TEXT, code)) return null;
+  return new FamilyRequestError(
+    code as FamilyErrorCode,
     consentQuestion(answer),
-    { membership: membership ?? null, part: /^\/(lists|members)\/./.test(path) }
+    subjectOf(path, membership)
   );
 }

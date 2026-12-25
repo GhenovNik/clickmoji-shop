@@ -22,6 +22,7 @@ import { familyKeys } from '@/lib/query-keys';
 import { FamilySwitchProvider } from '@/providers/FamilySwitch';
 import { useLists } from '@/store/lists';
 import { renderWithIntl } from '@/test/intl';
+import { productCard } from '@/test/product-cards';
 import FamilyListScreen from './FamilyListScreen';
 import FamilyListsScreen from './FamilyListsScreen';
 import FamilySheet from './FamilySheet';
@@ -747,15 +748,324 @@ describe('one family list', () => {
     await waitFor(() => expect(nav.router.push).toHaveBeenCalledWith('/lists/family/next'));
   });
 
-  it('finds only what the family search answers and offers no creation', async () => {
+  it('finds only what the family search answers', async () => {
     answers[`GET ${PATH}`] = () => ({ list: list({ state: 'draft' }) });
     answers['GET /api/family/search?q=%D1%85&locale=ru'] = () => ({ products: [] });
     show(<FamilyListScreen listId="supper" />);
     expect(await screen.findByRole('button', { name: 'Опубликовать для семьи' })).toBeVisible();
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'х' } });
-    expect(await screen.findByText('В общем каталоге такого товара нет.')).toBeVisible();
-    expect(screen.queryByRole('button', { name: /AI|ИИ|Создать/ })).toBeNull();
+    expect(await screen.findByText(NOTHING)).toBeVisible();
     expect(calls.some(({ path }) => path.startsWith('/api/search'))).toBe(false);
+  });
+});
+
+const NOTHING = 'Такого товара нет ни в общем каталоге, ни в каталоге семьи.';
+
+describe('a product of the family', () => {
+  const SEARCH = (term: string) => `GET /api/family/search?q=${encodeURIComponent(term)}&locale=ru`;
+  const CREATE = 'POST /api/family/lists/supper/products';
+  const ITEMS = 'POST /api/family/lists/supper/items';
+  const DELETE = 'DELETE /api/family/products/jam';
+  const draft = { nameRu: 'Варенье', nameEn: 'Jam', categoryId: 'dairy' };
+  const offer = { scope: 'scope-1', available: true, reason: null };
+  const jam = productCard('jam', 'Варенье', 'Jam', 'words', { ofFamily: true });
+  const NOTE = 'Товар будет сохранён в каталоге вашей семьи. Его увидят только участники семьи.';
+  const trash = () => screen.findByRole('button', { name: 'Удалить товар семьи: Варенье' });
+  const type = (value: string) =>
+    fireEvent.change(screen.getByRole('textbox', { name: 'Найти товар в каталоге' }), {
+      target: { value },
+    });
+
+  beforeEach(() => {
+    answers['GET /api/family/lists/supper'] = () => ({ list: list() });
+    answers[ITEMS] = () => ({ added: 1 });
+    answers[SEARCH('Варенье')] = () => ({ products: [] });
+    answers[CREATE] = ({ body }) =>
+      body.draft
+        ? { product: { id: 'jam', name: 'Варенье', nameEn: 'Jam' }, emojiOffer: offer }
+        : Response.json(
+            { code: 'PRODUCT_CONFIRMATION_REQUIRED', error: 'Проверьте', cards: [], draft },
+            { status: 409 }
+          );
+  });
+  async function open(term = 'Варенье') {
+    show(<FamilyListScreen listId="supper" />);
+    await screen.findByText('Товар one');
+    type(term);
+  }
+
+  it('is made from its list, after the form has named the catalogue of the family', async () => {
+    await open();
+    await press('Создать через AI');
+    expect(await screen.findByText(NOTE)).toBeVisible();
+    expect(callsTo(CREATE)).toHaveLength(1);
+    await press('Создать товар');
+    expect(await screen.findByRole('button', { name: 'Сгенерировать' })).toBeVisible();
+    const [, confirmed] = callsTo(CREATE);
+    expect(confirmed).toMatchObject({
+      membership: 'A:1',
+      body: {
+        productName: 'Варенье',
+        draft,
+        confirmation: { name: 'Варенье', rejected: [], draft },
+      },
+    });
+    expect(callsTo(ITEMS)).toMatchObject([
+      { membership: 'A:1', body: { items: [{ productId: 'jam', variantId: null }] } },
+    ]);
+    expect(calls.some(({ path }) => path.includes('/smart-create'))).toBe(false);
+    expect(screen.getByRole('textbox')).toHaveValue('');
+  });
+
+  it('gets its picture through the route of the family', async () => {
+    const PICTURE = '/api/family/products/picture';
+    answers[`POST ${PICTURE}`] = () => ({ imageUrl: 'https://utfs.io/f/jam.webp' });
+    answers[`PUT ${PICTURE}`] = () => ({ imageUrl: 'https://utfs.io/f/jam.webp' });
+    await open();
+    await press('Создать через AI');
+    await press('Создать товар');
+    await press('Сгенерировать');
+    const before = callsTo('GET /api/family/lists/supper').length;
+    await press('Сохранить картинку');
+    await waitFor(() =>
+      expect(callsTo('GET /api/family/lists/supper').length).toBeGreaterThan(before)
+    );
+    for (const method of ['POST', 'PUT']) {
+      expect(callsTo(`${method} ${PICTURE}`)).toMatchObject([
+        { membership: 'A:1', body: { scope: 'scope-1', productId: 'jam' } },
+      ]);
+    }
+  });
+
+  it('is only added again when the list did not take it', async () => {
+    answers[ITEMS] = () => refusal('FAMILY_FAILED', 500);
+    await open();
+    await press('Создать через AI');
+    await press('Создать товар');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Товар создан в каталоге семьи, но не удалось добавить его в список.'
+    );
+    answers[ITEMS] = () => ({ added: 1 });
+    await press('Повторить добавление в список');
+    expect(await screen.findByRole('button', { name: 'Сгенерировать' })).toBeVisible();
+    expect(callsTo(CREATE)).toHaveLength(2);
+    expect(callsTo(ITEMS)).toHaveLength(2);
+  });
+
+  describe('when the page turns to another target', () => {
+    // The catalogue stays the same page when only its address changes.
+    const page = () => (
+      <QueryClientProvider client={client}>
+        <FamilySwitchProvider enabled>
+          <CategoriesPage />
+        </FamilySwitchProvider>
+      </QueryClientProvider>
+    );
+    const changes = {
+      'another list': () => {
+        nav.search = new URLSearchParams('familyListId=dinner');
+      },
+      'another membership': () => {
+        answers['GET /api/family'] = () => ({ family: family('A', { membership: 'A:2' }) });
+        void client.invalidateQueries();
+      },
+    };
+    const posts = () => calls.filter(({ method }) => method === 'POST');
+    async function openCatalogue() {
+      nav.search = new URLSearchParams('familyListId=supper');
+      answers['GET /api/family/lists/dinner'] = () => ({ list: list({ id: 'dinner' }) });
+      const { rerender } = show(<CategoriesPage />);
+      await allAnswered();
+      type('Варенье');
+      return async (change: keyof typeof changes) => {
+        await act(async () => changes[change]());
+        rerender(page());
+        // The page stands on the new target; what the former one waits for has not come yet.
+        await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue(''));
+      };
+    }
+    const nothingLeft = () => {
+      expect(screen.getByRole('textbox')).toHaveValue('');
+      expect(screen.queryByText(NOTE)).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Создать товар' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Сгенерировать' })).toBeNull();
+      expect(nav.router.push).not.toHaveBeenCalled();
+    };
+
+    it.each(['another list', 'another membership'] as const)(
+      'leaves the open proposal behind: %s',
+      async (change) => {
+        const turn = await openCatalogue();
+        await press('Создать через AI');
+        expect(await screen.findByText(NOTE)).toBeVisible();
+        await turn(change);
+        await allAnswered();
+        nothingLeft();
+        expect(posts()).toHaveLength(1);
+      }
+    );
+
+    it.each(['another list', 'another membership'] as const)(
+      'takes no late answer of a creation, and adds nothing: %s',
+      async (change) => {
+        const turn = await openCatalogue();
+        await press('Создать через AI');
+        const late = Promise.withResolvers<unknown>();
+        answers[CREATE] = () => late.promise;
+        await press('Создать товар');
+        await waitFor(() => expect(callsTo(CREATE)).toHaveLength(2));
+        await turn(change);
+        late.resolve({ product: { id: 'jam', name: 'Варенье', nameEn: 'Jam' }, emojiOffer: offer });
+        await allAnswered();
+        nothingLeft();
+        // Two presses of the former target and not one addition, to this list or to the former one.
+        expect(posts().map(({ path }) => path)).toEqual(Array(2).fill(CREATE.slice(5)));
+      }
+    );
+
+    it('is not taken back to the former list by a late addition', async () => {
+      answers[SEARCH('Варенье')] = () => ({ products: [jam] });
+      const turn = await openCatalogue();
+      const late = Promise.withResolvers<unknown>();
+      answers[ITEMS] = () => late.promise;
+      fireEvent.click((await screen.findAllByRole('button', { name: /^Варенье/ }))[0]);
+      await waitFor(() => expect(callsTo(ITEMS)).toHaveLength(1));
+      await turn('another list');
+      late.resolve({ added: 1 });
+      await allAnswered();
+      nothingLeft();
+      expect(posts()).toHaveLength(1);
+    });
+
+    it('keeps what was typed before the membership was known', async () => {
+      nav.search = new URLSearchParams('familyListId=supper');
+      const known = Promise.withResolvers<unknown>();
+      answers['GET /api/family'] = () => known.promise;
+      show(<CategoriesPage />);
+      await screen.findByRole('textbox');
+      type('Варенье');
+      known.resolve({ family: family('A') });
+      await allAnswered();
+      expect(screen.getByRole('textbox')).toHaveValue('Варенье');
+    });
+  });
+
+  it('is not made instead of an existing card, and the person takes that one', async () => {
+    answers[CREATE] = () => ({ exists: true, product: { ...jam, match: 'exact' } });
+    await open();
+    await press('Создать через AI');
+    expect(await screen.findByText(/Такой товар уже есть/)).toBeVisible();
+    expect(screen.queryByText(NOTE)).toBeNull();
+    await press(/Варенье/);
+    await waitFor(() => expect(callsTo(ITEMS)).toHaveLength(1));
+  });
+
+  it('may be another one than the similar cards, but not than one of the same name', async () => {
+    answers[SEARCH('Варенье')] = () => ({ products: [jam] });
+    await open();
+    await press('Нет, это другой товар');
+    await waitFor(() => expect(callsTo(CREATE)).toHaveLength(1));
+    expect(callsTo(CREATE)[0].body.confirmation).toEqual({ name: 'Варенье', rejected: ['jam'] });
+    answers[SEARCH('Джем')] = () => ({ products: [{ ...jam, match: 'exact' }] });
+    type('Джем');
+    await trash();
+    await allAnswered();
+    expect(screen.queryByRole('button', { name: 'Нет, это другой товар' })).toBeNull();
+  });
+
+  it.each([
+    ['LIST_COMPLETED', 409, 'Список уже завершён, изменить его нельзя.'],
+    ['FAMILY_FAILED', 500, 'Не удалось выполнить действие. Попробуйте ещё раз.'],
+  ])('says why it was not made: %s', async (code, status, text) => {
+    answers[CREATE] = () => refusal(code, status);
+    await open();
+    await press('Создать через AI');
+    expect(await screen.findByText(text)).toBeVisible();
+    expect(callsTo(ITEMS)).toEqual([]);
+  });
+
+  it('hides the family when the refusal is about the membership', async () => {
+    answers[CREATE] = () => refusal('FAMILY_NOT_FOUND', 404);
+    await open();
+    answers['GET /api/family'] = () => ({ family: null });
+    await press('Создать через AI');
+    await waitFor(() => expect(screen.queryByText('Товар one')).toBeNull());
+  });
+
+  describe('its deletion', () => {
+    const apple = productCard('apple', 'Яблоко', 'Apple', 'words');
+    beforeEach(() => {
+      answers[SEARCH('Варенье')] = () => ({ products: [jam, apple] });
+    });
+
+    it('has a button in its row only, which adds nothing', async () => {
+      await open();
+      fireEvent.click(await trash());
+      expect(
+        screen.getAllByRole('button', { name: /^Удалить товар семьи/, hidden: true })
+      ).toHaveLength(1);
+      const dialog = screen.getByRole('dialog', { name: 'Удалить товар?' });
+      expect(dialog).toHaveTextContent('Варенье');
+      expect(dialog).toHaveTextContent(
+        'Товар исчезнет у всей семьи. В списках останется его название без картинки.'
+      );
+      expect((await trashHidden()).closest('button button')).toBeNull();
+      await allAnswered();
+      expect(callsTo(DELETE)).toEqual([]);
+      expect(callsTo(ITEMS)).toEqual([]);
+    });
+    const trashHidden = () =>
+      screen.findByRole('button', { name: 'Удалить товар семьи: Варенье', hidden: true });
+
+    it.each(['the button', 'Escape'])('gives the focus back after a refusal by %s', async (how) => {
+      await open();
+      fireEvent.click(await trash());
+      const dialog = screen.getByRole('dialog');
+      // A press inside of the question is not a press outside of the search.
+      fireEvent.mouseDown(dialog);
+      if (how === 'Escape') fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      else await press('Отмена');
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(await trash()).toHaveFocus();
+      expect(callsTo(DELETE)).toEqual([]);
+    });
+
+    it('takes the product out of the search and reads the list and the journal again', async () => {
+      answers[DELETE] = () => {
+        answers[SEARCH('Варенье')] = () => ({ products: [apple] });
+      };
+      await open();
+      await screen.findByRole('button', { name: /Яблоко/ });
+      const journal = familyKeys.journal('A:1');
+      client.setQueryData(journal, { pages: [], pageParams: [] });
+      const before = callsTo('GET /api/family/lists/supper').length;
+      fireEvent.click(await trash());
+      await press('Удалить');
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(screen.queryByRole('button', { name: /Варенье/ })).toBeNull();
+      expect(screen.getByRole('button', { name: /Яблоко/ })).toBeVisible();
+      expect(screen.getByRole('textbox')).toHaveFocus();
+      expect(callsTo(DELETE)).toMatchObject([{ membership: 'A:1' }]);
+      await waitFor(() =>
+        expect(callsTo('GET /api/family/lists/supper').length).toBeGreaterThan(before)
+      );
+      expect(client.getQueryState(journal)?.isInvalidated).toBe(true);
+    });
+
+    it('is refused in the question when another member was first', async () => {
+      answers[DELETE] = () => {
+        answers[SEARCH('Варенье')] = () => ({ products: [apple] });
+        return refusal('PRODUCT_NOT_FOUND', 404);
+      };
+      await open();
+      fireEvent.click(await trash());
+      await press('Удалить');
+      expect(await screen.findByRole('alert')).toHaveTextContent('Товар не найден.');
+      await press('Отмена');
+      await allAnswered();
+      expect(screen.queryByRole('button', { name: /Варенье/ })).toBeNull();
+      expect(screen.getByRole('textbox')).toHaveFocus();
+    });
   });
 });
 

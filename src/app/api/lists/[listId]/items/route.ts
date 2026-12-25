@@ -74,7 +74,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ lis
     ];
     const [visibleProducts, variants] = await Promise.all([
       prisma.product.findMany({
-        where: { id: { in: productIds }, ...visibleProductsWhere(session.user.id) },
+        where: { id: { in: productIds }, ...visibleProductsWhere({ userId: session.user.id }) },
         select: { id: true },
       }),
       variantIds.length > 0

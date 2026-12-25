@@ -13,7 +13,11 @@ import {
 } from '@/lib/product-words';
 import type { CardMatch, CardVariant, ProductCard } from '@/lib/product-card';
 import { prisma } from '@/lib/prisma';
-import { visibleProductsSql, visibleProductsWhere } from '@/lib/product-visibility';
+import {
+  visibleProductsSql,
+  visibleProductsWhere,
+  type ProductScope,
+} from '@/lib/product-visibility';
 
 export type ProductSearchResult = ProductCard;
 
@@ -93,7 +97,7 @@ function lowerName(value: Prisma.Sql) {
 async function findCandidates(
   db: SearchDb,
   terms: { text: string; index: number }[],
-  userId: string | null,
+  scope: ProductScope,
   locale: CatalogLocale
 ): Promise<Candidate[]> {
   const inSpanish = locale === 'es';
@@ -152,7 +156,7 @@ async function findCandidates(
         ${words(Prisma.sql`p.name || ' ' || p."nameEn" || ' ' || ${spanish('p', 'pd')}`)} AS words
       FROM products p
       ${spanishJoin('p', 'pd')}
-      WHERE ${visibleProductsSql(userId)}
+      WHERE ${visibleProductsSql(scope)}
       UNION ALL
       SELECT p.id, v.id, v.name, v."nameEn", v."nameEs",
         ${names('v', 'vd')}, p.name, p."nameEn", p."nameEs",
@@ -162,7 +166,7 @@ async function findCandidates(
       INNER JOIN products p ON p.id = v."productId"
       ${spanishJoin('p', 'pd')}
       ${spanishJoin('v', 'vd')}
-      WHERE ${visibleProductsSql(userId)}
+      WHERE ${visibleProductsSql(scope)}
     ),
     terms AS (
       SELECT * FROM jsonb_to_recordset(${input}::jsonb)
@@ -337,21 +341,36 @@ function rankBy(typed: string[], candidates: Candidate[], rules: NameRules): Ran
   });
 }
 
+const OF_FAMILY = { ofFamily: true } as const;
+
+/** Which of the found products belong to the family. The answer never carries the id of a family. */
+async function familyProductIds(
+  db: SearchDb,
+  familyId: string,
+  ids: Set<string>
+): Promise<Set<string>> {
+  if (ids.size === 0) return new Set();
+  const rows = await db.product.findMany({
+    where: { id: { in: [...ids] }, familyId },
+    select: { id: true },
+  });
+  return new Set(rows.map((row) => row.id));
+}
+
 /**
- * Searches the cards a user may see for several names at once; the answer keeps the order of
+ * Searches the cards a scope shows for several names at once; the answer keeps the order of
  * `terms`. Any failure rejects the whole call: a caller must never read it as "nothing found".
  */
 export async function searchManyProducts({
   terms,
-  userId,
   locale,
   db = prisma,
+  ...scope
 }: {
   terms: string[];
-  userId: string | null;
   locale: CatalogLocale;
   db?: SearchDb;
-}): Promise<ProductCard[][]> {
+} & ProductScope): Promise<ProductCard[][]> {
   const cleaned = terms.map((term) => term.normalize('NFC').toLowerCase().trim());
   const unique = [...new Set(cleaned)].filter(Boolean);
   const rankedByTerm = new Map<string, RankedCard[]>();
@@ -360,7 +379,7 @@ export async function searchManyProducts({
     const candidates = await findCandidates(
       db,
       chunk.map((text, index) => ({ text, index })),
-      userId,
+      scope,
       locale
     );
     const byTerm = new Map<number, Candidate[]>();
@@ -380,6 +399,7 @@ export async function searchManyProducts({
       ? []
       : await db.product.findMany({ where: { id: { in: [...ids] } }, select: PRODUCT_SELECT });
   const productById = new Map(rows.map((row) => [row.id, row]));
+  const ofFamily = scope.familyId ? await familyProductIds(db, scope.familyId, ids) : null;
 
   return cleaned.map((term) =>
     (rankedByTerm.get(term) ?? []).flatMap(({ productId, variantId, match }) => {
@@ -388,7 +408,7 @@ export async function searchManyProducts({
       const matchedVariant: CardVariant | null =
         product.variants.find((variant) => variant.id === variantId) ?? null;
       if (variantId && !matchedVariant) return [];
-      return [{ ...product, match, matchedVariant }];
+      return [{ ...product, match, matchedVariant, ...(ofFamily?.has(productId) && OF_FAMILY) }];
     })
   );
 }
@@ -404,10 +424,9 @@ export async function searchProducts({
   ...options
 }: {
   term: string;
-  userId: string | null;
   locale: CatalogLocale;
   db?: SearchDb;
-}): Promise<ProductCard[]> {
+} & ProductScope): Promise<ProductCard[]> {
   const [cards] = await searchManyProducts({ terms: [term], ...options });
   return cards;
 }
@@ -427,7 +446,7 @@ export async function visibleProductCards({
 }): Promise<Map<string, ProductCard>> {
   if (ids.length === 0) return new Map();
   const rows = await db.product.findMany({
-    where: { id: { in: ids }, ...visibleProductsWhere(userId) },
+    where: { id: { in: ids }, ...visibleProductsWhere({ userId }) },
     select: PRODUCT_SELECT,
   });
   return new Map(rows.map((row) => [row.id, { ...row, match: 'fuzzy', matchedVariant: null }]));

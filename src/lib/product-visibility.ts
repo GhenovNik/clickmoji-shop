@@ -1,23 +1,49 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 
 /**
- * Products a user may see: every global product plus the private ones they created.
- * Anonymous callers (userId null) see global products only.
+ * Whose products a query is about. Every caller names it.
+ *
+ * `userId`: outside a family list. The shared catalogue and the private products of this person; a
+ * null is an anonymous caller. A family product is never among them.
+ * `familyId`: in a list of this family. The shared catalogue and the products of the family; a
+ * private product of nobody, the caller included. The id comes from a checked membership.
  */
-export function visibleProductsWhere(userId: string | null | undefined): Prisma.ProductWhereInput {
-  return {
-    OR: [{ isGlobal: true }, ...(userId ? [{ createdById: userId }] : [])],
-  };
+export type ProductScope =
+  { userId: string | null | undefined; familyId?: never } | { familyId: string; userId?: never };
+
+// Prisma reads an undefined condition as no condition, so a missing family must not become one.
+function familyOf(scope: ProductScope): string | null {
+  if (!('familyId' in scope)) return null;
+  if ('userId' in scope || typeof scope.familyId !== 'string' || !scope.familyId) {
+    throw new Error('A family scope needs the id of the family');
+  }
+  return scope.familyId;
+}
+
+/** Products the scope shows, as a Prisma condition. */
+export function visibleProductsWhere(scope: ProductScope): Prisma.ProductWhereInput {
+  const familyId = familyOf(scope);
+  if (familyId !== null) return { OR: [{ isGlobal: true }, { familyId }] };
+  const { userId } = scope;
+  return { OR: [{ isGlobal: true }, ...(userId ? [{ createdById: userId }] : [])] };
 }
 
 /**
  * The same rule for raw SQL: a condition on a `products` row with the alias `p`. Change it together
  * with `visibleProductsWhere`; no other raw query writes this condition by hand.
  */
-export function visibleProductsSql(userId: string | null | undefined): Prisma.Sql {
+export function visibleProductsSql(scope: ProductScope): Prisma.Sql {
+  const familyId = familyOf(scope);
+  if (familyId !== null) return familyProductsSql(Prisma.sql`${familyId}`);
+  const { userId } = scope;
   return userId
     ? Prisma.sql`(p."isGlobal" = true OR p."createdById" = ${userId})`
     : Prisma.sql`p."isGlobal" = true`;
+}
+
+/** The rule of a family for a statement that reads the membership itself: its id is a column. */
+export function familyProductsSql(familyId: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`(p."isGlobal" = true OR p."familyId" = ${familyId})`;
 }
 
 /**
@@ -25,7 +51,7 @@ export function visibleProductsSql(userId: string | null | undefined): Prisma.Sq
  * visibility can reference another user's private product; reads must not return them.
  */
 export function visibleItemsWhere(userId: string | null | undefined): Prisma.ItemWhereInput {
-  return { product: visibleProductsWhere(userId) };
+  return { product: visibleProductsWhere({ userId }) };
 }
 
 /**
@@ -51,7 +77,7 @@ export async function visibleVariantProductIds(
 ): Promise<Map<string, string>> {
   if (variantIds.length === 0) return new Map();
   const variants = await db.productVariant.findMany({
-    where: { id: { in: variantIds }, product: visibleProductsWhere(userId) },
+    where: { id: { in: variantIds }, product: visibleProductsWhere({ userId }) },
     select: { id: true, productId: true },
   });
   return new Map(variants.map((variant) => [variant.id, variant.productId]));

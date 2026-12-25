@@ -22,6 +22,8 @@ export interface ProductCreateDraftFormProps {
   fallbackCategoryName?: string;
   /** Whether to render the name input inside this form (false when the parent already owns it). */
   showNameInput?: boolean;
+  /** Where the product will be saved, when that is not the person's own catalogue. */
+  catalogueNote?: string;
   /** Optional override for the confirm button label. */
   confirmLabel?: string;
   /** Busy state while confirming or requesting a fresh proposal. */
@@ -50,6 +52,7 @@ export function ProductCreateDraftForm({
   categoriesLoading = false,
   fallbackCategoryName,
   showNameInput = true,
+  catalogueNote,
   confirmLabel,
   busy = false,
   onConfirm,
@@ -151,6 +154,8 @@ export function ProductCreateDraftForm({
           <p className="mt-1 text-xs text-gray-500">{t('createForm.loadingCategories')}</p>
         )}
       </div>
+
+      {catalogueNote && <p className="wrap-anywhere text-gray-900">{catalogueNote}</p>}
 
       <div className="flex flex-col-reverse gap-2 sm:flex-row">
         <button type="button" onClick={onCancel} disabled={busy} className={secondaryButtonClass}>

@@ -85,12 +85,12 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)(
       const { visibleProductsWhere } = await import('./product-visibility');
       expect(
         await db.product.findFirst({
-          where: { AND: [{ id: productId }, visibleProductsWhere(otherId)] },
+          where: { AND: [{ id: productId }, visibleProductsWhere({ userId: otherId })] },
         })
       ).toBeNull();
       expect(
         await db.product.findFirst({
-          where: { AND: [{ id: productId }, visibleProductsWhere(ownerId)] },
+          where: { AND: [{ id: productId }, visibleProductsWhere({ userId: ownerId })] },
         })
       ).not.toBeNull();
     });

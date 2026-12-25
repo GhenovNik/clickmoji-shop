@@ -88,6 +88,8 @@ retries, fallback and AI response parsing, not one unit per provider attempt. Th
 budget is reserved immediately before the operation; failed generation or AI parsing compensates
 one unit before the route returns an error. A successful AI result remains charged even if product
 persistence, category matching or later list writes fail. Image reservations keep their previous attempt-based behavior and are not compensated here.
+A call of a family list or picture that the last check refuses before the provider is asked returns
+its unit and its monthly reservation (`docs/ai.md`, "The last check before a paid call").
 
 Reservation failure denies the operation without contacting the provider. Compensation is one atomic
 conditional UPDATE of the original user's original UTC-day counter (`count > 0`), not a read/modify/
@@ -546,6 +548,9 @@ The cases:
 - A mark that was written and lost again between two copies leaves a gap only when a later mark of that family exists. When it was the
   last one, its rows are missing without a mark and step 2 stops, within the first limit.
 - A family that was created and lost without a mark between two copies was in no copy.
+- When the newest copy disappears together with its record, the next run compares with an older copy and cannot notice it: the
+  state file holds only the version. A loss that only the missing copy would have shown stays unseen. Nothing detects this;
+  what to do is a decision of the curator.
 
 ### Включение копий на Mac mini
 

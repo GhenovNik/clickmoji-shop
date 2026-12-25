@@ -186,6 +186,7 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
   });
   const secretName = (other: string) => encodeURIComponent(`СЕКРЕТ-${other}`);
 
+  const press = { productName: 'Яблоко' };
   const calls: Call[] = [
     call('lists/route.ts GET', 200),
     call('lists/route.ts POST', 200, () => ({ body: { name: 'Мой' } })),
@@ -290,6 +291,27 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
         ['family/lists/[listId]/complete/route.ts POST', draft],
         ['family/lists/[listId]/again/route.ts POST', draft],
         ['family/lists/[listId]/items/[itemId]/route.ts DELETE', draftItem],
+        [
+          'family/lists/[listId]/products/route.ts POST',
+          (me: string, other: string) => ({ ...draft(me, other), body: press }),
+        ],
+        [
+          'family/lists/[listId]/products/route.ts POST',
+          (me: string, other: string) => ({ ...list(me, other), body: press }),
+        ],
+        ...(['POST', 'PUT'] as const).map(
+          (method) =>
+            [
+              `family/products/picture/route.ts ${method}`,
+              (_me: string, other: string) => ({
+                body: { scope: 'x', productId: `${other}-product` },
+              }),
+            ] as const
+        ),
+        [
+          'family/products/[productId]/route.ts DELETE',
+          (_me: string, other: string) => ({ params: { productId: `${other}-product` } }),
+        ],
         // A personal list is no family list either.
         ['family/lists/[listId]/route.ts GET', list],
         ['family/lists/[listId]/route.ts DELETE', list],
@@ -361,9 +383,9 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
     expect([await stars(), await variantStars()]).toEqual(before);
   });
 
-  // PR D of AGE-2097 brings family products into the search. Until then nobody meets one, the
-  // members included: shared-catalog-readiness.test.ts relies on these cases.
-  describe('a product of the family put in by hand', () => {
+  // Only the search of the family shows it (FR-11). Everything else a member calls answers as if it
+  // did not exist, to the members too. shared-catalog-readiness.test.ts relies on these cases.
+  describe('a product of the family', () => {
     const JAM = 'Наше варенье';
     const post = async (route: string, id: string, body: unknown) => {
       const response = await as(id, async () => (await load(route)).POST(request('POST', body)));
@@ -388,9 +410,70 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
       expect(await search('search/route.ts', id, 'Яблоко')).toContain('"apple"');
     });
 
-    it.each(['anna', 'boris'])('is not found by the search of the family of %s', async (id) => {
-      expect(JSON.parse(await search('family/search/route.ts', id, JAM))).toEqual({ products: [] });
-      expect(await search('family/search/route.ts', id, 'Яблоко')).toContain('"apple"');
+    it.each(['anna', 'boris'])('is found by the search of the family of %s', async (id) => {
+      const { products } = JSON.parse(await search('family/search/route.ts', id, JAM));
+      expect(products).toMatchObject([
+        { id: 'fam-jam', name: JAM, match: 'exact', ofFamily: true },
+      ]);
+      expect(JSON.stringify(products)).not.toMatch(/familyId|createdById/);
+      const apple = await search('family/search/route.ts', id, 'Яблоко');
+      expect(apple).toContain('"apple"');
+      expect(apple).not.toContain('ofFamily');
+    });
+
+    it('is not found by the search of another family', async () => {
+      await makeFamily('carl');
+      expect(JSON.parse(await search('family/search/route.ts', 'carl', JAM))).toEqual({
+        products: [],
+      });
+    });
+
+    it.each(['anna', 'boris', 'carl'])('is in no personal place of %s', async (id) => {
+      const handler = async (route: string) => load(route);
+      const add = await as(id, async () =>
+        (await handler('lists/[listId]/items/route.ts')).POST(
+          request('POST', { items: [{ productId: 'fam-jam' }] }),
+          { params: Promise.resolve({ listId: `${id}-list` }) }
+        )
+      );
+      expect(add.status).toBe(404);
+      expect((await post('favorites/route.ts', id, { productId: 'fam-jam' })).status).toBe(404);
+      for (const query of ['', 'categoryId=home']) {
+        const response = await as(id, async () =>
+          (await handler('products/route.ts')).GET(
+            request('GET', undefined, { path: `/api/x?${query}` })
+          )
+        );
+        const text = await response.text();
+        expect(text).toContain('"soap"');
+        expect(text).not.toContain('fam-jam');
+      }
+    });
+
+    it('is not restored from a history into a personal list', async () => {
+      await h.db.listHistoryItem.updateMany({
+        where: { history: { userId: 'anna' } },
+        data: { productId: 'fam-jam', variantId: null },
+      });
+      const response = await as('anna', async () =>
+        (await load('history/[historyId]/restore/route.ts')).POST(request('POST'), {
+          params: Promise.resolve({ historyId: 'anna-history' }),
+        })
+      );
+      expect(await response.text()).not.toContain('fam-jam');
+      expect(await h.db.item.count({ where: { productId: 'fam-jam' } })).toBe(0);
+    });
+
+    // Until PR F the import knows personal lists only: a family list is refused before the provider.
+    it.each(['anna', 'boris'])('is not reached by an import of %s into the list', async (id) => {
+      const before = await h.stateOf();
+      const { status } = await post('lists/import-text/route.ts', id, {
+        listId: shared,
+        requestId: newImportRequestId(),
+        text: JAM,
+      });
+      expect(status).toBe(404);
+      expect(await h.stateOf()).toEqual(before);
     });
 
     it.each(['anna', 'boris', 'carl'])('is not a card of the form of %s', async (id) => {
@@ -461,7 +544,12 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
           const handler = (await load(file))[method];
           const response = await as('anna', () =>
             handler(request(method, method === 'GET' ? undefined : { name: 'x', items: [] }), {
-              params: Promise.resolve({ listId: shared, itemId: 'x', userId: 'boris' }),
+              params: Promise.resolve({
+                listId: shared,
+                itemId: 'x',
+                userId: 'boris',
+                productId: 'apple',
+              }),
             })
           );
           expect([route, response.status]).toEqual([route, 503]);

@@ -11,7 +11,13 @@ const scopePattern = /^[a-f0-9-]{36}$/;
 const scopeKey = (scope: string) => `pending-emoji:scope:${scope}`;
 const attemptKey = (id: string) => `pending-emoji:attempt:${id}`;
 
-type Scope = { userId: string; ids: string[]; listId?: string };
+type Scope = {
+  userId: string;
+  ids: string[];
+  listId?: string;
+  /** The products belong to a family: the membership in which they were made. */
+  membership?: string;
+};
 
 function redisConfig() {
   const url = process.env.UPSTASH_REDIS_REST_URL;
@@ -49,7 +55,12 @@ export function pendingEmojiProviderAvailable() {
   }
 }
 
-export async function offerPendingEmoji(userId: string, ids: string[], listId?: string) {
+export async function offerPendingEmoji(
+  userId: string,
+  ids: string[],
+  listId?: string,
+  membership?: string
+) {
   const available = pendingEmojiProviderAvailable();
   if (redisConfig()) {
     try {
@@ -57,7 +68,7 @@ export async function offerPendingEmoji(userId: string, ids: string[], listId?: 
       const created = await redis(
         'SET',
         scopeKey(scope),
-        JSON.stringify({ userId, ids, listId }),
+        JSON.stringify({ userId, ids, listId, membership } satisfies Scope),
         'EX',
         SCOPE_SECONDS,
         'NX'
@@ -71,12 +82,13 @@ export async function offerPendingEmoji(userId: string, ids: string[], listId?: 
   return { scope: null, available: false, reason: available ? 'scope' : 'provider' } as const;
 }
 
-export async function readPendingEmojiScope(scope: unknown, userId: string) {
+/** `membership`: the present one, for the products of a family; a personal request names none. */
+export async function readPendingEmojiScope(scope: unknown, userId: string, membership?: string) {
   if (typeof scope !== 'string' || !scopePattern.test(scope)) return null;
   const raw = await redis<string | null>('GET', scopeKey(scope));
   if (!raw) return null;
   const record: Scope = JSON.parse(raw);
-  if (record.userId !== userId) return null;
+  if (record.userId !== userId || record.membership !== membership) return null;
   if (record.listId) {
     const list = await prisma.list.findUnique({
       where: { id: record.listId, userId },
@@ -89,7 +101,7 @@ export async function readPendingEmojiScope(scope: unknown, userId: string) {
 
 export function pendingEmojiWhere(userId: string, scopedIds?: string[]) {
   return {
-    ...visibleProductsWhere(userId),
+    ...visibleProductsWhere({ userId }),
     emojiPending: true,
     ...(scopedIds && { createdById: userId, id: { in: scopedIds }, imageUrl: null }),
   };

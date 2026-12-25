@@ -163,12 +163,3 @@ export async function requireList(
   if (!list) throw new FamilyError('FAMILY_NOT_FOUND');
   return list;
 }
-
-/**
- * Products a family list accepts and shows: the shared catalogue and the products of this family,
- * never a private product of a member, the own one included. A condition on `products` with the
- * alias `p`.
- */
-export function familyProductSql(familyId: Prisma.Sql): Prisma.Sql {
-  return Prisma.sql`(p."isGlobal" = true OR p."familyId" = ${familyId})`;
-}
