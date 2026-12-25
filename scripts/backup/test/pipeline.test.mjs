@@ -1081,6 +1081,12 @@ process.exit(r.status ?? 1);
     assert.equal(rejected.exit, EXIT.suspicious);
     assert.equal(existsSync(path.join(sandbox.backupDir, aName)), true);
     assert.equal(existsSync(path.join(sandbox.backupDir, bName)), true);
+    // Recovery must not need another successful publication to resolve the interrupted one.
+    assert.equal(existsSync(path.join(sandbox.backupDir, crashName)), false);
+    assert.equal(
+      existsSync(path.join(sandbox.backupDir, 'meta', `.partial-${crashName}.json`)),
+      false
+    );
 
     // Next healthy run D succeeds: retention keeps D and B, prunes A, and C does not displace B.
     const next = await runWithFake(sandbox, db, { FAKE_COUNTS: '{"a":100,"b":100}' }, NOW);
@@ -1124,7 +1130,7 @@ process.exit(r.status ?? 1);
     assert.equal(existsSync(path.join(sandbox.backupDir, aName)), false);
   });
 
-  it('encryption transition purges orphaned unencrypted dumps immediately while preserving accepted unencrypted copies until confirmed (B1/B2)', async () => {
+  it('encryption transition refuses a plaintext dump without a record and preserves all copies (B1/B2)', async () => {
     const oldPlain = seedBackups(sandbox.backupDir, 2, {
       startDay: 2,
       encrypted: false,
@@ -1137,14 +1143,9 @@ process.exit(r.status ?? 1);
       BACKUP_ENCRYPT: '1',
       FAKE_COUNTS: '{"a":100,"b":100}',
     });
-    assert.equal(res.ok, true);
-    assert.equal(res.waitingForConfirmation, true);
-    assert.equal(existsSync(path.join(sandbox.backupDir, orphanPlain)), false, 'orphan purged');
-    assert.deepEqual(
-      listCopies(sandbox.backupDir).sort(),
-      [...oldPlain, NEW_NAME].sort(),
-      'accepted unencrypted copies kept until operator confirmation'
-    );
+    assert.equal(res.exit, EXIT.failed);
+    assert.deepEqual(readDockerLog(sandbox), []);
+    assert.deepEqual(listCopies(sandbox.backupDir), [...oldPlain, orphanPlain].sort());
   });
 
   it('B3: checks exact physical temporary and final paths (including metadata) against /backups/* with targeted negations', async () => {
