@@ -303,6 +303,9 @@ The following names match the fixtures used in the local checks.
 | `queue_replace_test`      | `src/lib/services/emoji-queue-replace.integration.test.ts`     |
 | `repair_fixture_test`     | `src/lib/services/catalog-image-repair.integration.test.ts`    |
 
+`src/lib/variant-owner-column.integration.test.ts` applies a migration to databases that it creates beside the one of
+`INTEGRATION_DATABASE_URL` and removes again. It needs a user with `CREATEDB` and PostgreSQL 17 tools on PATH.
+
 The queue reconciliation cases pass `--check-catalog` explicitly. A plain CLI preview
 ignores the database URL.
 
