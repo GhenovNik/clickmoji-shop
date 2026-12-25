@@ -24,6 +24,8 @@ type UploadEmojiImageOptions = {
   imageBuffer: Buffer;
   productName?: string;
   utapi?: UTApi;
+  /** Asked after the picture is normalized, right before the upload; refuses by throwing. */
+  beforeUpload?: () => Promise<void>;
 };
 
 function getProvider(value?: string): EmojiProvider {
@@ -79,7 +81,7 @@ export async function uploadNormalizedEmojiImage({
   imageBuffer,
   productName,
   utapi = new UTApi(),
-}: UploadEmojiImageOptions) {
+}: Omit<UploadEmojiImageOptions, 'beforeUpload'>) {
   const fileName = emojiFileName(productName);
   const file = new File([new Uint8Array(imageBuffer)], fileName, { type: NORMALIZED_EMOJI_MIME });
   const uploadResult = await utapi.uploadFiles(file);
@@ -103,9 +105,11 @@ export async function uploadEmojiImage({
   imageBuffer,
   productName,
   utapi,
+  beforeUpload,
 }: UploadEmojiImageOptions) {
   // Every stored emoji is normalized: no white field, the same margins, a fixed 256 WebP.
   const normalized = await normalizeEmojiImage(imageBuffer);
+  if (beforeUpload) await beforeUpload();
   return uploadNormalizedEmojiImage({ imageBuffer: normalized, productName, utapi });
 }
 
