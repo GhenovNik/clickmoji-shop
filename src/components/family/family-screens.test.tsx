@@ -19,7 +19,8 @@ import type { FamilyView } from '@/lib/family/membership';
 import type { FamilyNotice } from '@/lib/family/notifications';
 import { forgetInvitation, pendingInvitation } from '@/lib/family/pending-invitation';
 import { invitationLink, invitationToken, MEMBERSHIP_HEADER } from '@/lib/family/protocol';
-import { familyKeys } from '@/lib/query-keys';
+import { adoptFamily } from '@/hooks/family/useFamily';
+import { familyKeys, queryKeys } from '@/lib/query-keys';
 import { FamilySwitchProvider } from '@/providers/FamilySwitch';
 import { useLists } from '@/store/lists';
 import { renderWithIntl } from '@/test/intl';
@@ -225,6 +226,43 @@ describe('the switch is off', () => {
     await act(() => client.invalidateQueries());
     await waitFor(() => expect(screen.queryByRole('button', { name: /Моя семья/ })).toBeNull());
     expect(client.getQueriesData({ queryKey: familyKeys.data })).toEqual([]);
+  });
+
+  // KB#3593 N2.
+  it('drops the whole memory of the family, and a late answer brings nothing back', async () => {
+    let answerRead = (_value: unknown) => {};
+    let answerChange = (_value: unknown) => {};
+    show(<ListsPage />);
+    await screen.findByRole('link', { name: 'Семья' });
+    client.setQueryData(familyKeys.list('A:1', 'supper'), list());
+    const reading = client
+      .fetchQuery({
+        queryKey: familyKeys.lists('A:1'),
+        queryFn: () => new Promise((resolve) => (answerRead = resolve)),
+      })
+      .catch(() => 'cancelled');
+    const changing = new Promise((resolve) => (answerChange = resolve)).then(() =>
+      adoptFamily(client, family('B'))
+    );
+    const kept = () => client.getQueriesData({ queryKey: familyKeys.all });
+    expect(client.getQueryData(familyKeys.mine)).toMatchObject({ membership: 'A:1' });
+
+    answers['GET /api/family'] = () => refusal('FAMILY_OFF', 503);
+    await act(() => client.invalidateQueries({ queryKey: familyKeys.mine }));
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Семья' })).toBeNull());
+    expect(kept().filter(([, data]) => data !== undefined)).toEqual([]);
+
+    await act(async () => {
+      answerRead([summary]);
+      answerChange(undefined);
+      await Promise.all([reading, changing]);
+    });
+    await allAnswered();
+    expect(kept().filter(([, data]) => data !== undefined)).toEqual([]);
+    expect(screen.queryByRole('link', { name: 'Семья' })).toBeNull();
+    // The personal lists stay where they are, on the screen and in the memory.
+    expect(screen.getByText('Мой')).toBeVisible();
+    expect(client.getQueryData(queryKeys.lists())).toHaveLength(1);
   });
 
   it('asks nothing for a guest', async () => {
