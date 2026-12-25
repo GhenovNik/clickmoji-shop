@@ -290,6 +290,14 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
       body: { ids: [`${other}-notification`] },
     })),
     call('family/search/route.ts GET', 200, (_me, other) => ({ query: `q=${secretName(other)}` })),
+    call('family/lists/[listId]/import/route.ts POST', 200, (_me, other) => ({
+      params: { listId: shared },
+      body: {
+        requestId: newImportRequestId(),
+        text: `SECRET-${other} product\nЯблоко`,
+        choices: [{ line: 0, pick: { productId: `${other}-product`, variantId: null } }],
+      },
+    })),
     // The private product of nobody enters a family list, the own one included.
     call('family/lists/[listId]/items/route.ts POST', 404, (_me, other) => ({
       params: { listId: shared },
@@ -332,6 +340,16 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
           'family/products/[productId]/route.ts DELETE',
           (_me: string, other: string) => ({ params: { productId: `${other}-product` } }),
         ],
+        ...[draft, list].map(
+          (target) =>
+            [
+              'family/lists/[listId]/import/route.ts POST',
+              (me: string, other: string) => ({
+                ...target(me, other),
+                body: { requestId: newImportRequestId(), text: 'Яблоко' },
+              }),
+            ] as const
+        ),
         // A personal list is no family list either.
         ['family/lists/[listId]/route.ts GET', list],
         ['family/lists/[listId]/route.ts DELETE', list],
@@ -378,7 +396,7 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
         expect(text, route).toContain(`СЕКРЕТ-${me}`);
       }
       // The import repeats the line the caller typed; everything else shows nothing at all.
-      const typed = route.startsWith('lists/import-text');
+      const typed = /import(-text)?\/route/.test(route);
       expect(text, route).not.toMatch(typed ? new RegExp(`"${other}-|${other}@`) : secrets);
       // The path of a photo carries its token: only the family gets it, and no other answer.
       if (!route.startsWith('family/')) expect(text, route).not.toContain(photoToken(other));
@@ -484,15 +502,34 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
       expect(await h.db.item.count({ where: { productId: 'fam-jam' } })).toBe(0);
     });
 
-    // Until PR F the import knows personal lists only: a family list is refused before the provider.
-    it.each(['anna', 'boris'])('is not reached by an import of %s into the list', async (id) => {
+    /** An import of the product by its name into the shared list, through both routes. */
+    const importJam = (id: string) => familyApi(id).importText(shared, jamPress());
+    const jamPress = () => ({ requestId: newImportRequestId(), text: JAM });
+
+    it.each(['anna', 'boris'])('is imported by %s into the list of the family', async (id) => {
+      const { status, body } = await importJam(id);
+      expect([status, body.results.added]).toMatchObject([200, [{ id: 'fam-jam' }]]);
+      expect(await h.db.familyItem.count({ where: { listId: shared, productId: 'fam-jam' } })).toBe(
+        1
+      );
+    });
+
+    it('is never imported by an outsider or a former member, by either route', async () => {
+      const { body } = await familyApi('boris').leave();
+      expect((await familyApi('boris').leave(body.consent)).status).toBe(200);
       const before = await h.stateOf();
-      const { status } = await post('lists/import-text/route.ts', id, {
-        listId: shared,
-        requestId: newImportRequestId(),
-        text: JAM,
-      });
-      expect(status).toBe(404);
+      for (const id of ['boris', 'carl']) {
+        const refused = await importJam(id);
+        expect([refused.status, refused.body.code]).toEqual([404, 'FAMILY_NOT_FOUND']);
+      }
+      // The personal route knows no family list, not even for a member.
+      for (const id of ['anna', 'boris', 'carl']) {
+        const { status } = await post('lists/import-text/route.ts', id, {
+          ...jamPress(),
+          listId: shared,
+        });
+        expect(status).toBe(404);
+      }
       expect(await h.stateOf()).toEqual(before);
     });
 

@@ -38,11 +38,19 @@ export function FamilySwitchProvider({
   const [refused, setRefused] = useState(false);
   const turnOff = useCallback(() => setRefused(true), []);
   const client = useQueryClient();
-  // Here and not in the family part: that has left the screen by now and can clear nothing.
+  // Here and not in the family part: that has left the screen by now and can clear nothing. A change
+  // that began before the refusal still has its answer to come and may put the family back, so the
+  // cache is watched for as long as the page is open.
   useEffect(() => {
     if (!refused) return;
-    void client.cancelQueries({ queryKey: familyKeys.data });
-    client.removeQueries({ queryKey: familyKeys.data });
+    const family = { queryKey: familyKeys.all };
+    void client.cancelQueries(family);
+    client.removeQueries(family);
+    return client.getQueryCache().subscribe(({ query }) => {
+      if (query.queryKey[0] === familyKeys.all[0] && query.state.data !== undefined) {
+        client.removeQueries({ queryKey: query.queryKey, exact: true });
+      }
+    });
   }, [client, refused]);
   const value = useMemo(
     () => ({ enabled: enabled && !refused, refused, turnOff }),

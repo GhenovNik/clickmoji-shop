@@ -258,8 +258,8 @@ email.
 ### `GET /api/family/notifications`
 
 - Auth: family member; the membership and the notifications are read in one statement
-- Response: `{ notifications, unread }`. `unread` counts all unread ones of the caller. `notifications` has up to 20, the newest
-  first: the unread ones, and for a day after reading the read ones. When there are more, the unread ones stay. One has
+- Response: `{ notifications, unread }`. `unread` counts all unread ones of the caller. `notifications` has up to 20: the unread ones
+  first, then those read within the last day, each part with the newest first. One has
   `id`, `event` (`list_published` or `list_completed`), `at` (milliseconds), `unread`, `list` (`id`, `name`), `actor`, `assignee`
   (of a published list), `bought` (`{ count, total }`) and `buyers` (of a completed list)
 - Notes: reads only and marks nothing
@@ -336,6 +336,17 @@ email.
   and the products of the family. The membership and the list are checked before the AI is called and again under the lock when
   saving; a refusal (`FAMILY_NOT_FOUND`, `LIST_COMPLETED`) never makes a personal or a shared product, also for an administrator.
   The product is not on the list yet: adding it is the ordinary request
+
+### `POST /api/family/lists/:listId/import`
+
+- Auth: family member; a draft only its author
+- Body and response: as [`POST /api/lists/import-text`](#post-apilistsimport-text) without `listId`, with its limits, budget and
+  answers about a step
+- Notes: the lines are compared with the shared catalogue and the products of the family; a card of anything else is not
+  accepted. A new product is one of the family. `FAMILY_NOT_FOUND`, also for the id of a personal list, and `LIST_COMPLETED`
+  are the whole answer and write nothing, also for an administrator; there is no fallback to a personal list. When the list is completed while
+  the AI answers, rows that were added stay in the answer and the other lines are `unavailable`. `400` when a line with its
+  note is longer than 1000 characters. Repeats and copies: "Repeating an import" in `docs/ai.md`
 
 ### `POST|PUT /api/family/products/picture`
 

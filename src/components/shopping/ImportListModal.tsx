@@ -4,8 +4,10 @@ import { ListChecks, Loader2, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { ImportRequestError, useImportListText } from '@/hooks/useListMutations';
+import { ImportSearchContext, type ImportPlace } from '@/hooks/import-place';
 import { usePictureText } from '@/hooks/usePictureText';
 import type { Locale } from '@/i18n/config';
+import { cn } from '@/lib/utils';
 import { PendingEmojiActions } from '@/components/products/PendingEmojiActions';
 import Modal, { ModalBody, ModalFooter } from '@/components/ui/Modal';
 import {
@@ -45,6 +47,8 @@ interface ImportListModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess?: () => void;
+  /** A list that is not a personal one; the window belongs to it for as long as it is mounted. */
+  place?: ImportPlace;
 }
 
 type Report = {
@@ -128,6 +132,7 @@ export default function ImportListModal({
   isOpen,
   onClose,
   onSuccess,
+  place,
 }: ImportListModalProps) {
   const [text, setText] = useState('');
   // Null while the person is at the text; `former` keeps what was done with its lines till then.
@@ -145,7 +150,7 @@ export default function ImportListModal({
   const requestIds = useRef(new Map<string, { id: string; lost?: true }>());
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const heading = useRef<HTMLParagraphElement>(null);
-  const importMutation = useImportListText();
+  const importMutation = useImportListText(place);
   const isImporting = importMutation.isPending;
   const t = useTranslations('lists');
   const tCommon = useTranslations('common');
@@ -376,12 +381,17 @@ export default function ImportListModal({
   const isLost =
     lostRequest !== null && (!!report || lostRequest === JSON.stringify(stepOf(toSend)));
 
+  // With large text on a narrow screen the buttons go one below the other. This and the class of the
+  // panel below are of a family window only: the personal one keeps its look.
+  const footer = place ? 'flex flex-wrap gap-3 [&>button]:basis-auto' : 'flex gap-3';
+  const targetNote = place && <p className="text-sm text-gray-700 wrap-anywhere">{place.target}</p>;
+
   return (
     <Modal
       label={t('importModal.title')}
       onClose={handleClose}
       closeDisabled={isImporting}
-      className="max-w-2xl"
+      className={cn('max-w-2xl', place && 'modal-panel-large-text')}
     >
       <div className="modal-header flex justify-between items-center">
         <h2 className="text-2xl font-bold text-gray-900">{t('importModal.title')}</h2>
@@ -409,28 +419,31 @@ export default function ImportListModal({
                 {t('importModal.outcomeUnknown')}
               </p>
             )}
-            <ImportPreview
-              rows={shown}
-              selected={toSend.length}
-              onlyIngredients={onlyIngredients}
-              disabled={busy}
-              heading={heading}
-              onOnlyIngredients={(on) => {
-                setError('');
-                setOnlyIngredients(on);
-              }}
-              onBack={handleBack}
-              onChange={(key, change) =>
-                changeRows((current) =>
-                  current.map((row) =>
-                    row.key === key ? { ...row, unsure: undefined, ...change } : row
+            {targetNote}
+            <ImportSearchContext value={place?.search ?? null}>
+              <ImportPreview
+                rows={shown}
+                selected={toSend.length}
+                onlyIngredients={onlyIngredients}
+                disabled={busy}
+                heading={heading}
+                onOnlyIngredients={(on) => {
+                  setError('');
+                  setOnlyIngredients(on);
+                }}
+                onBack={handleBack}
+                onChange={(key, change) =>
+                  changeRows((current) =>
+                    current.map((row) =>
+                      row.key === key ? { ...row, unsure: undefined, ...change } : row
+                    )
                   )
-                )
-              }
-              onDivide={handleDivide}
-            />
+                }
+                onDivide={handleDivide}
+              />
+            </ImportSearchContext>
           </ModalBody>
-          <ModalFooter className="flex gap-3">
+          <ModalFooter className={footer}>
             <button
               type="button"
               onClick={handleClose}
@@ -484,6 +497,7 @@ export default function ImportListModal({
                 onLanguage={setChosenLanguage}
                 onFile={readPicture}
                 onCancel={picture.cancel}
+                wraps={!!place}
               />
               {error && (
                 <p role="alert" className="text-red-500 text-sm mt-2">
@@ -505,7 +519,7 @@ export default function ImportListModal({
               </ul>
             </div>
           </ModalBody>
-          <ModalFooter className="flex gap-3">
+          <ModalFooter className={footer}>
             <button type="button" onClick={handleClose} className={cancelButton}>
               {t('importModal.cancel')}
             </button>
@@ -571,6 +585,10 @@ export default function ImportListModal({
                 <h3 className="font-semibold text-gray-900">
                   {t('importModal.unresolvedTitle', { count: lines.length })}
                 </h3>
+                {targetNote}
+                {place && drafts.length > 0 && (
+                  <p className="text-sm text-gray-700">{place.catalogue}</p>
+                )}
                 <ul className="space-y-3">
                   {lines.map((line) => (
                     <ImportLineIssue
@@ -630,6 +648,8 @@ export default function ImportListModal({
                           offer={item.offer}
                           productId={item.id}
                           name={item.name}
+                          place={place?.pictures}
+                          onSaved={place?.onPictureSaved}
                         />
                       )}
                     </li>

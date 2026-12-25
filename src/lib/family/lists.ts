@@ -204,12 +204,21 @@ function changeList<T>(caller: FamilyCaller, listId: string, run: ListWork<T>): 
   });
 }
 
-/** Changes the items of a list that is still open. A draft is the author's own and has no events. */
-function changeItems<T>(caller: FamilyCaller, listId: string, run: ListWork<T>): Promise<T> {
+function changeOpenList<T>(caller: FamilyCaller, listId: string, run: ListWork<T>): Promise<T> {
   return changeList(caller, listId, async (tx, access, list) => {
     if (list.completedAt) throw new FamilyError('LIST_COMPLETED');
+    return run(tx, access, list);
+  });
+}
+
+const touchList = (tx: Tx, listId: string) =>
+  tx.familyList.update({ where: { id: listId }, data: { updatedAt: new Date() } });
+
+/** Changes the items of a list that is still open. A draft is the author's own and has no events. */
+function changeItems<T>(caller: FamilyCaller, listId: string, run: ListWork<T>): Promise<T> {
+  return changeOpenList(caller, listId, async (tx, access, list) => {
     const result = await run(tx, access, list);
-    await tx.familyList.update({ where: { id: listId }, data: { updatedAt: new Date() } });
+    await touchList(tx, listId);
     return result;
   });
 }
@@ -283,40 +292,54 @@ const unique = (ids: (string | null)[]) => [...new Set(ids.filter((id): id is st
 // Items of one batch keep the order in which they were chosen.
 const inOrder = (start: number, index: number) => new Date(start + index);
 
+/**
+ * Writes the items with the names of their products and the journal entries; for a list that the
+ * transaction has locked and found open.
+ */
+export async function insertFamilyItems(
+  tx: Tx,
+  access: FamilyAccess,
+  list: LockedList,
+  items: NewFamilyItem[]
+): Promise<void> {
+  const products = await lockProducts(tx, access.familyId, unique(items.map((i) => i.productId)));
+  const variants = await lockVariants(tx, unique(items.map((i) => i.variantId)));
+  const start = Date.now();
+  const rows = items.map(({ productId, variantId, note }, index) => {
+    const product = products.get(productId);
+    if (!product) throw new FamilyError('PRODUCT_NOT_FOUND');
+    const variant = variantId ? variants.get(variantId) : undefined;
+    if (variantId && variant?.productId !== productId) throw new FamilyError('VARIANT_MISMATCH');
+    return {
+      listId: list.id,
+      productId,
+      variantId,
+      productName: product.name,
+      productNameEn: product.nameEn,
+      productNameEs: product.nameEs,
+      variantName: variant?.name ?? null,
+      variantNameEn: variant?.nameEn ?? null,
+      variantNameEs: variant?.nameEs ?? null,
+      note,
+      addedById: access.userId,
+      createdAt: inOrder(start, index),
+    };
+  });
+  await tx.familyItem.createMany({ data: rows });
+  await recordItemEvents(tx, access, list, 'item_added', rows);
+  await touchList(tx, list.id);
+}
+
 /** Adds the whole batch or nothing. The same product may be added again with another note. */
 export async function addFamilyItems(
   caller: FamilyCaller,
   listId: string,
   items: NewFamilyItem[]
 ): Promise<number> {
-  return changeItems(caller, listId, async (tx, access, list) => {
-    const products = await lockProducts(tx, access.familyId, unique(items.map((i) => i.productId)));
-    const variants = await lockVariants(tx, unique(items.map((i) => i.variantId)));
-    const start = Date.now();
-    const rows = items.map(({ productId, variantId, note }, index) => {
-      const product = products.get(productId);
-      if (!product) throw new FamilyError('PRODUCT_NOT_FOUND');
-      const variant = variantId ? variants.get(variantId) : undefined;
-      if (variantId && variant?.productId !== productId) throw new FamilyError('VARIANT_MISMATCH');
-      return {
-        listId,
-        productId,
-        variantId,
-        productName: product.name,
-        productNameEn: product.nameEn,
-        productNameEs: product.nameEs,
-        variantName: variant?.name ?? null,
-        variantNameEn: variant?.nameEn ?? null,
-        variantNameEs: variant?.nameEs ?? null,
-        note,
-        addedById: access.userId,
-        createdAt: inOrder(start, index),
-      };
-    });
-    await tx.familyItem.createMany({ data: rows });
-    await recordItemEvents(tx, access, list, 'item_added', rows);
-    return rows.length;
-  });
+  await changeOpenList(caller, listId, (tx, access, list) =>
+    insertFamilyItems(tx, access, list, items)
+  );
+  return items.length;
 }
 
 const ITEM_FIELDS = {

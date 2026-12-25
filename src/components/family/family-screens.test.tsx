@@ -19,7 +19,9 @@ import type { FamilyView } from '@/lib/family/membership';
 import type { FamilyNotice } from '@/lib/family/notifications';
 import { forgetInvitation, pendingInvitation } from '@/lib/family/pending-invitation';
 import { invitationLink, invitationToken, MEMBERSHIP_HEADER } from '@/lib/family/protocol';
-import { familyKeys } from '@/lib/query-keys';
+import { adoptFamily } from '@/hooks/family/useFamily';
+import { LOCALIZED_API_ERROR_HEADER, LOCALIZED_API_ERROR_VALUE } from '@/lib/api-error-source';
+import { familyKeys, queryKeys } from '@/lib/query-keys';
 import { FamilySwitchProvider } from '@/providers/FamilySwitch';
 import { useLists } from '@/store/lists';
 import { renderWithIntl } from '@/test/intl';
@@ -225,6 +227,43 @@ describe('the switch is off', () => {
     await act(() => client.invalidateQueries());
     await waitFor(() => expect(screen.queryByRole('button', { name: /Моя семья/ })).toBeNull());
     expect(client.getQueriesData({ queryKey: familyKeys.data })).toEqual([]);
+  });
+
+  // KB#3593 N2.
+  it('drops the whole memory of the family, and a late answer brings nothing back', async () => {
+    let answerRead = (_value: unknown) => {};
+    let answerChange = (_value: unknown) => {};
+    show(<ListsPage />);
+    await screen.findByRole('link', { name: 'Семья' });
+    client.setQueryData(familyKeys.list('A:1', 'supper'), list());
+    const reading = client
+      .fetchQuery({
+        queryKey: familyKeys.lists('A:1'),
+        queryFn: () => new Promise((resolve) => (answerRead = resolve)),
+      })
+      .catch(() => 'cancelled');
+    const changing = new Promise((resolve) => (answerChange = resolve)).then(() =>
+      adoptFamily(client, family('B'))
+    );
+    const kept = () => client.getQueriesData({ queryKey: familyKeys.all });
+    expect(client.getQueryData(familyKeys.mine)).toMatchObject({ membership: 'A:1' });
+
+    answers['GET /api/family'] = () => refusal('FAMILY_OFF', 503);
+    await act(() => client.invalidateQueries({ queryKey: familyKeys.mine }));
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Семья' })).toBeNull());
+    expect(kept().filter(([, data]) => data !== undefined)).toEqual([]);
+
+    await act(async () => {
+      answerRead([summary]);
+      answerChange(undefined);
+      await Promise.all([reading, changing]);
+    });
+    await allAnswered();
+    expect(kept().filter(([, data]) => data !== undefined)).toEqual([]);
+    expect(screen.queryByRole('link', { name: 'Семья' })).toBeNull();
+    // The personal lists stay where they are, on the screen and in the memory.
+    expect(screen.getByText('Мой')).toBeVisible();
+    expect(client.getQueryData(queryKeys.lists())).toHaveLength(1);
   });
 
   it('asks nothing for a guest', async () => {
@@ -1839,5 +1878,151 @@ describe('the deletion of an account of a member', () => {
     await waitFor(() => expect(callsTo('DELETE /api/users/boris')).toHaveLength(3));
     expect(callsTo('DELETE /api/users/boris').at(-1)?.body).toEqual({ familyConsent: 'yes' });
     expect(alert).not.toHaveBeenCalled();
+  });
+});
+
+// FR-14. The window is the personal one; its own rules are tested in src/components/shopping.
+describe('the import into a family list', () => {
+  const IMPORT = 'POST /api/family/lists/supper/import';
+  const results = (more: object = {}) => ({
+    results: {
+      added: [{ id: 'apple', name: 'Яблоко', category: 'Фрукты' }],
+      created: [],
+      unresolved: [],
+      ...more,
+    },
+  });
+  const refused = (code: string, status: number, error: string) =>
+    Response.json(
+      { error, code },
+      { status, headers: { [LOCALIZED_API_ERROR_HEADER]: LOCALIZED_API_ERROR_VALUE } }
+    );
+  const window_ = () => screen.queryByRole('dialog', { name: 'Импорт списка' });
+  const review = async (text: string) => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Импорт из текста' }));
+    fireEvent.change(within(window_()!).getByRole('textbox'), { target: { value: text } });
+    await press('Проверить строки');
+  };
+
+  beforeEach(() => {
+    answers['GET /api/family/lists/supper'] = () => ({ list: list() });
+    answers = new Proxy(answers, {
+      get: (known, key: string) =>
+        known[key] ??
+        (key.startsWith('GET /api/family/search?') ? () => ({ products: [] }) : undefined),
+    });
+  });
+
+  it('names the family and the list before anything is sent, and asks the family only', async () => {
+    show(<FamilyListScreen listId="supper" />);
+    // The second line is of several names, so the window asks for the cards of the whole line.
+    await review('Яблоко\nСоль, морская');
+    await waitFor(() =>
+      expect(calls.some(({ path }) => path.startsWith('/api/family/search?'))).toBe(true)
+    );
+    await allAnswered();
+    expect(
+      within(window_()!).getByText('Товары добавятся в список «На ужин» семьи «Семья A».')
+    ).toBeVisible();
+    expect(callsTo(IMPORT)).toEqual([]);
+
+    answers[IMPORT] = () => results();
+    answers['GET /api/family/lists/supper'] = () => ({ list: list({ items: [item('new')] }) });
+    await press('Импортировать');
+    expect(await screen.findByText('Импорт завершён!')).toBeVisible();
+    expect(callsTo(IMPORT)).toMatchObject([
+      { membership: 'A:1', body: { text: expect.stringMatching(/^Яблоко\nСоль/) } },
+    ]);
+    // The list behind the window is read again.
+    expect(await screen.findByText('Товар new')).toBeInTheDocument();
+    expect(
+      calls.map(({ path }) => path).filter((path) => /^\/api\/(search|lists)/.test(path))
+    ).toEqual([]);
+    for (const { membership } of calls.filter(({ path }) => path.includes('/search?'))) {
+      expect(membership).toBe('A:1');
+    }
+  });
+
+  it('opens from an empty list, and its report stays when the first rows arrive', async () => {
+    answers['GET /api/family/lists/supper'] = () => ({ list: list({ items: [], itemCount: 0 }) });
+    show(<FamilyListScreen listId="supper" />);
+    await review('Яблоко\nТархун');
+    const draft = { nameRu: 'Тархун', nameEn: 'Tarragon', categoryId: 'home' };
+    answers[IMPORT] = () =>
+      results({
+        unresolved: [
+          { line: 1, text: 'Тархун', name: 'Тархун', kind: 'new', cards: [], rejected: [], draft },
+        ],
+      });
+    answers['GET /api/family/lists/supper'] = () => ({ list: list() });
+    await press('Импортировать');
+    expect(await screen.findByText('Товар one')).toBeInTheDocument();
+    const report = within(window_()!);
+    expect(report.getByText('Тархун')).toBeVisible();
+    // Before a product is created, the window says whose it will be.
+    expect(report.getByText(/в каталоге вашей семьи/)).toBeVisible();
+    expect(report.getByText(/списо?к «На ужин» семьи «Семья A»/)).toBeVisible();
+  });
+
+  it('is not there for a completed list', async () => {
+    answers['GET /api/family/lists/supper'] = () => ({ list: list({ state: 'completed' }) });
+    show(<FamilyListScreen listId="supper" />);
+    expect(await screen.findByText('Товар one')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Импорт из текста' })).toBeNull();
+  });
+
+  it.each([
+    ['another membership', 'A:2', 'supper'],
+    ['another list', 'A:1', 'breakfast'],
+  ])('leaves the window with %s, and a late answer goes nowhere', async (_name, next, listId) => {
+    let answer = (_value: unknown) => {};
+    answers['GET /api/family/lists/breakfast'] = () => ({
+      list: list({ id: 'breakfast', name: 'Завтрак' }),
+    });
+    answers[IMPORT] = () => new Promise((resolve) => (answer = resolve));
+    const { rerender } = show(<FamilyListScreen listId="supper" />);
+    await review('Тайна прежней семьи');
+    await press('Импортировать');
+    await waitFor(() => expect(callsTo(IMPORT)).toHaveLength(1));
+
+    answers['GET /api/family'] = () => ({ family: family('A', { membership: next }) });
+    rerender(
+      <QueryClientProvider client={client}>
+        <FamilySwitchProvider enabled>
+          <FamilyListScreen listId={listId} />
+        </FamilySwitchProvider>
+      </QueryClientProvider>
+    );
+    await act(() => client.invalidateQueries({ queryKey: familyKeys.mine }));
+    await waitFor(() => expect(window_()).toBeNull());
+    await act(async () => answer(results()));
+    await allAnswered();
+    expect(window_()).toBeNull();
+    // The next window begins empty, and the timer of the former one does not close it.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.click(await screen.findByRole('button', { name: 'Импорт из текста' }));
+    await act(() => vi.advanceTimersByTimeAsync(4_000));
+    expect(within(window_()!).getByRole('textbox')).toHaveValue('');
+  });
+
+  it('says why a completed list takes nothing, and shows that behind the window', async () => {
+    show(<FamilyListScreen listId="supper" />);
+    await review('Яблоко');
+    answers[IMPORT] = () => refused('LIST_COMPLETED', 409, 'Список уже завершён.');
+    answers['GET /api/family/lists/supper'] = () => ({ list: list({ state: 'completed' }) });
+    await press('Импортировать');
+    expect(await screen.findByText('Список уже завершён.')).toBeVisible();
+    expect(await screen.findByText('Список завершён.')).toBeInTheDocument();
+  });
+
+  it('is gone with everything typed when the family refuses', async () => {
+    show(<FamilyListScreen listId="supper" />);
+    await review('Яблоко');
+    answers[IMPORT] = () => refused('FAMILY_NOT_FOUND', 404, 'нет');
+    answers['GET /api/family/lists/supper'] = () => refusal('FAMILY_NOT_FOUND', 404);
+    answers['GET /api/family'] = () => ({ family: null });
+    await press('Импортировать');
+    expect(await screen.findByText(/доступ к семье закрыт/)).toBeVisible();
+    expect(window_()).toBeNull();
   });
 });

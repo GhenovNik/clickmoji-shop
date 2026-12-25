@@ -131,7 +131,8 @@ const ownNoticesSql = (userId: string) => Prisma.sql`
  * every read of the family.
  *
  * It has those that were not read, and for a day those that were: a person who opened one list
- * comes back to the others, and the members do not sink under old news. The journal keeps it all.
+ * comes back to the others, and the members do not sink under old news. The unread come first, then
+ * the newest, in the choice and in the answer alike. The journal keeps it all.
  */
 export async function readFamilyNotifications(caller: FamilyCaller): Promise<FamilyNotices | null> {
   const { userId } = caller;
@@ -153,7 +154,7 @@ export async function readFamilyNotifications(caller: FamilyCaller): Promise<Fam
             ) ORDER BY b.ordinality)
             FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.data->'buyers') = 'array'
               THEN s.data->'buyers' ELSE '[]'::jsonb END) WITH ORDINALITY b)
-        ) ORDER BY s."createdAt" DESC, s.id DESC)
+        ) ORDER BY s."readAt" IS NULL DESC, s."createdAt" DESC, s.id DESC)
        FROM (SELECT n.*, l.name AS "listName", l."assigneeId" ${ownNoticesSql(userId)}
                AND (n."readAt" IS NULL
                  OR n."readAt" > (now() AT TIME ZONE 'UTC') - interval '1 day')

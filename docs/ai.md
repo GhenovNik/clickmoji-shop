@@ -290,7 +290,7 @@ against the branch SHA recorded in the log manifest.
 - Emoji generation: `POST /api/emoji/generate`
 - Bulk import: `POST /api/products/bulk-import`
 - Smart create: `POST /api/products/smart-create`, and for a family list `POST /api/family/lists/:listId/products`
-- Import list from free text: `POST /api/lists/import-text`
+- Import list from free text: `POST /api/lists/import-text`, and into a family list `POST /api/family/lists/:listId/import`
 
 ## Service boundaries
 
@@ -335,6 +335,8 @@ call it, and the interface only draws the answer.
 - In a family list the same steps look at the shared products and those of the family instead, never
   at a private one. The membership and the list are checked immediately before each paid request, see
   "The last check before a paid call" below.
+  This holds for the import too: for the cards it finds or a person picks, for the catalogue the AI is
+  shown and for a card the AI names.
 - A failed search is an error (`503`), never "nothing found".
 - The AI gets a name only when no card is left: in `smart-create` after the person's confirmation,
   in `import-text` for all remaining lines in one call. What it returns is a draft (names and a
@@ -482,6 +484,20 @@ when a step is accepted. One press takes about 1 KB.
 
 The window never repeats a paid parse by itself, only when the person presses the button.
 
+**Into a family list** the steps are the same (`src/lib/services/import-list-request.ts`), and
+`src/lib/family/import.ts` says whose list it is:
+
+- The fingerprint also covers the operation, the family, the list and `joinedAt` of the caller. A
+  person who left and joined again gets `409` for an old step, not its stored answer.
+- The membership and the list are asked for before a stored answer is returned, under the lock before
+  the write, before every request to the provider, after the AI answered and before its result is
+  stored or shown, and once more at the end. A refusal is the whole answer: nothing of the step is told.
+- The rows, the products, the events of the journal and the row of the step are one transaction
+  under the lock of the family. No notification is made.
+- A completed list takes nothing. When it was completed after the step had written, the answer names
+  what was added and the other lines are `unavailable`; that answer is not stored as final.
+- A line whose note, with the line itself, would exceed 1,000 characters refuses the step before the search.
+
 ## Rate limits and daily budget
 
 AI endpoints use `checkRateLimit` with the in-memory fallback or Upstash Redis when configured.
@@ -493,7 +509,8 @@ on their own they do not bound spend:
 - `POST /api/products/bulk-import`: `ai:bulk-import:<userId>`, 10 requests/hour
 - `POST /api/products/smart-create`: `ai:smart-create:<userId>`, 20 requests/hour, shared with
   `POST /api/family/lists/:listId/products`
-- `POST /api/lists/import-text`: `ai:import:<userId>`, 10 AI calls/hour
+- `POST /api/lists/import-text`: `ai:import:<userId>`, 10 AI calls/hour, shared with
+  `POST /api/family/lists/:listId/import`
 
 `smart-create` and `import-text` count a request only when it is about to call the AI. A request
 answered with existing cards, or with a question to the person, uses neither the hourly limit nor
@@ -527,9 +544,9 @@ See `docs/ops.md` for operational handling.
 The reservations wait for the database, and the right to the call may end meanwhile. A caller whose
 right can end gives `beforeOperation` to `runTextAiCall` or `runImageAiCall`. It is asked after the
 month and the day were reserved, right before the operation, and no transaction is open then or
-during the call. Only the products of a family use it:
+during the call. Only the products of a family and the import into a family list use it:
 
-- a text asks for the same membership and an open list that the member sees;
+- a text, that of an import too, asks for the same membership and an open list that the member sees;
 - a picture asks, in one statement, for the same membership and for the product, which must still be
   of that family and wait for a picture.
 
@@ -545,7 +562,8 @@ When it refuses, by an error or by an answer, the provider is not called:
 A text is tried again after a temporary failure of the provider. `beforeRetry` of
 `generateGoogleText` asks the same question after the pause, before each further request. A refusal
 there ends a started call: the unit goes back as for any failed text, and the requests already made
-are estimated as ever. After a call the result is checked again before it is stored or shown.
+are estimated as ever. After a call the result is checked again before it is stored or shown; for a
+picture also right before its upload and again after it. An upload that has begun is not undone.
 
 Without these options, so for every personal and administrator route, the order, the accounting and
 the number of queries are those described above.
@@ -558,6 +576,7 @@ Units by route:
 | `POST /api/products/smart-create`         | user  | 1 for a confirmed name without a draft; 0 otherwise             |
 | `POST /api/admin/products/pending-emoji`  | user  | 1 for the picture of a product from the user's own offer        |
 | `POST /api/family/lists/:listId/products` | user  | as `smart-create`, from the same counter of the caller          |
+| `POST /api/family/lists/:listId/import`   | user  | as `import-text`, from the same counter of the caller           |
 | `POST /api/family/products/picture`       | user  | as `pending-emoji`                                              |
 | `POST /api/emoji/generate`                | admin | 1 for the image                                                 |
 | `POST /api/products/bulk-import`          | admin | 1 for successful analysis of the whole batch (retries included) |

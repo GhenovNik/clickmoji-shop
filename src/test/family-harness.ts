@@ -391,6 +391,14 @@ export function familyApi(userId: string, membership?: string) {
           list(listId)
         )
       ),
+    /** One press of the import window of a family list. */
+    importText: (listId: string, press: object) =>
+      call(async () =>
+        (await import('@/app/api/family/lists/[listId]/import/route')).POST(
+          req('POST', press),
+          list(listId)
+        )
+      ),
     picture: (method: 'POST' | 'PUT', body: object) =>
       call(async () =>
         (await import('@/app/api/family/products/picture/route'))[method](req(method, body))

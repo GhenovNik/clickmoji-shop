@@ -208,6 +208,38 @@
     background: white;
   }
 
+  /* A window that stays usable with 200 % text on a narrow screen: a long word may break, a control
+     is as large as a finger, the margins do not grow with the text, and when the header and the
+     buttons leave the content no room, the whole window scrolls. */
+  .modal-panel-large-text {
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+    hyphens: auto;
+    hyphenate-limit-chars: 12 4 4;
+
+    & .modal-form {
+      overflow: visible;
+    }
+
+    & :is(.modal-header, .modal-body, .modal-footer) {
+      padding-inline: 24px;
+    }
+
+    & .modal-body {
+      flex-shrink: 1;
+      min-height: 10rem;
+    }
+
+    & .modal-footer {
+      position: static;
+    }
+
+    & button {
+      min-width: 44px;
+      min-height: 44px;
+    }
+  }
+
   @media (max-width: 639px) {
     .modal-overlay-sheet {
       align-items: flex-end;

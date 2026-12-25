@@ -3,6 +3,7 @@ import { useTranslations } from 'next-intl';
 import { useRef } from 'react';
 import { locales, type Locale } from '@/i18n/config';
 import { PICTURE_TYPES } from '@/lib/picture-text';
+import { cn } from '@/lib/utils';
 
 interface PictureTextControlsProps {
   state: 'idle' | 'reading' | 'done';
@@ -11,6 +12,8 @@ interface PictureTextControlsProps {
   onLanguage: (language: Locale) => void;
   onFile: (file: File) => void;
   onCancel: () => void;
+  /** The language goes below the button when large text leaves no room beside it. */
+  wraps?: boolean;
 }
 
 const notes = {
@@ -27,6 +30,7 @@ export function PictureTextControls({
   onLanguage,
   onFile,
   onCancel,
+  wraps = false,
 }: PictureTextControlsProps) {
   const t = useTranslations('lists');
   const input = useRef<HTMLInputElement>(null);
@@ -34,13 +38,16 @@ export function PictureTextControls({
 
   return (
     <div className="mt-2">
-      <div className="flex items-center gap-2">
+      <div className={cn('flex items-center gap-2', wraps && 'flex-wrap')}>
         {/* One button for both, so that keyboard focus stays when the reading starts and ends. */}
         <button
           type="button"
           disabled={disabled}
           onClick={() => (reading ? onCancel() : input.current?.click())}
-          className="flex min-h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-lg border-2 border-indigo-200 bg-indigo-50 px-3 text-sm font-semibold text-indigo-800 transition-colors hover:bg-indigo-100 disabled:opacity-50"
+          className={cn(
+            'flex min-h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-lg border-2 border-indigo-200 bg-indigo-50 px-3 text-sm font-semibold text-indigo-800 transition-colors hover:bg-indigo-100 disabled:opacity-50',
+            wraps && 'basis-40'
+          )}
         >
           {reading ? (
             <Loader2 className="size-5 shrink-0 animate-spin" aria-hidden="true" />

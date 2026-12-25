@@ -130,6 +130,10 @@
     "deleteHint": "The whole family will lose this product. Lists will keep its name without the picture.",
     "deleting": "Deleting..."
   },
+  "import": {
+    "target": "Items will be added to the list “{list}” of the family “{family}”.",
+    "lineTooLong": "A line with its note is longer than {max} characters, so nothing was added. Shorten it or split it into several lines."
+  },
   "notifications": {
     "title": "Notifications",
     "unread": "New notifications: {count}"

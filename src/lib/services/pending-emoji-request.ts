@@ -34,6 +34,9 @@ export function pendingEmojiFailure(
   return NextResponse.json({ error: t(`api.pendingEmoji.${key}`) }, { status });
 }
 
+/** The product stopped waiting for a picture before its upload began. */
+class PictureNotNeededError extends Error {}
+
 type Painter = { id: string; role: string | null | undefined; isGuest?: boolean };
 
 /** Whose products get a picture (AGE-2097): how they are found and written, and what is kept. */
@@ -174,7 +177,18 @@ export async function changePendingEmoji(
     }
 
     if (!(await waits())) return pendingEmojiFailure(request, 'notFound', 404);
-    const preview = await uploadEmojiImage({ imageBuffer: generated.imageBuffer, productName });
+    const preview = await uploadEmojiImage({
+      imageBuffer: generated.imageBuffer,
+      productName,
+      // The picture is normalized between the question above and the upload.
+      ...(target.waits && {
+        beforeUpload: async () => {
+          if (!(await waits())) throw new PictureNotNeededError();
+        },
+      }),
+    });
+    // An upload that has begun is not undone: its file waits for the reference guards of the storage.
+    if (!(await waits())) return pendingEmojiFailure(request, 'notFound', 404);
     if (target.inLibrary) {
       await recordEmojiLibraryItem({
         ...preview,
@@ -188,6 +202,8 @@ export async function changePendingEmoji(
     return NextResponse.json({ imageUrl: preview.imageUrl });
   } catch (error) {
     if (error instanceof FamilyError) throw error;
+    if (error instanceof PictureNotNeededError)
+      return pendingEmojiFailure(request, 'notFound', 404);
     console.error('Pending emoji operation failed:', summarizeEmojiGenerationFailure(error));
     return action === 'save'
       ? pendingEmojiFailure(request, 'saveFailed', 500)
