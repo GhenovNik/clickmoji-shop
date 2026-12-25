@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { imageWithoutPhoto } from '@/lib/avatars';
 import { prisma } from '@/lib/prisma';
 import {
   familyTransaction,
@@ -24,6 +25,7 @@ const digest = (value: string) => createHash('sha256').update(value).digest('hex
 // Reading
 // ---------------------------------------------------------------------------
 
+/** `image` is never the path of an own photo: that belongs to the profile of its owner alone. */
 export type FamilyPerson = { id: string; name: string | null; image: string | null };
 
 export type FamilyView = {
@@ -64,7 +66,7 @@ export async function readFamily(userId: string): Promise<FamilyView | null> {
     members: row.members.map(({ id, name, image }) => ({
       id,
       name,
-      image,
+      image: imageWithoutPhoto(image),
       me: id === userId,
       organizer: id === organizerId,
     })),

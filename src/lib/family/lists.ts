@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { imageWithoutPhoto } from '@/lib/avatars';
 import { prisma } from '@/lib/prisma';
 import {
   familyProductSql,
@@ -26,7 +27,8 @@ export const FAMILY_NOTE_MAX_LENGTH = 1000;
 
 /**
  * Somebody named in a list. `name` null: a member without a name, or an account that is gone (`id`
- * null as well). The picture is given only for a present member of the same family.
+ * null as well). The picture is given only for a present member of the same family, and never the
+ * path of an own photo.
  */
 export type FamilyActor = { id: string | null; name: string | null; image: string | null };
 
@@ -36,6 +38,12 @@ const actorSql = (column: Prisma.Sql) => Prisma.sql`(
                       WHERE am."userId" = u.id AND am."familyId" = me."familyId") THEN u.image END)
   FROM users u WHERE u.id = ${column})`;
 const nobody: FamilyActor = { id: null, name: null, image: null };
+/** Every actor of an answer passes here, whatever the query has found. */
+const shownActor = (found: Partial<FamilyActor> | null): FamilyActor => ({
+  ...nobody,
+  ...found,
+  image: imageWithoutPhoto(found?.image),
+});
 
 const ms = (column: Prisma.Sql) => Prisma.sql`(extract(epoch FROM ${column}) * 1000)::float8`;
 
@@ -80,7 +88,7 @@ const summaryOf = ({ publishedAt, author, ...row }: SummaryRow): FamilyListSumma
   completedAt: row.completedAt,
   itemCount: row.itemCount,
   boughtCount: row.boughtCount,
-  author: author ?? nobody,
+  author: shownActor(author),
   canDelete: row.canDelete,
 });
 
@@ -188,8 +196,8 @@ export async function readFamilyList(
   return {
     ...summaryOf(row),
     items: row.items ?? [],
-    buyers: (row.buyers ?? []).map(({ person, count }) => ({ ...(person ?? nobody), count })),
-    completedBy: row.completedBy && { ...nobody, ...row.completedBy },
+    buyers: (row.buyers ?? []).map(({ person, count }) => ({ ...shownActor(person), count })),
+    completedBy: row.completedBy && shownActor(row.completedBy),
   };
 }
 
