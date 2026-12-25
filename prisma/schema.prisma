@@ -158,15 +158,15 @@ model Category {
 
 // Продукт (товар)
 model Product {
-  id              String  @id @default(cuid())
-  name            String
-  nameEn          String // английское название для поиска
-  nameEs          String? // Same meaning as on Category.
-  emoji           String // unicode emoji или URL кастомной картинки
-  isCustom        Boolean @default(false)
-  imageUrl        String? // для кастомных emoji
+  id         String  @id @default(cuid())
+  name       String
+  nameEn     String // английское название для поиска
+  nameEs     String? // Same meaning as on Category.
+  emoji      String // unicode emoji или URL кастомной картинки
+  isCustom   Boolean @default(false)
+  imageUrl   String? // для кастомных emoji
   // English variant of a picture with text on it; the app shows it when the UI is English.
-  imageUrlEn      String?
+  imageUrlEn String?
   // Language of the text on imageUrl: null = not yet marked, "none" = no text, otherwise a locale.
   imageTextLocale String?
   // Localized pictures by locale, e.g. {"en": "https://…"}; filled from imageUrlEn by the backfill.
@@ -229,14 +229,14 @@ model EmojiLibraryItem {
 
 // Разновидность продукта (например: белый хлеб, багет)
 model ProductVariant {
-  id              String  @id @default(cuid())
-  name            String
-  nameEn          String
-  nameEs          String? // Same meaning as on Category.
-  emoji           String
+  id         String  @id @default(cuid())
+  name       String
+  nameEn     String
+  nameEs     String? // Same meaning as on Category.
+  emoji      String
   // A variant may have its own picture (Honeycrisp apple); English twin like Product.imageUrlEn.
-  imageUrl        String?
-  imageUrlEn      String?
+  imageUrl   String?
+  imageUrlEn String?
   // Same meaning as on Product: language of the text on imageUrl (null | "none" | locale).
   imageTextLocale String?
   // Same meaning as on Product: {"<locale>": "<url>"}; the backfill copies imageUrlEn to "en".
@@ -323,8 +323,8 @@ model ListHistoryItem {
   productImageUrl   String?
   productImageUrlEn String?
   // Snapshot of the Product picture metadata taken with the history row (same prefix as productImageUrl).
-  imageTextLocale   String?
-  localizedImages   Json?
+  imageTextLocale String?
+  localizedImages Json?
   categoryName      String
   categoryNameEn    String?
   categoryNameEs    String?

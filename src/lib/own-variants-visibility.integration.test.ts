@@ -61,7 +61,8 @@ function variantsOf(value: unknown, found: Record<string, unknown>[] = []) {
 }
 
 // AC-2 and AC-6 of AGE-1980 on real PostgreSQL, through the real routes.
-describe.skipIf(!url)('an own variant of a product', () => {
+// The first test loads every route, which takes seconds on a busy computer.
+describe.skipIf(!url)('an own variant of a product', { timeout: 30_000 }, () => {
   let h: ReturnType<typeof openFamilyDatabase>;
   let familyList: string;
 
@@ -208,7 +209,10 @@ describe.skipIf(!url)('an own variant of a product', () => {
         const restored = await h.db.item.findMany({
           where: { list: { userId: id, id: { not: `${id}-list` } } },
         });
-        expect(restored).toMatchObject([{ productId: 'apple', variantId: null }]);
+        // A guest restores nothing (AGE-2113).
+        expect(restored).toMatchObject(
+          viewer === 'guest' ? [] : [{ productId: 'apple', variantId: null }]
+        );
         const copies = await h.db.listHistoryItem.findMany({
           where: { history: { userId: id }, id: { not: `${id}-bought` } },
         });
