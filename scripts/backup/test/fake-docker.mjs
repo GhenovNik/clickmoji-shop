@@ -16,7 +16,9 @@
 // FAKE_DOCKER_CREATE=disconnect simulates a client error after sending a delayed create.
 // FAKE_DOCKER_LATE_CREATE=<gate file> makes `docker create` hang, as a client whose request the daemon
 // has not answered. The daemon still creates the container once the gate file exists, even after the
-// client has been killed: the create lands at a time the test chooses.
+// client has been killed: the create lands at a time the test chooses. `<gate file>.ready` appears once
+// the daemon side holds the request. The logged argv is no proof of that: it is written earlier, and a
+// client killed in between leaves nothing that could ever create the container.
 // FAKE_SWAP_STATUS=<path> replaces the status file by a directory when the run starts, so the
 // status line cannot be written any more (the path was replaced after configuration).
 // FAKE_PHOTO_REFERENCES=<text> is the whole report of the broken references to own photos; missing
@@ -217,6 +219,7 @@ const LATE_WRITER = `
 const fs = require('fs');
 const path = require('path');
 const deadline = Date.now() + 60000;
+fs.writeFileSync(process.env.GATE + '.ready', '');
 const timer = setInterval(() => {
   if (fs.existsSync(process.env.GATE)) {
     clearInterval(timer);

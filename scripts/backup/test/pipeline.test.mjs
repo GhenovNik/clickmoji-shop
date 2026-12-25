@@ -2071,8 +2071,6 @@ const ledgerEntries = () => {
 const callsFrom = (from) => readDockerLog(sandbox).slice(from);
 const startsOrCreates = (calls) =>
   calls.filter((call) => call.argv[0] === 'create' || call.argv[0] === 'start');
-const waitForCreate = () =>
-  until(() => readDockerLog(sandbox).some((call) => call.argv[0] === 'create'), 15_000);
 
 describe('a create whose answer is pending is never cleared by an empty listing (B1, round 6)', () => {
   for (const failure of ['signal', 'disconnect']) {
@@ -2095,7 +2093,11 @@ describe('a create whose answer is pending is never cleared by an empty listing 
           tempRoot: sandbox.tmp,
           projectRoot: sandbox.repo,
         });
-        assert.equal(await waitForCreate(), true, 'the dump create was sent');
+        assert.equal(
+          await until(() => existsSync(`${gate}.ready`), 15_000),
+          true,
+          'the daemon holds the dump create'
+        );
         if (failure === 'signal') run.child.kill('SIGTERM');
         const result = await run.done;
         assert.equal(result.ok, false);
