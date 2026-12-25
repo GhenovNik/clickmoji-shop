@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { cookies } from 'next/headers';
+import { safeErrorCode, safeErrorName } from '@/lib/log-failure';
 import { prisma } from '@/lib/prisma';
 
 export const FUNNEL_GUEST_COOKIE = 'clickmoji_funnel_guest';
@@ -122,19 +123,12 @@ function logFunnelWriteFailure(
   type: FunnelEventType,
   error: unknown
 ) {
-  const errorName = error instanceof Error ? error.name : 'UnknownError';
-  const errorCode =
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    typeof (error as { code?: unknown }).code === 'string'
-      ? (error as { code: string }).code
-      : undefined;
+  const errorCode = safeErrorCode(error);
 
   console.error('Funnel write failed:', {
     action,
     type,
-    errorName,
+    errorName: safeErrorName(error),
     ...(errorCode ? { errorCode } : {}),
   });
 }

@@ -62,7 +62,11 @@
 1. Open the account page: the avatar, the name, the email and a list of actions. No form is open
 2. The avatar, or "Change avatar" in "Edit profile", opens twelve characters with a preview. Only Save
    changes the avatar; closing goes back to where the choice was opened, with the typed name kept.
-   With a picture of Google no character is chosen, and Save waits for a choice
+   With a picture of Google or an own photo no character is chosen, and Save waits for a choice.
+   "Choose your own photo" takes a JPEG, PNG or WebP of up to 10 MB, cuts the centred square on the
+   device and shows it in the preview; nothing is sent before Save. A file that cannot be used gives
+   the reason and leaves the choice as it was. There is no button to delete a photo: a character
+   that is saved takes its place, and the photo is deleted
 3. "Edit profile" changes the name; the email and the date of registration are shown only. The page
    and the header of a wide screen show the saved name at once
 4. "Sign-in and password" changes the password and links Google. An account that signs in with

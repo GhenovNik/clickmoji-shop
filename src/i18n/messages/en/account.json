@@ -83,6 +83,18 @@
     "change": "Change avatar",
     "saved": "Avatar saved.",
     "invalid": "Choose one of the characters",
+    "choosePhoto": "Choose your own photo",
+    "preparingPhoto": "Preparing the photo…",
+    "photoChosen": "Photo selected",
+    "photoSaveFailed": "Couldn’t save the photo. Please try again.",
+    "photoIssue": {
+      "PHOTO_TYPE": "Only JPEG, PNG or WebP photos can be used",
+      "PHOTO_ANIMATED": "Animations can’t be used. Choose a still photo.",
+      "PHOTO_FILE_TOO_LARGE": "The file is larger than 10 MB. Choose a smaller photo.",
+      "PHOTO_TOO_LARGE": "The photo is too large. Choose another one.",
+      "PHOTO_DIMENSIONS": "The resolution of the photo is too high. Choose another one.",
+      "PHOTO_UNREADABLE": "Couldn’t open the photo: the file is damaged or isn’t a photo"
+    },
     "names": {
       "apple": "Apple",
       "cheese": "Cheese",

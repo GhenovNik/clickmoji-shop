@@ -58,4 +58,16 @@ describe('GET /api/admin/funnel', () => {
     expect(body.windows.map((w: { days: number }) => w.days)).toEqual([1, 7, 30]);
     expect(body.windows[0].stages.map((s: { count: number }) => s.count)).toEqual([1, 1, 0, 0, 0]);
   });
+
+  it('does not write an unknown name of a failure', async () => {
+    doubles.requireAdmin.mockResolvedValue({
+      session: { user: { id: 'admin-1', role: 'ADMIN' } },
+    });
+    doubles.findManyEvents.mockRejectedValue(
+      Object.assign(new Error('failed'), { name: 'k7-'.repeat(15) })
+    );
+
+    expect((await GET(new Request('http://localhost/api/admin/funnel'))).status).toBe(500);
+    expect(console.error).toHaveBeenCalledWith(expect.any(String), { errorName: 'UnknownError' });
+  });
 });

@@ -1,11 +1,12 @@
 import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
-import { pictureForNewUser } from '@/lib/avatars';
+import { imageWithoutPhoto, pictureForNewUser } from '@/lib/avatars';
 import { prisma } from '@/lib/prisma';
 import { requireAdmin } from '@/lib/auth-guards';
 import bcrypt from 'bcryptjs';
 import { getRequestLocale, normalizeEmail } from '@/lib/auth-security';
 import { getPasswordValidationError } from '@/lib/validation/password';
+import { logFailure } from '@/lib/log-failure';
 
 export async function GET(request?: Request) {
   try {
@@ -42,13 +43,14 @@ export async function GET(request?: Request) {
     // Include the number of completed shopping sessions.
     const usersWithStats = users.map((user) => ({
       ...user,
+      image: imageWithoutPhoto(user.image),
       completedSessions: user.lists.filter((list) => !list.isActive).length,
       lists: undefined,
     }));
 
     return NextResponse.json(usersWithStats);
   } catch (error) {
-    console.error('Error fetching users:', error);
+    logFailure('Error fetching users:', error);
     return NextResponse.json(
       { error: await apiText(request, 'fetchUsersFailed') },
       { status: 500 }
@@ -109,7 +111,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json(user);
   } catch (error) {
-    console.error('Error creating user:', error);
+    logFailure('Error creating user:', error);
     return NextResponse.json(
       { error: await apiText(request, 'createUserFailed') },
       { status: 500 }

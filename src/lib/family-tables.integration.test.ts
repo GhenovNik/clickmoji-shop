@@ -30,6 +30,19 @@ vi.mock('@/lib/email', async (original) => ({
   isEmailVerificationRequired: () => true,
   sendVerificationEmail: (request: { email: string }) => mail.send(request),
 }));
+// The routes of the account and the users keep the text of an error out of the log (log-failure.ts), and
+// only that text names the refusing key. So the errors that they hand over are read here.
+const failures = vi.hoisted((): unknown[] => []);
+vi.mock('@/lib/log-failure', async (original) => {
+  const real = await original<typeof import('@/lib/log-failure')>();
+  return {
+    ...real,
+    logFailure: (what: string, error: unknown) => {
+      failures.push(error);
+      real.logFailure(what, error);
+    },
+  };
+});
 
 const REFUSED = {
   product: 'a family product is written only by its family',
@@ -188,10 +201,10 @@ describe.skipIf(!url)('family tables on disposable PostgreSQL', () => {
   // The routes answer 500 and log the reason: a refusal for another reason must not pass for this one.
   async function routeRefuses(run: () => Promise<Response>, reason: string) {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    failures.length = 0;
     try {
       const response = await run();
-      const logged = log.mock.calls
-        .flat()
+      const logged = [...log.mock.calls.flat(), ...failures]
         .map((part) => `${String(part)} ${JSON.stringify(part)}`)
         .join('\n');
       expect(logged).toContain(reason);

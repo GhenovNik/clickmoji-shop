@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
 import { requireAdmin } from '@/lib/auth-guards';
 import { getFunnelReport } from '@/lib/funnel-analytics';
+import { safeErrorName } from '@/lib/log-failure';
 
 export async function GET(request?: Request) {
   try {
@@ -12,7 +13,7 @@ export async function GET(request?: Request) {
     return NextResponse.json(report);
   } catch (error) {
     console.error('Error fetching funnel analytics:', {
-      errorName: error instanceof Error ? error.name : 'UnknownError',
+      errorName: safeErrorName(error),
     });
     return NextResponse.json(
       { error: await apiText(request, 'fetchFunnelFailed') },
