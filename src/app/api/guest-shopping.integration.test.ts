@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { decode } from 'next-auth/jwt';
+import { onlyPeople, ownRows, type OwnRows } from '@/test/own-rows';
 
 // Exercises the server-backed guest shopping lifecycle against a real disposable PostgreSQL
 // database: guest creation on Start, funnel correlation, lists, adding, purchasing, history
@@ -40,9 +41,9 @@ vi.mock('@/lib/prisma', async () => {
 });
 
 describe.skipIf(!url)('server guest shopping on PostgreSQL', () => {
-  const suffix = Math.random().toString(36).slice(2, 10);
-  const createdUserIds: string[] = [];
+  const suffix = randomUUID().slice(0, 8);
   let db: PrismaClient;
+  let rows: OwnRows | undefined;
   let categoryId: string;
   let globalProductId: string;
   let privateProductOtherId: string;
@@ -65,7 +66,11 @@ describe.skipIf(!url)('server guest shopping on PostgreSQL', () => {
     const { PrismaClient } = await import('@prisma/client');
     const { createPrismaPgAdapter } = await import('@/lib/prisma-adapter');
     db = new PrismaClient({ adapter: createPrismaPgAdapter(url) });
+    rows = ownRows(db);
+    await rows.setUp(prepare);
+  });
 
+  async function prepare() {
     routes = {
       guestAuth: await import('@/app/api/auth/guest/route'),
       lists: await import('@/app/api/lists/route'),
@@ -87,6 +92,7 @@ describe.skipIf(!url)('server guest shopping on PostgreSQL', () => {
         order: 2_000_000 + Math.floor(Math.random() * 1_000_000),
       },
     });
+    rows!.add('category', category.id);
     categoryId = category.id;
 
     const globalProduct = await db.product.create({
@@ -106,7 +112,7 @@ describe.skipIf(!url)('server guest shopping on PostgreSQL', () => {
         isGuest: false,
       },
     });
-    createdUserIds.push(ownerUser.id);
+    rows!.add('user', ownerUser.id);
 
     const privateProduct = await db.product.create({
       data: {
@@ -119,17 +125,9 @@ describe.skipIf(!url)('server guest shopping on PostgreSQL', () => {
       },
     });
     privateProductOtherId = privateProduct.id;
-  });
+  }
 
-  afterAll(async () => {
-    if (!db) return;
-    await db.funnelEvent.deleteMany({
-      where: { guestId: { startsWith: `guest_it_${suffix}` } },
-    });
-    await db.user.deleteMany({ where: { id: { in: createdUserIds } } });
-    await db.category.deleteMany({ where: { id: categoryId } });
-    await db.$disconnect();
-  });
+  afterAll(() => rows?.cleanUp());
 
   it('runs guest Start -> list -> add -> purchase -> completion with funnel correlation, isolation, AI block, and cleanup', async () => {
     const { FUNNEL_GUEST_COOKIE, recordFunnelEvent, signGuestId } = await import('@/lib/funnel');
@@ -141,6 +139,9 @@ describe.skipIf(!url)('server guest shopping on PostgreSQL', () => {
     const visitGuestId = `guest_it_${suffix}_0001`;
     const signedVisitCookie = signGuestId(visitGuestId) ?? '';
     await recordFunnelEvent({ type: 'VISIT', guestId: visitGuestId, userId: null });
+    // It belongs to nobody, so it does not go with a person; every later event of the chain does.
+    const visit = await db.funnelEvent.findFirstOrThrow({ where: { guestId: visitGuestId } });
+    rows!.add('funnelEvent', visit.id);
 
     // 1. Start creates a real User (isGuest=true) + one list + signed NextAuth JWT cookie.
     authHolder.session = null;
@@ -156,7 +157,7 @@ describe.skipIf(!url)('server guest shopping on PostgreSQL', () => {
     const { user: guestUser } = (await guestRes.json()) as {
       user: { id: string; isGuest: boolean };
     };
-    createdUserIds.push(guestUser.id);
+    rows!.add('user', guestUser.id);
     expect(guestUser.isGuest).toBe(true);
 
     const setCookie = guestRes.headers.get('set-cookie') ?? '';
@@ -286,7 +287,7 @@ describe.skipIf(!url)('server guest shopping on PostgreSQL', () => {
         guestLastActiveAt: new Date(),
       },
     });
-    createdUserIds.push(otherGuest.id);
+    rows!.add('user', otherGuest.id);
 
     const isolatedSession = authHolder.session;
     // Guest cannot add another user's private product.
@@ -322,7 +323,7 @@ describe.skipIf(!url)('server guest shopping on PostgreSQL', () => {
         createdAt: staleDate,
       },
     });
-    createdUserIds.push(staleGuest.id);
+    rows!.add('user', staleGuest.id);
     await db.list.create({
       data: { userId: staleGuest.id, name: 'Stale', isActive: true },
     });
@@ -335,21 +336,36 @@ describe.skipIf(!url)('server guest shopping on PostgreSQL', () => {
         createdAt: new Date(Date.now() - 90 * 24 * 60 * 60 * 1000),
       },
     });
-    createdUserIds.push(regularOldUser.id);
+    rows!.add('user', regularOldUser.id);
 
-    const cleanupRes = await cleanupInactiveGuests({ db, inactiveDays: 30 });
-    expect(cleanupRes.deletedCount).toBeGreaterThanOrEqual(1);
+    // The database may hold inactive guests of somebody else: the cleanup sees only these people.
+    const bystander = await db.user.create({
+      data: {
+        email: `guest-bystander-${suffix}@guest.clickmoji.invalid`,
+        isGuest: true,
+        guestLastActiveAt: staleDate,
+        createdAt: staleDate,
+      },
+    });
+    rows!.add('user', bystander.id);
+    const cleanupRes = await cleanupInactiveGuests({
+      db: onlyPeople(db, [staleGuest.id, guestUser.id, otherGuest.id, regularOldUser.id]),
+      inactiveDays: 30,
+    });
+    expect(cleanupRes.deletedCount).toBe(1);
+    expect(await db.user.findUnique({ where: { id: bystander.id } })).not.toBeNull();
     expect(await db.user.findUnique({ where: { id: staleGuest.id } })).toBeNull();
     expect(await db.user.findUnique({ where: { id: guestUser.id } })).not.toBeNull();
     expect(await db.user.findUnique({ where: { id: regularOldUser.id } })).not.toBeNull();
     expect(await db.product.findUnique({ where: { id: globalProductId } })).not.toBeNull();
 
     // 6. Deleted guest JWT is rejected even if a new user is later created with the same email.
+    // The id was confirmed when it became an own row; `delete` takes no filter without an id.
     await db.user.delete({ where: { id: guestUser.id } });
     const replacement = await db.user.create({
       data: { email: decodedJwt!.email as string, isGuest: false },
     });
-    createdUserIds.push(replacement.id);
+    rows!.add('user', replacement.id);
 
     await expect(authOptions.callbacks!.jwt!({ token: decodedJwt! } as never)).rejects.toThrow();
   });
@@ -369,7 +385,7 @@ describe.skipIf(!url)('server guest shopping on PostgreSQL', () => {
     );
     expect(startRes.status).toBe(201);
     const { user: guest } = (await startRes.json()) as { user: { id: string } };
-    createdUserIds.push(guest.id);
+    rows!.add('user', guest.id);
     const sessionToken = (startRes.headers.get('set-cookie') ?? '').match(
       new RegExp(`${NEXTAUTH_SESSION_COOKIE}=([^;]+)`)
     )![1];

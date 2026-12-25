@@ -107,7 +107,7 @@ const useGoogleAs = (context: BrowserContext, email: string) =>
     return route.fulfill({ status: 302, headers: { location: url.href } });
   });
 
-type Guest = { userId: string; listId: string };
+type Guest = { userId: string; listId: string; itemId: string };
 
 /** A guest of this browser with a noted product in the list and a completed purchase. */
 async function startGuest(db: PrismaClient, context: BrowserContext): Promise<Guest> {
@@ -125,8 +125,10 @@ async function startGuest(db: PrismaClient, context: BrowserContext): Promise<Gu
   await db.item.create({ data: { listId: list.id, productId: milk.id, isPurchased: true } });
   const done = await context.request.post('/api/history', { data: { listId: list.id } });
   expect(done.ok()).toBe(true);
-  await db.item.create({ data: { listId: list.id, productId: cheese.id, note: '300 г' } });
-  return { userId, listId: list.id };
+  const item = await db.item.create({
+    data: { listId: list.id, productId: cheese.id, note: '300 г' },
+  });
+  return { userId, listId: list.id, itemId: item.id };
 }
 
 /** Everything the promotion must leave as it is. */
@@ -544,7 +546,12 @@ for (const who of PEOPLE) {
   test(`nothing flashes while the session of a ${who} is on its way`, async ({ browser, db }) => {
     const context = await openBrowser(browser);
     let listId = 'none';
-    if (who === 'guest') ({ listId } = await startGuest(db, context));
+    if (who === 'guest') {
+      const guest = await startGuest(db, context);
+      listId = guest.listId;
+      // The import belongs to the page of an empty list as well.
+      await db.item.delete({ where: { id: guest.itemId } });
+    }
     if (who === 'account') {
       const person = await createPerson(db, null);
       listId = (await db.list.create({ data: { userId: person.id, name: 'Дом', isActive: true } }))
@@ -555,8 +562,6 @@ for (const who of PEOPLE) {
       });
       expect(await sessionOf(context)).toMatchObject({ id: person.id });
     }
-    // The import belongs to the page of an empty list as well.
-    if (who === 'guest') await db.item.deleteMany({ where: { listId } });
 
     const page = await context.newPage();
     const closed = watchClosed(page);
@@ -606,7 +611,13 @@ for (const who of PEOPLE) {
       release();
       await answered;
       if (address === '/categories') {
-        // The promotion of "unknown" to a known person mounts the page again.
+        // The page is mounted again when the person becomes known, and a text typed before is lost.
+        // The bottom navigation has its links only after that.
+        await expect(
+          page
+            .locator('nav')
+            .getByRole('link', { name: who === 'visitor' ? ru.nav.login : ru.nav.account })
+        ).toBeVisible();
         await page.getByPlaceholder(ru.catalog.search.placeholder).fill('qwertyuiop');
         await expect(
           page.getByText(

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { decode, encode } from 'next-auth/jwt';
+import { ownRows, type OwnRows } from '@/test/own-rows';
 
 // A guest shops with one reusable list (AGE-2113): the real routes, the real session rules and the
 // real row locks on a disposable local PostgreSQL. Opt-in like guest-shopping.integration.test.ts:
@@ -82,8 +83,8 @@ const EMAIL_VERIFICATION = 'AUTH_REQUIRE_EMAIL_VERIFICATION';
 
 describe.skipIf(!url || !isLocal)('a guest with one reusable list on PostgreSQL', () => {
   const suffix = randomUUID().slice(0, 8);
-  const people: string[] = [];
   let db: PrismaClient;
+  let rows: OwnRows | undefined;
   let categoryId: string;
   let milk: { id: string; variants: { id: string }[] };
   let bread: { id: string };
@@ -111,6 +112,11 @@ describe.skipIf(!url || !isLocal)('a guest with one reusable list on PostgreSQL'
     const { PrismaClient } = await import('@prisma/client');
     const { createPrismaPgAdapter } = await import('@/lib/prisma-adapter');
     db = new PrismaClient({ adapter: createPrismaPgAdapter(url) });
+    rows = ownRows(db);
+    await rows.setUp(prepare);
+  });
+
+  async function prepare() {
     routes = await loadRoutes();
     const category = await db.category.create({
       data: {
@@ -120,6 +126,7 @@ describe.skipIf(!url || !isLocal)('a guest with one reusable list on PostgreSQL'
         order: 3_000_000 + Math.floor(Math.random() * 1_000_000),
       },
     });
+    rows!.add('category', category.id);
     categoryId = category.id;
     const product = (name: string, rest: object = {}) => ({
       name: `${name}-${suffix}`,
@@ -139,14 +146,9 @@ describe.skipIf(!url || !isLocal)('a guest with one reusable list on PostgreSQL'
     foreign = await db.product.create({
       data: product('Secret', { isGlobal: false, createdById: owner.id }),
     });
-  });
+  }
 
-  afterAll(async () => {
-    if (!db) return;
-    await db.user.deleteMany({ where: { id: { in: people } } });
-    await db.category.deleteMany({ where: { id: categoryId } });
-    await db.$disconnect();
-  });
+  afterAll(() => rows?.cleanUp());
 
   beforeEach(() => {
     browser.token = null;
@@ -190,7 +192,7 @@ describe.skipIf(!url || !isLocal)('a guest with one reusable list on PostgreSQL'
       },
       include: { lists: { orderBy: { name: 'asc' } } },
     });
-    people.push(user.id);
+    rows!.add('user', user.id);
     return { ...user, token: await tokenOf(user, isGuest) };
   }
 
@@ -208,7 +210,7 @@ describe.skipIf(!url || !isLocal)('a guest with one reusable list on PostgreSQL'
     const response = await routes.guest.POST(request('/api/auth/guest', 'POST'));
     expect(response.status).toBe(201);
     const { user } = (await response.json()) as { user: { id: string } };
-    people.push(user.id);
+    rows!.add('user', user.id);
     browser.token = sessionCookie(response)!;
     return { id: user.id, token: browser.token };
   }
@@ -361,6 +363,7 @@ describe.skipIf(!url || !isLocal)('a guest with one reusable list on PostgreSQL'
       browser.token = guest.token;
       let waiting!: Promise<Response>;
       await whileLocked(
+        // The id comes from the `create` in person(), which has put it into the own rows.
         (tx) => tx.$executeRawUnsafe(`DELETE FROM users WHERE id = '${guest.id}'`),
         async () => {
           waiting = init();
@@ -624,6 +627,8 @@ describe.skipIf(!url || !isLocal)('a guest with one reusable list on PostgreSQL'
       const callbackUrl = `/${'a'.repeat(511)}`;
       await register(`long-${suffix}@example.test`, { callbackUrl });
       expect(letterLink().searchParams.get('callbackUrl')).toBe(callbackUrl);
+      // The letter is opened, so its token does not stay in the database.
+      expect((await openLetter(letterLink())).query).toEqual({ verified: 'true', callbackUrl });
     });
 
     it('answers a repeated letter alike for an unknown person', async () => {
@@ -638,6 +643,7 @@ describe.skipIf(!url || !isLocal)('a guest with one reusable list on PostgreSQL'
         return [response.status, await response.json()];
       };
       expect(await answer(email)).toEqual(await answer(`nobody-${suffix}@example.test`));
+      expect((await openLetter(letterLink())).query.verified).toBe('true');
     });
 
     it('changes nothing for a guest whose registration is refused', async () => {
@@ -664,7 +670,7 @@ describe.skipIf(!url || !isLocal)('a guest with one reusable list on PostgreSQL'
     browser.token = null;
     const created = await register(email);
     const { user: account } = (await created.json()) as { user: { id: string } };
-    people.push(account.id);
+    rows!.add('user', account.id);
     const guest = await person({ isGuest: true, lists: 1 });
     browser.token = guest.token;
     await add(guest.lists[0].id, [{ productId: milk.id }]);
