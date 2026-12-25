@@ -30,7 +30,7 @@ import {
   VERIFY_FAMILIES,
 } from '../constants.mjs';
 import { RETENTION_TABLES } from '../retention-tables.mjs';
-import { listCopies, lockIsFree, makeSandbox, readStatus, seedBackups } from './helpers.mjs';
+import { HERE, listCopies, lockIsFree, makeSandbox, readStatus, seedBackups } from './helpers.mjs';
 
 const enabled = process.env.CLICKMOJI_BACKUP_INTEGRATION === '1';
 const dockerUp =
@@ -664,18 +664,8 @@ describe(
       const states = () =>
         Object.fromEntries(newestRecord().families.entries.map((entry) => [entry.id, entry.state]));
 
-      // A family of one person with a list of two items, an event, a notification and a product.
-      const family = (id) => `
-        INSERT INTO users (id) VALUES ('u-${id}');
-        INSERT INTO families (id, name) VALUES ('${id}', 'invented');
-        INSERT INTO family_members ("userId", "familyId") VALUES ('u-${id}', '${id}');
-        INSERT INTO family_lists (id, "familyId", name, "authorId", "updatedAt") VALUES ('l-${id}', '${id}', 'invented', 'u-${id}', now());
-        INSERT INTO family_items (id, "listId", "productName", "updatedAt") VALUES ('1-${id}', 'l-${id}', 'x', now()), ('2-${id}', 'l-${id}', 'y', now());
-        INSERT INTO family_events (id, "familyId", type) VALUES ('e-${id}', '${id}', 'invented');
-        INSERT INTO family_notifications (id, "recipientId", "listId", event) VALUES ('n-${id}', 'u-${id}', 'l-${id}', 'published');
-        SELECT set_config('clickmoji.family_product_write', '${id}', false);
-        INSERT INTO products (id, "familyId") VALUES ('p-${id}', '${id}');
-        SELECT set_config('clickmoji.family_product_write', '', false);`;
+      const fixture = readFileSync(path.join(HERE, 'fixtures', 'family.sql'), 'utf8');
+      const family = (id) => fixture.replaceAll('@id', id);
       const mark = (id, number, reason, columns, values) =>
         `INSERT INTO family_removals (id, "familyId", number, reason, "familyEnded", ${columns}) VALUES ('m-${id}-${number}', '${id}', ${number}, '${reason}', ${values});`;
       // The real trigger and cascades take the rows. Only the mark says that it was allowed.
@@ -698,8 +688,7 @@ describe(
           `CREATE TABLE _prisma_migrations (
              migration_name varchar(255) NOT NULL, finished_at timestamptz, rolled_back_at timestamptz);
            INSERT INTO _prisma_migrations VALUES ('20261224220000_add_family_removals', now(), NULL);
-           ${FAMILY_SQL}
-           INSERT INTO products (id, "isGlobal") SELECT 'shared' || g, true FROM generate_series(1, 40) g;`,
+           ${FAMILY_SQL}`,
           'families'
         );
         accepted(run('families')); // the first protected copy

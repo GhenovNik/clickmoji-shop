@@ -85,6 +85,6 @@ export async function recordFamilyRemoval(
       (SELECT count(*) FROM family_events e WHERE e."familyId" = ${familyId} AND ${family}),
       (SELECT count(*) FROM family_notifications n JOIN family_list_ids l ON l.id = n."listId"
        WHERE l.gone OR n."recipientId" IN (SELECT "userId" FROM gone_members)),
-      (SELECT count(*) FROM products p WHERE p."familyId" = ${familyId} AND ${family}),
+      (SELECT count(*) FROM products WHERE "familyId" = ${familyId} AND ${family}),
       clock_timestamp() AT TIME ZONE 'UTC'`;
 }
