@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { disposableDatabases } from '@/test/disposable-databases';
 
 // AGE-1980, PR A (FR-1, INV-1, AC-1): the owner of a product variant exists in the database only.
 // Opt-in: INTEGRATION_DATABASE_URL names a database on 127.0.0.1 of a disposable PostgreSQL 17 server.
@@ -88,9 +89,10 @@ const ROWS_OF_MASTER = `${PEOPLE_AND_CATALOGUE}
 
 describe.skipIf(!url)('the owner of a product variant', { timeout: 90_000 }, () => {
   const prefix = `variant_owner_${randomUUID().slice(0, 8)}`;
-  const databases: string[] = [];
   const clients: Client[] = [];
   let server: Client;
+  const databases = disposableDatabases({ query: (sql) => server.query(sql) }, prefix);
+  const createDatabase = databases.create;
   let work: string;
 
   const urlOf = (database: string) => {
@@ -98,12 +100,6 @@ describe.skipIf(!url)('the owner of a product variant', { timeout: 90_000 }, () 
     parsed.pathname = `/${database}`;
     return parsed.href;
   };
-  async function createDatabase(template?: string) {
-    const name = `${prefix}_${databases.length}_test`;
-    databases.push(name);
-    await server.query(`CREATE DATABASE ${name}${template ? ` TEMPLATE ${template}` : ''}`);
-    return name;
-  }
   async function connect(database: string) {
     const client = new Client({ connectionString: urlOf(database) });
     await client.connect();
@@ -229,12 +225,19 @@ describe.skipIf(!url)('the owner of a product variant', { timeout: 90_000 }, () 
   afterEach(closeClients);
 
   afterAll(async () => {
-    await closeClients();
-    for (const name of databases)
-      await server.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
-    await server?.end();
-    if (work) rmSync(work, { recursive: true, force: true });
-  });
+    // Each step also runs when the one before it fails.
+    try {
+      await closeClients();
+    } finally {
+      try {
+        await databases.removeAll();
+      } finally {
+        // Set only once mkdtemp has made this folder.
+        if (work) rmSync(work, { recursive: true, force: true });
+        await server?.end();
+      }
+    }
+  }, 60_000);
 
   it('is added by migrate deploy on an empty database', async () => {
     const database = await createDatabase();
