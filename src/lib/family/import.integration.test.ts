@@ -1058,6 +1058,26 @@ describe.skipIf(!url)('an import into a family list', () => {
       });
     });
 
+    it('an answer that could not be saved is shown, and a repeat builds it again', async () => {
+      const press = importing('Яблоко\nТархун');
+      const first = await boris.importText(supper, press);
+      await h.db.$executeRaw`UPDATE import_requests SET response = NULL`;
+      const { prisma } = globalThis as unknown as { prisma: (typeof h)['db'] };
+      const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const spy = vi
+        .spyOn(prisma, '$transaction')
+        .mockRejectedValueOnce(new Error('Connection terminated'));
+      expect(await boris.importText(supper, press)).toEqual(first);
+      expect(quiet).toHaveBeenCalledWith('Import step could not be saved');
+      spy.mockRestore();
+      quiet.mockRestore();
+      expect((await steps()).map(({ response }) => response)).toEqual([null]);
+      expect(await boris.importText(supper, press)).toEqual(first);
+      expect((await steps()).map(({ response }) => response)).toEqual([first.body]);
+      expect(provider.prompts).toHaveLength(1);
+      expect(await itemsOf()).toHaveLength(2);
+    });
+
     it('a repeat for a completed list keeps the new product and the offer of its picture', async () => {
       const { choices } = creating();
       provider.reply = async () =>

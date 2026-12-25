@@ -66,6 +66,14 @@ export async function familyImportTarget(
     enter: async (repeated) => (repeated ? undefined : check()),
     check,
     checkShown,
+    // Completing, leaving and a removal take the same locks, so each is before the save or after it.
+    saveWhileOpen: (save) =>
+      familyTransaction(async (tx) => {
+        const access = await requireFamily(tx, caller);
+        const list = await requireList(tx, access, listId);
+        if (list.completedAt) throw new FamilyError('LIST_COMPLETED');
+        return save(tx);
+      }),
     write: (step, fill) =>
       familyTransaction(async (tx) => {
         const access = await requireFamily(tx, caller);

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { ImportPart } from '@/lib/import-lines';
 import { IMPORT_REQUEST_TTL_MS, type ImportReport } from '@/lib/import-request';
+import { FamilyError } from '@/lib/family/errors';
 import { prisma } from '@/lib/prisma';
 import type { ParsedShoppingListProduct } from '@/lib/services/ai-products';
 
@@ -146,19 +147,34 @@ export async function claimParse(step: ImportStep, allow: () => Promise<void>) {
   );
 }
 
-/** Saving may fail: the person still gets the result, and a repeat reports it as unknown. */
-async function save(step: ImportStep, data: Prisma.ImportRequestUpdateManyMutationInput) {
+/** Runs one save, perhaps in a transaction that first proves something; it refuses by throwing. */
+export type SaveGuard = (
+  save: (db: Pick<Prisma.TransactionClient, 'importRequest'>) => Promise<boolean>
+) => Promise<boolean>;
+
+/**
+ * Saving may fail: the person still gets the result, and a repeat reports it as unknown. Only the
+ * refusal of a family is thrown, because then the result is not theirs to get.
+ */
+async function save(
+  step: ImportStep,
+  data: Prisma.ImportRequestUpdateManyMutationInput,
+  guard: SaveGuard = (run) => run(prisma)
+) {
   try {
-    return (await prisma.importRequest.updateMany({ where: keyOf(step), data })).count === 1;
-  } catch {
+    return await guard(
+      async (db) => (await db.importRequest.updateMany({ where: keyOf(step), data })).count === 1
+    );
+  } catch (error) {
+    if (error instanceof FamilyError) throw error;
     console.error('Import step could not be saved');
     return false;
   }
 }
 export const saveParse = (step: ImportStep, parse: ParseOutcome) =>
   save(step, { parse: asJson(parse) });
-export const saveResponse = (step: ImportStep, response: object) =>
-  save(step, { response: asJson(response) });
+export const saveResponse = (step: ImportStep, response: object, guard?: SaveGuard) =>
+  save(step, { response: asJson(response) }, guard);
 
 /** A small batch, without waiting for rows that another import is deleting. */
 export async function deleteExpiredImportSteps() {
