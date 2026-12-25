@@ -76,8 +76,18 @@ export async function familyProductTarget(
         });
         return { product };
       }),
-    offerPicture: (productId) =>
-      offerPendingEmoji(caller.userId, [productId], undefined, caller.membership),
+    // The product stays, but who left meanwhile is not shown it. Only the membership counts here: a
+    // list completed since then does not make a refusal of a product that was made.
+    offerPicture: async (productId) => {
+      const offer = await offerPendingEmoji(
+        caller.userId,
+        [productId],
+        undefined,
+        caller.membership
+      );
+      await requirePresentMembership(caller);
+      return offer;
+    },
   };
 }
 
@@ -97,7 +107,18 @@ export async function familyPictureTarget(asked: FamilyCaller): Promise<PictureT
         where: waiting(productId),
         select: { name: true, nameEn: true },
       })) ?? undefined,
-    check: async () => void (await requirePresentMembership(caller)),
+    // One statement, so that the membership and the product are of the same moment.
+    waits: async (productId) => {
+      const [row] = await prisma.$queryRaw<
+        { familyId: string; joinedAt: Date; waiting: boolean }[]
+      >`
+        SELECT me."familyId", me."joinedAt", p.id IS NOT NULL AS waiting FROM family_members me
+        LEFT JOIN products p ON p.id = ${productId} AND p."familyId" = me."familyId"
+          AND p."emojiPending" AND p."imageUrl" IS NULL
+        WHERE me."userId" = ${caller.userId}`;
+      if (!row || !isSameMembership(caller, row)) throw new FamilyError('FAMILY_NOT_FOUND');
+      return row.waiting;
+    },
     save: (productId, imageUrl) =>
       familyTransaction(async (tx) => {
         const access = await requireFamily(tx, caller);

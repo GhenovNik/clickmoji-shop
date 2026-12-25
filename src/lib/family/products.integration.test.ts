@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { recordTextProviderAttempt } from '@/lib/ai-pricing';
 import {
   as,
   familyApi,
@@ -425,6 +426,280 @@ describe.skipIf(!url)('the products of a family', () => {
       );
       expect([done.status, save.status, save.body.code]).toEqual([200, 409, 'LIST_COMPLETED']);
       expect(await products()).toEqual([]);
+    });
+  });
+
+  // The right to a paid call may end while the quota and the budget wait for the database. Every
+  // change here happens then, or after the provider was asked, and never before.
+  describe('the last moment before a paid call', () => {
+    const spending = async () => ({
+      units: (await h.db.aiUsageCounter.findMany()).map(({ userId, count }) => [userId, count]),
+      budget: await h.db.$queryRaw<{ reserved: number; spent: number }[]>`
+        SELECT "reservedMicroUsd"::int AS reserved, "spentMicroUsd"::int AS spent
+        FROM ai_monthly_budgets`,
+    });
+    // The creator has used some of both already, so there are rows to hold and to compare.
+    beforeEach(async () => {
+      await h.db.$executeRaw`
+        INSERT INTO ai_usage_counters ("userId", "windowStart", "count", "updatedAt")
+        VALUES ('boris', date_trunc('day', now() AT TIME ZONE 'UTC'), 3, now())`;
+      await h.db.$executeRaw`
+        INSERT INTO ai_monthly_budgets ("monthStart", "reservedMicroUsd", "spentMicroUsd", "updatedAt")
+        VALUES (date_trunc('month', now() AT TIME ZONE 'UTC'), 0, 1000, now())`;
+    });
+    const BEFORE = { units: [['boris', 3]], budget: [{ reserved: 0, spent: 1000 }] };
+
+    /** Holds the row the reservation needs, and lets it go after `change`. */
+    const whileReserving = async <T>(
+      table: 'ai_monthly_budgets' | 'ai_usage_counters',
+      start: () => Promise<T>,
+      change: () => Promise<unknown>
+    ) => {
+      const held = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const holder = h.db.$transaction(
+        async (tx) => {
+          await tx.$queryRawUnsafe(`SELECT 1 FROM ${table} FOR UPDATE`);
+          held.resolve();
+          await release.promise;
+        },
+        { timeout: 15_000 }
+      );
+      await held.promise;
+      const running = start();
+      try {
+        await h.waitForLocks(1);
+        await change();
+      } finally {
+        release.resolve();
+        await holder;
+      }
+      return running;
+    };
+    const attemptOf = (id: string) => `pending-emoji:attempt:${id}`;
+    const painting = async () => {
+      const { product, emojiOffer } = await made(boris);
+      return { product, step: { scope: emojiOffer.scope, productId: product.id } };
+    };
+    const remove = async (id: string) => expect((await anna.deleteProduct(id)).status).toBe(200);
+    const saveElsewhere = async (step: { scope: string; productId: string }) => {
+      store.set(attemptOf(step.productId), PICTURE);
+      expect((await boris.picture('PUT', step)).status).toBe(200);
+    };
+    const complete = async () => expect((await anna.complete(supper)).status).toBe(200);
+
+    const ENDS: [string, () => Promise<unknown>][] = [
+      ['leaves', () => leave(boris)],
+      ['is removed', () => removeBoris()],
+      [
+        'leaves and joins again',
+        async () => {
+          await leave(boris);
+          await joinAgain();
+        },
+      ],
+    ];
+    const LIST_ENDS: [string, () => Promise<unknown>, number, string][] = [
+      ['has the list completed', complete, 409, 'LIST_COMPLETED'],
+      ['has the list deleted', () => anna.deleteList(supper), 404, 'FAMILY_NOT_FOUND'],
+    ];
+
+    describe.each(['ai_monthly_budgets', 'ai_usage_counters'] as const)(
+      'while %s is waited for',
+      (table) => {
+        it.each([
+          ...ENDS.map(([name, change]) => [name, change, 404, 'FAMILY_NOT_FOUND'] as const),
+          ...LIST_ENDS,
+        ])('a text: the member %s', async (_name, change, status, code) => {
+          const answer = await whileReserving(
+            table,
+            () => boris.createProduct(supper, ask()),
+            change
+          );
+          expect([answer.status, answer.body.code]).toEqual([status, code]);
+          expect(fake.analyze).not.toHaveBeenCalled();
+          expect(await spending()).toEqual(BEFORE);
+          expect(await products()).toEqual([]);
+        });
+
+        it.each(ENDS)('a picture: the creator %s', async (_name, change) => {
+          const { product, step } = await painting();
+          const answer = await whileReserving(table, () => boris.picture('POST', step), change);
+          expect([answer.status, answer.body.code]).toEqual([404, 'FAMILY_NOT_FOUND']);
+          expect(fake.generate).not.toHaveBeenCalled();
+          expect(await spending()).toEqual(BEFORE);
+          // The product still waits, and its one attempt was not used.
+          expect(store.has(attemptOf(product.id))).toBe(false);
+        });
+
+        it.each(['deleted', 'given a picture in another tab'])(
+          'a picture: the product is %s',
+          async (how) => {
+            const { product, step } = await painting();
+            const answer = await whileReserving(
+              table,
+              () => boris.picture('POST', step),
+              () => (how === 'deleted' ? remove(product.id) : saveElsewhere(step))
+            );
+            expect(answer).toEqual({ status: 404, body: { error: expect.any(String) } });
+            expect(fake.generate).not.toHaveBeenCalled();
+            expect(await spending()).toEqual(BEFORE);
+          }
+        );
+      }
+    );
+
+    it('makes no call either when the accounting of the refusal fails', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      await h.db.$executeRawUnsafe(`CREATE FUNCTION test_no_return() RETURNS trigger
+        LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no return'; END $$`);
+      try {
+        for (const [table, column] of [
+          ['ai_usage_counters', 'count'],
+          ['ai_monthly_budgets', 'reservedMicroUsd'],
+        ]) {
+          await h.db.$executeRawUnsafe(`CREATE TRIGGER test_no_return BEFORE UPDATE ON ${table}
+            FOR EACH ROW WHEN (NEW."${column}" < OLD."${column}")
+            EXECUTE FUNCTION test_no_return()`);
+        }
+        const answer = await whileReserving(
+          'ai_usage_counters',
+          () => boris.createProduct(supper, ask()),
+          () => leave(boris)
+        );
+        expect([answer.status, answer.body.code]).toEqual([404, 'FAMILY_NOT_FOUND']);
+        expect(fake.analyze).not.toHaveBeenCalled();
+        // Too much is kept rather than too little.
+        const { units, budget } = await spending();
+        expect(units).toEqual([['boris', 4]]);
+        expect(budget[0].reserved).toBeGreaterThan(0);
+        const said = log.mock.calls.map(([text]) => String(text));
+        expect(said).toContain('Unused AI call: the daily unit was not returned:');
+        expect(said).toContain('Monthly AI budget reconciliation failed:');
+      } finally {
+        await h.db.$executeRawUnsafe('DROP FUNCTION test_no_return() CASCADE');
+        log.mockRestore();
+      }
+    });
+
+    describe('after the provider was asked', () => {
+      const charged = async () => {
+        const { units, budget } = await spending();
+        expect([units, budget[0].reserved]).toEqual([[['boris', 4]], 0]);
+        expect(budget[0].spent).toBeGreaterThan(1000);
+      };
+
+      it.each([
+        ...ENDS.map(([name, change]) => [name, change, 404, 'FAMILY_NOT_FOUND'] as const),
+        ...LIST_ENDS,
+      ])(
+        'a text is paid once and not shown: the member %s',
+        async (_name, change, status, code) => {
+          const answer = fake.analyze.getMockImplementation()!;
+          fake.analyze.mockImplementationOnce(async () => {
+            await change();
+            return answer();
+          });
+          const got = await boris.createProduct(supper, ask());
+          expect([got.status, got.body.code]).toEqual([status, code]);
+          expect(got.body).not.toHaveProperty('draft');
+          expect(fake.analyze).toHaveBeenCalledTimes(1);
+          await charged();
+          expect(await products()).toEqual([]);
+        }
+      );
+
+      it.each([
+        ...ENDS.map(([name, change]) => [`the creator ${name}`, change] as const),
+        ['the product is deleted', null] as const,
+        ['the product is given a picture in another tab', null] as const,
+      ])('a picture is paid once, not shown and not stored: %s', async (name, change) => {
+        const { product, step } = await painting();
+        fake.generate.mockImplementationOnce(async () => {
+          if (change) await change();
+          else if (name === 'the product is deleted') await remove(product.id);
+          else await saveElsewhere(step);
+          return { imageBuffer: Buffer.from('x') };
+        });
+        const { status, body } = await boris.picture('POST', step);
+        expect([status, body.imageUrl]).toEqual([404, undefined]);
+        expect(fake.generate).toHaveBeenCalledTimes(1);
+        expect(fake.upload).not.toHaveBeenCalled();
+        await charged();
+      });
+
+      it('no second request is paid after a failed one when the member has left', async () => {
+        let requests = 0;
+        // The service pauses after a failed request and asks before the next one.
+        fake.analyze.mockImplementationOnce(
+          async ({ beforeRetry }: { beforeRetry?: () => Promise<void> }) => {
+            requests += 1;
+            recordTextProviderAttempt({
+              model: 'gemini-helium',
+              promptChars: 100,
+              promptBytes: 100,
+              outcome: 'timeout',
+            });
+            await leave(boris);
+            await beforeRetry?.();
+            requests += 1;
+          }
+        );
+        const { status, body } = await boris.createProduct(supper, ask());
+        expect([status, body.code, requests]).toEqual([404, 'FAMILY_NOT_FOUND', 1]);
+        // A failed text gives the unit back, as ever, and the month keeps a cautious estimate.
+        const { units, budget } = await spending();
+        expect([units, budget[0].reserved]).toEqual([[['boris', 3]], 0]);
+        expect(budget[0].spent).toBeGreaterThan(1000);
+      });
+    });
+  });
+
+  // Every answer belongs to the membership that is present when it is given.
+  describe('a change just before the answer', () => {
+    /** Runs `change` once, after the first command to the shared store that has this text. */
+    const afterCommand = (text: string, change: () => Promise<unknown>) => {
+      const shared = globalThis.fetch;
+      const seen = { done: false };
+      vi.stubGlobal('fetch', async (...call: Parameters<typeof fetch>) => {
+        const answer = await shared(...call);
+        if (!seen.done && String(call[1]?.body).includes(text)) {
+          seen.done = true;
+          await change();
+        }
+        return answer;
+      });
+      return seen;
+    };
+
+    describe.each([
+      ['a ready picture', 'MGET'],
+      ['a picture just stored', 'KEEPTTL'],
+    ])('%s', (_name, command) => {
+      it.each(['the creator leaves', 'the product is deleted'])('is not told: %s', async (how) => {
+        const { product, emojiOffer } = await made(boris);
+        const step = { scope: emojiOffer.scope, productId: product.id };
+        if (command === 'MGET') expect((await boris.picture('POST', step)).status).toBe(200);
+        const seen = afterCommand(command, () =>
+          how === 'the creator leaves' ? leave(boris) : anna.deleteProduct(product.id)
+        );
+        const { status, body } = await boris.picture('POST', step);
+        expect([seen.done, status, body.imageUrl]).toEqual([true, 404, undefined]);
+      });
+    });
+
+    it('a product made is not shown to a member who left, and stays with the family', async () => {
+      const seen = afterCommand('"SET"', () => leave(boris));
+      const { status, body } = await boris.createProduct(supper, press());
+      expect([seen.done, status, body.code]).toEqual([true, 404, 'FAMILY_NOT_FOUND']);
+      expect(body).not.toHaveProperty('product');
+      expect(await products()).toMatchObject([{ name: 'Варенье', familyId: family }]);
+    });
+
+    it('a product made is no refusal because the list was completed meanwhile', async () => {
+      const seen = afterCommand('"SET"', () => anna.complete(supper));
+      const { status, body } = await boris.createProduct(supper, press());
+      expect([seen.done, status, body.product.name]).toEqual([true, 200, 'Варенье']);
     });
   });
 

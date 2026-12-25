@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { Locale } from '@/i18n/config';
 import { AI_INPUT_LIMITS, AiInputTooLargeError } from '@/lib/ai-input-validation';
-import { enforceAiQuota } from '@/lib/ai-quota';
+import { confirmReservedAiCall, enforceAiQuota, type BeforeAiOperation } from '@/lib/ai-quota';
 import { getActiveAiQuotaContext, runWithAiQuotaContext } from '@/lib/ai-quota-context';
 import {
   type MonthlyBudgetDbClient,
@@ -20,6 +20,8 @@ import { GoogleTextUnavailableError, textAiErrorCode } from '@/lib/services/text
 export type TextAiCallOptions = {
   prompt?: string;
   maxPromptTokens?: number;
+  /** Asked after both reservations, right before the operation; see `confirmReservedAiCall`. */
+  beforeOperation?: BeforeAiOperation;
 };
 
 export class MonthlyBudgetBlockedError extends Error {
@@ -76,6 +78,15 @@ export async function runTextAiCall<T>(
 
       const ctx = getActiveAiQuotaContext();
       const monthlyReservation = ctx?.monthlyReservation ?? null;
+      if (options?.beforeOperation) {
+        const refusal = await confirmReservedAiCall(options.beforeOperation, {
+          userId: reservationUser.id,
+          now,
+          monthly: monthlyReservation,
+        });
+        if (refusal) return refusal;
+      }
+      // Nothing may wait between that answer and the operation.
       const { recorder, promise: opPromise } = runWithAiUsageRecorder(operation);
 
       let succeeded = false;

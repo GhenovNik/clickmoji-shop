@@ -139,3 +139,28 @@ describe('explicit text model choices and unchanged retry/default behavior', () 
     }
   );
 });
+
+describe('a caller whose right to pay may end', () => {
+  it('is asked after the pause before each further request, and its refusal stops them', async () => {
+    const refusal = new Error('not any more');
+    const steps: string[] = [];
+    const started = Date.now();
+    sdk.generate.mockImplementation(async () => {
+      steps.push('request');
+      throw unavailable();
+    });
+    const beforeRetry = vi.fn(async () => {
+      steps.push('asked');
+      if (beforeRetry.mock.calls.length === 1) expect(Date.now() - started).toBe(750);
+      else throw refusal;
+    });
+    const pending = generateGoogleText({
+      apiKey: 'synthetic-capability-test-key',
+      prompt: 'private-test-text',
+      beforeRetry,
+    }).catch((error: unknown) => error);
+    await vi.runAllTimersAsync();
+    expect(await pending).toBe(refusal);
+    expect(steps).toEqual(['request', 'asked', 'request', 'asked']);
+  });
+});

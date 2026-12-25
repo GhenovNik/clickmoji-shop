@@ -46,9 +46,10 @@ export type CreationTarget = {
   scope: ProductScope;
   /**
    * Throws when this person may not create here any more. Asked after each search, so that a person
-   * who lost the access gets no card, and immediately before the paid call.
+   * who lost the access gets no card, and immediately before each paid request, after the quota and
+   * the budget were reserved. A target that nobody can lose has none.
    */
-  check: () => Promise<void>;
+  check?: () => Promise<void>;
   /**
    * Saves the confirmed draft in one transaction. `decideAgain` searches inside it, after the lock:
    * the AI names may match a card, and another request may have created the same product since.
@@ -57,13 +58,13 @@ export type CreationTarget = {
     draft: ProductDraft,
     decideAgain: (tx: Prisma.TransactionClient) => Promise<Decision>
   ) => Promise<{ product: CreatedProduct } | { product?: undefined; decision: Decision }>;
+  /** The last step before the answer: throws when the product is not to be shown to this person. */
   offerPicture: (productId: string) => Promise<PendingEmojiOffer>;
 };
 
 /** A private product of the person; a shared one when an administrator makes it. */
 export const ownProduct = async (creator: Creator): Promise<CreationTarget> => ({
   scope: { userId: creator.id },
-  check: async () => {},
   save: (draft, decideAgain) =>
     prisma.$transaction(async (tx) => {
       await lockProductCreation(tx, creator);
@@ -173,7 +174,7 @@ export async function answerProductCreation(
         { status: 503 }
       );
     }
-    await target.check();
+    await target.check?.();
     const confirmed =
       first.action === 'create' || (first.action === 'analyze' && first.confirmed === true);
     if (!confirmed) return answer(first, draft);
@@ -231,12 +232,21 @@ export async function answerProductCreation(
       return NextResponse.json({ error: t('api.products.noCategories') }, { status: 400 });
     }
 
-    await target.check();
     const analysis = await runTextAiCall(
       dbUser,
       locale,
-      () => analyzeSmartProduct({ apiKey, productName, categoryId, categories }),
-      { maxPromptTokens: estimateSmartProductPromptTokens({ productName, categoryId, categories }) }
+      () =>
+        analyzeSmartProduct({
+          apiKey,
+          productName,
+          categoryId,
+          categories,
+          beforeRetry: target.check,
+        }),
+      {
+        maxPromptTokens: estimateSmartProductPromptTokens({ productName, categoryId, categories }),
+        beforeOperation: target.check,
+      }
     );
     if (analysis instanceof Response) return analysis;
     const { result: aiResult } = analysis;
@@ -273,7 +283,7 @@ export async function answerProductCreation(
           { status: 503 }
         );
       }
-      await target.check();
+      await target.check?.();
       const [cards, draftRu, draftEn] = matches;
       const existingDecision = decide({
         name: productName,
@@ -296,7 +306,7 @@ export async function answerProductCreation(
       draft: aiDraft,
       confirmation: confirmation && { ...confirmation, draft: aiDraft },
     });
-    await target.check();
+    await target.check?.();
     if (afterAi.action === 'use' || afterAi.action === 'choose') {
       return answer(afterAi, aiDraft);
     }

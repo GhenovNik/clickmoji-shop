@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { Locale } from '@/i18n/config';
-import { enforceAiQuota } from '@/lib/ai-quota';
+import { confirmReservedAiCall, enforceAiQuota, type BeforeAiOperation } from '@/lib/ai-quota';
 import { getActiveAiQuotaContext, runWithAiQuotaContext } from '@/lib/ai-quota-context';
 import { reconcileMonthlyAiBudget } from '@/lib/ai-budget';
 import {
@@ -18,13 +18,16 @@ export type ImageAiCallOptions = {
   branded?: boolean;
   prompt?: string;
   maxPromptTokens?: number;
+  /** Asked after both reservations, right before the operation; see `confirmReservedAiCall`. */
+  beforeOperation?: BeforeAiOperation;
 };
 
 /**
  * Validates active image model bounds, reserves monthly monetary budget and daily image unit before
  * executing an image generation operation, then reconciles monthly spend against actual usage or a
  * conservative estimate. Accounting failures propagate so missing settlements never appear valid.
- * Daily image units remain attempt-based (never refunded on failure) per docs/ai.md.
+ * Daily image units remain attempt-based (never refunded on failure) per docs/ai.md; only a call
+ * refused by `beforeOperation` was no attempt.
  */
 export async function runImageAiCall<T>(
   user: { id: string; role: string | null | undefined; isGuest?: boolean },
@@ -82,6 +85,15 @@ export async function runImageAiCall<T>(
 
       const ctx = getActiveAiQuotaContext();
       const monthlyReservation = ctx?.monthlyReservation ?? null;
+      if (options?.beforeOperation) {
+        const refusal = await confirmReservedAiCall(options.beforeOperation, {
+          userId: reservationUser.id,
+          now,
+          monthly: monthlyReservation,
+        });
+        if (refusal) return refusal;
+      }
+      // Nothing may wait between that answer and the operation.
       const { recorder, promise: opPromise } = runWithAiUsageRecorder(operation);
 
       let succeeded = false;

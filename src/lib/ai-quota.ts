@@ -12,8 +12,9 @@ import {
   estimateImageCallCeilingMicroUsd,
   estimateTextCallCeilingMicroUsd,
 } from '@/lib/ai-pricing';
-import { getActiveAiQuotaContext } from '@/lib/ai-quota-context';
+import { getActiveAiQuotaContext, type MonthlyReservationHandle } from '@/lib/ai-quota-context';
 import { AiCostUnboundedError } from '@/lib/services/emoji-errors';
+import { textAiErrorCode } from '@/lib/services/text-ai-errors';
 
 // Daily budget of paid AI calls per user, kept in PostgreSQL so that every server instance
 // shares it, plus a shared persistent monthly monetary cap across all users and instances.
@@ -219,4 +220,43 @@ export async function enforceAiQuota(
   }
 
   return null;
+}
+
+/**
+ * A last question before a paid operation whose right may end while the reservations wait for the
+ * database. It refuses by throwing or by returning the answer of the request.
+ */
+export type BeforeAiOperation = () => Promise<Response | void>;
+
+/**
+ * Asks it after both reservations. After a refusal the provider was not called, so the daily unit
+ * goes back once and the month is settled with 0, for a picture too. The refusal stands whatever
+ * happens to that accounting: a failure retains the unit or the ceiling, is logged as a code and
+ * is not repeated.
+ */
+export async function confirmReservedAiCall(
+  before: BeforeAiOperation,
+  { userId, now, monthly }: { userId: string; now: Date; monthly: MonthlyReservationHandle | null }
+): Promise<Response | void> {
+  let refused = true;
+  try {
+    const refusal = await before();
+    refused = refusal !== undefined;
+    return refusal;
+  } finally {
+    if (refused) {
+      try {
+        await prisma.$executeRaw`
+          UPDATE ai_usage_counters
+          SET "count" = "count" - 1, "updatedAt" = NOW()
+          WHERE "userId" = ${userId} AND "windowStart" = ${startOfUtcDay(now)} AND "count" > 0`;
+      } catch (error) {
+        console.error('Unused AI call: the daily unit was not returned:', textAiErrorCode(error));
+      }
+      if (monthly) {
+        // It logs its own failure.
+        await reconcileMonthlyAiBudget({ ...monthly, actualMicroUsd: BigInt(0) }).catch(() => {});
+      }
+    }
+  }
 }

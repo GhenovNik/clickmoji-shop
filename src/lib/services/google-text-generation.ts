@@ -109,15 +109,20 @@ async function generateAttempt(
  * `claim` is for a caller that may pay for at most one request. It runs right before the first
  * attempt, after every check, and may refuse by throwing. With it, only an attempt that is surely
  * not billed is followed by another one, on either model.
+ *
+ * `beforeRetry` is asked after the pause before each further attempt and may refuse by throwing: the
+ * right to pay may have ended since the first one.
  */
 export async function generateGoogleText({
   apiKey,
   prompt,
   claim,
+  beforeRetry,
 }: {
   apiKey: string;
   prompt: string;
   claim?: () => Promise<void>;
+  beforeRetry?: () => Promise<void>;
 }) {
   // Validate both settings before constructing the SDK, even when primary would succeed.
   let primary: string;
@@ -195,6 +200,7 @@ export async function generateGoogleText({
     const delay = Math.floor(baseDelay * (1 + Math.random()));
     if (deadline - Date.now() - delay < MIN_DEADLINE_MS) throw new GoogleTextUnavailableError();
     await new Promise<void>((resolve) => setTimeout(resolve, delay));
+    if (beforeRetry) await beforeRetry();
   }
   throw new GoogleTextUnavailableError();
 }

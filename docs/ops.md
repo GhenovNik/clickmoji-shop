@@ -88,6 +88,8 @@ retries, fallback and AI response parsing, not one unit per provider attempt. Th
 budget is reserved immediately before the operation; failed generation or AI parsing compensates
 one unit before the route returns an error. A successful AI result remains charged even if product
 persistence, category matching or later list writes fail. Image reservations keep their previous attempt-based behavior and are not compensated here.
+A call of a family list or picture that the last check refuses before the provider is asked returns
+its unit and its monthly reservation (`docs/ai.md`, "The last check before a paid call").
 
 Reservation failure denies the operation without contacting the provider. Compensation is one atomic
 conditional UPDATE of the original user's original UTC-day counter (`count > 0`), not a read/modify/

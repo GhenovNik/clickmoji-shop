@@ -42,8 +42,12 @@ export type PictureTarget = {
   idsOf: (scope: unknown) => Promise<string[] | null>;
   /** The product while it still waits for a picture. */
   find: (productId: string) => Promise<{ name: string; nameEn: string } | undefined>;
-  /** Throws when this person may not go on; asked before and after the paid call and at its answer. */
-  check: () => Promise<void>;
+  /**
+   * Whether the product still waits for a picture; throws when this person may not go on. Asked after
+   * every wait that a paid call, an upload or an answer with a picture follows. Absent when only the
+   * write decides.
+   */
+  waits?: (productId: string) => Promise<boolean>;
   /** The conditional write; false when the product does not wait for a picture any more. */
   save: (productId: string, imageUrl: string) => Promise<boolean>;
   /** Only what everybody may see goes to the shared picture library. */
@@ -54,7 +58,6 @@ export type PictureTarget = {
 export const ownPictures = (user: Painter): PictureTarget => ({
   idsOf: (scope) => readPendingEmojiScope(scope, user.id),
   find: async (productId) => (await findPendingEmojiProducts(user.id, [productId]))[0],
-  check: async () => {},
   save: async (productId, imageUrl) => {
     const { count } = await prisma.product.updateMany({
       where: pendingEmojiWhere(user.id, [productId]),
@@ -110,9 +113,10 @@ export async function changePendingEmoji(
 
     const product = await target.find(productId);
     if (!product) return pendingEmojiFailure(request, 'notFound', 404);
-    await target.check();
+    const waits = async () => (await target.waits?.(productId)) ?? true;
 
     const { imageUrl } = (await readEmojiPreviews([productId]))[productId] ?? {};
+    if (!(await waits())) return pendingEmojiFailure(request, 'notFound', 404);
     if (action === 'save') {
       if (!imageUrl || !canonicalStoredImageKey(imageUrl))
         return pendingEmojiFailure(request, 'saveFailed', 409);
@@ -140,18 +144,36 @@ export async function changePendingEmoji(
     }
 
     const productName = product.name;
+    // Nothing was painted when this refuses, so the attempt of the product is free again: here after
+    // an error, below after an answer.
+    const beforePainting = async () => {
+      try {
+        if (await waits()) return;
+      } catch (error) {
+        await releaseUnusedEmojiAttempt(productId).catch(() =>
+          console.error('Pending emoji: an unused attempt was not released')
+        );
+        throw error;
+      }
+      return pendingEmojiFailure(request, 'notFound', 404);
+    };
     const generated = await runImageAiCall(
       user,
       locale,
       () => generateEmojiImage({ productName, branded, provider: 'gemini' }),
-      { provider: 'gemini', branded, maxPromptTokens: estimateEmojiPromptTokens(productName) }
+      {
+        provider: 'gemini',
+        branded,
+        maxPromptTokens: estimateEmojiPromptTokens(productName),
+        beforeOperation: target.waits && beforePainting,
+      }
     );
     if (generated instanceof Response) {
       await releaseUnusedEmojiAttempt(productId);
       return generated;
     }
 
-    await target.check();
+    if (!(await waits())) return pendingEmojiFailure(request, 'notFound', 404);
     const preview = await uploadEmojiImage({ imageBuffer: generated.imageBuffer, productName });
     if (target.inLibrary) {
       await recordEmojiLibraryItem({
@@ -162,7 +184,7 @@ export async function changePendingEmoji(
       });
     }
     await storeEmojiPreview(productId, preview.imageUrl);
-    await target.check();
+    if (!(await waits())) return pendingEmojiFailure(request, 'notFound', 404);
     return NextResponse.json({ imageUrl: preview.imageUrl });
   } catch (error) {
     if (error instanceof FamilyError) throw error;

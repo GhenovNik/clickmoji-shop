@@ -66,7 +66,7 @@ const ALLOWED: Record<string, Reasons> = {
     'product.updateMany': [1, '`waiting` names the family of the membership'],
     'product.create': [1, 'the only one with a familyId: that of the locked family'],
     'product.delete': [1, 'the condition names the locked family'],
-    'sql products': [1, 'locks a row of the locked family only'],
+    'sql products': [2, 'locks a row of the locked family; asks about one of the own family'],
   },
   'src/lib/family/removals.ts': {
     'sql products': [1, 'counts the products of the one family of the mark'],
