@@ -3,6 +3,7 @@
 #   $WORK/out/source/{identities.tsv,migration.txt}               live database, metadata only
 #   $WORK/out/restored/{identities.tsv,migration.txt,counts.tsv,archive.list}  the restored copy
 #   $WORK/out/restored/photo-references.txt  broken references to own photos in it (a number)
+#   $WORK/out/restored/families.jsonl  rows and marks of each family in it, or `no-table`
 # Restores $WORK/dump.custom into a temporary PostgreSQL 17 cluster. The cluster lives in a
 # fresh mktemp directory inside this container, never in the bind-mounted work directory, so
 # the server (which runs as the postgres user) needs no access to host files and no plaintext
@@ -94,5 +95,11 @@ restored "$IDENTITY_SQL" > "$OUT/restored/identities.tsv"
 restored "$MIGRATION_SQL" > "$OUT/restored/migration.txt"
 restored "$COUNTS_SQL" > "$OUT/restored/counts.tsv"
 restored "$(cat "$(dirname "$0")/photo-references.sql")" > "$OUT/restored/photo-references.txt"
+# Only a database that says it has no such table skips the report; a failed question runs it, and fails.
+if [ "$(restored "SELECT to_regclass('public.family_removals') IS NULL;")" = t ]; then
+  echo no-table > "$OUT/restored/families.jsonl"
+else
+  restored "$(cat "$(dirname "$0")/family-report.sql")" > "$OUT/restored/families.jsonl"
+fi
 
 echo "describe: done"

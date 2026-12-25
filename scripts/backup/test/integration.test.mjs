@@ -5,7 +5,15 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { buildImageArgs, CONTAINER_DIR, DockerRunner } from '../docker.mjs';
@@ -19,7 +27,7 @@ import {
   MESSAGES,
   POSTGRES_BASE_IMAGE,
   TOOLS_IMAGE,
-  VERIFY_CHECKED,
+  VERIFY_FAMILIES,
 } from '../constants.mjs';
 import { RETENTION_TABLES } from '../retention-tables.mjs';
 import { listCopies, lockIsFree, makeSandbox, readStatus, seedBackups } from './helpers.mjs';
@@ -30,7 +38,21 @@ const dockerUp =
 
 const docker = (args, options = {}) => spawnSync('docker', args, { encoding: 'utf8', ...options });
 
+// The real migrations of the families, over the few columns of older tables that they build on.
+const migration = (name) =>
+  readFileSync(
+    new URL(`../../../prisma/migrations/${name}/migration.sql`, import.meta.url),
+    'utf8'
+  );
+const FAMILY_SQL = `
+CREATE TABLE IF NOT EXISTS users (id text PRIMARY KEY, image text);
+CREATE TABLE products (id text PRIMARY KEY, "isGlobal" boolean NOT NULL DEFAULT false, "createdById" text);
+CREATE TABLE product_variants (id text PRIMARY KEY, "productId" text NOT NULL REFERENCES products ON DELETE CASCADE);
+${migration('20261224200000_add_family_tables')}
+${migration('20261224220000_add_family_removals')}`;
+
 const SCHEMA_SQL = `
+${FAMILY_SQL}
 CREATE TABLE "User" (id serial PRIMARY KEY, email text NOT NULL, "createdAt" timestamptz NOT NULL DEFAULT now());
 CREATE TABLE "Product" (id serial PRIMARY KEY, title text NOT NULL);
 CREATE TABLE _prisma_migrations (
@@ -239,7 +261,7 @@ describe(
       const meta = JSON.parse(
         readFileSync(path.join(sandbox.backupDir, 'meta', `${copy}.json`), 'utf8')
       );
-      assert.equal(meta.verify, VERIFY_CHECKED);
+      assert.equal(meta.verify, VERIFY_FAMILIES);
       assert.equal(meta.migration, '20261124000000_add_ai_monthly_budgets');
       assert.equal(meta.counts['public."User"'], 50);
       assert.equal(meta.counts['public."Product"'], 7);
@@ -427,7 +449,7 @@ describe(
         spawnSync(process.execPath, [own.cli, ...args], { env, encoding: 'utf8' });
       const files = () =>
         filesUnder(own.backupDir)
-          .filter((file) => !file.endsWith(LOCK_NAME) && !file.endsWith('.backup.lock/README.txt'))
+          .filter((file) => !file.endsWith(LOCK_NAME) && !file.endsWith('lock/README.txt'))
           .sort()
           .map((file) => [file, readFileSync(file).toString('base64')]);
       const assertConfigError = (result) => {
@@ -445,7 +467,8 @@ describe(
           INSERT INTO "User" (email) SELECT 'user' || g || '@example.invalid' FROM generate_series(1, 10) g;
           CREATE TABLE _prisma_migrations (
             migration_name varchar(255) NOT NULL, finished_at timestamptz, rolled_back_at timestamptz);
-          INSERT INTO _prisma_migrations VALUES ('20261101000000_init', now(), NULL);`);
+          INSERT INTO _prisma_migrations VALUES ('20261101000000_init', now(), NULL);
+          ${FAMILY_SQL}`);
 
         // Before the migration that creates the table.
         assertConfigError(run());
@@ -546,6 +569,7 @@ describe(
           CREATE TABLE _prisma_migrations (
             migration_name varchar(255) NOT NULL, finished_at timestamptz, rolled_back_at timestamptz);
           INSERT INTO _prisma_migrations VALUES ('20261224060000_add_user_avatar_photos', now(), NULL);
+          ${FAMILY_SQL}
           ${reset}`);
         accepted(run());
         accepted(run());
@@ -600,6 +624,153 @@ describe(
           readFileSync(path.join(own.backupDir, 'meta', `${kept.sort().at(-1)}.json`), 'utf8')
         );
         assert.equal(meta.counts['public.user_avatar_photos'], 0);
+      } finally {
+        own.cleanup();
+      }
+    });
+
+    it('AGE-2097 real docker: a lawful end of a family is published, a loss and a damaged mark are not', () => {
+      const own = makeSandbox();
+      const saved = path.join(own.root, 'saved');
+      const psql = (text, db) => {
+        const result = docker(
+          ['exec', '-i', container, 'psql', '-U', 'postgres', '-d', db, '-v', 'ON_ERROR_STOP=1'],
+          { input: text }
+        );
+        assert.equal(result.status, 0, result.stderr);
+      };
+      const run = (db, ...args) => {
+        spawnSync('sleep', ['1.1']); // the name of a copy has the second
+        const url = new URL(state.url);
+        url.pathname = `/${db}`;
+        const env = {
+          PATH: process.env.PATH,
+          TMPDIR: own.tmp,
+          DATABASE_URL: url.href,
+          BACKUP_DIR: own.backupDir,
+          BACKUP_STATUS_FILE: own.statusFile,
+        };
+        return spawnSync(process.execPath, [own.cli, ...args], { env, encoding: 'utf8' });
+      };
+      const accepted = (result) =>
+        assert.equal(result.status, EXIT.ok, result.stdout + result.stderr);
+      const newestRecord = () =>
+        JSON.parse(
+          readFileSync(
+            path.join(own.backupDir, 'meta', `${listCopies(own.backupDir).at(-1)}.json`),
+            'utf8'
+          )
+        );
+      const states = () =>
+        Object.fromEntries(newestRecord().families.entries.map((entry) => [entry.id, entry.state]));
+
+      // A family of one person with a list of two items, an event, a notification and a product.
+      const family = (id) => `
+        INSERT INTO users (id) VALUES ('u-${id}');
+        INSERT INTO families (id, name) VALUES ('${id}', 'invented');
+        INSERT INTO family_members ("userId", "familyId") VALUES ('u-${id}', '${id}');
+        INSERT INTO family_lists (id, "familyId", name, "authorId", "updatedAt") VALUES ('l-${id}', '${id}', 'invented', 'u-${id}', now());
+        INSERT INTO family_items (id, "listId", "productName", "updatedAt") VALUES ('1-${id}', 'l-${id}', 'x', now()), ('2-${id}', 'l-${id}', 'y', now());
+        INSERT INTO family_events (id, "familyId", type) VALUES ('e-${id}', '${id}', 'invented');
+        INSERT INTO family_notifications (id, "recipientId", "listId", event) VALUES ('n-${id}', 'u-${id}', 'l-${id}', 'published');
+        SELECT set_config('clickmoji.family_product_write', '${id}', false);
+        INSERT INTO products (id, "familyId") VALUES ('p-${id}', '${id}');
+        SELECT set_config('clickmoji.family_product_write', '', false);`;
+      const mark = (id, number, reason, columns, values) =>
+        `INSERT INTO family_removals (id, "familyId", number, reason, "familyEnded", ${columns}) VALUES ('m-${id}-${number}', '${id}', ${number}, '${reason}', ${values});`;
+      // The real trigger and cascades take the rows. Only the mark says that it was allowed.
+      const gone = (id) => `DELETE FROM family_members WHERE "familyId" = '${id}';`;
+      const ends = (id, number, items = 2) =>
+        mark(
+          id,
+          number,
+          'left',
+          'members, lists, items, events, notifications, products',
+          `true, 1, 1, ${items}, 1, 1, 1`
+        ) + gone(id);
+      const itemRemoved = (id) =>
+        mark(id, 1, 'item_removed', 'items', 'false, 1') +
+        `DELETE FROM family_items WHERE id = '1-${id}';`;
+
+      try {
+        psql('CREATE DATABASE families', 'postgres');
+        psql(
+          `CREATE TABLE _prisma_migrations (
+             migration_name varchar(255) NOT NULL, finished_at timestamptz, rolled_back_at timestamptz);
+           INSERT INTO _prisma_migrations VALUES ('20261224220000_add_family_removals', now(), NULL);
+           ${FAMILY_SQL}
+           INSERT INTO products (id, "isGlobal") SELECT 'shared' || g, true FROM generate_series(1, 40) g;`,
+          'families'
+        );
+        accepted(run('families')); // the first protected copy
+        assert.equal(newestRecord().verify, VERIFY_FAMILIES);
+        // One stays, with a mark; one ended before; one is to go.
+        psql(
+          `${['stays', 'ended', 'goes'].map(family).join('')}
+           ${itemRemoved('stays')} ${itemRemoved('ended')}`,
+          'families'
+        );
+        accepted(run('families'));
+        psql(ends('ended', 2, 1), 'families');
+        accepted(run('families'));
+        assert.deepEqual(states(), { ended: 'ended', goes: 'present', stays: 'present' });
+        assert.deepEqual(newestRecord().families.entries.find(({ id }) => id === 'stays').rows, {
+          families: 1,
+          members: 1,
+          lists: 1,
+          items: 1,
+          events: 1,
+          notifications: 1,
+          products: 1,
+        });
+        cpSync(own.backupDir, saved, { recursive: true });
+
+        const where = (id, number) => `WHERE "familyId" = '${id}' AND number = ${number}`;
+        const damaged = (id, number) => [
+          `DELETE FROM family_removals ${where(id, number)};`,
+          `UPDATE family_removals SET "createdAt" = "createdAt" + interval '1 millisecond' ${where(id, number)};`,
+          `UPDATE family_removals SET id = 'other' ${where(id, number)};`,
+        ];
+        const history = `${MESSAGES.familyHistory} (семей: 1)`;
+        const cases = [
+          ['a', ends('goes', 1), null],
+          ['b', gone('goes'), /шаг 2.*family_items.*products; семей: 1\)/],
+          ['c', gone('goes') + ends('stays', 2, 1), /шаг 2.*; семей: 1\)/],
+          ...[...damaged('stays', 1), ...damaged('ended', 1)].map((sql, index) => [
+            `g${index}`,
+            // Every second one together with a new lawful end of another family.
+            sql + (index % 2 ? ends('goes', 1) : ''),
+            history,
+          ]),
+        ];
+        for (const [name, change, refusal] of cases) {
+          rmSync(own.backupDir, { recursive: true });
+          cpSync(saved, own.backupDir, { recursive: true });
+          const copy = `families_${name}`;
+          psql(`CREATE DATABASE ${copy} TEMPLATE families`, 'postgres');
+          psql(change, copy);
+          const before = filesUnder(own.backupDir).sort();
+          const result = run(copy);
+          if (!refusal) {
+            accepted(result);
+            assert.deepEqual(states(), { ended: 'ended', goes: 'ended', stays: 'present' });
+          } else {
+            assert.notEqual(result.status, EXIT.ok, name);
+            if (typeof refusal === 'string') {
+              assert.equal(result.stdout, `backup: ${refusal}\n`, name);
+              assert.equal(run(copy, '--allow-row-drop').status, EXIT.failed, name);
+            } else {
+              assert.match(result.stdout, refusal, name);
+            }
+            assert.doesNotMatch(`${result.stdout}${result.stderr}`, /goes|stays|ended/, name);
+            assert.deepEqual(filesUnder(own.backupDir).sort(), before, `${name}: nothing changed`);
+            if (typeof refusal !== 'string') {
+              accepted(run(copy, '--allow-row-drop'));
+              assert.equal(states().goes, 'accepted', name);
+            }
+          }
+          psql(`DROP DATABASE ${copy}`, 'postgres');
+        }
       } finally {
         own.cleanup();
       }

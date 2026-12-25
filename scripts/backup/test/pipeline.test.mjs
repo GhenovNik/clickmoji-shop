@@ -26,7 +26,7 @@ import {
   ENCRYPTED_CONFIRM_STATE_NAME,
   LEDGER_NAME,
   LOCK_NAME,
-  VERIFY_CHECKED,
+  VERIFY_FAMILIES,
   WAITING_CONFIRMATION_NOTE,
   WAITING_FIRST_CONFIRMATION_NOTE,
 } from '../constants.mjs';
@@ -43,6 +43,7 @@ import {
   spawnLockHolder,
   startLockedRun,
   NEW_NAME,
+  NO_FAMILIES,
   NOW,
   listCopies,
   makeProjectRepo,
@@ -346,7 +347,7 @@ describe('successful run', () => {
       readFileSync(path.join(sandbox.backupDir, 'meta', `${localResult.name}.json`), 'utf8')
     );
     assert.equal(localMeta.databaseSha256, undefined);
-    assert.equal(localMeta.verify, VERIFY_CHECKED);
+    assert.equal(localMeta.verify, VERIFY_FAMILIES);
   });
 
   it('omits the target proof if the archive header describes a different database', async () => {
@@ -445,8 +446,8 @@ describe('successful run', () => {
     const meta = JSON.parse(
       readFileSync(path.join(sandbox.backupDir, 'meta', `${NEW_NAME}.json`), 'utf8')
     );
-    assert.deepEqual(meta.counts, { a: 10, b: 20 });
-    assert.equal(meta.verify, VERIFY_CHECKED);
+    assert.deepEqual(meta.counts, { ...NO_FAMILIES, a: 10, b: 20 });
+    assert.equal(meta.verify, VERIFY_FAMILIES);
     assert.ok(!readStatus(sandbox).includes('"a"'));
   });
 });
@@ -561,8 +562,8 @@ describe('drops against the previous accepted copy of any age', () => {
     const meta = JSON.parse(
       readFileSync(path.join(sandbox.backupDir, 'meta', `${NEW_NAME}.json`), 'utf8')
     );
-    assert.equal(meta.verify, VERIFY_CHECKED);
-    assert.deepEqual(meta.counts, { a: 10, b: 100 });
+    assert.equal(meta.verify, VERIFY_FAMILIES);
+    assert.deepEqual(meta.counts, { ...NO_FAMILIES, a: 10, b: 100 });
 
     // Next normal run without confirmation uses updated baseline (a: 10) and succeeds.
     const nextNow = new Date(NOW.getTime() + 86_400_000);
@@ -849,7 +850,7 @@ describe('tables with a retention period (AGE-1979)', () => {
       assert.equal(result.exit, EXIT.ok);
       assert.ok(listCopies(sandbox.backupDir).includes(NEW_NAME));
       const meta = newMeta();
-      assert.deepEqual(meta.counts, { a: 100, [TABLE]: after });
+      assert.deepEqual(meta.counts, { ...NO_FAMILIES, a: 100, [TABLE]: after });
       assert.equal('confirmedRowDrops' in meta, false);
     });
   }

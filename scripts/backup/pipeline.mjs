@@ -29,7 +29,7 @@ import {
   META_DIR,
   TEMP_MARKER,
   TEMP_PREFIX,
-  VERIFY_CHECKED,
+  VERIFY_FAMILIES,
   WAITING_CONFIRMATION_NOTE,
   WAITING_FIRST_CONFIRMATION_NOTE,
 } from './constants.mjs';
@@ -51,6 +51,8 @@ import {
   readRecipientPolicy,
   validateConfirmationForTransition,
 } from './confirm.mjs';
+import { compareFamilies, FAMILY_TABLES, familyPart, parseFamilyReport } from './families.mjs';
+import { familyBaseline, hasFamilyState, writeFamilyState } from './family-protection.mjs';
 import {
   canonicalPath,
   isInsidePath,
@@ -162,8 +164,9 @@ function latestCounts(entries) {
   return backups[0]?.counts ?? null;
 }
 
-// Verifies existing backup integrity, durable confirmed-recipient policy, and transition/first-identity
-// retention bounds before taking a dump, publishing, or pruning any existing copy.
+// Verifies existing backup integrity, durable confirmed-recipient policy, transition/first-identity
+// retention bounds and the state of the check of families before taking a dump, publishing, or pruning
+// any existing copy.
 function verifyPreRunState({ config, snapshotRecipientSha256 }) {
   readConfirmationState(config.backupDir);
   const recipientPolicy = readRecipientPolicy(config.backupDir);
@@ -191,7 +194,29 @@ function verifyPreRunState({ config, snapshotRecipientSha256 }) {
     }
   }
 
-  return inventory;
+  return { ...inventory, baseline: familyBaseline(config.backupDir, entries) };
+}
+
+const andNumber = (key, number, where = '') => `${MESSAGES[key]} (${where}семей: ${number})`;
+
+// The check of families (docs/ops.md, "The check of families in the backup"). Returns the entries for
+// the record and the tables whose loss was accepted, or throws. `baseline` null: the check has not
+// started, and the start must be a database without any family or mark.
+function checkFamilies(baseline, families, allowRowDrop) {
+  if (!families) throw new StepError('familyTable', EXIT.failed);
+  if (!baseline) {
+    if (families.size > 0) throw new StepError('familyStart', EXIT.failed);
+    return { entries: [], accepted: [] };
+  }
+  const { history, lost, tables, entries } = compareFamilies(baseline.families, families);
+  if (history > 0) {
+    throw new StepError('familyHistory', EXIT.failed, andNumber('familyHistory', history));
+  }
+  if (lost > 0 && !allowRowDrop) {
+    const where = `таблицы: ${tables.join(', ')}; `;
+    throw new StepError('familyRows', EXIT.suspicious, andNumber('familyRows', lost, where));
+  }
+  return { entries, accepted: tables.map((table) => `public.${table}`) };
 }
 
 // Copy into the backup directory under a partial name (0600 from creation), then rename.
@@ -264,6 +289,7 @@ async function executeBackup({
   env = process.env,
   publishCopy = writePrivateCopy,
   onBeforeMetaRename = null,
+  onPublished = null,
   onBeforePruneRemove = null,
   projectRoot = REPO_ROOT,
   publishedState = { name: null },
@@ -285,6 +311,8 @@ async function executeBackup({
   const initialPreflight = verifyPreRunState({ config, snapshotRecipientSha256 });
   const files = guardedFiles(config.backupDir, lock, initialPreflight.records);
   publishedState.files = files;
+  // A run stopped between its publication and this file: the marked copy says that the check began.
+  if (initialPreflight.baseline?.recorded === false) writeFamilyState(files);
   for (const name of initialPreflight.interrupted) {
     files.removeCopyWithMeta(name, { interrupted: true });
   }
@@ -332,6 +360,7 @@ async function executeBackup({
   let migration;
   let counts;
   let brokenPhotos;
+  let families;
   let archiveDatabase;
   try {
     const sourceDir = path.join(reportDir, 'source');
@@ -346,6 +375,10 @@ async function executeBackup({
     brokenPhotos = parsePhotoReferences(
       readFileSync(path.join(restoredDir, 'photo-references.txt'), 'utf8'),
       identities.has('public.users')
+    );
+    families = parseFamilyReport(
+      readFileSync(path.join(restoredDir, 'families.jsonl'), 'utf8'),
+      counts
     );
     archiveDatabase = backupDatabaseName(
       readFileSync(path.join(restoredDir, 'archive.list'), 'utf8')
@@ -376,11 +409,20 @@ async function executeBackup({
     );
   }
 
+  // Once the check of families has started it comes first, and replaces the guard of 20% for their
+  // tables. Before that the guard covers every table, and then the start must have no family at all.
+  const { baseline } = initialPreflight;
+  const compared = baseline ? checkFamilies(baseline, families, allowRowDrop) : null;
   const previous = latestCounts(initialPreflight.entries);
-  const drops = previous ? findDrops(previous, counts, DROP_THRESHOLD_PERCENT, retentionNames) : [];
+  const exempt = baseline ? new Set([...retentionNames, ...FAMILY_TABLES]) : retentionNames;
+  const drops = previous ? findDrops(previous, counts, DROP_THRESHOLD_PERCENT, exempt) : [];
   if (drops.length > 0 && !allowRowDrop) {
     throw new StepError('drop', EXIT.suspicious);
   }
+  const familyCheck = compared ?? checkFamilies(null, families, allowRowDrop);
+  const confirmedDrops = [
+    ...new Set([...drops.map((drop) => drop.table), ...familyCheck.accepted]),
+  ];
 
   let sourceToPublish = dumpFile;
   if (config.encrypt) {
@@ -448,7 +490,7 @@ async function executeBackup({
     createdAt: startedAt.toISOString(),
     sizeBytes: statSync(sourceToPublish).size,
     sha256: sha256File(sourceToPublish),
-    verify: VERIFY_CHECKED, // brokenPhotos is 0 here
+    verify: VERIFY_FAMILIES, // brokenPhotos is 0 here, and checkFamilies has passed
     verifyScope: 'plaintext',
     ...(databaseSha256 ? { databaseSha256 } : {}),
     ...(config.encrypt && snapshotRecipientSha256
@@ -456,8 +498,9 @@ async function executeBackup({
       : {}),
     migration,
     counts: Object.fromEntries(counts),
+    families: familyPart(familyCheck.entries),
     flagged: [],
-    ...(drops.length > 0 ? { confirmedRowDrops: drops.map((drop) => drop.table) } : {}),
+    ...(confirmedDrops.length > 0 ? { confirmedRowDrops: confirmedDrops } : {}),
   };
   if (!lock.held()) throw new StepError('busy', EXIT.busy);
   if (!barrierStands(config.backupDir)) throw new StepError('barrier', EXIT.failed);
@@ -470,6 +513,8 @@ async function executeBackup({
     onBeforeMetaRename,
   });
   publishedState.name = name;
+  if (onPublished) onPublished(name);
+  if (!hasFamilyState(config.backupDir)) writeFamilyState(files);
 
   // Transition & pruning run only after the new copy is completely published, and only for the lock holder.
   let pruned = 'ok';
@@ -656,6 +701,7 @@ export async function runBackup({
   env = process.env,
   publishCopy = writePrivateCopy,
   onBeforeMetaRename = null,
+  onPublished = null,
   onBeforePruneRemove = null,
   projectRoot = REPO_ROOT,
   retentionTables = RETENTION_TABLES,
@@ -730,6 +776,7 @@ export async function runBackup({
       env,
       publishCopy,
       onBeforeMetaRename,
+      onPublished,
       onBeforePruneRemove,
       projectRoot,
       publishedState,

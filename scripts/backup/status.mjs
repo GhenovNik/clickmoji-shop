@@ -1,6 +1,6 @@
 // One tab-separated line per run, appended to the status file: date, outcome, detail.
-// Only fixed texts, sizes, verdicts and the backup file name go in; never an address,
-// a credential, a table name or a row count.
+// Only fixed texts, sizes, verdicts and the backup file name go in, and what constants.mjs allows to
+// add to a text; never an address, a credential, an id or a row count.
 import { closeSync, constants, fstatSync, openSync, writeSync } from 'node:fs';
 
 const SECRET_LIKE = /postgres(ql)?:\/\/|password|@|host\.docker\.internal/i;

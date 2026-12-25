@@ -9,6 +9,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -20,6 +21,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import {
   BARRIER,
+  SECOND_BARRIER,
   CLI,
   lockIsFree,
   containersLeft,
@@ -41,6 +43,7 @@ import {
 import {
   CONFIRMED_RECIPIENT_STATE_NAME,
   ENCRYPTED_CONFIRM_STATE_NAME,
+  FAMILY_STATE_NAME,
   EXIT,
   MESSAGES,
   WAITING_CONFIRMATION_NOTE,
@@ -1042,9 +1045,8 @@ describe('the barrier against earlier versions, through the CLI', () => {
     assert.equal(result.status, result.stdout === '' ? 70 : 0);
     return result.stdout === 'works\n';
   };
-  const FOUND =
-    'exit ${LAUNCH_BARRIER} unless $named[0] == $opened[0] && $named[1] == $opened[1];\n';
-  const UNLINK = '    unlink($barrier) or exit ${LAUNCH_BARRIER};\n';
+  const FOUND = 'for my $barrier (@missing) {\n';
+  const UNLINK = '  if ($earlier{$barrier}) { unlink($barrier) or exit ${LAUNCH_BARRIER}; }\n';
   const KILL = "    kill 'KILL', $$;\n";
   const place = () => {
     const stat = lstatSync(BARRIER(sandbox.backupDir), { throwIfNoEntry: false });
@@ -1226,6 +1228,8 @@ describe('check-protected: may the upload of photos be released', () => {
     rmSync(path.join(sandbox.backupDir, name));
     mkdirSync(BARRIER(sandbox.backupDir));
     writeFileSync(path.join(BARRIER(sandbox.backupDir), 'README.txt'), 'barrier');
+    mkdirSync(SECOND_BARRIER(sandbox.backupDir));
+    writeFileSync(path.join(SECOND_BARRIER(sandbox.backupDir), 'README.txt'), 'barrier');
     assert.match((await check()).stdout, /есть метаданные, но нет файла копии/);
     assert.equal(existsSync(record), true);
     await copy();
@@ -1357,6 +1361,45 @@ describe('check-protected: may the upload of photos be released', () => {
     }
     rmSync(metaDir, { recursive: true });
     assert.equal((await check()).stdout, why);
+  });
+
+  it('refuses when the check of families has not started, or is not proven (AC-7)', async () => {
+    const name = await copy();
+    const record = path.join(sandbox.backupDir, 'meta', `${name}.json`);
+    const state = path.join(sandbox.backupDir, 'meta', FAMILY_STATE_NAME);
+    const meta = JSON.parse(readFileSync(record, 'utf8'));
+    const { families, ...without } = meta;
+    const change = (value) => () => writeFileSync(record, JSON.stringify(value));
+    const second = SECOND_BARRIER(sandbox.backupDir);
+    for (const [what, damage, why] of [
+      [
+        'a copy of #265',
+        change({ ...without, verify: 'ok-references' }),
+        'у последней копии нет отметки о сверке семей',
+      ],
+      ['no family part', change(without), MESSAGES.familyRecord],
+      [
+        'an unknown version',
+        change({ ...meta, families: { ...families, version: 2 } }),
+        MESSAGES.familyRecord,
+      ],
+      [
+        'no state file',
+        () => rmSync(state),
+        'нет файла meta/.family-protection.json; его запишет следующая копия',
+      ],
+      ['an unknown state', () => writeFileSync(state, '{"version":2}'), MESSAGES.familyState],
+      ['no second barrier', () => renameSync(second, `${second}.away`), MESSAGES.barrier],
+    ]) {
+      const kept = [record, state].map((file) => [file, readFileSync(file)]);
+      damage();
+      const result = await check();
+      assert.equal(result.stdout, `NOT PROTECTED: ${why}\n`, what);
+      assert.equal(result.code, 1, what);
+      for (const [file, bytes] of kept) writeFileSync(file, bytes);
+      if (!existsSync(second)) renameSync(`${second}.away`, second);
+      assert.equal((await check()).code, 0, `right again after: ${what}`);
+    }
   });
 
   it('refuses when the newest copy has no mark', async () => {

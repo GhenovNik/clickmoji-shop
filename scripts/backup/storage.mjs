@@ -23,9 +23,11 @@ import {
   MESSAGES,
   META_DIR,
   VERIFY_CHECKED,
+  VERIFY_FAMILIES,
   VERIFY_LEGACY,
   WAITING_CONFIRMATION_NOTE,
 } from './constants.mjs';
+import { readFamilyPart } from './families.mjs';
 import { appendStatus, formatStatusLine } from './status.mjs';
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
@@ -190,7 +192,8 @@ function inspectPair(backupDir, name, match, record) {
   if (meta.verify === 'suspicious') {
     return { status: 'legacy-suspicious' };
   }
-  const referencesChecked = meta.verify === VERIFY_CHECKED;
+  const familiesChecked = meta.verify === VERIFY_FAMILIES;
+  const referencesChecked = familiesChecked || meta.verify === VERIFY_CHECKED;
   if ((!referencesChecked && meta.verify !== VERIFY_LEGACY) || !isValidCounts(meta.counts)) {
     throw new StepError('corruptBackup', EXIT.failed);
   }
@@ -206,6 +209,8 @@ function inspectPair(backupDir, name, match, record) {
   ) {
     throw new StepError('corruptBackup', EXIT.failed);
   }
+  const families = familiesChecked ? readFamilyPart(meta.families, meta.counts) : null;
+  if (familiesChecked && !families) throw new StepError('familyRecord', EXIT.failed);
   if (dumpLstat.size <= 0 || dumpLstat.size !== meta.sizeBytes) {
     throw new StepError('corruptBackup', EXIT.failed);
   }
@@ -228,6 +233,7 @@ function inspectPair(backupDir, name, match, record) {
       encrypted,
       counts: new Map(Object.entries(meta.counts)),
       referencesChecked,
+      families, // null: this copy is from before the check of families
       sizeBytes: meta.sizeBytes,
       sha256: actualSha256,
       databaseSha256: meta.verifyScope === 'plaintext' ? meta.databaseSha256 : undefined,

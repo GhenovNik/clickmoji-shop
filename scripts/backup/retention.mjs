@@ -42,8 +42,8 @@ export function selectRetention(
 //   encrypted copies are removed first, then unencrypted copies oldest-to-newest.
 // - When encryption is on, unencrypted copies exist, and confirmed === false:
 //   keep up to N newest unencrypted copies and the first encrypted copy of the current
-//   transition that can be confirmed. One without checked photo references cannot: it would hold
-//   the place for good, and every later copy would be pruned. Other .age copies fill only free
+//   transition that can be confirmed. One without checked references and families cannot: it would
+//   hold the place for good, and every later copy would be pruned. Other .age copies fill only free
 //   slots in the normal limit N, capping total retained copies at max(N, plainKept + 1) (at most
 //   N + 1, never N + 2).
 export function selectTransitionRetention({
@@ -101,7 +101,7 @@ export function selectTransitionRetention({
   const keptPlain = [...plain].sort(compareNewest);
   const latestPlain = keptPlain[0];
   const transitionEncrypted = encrypted
-    .filter((entry) => compareOldest(entry, latestPlain) > 0 && entry.referencesChecked === true)
+    .filter((entry) => compareOldest(entry, latestPlain) > 0 && entry.families)
     .sort(compareOldest);
   const firstEncrypted = transitionEncrypted[0] ?? null;
   const totalLimit = Math.max(keepCount, keptPlain.length + (firstEncrypted ? 1 : 0));

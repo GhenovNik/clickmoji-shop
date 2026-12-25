@@ -24,8 +24,9 @@ import {
   LOCK_NAME,
   META_DIR,
   PROJECT_NAME,
-  VERIFY_CHECKED,
+  VERIFY_FAMILIES,
 } from '../constants.mjs';
+import { FAMILY_TABLES, familyPart, REMOVALS_TABLE } from '../families.mjs';
 import { loadConfig, readRecipient } from '../config.mjs';
 import { LAUNCH_BARRIER, LAUNCH_BUSY, LAUNCH_FAILED, launchLocked } from '../lock.mjs';
 import { reportBusy, reportFailure } from '../pipeline.mjs';
@@ -348,9 +349,15 @@ export function seedConfirmedRecipient(backupDir, recipientFile, confirmedFile =
   return recipientSha256;
 }
 
+// The counts of a database that has the tables of the families and nothing in them.
+export const NO_FAMILIES = Object.fromEntries(
+  [...FAMILY_TABLES, REMOVALS_TABLE].map((table) => [table, 0])
+);
+
 // Old copies, going back from NOW, with committed acceptance metadata.
 // When `legacy` is true, writes the prior-version metadata shape (without `encrypted`).
-// `verify` is that of the code before the check of the photo references, unless `checked` is set.
+// `verify` is that of the code before the check of the photo references, unless `checked` is set: then
+// it is the present mark, with the part of a database without families.
 export function seedBackups(
   backupDir,
   count,
@@ -379,7 +386,10 @@ export function seedBackups(
     const body = `old ${day}`;
     writeFileSync(path.join(backupDir, name), body, { mode: 0o600 });
     names.push(name);
-    const rowCounts = i === 0 && counts ? counts : {};
+    const rowCounts = {
+      ...(checked ? NO_FAMILIES : {}),
+      ...(i === 0 && counts ? counts : {}),
+    };
     const sizeBytes = Buffer.byteLength(body);
     const hash = crypto.createHash('sha256').update(body).digest('hex');
     const meta = legacy
@@ -398,8 +408,9 @@ export function seedBackups(
           encrypted,
           sizeBytes,
           sha256: hash,
-          verify: checked ? VERIFY_CHECKED : 'ok',
+          verify: checked ? VERIFY_FAMILIES : 'ok',
           counts: rowCounts,
+          ...(checked ? { families: familyPart([]) } : {}),
           ...(recipientSha256 ? { recipientSha256 } : {}),
         };
     writeFileSync(path.join(backupDir, 'meta', `${name}.json`), JSON.stringify(meta), {
@@ -431,6 +442,7 @@ export function readDockerLog(sandbox) {
 export const LOCK = (backupDir) => path.join(backupDir, LOCK_NAME);
 // Where earlier versions take their lock. The name is part of what they do, so it is spelled out.
 export const BARRIER = (backupDir) => path.join(backupDir, '.backup.lock');
+export const SECOND_BARRIER = (backupDir) => path.join(backupDir, '.backup.writer.lock');
 
 // The launcher of every version from the first one (#156) up to the barrier, byte for byte.
 // Do not update it with lock.mjs: it stands for code that cannot change.

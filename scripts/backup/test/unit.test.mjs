@@ -316,6 +316,7 @@ describe('retention', () => {
       time,
       encrypted,
       referencesChecked: true,
+      families: [],
     };
   };
 
@@ -489,7 +490,7 @@ describe('retention', () => {
     assert.deepEqual(withOldEnc.remove, [eOld.name, e2.name]);
 
     // A copy that cannot be confirmed does not hold the place of the first one.
-    const unchecked = { ...e1, referencesChecked: false };
+    const unchecked = { ...e1, families: null };
     const afterUnchecked = selectTransitionRetention({
       entries: [p2, p1, unchecked, e2, e3],
       keepCount: 2,

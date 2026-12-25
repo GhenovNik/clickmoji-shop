@@ -26,12 +26,15 @@ export const BUILD_TIMEOUT_MS = 15 * 60_000;
 // Keep the N newest successful copies (default 2).
 export const DEFAULT_RETENTION_COUNT = 2;
 
-// `verify` in the record of a copy. A copy with VERIFY_LEGACY was accepted by code that did not check
-// whether the pictures of the users lead to photos that exist (container/photo-references.sql). New
-// copies get VERIFY_CHECKED. That code takes any value but its own `ok` for a damaged copy and stops
-// before the dump, so it cannot replace checked copies by unchecked ones. Never publish `ok` again.
+// `verify` in the record of a copy. VERIFY_LEGACY: accepted by code that did not check whether the
+// pictures of the users lead to photos that exist (container/photo-references.sql). VERIFY_CHECKED:
+// accepted by code that did (#265), but did not compare each family with the previous copy. New copies
+// get VERIFY_FAMILIES, which says both. Each earlier code takes a value it does not know for a damaged
+// copy and stops before the dump, so it cannot replace checked copies by unchecked ones. Never publish
+// an earlier value again.
 export const VERIFY_LEGACY = 'ok';
 export const VERIFY_CHECKED = 'ok-references';
+export const VERIFY_FAMILIES = 'ok-families';
 
 export const BACKUP_PREFIX = 'clickmoji-';
 export const BACKUP_PLAIN_SUFFIX = '.dump';
@@ -39,10 +42,11 @@ export const BACKUP_ENCRYPTED_SUFFIX = '.dump.age';
 export const BACKUP_SUFFIX = BACKUP_ENCRYPTED_SUFFIX;
 export const BACKUP_NAME_PATTERN = /^clickmoji-(\d{8}T\d{6}Z)\.dump(\.age)?$/;
 export const META_DIR = 'meta';
-export const LOCK_NAME = '.backup.writer.lock';
-// Where every version up to #265 takes its lock. A directory stands there now, so those versions stop
-// before they do anything (lock.mjs). Never use this name for a file again, and never remove it.
-export const BARRIER_NAME = '.backup.lock';
+export const LOCK_NAME = '.backup.families.lock';
+// Where the earlier versions take their lock: the first one until #265, the second one from #265 until
+// the check of families. Directories stand there now, so those versions stop before they do anything
+// (lock.mjs). Never use these names for a file again, and never remove them.
+export const BARRIER_NAMES = Object.freeze(['.backup.lock', '.backup.writer.lock']);
 export const BARRIER_README = 'README.txt';
 // Containers started by a run that the daemon has not yet been seen to remove (the recovery marker).
 export const LEDGER_NAME = '.backup.ledger';
@@ -50,6 +54,8 @@ export const LEDGER_NAME = '.backup.ledger';
 export const ENCRYPTED_CONFIRM_STATE_NAME = '.encrypted-restore-confirmed.json';
 // Durable policy storing the confirmed public age recipient across cutover, restarts, and mode switches.
 export const CONFIRMED_RECIPIENT_STATE_NAME = '.confirmed-recipient.json';
+// Written after the first copy with VERIFY_FAMILIES, and never removed: the check of families has begun.
+export const FAMILY_STATE_NAME = '.family-protection.json';
 export const TEMP_PREFIX = 'clickmoji-backup-';
 // Written into every temporary directory first; removed last, and never by a container's cleanup.
 export const TEMP_MARKER = 'owner.json';
@@ -72,8 +78,9 @@ export const EXIT = Object.freeze({
 });
 
 // Fixed, sanitized status texts. They never contain a database address, a
-// credential, a table name or a row count; docker stderr is never echoed. The only number
-// that is added to one is that of the broken references (photoReferences).
+// credential or a row count; docker stderr is never echoed. Added to one are only the number of the
+// broken references (photoReferences), and for the families (familyHistory, familyRows) how many
+// families are concerned and which of the seven fixed tables, never an id.
 export const MESSAGES = Object.freeze({
   docker: 'сбой: docker недоступен',
   image: 'сбой: не удалось получить образ',
@@ -86,13 +93,22 @@ export const MESSAGES = Object.freeze({
   retentionTables: 'сбой: ошибка в списке таблиц со сроком хранения',
   drop: 'сбой: число строк упало более чем на 20%',
   photoReferences: 'сбой: у пользователей указаны фото, которых нет в копии',
+  familyTable: 'сбой: в базе нет таблицы отметок family_removals',
+  familyStart:
+    'сбой: первая копия со сверкой семей возможна только в базе без семей, их товаров и отметок',
+  familyProtection:
+    'сбой: сверка семей уже начата, но у последней копии нет её отметки или такой копии нет',
+  familyState: 'сбой: файл meta/.family-protection.json повреждён или неизвестной версии',
+  familyRecord: 'сбой: данные семей в записи копии отсутствуют, неполны или неизвестной версии',
+  familyHistory: 'сбой: шаг 1, история отметок не продолжает прошлую копию',
+  familyRows: 'сбой: шаг 2, строки семей пропали без отметки',
   encrypt: 'сбой: шифрование не удалось',
   publish: 'сбой: публикация не удалась',
   confirmTarget: 'сбой: копия для подтверждения отсутствует или не подходит',
   confirmCorrupt: 'сбой: копия для подтверждения повреждена или подменена',
   confirmDigestMismatch: 'сбой: SHA-256 копии не совпадает с восстановленным снимком',
   confirmUnchecked:
-    'сбой: у этой копии не проверены ссылки на фото, подтвердить её нельзя; сделайте новую копию текущей версией и подтвердите её',
+    'сбой: у этой копии не проверены ссылки на фото или семьи, подтвердить её нельзя; сделайте новую копию текущей версией и подтвердите её',
   confirmStale: 'сбой: копия устарела для текущего перехода к шифрованию',
   confirmState: 'сбой: состояние подтверждения повреждено',
   confirmStatusSaved: 'сбой: подтверждение сохранено, статус не записан',
@@ -105,7 +121,7 @@ export const MESSAGES = Object.freeze({
   corruptBackup: 'сбой: нарушена или не подтверждена целостность существующей резервной копии',
   missingMetadata: 'сбой: у файла копии нет подтверждённых метаданных; проверьте каталог meta',
   barrier:
-    'сбой: на месте .backup.lock нет каталога, который останавливает старые версии, или в нём посторонние файлы',
+    'сбой: на месте .backup.lock или .backup.writer.lock нет каталога, который останавливает старые версии, или в нём посторонние файлы',
   busy: 'сбой: уже выполняется другое снятие',
   cleanup: 'сбой: очистка временной папки не удалась',
   containers: 'сбой: не удалось подтвердить остановку контейнера',

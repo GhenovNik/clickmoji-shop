@@ -39,6 +39,8 @@ case "$name" in
       *user_avatar_photos*) printf '7\\n' ;;
       *query_to_xml*) cat "$SHIM_COUNTS" ;;
       *string_agg*) cat "$SHIM_IDENTITIES" ;;
+      *to_regclass*) printf 'f\\n' ;;
+      *json_build_array*) printf 'FAMILY-REPORT\\n' ;;
     esac ;;
   pg_restore)
     if [ "\${1:-}" = '--list' ]; then
@@ -197,6 +199,7 @@ describe('verify.sh as the inner process', () => {
       'restored/counts.tsv',
       'restored/archive.list',
       'restored/photo-references.txt',
+      'restored/families.jsonl',
     ]) {
       assert.equal(existsSync(path.join(out, file)), true, `${file} written`);
     }
@@ -259,6 +262,40 @@ describe('verify.sh as the inner process', () => {
     writeShim(
       'psql',
       SHIM.replace("*user_avatar_photos*) printf '7\\n'", '*user_avatar_photos*) exit 3')
+    );
+    assert.notEqual(runScript('verify.sh', innerEnv()).status, 0);
+  });
+
+  const familyReport = () =>
+    readFileSync(path.join(work, 'out', 'restored', 'families.jsonl'), 'utf8');
+
+  it('reads the families in the restored copy, not in the source', () => {
+    assert.equal(runScript('verify.sh', innerEnv()).status, 0);
+    const queries = shimCalls().filter((call) =>
+      call.args.some((arg) => arg.startsWith('-- The families in the restored copy (AGE-2097)'))
+    );
+    assert.equal(queries.length, 1);
+    assert.ok(queries[0].args.includes('restored') && queries[0].args.includes('-h'));
+    assert.equal(queries[0].env.includes('PGPASSWORD:set'), false);
+    assert.equal(familyReport(), 'FAMILY-REPORT\n');
+  });
+
+  it('says that there is no table of the marks only when the database says so', () => {
+    const change = (from, to) => {
+      assert.ok(SHIM.includes(from));
+      return SHIM.replace(from, to);
+    };
+    const question = "*to_regclass*) printf 'f\\n'";
+    writeShim('psql', change(question, "*to_regclass*) printf 't\\n'"));
+    assert.equal(runScript('verify.sh', innerEnv()).status, 0);
+    assert.equal(familyReport(), 'no-table\n');
+    // The question fails: that is no answer, so the report itself is asked for.
+    writeShim('psql', change(question, '*to_regclass*) exit 3'));
+    assert.equal(runScript('verify.sh', innerEnv()).status, 0);
+    assert.equal(familyReport(), 'FAMILY-REPORT\n');
+    writeShim(
+      'psql',
+      change("*json_build_array*) printf 'FAMILY-REPORT\\n'", '*json_build_array*) exit 3')
     );
     assert.notEqual(runScript('verify.sh', innerEnv()).status, 0);
   });
