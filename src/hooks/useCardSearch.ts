@@ -1,12 +1,13 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useLocale } from 'next-intl';
 import { partNames, searchNames } from '@/lib/import-search';
 import type { ImportPart } from '@/lib/import-lines';
 import { useSessionVerificationPending } from '@/providers/QueryProvider';
 import type { ProductCard } from '@/lib/product-card';
+import { ImportSearchContext } from '@/hooks/import-place';
 import { useQueryView } from '@/hooks/useQueryView';
 import { queryKeys } from '@/lib/query-keys';
 
@@ -39,24 +40,33 @@ export function useCardSearch(typed: string): CardSearch {
 }
 
 /**
- * Existing cards for a line or a part of the import, by the rules of the import route. With
- * `atOnce` the first question does not wait: nobody is typing.
+ * Existing cards for a line or a part of the import, by the rules of the import route and from the
+ * products its list may have. With `atOnce` the first question does not wait: nobody is typing.
  */
 export function usePartSearch(part: ImportPart | null, atOnce = false): CardSearch {
+  const place = useContext(ImportSearchContext);
+  const cardsOf = place?.cards ?? searchCards;
   const term = part ? JSON.stringify([partNames(part), part.cut?.whole ?? []]) : '';
   const search = async (locale: string) => {
-    const all = (terms: string[]) => Promise.all(terms.map((one) => searchCards(one, locale)));
+    const all = (terms: string[]) => Promise.all(terms.map((one) => cardsOf(one, locale)));
     const found = await searchNames(all, part ? [{ part }] : []);
     return found.flatMap(({ cards }) => cards);
   };
-  return useSettledSearch(term, queryKeys.searchLine, search, atOnce);
+  return useSettledSearch(
+    term,
+    place?.key ?? queryKeys.searchLine,
+    search,
+    atOnce,
+    place ? { retry: place.retry } : undefined
+  );
 }
 
 function useSettledSearch(
   term: string,
   keyOf: (term: string, locale: string) => readonly unknown[],
   search: (locale: string) => Promise<ProductCard[]>,
-  atOnce = false
+  atOnce = false,
+  options?: { retry: (failures: number, error: Error) => boolean }
 ): CardSearch {
   const locale = useLocale();
   const sessionPending = useSessionVerificationPending();
@@ -71,6 +81,7 @@ function useSettledSearch(
     queryKey,
     queryFn: () => search(locale),
     enabled: settled.length > 0 && settled === term && !sessionPending,
+    ...options,
   });
   const view = useQueryView(query, queryKey, { empty: !query.data?.length });
 

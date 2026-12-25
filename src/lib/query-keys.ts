@@ -37,6 +37,9 @@ export const familyKeys = {
   searches: (membership: string) => ['family', 'data', membership, 'search'] as const,
   search: (membership: string, term: string, locale: string) =>
     ['family', 'data', membership, 'search', term, locale] as const,
+  /** As `queryKeys.searchLine`, with the products of the family. */
+  searchLine: (membership: string, line: string, locale: string) =>
+    ['family', 'data', membership, 'search', 'line', line, locale] as const,
 };
 
 type QueryKey = readonly unknown[];

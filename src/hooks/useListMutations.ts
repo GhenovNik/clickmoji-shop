@@ -2,6 +2,7 @@
 
 import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
+import type { ImportPlace } from '@/hooks/import-place';
 import { LOCALIZED_API_ERROR_HEADER, LOCALIZED_API_ERROR_VALUE } from '@/lib/api-error-source';
 import type {
   ImportedProduct,
@@ -140,9 +141,13 @@ export type ImportRequest = {
   choices?: ImportLineChoice[];
 };
 
-export function useImportListText() {
+export function useImportListText(place?: ImportPlace) {
   const queryClient = useQueryClient();
   const t = useTranslations('lists');
+  const refresh = (listId: string, createdProducts: boolean) => {
+    if (place) place.refresh(createdProducts);
+    else refreshQueryCache(queryClient, changedBy.importText(listId, createdProducts));
+  };
 
   return useMutation({
     // A repeat could pay for a second parse, so only a person may ask for one.
@@ -150,9 +155,9 @@ export function useImportListText() {
     mutationFn: async (request: ImportRequest) => {
       let res: Response;
       try {
-        res = await fetch('/api/lists/import-text', {
+        res = await fetch(place?.url ?? '/api/lists/import-text', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...place?.headers },
           body: JSON.stringify(request),
         });
       } catch {
@@ -162,6 +167,7 @@ export function useImportListText() {
       // A body that is not JSON (a gateway page, an empty body) is treated as an unknown body.
       const data: unknown = await res.json().catch(() => null);
       if (!res.ok) {
+        place?.onRefusal?.(data);
         const message = localizedApiErrorMessage(res, data);
         throw new ImportRequestError(
           message ?? t('importMutation.failed'),
@@ -180,13 +186,12 @@ export function useImportListText() {
     onSuccess: (data, { listId }) => {
       // Preserve the import endpoint's real report even if refetch fails.
       // The list-key policy of refreshQueryCache keeps a running required reload alive (AGE-1649).
-      const keys = changedBy.importText(listId, data.results.created.length > 0);
-      refreshQueryCache(queryClient, keys);
+      refresh(listId, data.results.created.length > 0);
     },
     onError: (error, { listId }) => {
       // The lost answer may have been about items that are already in the list.
       if (error instanceof ImportRequestError && !error.answered) {
-        refreshQueryCache(queryClient, changedBy.importText(listId, false));
+        refresh(listId, false);
       }
     },
   });
