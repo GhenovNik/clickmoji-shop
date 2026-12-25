@@ -87,6 +87,18 @@ FAMILY_E2E_DATABASE_URL=postgresql://postgres@127.0.0.1:55432/clickmoji_family_t
 `tests/e2e/family.spec.ts`, and so does CI. The database tests are `src/lib/family/*.integration.test.ts`
 (`INTEGRATION_DATABASE_URL`); `journal.integration.test.ts` there covers who reads the journal and the photos of members.
 
+The path of a guest has a run of the same kind: a production build served with and without the confirmation of an
+email, and a real database. Letters and Google are a local fake on port 4139, so nothing leaves this machine:
+
+```bash
+GUEST_E2E_DATABASE_URL=postgresql://postgres@127.0.0.1:55432/clickmoji_guest_test \
+  npx playwright test --config playwright.guest.config.ts
+```
+
+`GUEST_E2E_SHOTS` and `GUEST_E2E_VIDEO` name folders for the pictures and the recordings; a recording runs slowly on
+purpose. `GUEST_E2E_REUSE_SERVER=1` keeps servers that already run. The ordinary run and CI skip `tests/e2e/guest.spec.ts`. The
+database tests are `src/app/api/guest-one-list.integration.test.ts` (`INTEGRATION_DATABASE_URL`).
+
 When bundled Chromium is unavailable locally, use an installed Chrome binary:
 
 ```bash

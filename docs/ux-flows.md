@@ -8,6 +8,17 @@
 4. Register or sign in when adding products to a list, using favorites, history, import, or AI creation
 5. Default lists are created automatically after registration
 
+## Guest
+
+1. "Start" on the landing page opens the catalogue with one list and without a registration
+2. Choose products, shop, press "Complete purchase". The list becomes empty, the screen says that the purchase
+   is finished, and the next purchase starts in the same list
+3. A new list, a star, the history and the favourites open the offer of an account; an empty search says that
+   own products need one. The import and the creation of products are not shown
+4. "Create account" keeps the list, the notes and the completed purchases and returns to the same screen, also
+   through Google and through the confirmation letter. The pressed function is not repeated by itself
+5. `/login` warns that the guest list does not move to another account
+
 ## Add items
 
 1. Sign in
