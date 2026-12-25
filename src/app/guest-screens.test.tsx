@@ -133,7 +133,7 @@ describe('closed pages', () => {
     async (path, page, reason) => {
       show(page, 'guest', { path });
       expect(screen.getByRole('heading', { name: offer.title })).toBeVisible();
-      expect(screen.getByText(`${reason} ${offer.benefits}`)).toBeVisible();
+      expect(screen.getByText(`${offer.benefits} ${reason}`)).toBeVisible();
       expect(screen.getByRole('link', { name: offer.create })).toHaveAttribute(
         'href',
         register(path)
@@ -162,7 +162,7 @@ describe('closed pages', () => {
 
   it('mentions the family only while its switch is on', () => {
     show(<HistoryPage />, 'guest', { family: true });
-    expect(screen.getByText(`${offer.reasons.history} ${offer.benefitsWithFamily}`)).toBeVisible();
+    expect(screen.getByText(`${offer.benefitsWithFamily} ${offer.reasons.history}`)).toBeVisible();
   });
 });
 

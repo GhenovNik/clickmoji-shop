@@ -23,8 +23,9 @@ function OfferBody({ reason, onBeforeLeave }: OfferProps) {
   return (
     <>
       <p className="mb-4 mt-3 text-muted-foreground">
-        {reason && `${t(`reasons.${reason}`)} `}
+        {/* First, because they go on from the title: "it" is the list there. */}
         {t(hasFamily ? 'benefitsWithFamily' : 'benefits')}
+        {reason && ` ${t(`reasons.${reason}`)}`}
       </p>
       {/* An offer is shown only after the session is known, so it is never rendered on the server. */}
       <Link
