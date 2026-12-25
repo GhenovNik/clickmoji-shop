@@ -430,6 +430,29 @@ describe('AC-3: a lawful end, and rows that are gone (step 2)', () => {
     });
   }
 
+  // The counterpart of "the tables of the families (AGE-2097)" in pipeline.test.mjs, which has the guard
+  // of 20% before the start: after it only the marks decide, whatever the share of the lost rows is.
+  // The numbers are the loss in family A; the two families have twice the rows of A together.
+  for (const [column, large] of [
+    ['members', 1],
+    ['lists', 3],
+    ['items', 10],
+    ['events', 5],
+    ['notifications', 4],
+  ]) {
+    it(`family_${column}: a large loss with a mark is published, one row without it is refused`, async () => {
+      const less = (by) => [{ ...A, [column]: A[column] - by }, B];
+      assert.ok(large > 0.2 * 2 * A[column], 'above the guard of 20%');
+      for (const by of new Set([1, large])) {
+        const status = await assertRefused({ ...BASE, families: less(by) }, 'familyRows');
+        assert.ok(status.endsWith(`(таблицы: family_${column}; семей: 1)`), status);
+      }
+      const mark = { familyId: A.id, number: 1, reason: 'left', [column]: large };
+      const record = await assertPublished(withMarks({ ...BASE, families: less(large) }, mark));
+      assert.equal('confirmedRowDrops' in record, false);
+    });
+  }
+
   it('an accepted family that comes back is compared again', async () => {
     await assertPublished(without(BASE, A.id), { allowRowDrop: true });
     assert.equal(stateOf(await assertPublished(BASE), A.id), 'present');

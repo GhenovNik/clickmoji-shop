@@ -587,7 +587,9 @@ describe('drops against the previous accepted copy of any age', () => {
 });
 
 describe('the tables of the families (AGE-2097)', () => {
-  // The list in use: none of these tables is in it, so a loss there is refused like any other.
+  // The list in use: none of these tables is in it, so a loss there is refused like any other. The
+  // earlier copies here have no mark of the check of families: this is the rule before its start. The
+  // rule after it, by the marks and not by a threshold, is in families.test.mjs ("step 2").
   const tables = [
     'families',
     'family_members',
