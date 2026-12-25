@@ -43,6 +43,17 @@ async function decode(webp: Buffer) {
 }
 
 describe('normalizeEmojiImage', { timeout: 30_000 }, () => {
+  it('encodes with the production WebP quality and effort', async () => {
+    const input = await svg(64, 64, '<circle cx="32" cy="32" r="20" fill="#e53935"/>');
+    const webp = vi.spyOn(Object.getPrototypeOf(sharp()), 'webp');
+    try {
+      await normalizeEmojiImage(input);
+      expect(webp).toHaveBeenCalledExactlyOnceWith({ quality: 82, effort: 6 });
+    } finally {
+      webp.mockRestore();
+    }
+  });
+
   it('crops an off-centre object on white and centres it in a transparent 256 WebP', async () => {
     const input = await svg(600, 400, '<circle cx="120" cy="300" r="60" fill="#e53935"/>');
 
