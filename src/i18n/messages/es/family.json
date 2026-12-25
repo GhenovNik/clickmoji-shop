@@ -130,6 +130,10 @@
     "deleteHint": "El producto desaparecerá para toda la familia. En las listas quedará su nombre sin la imagen.",
     "deleting": "Eliminando..."
   },
+  "import": {
+    "target": "Los productos se añadirán a la lista «{list}» de la familia «{family}».",
+    "lineTooLong": "Una línea con su nota tiene más de {max} caracteres, así que no se ha añadido nada. Acórtala o divídela en varias líneas."
+  },
   "notifications": {
     "title": "Avisos",
     "unread": "Avisos nuevos: {count}"

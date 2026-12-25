@@ -27,6 +27,13 @@ export function isSameMembership({ membership }: FamilyCaller, seen: Membership)
   return membership == null || membership === membershipKey(seen.familyId, seen.joinedAt);
 }
 
+/**
+ * The caller of everything after the first read of a longer request: this membership and no other,
+ * also when the browser named none. Who leaves and joins again does not go on with the former one.
+ */
+export const pinnedTo = (userId: string, { familyId, joinedAt }: Membership) =>
+  ({ userId, membership: membershipKey(familyId, joinedAt) }) as const;
+
 const DEADLOCK_ATTEMPTS = 3;
 
 // PostgreSQL ends one of two waiting transactions with 40P01; nothing of it was written.
@@ -52,10 +59,15 @@ export async function retryDeadlock<T>(run: () => Promise<T>): Promise<T> {
 
 /**
  * One family write in one transaction. READ COMMITTED is named because every check relies on a new
- * snapshot per statement.
+ * snapshot per statement. `limits`: for a write that is longer than the ones of a single press.
  */
-export async function familyTransaction<T>(run: (tx: Tx) => Promise<T>): Promise<T> {
-  return retryDeadlock(() => prisma.$transaction(run, { isolationLevel: 'ReadCommitted' }));
+export async function familyTransaction<T>(
+  run: (tx: Tx) => Promise<T>,
+  limits?: { timeout: number; maxWait: number }
+): Promise<T> {
+  return retryDeadlock(() =>
+    prisma.$transaction(run, { isolationLevel: 'ReadCommitted', ...limits })
+  );
 }
 
 /** Locks the people a write concerns, always in the order of their ids. Missing ids are skipped. */
@@ -139,6 +151,26 @@ export async function requireFamily(
  */
 export function visibleFamilyListSql(userId: string): Prisma.Sql {
   return Prisma.sql`(l."publishedAt" IS NOT NULL OR l."authorId" = ${userId})`;
+}
+
+/** A list this member may see. One statement: the membership is part of the read. */
+export async function requireVisibleList(
+  caller: FamilyCaller,
+  listId: string
+): Promise<Membership & { completedAt: Date | null }> {
+  const [row] = await prisma.$queryRaw<(Membership & { completedAt: Date | null })[]>`
+    SELECT me."familyId", me."joinedAt", l."completedAt" FROM family_members me
+    JOIN family_lists l ON l."familyId" = me."familyId" AND ${visibleFamilyListSql(caller.userId)}
+    WHERE me."userId" = ${caller.userId} AND l.id = ${listId}`;
+  if (!row || !isSameMembership(caller, row)) throw new FamilyError('FAMILY_NOT_FOUND');
+  return row;
+}
+
+/** The same for a list that something may still be added to. */
+export async function requireOpenList(caller: FamilyCaller, listId: string): Promise<Membership> {
+  const row = await requireVisibleList(caller, listId);
+  if (row.completedAt) throw new FamilyError('LIST_COMPLETED');
+  return row;
 }
 
 export type LockedList = {

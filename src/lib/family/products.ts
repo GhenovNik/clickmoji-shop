@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import type { ProductDraft } from '@/lib/product-choice';
 import { offerPendingEmoji, readPendingEmojiScope } from '@/lib/services/pending-emoji';
 import { savedPicture, type PictureTarget } from '@/lib/services/pending-emoji-request';
 import { CREATED_PRODUCT, productFromDraft } from '@/lib/services/product-creation';
@@ -6,10 +7,10 @@ import type { CreationTarget } from '@/lib/services/product-creation-request';
 import {
   familyTransaction,
   isSameMembership,
-  membershipKey,
+  pinnedTo,
   requireFamily,
   requireList,
-  visibleFamilyListSql,
+  requireOpenList,
   type FamilyAccess,
   type FamilyCaller,
   type Tx,
@@ -30,22 +31,13 @@ async function allowProductWrite(tx: Tx, { familyId }: FamilyAccess) {
   await tx.$executeRaw`SELECT set_config('clickmoji.family_product_write', ${familyId}, true)`;
 }
 
-// Everything after the first read is about this membership and no other, also when the browser
-// named none: who leaves and joins again does not go on with the former request.
-const pinned = (userId: string, membership: { familyId: string; joinedAt: Date }) =>
-  ({ userId, membership: membershipKey(membership.familyId, membership.joinedAt) }) as const;
-
-/** The open list a product is made from. One statement: the membership is part of the read. */
-async function requireOpenList(caller: FamilyCaller, listId: string) {
-  const [row] = await prisma.$queryRaw<
-    { familyId: string; joinedAt: Date; completedAt: Date | null }[]
-  >`
-    SELECT me."familyId", me."joinedAt", l."completedAt" FROM family_members me
-    JOIN family_lists l ON l."familyId" = me."familyId" AND ${visibleFamilyListSql(caller.userId)}
-    WHERE me."userId" = ${caller.userId} AND l.id = ${listId}`;
-  if (!row || !isSameMembership(caller, row)) throw new FamilyError('FAMILY_NOT_FOUND');
-  if (row.completedAt) throw new FamilyError('LIST_COMPLETED');
-  return row;
+/** The only place that makes a family product. The transaction has asked `requireFamily`. */
+export async function createFamilyProduct(tx: Tx, access: FamilyAccess, draft: ProductDraft) {
+  await allowProductWrite(tx, access);
+  return tx.product.create({
+    data: { ...productFromDraft(draft), isGlobal: false, familyId: access.familyId },
+    ...CREATED_PRODUCT,
+  });
 }
 
 /**
@@ -58,7 +50,7 @@ export async function familyProductTarget(
   listId: string
 ): Promise<CreationTarget> {
   const membership = await requireOpenList(asked, listId);
-  const caller = pinned(asked.userId, membership);
+  const caller = pinnedTo(asked.userId, membership);
   return {
     scope: { familyId: membership.familyId },
     check: async () => void (await requireOpenList(caller, listId)),
@@ -69,12 +61,7 @@ export async function familyProductTarget(
         if (list.completedAt) throw new FamilyError('LIST_COMPLETED');
         const decision = await decideAgain(tx);
         if (decision.action !== 'create') return { decision };
-        await allowProductWrite(tx, access);
-        const product = await tx.product.create({
-          data: { ...productFromDraft(draft), isGlobal: false, familyId: access.familyId },
-          ...CREATED_PRODUCT,
-        });
-        return { product };
+        return { product: await createFamilyProduct(tx, access, draft) };
       }),
     // The product stays, but who left meanwhile is not shown it. Only the membership counts here: a
     // list completed since then does not make a refusal of a product that was made.
@@ -98,7 +85,7 @@ export async function familyProductTarget(
 export async function familyPictureTarget(asked: FamilyCaller): Promise<PictureTarget> {
   const membership = await requirePresentMembership(asked);
   const { familyId } = membership;
-  const caller = pinned(asked.userId, membership);
+  const caller = pinnedTo(asked.userId, membership);
   const waiting = (id: string) => ({ id, familyId, emojiPending: true, imageUrl: null });
   return {
     idsOf: (scope) => readPendingEmojiScope(scope, caller.userId, caller.membership),
