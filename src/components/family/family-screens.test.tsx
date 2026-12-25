@@ -102,6 +102,7 @@ type Call = { method: string; path: string; body: Record<string, unknown>; membe
 type Answer = unknown | Response | Promise<unknown>;
 let answers: Record<string, (call: Call) => Answer>;
 let calls: Call[];
+let unanswered: Set<Call>;
 const callsTo = (key: string) => calls.filter(({ method, path }) => `${method} ${path}` === key);
 const refusal = (code: string, status: number, more = {}) =>
   Response.json({ error: 'refused', code, ...more }, { status });
@@ -114,6 +115,8 @@ beforeEach(() => {
   forgetInvitation();
   window.history.replaceState(null, '', '/');
   calls = [];
+  // A new set for each test: a request that outlives its test does not count in the next one.
+  const waiting = (unanswered = new Set<Call>());
   answers = {
     'GET /api/family': () => ({ family: family('A') }),
     'GET /api/family/journal': () => ({ entries: [], older: null }),
@@ -135,8 +138,13 @@ beforeEach(() => {
       calls.push(call);
       const answer = answers[`${call.method} ${url}`];
       if (!answer) throw new Error(`unexpected request ${call.method} ${url}`);
-      const value = await answer(call);
-      return value instanceof Response ? value : Response.json(value ?? { success: true });
+      waiting.add(call);
+      try {
+        const value = await answer(call);
+        return value instanceof Response ? value : Response.json(value ?? { success: true });
+      } finally {
+        waiting.delete(call);
+      }
     })
   );
 });
@@ -155,6 +163,16 @@ function show(ui: ReactElement, enabled = true, locale: Locale = 'ru') {
     </QueryClientProvider>,
     { locale }
   );
+}
+/** Every request has its answer, the answers are on the screen, and they asked for nothing more. */
+async function allAnswered() {
+  let seen;
+  do {
+    seen = calls.length;
+    await waitFor(() => expect([unanswered.size, client.isFetching()]).toEqual([0, 0]));
+    // The screen takes an answer a task later, and only then may ask the next question.
+    await act(() => new Promise((resolve) => setTimeout(resolve)));
+  } while (seen !== calls.length || unanswered.size > 0);
 }
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
 const press = async (name: string | RegExp) =>
@@ -761,9 +779,11 @@ describe('the catalogue opened for a family list', () => {
       milk,
       { ...milk, id: 'own', name: 'Моя тайна', isGlobal: false },
     ];
+    answers['GET /api/family/lists/supper'] = () => ({ list: list() });
     answers['POST /api/family/lists/supper/items'] = () => ({ added: 1 });
     show(<ProductsPage />);
-    fireEvent.click(await screen.findByRole('button', { name: /Молоко/ }));
+    await allAnswered();
+    fireEvent.click(screen.getByRole('button', { name: /Молоко/ }));
     expect(screen.queryByText('Моя тайна')).toBeNull();
     expect(screen.queryByTitle(/избранн/i)).toBeNull();
     await press(/^Добавить/);
@@ -820,20 +840,27 @@ describe('the catalogue opened for a family list', () => {
       answers['POST /api/family/lists/supper/items'] = () => refusal('FAMILY_NOT_FOUND', 404);
     });
 
-    /** Does what a person can do to add milk: marks the card and presses the button. */
+    /**
+     * Does what a person can do to add milk: marks the card and presses the button. It waits for the
+     * answers, not for the reason on the page, which may stand there before the products. Tells
+     * whether there was a card to mark.
+     */
     async function tryToAdd() {
-      await waitFor(() =>
-        expect(screen.queryByText('Молоко') ?? screen.queryByRole('alert')).not.toBeNull()
-      );
-      await act(async () => {});
+      await allAnswered();
       const card = screen.queryByRole('button', { name: /Молоко/ });
       if (card) fireEvent.click(card);
       const add = screen.queryByRole('button', { name: 'Добавить' });
       if (add) fireEvent.click(add);
-      await act(async () => {});
+      await allAnswered();
+      return card !== null;
     }
 
-    const cases: [string, string, string | RegExp, { enabled?: boolean; before?: () => void }][] = [
+    const cases: [
+      string,
+      string,
+      string | RegExp,
+      { enabled?: boolean; before?: () => void; marks?: boolean },
+    ][] = [
       ['a fresh load with the switch off', 'familyListId=supper', OFF, { enabled: false }],
       [
         'both parameters, the switch off',
@@ -856,6 +883,8 @@ describe('the catalogue opened for a family list', () => {
             auth.data = null;
             auth.status = 'unauthenticated';
           },
+          // The products are there to be marked before the sign-in.
+          marks: true,
         },
       ],
       [
@@ -896,10 +925,11 @@ describe('the catalogue opened for a family list', () => {
       nav.search = new URLSearchParams(address);
       more.before?.();
       show(<ProductsPage />, more.enabled ?? true);
-      await tryToAdd();
+      expect(await tryToAdd()).toBe(more.marks ?? false);
+      expect(callsTo('GET /api/products?categoryId=dairy')).toHaveLength(1);
       expect(writes()).toEqual([]);
-      expect(await screen.findByText(text)).toBeVisible();
-      await tryToAdd();
+      expect(screen.getByText(text)).toBeVisible();
+      expect(await tryToAdd()).toBe(more.marks ?? false);
       expect(writes()).toEqual([]);
       expect(chosen()).toBe('chosen');
       expect(screen.queryByRole('button', { name: /Добавить свой/ })).toBeNull();
@@ -920,6 +950,7 @@ describe('the catalogue opened for a family list', () => {
       const kept = new URL(link.getAttribute('href')!, 'http://localhost').searchParams;
       expect(kept.getAll('familyListId')).toEqual(nav.search.getAll('familyListId'));
       expect(await screen.findByText(text)).toBeVisible();
+      await allAnswered();
       expect(screen.queryByRole('textbox')).toBeNull();
       expect(screen.getByRole('link', { name: 'Каталог' })).toHaveAttribute('href', '/categories');
       expect(writes()).toEqual([]);
@@ -930,12 +961,12 @@ describe('the catalogue opened for a family list', () => {
       nav.search = new URLSearchParams('familyListId=supper');
       answers['POST /api/family/lists/supper/items'] = () => refusal('FAMILY_OFF', 503);
       const { unmount } = show(<ProductsPage />);
-      await tryToAdd();
+      expect(await tryToAdd()).toBe(true);
       expect(await screen.findByText(OFF)).toBeVisible();
       expect(writes()).toHaveLength(1);
       unmount();
       show(<ProductsPage />, false);
-      await tryToAdd();
+      expect(await tryToAdd()).toBe(false);
       expect(writes().map(({ path }) => path)).toEqual(['/api/family/lists/supper/items']);
       expect(await screen.findByText(OFF)).toBeVisible();
     });
@@ -946,8 +977,8 @@ describe('the catalogue opened for a family list', () => {
       auth.status = 'unauthenticated';
       show(<ProductsPage />, false);
       expect(await screen.findByText(OFF)).toBeVisible();
-      await waitFor(() => expect(callsTo('GET /api/products?categoryId=dairy')).toHaveLength(1));
-      await act(async () => {});
+      await allAnswered();
+      expect(callsTo('GET /api/products?categoryId=dairy')).toHaveLength(1);
       expect(screen.queryByText('Молоко')).toBeNull();
     });
 
@@ -956,7 +987,7 @@ describe('the catalogue opened for a family list', () => {
       auth.data = null;
       auth.status = 'loading';
       show(<ProductsPage />);
-      await tryToAdd();
+      expect(await tryToAdd()).toBe(true);
       expect(writes()).toEqual([]);
       expect(chosen()).toBe('chosen');
       expect(screen.getByRole('link', { name: 'Войти и добавить' })).toBeVisible();
@@ -967,7 +998,7 @@ describe('the catalogue opened for a family list', () => {
       auth.data = null;
       auth.status = 'unauthenticated';
       const { unmount } = show(<ProductsPage />);
-      await tryToAdd();
+      expect(await tryToAdd()).toBe(true);
       const link = screen.getByRole('link', { name: 'Войти и добавить' });
       expect(decodeURIComponent(link.getAttribute('href')!)).toBe(
         '/login?callbackUrl=/?familyListId=supper'
@@ -989,7 +1020,7 @@ describe('the catalogue opened for a family list', () => {
       answers['POST /api/lists/init'] = () => [];
       show(<ProductsPage />, on);
       await screen.findAllByText(on ? 'Добавляем в семейный список.' : OFF);
-      await act(async () => {});
+      await allAnswered();
       expect(writes()).toEqual([]);
     });
 
@@ -997,7 +1028,7 @@ describe('the catalogue opened for a family list', () => {
       nav.search = new URLSearchParams('listId=mine&familyListId=supper');
       answers['GET /api/favorites'] = () => [{ id: 'f1', productId: 'milk', product: milk }];
       show(<FavoritesPage />, enabled);
-      await tryToAdd();
+      expect(await tryToAdd()).toBe(false);
       expect(writes()).toEqual([]);
       expect(chosen()).toBe('chosen');
       expect(screen.getByRole('alert')).toBeVisible();
@@ -1007,7 +1038,7 @@ describe('the catalogue opened for a family list', () => {
       nav.search = new URLSearchParams('listId=mine&familyListId=supper');
       answers['POST /api/family/lists/supper/items'] = () => ({ added: 1 });
       show(<ProductsPage />);
-      await tryToAdd();
+      expect(await tryToAdd()).toBe(true);
       await waitFor(() => expect(nav.router.push).toHaveBeenCalledWith('/lists/family/supper'));
       expect(writes().map(({ path }) => path)).toEqual(['/api/family/lists/supper/items']);
       expect(chosen()).toBe('chosen');
@@ -1016,7 +1047,7 @@ describe('the catalogue opened for a family list', () => {
     it.each([true, false])('leaves a personal address as it was, the switch on: %s', async (on) => {
       nav.search = new URLSearchParams('listId=mine');
       show(<ProductsPage />, on);
-      await tryToAdd();
+      expect(await tryToAdd()).toBe(true);
       await waitFor(() => expect(nav.router.push).toHaveBeenCalledWith('/lists/mine'));
       expect(writes().map(({ path }) => path)).toEqual(['/api/lists/mine/items']);
       expect(chosen()).toBe('mine');
