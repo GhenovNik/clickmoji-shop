@@ -57,6 +57,11 @@
 6. Lines with an exact card are added at once; AI reads the rest and proposes new products
 7. Choose a card or confirm a new product for each line that still waits
 
+A family list has the same window, from the same two places: the empty list and the list screen. Before
+anything is written the review names the list and the family, and before a product is created the window says
+that it enters the catalogue of the family. The window belongs to one list and one membership: when the person
+leaves the family or goes to another list, it closes with everything typed. A completed list has no import.
+
 ## Account
 
 1. Open the account page: the avatar, the name, the email and a list of actions. No form is open
@@ -99,6 +104,8 @@ except that an old address of a family list says that the family lists are not a
    from the search in the list or from the categories, and go to that list. The address of the catalogue names it
    (`familyListId`). When it cannot be used (switched off, a guest, a former family, a completed list, a broken
    address), the catalogue says why and adds nothing; "Catalog" there leads to the ordinary one.
+   A text or a photo can be imported into the list as well, see
+   [Import from text](#import-from-text-a-photo-or-a-screenshot).
    What the search does not have can be created there: the form says that the product enters the catalogue of the
    family and that only its members see it, then the product goes to the list, and its creator may ask for a picture.
    A product of the family has a basket in its row of the search. It asks first: the product disappears for the whole

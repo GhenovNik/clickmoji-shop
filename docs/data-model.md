@@ -68,11 +68,14 @@ Source of truth: `prisma/schema.prisma`.
 
 - Table `import_requests`, primary key (`userId`, `requestId`): one row per step of "Import list from
   text", deleted with the user (cascade)
-- `fingerprint`: hash of the whole content of the step; `written`: what it added and which lines are
+- `fingerprint`: hash of the whole content of the step, with the list; for a family list also with the family and the
+  `joinedAt` of the member; `written`: what it added and which lines are
   left, committed together with the items and products; `parseStartedAt` and `parse`: the one paid AI
   call and its result; `response`: the final answer; `expiresAt`: 48 hours after creation
 - Read and written only by `src/lib/services/import-request-store.ts`; the rules are in
   `docs/ai.md`, "Repeating an import"
+- A step into a family list has no other mark and no key to the family. It stays until it expires, and a former member
+  gets nothing of it: the right to the list is checked before every answer
 - A temporary service copy of what is in the lists: expired rows are deleted by later imports, and
   the table is not part of the account export
 
