@@ -22,14 +22,7 @@ import {
   VERIFY_CHECKED,
 } from '../constants.mjs';
 import { RETENTION_TABLES } from '../retention-tables.mjs';
-import {
-  FAMILY_TABLES,
-  listCopies,
-  lockIsFree,
-  makeSandbox,
-  readStatus,
-  seedBackups,
-} from './helpers.mjs';
+import { listCopies, lockIsFree, makeSandbox, readStatus, seedBackups } from './helpers.mjs';
 
 const enabled = process.env.CLICKMOJI_BACKUP_INTEGRATION === '1';
 const dockerUp =
@@ -550,7 +543,6 @@ describe(
             "userId" text PRIMARY KEY REFERENCES users ON DELETE CASCADE,
             token text NOT NULL UNIQUE, bytes bytea NOT NULL);
           CREATE TABLE import_requests (id serial PRIMARY KEY);
-          ${FAMILY_TABLES.map((table) => `CREATE TABLE ${table} AS SELECT 'x' AS id;`).join('\n')}
           CREATE TABLE _prisma_migrations (
             migration_name varchar(255) NOT NULL, finished_at timestamptz, rolled_back_at timestamptz);
           INSERT INTO _prisma_migrations VALUES ('20261224060000_add_user_avatar_photos', now(), NULL);
@@ -600,8 +592,7 @@ describe(
           DELETE FROM user_avatar_photos WHERE "userId" = 'a';
           UPDATE users SET image = '/avatars/milk.webp' WHERE id = 'a';`);
         accepted(run());
-        // The account was the last member of a family (AGE-2097).
-        sql(`DELETE FROM users WHERE id = 'b'; TRUNCATE ${FAMILY_TABLES.join(', ')};`);
+        sql(`DELETE FROM users WHERE id = 'b';`);
         accepted(run());
         const kept = listCopies(own.backupDir);
         assert.equal(kept.filter((name) => good.includes(name)).length, 0, 'the rotation goes on');
@@ -609,7 +600,6 @@ describe(
           readFileSync(path.join(own.backupDir, 'meta', `${kept.sort().at(-1)}.json`), 'utf8')
         );
         assert.equal(meta.counts['public.user_avatar_photos'], 0);
-        for (const table of FAMILY_TABLES) assert.equal(meta.counts[table], 0, table);
       } finally {
         own.cleanup();
       }

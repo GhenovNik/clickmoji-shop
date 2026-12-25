@@ -42,7 +42,6 @@ import {
   removalEvents,
   spawnLockHolder,
   startLockedRun,
-  FAMILY_TABLES,
   NEW_NAME,
   NOW,
   listCopies,
@@ -369,15 +368,14 @@ describe('the table of own photos (AGE-2111)', () => {
   const PHOTOS = 'public.user_avatar_photos';
   const USERS = 'public.users';
   // The list in use, not a copy of it: this is what the scheduled job runs with.
-  const tables = ['public.import_requests', USERS, PHOTOS, ...FAMILY_TABLES];
-  const families = Object.fromEntries(FAMILY_TABLES.map((table) => [table, 5]));
+  const tables = ['public.import_requests', USERS, PHOTOS];
   const run = (counts, options = {}) =>
     runWithFake(
       sandbox,
       db,
       {
         FAKE_IDENTITIES: tables.map((table) => `${table}\tid int4 NOT NULL`).join('\n'),
-        FAKE_COUNTS: JSON.stringify({ 'public.import_requests': 5, ...families, ...counts }),
+        FAKE_COUNTS: JSON.stringify({ 'public.import_requests': 5, ...counts }),
         ...options.extra,
       },
       options.now ?? NOW,
@@ -388,7 +386,7 @@ describe('the table of own photos (AGE-2111)', () => {
     );
   const seed = (counts) =>
     seedBackups(sandbox.backupDir, 2, {
-      counts: { 'public.import_requests': 5, ...families, ...counts },
+      counts: { 'public.import_requests': 5, ...counts },
       recipientFile: sandbox.recipientFile,
     });
 
@@ -499,63 +497,6 @@ describe('the table of own photos (AGE-2111)', () => {
     );
     assert.equal(result.key, 'verify');
   });
-});
-
-describe('the tables of the families (AGE-2097)', () => {
-  const PRODUCTS = 'public.products';
-  const others = { 'public.import_requests': 5, 'public.user_avatar_photos': 1 };
-  const before = Object.fromEntries(FAMILY_TABLES.map((table) => [table, 10]));
-  const ended = Object.fromEntries(FAMILY_TABLES.map((table) => [table, 0]));
-  const run = (counts, list = RETENTION_TABLES) => {
-    const all = { ...others, [PRODUCTS]: 10, ...before, ...counts };
-    return runWithFake(
-      sandbox,
-      db,
-      {
-        FAKE_IDENTITIES: Object.keys(all)
-          .map((table) => `${table}\tid text NOT NULL`)
-          .join('\n'),
-        FAKE_COUNTS: JSON.stringify(all),
-      },
-      NOW,
-      { retentionTables: list }
-    );
-  };
-  const seed = () =>
-    seedBackups(sandbox.backupDir, 2, {
-      counts: { ...others, [PRODUCTS]: 10, ...before },
-      recipientFile: sandbox.recipientFile,
-    });
-
-  it('a family that ends does not stop the copy, and the loss is written down', async () => {
-    seed();
-    const result = await run(ended);
-    assert.equal(result.key, undefined);
-    assert.equal(result.exit, EXIT.ok);
-    const meta = JSON.parse(
-      readFileSync(path.join(sandbox.backupDir, 'meta', `${NEW_NAME}.json`), 'utf8')
-    );
-    for (const table of FAMILY_TABLES) assert.equal(meta.counts[table], 0);
-    assert.equal('confirmedRowDrops' in meta, false);
-  });
-
-  it('the same drop in the products is refused, also together with the family', async () => {
-    const old = seed();
-    for (const counts of [{ [PRODUCTS]: 0 }, { ...ended, [PRODUCTS]: 0 }]) {
-      const result = await run(counts);
-      assert.equal(result.key, 'drop');
-      assert.equal(result.exit, EXIT.suspicious);
-      assert.deepEqual(listCopies(sandbox.backupDir).sort(), [...old].sort());
-    }
-  });
-
-  for (const table of FAMILY_TABLES) {
-    it(`without its entry ${table} would stop the copy`, async () => {
-      seed();
-      const list = RETENTION_TABLES.filter((entry) => entry.table !== table);
-      assert.equal((await run(ended, list)).key, 'drop');
-    });
-  }
 });
 
 describe('copies from before the check of the photo references (AGE-2111)', () => {

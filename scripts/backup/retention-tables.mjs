@@ -1,6 +1,3 @@
-const FAMILY_SPEC =
-  'https://github.com/GhenovNik/knowledge-base/blob/main/projects/clickmoji-shop/specs/AGE-2097-family-lists.md';
-
 // Tables whose rows are deleted in ordinary use: on schedule, or by the people they belong to. Losing
 // rows, even all of them, is normal there, so the row-drop guard does not apply; the tables are still
 // dumped, restored, compared and counted. An entry has three fields:
@@ -26,42 +23,5 @@ export const RETENTION_TABLES = [
     deletedBy: 'user',
     // FR-12, FR-15
     spec: 'https://github.com/GhenovNik/knowledge-base/blob/main/projects/clickmoji-shop/specs/AGE-2111-account.md',
-  },
-  // The family tables (FR-3, FR-8c): one family that ends can be more than 20% of each of them.
-  {
-    // The family goes when its last member leaves, is removed or deletes the account.
-    table: 'public.families',
-    deletedBy: 'user',
-    spec: FAMILY_SPEC,
-  },
-  {
-    // A member leaves, is removed by the organizer or deletes the account.
-    table: 'public.family_members',
-    deletedBy: 'user',
-    spec: FAMILY_SPEC,
-  },
-  {
-    // Members delete lists; the drafts of a person who leaves go too, and the rest with the family.
-    table: 'public.family_lists',
-    deletedBy: 'user',
-    spec: FAMILY_SPEC,
-  },
-  {
-    // Members delete products from a list; the rest goes with the list.
-    table: 'public.family_items',
-    deletedBy: 'user',
-    spec: FAMILY_SPEC,
-  },
-  {
-    // The journal of a family goes with the family.
-    table: 'public.family_events',
-    deletedBy: 'user',
-    spec: FAMILY_SPEC,
-  },
-  {
-    // They go with the membership of their reader and with their list.
-    table: 'public.family_notifications',
-    deletedBy: 'user',
-    spec: FAMILY_SPEC,
   },
 ];
