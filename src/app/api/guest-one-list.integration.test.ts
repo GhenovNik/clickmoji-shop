@@ -207,10 +207,10 @@ describe.skipIf(!url || !isLocal)('a guest with one reusable list on PostgreSQL'
 
   async function startGuest() {
     browser.token = null;
-    const response = await routes.guest.POST(request('/api/auth/guest', 'POST'));
-    expect(response.status).toBe(201);
+    const response = await rows!.personOf(() =>
+      routes.guest.POST(request('/api/auth/guest', 'POST'))
+    );
     const { user } = (await response.json()) as { user: { id: string } };
-    rows!.add('user', user.id);
     browser.token = sessionCookie(response)!;
     return { id: user.id, token: browser.token };
   }
@@ -668,9 +668,8 @@ describe.skipIf(!url || !isLocal)('a guest with one reusable list on PostgreSQL'
   it('merges nothing when a guest signs in to an account that exists (AC-6)', async () => {
     const email = `owner-${suffix}@example.test`;
     browser.token = null;
-    const created = await register(email);
+    const created = await rows!.personOf(() => register(email));
     const { user: account } = (await created.json()) as { user: { id: string } };
-    rows!.add('user', account.id);
     const guest = await person({ isGuest: true, lists: 1 });
     browser.token = guest.token;
     await add(guest.lists[0].id, [{ productId: milk.id }]);

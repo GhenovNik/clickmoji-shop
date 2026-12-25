@@ -10,10 +10,11 @@ import { onlyPeople, ownRows, type OwnRows } from '@/test/own-rows';
 // completion/restore, cross-account isolation, deleted-guest session rejection, guest AI bounds,
 // and inactive guest cleanup.
 //
-// Opt-in like list-operations.integration.test.ts:
+// Opt-in like guest-one-list.integration.test.ts, and only on a database of this machine:
 //   INTEGRATION_DATABASE_URL=postgresql://... npx vitest run src/app/api/guest-shopping
 
 const url = process.env.INTEGRATION_DATABASE_URL;
+const isLocal = url ? ['localhost', '127.0.0.1'].includes(new URL(url).hostname) : false;
 
 const authHolder = vi.hoisted(() => ({
   session: null as {
@@ -40,7 +41,7 @@ vi.mock('@/lib/prisma', async () => {
   };
 });
 
-describe.skipIf(!url)('server guest shopping on PostgreSQL', () => {
+describe.skipIf(!url || !isLocal)('server guest shopping on PostgreSQL', () => {
   const suffix = randomUUID().slice(0, 8);
   let db: PrismaClient;
   let rows: OwnRows | undefined;
@@ -130,34 +131,33 @@ describe.skipIf(!url)('server guest shopping on PostgreSQL', () => {
   afterAll(() => rows?.cleanUp());
 
   it('runs guest Start -> list -> add -> purchase -> completion with funnel correlation, isolation, AI block, and cleanup', async () => {
-    const { FUNNEL_GUEST_COOKIE, recordFunnelEvent, signGuestId } = await import('@/lib/funnel');
+    const { FUNNEL_GUEST_COOKIE, signGuestId } = await import('@/lib/funnel');
     const { NEXTAUTH_SESSION_COOKIE } = await import('@/lib/guest');
     const { authOptions } = await import('@/lib/auth');
     const { cleanupInactiveGuests } = await import('@/lib/guest-cleanup');
     const { getFunnelReport } = await import('@/lib/funnel-analytics');
 
-    const visitGuestId = `guest_it_${suffix}_0001`;
+    const visitGuestId = `guest_it_${randomUUID()}`;
     const signedVisitCookie = signGuestId(visitGuestId) ?? '';
-    await recordFunnelEvent({ type: 'VISIT', guestId: visitGuestId, userId: null });
     // It belongs to nobody, so it does not go with a person; every later event of the chain does.
-    const visit = await db.funnelEvent.findFirstOrThrow({ where: { guestId: visitGuestId } });
-    rows!.add('funnelEvent', visit.id);
+    await rows!.visit(visitGuestId);
 
     // 1. Start creates a real User (isGuest=true) + one list + signed NextAuth JWT cookie.
     authHolder.session = null;
-    const guestRes = await routes.guestAuth.POST(
-      new Request('http://localhost:3000/api/auth/guest', {
-        method: 'POST',
-        headers: {
-          cookie: `NEXT_LOCALE=ru; ${FUNNEL_GUEST_COOKIE}=${signedVisitCookie}`,
-        },
-      })
+    const guestRes = await rows!.personOf(() =>
+      routes.guestAuth.POST(
+        new Request('http://localhost:3000/api/auth/guest', {
+          method: 'POST',
+          headers: {
+            cookie: `NEXT_LOCALE=ru; ${FUNNEL_GUEST_COOKIE}=${signedVisitCookie}`,
+          },
+        })
+      )
     );
     expect(guestRes.status).toBe(201);
     const { user: guestUser } = (await guestRes.json()) as {
       user: { id: string; isGuest: boolean };
     };
-    rows!.add('user', guestUser.id);
     expect(guestUser.isGuest).toBe(true);
 
     const setCookie = guestRes.headers.get('set-cookie') ?? '';
@@ -360,7 +360,7 @@ describe.skipIf(!url)('server guest shopping on PostgreSQL', () => {
     expect(await db.product.findUnique({ where: { id: globalProductId } })).not.toBeNull();
 
     // 6. Deleted guest JWT is rejected even if a new user is later created with the same email.
-    // The id was confirmed when it became an own row; `delete` takes no filter without an id.
+    // personOf() has confirmed that this run created the person; `delete` takes no filter without an id.
     await db.user.delete({ where: { id: guestUser.id } });
     const replacement = await db.user.create({
       data: { email: decodedJwt!.email as string, isGuest: false },
@@ -375,17 +375,22 @@ describe.skipIf(!url)('server guest shopping on PostgreSQL', () => {
     const { NEXTAUTH_SESSION_COOKIE } = await import('@/lib/guest');
     const { authOptions } = await import('@/lib/auth');
 
-    const visitGuestId = `guest_it_${suffix}_0002`;
+    const visitGuestId = `guest_it_${randomUUID()}`;
+    await rows!.freshChain(visitGuestId);
     const funnelCookie = `${FUNNEL_GUEST_COOKIE}=${signGuestId(visitGuestId) ?? ''}`;
     const startHeaders = { cookie: `NEXT_LOCALE=ru; ${funnelCookie}` };
     authHolder.session = null;
 
-    const startRes = await routes.guestAuth.POST(
-      new Request('http://localhost:3000/api/auth/guest', { method: 'POST', headers: startHeaders })
+    const startRes = await rows!.personOf(() =>
+      routes.guestAuth.POST(
+        new Request('http://localhost:3000/api/auth/guest', {
+          method: 'POST',
+          headers: startHeaders,
+        })
+      )
     );
     expect(startRes.status).toBe(201);
     const { user: guest } = (await startRes.json()) as { user: { id: string } };
-    rows!.add('user', guest.id);
     const sessionToken = (startRes.headers.get('set-cookie') ?? '').match(
       new RegExp(`${NEXTAUTH_SESSION_COOKIE}=([^;]+)`)
     )![1];
