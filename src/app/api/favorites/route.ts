@@ -3,7 +3,7 @@ import { apiText } from '@/lib/api-messages';
 import { prisma } from '@/lib/prisma';
 import { PRODUCT_OMIT } from '@/lib/catalog-omit';
 import { requireUser } from '@/lib/auth-guards';
-import { visibleProductsWhere } from '@/lib/product-visibility';
+import { markVariant, visibleProductsWhere, visibleVariantsWhere } from '@/lib/product-visibility';
 
 // The product of a favorite: its pictures come from the dictionary (the legacy column is omitted).
 const productArgs = {
@@ -29,6 +29,8 @@ const variantSelect = {
   imageUrl: true,
   imageTextLocale: true,
   localizedImages: true,
+  // Only for the mark `isOwn`; it leaves the route through `markVariant`.
+  createdById: true,
 } as const;
 
 // GET /api/favorites - list the current user's favorite products and starred variants. A starred
@@ -51,7 +53,10 @@ export async function GET(request?: Request) {
       prisma.variantFavorite.findMany({
         where: {
           userId: session.user.id,
-          variant: { product: visibleProductsWhere({ userId: session.user.id }) },
+          variant: {
+            product: visibleProductsWhere({ userId: session.user.id }),
+            ...visibleVariantsWhere({ userId: session.user.id }),
+          },
         },
         include: {
           variant: { select: { ...variantSelect, product: productArgs } },
@@ -66,7 +71,7 @@ export async function GET(request?: Request) {
           ...favorite,
           productId: product.id,
           product,
-          variant,
+          variant: markVariant(variant, session.user.id),
         })
       ),
     ].sort((a, b) => b.usageCount - a.usageCount);
@@ -91,9 +96,13 @@ export async function POST(request: Request) {
     const { productId, variantId } = await request.json();
 
     if (variantId) {
-      // The variant must exist and belong to a product the user can see.
+      // The variant must be shared or the user's own, and belong to a product the user can see.
       const variant = await prisma.productVariant.findFirst({
-        where: { id: variantId, product: visibleProductsWhere({ userId: session.user.id }) },
+        where: {
+          id: variantId,
+          product: visibleProductsWhere({ userId: session.user.id }),
+          ...visibleVariantsWhere({ userId: session.user.id }),
+        },
         select: { id: true },
       });
       if (!variant) {
@@ -109,7 +118,10 @@ export async function POST(request: Request) {
         create: { userId: session.user.id, variantId, usageCount: 1 },
         select: { id: true, usageCount: true, variant: { select: variantSelect } },
       });
-      return NextResponse.json(favorite);
+      return NextResponse.json({
+        ...favorite,
+        variant: markVariant(favorite.variant, session.user.id),
+      });
     }
 
     if (!productId) {

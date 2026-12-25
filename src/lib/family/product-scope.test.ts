@@ -54,6 +54,7 @@ const ALLOWED: Record<string, Reasons> = {
     'sql products': [1, '"createdById" is the person; a family product has none'],
     'sql product_variants': [1, BY_ID],
     'product.findMany': [1, '`createdById` is the person; a family product has none'],
+    'productVariant.findMany': [1, '`createdById` is the person; the product is asked for apart'],
     'product.deleteMany': [1, '`createdById` is the person; a family product has none'],
     'product.updateMany': [1, '`createdById` is the person; a family product has none'],
     'product.count': [1, '`createdById` is the person; a family product has none'],

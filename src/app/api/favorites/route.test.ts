@@ -66,7 +66,7 @@ describe('GET /api/favorites', () => {
         usageCount: 5,
         productId: 'apple',
         product: apple,
-        variant: honeycrisp,
+        variant: { ...honeycrisp, isOwn: false },
       },
       {
         id: 'f-1',

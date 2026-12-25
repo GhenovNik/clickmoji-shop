@@ -48,7 +48,7 @@ export async function PUT(
           ...(note !== undefined && { note }),
         },
         include: {
-          variant: { select: { id: true, productId: true } },
+          variant: { select: { id: true, productId: true, createdById: true } },
           product: {
             omit: PRODUCT_OMIT,
             include: {
@@ -61,7 +61,10 @@ export async function PUT(
       const { variant, ...item } = updatedItem;
       return {
         status: 'updated' as const,
-        item: { ...item, variantId: variantOfItemProduct(variant, item.productId)?.id ?? null },
+        item: {
+          ...item,
+          variantId: variantOfItemProduct(variant, item.productId, session.user.id)?.id ?? null,
+        },
         transitionedToPurchased: !existingItem.isPurchased && Boolean(updatedItem.isPurchased),
       };
     });

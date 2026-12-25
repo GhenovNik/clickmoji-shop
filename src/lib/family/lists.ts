@@ -1,6 +1,11 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { familyProductsSql, visibleProductsSql } from '@/lib/product-visibility';
+import {
+  familyProductsSql,
+  SHARED_VARIANTS_SQL,
+  visibleProductsSql,
+  visibleVariantsSql,
+} from '@/lib/product-visibility';
 import {
   familyTransaction,
   isSameMembership,
@@ -118,7 +123,8 @@ export type FamilyListItem = {
         | (Names & { emoji: string; order: number; imageUrl: string | null; isCustom: boolean })
         | null;
     };
-  variant: (Names & Pictures & { id: string }) | null;
+  /** Always a shared one, so `isOwn` is false: a family list shows no own variant to anybody. */
+  variant: (Names & Pictures & { id: string; isOwn: false }) | null;
 };
 
 export type FamilyListView = FamilyListSummary & {
@@ -135,7 +141,8 @@ export async function readFamilyList(
 ): Promise<FamilyListView | null> {
   const { userId } = caller;
   // A product or a variant is joined only while a family list may show it. A product that became
-  // somebody's private one, or a variant of another product, leaves the stored names of the item.
+  // somebody's private one, or a variant of another product, leaves the stored names of the item. A
+  // row that points at an own variant of a person is a wrong one: it shows no variant at all.
   const [row] = await prisma.$queryRaw<
     (Seen &
       SummaryRow & {
@@ -168,16 +175,18 @@ export async function readFamilyList(
             WHEN v.id IS NOT NULL THEN json_build_object(
               'id', v.id, 'name', v.name, 'nameEn', v."nameEn", 'nameEs', v."nameEs",
               'imageUrl', v."imageUrl", 'imageTextLocale', v."imageTextLocale",
-              'localizedImages', v."localizedImages")
-            WHEN i."variantName" IS NOT NULL THEN json_build_object(
+              'localizedImages', v."localizedImages", 'isOwn', false)
+            WHEN i."variantName" IS NOT NULL AND stored."createdById" IS NULL THEN json_build_object(
               'id', i.id, 'name', i."variantName", 'nameEn', i."variantNameEn",
               'nameEs', i."variantNameEs", 'imageUrl', NULL, 'imageTextLocale', NULL,
-              'localizedImages', NULL) END
+              'localizedImages', NULL, 'isOwn', false) END
         ) ORDER BY i."createdAt", i.id)
        FROM family_items i
        LEFT JOIN products p ON p.id = i."productId" AND ${familyProductsSql(Prisma.sql`me."familyId"`)}
        LEFT JOIN categories c ON c.id = p."categoryId"
-       LEFT JOIN product_variants v ON v.id = i."variantId" AND v."productId" = p.id
+       LEFT JOIN product_variants stored ON stored.id = i."variantId"
+       LEFT JOIN product_variants v ON v.id = stored.id AND v."productId" = p.id
+         AND ${SHARED_VARIANTS_SQL}
        WHERE i."listId" = l.id) AS items
     FROM family_members me
     JOIN family_lists l ON l."familyId" = me."familyId" AND ${visibleFamilyListSql(userId)}
@@ -269,12 +278,14 @@ async function lockProducts(
 
 async function lockVariants(
   tx: Tx,
+  familyId: string,
   variantIds: string[]
 ): Promise<Map<string, CatalogueRow & { productId: string }>> {
   if (variantIds.length === 0) return new Map();
   const rows = await tx.$queryRaw<(CatalogueRow & { productId: string })[]>`
     SELECT v.id, v.name, v."nameEn", v."nameEs", v."productId" FROM product_variants v
-    WHERE v.id = ANY(${variantIds}::text[]) ORDER BY v.id FOR SHARE OF v`;
+    WHERE v.id = ANY(${variantIds}::text[]) AND ${visibleVariantsSql({ familyId })}
+    ORDER BY v.id FOR SHARE OF v`;
   return new Map(rows.map((row) => [row.id, row]));
 }
 
@@ -303,7 +314,7 @@ export async function insertFamilyItems(
   items: NewFamilyItem[]
 ): Promise<void> {
   const products = await lockProducts(tx, access.familyId, unique(items.map((i) => i.productId)));
-  const variants = await lockVariants(tx, unique(items.map((i) => i.variantId)));
+  const variants = await lockVariants(tx, access.familyId, unique(items.map((i) => i.variantId)));
   const start = Date.now();
   const rows = items.map(({ productId, variantId, note }, index) => {
     const product = products.get(productId);
@@ -485,7 +496,7 @@ export async function buyFamilyListAgain(caller: FamilyCaller, listId: string): 
       },
     });
     const products = await lockProducts(tx, access.familyId, unique(items.map((i) => i.productId)));
-    const variants = await lockVariants(tx, unique(items.map((i) => i.variantId)));
+    const variants = await lockVariants(tx, access.familyId, unique(items.map((i) => i.variantId)));
     const start = Date.now();
     const copy = await tx.familyList.create({
       data: { familyId: access.familyId, name: list.name, authorId: access.userId },

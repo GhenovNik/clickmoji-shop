@@ -46,6 +46,7 @@ type VariantRow = {
   imageTextLocale: string | null;
   localizedImages: Record<string, string> | null;
   productId: string;
+  createdById: string | null;
 };
 
 type ListRow = {
@@ -1013,6 +1014,7 @@ async function seedDatabase() {
       imageTextLocale: null,
       localizedImages: null,
       productId: 'prod-global-by-a',
+      createdById: null,
     },
   ];
 
@@ -1665,6 +1667,7 @@ describe('GET /api/account/export: variant must belong to the item product and s
         imageTextLocale: null,
         localizedImages: null,
         productId: 'prod-private-b',
+        createdById: null,
       },
       {
         id: 'var-private-a',
@@ -1675,6 +1678,7 @@ describe('GET /api/account/export: variant must belong to the item product and s
         imageTextLocale: null,
         localizedImages: null,
         productId: 'prod-private-a',
+        createdById: null,
       }
     );
   }
@@ -2091,6 +2095,7 @@ describe('DELETE /api/account: another user referencing a private product keeps 
       imageTextLocale: null,
       localizedImages: null,
       productId: 'prod-private-a',
+      createdById: null,
     });
     addReference();
 
@@ -2321,6 +2326,7 @@ describe('DELETE /api/account: another user referencing a private product keeps 
         imageTextLocale: null,
         localizedImages: null,
         productId: 'prod-private-free',
+        createdById: null,
       });
     });
 

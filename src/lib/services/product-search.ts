@@ -14,8 +14,11 @@ import {
 import type { CardMatch, CardVariant, ProductCard } from '@/lib/product-card';
 import { prisma } from '@/lib/prisma';
 import {
+  markVariants,
   visibleProductsSql,
   visibleProductsWhere,
+  visibleVariantsSql,
+  visibleVariantsWhere,
   type ProductScope,
 } from '@/lib/product-visibility';
 
@@ -62,22 +65,37 @@ const VARIANT_SELECT = {
   localizedImages: true,
 } as const;
 
-const PRODUCT_SELECT = {
-  ...VARIANT_SELECT,
-  isCustom: true,
-  category: {
-    select: {
-      id: true,
-      name: true,
-      nameEn: true,
-      nameEs: true,
-      emoji: true,
-      isCustom: true,
-      imageUrl: true,
+const productSelect = (scope: ProductScope) =>
+  ({
+    ...VARIANT_SELECT,
+    isCustom: true,
+    category: {
+      select: {
+        id: true,
+        name: true,
+        nameEn: true,
+        nameEs: true,
+        emoji: true,
+        isCustom: true,
+        imageUrl: true,
+      },
     },
-  },
-  variants: { select: VARIANT_SELECT, orderBy: { createdAt: 'asc' } },
-} as const satisfies Prisma.ProductSelect;
+    variants: {
+      where: visibleVariantsWhere(scope),
+      select: { ...VARIANT_SELECT, createdById: true, createdAt: true },
+      orderBy: { createdAt: 'asc' },
+    },
+  }) as const satisfies Prisma.ProductSelect;
+
+type CardRow = Prisma.ProductGetPayload<{ select: ReturnType<typeof productSelect> }>;
+
+/** The row of a card as every answer shows it; `createdAt` only orders the variants. */
+const cardRow = ({ variants, ...product }: CardRow, scope: ProductScope) => ({
+  ...product,
+  variants: markVariants(variants, scope.userId).map(
+    ({ createdAt: _createdAt, ...variant }) => variant
+  ),
+});
 
 // Words are letters and digits only (see productWords), so they need no escaping in a pattern.
 function wordPattern(word: string): string {
@@ -166,7 +184,7 @@ async function findCandidates(
       INNER JOIN products p ON p.id = v."productId"
       ${spanishJoin('p', 'pd')}
       ${spanishJoin('v', 'vd')}
-      WHERE ${visibleProductsSql(scope)}
+      WHERE ${visibleProductsSql(scope)} AND ${visibleVariantsSql(scope)}
     ),
     terms AS (
       SELECT * FROM jsonb_to_recordset(${input}::jsonb)
@@ -397,8 +415,11 @@ export async function searchManyProducts({
   const rows =
     ids.size === 0
       ? []
-      : await db.product.findMany({ where: { id: { in: [...ids] } }, select: PRODUCT_SELECT });
-  const productById = new Map(rows.map((row) => [row.id, row]));
+      : await db.product.findMany({
+          where: { id: { in: [...ids] } },
+          select: productSelect(scope),
+        });
+  const productById = new Map(rows.map((row) => [row.id, cardRow(row, scope)]));
   const ofFamily = scope.familyId ? await familyProductIds(db, scope.familyId, ids) : null;
 
   return cleaned.map((term) =>
@@ -446,7 +467,9 @@ export async function visibleProductCards({
   if (ids.length === 0) return new Map();
   const rows = await db.product.findMany({
     where: { id: { in: ids }, ...visibleProductsWhere(scope) },
-    select: PRODUCT_SELECT,
+    select: productSelect(scope),
   });
-  return new Map(rows.map((row) => [row.id, { ...row, match: 'fuzzy', matchedVariant: null }]));
+  return new Map(
+    rows.map((row) => [row.id, { ...cardRow(row, scope), match: 'fuzzy', matchedVariant: null }])
+  );
 }

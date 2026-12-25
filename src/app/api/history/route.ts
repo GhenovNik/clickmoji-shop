@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
 import { prisma } from '@/lib/prisma';
-import { HISTORY_ITEM_OMIT, PRODUCT_OMIT, VARIANT_OMIT } from '@/lib/catalog-omit';
+import { HISTORY_ITEM_OMIT, OWNED_VARIANT_OMIT, PRODUCT_OMIT } from '@/lib/catalog-omit';
 import { requireUser } from '@/lib/auth-guards';
 import {
   keepSnapshotVariant,
+  markVariant,
   variantOfItemProduct,
   visibleProductsWhere,
   visibleVariantProductIds,
@@ -73,14 +74,24 @@ export async function GET(request?: Request) {
     );
 
     // A snapshot stores the product's picture only; the picture of the variant is the current one.
-    const variantPictures = new Map(
+    // The same read tells whether the variant is the person's own.
+    const variantsById = new Map(
       visibleVariantIds.size > 0
         ? (
             await prisma.productVariant.findMany({
               where: { id: { in: [...visibleVariantIds.keys()] } },
-              select: { id: true, imageUrl: true, imageTextLocale: true, localizedImages: true },
+              select: {
+                id: true,
+                createdById: true,
+                imageUrl: true,
+                imageTextLocale: true,
+                localizedImages: true,
+              },
             })
-          ).map(({ id, ...picture }) => [id, picture])
+          ).map(({ id, ...variant }) => {
+            const { isOwn, ...picture } = markVariant(variant, session.user.id);
+            return [id, { isOwn, picture }];
+          })
         : []
     );
 
@@ -91,11 +102,12 @@ export async function GET(request?: Request) {
           .filter((item) => !!item.productId && visibleIds.has(item.productId))
           .map((item) => {
             const kept = keepSnapshotVariant(item, visibleVariantIds);
-            const variantPicture = kept.variantId ? variantPictures.get(kept.variantId) : undefined;
+            const variant = kept.variantId ? variantsById.get(kept.variantId) : undefined;
             return {
               ...kept,
+              isOwn: variant?.isOwn ?? false,
               productPicture: productPictures.get(item.productId!) ?? null,
-              variantPicture: variantPicture ?? null,
+              variantPicture: variant?.picture ?? null,
             };
           }),
       }))
@@ -150,7 +162,7 @@ export async function POST(request: Request) {
               category: true,
             },
           },
-          variant: { omit: { ...VARIANT_OMIT, emoji: false } },
+          variant: { omit: { ...OWNED_VARIANT_OMIT, emoji: false } },
         },
       });
 
@@ -183,9 +195,9 @@ export async function POST(request: Request) {
           completedAt: new Date(),
           items: {
             create: snapshotItems.map(({ item, pictures: productPictures }) => {
-              // Only a variant of the item's own (visible) product is copied; a legacy foreign
-              // variant is neither identified nor copied into the snapshot.
-              const variant = variantOfItemProduct(item.variant, item.productId);
+              // Only a visible variant of the item's own (visible) product is copied; a legacy
+              // foreign variant is neither identified nor copied into the snapshot.
+              const variant = variantOfItemProduct(item.variant, item.productId, userId);
               return {
                 productId: item.productId,
                 variantId: variant?.id ?? null,
@@ -216,7 +228,19 @@ export async function POST(request: Request) {
         where: { listId: list.id, id: { in: items.map((item) => item.id) } },
       });
 
-      return { status: 'completed', history: createdHistory };
+      const ownVariantIds = new Set(
+        items.flatMap(({ variant }) => (variant?.createdById === userId ? [variant.id] : []))
+      );
+      return {
+        status: 'completed',
+        history: {
+          ...createdHistory,
+          items: createdHistory.items.map((item) => ({
+            ...item,
+            isOwn: !!item.variantId && ownVariantIds.has(item.variantId),
+          })),
+        },
+      };
     });
 
     if (result.status === 'not-found') {
