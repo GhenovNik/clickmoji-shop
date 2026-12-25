@@ -1,9 +1,14 @@
 // Pruning policy: keep the N newest successful copies (default 2), and preserve unencrypted
 // copies across the encryption cutover until operator restore confirmation + next encrypted publish.
+//
+// The newest copy is always kept, with every limit and in every mode: it is the one the run has just
+// published (a run whose name would not be the newest stops, see verifyPreRunState), and the next run
+// compares the families and the row counts with it. An older copy in its place would hide a loss.
 import { DEFAULT_RETENTION_COUNT } from './constants.mjs';
 
 const compareOldest = (a, b) => a.time - b.time || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-const compareNewest = (a, b) => -compareOldest(a, b);
+// The one order of copies: whoever needs the newest copy sorts with this.
+export const compareNewest = (a, b) => -compareOldest(a, b);
 const isEncryptedEntry = (entry) =>
   typeof entry.encrypted === 'boolean' ? entry.encrypted : entry.name.endsWith('.dump.age');
 
@@ -33,19 +38,30 @@ export function selectRetention(
   };
 }
 
+// The names of the pinned copies and of the newest one, then of the other encrypted copies, newest
+// first, while there is room within keepCount.
+function keepNames(pinned, encrypted, keepCount) {
+  const newestFirst = [...encrypted].sort(compareNewest);
+  const names = new Set([...pinned, ...newestFirst.slice(0, 1)].map((entry) => entry.name));
+  for (const { name } of newestFirst) {
+    if (names.size >= keepCount) break;
+    names.add(name);
+  }
+  return names;
+}
+
 // Transition-aware retention for verified backups across .dump and .dump.age formats:
 // - When encryption is off: unified N-copy retention across both formats.
 // - When encryption is on and no unencrypted copies exist: unified N-copy retention.
 // - When encryption is on, unencrypted copies exist, and confirmed === true:
-//   keep the operator-confirmed encrypted copy plus up to N - 1 newest other encrypted copies
-//   (at N = 1, the confirmed copy takes priority on this cutover run). Excess unencrypted
+//   keep the operator-confirmed encrypted copy, the newest copy, and other encrypted copies up to N
+//   (at N = 1 these two make one more than N on this run; the next one is back at N). Excess
 //   encrypted copies are removed first, then unencrypted copies oldest-to-newest.
 // - When encryption is on, unencrypted copies exist, and confirmed === false:
-//   keep up to N newest unencrypted copies and the first encrypted copy of the current
-//   transition that can be confirmed. One without checked references and families cannot: it would
-//   hold the place for good, and every later copy would be pruned. Other .age copies fill only free
-//   slots in the normal limit N, capping total retained copies at max(N, plainKept + 1) (at most
-//   N + 1, never N + 2).
+//   keep up to N newest unencrypted copies, the first encrypted copy of the current transition that
+//   can be confirmed, and the newest copy. One without checked references and families cannot be
+//   confirmed: it would hold the place for good. Other .age copies fill only free slots in the normal
+//   limit N, capping total retained copies at max(N, plainKept + 2) (at most N + 2).
 export function selectTransitionRetention({
   entries,
   keepCount = DEFAULT_RETENTION_COUNT,
@@ -77,11 +93,7 @@ export function selectTransitionRetention({
     if (!confirmedEntry) {
       throw new Error('confirmedFile must match an encrypted entry when confirmed is true');
     }
-    const otherEncrypted = encrypted
-      .filter((entry) => entry.name !== confirmedEntry.name)
-      .sort(compareNewest);
-    const keptEncrypted = [confirmedEntry, ...otherEncrypted.slice(0, keepCount - 1)];
-    const keepSet = new Set(keptEncrypted.map((entry) => entry.name));
+    const keepSet = keepNames([confirmedEntry], encrypted, keepCount);
     // Prune excess/unconfirmed ciphertext first and open copies oldest-to-newest last so any
     // interruption point during cleanup preserves an available verified copy.
     const removeEncrypted = encrypted
@@ -98,20 +110,12 @@ export function selectTransitionRetention({
   if (plain.length > keepCount) {
     throw new Error('keepCount cannot be smaller than unencrypted backups before confirmation');
   }
-  const keptPlain = [...plain].sort(compareNewest);
-  const latestPlain = keptPlain[0];
-  const transitionEncrypted = encrypted
+  const [latestPlain] = [...plain].sort(compareNewest);
+  const firstEncrypted = encrypted
     .filter((entry) => compareOldest(entry, latestPlain) > 0 && entry.families)
-    .sort(compareOldest);
-  const firstEncrypted = transitionEncrypted[0] ?? null;
-  const totalLimit = Math.max(keepCount, keptPlain.length + (firstEncrypted ? 1 : 0));
-  const freeEncryptedSlots = Math.max(0, totalLimit - keptPlain.length - (firstEncrypted ? 1 : 0));
-  const otherEncrypted = encrypted
-    .filter((entry) => !firstEncrypted || entry.name !== firstEncrypted.name)
-    .sort(compareNewest)
-    .slice(0, freeEncryptedSlots);
-  const keptEncrypted = firstEncrypted ? [firstEncrypted, ...otherEncrypted] : otherEncrypted;
-  const keepSet = new Set([...keptPlain, ...keptEncrypted].map((entry) => entry.name));
+    .sort(compareOldest)
+    .slice(0, 1);
+  const keepSet = keepNames([...plain, ...firstEncrypted], encrypted, keepCount);
   const removeEncrypted = encrypted.filter((entry) => !keepSet.has(entry.name)).sort(compareOldest);
   return {
     keep: entries.map((entry) => entry.name).filter((name) => keepSet.has(name)),

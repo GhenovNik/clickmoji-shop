@@ -784,7 +784,7 @@ describe('B2 CLI explicit confirmation and transition flow', () => {
     }
   });
 
-  it('repeated unconfirmed CLI run at N=2 caps at N+1 and reports kept first .age without claiming deleted copy was saved', async () => {
+  it('repeated unconfirmed CLI runs at N=2 cap at N+2: the first .age and the new one stay, and each run reports its own copy', async () => {
     const oldPlain = seedBackups(sandbox.backupDir, 2, {
       startDay: 2,
       encrypted: false,
@@ -796,25 +796,28 @@ describe('B2 CLI explicit confirmation and transition flow', () => {
     assert.ok(enc1);
 
     await new Promise((resolve) => setTimeout(resolve, 1100));
-    const repeat = await runCli(envFor(sandbox, db), [], { cli: sandbox.cli });
-    assert.equal(repeat.code, EXIT.ok, repeat.stderr + repeat.stdout);
-    assert.deepEqual(listCopies(sandbox.backupDir).sort(), [...oldPlain, enc1].sort());
-    assert.match(
-      repeat.stdout,
-      new RegExp(
-        `^backup: ok verify=ok decrypt=unconfirmed kept=${enc1} new=pruned \\(${WAITING_CONFIRMATION_NOTE}\\)\n$`
-      )
-    );
-    const lastStatus = readStatus(sandbox).trim().split('\n').pop();
-    assert.match(
-      lastStatus,
-      new RegExp(
-        `verify=ok decrypt=unconfirmed kept=${enc1} new=pruned prune=ok \\(${WAITING_CONFIRMATION_NOTE}\\)$`
-      )
-    );
+    for (let step = 0; step < 2; step += 1) {
+      if (step > 0) await new Promise((resolve) => setTimeout(resolve, 1100));
+      const repeat = await runCli(envFor(sandbox, db), [], { cli: sandbox.cli });
+      assert.equal(repeat.code, EXIT.ok, repeat.stderr + repeat.stdout);
+      const [name] = /clickmoji-\S+/.exec(repeat.stdout);
+      assert.notEqual(name, enc1);
+      assert.deepEqual(listCopies(sandbox.backupDir).sort(), [...oldPlain, enc1, name].sort());
+      assert.equal(
+        repeat.stdout,
+        `backup: ok ${name} verify=ok decrypt=unconfirmed (${WAITING_CONFIRMATION_NOTE})\n`
+      );
+      const lastStatus = readStatus(sandbox).trim().split('\n').pop();
+      assert.match(
+        lastStatus,
+        new RegExp(
+          `verify=ok decrypt=unconfirmed file=${name} prune=ok \\(${WAITING_CONFIRMATION_NOTE}\\)$`
+        )
+      );
+    }
   });
 
-  it('N=1 CLI cutover flow prioritizes confirmed ciphertext and clears plain copy and confirmation state', async () => {
+  it('N=1 CLI cutover flow keeps the confirmed and the new ciphertext and clears plain copy and confirmation state', async () => {
     const [p1] = seedBackups(sandbox.backupDir, 1, {
       startDay: 2,
       encrypted: false,
@@ -845,15 +848,17 @@ describe('B2 CLI explicit confirmation and transition flow', () => {
     await new Promise((resolve) => setTimeout(resolve, 1100));
     const cutover = await runCli(envN1, [], { cli: sandbox.cli });
     assert.equal(cutover.code, EXIT.ok, cutover.stderr + cutover.stdout);
-    assert.deepEqual(listCopies(sandbox.backupDir), [enc1]);
+    const [enc2] = /clickmoji-\S+/.exec(cutover.stdout);
+    assert.notEqual(enc2, enc1);
+    assert.deepEqual(listCopies(sandbox.backupDir).sort(), [enc1, enc2].sort());
     assert.equal(existsSync(path.join(sandbox.backupDir, p1)), false);
     assert.equal(
       existsSync(path.join(sandbox.backupDir, 'meta', ENCRYPTED_CONFIRM_STATE_NAME)),
       false
     );
-    assert.match(cutover.stdout, new RegExp(`^backup: ok verify=ok kept=${enc1} new=pruned\n$`));
+    assert.equal(cutover.stdout, `backup: ok ${enc2} verify=ok\n`);
     const lastStatus = readStatus(sandbox).trim().split('\n').pop();
-    assert.match(lastStatus, new RegExp(`verify=ok kept=${enc1} new=pruned prune=ok$`));
+    assert.match(lastStatus, new RegExp(`verify=ok file=${enc2} prune=ok$`));
   });
 
   it('r2 CLI B1/B2/B3/B4: digest-bound confirm, recipient policy lock, N=1 plain-transition preflight refusal, and integrity checks', async () => {

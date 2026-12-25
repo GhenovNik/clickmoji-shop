@@ -63,7 +63,7 @@ import { barrierStands, completeBarrier, pidAlive } from './lock.mjs';
 import { Ledger, LedgerError } from './ledger.mjs';
 import { guardedFiles } from './mutations.mjs';
 import { RETENTION_TABLES } from './retention-tables.mjs';
-import { selectRetention, selectTransitionRetention } from './retention.mjs';
+import { compareNewest, selectRetention, selectTransitionRetention } from './retention.mjs';
 import {
   buildImageArgs,
   cleanupArgs,
@@ -80,6 +80,8 @@ import {
   fsyncFile,
   inspectBackups,
   listBackups,
+  newestCopyLost,
+  parseStampTime,
   report,
   reportBusy,
   reportFailure,
@@ -160,14 +162,13 @@ async function sweepStaleTemp(tempRoot, backupDir, docker) {
 
 // Row counts of the newest accepted copy of any age, if any, from already-verified entries.
 function latestCounts(entries) {
-  const backups = [...entries].sort((a, b) => b.time - a.time || (a.name < b.name ? 1 : -1));
-  return backups[0]?.counts ?? null;
+  return [...entries].sort(compareNewest)[0]?.counts ?? null;
 }
 
 // Verifies existing backup integrity, durable confirmed-recipient policy, transition/first-identity
-// retention bounds and the state of the check of families before taking a dump, publishing, or pruning
-// any existing copy.
-function verifyPreRunState({ config, snapshotRecipientSha256 }) {
+// retention bounds, that the newest copy is there, the state of the check of families and that a copy
+// of `startedAt` will be the newest, before taking a dump, publishing, or pruning any existing copy.
+function verifyPreRunState({ config, snapshotRecipientSha256, startedAt }) {
   readConfirmationState(config.backupDir);
   const recipientPolicy = readRecipientPolicy(config.backupDir);
   const inventory = inspectBackups(config.backupDir);
@@ -194,7 +195,14 @@ function verifyPreRunState({ config, snapshotRecipientSha256 }) {
     }
   }
 
-  return { ...inventory, baseline: familyBaseline(config.backupDir, entries) };
+  if (newestCopyLost(config.backupDir, entries)) throw new StepError('newestLost', EXIT.failed);
+  const baseline = familyBaseline(config.backupDir, entries);
+  // The newest copy is found by the time in its name. After the clock went back a new copy would not
+  // be the newest: the next run would compare with an older one, and the rotation remove the new one.
+  // Names have whole seconds.
+  const second = parseStampTime(stamp(startedAt));
+  if (entries.some((entry) => entry.time >= second)) throw new StepError('clockBack', EXIT.failed);
+  return { ...inventory, baseline };
 }
 
 const andNumber = (key, number, where = '') => `${MESSAGES[key]} (${where}семей: ${number})`;
@@ -308,7 +316,8 @@ async function executeBackup({
 
   // Fail closed early on corrupted confirmation/policy state, corrupted existing copies,
   // recipient mismatch after confirmation, or incompatible transition/unconfirmed limits.
-  const initialPreflight = verifyPreRunState({ config, snapshotRecipientSha256 });
+  const startedAt = now();
+  const initialPreflight = verifyPreRunState({ config, snapshotRecipientSha256, startedAt });
   const files = guardedFiles(config.backupDir, lock, initialPreflight.records);
   publishedState.files = files;
   // A run stopped between its publication and this file: the marked copy says that the check began.
@@ -345,7 +354,6 @@ async function executeBackup({
     await manage(buildImageArgs(), 'image', EXIT.unavailable, { timeoutMs: BUILD_TIMEOUT_MS });
   }
 
-  const startedAt = now();
   const dumpFile = path.join(tempDir, 'dump.custom');
   await run(dumpArgs({ name: containerName('dump'), workDir: tempDir }), 'dump');
   if (!isNonEmptyFile(dumpFile)) throw new StepError('dump', EXIT.failed);
@@ -468,9 +476,9 @@ async function executeBackup({
     throw new StepError('notIgnored', EXIT.failed);
   }
 
-  // Re-verify existing backup integrity, recipient policy, and transition bounds immediately before
-  // publishing, in case any file changed during dump/verify/encrypt.
-  if (verifyPreRunState({ config, snapshotRecipientSha256 }).interrupted.length) {
+  // Re-verify existing backup integrity, recipient policy, transition bounds and the order of the
+  // copies immediately before publishing, in case any file changed during dump/verify/encrypt.
+  if (verifyPreRunState({ config, snapshotRecipientSha256, startedAt }).interrupted.length) {
     throw new StepError('missingMetadata', EXIT.failed);
   }
 
@@ -593,23 +601,9 @@ async function executeBackup({
       if (waitingForConfirmation) waitingNote = WAITING_CONFIRMATION_NOTE;
     }
   }
-  const retained = existsSync(path.join(config.backupDir, name));
-  let keptFile = name;
-  if (!retained) {
-    try {
-      const survivingEncrypted = listBackups(config.backupDir)
-        .filter((entry) => entry.encrypted)
-        .sort((a, b) => b.time - a.time || (a.name < b.name ? 1 : -1));
-      keptFile = survivingEncrypted[0]?.name ?? null;
-    } catch {
-      keptFile = null;
-    }
-  }
   return {
-    name: retained ? name : null,
-    retained,
-    keptFile,
-    sizeBytes: retained ? meta.sizeBytes : null,
+    name,
+    sizeBytes: meta.sizeBytes,
     verify: 'ok',
     pruned,
     waitingForConfirmation,
@@ -754,7 +748,6 @@ export async function runBackup({
   docker.bindLedger(ledger);
 
   let result;
-  let saved = false;
   let tempDir = null;
   const publishedState = { name: null, files: null };
   try {
@@ -786,12 +779,12 @@ export async function runBackup({
       ok: true,
       ...backupOutcome,
     };
-    saved = backupOutcome.retained; // true only when the newly published copy remains on disk
   } catch (error) {
     result = classify(error);
-    saved =
-      publishedState.name !== null && existsSync(path.join(config.backupDir, publishedState.name));
   }
+  // True only when the newly published copy remains on disk.
+  const saved =
+    publishedState.name !== null && existsSync(path.join(config.backupDir, publishedState.name));
 
   // Containers first. Until every container is proven gone, nothing may be removed under them.
   // A container that stays unproven remains in the ledger, which blocks every later run until

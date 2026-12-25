@@ -265,6 +265,18 @@ export function inspectBackups(backupDir) {
   return { entries, interrupted, records };
 }
 
+// True when a record names a copy newer than every copy that is there, and its file is gone. The
+// rotation never removes the newest copy, so this is not what an interrupted rotation leaves.
+export function newestCopyLost(backupDir, entries) {
+  if (entries.length === 0) return false;
+  const newest = Math.max(...entries.map((entry) => entry.time));
+  return readdirSync(path.join(backupDir, META_DIR)).some((record) => {
+    const name = record.endsWith('.json') ? record.slice(0, -'.json'.length) : '';
+    const match = BACKUP_NAME_PATTERN.exec(name);
+    return match && parseStampTime(match[1]) > newest && !existsSync(path.join(backupDir, name));
+  });
+}
+
 export function listBackups(backupDir) {
   return inspectBackups(backupDir).entries;
 }
@@ -299,13 +311,6 @@ function formatOkDetail(result) {
     return `confirm-encrypted-restore file=${result.confirmFile} sha256=${result.sha256}`;
   }
   const waitingNote = result.waitingNote ?? WAITING_CONFIRMATION_NOTE;
-  if (result.retained === false) {
-    const kept = result.keptFile ? ` kept=${result.keptFile}` : '';
-    if (result.waitingForConfirmation) {
-      return `verify=${result.verify} decrypt=unconfirmed${kept} new=pruned prune=${result.pruned} (${waitingNote})`;
-    }
-    return `verify=${result.verify}${kept} new=pruned prune=${result.pruned}`;
-  }
   if (result.waitingForConfirmation) {
     return `size=${result.sizeBytes} verify=${result.verify} decrypt=unconfirmed file=${result.name} prune=${result.pruned} (${waitingNote})`;
   }

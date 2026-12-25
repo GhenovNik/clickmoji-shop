@@ -7,6 +7,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { writeAtomicMetaJson } from './confirm.mjs';
 import { EXIT, FAMILY_STATE_NAME, META_DIR } from './constants.mjs';
+import { compareNewest } from './retention.mjs';
 import { StepError } from './storage.mjs';
 
 const STATE_VERSION = 1;
@@ -45,7 +46,7 @@ export function writeFamilyState(files) {
 export function familyBaseline(backupDir, entries) {
   const recorded = hasFamilyState(backupDir);
   if (!recorded && !entries.some((entry) => entry.families)) return null;
-  const [newest] = [...entries].sort((a, b) => b.time - a.time || (a.name < b.name ? 1 : -1));
+  const [newest] = [...entries].sort(compareNewest);
   if (!newest?.families) throw new StepError('familyProtection', EXIT.failed);
   return { families: newest.families, recorded };
 }

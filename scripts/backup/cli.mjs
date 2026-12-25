@@ -177,13 +177,9 @@ export async function main(env = process.env, argv = process.argv.slice(2)) {
   });
   const waitingNote = result.waitingNote ?? WAITING_CONFIRMATION_NOTE;
   const summary = result.ok
-    ? result.retained === false
-      ? result.waitingForConfirmation
-        ? `backup: ok verify=${result.verify} decrypt=unconfirmed kept=${result.keptFile ?? 'none'} new=pruned (${waitingNote})`
-        : `backup: ok verify=${result.verify} kept=${result.keptFile ?? 'none'} new=pruned`
-      : result.waitingForConfirmation
-        ? `backup: ok ${result.name} verify=${result.verify} decrypt=unconfirmed (${waitingNote})`
-        : `backup: ok ${result.name} verify=${result.verify}`
+    ? result.waitingForConfirmation
+      ? `backup: ok ${result.name} verify=${result.verify} decrypt=unconfirmed (${waitingNote})`
+      : `backup: ok ${result.name} verify=${result.verify}`
     : `backup: ${result.detail ?? MESSAGES[result.key]}`;
   process.stdout.write(`${summary}\n`);
   if (!result.statusWritten) {

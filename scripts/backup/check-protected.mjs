@@ -29,6 +29,7 @@ import {
 import { hasFamilyState } from './family-protection.mjs';
 import { verifyBackupDirGitIgnored } from './git.mjs';
 import { barrierStands } from './lock.mjs';
+import { compareNewest } from './retention.mjs';
 import { inspectCompletedBackup, StepError } from './storage.mjs';
 
 // The line of a run whose copy was published and kept, and which finished the rotation.
@@ -90,7 +91,7 @@ export function protectedCopy(env = process.env) {
   if (!place.ok) throw new StepError(place.key);
   if (!barrierStands(config.backupDir)) throw new StepError('barrier');
 
-  const copies = completeCopies(config.backupDir).sort((a, b) => b.time - a.time);
+  const copies = completeCopies(config.backupDir).sort(compareNewest);
   const [newest] = copies;
   if (!newest) throw new ConfigError('нет ни одной целой копии');
   if (!newest.families) throw new ConfigError('у последней копии нет отметки о сверке семей');

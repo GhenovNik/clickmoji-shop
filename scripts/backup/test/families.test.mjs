@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import { after, before, beforeEach, describe, it } from 'node:test';
+import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import {
   ENCRYPTED_CONFIRM_STATE_NAME,
   EXIT,
@@ -31,8 +31,10 @@ import {
   readFamilyPart,
 } from '../families.mjs';
 import { RETENTION_TABLES } from '../retention-tables.mjs';
+import { stamp } from '../storage.mjs';
 import {
   envFor,
+  FAKE_DOCKER,
   listCopies,
   makeSandbox,
   NO_FAMILIES,
@@ -264,7 +266,7 @@ const db = syntheticDatabase();
 
 const PRODUCTS = 'public.products';
 const at = (step) => new Date(NOW.getTime() + step * 60_000);
-const run = (state, { products = 100, allowRowDrop = false, extra = {} } = {}) => {
+const run = (state, { products = 100, allowRowDrop = false, extra = {}, when = null } = {}) => {
   clock += 1;
   return runWithFake(
     sandbox,
@@ -276,7 +278,7 @@ const run = (state, { products = 100, allowRowDrop = false, extra = {} } = {}) =
       FAKE_FAMILIES: JSON.stringify(state),
       ...extra,
     },
-    at(clock),
+    when ?? at(clock),
     { allowRowDrop }
   );
 };
@@ -556,6 +558,182 @@ describe('AC-3: other breaks of the history, the present guard and a bad report'
       }
     });
   }
+});
+
+// The next comparison must start from the copy that was published last. Whatever the rotation keeps for
+// the change to encryption, it never removes the copy of its own run.
+describe('the copy published last is the one the next run compares with', () => {
+  const EMPTY = { families: [], marks: [] };
+  const seedPlain = (count) =>
+    seedBackups(sandbox.backupDir, count, { encrypted: false, checked: true });
+  const encryptedRun = (keep) => ({
+    extra: { BACKUP_ENCRYPT: '1', BACKUP_RETENTION_COUNT: String(keep) },
+  });
+  const publish = async (state, options) => {
+    await assertPublished(state, options);
+    return newest();
+  };
+  const confirm = async (name) =>
+    assert.equal((await runConfirmWithFake(sandbox, name, {}, at(clock))).ok, true);
+  const copies = () => listCopies(sandbox.backupDir).sort();
+
+  beforeEach(() => {
+    sandbox = makeSandbox();
+    clock = 0;
+  });
+  afterEach(() => sandbox.cleanup());
+
+  for (const keep of [1, 2, 3]) {
+    for (let plainCount = 1; plainCount <= keep; plainCount += 1) {
+      const place = `N=${keep}, ${plainCount} unencrypted`;
+
+      it(`${place}: without a confirmation every new copy stays, with the first one and the unencrypted`, async () => {
+        const plain = seedPlain(plainCount);
+        const made = [];
+        for (let step = 0; step < 3; step += 1) {
+          made.push(await publish(EMPTY, encryptedRun(keep)));
+          const left = copies();
+          for (const name of [...plain, made[0], made.at(-1)]) assert.ok(left.includes(name), name);
+          const all = plainCount + made.length;
+          assert.equal(left.length, Math.min(all, Math.max(keep, plainCount + 2)));
+        }
+      });
+
+      for (const which of plainCount === keep ? ['first', 'last'] : ['first']) {
+        it(`${place}: after the ${which} encrypted copy is confirmed every new copy stays`, async () => {
+          seedPlain(plainCount);
+          const made = [];
+          for (let step = 0; step < 3; step += 1) {
+            made.push(await publish(EMPTY, encryptedRun(keep)));
+          }
+          const confirmed = which === 'first' ? made[0] : made.at(-1);
+          await confirm(confirmed);
+          const change = await publish(EMPTY, encryptedRun(keep));
+          const left = copies();
+          assert.ok(left.includes(confirmed), 'the confirmed copy stays in this run');
+          assert.equal(left.length, Math.max(2, Math.min(keep, 4)));
+          assert.equal(left.filter((name) => name.endsWith('.dump')).length, 0);
+          assert.equal(left.at(-1), change);
+          for (let step = 0; step < 2; step += 1) {
+            await publish(EMPTY, encryptedRun(keep));
+            assert.equal(copies().length, keep, 'the usual limit is back');
+          }
+        });
+      }
+    }
+  }
+
+  const FAMILIES = { families: [A, B], marks: [] };
+  const MARK_A = { familyId: A.id, number: 1, reason: 'item_removed', items: 1 };
+  const REMOVED_ONE = { families: [items(A, 1), B], marks: [MARK_A] };
+  const MORE_ROWS = { families: [items(A, -5), B], marks: [] };
+  for (const [what, keep, confirmedFirst] of [
+    ['without a confirmation', 2, false],
+    ['after a confirmation with N=1', 1, true],
+  ]) {
+    for (const [lost, second, third, key] of [
+      ['a mark', REMOVED_ONE, FAMILIES, 'familyHistory'],
+      ['rows without a mark', MORE_ROWS, FAMILIES, 'familyRows'],
+    ]) {
+      it(`${what}: ${lost} of the copy before is missed`, async () => {
+        seedPlain(keep);
+        // Only the exit is looked at here: the comparison itself has to notice the loss.
+        const passes = async (state) =>
+          assert.equal((await run(state, encryptedRun(keep))).exit, EXIT.ok);
+        await passes(FAMILIES);
+        if (confirmedFirst) await confirm(newest());
+        await passes(second);
+        await assertRefused(third, key, encryptedRun(keep));
+        if (key === 'familyHistory') await always(third, key, encryptedRun(keep));
+        await passes(second);
+      });
+    }
+  }
+});
+
+describe('a record whose copy is gone', () => {
+  const EMPTY = { families: [], marks: [] };
+  beforeEach(async () => {
+    sandbox = makeSandbox();
+    clock = 0;
+    await assertPublished(EMPTY);
+    await assertPublished(EMPTY);
+    rmSync(sandbox.logFile, { force: true });
+  });
+  afterEach(() => sandbox.cleanup());
+
+  it('of the newest copy: every run stops before the dump, and the record stays', async () => {
+    rmSync(path.join(sandbox.backupDir, newest()));
+    await always(EMPTY, 'newestLost');
+    assert.deepEqual(readDockerLog(sandbox), []);
+  });
+
+  it('of an older copy, as an interrupted rotation leaves it: the next run goes on and removes it', async () => {
+    const [older] = listCopies(sandbox.backupDir);
+    rmSync(path.join(sandbox.backupDir, older));
+    await assertPublished(EMPTY);
+    assert.equal(existsSync(recordFile(older)), false);
+  });
+});
+
+describe('a clock that went back', () => {
+  const EMPTY = { families: [], marks: [] };
+  beforeEach(async () => {
+    sandbox = makeSandbox();
+    clock = 5;
+    await assertPublished(EMPTY);
+    await assertPublished(EMPTY);
+    rmSync(sandbox.logFile, { force: true });
+  });
+  afterEach(() => sandbox.cleanup());
+
+  // The copies are of 6 and 7 minutes after NOW; a name has whole seconds.
+  for (const [what, time] of [
+    ['before the newest copy', at(6.5)],
+    ['before every copy', at(-1)],
+    ['the time of the newest copy', at(7)],
+    ['the same second', new Date(at(7).getTime() + 999)],
+  ]) {
+    for (const encrypt of ['0', '1']) {
+      it(`${what}, encryption ${encrypt}: stops before the dump and changes nothing`, async () => {
+        const earlier = files();
+        const extra = { BACKUP_ENCRYPT: encrypt, BACKUP_RETENTION_COUNT: '3' };
+        for (const allowRowDrop of [false, true]) {
+          const result = await run(EMPTY, { extra, allowRowDrop, when: time });
+          assert.deepEqual([result.key, result.exit], ['clockBack', EXIT.failed]);
+          assert.deepEqual(files(), earlier);
+        }
+        assert.deepEqual(readDockerLog(sandbox), []);
+        assert.ok(readStatus(sandbox).trimEnd().endsWith(`\t${MESSAGES.clockBack}`));
+      });
+    }
+  }
+
+  it('one second later is enough', async () => {
+    const result = await run(EMPTY, { when: new Date(at(7).getTime() + 1000) });
+    assert.equal(result.exit, EXIT.ok);
+    assert.equal(newest(), result.name);
+  });
+
+  it('a later copy that appears during the run stops it before the publication', async () => {
+    const dir = sandbox.backupDir;
+    const [from] = listCopies(dir);
+    const late = `clickmoji-${stamp(at(60))}.dump`;
+    const spare = path.join(sandbox.root, 'spare');
+    writeFileSync(spare, readFileSync(path.join(dir, from)));
+    writeFileSync(`${spare}.json`, JSON.stringify({ ...readRecord(from), name: late }));
+    const wrapper = path.join(sandbox.root, 'docker-late');
+    writeFileSync(
+      wrapper,
+      `#!/bin/sh\nif [ "$1" = start ]; then cp '${spare}' '${path.join(dir, late)}'; cp '${spare}.json' '${recordFile(late)}'; fi\nexec '${process.execPath}' '${FAKE_DOCKER}' "$@"\n`,
+      { mode: 0o755 }
+    );
+    const before = files().length;
+    const result = await run(EMPTY, { when: at(8), extra: { BACKUP_DOCKER_BIN: wrapper } });
+    assert.equal(result.key, 'clockBack');
+    assert.ok(readDockerLog(sandbox).length > 0, 'the dump was made');
+    assert.equal(files().length, before + 2, 'only what the test put there is new');
+  });
 });
 
 describe('AC-4: the start of the check, and that it is never left', () => {
