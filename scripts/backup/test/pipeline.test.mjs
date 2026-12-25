@@ -83,6 +83,132 @@ afterEach(() => {
 const tempLeft = () =>
   readdirSync(sandbox.tmp).filter((name) => name.startsWith('clickmoji-backup-'));
 
+describe('fresh evidence at each backup mutation', () => {
+  const dump = (name) => path.join(sandbox.backupDir, name);
+  const record = (name) => path.join(sandbox.backupDir, 'meta', `${name}.json`);
+  const plain = NEW_NAME.replace(/\.age$/, '');
+  const options = { BACKUP_ENCRYPT: '0', BACKUP_RETENTION_COUNT: '2' };
+
+  // Run the real writer in its own process. The filesystem hook fires only AFTER the
+  // selected unlink succeeds, including between the two unlinks of a single pair.
+  async function inject(hooks, { afterRemove, lose } = {}) {
+    const env = envFor(sandbox, db, options);
+    const writer = launchLocked(
+      sandbox.backupDir,
+      [
+        process.execPath,
+        '--input-type=module',
+        '-e',
+        `
+        import fs from 'node:fs';
+        import { syncBuiltinESMExports } from 'node:module';
+        import { loadConfig } from './scripts/backup/config.mjs';
+        import { DockerRunner } from './scripts/backup/docker.mjs';
+        import { heldLock } from './scripts/backup/lock.mjs';
+        import { runBackup, writePrivateCopy } from './scripts/backup/pipeline.mjs';
+        const env = process.env;
+        const config = loadConfig(env);
+        const lock = heldLock(config.backupDir);
+        const docker = new DockerRunner({ bin: config.dockerBin, containerEnv: config.containerEnv, timeoutMs: config.dockerTimeoutMs, env });
+        const remove = fs.rmSync;
+        const lose = ${JSON.stringify(lose)};
+        fs.rmSync = (file, ...args) => {
+          remove(file, ...args);
+          if (file !== ${JSON.stringify(afterRemove)}) return;
+          if (lose) remove(lose);
+          else process.kill(process.pid, 'SIGKILL');
+        };
+        syncBuiltinESMExports();
+        const result = await runBackup({
+          config, docker, lock, env, retentionTables: [],
+          now: () => new Date(${JSON.stringify(NOW.toISOString())}),
+          tempRoot: ${JSON.stringify(sandbox.tmp)}, projectRoot: ${JSON.stringify(sandbox.repo)},
+          ${hooks}
+        });
+        console.log(JSON.stringify(result));
+        `,
+      ],
+      { env, stdio: ['ignore', 'pipe', 'inherit'] }
+    );
+    let output = '';
+    writer.stdout.on('data', (chunk) => (output += chunk));
+    const signal = await new Promise((resolve) => writer.on('close', (_, sig) => resolve(sig)));
+    return signal ?? JSON.parse(output);
+  }
+
+  for (const point of ['after dump unlink', 'after record unlink', 'normal rotation']) {
+    it(`rechecks every survivor: ${point}`, async () => {
+      const [keep, second, first] = seedBackups(sandbox.backupDir, 3, { encrypted: false });
+      const normal = point === 'normal rotation';
+      const afterDump = point === 'after dump unlink';
+      const remaining = [keep, second].map((name) => readFileSync(dump(name)));
+      const result = await inject('', {
+        afterRemove: normal ? undefined : afterDump ? dump(first) : record(first),
+        lose: record(keep),
+      });
+      assert.equal(existsSync(dump(first)), false);
+      assert.equal(existsSync(record(keep)), normal, 'the injected loss happened');
+      if (normal) {
+        assert.equal(result.exit, EXIT.ok);
+        assert.equal(result.pruned, 'ok');
+        assert.deepEqual(listCopies(sandbox.backupDir), [keep, plain].sort());
+        assert.equal(listBackups(sandbox.backupDir).length, 2);
+        assert.equal(existsSync(record(second)), false);
+      } else {
+        assert.equal(result.exit, EXIT.failed);
+        assert.equal(result.key, 'missingMetadata');
+        assert.equal(result.saved, true);
+        assert.deepEqual(listCopies(sandbox.backupDir), [keep, second, plain].sort());
+        assert.deepEqual([keep, second].map((name) => readFileSync(dump(name))), remaining);
+        assert.equal(existsSync(record(second)), true);
+        assert.equal(existsSync(record(plain)), true);
+      }
+      assert.equal(existsSync(record(first)), afterDump);
+    });
+  }
+
+  for (const beforeRecord of [false, true]) {
+    it(`stops when a record disappears before ${beforeRecord ? 'record' : 'dump'} rename`, async () => {
+      const old = seedBackups(sandbox.backupDir, 2, { encrypted: false });
+      const lost = record(old[0]);
+      const result = await inject(
+        beforeRecord
+          ? `onBeforeMetaRename: () => remove(${JSON.stringify(lost)})`
+          : `publishCopy: (src, dest) => { writePrivateCopy(src, dest); remove(${JSON.stringify(lost)}); }`
+      );
+      assert.equal(existsSync(lost), false);
+      assert.equal(result.key, 'missingMetadata');
+      assert.equal(result.exit, EXIT.failed);
+      assert.equal(result.saved, false);
+      assert.equal(existsSync(record(plain)), false);
+      assert.equal(existsSync(dump(plain)), beforeRecord);
+      assert.equal(existsSync(record(`.partial-${plain}`)), true);
+      assert.equal(existsSync(dump(`.partial-${plain}`)), !beforeRecord);
+      for (const name of old) assert.ok(existsSync(dump(name)));
+    });
+  }
+
+  it('recovers after SIGKILL between the interrupted dump and marker removals', async () => {
+    const [good] = seedBackups(sandbox.backupDir, 1, { encrypted: false });
+    const bytes = [dump(good), record(good)].map((file) => readFileSync(file));
+    const marker = record(`.partial-${plain}`);
+    assert.equal(
+      await inject(`onBeforeMetaRename: () => process.kill(process.pid, 'SIGKILL')`),
+      'SIGKILL'
+    );
+    assert.ok(existsSync(dump(plain)) && existsSync(marker));
+    assert.equal(await inject('', { afterRemove: dump(plain) }), 'SIGKILL');
+    assert.equal(existsSync(dump(plain)), false);
+    assert.ok(existsSync(marker));
+    assert.equal(await lockIsFree(sandbox.backupDir), true);
+    const retry = await runWithFake(sandbox, db, options, new Date(NOW.getTime() + 1000));
+    assert.equal(retry.exit, EXIT.ok);
+    assert.equal(existsSync(marker), false);
+    assert.deepEqual(listCopies(sandbox.backupDir), [good, retry.name].sort());
+    assert.deepEqual([dump(good), record(good)].map((file) => readFileSync(file)), bytes);
+  });
+});
+
 describe('successful run', () => {
   it('binds a verified Neon backup to the database in the actual archive and covered public tables', async () => {
     const neonHost = 'ep-fixture.region.aws.neon.tech';
@@ -858,7 +984,7 @@ describe('encryption transition and atomic temp publish', () => {
     assert.equal(existsSync(path.join(sandbox.backupDir, NEW_NAME)), false);
   });
 
-  it('a barrier that disappears after the publication stops the rotation: every copy stays', async () => {
+  it('a barrier that disappears before the record rename stops publication and rotation', async () => {
     const old = seedBackups(sandbox.backupDir, 2, { encrypted: false });
     const env = envFor(sandbox, db, { BACKUP_ENCRYPT: '0' });
     const module = (name) => JSON.stringify(path.resolve('scripts/backup', name));
@@ -898,11 +1024,10 @@ describe('encryption transition and atomic temp publish', () => {
     const result = JSON.parse(out.trim().split('\n').pop());
     assert.equal(result.key, 'barrier');
     assert.equal(result.exit, EXIT.failed);
-    assert.equal(result.saved, true);
-    assert.deepEqual(
-      listCopies(sandbox.backupDir),
-      [...old, NEW_NAME.replace(/\.age$/, '')].sort()
-    );
+    assert.equal(result.saved, false);
+    const plainName = NEW_NAME.replace(/\.age$/, '');
+    assert.equal(existsSync(path.join(sandbox.backupDir, 'meta', `${plainName}.json`)), false);
+    assert.deepEqual(listCopies(sandbox.backupDir), [...old, plainName].sort());
   });
 
   it('partial file and directory permissions stay 0600/0700 even under permissive umask 0000', async () => {
@@ -3046,7 +3171,8 @@ describe('r2 B1-B4 regressions and integrity guards', () => {
     const midRunRes = JSON.parse(out.trim().split('\n').pop());
     assert.equal(midRunRes.ok, false);
     assert.equal(midRunRes.key, 'corruptBackup');
-    assert.equal(midRunRes.saved, true, 'newly published C remains on disk');
+    assert.equal(midRunRes.saved, false, 'C was stopped before its first rename');
+    assert.equal(existsSync(path.join(sandbox.backupDir, NEW_NAME)), false);
     assert.equal(existsSync(path.join(sandbox.backupDir, aName)), true, 'working A was NOT pruned');
     assert.equal(existsSync(bPath), true, 'B was NOT deleted');
 
