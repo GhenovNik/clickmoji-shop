@@ -4,19 +4,25 @@ import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // AGE-2113: what a guest may call. Every exported method of every route has its row here, as in the
-// table of docs/guest-shopping.md; a new method without a row fails. The closed ones are called as a
-// guest over a database and a rate limit that fail the test when they are touched.
+// table of docs/guest-shopping.md; a new method without a row fails. The methods that need a session
+// are called in every role over a database and a rate limit that record each touch.
 
+type Role = 'guest' | 'visitor' | 'account' | 'promoted' | 'gone';
 const world = vi.hoisted(() => ({ touched: [] as string[], limits: [] as string[] }));
+/** `promoted` and `gone`: a guest's token whose row is an account now, or is not there. */
+const who = vi.hoisted(() => ({ role: 'guest' as Role }));
 const NOW = vi.hoisted(() => new Date());
 
 vi.mock('@/lib/auth', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  auth: async () => ({
-    sessionIssuedAt: Math.floor(NOW.getTime() / 1000),
-    // An old token may even name a role: the row decides.
-    user: { id: 'guest-1', role: 'ADMIN', isGuest: true },
-  }),
+  auth: async () =>
+    who.role === 'visitor'
+      ? null
+      : {
+          sessionIssuedAt: Math.floor(NOW.getTime() / 1000),
+          // An old token may even name a role: the row decides.
+          user: { id: 'guest-1', role: 'ADMIN', isGuest: who.role !== 'account' },
+        },
 }));
 vi.mock('@/lib/prisma', () => ({
   prisma: new Proxy(
@@ -27,13 +33,16 @@ vi.mock('@/lib/prisma', () => ({
           get: (_model, operation) => {
             const key = `${String(model)}.${String(operation)}`;
             if (key === 'user.findUnique') {
-              return async () => ({
-                id: 'guest-1',
-                role: 'ADMIN',
-                isGuest: true,
-                createdAt: NOW,
-                guestLastActiveAt: new Date(),
-              });
+              return async () =>
+                who.role === 'gone'
+                  ? null
+                  : {
+                      id: 'guest-1',
+                      role: who.role === 'guest' ? 'ADMIN' : 'USER',
+                      isGuest: who.role === 'guest',
+                      createdAt: NOW,
+                      guestLastActiveAt: new Date(),
+                    };
             }
             return () => {
               world.touched.push(key);
@@ -170,21 +179,23 @@ for (const file of readdirSync(API_ROOT, { recursive: true, encoding: 'utf8' }))
 const rows = (...wanted: Row[]) =>
   Object.keys(METHODS_OF_GUEST).filter((key) => wanted.includes(METHODS_OF_GUEST[key]));
 
-async function call(key: string, locale: string) {
+async function call(key: string, locale: string, body = '{') {
   const [method, route] = key.split(' ');
   const response = await handlers.get(key)!(
-    new Request(`http://localhost:3000${route.replace(/[[\].]/g, '')}?q=x`, {
+    new Request(`http://localhost:3000${route.replace(/[[\].]/g, '')}?q=x&productId=p1`, {
       method,
       headers: { cookie: `NEXT_LOCALE=${locale}`, 'content-type': 'application/json' },
-      // Not JSON: a method that reads the body before it checks the right cannot answer 403.
-      ...(method !== 'GET' && { body: '{' }),
+      // Not JSON by default: a method that reads the body before the right cannot answer 401 or 403.
+      ...(method !== 'GET' && { body }),
     }),
     { params: Promise.resolve(new Proxy({}, { get: (_t, name) => `fixture-${String(name)}` })) }
   );
-  return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+  const text = await response.text();
+  return { status: response.status, body: JSON.parse(text || '{}') as Record<string, unknown> };
 }
 
 beforeEach(() => {
+  who.role = 'guest';
   world.touched.length = 0;
   world.limits.length = 0;
   vi.unstubAllEnvs();
@@ -229,12 +240,55 @@ describe('the methods of a guest (AGE-2113)', () => {
     expect(world.touched).toEqual([]);
   });
 
-  it('refuses the upload in its handler', async () => {
+  const upload = async () => {
     const { ourFileRouter } = await import('./uploadthing/core');
     expect(Object.keys(ourFileRouter)).toEqual(['productImage']);
     const { middleware } = ourFileRouter.productImage as unknown as {
       middleware: (options: object) => Promise<unknown>;
     };
-    await expect(middleware({})).rejects.toThrow('Unauthorized');
+    return middleware({});
+  };
+
+  it('refuses the upload in its handler', async () => {
+    await expect(upload()).rejects.toThrow('Unauthorized');
+  });
+
+  // Anybody may read the catalogue; the upload and the sign-in have no session guard of this kind.
+  const PUBLIC = [
+    'GET /api/products',
+    'GET /api/search',
+    'GET /api/categories',
+    'GET /api/emoji/search',
+    'GET /api/uploadthing',
+    'POST /api/uploadthing',
+  ];
+  const withSession = rows('open', 'closed', 'refused before', 'family', 'administrator').filter(
+    (key) => !PUBLIC.includes(key)
+  );
+
+  describe.each(['visitor', 'promoted', 'gone'] as const)('without a valid session: %s', (role) => {
+    // The address of a photo tells nobody whether it exists: an empty 404 for everyone without it.
+    const status = (key: string) => (key === 'GET /api/account/photo/[token]' ? 404 : 401);
+
+    it.each(withSession)('refuses %s and touches nothing', async (key) => {
+      who.role = role;
+      vi.stubEnv('FAMILY_LISTS_ENABLED', '1');
+      expect(await call(key, 'en')).toMatchObject({ status: status(key) });
+      expect(world).toEqual({ touched: [], limits: [] });
+    });
+
+    it('refuses the upload', async () => {
+      who.role = role;
+      await expect(upload()).rejects.toThrow('Unauthorized');
+    });
+  });
+
+  it.each(rows('closed'))('lets an account past the refusal of %s, to its data', async (key) => {
+    who.role = 'account';
+    const { status, body } = await call(key, 'en', '{"name":"List","productId":"p1"}');
+    // The recording database breaks the method at its first own query: the guard is behind it.
+    expect(world.touched).not.toEqual([]);
+    expect(body.code).toBeUndefined();
+    expect([401, 403]).not.toContain(status);
   });
 });
