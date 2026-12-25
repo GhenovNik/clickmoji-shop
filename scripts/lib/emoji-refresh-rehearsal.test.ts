@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Prisma } from '@prisma/client';
 import sharp from 'sharp';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { productImageUrl } from '../../src/lib/product-image';
 import {
   applyCell,
@@ -21,6 +21,23 @@ import {
   type ManifestBatch,
   type ManifestCell,
 } from '../../src/lib/services/emoji-batch-import';
+
+// Rehearse all 54 real encodes without spending time on production compression effort.
+// Override only this pipeline, never Sharp's shared prototype.
+vi.mock('sharp', async (importOriginal) => {
+  const actual = await importOriginal<{ default: typeof sharp }>();
+  return {
+    ...actual,
+    default: new Proxy(actual.default, {
+      apply(target, thisArg, args) {
+        const image: ReturnType<typeof sharp> = Reflect.apply(target, thisArg, args);
+        const webp = image.webp.bind(image);
+        image.webp = (options) => webp({ ...options, effort: 0 });
+        return image;
+      },
+    }),
+  };
+});
 
 const DOCS = fileURLToPath(new URL('../../docs/emoji-batches/', import.meta.url));
 const readJson = (name: string) => JSON.parse(readFileSync(`${DOCS}${name}`, 'utf8')) as unknown;
