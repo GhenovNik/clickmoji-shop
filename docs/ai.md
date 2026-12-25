@@ -491,11 +491,19 @@ The window never repeats a paid parse by itself, only when the person presses th
   person who left and joined again gets `409` for an old step, not its stored answer.
 - The membership and the list are asked for before a stored answer is returned, under the lock before
   the write, before every request to the provider, after the AI answered and before its result is
-  stored or shown, and once more at the end. A refusal is the whole answer: nothing of the step is told.
+  stored, and once more as the last statement before any answer. A refusal is the whole answer:
+  nothing of the step is told.
+- An answer with proposals of the AI is stored as final in a short transaction under the locks of the
+  family, which proves that the membership is the same one and the list is open. Completing the list,
+  leaving and a removal take the same locks, so each comes before the save, which is then refused, or
+  after it. The transaction begins after the call to the AI has ended.
 - The rows, the products, the events of the journal and the row of the step are one transaction
   under the lock of the family. No notification is made.
 - A completed list takes nothing. When it was completed after the step had written, the answer names
-  what was added and the other lines are `unavailable`; that answer is not stored as final.
+  what was added and the lines that needed the AI are `unavailable`; that answer is not stored as
+  final. The same is said when the list was completed after an answer with proposals was stored: the
+  row stays as it is, and each repeat asks for the list and leaves the proposals out. A step that has
+  nothing but proposals is refused with `LIST_COMPLETED`. No repeat calls the provider.
 - A line whose note, with the line itself, would exceed 1,000 characters refuses the step before the search.
 
 ## Rate limits and daily budget
@@ -558,6 +566,20 @@ When it refuses, by an error or by an answer, the provider is not called:
 - the refusal is the answer: a `FamilyError` as it is, and `404` for a product that does not wait.
   A failure of this accounting is logged as a code and keeps the unit or the ceiling; it never turns
   the refusal into a call, and it is not repeated.
+
+An import into a family list asks once more after `claimParse`, because the claim is a wait too. When
+the right ended in it, the provider is not called and the state is:
+
+| What                         | After the refusal                                           |
+| ---------------------------- | ----------------------------------------------------------- |
+| daily unit                   | given back                                                  |
+| month                        | settled with 0                                              |
+| hourly attempt of the import | stays used: that limit cannot give a unit back              |
+| `parseStartedAt`             | stays set, without a result; the claim is never released    |
+| a repeat of the step         | refused, or `unknown` if the list may be used; never a call |
+
+The mark does not tell a later copy whether the provider was asked, so it is read as if it was. Only a
+new step may pay again.
 
 A text is tried again after a temporary failure of the provider. `beforeRetry` of
 `generateGoogleText` asks the same question after the pause, before each further request. A refusal

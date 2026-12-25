@@ -15,7 +15,12 @@ import {
   rateLimitResponse,
 } from '@/lib/auth-security';
 import { isAdditionTooLong, MAX_NOTE_ADDITION_CHARS, parseImportText } from '@/lib/import-lines';
-import { IMPORT_REQUEST_TTL_MS, importRequestAge, type ImportIssue } from '@/lib/import-request';
+import {
+  IMPORT_REQUEST_TTL_MS,
+  importRequestAge,
+  type ImportIssue,
+  type ImportReport,
+} from '@/lib/import-request';
 import { selectCatalogForPrompt } from '@/lib/product-name';
 import { runTextAiCall } from '@/lib/text-ai-call';
 import { textAiErrorCode, textAiErrorLog } from '@/lib/services/text-ai-errors';
@@ -33,6 +38,7 @@ import {
   saveResponse,
   type SavedParse,
   type StoredStep,
+  type WrittenLines,
 } from '@/lib/services/import-request-store';
 import { ImportListGoneError, type ImportTarget } from '@/lib/services/import-target';
 import {
@@ -137,9 +143,13 @@ export async function answerListImport(
       requestId: requestId as string,
       fingerprint: importFingerprint(target.key, tasks),
     };
-    const response = await runStep(request, user, target, step, tasks);
-    await target.checkShown?.();
-    return response;
+    const answer = await runStep(request, user, target, step, tasks);
+    // Nothing waits after this statement: what is shown is what it has seen.
+    if (!answer.completed || !target.check) {
+      await target.checkShown?.();
+      return answer.response;
+    }
+    return await target.check().then(() => answer.response, answer.completed);
   } catch (error) {
     if (error instanceof FamilyError) throw error;
     if (error instanceof ImportReusedError) return conflict('IMPORT_REUSED', 'requestReused');
@@ -151,22 +161,68 @@ export async function answerListImport(
   }
 }
 
+/**
+ * The answer of a step. `completed` is there when lines needed the AI: what is said instead when the
+ * check of the list refuses. It throws whatever does not leave the step anything to tell.
+ */
+type StepAnswer = { response: Response; completed?: (refusal: unknown) => Response };
+
+function reportBody(
+  t: ReturnType<typeof getServerTranslator>,
+  { added, created, unresolved }: ImportReport,
+  issues: ImportIssue[],
+  emojiOffer: unknown
+) {
+  const all = [...unresolved, ...issues].sort((a, b) => a.line - b.line);
+  return {
+    message: t('api.import.summary', {
+      added: added.length,
+      created: created.length,
+      unresolved: all.length,
+    }),
+    results: { added, created, unresolved: all, ...(emojiOffer ? { emojiOffer } : {}) },
+  };
+}
+
 async function runStep(
   request: Request,
   user: ImportUser,
   target: ImportTarget,
   step: ImportStep,
   tasks: LineTask[]
-): Promise<Response> {
+): Promise<StepAnswer> {
   const locale = getRequestLocale(request);
   const t = getServerTranslator(locale);
+  // The list was completed meanwhile. That refuses what is left, not the rows of this step.
+  const refusedLines =
+    ({ report, waiting }: WrittenLines) =>
+    (error: unknown): ImportIssue[] => {
+      const nothingElse = report.added.length === 0 && report.unresolved.length === 0;
+      const completed = error instanceof FamilyError && error.code === 'LIST_COMPLETED';
+      if (nothingElse || !completed) throw error;
+      const message = t(`family.errors.${FAMILY_ERROR_TEXT[error.code]}`);
+      const left = waiting.map((index) => tasks[index]);
+      return unanswered(left, 'unavailable', message);
+    };
+  const completedAnswer = (written: WrittenLines, emojiOffer: unknown) => (error: unknown) =>
+    NextResponse.json(reportBody(t, written.report, refusedLines(written)(error), emojiOffer));
+  // It was right when it was stored; what the AI proposed in it ends with the list.
+  const storedAnswer = (
+    written: WrittenLines,
+    response: { results?: { emojiOffer?: unknown } }
+  ): StepAnswer => ({
+    response: NextResponse.json(response),
+    ...(written.waiting.length > 0 && {
+      completed: completedAnswer(written, response.results?.emojiOffer),
+    }),
+  });
   const stored = await readImportStep(step);
-  if (stored?.response) return NextResponse.json(stored.response);
+  if (stored?.response) return storedAnswer(stored.written, stored.response);
 
   await target.enter(stored !== null);
   if (!stored) {
     const fullUntil = await importStorageFullUntil(user.id);
-    if (fullUntil !== null) return rateLimitResponse(fullUntil, locale);
+    if (fullUntil !== null) return { response: rateLimitResponse(fullUntil, locale) };
   }
 
   const categories = await prisma.category.findMany({
@@ -182,20 +238,14 @@ async function runStep(
 
   // The existing cards and confirmed products are committed before the AI is called.
   const done = stored ?? (await writeStep(context, tasks));
-  if (done instanceof Response) return done;
-  if (done.response) return NextResponse.json(done.response);
+  if (done instanceof Response) return { response: done };
+  if (done.response) return storedAnswer(done.written, done.response);
 
   // From here on the list may have new rows, so no failure may hide them behind a general error.
   const { report } = done.written;
   const waiting = done.written.waiting.map((index) => tasks[index]);
   const onlyAi = report.added.length === 0 && report.unresolved.length === 0;
   let answered: WaitingAnswer = { issues: [], final: true };
-  // The list was completed meanwhile. That refuses what is left, not the rows of this step.
-  const orCompleted = (error: unknown): WaitingAnswer => {
-    if (onlyAi || !(error instanceof FamilyError) || error.code !== 'LIST_COMPLETED') throw error;
-    const message = t(`family.errors.${FAMILY_ERROR_TEXT[error.code]}`);
-    return { issues: unanswered(waiting, 'unavailable', message), final: false };
-  };
   if (waiting.length > 0) {
     const tried = await answerWaiting({
       request,
@@ -204,8 +254,8 @@ async function runStep(
       tasks: waiting,
       stored: done,
       onlyAi,
-    }).catch(orCompleted);
-    if (tried instanceof Response) return tried;
+    }).catch((error: unknown) => ({ issues: refusedLines(done.written)(error), final: false }));
+    if (tried instanceof Response) return { response: tried };
     answered = tried;
   }
 
@@ -219,22 +269,21 @@ async function runStep(
 
   const createdIds = report.created.map((product) => product.id);
   const emojiOffer = createdIds.length > 0 ? await target.offerPictures(createdIds) : undefined;
-  // What the AI proposed is shown, and kept as the answer, only while it may still be added.
-  if (waiting.length > 0 && target.check) {
-    answered = await target.check().then(() => answered, orCompleted);
+  const body = reportBody(t, report, answered.issues, emojiOffer);
+  if (waiting.length === 0) {
+    await saveResponse(step, body);
+    return { response: NextResponse.json(body) };
   }
-  report.unresolved.push(...answered.issues);
-  report.unresolved.sort((a, b) => a.line - b.line);
-  const response = {
-    message: t('api.import.summary', {
-      added: report.added.length,
-      created: report.created.length,
-      unresolved: report.unresolved.length,
-    }),
-    results: { ...report, ...(emojiOffer && { emojiOffer }) },
-  };
-  if (answered.final) await saveResponse(step, response);
-  return NextResponse.json(response);
+  // What the AI proposed is kept as the answer, and shown, only while it may still be added.
+  const completed = completedAnswer(done.written, emojiOffer);
+  if (answered.final) {
+    try {
+      await saveResponse(step, body, target.saveWhileOpen);
+    } catch (error) {
+      return { response: completed(error) };
+    }
+  }
+  return { response: NextResponse.json(body), completed };
 }
 
 /** An answer with a refusal or an unknown outcome is not the last one of the step. */

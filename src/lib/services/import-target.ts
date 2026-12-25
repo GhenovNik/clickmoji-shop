@@ -9,6 +9,7 @@ import {
   earlierImportWrite,
   finishImportWrite,
   type ImportStep,
+  type SaveGuard,
   type StoredStep,
   type WrittenLines,
 } from '@/lib/services/import-request-store';
@@ -45,9 +46,12 @@ export type ImportTarget = {
   enter: (repeated: boolean) => Promise<void>;
   /**
    * For a right that may end during a wait: throws when nothing may be added to the list any more.
-   * Asked again after every wait before a paid request and before its result is kept or shown.
+   * Asked again after every wait before a paid request and before its result is kept or shown; the
+   * last statement before an answer with proposals of the AI.
    */
   check?: () => Promise<void>;
+  /** Comes with `check`: saves such an answer only while the list is proven to take it. */
+  saveWhileOpen?: SaveGuard;
   /** The same for what the step has already done: throws when it is not to be shown any more. */
   checkShown?: () => Promise<void>;
   /**
