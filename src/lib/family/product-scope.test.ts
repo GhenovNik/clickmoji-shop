@@ -61,6 +61,9 @@ const ALLOWED: Record<string, Reasons> = {
   'src/lib/family/lists.ts': {
     'sql product_variants': [1, 'accepted only with the product of the same item; no variants'],
   },
+  'src/lib/family/removals.ts': {
+    'sql products': [1, 'counts the products of the one family that ends'],
+  },
   'src/app/api/categories/[categoryId]/route.ts': {
     'product.count': [1, 'counts family products on purpose, to name the refusal'],
   },

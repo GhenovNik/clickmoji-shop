@@ -23,9 +23,11 @@ import {
   MESSAGES,
   META_DIR,
   VERIFY_CHECKED,
+  VERIFY_FAMILIES,
   VERIFY_LEGACY,
   WAITING_CONFIRMATION_NOTE,
 } from './constants.mjs';
+import { readFamilyPart } from './families.mjs';
 import { appendStatus, formatStatusLine } from './status.mjs';
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
@@ -190,7 +192,8 @@ function inspectPair(backupDir, name, match, record) {
   if (meta.verify === 'suspicious') {
     return { status: 'legacy-suspicious' };
   }
-  const referencesChecked = meta.verify === VERIFY_CHECKED;
+  const familiesChecked = meta.verify === VERIFY_FAMILIES;
+  const referencesChecked = familiesChecked || meta.verify === VERIFY_CHECKED;
   if ((!referencesChecked && meta.verify !== VERIFY_LEGACY) || !isValidCounts(meta.counts)) {
     throw new StepError('corruptBackup', EXIT.failed);
   }
@@ -206,6 +209,8 @@ function inspectPair(backupDir, name, match, record) {
   ) {
     throw new StepError('corruptBackup', EXIT.failed);
   }
+  const families = familiesChecked ? readFamilyPart(meta.families, meta.counts) : null;
+  if (familiesChecked && !families) throw new StepError('familyRecord', EXIT.failed);
   if (dumpLstat.size <= 0 || dumpLstat.size !== meta.sizeBytes) {
     throw new StepError('corruptBackup', EXIT.failed);
   }
@@ -228,6 +233,7 @@ function inspectPair(backupDir, name, match, record) {
       encrypted,
       counts: new Map(Object.entries(meta.counts)),
       referencesChecked,
+      families, // null: this copy is from before the check of families
       sizeBytes: meta.sizeBytes,
       sha256: actualSha256,
       databaseSha256: meta.verifyScope === 'plaintext' ? meta.databaseSha256 : undefined,
@@ -257,6 +263,18 @@ export function inspectBackups(backupDir) {
     }
   }
   return { entries, interrupted, records };
+}
+
+// True when a record names a copy newer than every copy that is there, and its file is gone. The
+// rotation never removes the newest copy, so this is not what an interrupted rotation leaves.
+export function newestCopyLost(backupDir, entries) {
+  if (entries.length === 0) return false;
+  const newest = Math.max(...entries.map((entry) => entry.time));
+  return readdirSync(path.join(backupDir, META_DIR)).some((record) => {
+    const name = record.endsWith('.json') ? record.slice(0, -'.json'.length) : '';
+    const match = BACKUP_NAME_PATTERN.exec(name);
+    return match && parseStampTime(match[1]) > newest && !existsSync(path.join(backupDir, name));
+  });
 }
 
 export function listBackups(backupDir) {
@@ -293,13 +311,6 @@ function formatOkDetail(result) {
     return `confirm-encrypted-restore file=${result.confirmFile} sha256=${result.sha256}`;
   }
   const waitingNote = result.waitingNote ?? WAITING_CONFIRMATION_NOTE;
-  if (result.retained === false) {
-    const kept = result.keptFile ? ` kept=${result.keptFile}` : '';
-    if (result.waitingForConfirmation) {
-      return `verify=${result.verify} decrypt=unconfirmed${kept} new=pruned prune=${result.pruned} (${waitingNote})`;
-    }
-    return `verify=${result.verify}${kept} new=pruned prune=${result.pruned}`;
-  }
   if (result.waitingForConfirmation) {
     return `size=${result.sizeBytes} verify=${result.verify} decrypt=unconfirmed file=${result.name} prune=${result.pruned} (${waitingNote})`;
   }

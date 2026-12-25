@@ -1,15 +1,17 @@
 #!/usr/bin/env node
-// Says whether the copies are protected from code that does not check the photo references. It is the
-// condition for the release of the upload of photos (docs/ops.md). It only reads.
+// Says whether the copies are protected: the photo references and the families are checked, and no code
+// that does not check them can work here. It is a condition for switching the family lists on
+// (docs/ops.md, "The check of families in the backup"). It only reads.
 //   BACKUP_DIR=... BACKUP_STATUS_FILE=... node scripts/backup/check-protected.mjs
 // Prints "PROTECTED: <newest copy>; …" and exits 0 when all of this is true, else "NOT PROTECTED: <why>"
 // and exits 1:
-//   - the directory is the one the job writes to, and the barrier against earlier versions stands;
+//   - the directory is the one the job writes to, and both barriers against earlier versions stand;
 //   - every copy has its file and its record, and passes the integrity check of the job (the file
 //     itself, its size and SHA-256); nothing is left of an interrupted publication, and there is no
 //     unknown file among the records. Files beside the copies with other names are not looked at;
-//   - the newest copy has the mark of checked references. An older one may be from the code before the
-//     mark; the output says how many copies were checked and how many of them have it;
+//   - the newest copy has the mark of checked families with complete data of them, and the state file
+//     says that the check has started. An older copy may be from the code before the mark; the output
+//     says how many copies were checked and how many of them have it;
 //   - the last line of the status file is the success of the run that made this very copy.
 // It takes no lock: do not run it during a backup. It needs no database address and no key.
 import { readdirSync, readFileSync } from 'node:fs';
@@ -20,18 +22,25 @@ import {
   BACKUP_NAME_PATTERN,
   CONFIRMED_RECIPIENT_STATE_NAME,
   ENCRYPTED_CONFIRM_STATE_NAME,
+  FAMILY_STATE_NAME,
   MESSAGES,
   META_DIR,
 } from './constants.mjs';
+import { hasFamilyState } from './family-protection.mjs';
 import { verifyBackupDirGitIgnored } from './git.mjs';
 import { barrierStands } from './lock.mjs';
+import { compareNewest } from './retention.mjs';
 import { inspectCompletedBackup, StepError } from './storage.mjs';
 
 // The line of a run whose copy was published and kept, and which finished the rotation.
 const OK_LINE =
   /^[^\t]+\tok\tsize=(\d+) verify=ok (?:decrypt=unconfirmed )?file=(\S+) prune=ok(?: \([^()]*\))?$/;
 
-const STATE_FILES = [ENCRYPTED_CONFIRM_STATE_NAME, CONFIRMED_RECIPIENT_STATE_NAME];
+const STATE_FILES = [
+  ENCRYPTED_CONFIRM_STATE_NAME,
+  CONFIRMED_RECIPIENT_STATE_NAME,
+  FAMILY_STATE_NAME,
+];
 
 // Unlike the writer, this check must also report interrupted publications, suspicious
 // copies, and records left by interrupted pruning. It never repairs any of them.
@@ -82,10 +91,13 @@ export function protectedCopy(env = process.env) {
   if (!place.ok) throw new StepError(place.key);
   if (!barrierStands(config.backupDir)) throw new StepError('barrier');
 
-  const copies = completeCopies(config.backupDir).sort((a, b) => b.time - a.time);
+  const copies = completeCopies(config.backupDir).sort(compareNewest);
   const [newest] = copies;
   if (!newest) throw new ConfigError('нет ни одной целой копии');
-  if (!newest.referencesChecked) throw new ConfigError('у последней копии нет отметки');
+  if (!newest.families) throw new ConfigError('у последней копии нет отметки о сверке семей');
+  if (!hasFamilyState(config.backupDir)) {
+    throw new ConfigError('нет файла meta/.family-protection.json; его запишет следующая копия');
+  }
 
   const lines = readFileSync(config.statusFile, 'utf8').split('\n');
   const complete = lines.pop() === ''; // the text after the last line break
@@ -93,7 +105,7 @@ export function protectedCopy(env = process.env) {
   if (!match || match[2] !== newest.name || Number(match[1]) !== newest.sizeBytes) {
     throw new ConfigError('последняя строка статуса не об успехе этой копии');
   }
-  const marked = copies.filter((copy) => copy.referencesChecked).length;
+  const marked = copies.filter((copy) => copy.families).length;
   return { name: newest.name, checked: copies.length, marked };
 }
 

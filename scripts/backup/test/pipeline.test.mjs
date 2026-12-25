@@ -26,7 +26,7 @@ import {
   ENCRYPTED_CONFIRM_STATE_NAME,
   LEDGER_NAME,
   LOCK_NAME,
-  VERIFY_CHECKED,
+  VERIFY_FAMILIES,
   WAITING_CONFIRMATION_NOTE,
   WAITING_FIRST_CONFIRMATION_NOTE,
 } from '../constants.mjs';
@@ -43,6 +43,7 @@ import {
   spawnLockHolder,
   startLockedRun,
   NEW_NAME,
+  NO_FAMILIES,
   NOW,
   listCopies,
   makeProjectRepo,
@@ -346,7 +347,7 @@ describe('successful run', () => {
       readFileSync(path.join(sandbox.backupDir, 'meta', `${localResult.name}.json`), 'utf8')
     );
     assert.equal(localMeta.databaseSha256, undefined);
-    assert.equal(localMeta.verify, VERIFY_CHECKED);
+    assert.equal(localMeta.verify, VERIFY_FAMILIES);
   });
 
   it('omits the target proof if the archive header describes a different database', async () => {
@@ -445,8 +446,8 @@ describe('successful run', () => {
     const meta = JSON.parse(
       readFileSync(path.join(sandbox.backupDir, 'meta', `${NEW_NAME}.json`), 'utf8')
     );
-    assert.deepEqual(meta.counts, { a: 10, b: 20 });
-    assert.equal(meta.verify, VERIFY_CHECKED);
+    assert.deepEqual(meta.counts, { ...NO_FAMILIES, a: 10, b: 20 });
+    assert.equal(meta.verify, VERIFY_FAMILIES);
     assert.ok(!readStatus(sandbox).includes('"a"'));
   });
 });
@@ -561,8 +562,8 @@ describe('drops against the previous accepted copy of any age', () => {
     const meta = JSON.parse(
       readFileSync(path.join(sandbox.backupDir, 'meta', `${NEW_NAME}.json`), 'utf8')
     );
-    assert.equal(meta.verify, VERIFY_CHECKED);
-    assert.deepEqual(meta.counts, { a: 10, b: 100 });
+    assert.equal(meta.verify, VERIFY_FAMILIES);
+    assert.deepEqual(meta.counts, { ...NO_FAMILIES, a: 10, b: 100 });
 
     // Next normal run without confirmation uses updated baseline (a: 10) and succeeds.
     const nextNow = new Date(NOW.getTime() + 86_400_000);
@@ -586,7 +587,9 @@ describe('drops against the previous accepted copy of any age', () => {
 });
 
 describe('the tables of the families (AGE-2097)', () => {
-  // The list in use: none of these tables is in it, so a loss there is refused like any other.
+  // The list in use: none of these tables is in it, so a loss there is refused like any other. The
+  // earlier copies here have no mark of the check of families: this is the rule before its start. The
+  // rule after it, by the marks and not by a threshold, is in families.test.mjs ("step 2").
   const tables = [
     'families',
     'family_members',
@@ -813,13 +816,14 @@ describe('copies from before the check of the photo references (AGE-2111)', () =
     const first = await runWithFake(sandbox, db, {}, at(0));
     assert.equal(first.exit, EXIT.ok);
     assert.equal(first.waitingForConfirmation, true);
-    assert.equal(first.retained, true, 'the old copy does not hold the place of the new one');
     assert.deepEqual(listCopies(sandbox.backupDir).sort(), [...plain, first.name].sort());
 
     const again = await runWithFake(sandbox, db, {}, at(1));
     assert.equal(again.exit, EXIT.ok);
-    assert.equal(again.keptFile, first.name);
-    assert.deepEqual(listCopies(sandbox.backupDir).sort(), [...plain, first.name].sort());
+    assert.deepEqual(
+      listCopies(sandbox.backupDir).sort(),
+      [...plain, first.name, again.name].sort()
+    );
 
     const confirmed = await runConfirmWithFake(sandbox, first.name, {}, at(2));
     assert.equal(confirmed.ok, true);
@@ -888,7 +892,7 @@ describe('tables with a retention period (AGE-1979)', () => {
       assert.equal(result.exit, EXIT.ok);
       assert.ok(listCopies(sandbox.backupDir).includes(NEW_NAME));
       const meta = newMeta();
-      assert.deepEqual(meta.counts, { a: 100, [TABLE]: after });
+      assert.deepEqual(meta.counts, { ...NO_FAMILIES, a: 100, [TABLE]: after });
       assert.equal('confirmedRowDrops' in meta, false);
     });
   }
@@ -2285,7 +2289,7 @@ describe('docker management calls are bounded, and a hung call is a failure (B2,
 describe('B2: operator confirmation gate before purging unencrypted dumps', () => {
   const dayPlus = (hours) => new Date(NOW.getTime() + hours * 3_600_000);
 
-  it('caps unconfirmed retention at max(N, plainKept + 1), fills only free slots with other .age, and keeps baseline, status, and files consistent', async () => {
+  it('caps unconfirmed retention at max(N, plainKept + 2), always keeps the new copy, and keeps baseline, status, and files consistent', async () => {
     const oldPlain = seedBackups(sandbox.backupDir, 2, {
       startDay: 2,
       encrypted: false,
@@ -2299,78 +2303,69 @@ describe('B2: operator confirmation gate before purging unencrypted dumps', () =
       NOW
     );
     assert.equal(r1.ok, true);
-    assert.equal(r1.retained, true);
     assert.equal(r1.saved, true);
     assert.equal(r1.waitingForConfirmation, true);
     assert.deepEqual(listCopies(sandbox.backupDir).sort(), [...oldPlain, r1.name].sort());
 
-    // Repeated unconfirmed run when plainKept === N (N=2): r2 is pruned so total stays N+1=3 (never N+2)
-    // and status/baseline remain consistent with the surviving r1 (never claiming r2 was saved).
-    const r2Time = dayPlus(24);
-    const r2Name = 'clickmoji-20261125T120000Z.dump.age';
+    // Repeated unconfirmed runs when plainKept === N (N=2): the new copy is always kept beside the
+    // first .age, the one between them is pruned, so the total stays N+2=4.
     const r2 = await runWithFake(
       sandbox,
       db,
       { BACKUP_ENCRYPT: '1', FAKE_COUNTS: '{"a":200,"b":20}' },
-      r2Time
+      dayPlus(24)
     );
     assert.equal(r2.ok, true);
-    assert.equal(r2.retained, false);
-    assert.equal(r2.saved, false);
-    assert.equal(r2.name, null);
-    assert.equal(r2.keptFile, r1.name);
+    assert.equal(r2.saved, true);
+    assert.equal(r2.name, 'clickmoji-20261125T120000Z.dump.age');
     assert.equal(r2.waitingForConfirmation, true);
     assert.deepEqual(
       listCopies(sandbox.backupDir).sort(),
-      [...oldPlain, r1.name].sort(),
-      'first .age (r1) preserved, N plain intact, total capped at N+1'
+      [...oldPlain, r1.name, r2.name].sort(),
+      'first .age (r1) preserved, N plain intact, the new copy kept'
     );
-    assert.equal(existsSync(path.join(sandbox.backupDir, r2Name)), false);
-    assert.equal(existsSync(path.join(sandbox.backupDir, 'meta', `${r2Name}.json`)), false);
-    const r2StatusLine = readStatus(sandbox).trim().split('\n').pop();
-    assert.equal(r2StatusLine.includes(r2Name), false, 'status never names deleted copy');
     assert.match(
-      r2StatusLine,
-      new RegExp(`verify=ok decrypt=unconfirmed kept=${r1.name} new=pruned prune=ok`)
+      readStatus(sandbox).trim().split('\n').pop(),
+      new RegExp(`verify=ok decrypt=unconfirmed file=${r2.name} prune=ok`)
     );
 
-    // Baseline remained r1 (a=100), NOT deleted r2 (a=200): a=90 on r3 passes without drop!
-    const r3Name = 'clickmoji-20261126T120000Z.dump.age';
-    const r3 = await runWithFake(
+    // The baseline is r2 (a=200), not r1 (a=100): a=90 stops, and nothing changes.
+    const dropped = await runWithFake(
       sandbox,
       db,
       { BACKUP_ENCRYPT: '1', FAKE_COUNTS: '{"a":90,"b":20}' },
       dayPlus(48)
     );
-    assert.equal(r3.ok, true);
-    assert.equal(r3.retained, false);
-    assert.equal(r3.saved, false);
-    assert.equal(r3.keptFile, r1.name);
-    assert.deepEqual(listCopies(sandbox.backupDir).sort(), [...oldPlain, r1.name].sort());
-    assert.equal(existsSync(path.join(sandbox.backupDir, r3Name)), false);
-    assert.equal(existsSync(path.join(sandbox.backupDir, 'meta', `${r3Name}.json`)), false);
+    assert.equal(dropped.key, 'drop');
+    assert.equal(dropped.exit, EXIT.suspicious);
+    assert.deepEqual(listCopies(sandbox.backupDir).sort(), [...oldPlain, r1.name, r2.name].sort());
 
-    // Even with --allow-row-drop when fresh copy is pruned, baseline stays r1 (a=100), so subsequent a=10 still rejects.
-    const r4DropAllowed = await runWithFake(
+    // Accepted once, the drop is in the copy that stays: the next run compares with it and passes.
+    const r3 = await runWithFake(
       sandbox,
       db,
-      { BACKUP_ENCRYPT: '1', FAKE_COUNTS: '{"a":10,"b":20}' },
+      { BACKUP_ENCRYPT: '1', FAKE_COUNTS: '{"a":90,"b":20}' },
       dayPlus(72),
       { allowRowDrop: true }
     );
-    assert.equal(r4DropAllowed.ok, true);
-    assert.equal(r4DropAllowed.retained, false);
-    const r5Rejected = await runWithFake(
+    assert.equal(r3.ok, true);
+    assert.equal(r3.saved, true);
+    assert.deepEqual(
+      listCopies(sandbox.backupDir).sort(),
+      [...oldPlain, r1.name, r3.name].sort(),
+      'total capped at N+2'
+    );
+    assert.equal(existsSync(path.join(sandbox.backupDir, 'meta', `${r2.name}.json`)), false);
+    const r4 = await runWithFake(
       sandbox,
       db,
-      { BACKUP_ENCRYPT: '1', FAKE_COUNTS: '{"a":10,"b":20}' },
+      { BACKUP_ENCRYPT: '1', FAKE_COUNTS: '{"a":90,"b":20}' },
       dayPlus(96)
     );
-    assert.equal(r5Rejected.ok, false);
-    assert.equal(r5Rejected.exit, EXIT.suspicious);
+    assert.equal(r4.ok, true);
 
-    // If status write fails when fresh copy is pruned (saved === false), report does NOT return statusSaved (5).
-    const statusFailPruned = await runWithFake(
+    // The new copy is there even when the status cannot be written, and the exit code says so.
+    const statusFail = await runWithFake(
       sandbox,
       db,
       {
@@ -2380,11 +2375,14 @@ describe('B2: operator confirmation gate before purging unencrypted dumps', () =
       },
       dayPlus(120)
     );
-    assert.equal(statusFailPruned.ok, true);
-    assert.equal(statusFailPruned.retained, false);
-    assert.equal(statusFailPruned.saved, false);
-    assert.equal(statusFailPruned.statusWritten, false);
-    assert.equal(statusFailPruned.exit, EXIT.failed);
+    assert.equal(statusFail.ok, true);
+    assert.equal(statusFail.saved, true);
+    assert.equal(statusFail.statusWritten, false);
+    assert.equal(statusFail.exit, EXIT.statusFailed);
+    assert.deepEqual(
+      listCopies(sandbox.backupDir).sort(),
+      [...oldPlain, r1.name, statusFail.name].sort()
+    );
   });
 
   it('fills only free slots in normal limit N when plainKept < N before confirmation', async () => {
@@ -2402,7 +2400,7 @@ describe('B2: operator confirmation gate before purging unencrypted dumps', () =
       NOW
     );
     assert.equal(r1.ok, true);
-    assert.equal(r1.retained, true);
+    assert.equal(r1.saved, true);
     assert.deepEqual(listCopies(sandbox.backupDir).sort(), [p1, r1.name].sort());
 
     const r2 = await runWithFake(
@@ -2411,7 +2409,6 @@ describe('B2: operator confirmation gate before purging unencrypted dumps', () =
       { BACKUP_ENCRYPT: '1', BACKUP_RETENTION_COUNT: '3' },
       dayPlus(24)
     );
-    assert.equal(r2.retained, true);
     assert.equal(r2.saved, true);
     assert.deepEqual(listCopies(sandbox.backupDir).sort(), [p1, r1.name, r2.name].sort());
 
@@ -2421,7 +2418,7 @@ describe('B2: operator confirmation gate before purging unencrypted dumps', () =
       { BACKUP_ENCRYPT: '1', BACKUP_RETENTION_COUNT: '3' },
       dayPlus(48)
     );
-    assert.equal(r3.retained, true);
+    assert.equal(r3.saved, true);
     assert.deepEqual(listCopies(sandbox.backupDir).sort(), [p1, r1.name, r3.name].sort());
     assert.equal(existsSync(path.join(sandbox.backupDir, r2.name)), false);
   });
@@ -2683,7 +2680,7 @@ describe('B2: operator confirmation gate before purging unencrypted dumps', () =
     assert.deepEqual(listCopies(sandbox.backupDir).sort(), [...oldPlain].sort());
   });
 
-  it('N=1 confirmed cutover prioritizes confirmed ciphertext over newly published unconfirmed ciphertext and keeps baseline/status consistent', async () => {
+  it('N=1 confirmed cutover keeps both the confirmed and the newly published ciphertext and keeps baseline/status consistent', async () => {
     const [p1] = seedBackups(sandbox.backupDir, 1, {
       startDay: 2,
       encrypted: false,
@@ -2696,43 +2693,43 @@ describe('B2: operator confirmation gate before purging unencrypted dumps', () =
       NOW
     );
     assert.equal(r1.ok, true);
-    assert.equal(r1.retained, true);
+    assert.equal(r1.saved, true);
     assert.deepEqual(listCopies(sandbox.backupDir).sort(), [p1, r1.name].sort());
     assert.equal((await runConfirmWithFake(sandbox, r1.name, {}, dayPlus(1))).ok, true);
 
-    const r2Time = dayPlus(24);
-    const r2Name = 'clickmoji-20261125T120000Z.dump.age';
     const r2 = await runWithFake(
       sandbox,
       db,
       { BACKUP_ENCRYPT: '1', BACKUP_RETENTION_COUNT: '1', FAKE_COUNTS: '{"a":200,"b":20}' },
-      r2Time
+      dayPlus(24)
     );
     assert.equal(r2.ok, true);
     assert.equal(r2.waitingForConfirmation, false);
-    assert.equal(r2.retained, false);
-    assert.equal(r2.saved, false);
-    assert.equal(r2.name, null);
-    assert.equal(r2.keptFile, r1.name);
-    assert.deepEqual(listCopies(sandbox.backupDir), [r1.name], 'confirmed r1 kept at N=1');
+    assert.equal(r2.saved, true);
+    assert.deepEqual(
+      listCopies(sandbox.backupDir).sort(),
+      [r1.name, r2.name].sort(),
+      'confirmed r1 and the new r2 are kept at N=1'
+    );
     assert.equal(existsSync(path.join(sandbox.backupDir, p1)), false);
-    assert.equal(existsSync(path.join(sandbox.backupDir, r2Name)), false);
-    assert.equal(existsSync(path.join(sandbox.backupDir, 'meta', `${r2Name}.json`)), false);
     assert.equal(readConfirmationState(sandbox.backupDir), null);
     const statusLine = readStatus(sandbox).trim().split('\n').pop();
-    assert.equal(statusLine.includes(r2Name), false, 'status never claims pruned r2 was saved');
-    assert.match(statusLine, new RegExp(`verify=ok kept=${r1.name} new=pruned prune=ok$`));
+    assert.match(statusLine, new RegExp(`verify=ok file=${r2.name} prune=ok$`));
 
-    // Next run after cutover uses surviving r1 (a=100) as baseline, not pruned r2 (a=200),
-    // and now rotates normally under N=1.
-    const r3 = await runWithFake(
-      sandbox,
-      db,
-      { BACKUP_ENCRYPT: '1', BACKUP_RETENTION_COUNT: '1', FAKE_COUNTS: '{"a":90,"b":20}' },
-      dayPlus(48)
-    );
+    // The next run compares with r2 (a=200), not with the confirmed r1 (a=100).
+    const n1Run = (a, hours) =>
+      runWithFake(
+        sandbox,
+        db,
+        { BACKUP_ENCRYPT: '1', BACKUP_RETENTION_COUNT: '1', FAKE_COUNTS: `{"a":${a},"b":20}` },
+        dayPlus(hours)
+      );
+    assert.equal((await n1Run(90, 48)).key, 'drop');
+    assert.deepEqual(listCopies(sandbox.backupDir).sort(), [r1.name, r2.name].sort());
+
+    // Then the rotation is back at N=1.
+    const r3 = await n1Run(190, 72);
     assert.equal(r3.ok, true);
-    assert.equal(r3.retained, true);
     assert.equal(r3.saved, true);
     assert.deepEqual(listCopies(sandbox.backupDir), [r3.name]);
   });
@@ -2768,7 +2765,7 @@ describe('B2: operator confirmation gate before purging unencrypted dumps', () =
       dayPlus(48)
     );
     assert.equal(r3.ok, true);
-    assert.equal(r3.retained, true);
+    assert.equal(r3.saved, true);
     assert.deepEqual(listCopies(sandbox.backupDir).sort(), [r1.name, r3.name].sort());
     assert.equal(existsSync(path.join(sandbox.backupDir, r2.name)), false);
     assert.equal(existsSync(path.join(sandbox.backupDir, p1)), false);
@@ -2840,31 +2837,30 @@ describe('B2: operator confirmation gate before purging unencrypted dumps', () =
     );
     assert.ok(readConfirmationState(sandbox.backupDir));
 
-    // 2. N=1: interrupt AFTER r2 is removed and BEFORE p1 is removed; both p1 and confirmed r1 survive.
+    // 2. N=1: interrupt BEFORE p1 is removed; p1, confirmed r1 and the new r3 survive.
     const r3Time = dayPlus(48);
     const r3Name = 'clickmoji-20261126T120000Z.dump.age';
     const sigMidPrune = await runInjected(
       n1Env,
       r3Time.toISOString(),
       `onBeforePruneRemove: (old, plan) => {
-        if (JSON.stringify(plan.remove) !== JSON.stringify([${JSON.stringify(r3Name)}, ${JSON.stringify(p1)}])) {
+        if (JSON.stringify(plan.remove) !== JSON.stringify([${JSON.stringify(p1)}])) {
           throw new Error('unexpected remove order: ' + JSON.stringify(plan.remove));
         }
         if (old === ${JSON.stringify(p1)}) process.kill(process.pid, 'SIGKILL');
       }`
     );
     assert.equal(sigMidPrune, 'SIGKILL');
-    assert.equal(existsSync(path.join(sandbox.backupDir, r3Name)), false, 'r3 pruned first');
     assert.deepEqual(
       listBackups(sandbox.backupDir)
         .map((e) => e.name)
         .sort(),
-      [p1, r1.name].sort(),
-      'interrupt before p1 removal keeps both p1 and confirmed r1'
+      [p1, r1.name, r3Name].sort(),
+      'interrupt before p1 removal keeps p1, confirmed r1 and the new r3'
     );
     assert.ok(readConfirmationState(sandbox.backupDir));
 
-    // Next N=1 run recovers and completes cutover keeping confirmed r1.
+    // Next N=1 run recovers and completes cutover keeping confirmed r1 and its own copy.
     const recoveredN1 = await runWithFake(
       sandbox,
       db,
@@ -2872,8 +2868,7 @@ describe('B2: operator confirmation gate before purging unencrypted dumps', () =
       dayPlus(72)
     );
     assert.equal(recoveredN1.ok, true);
-    assert.equal(recoveredN1.keptFile, r1.name);
-    assert.deepEqual(listCopies(sandbox.backupDir), [r1.name]);
+    assert.deepEqual(listCopies(sandbox.backupDir).sort(), [r1.name, recoveredN1.name].sort());
     assert.equal(readConfirmationState(sandbox.backupDir), null);
 
     // 3. N=2: interrupt between removing p2 and p1 keeps newest plain p1, confirmed e1, and published e2;
@@ -3223,7 +3218,7 @@ describe('r2 B1-B4 regressions and integrity guards', () => {
     );
     assert.equal((await runConfirmWithFake(sandbox, encRun.name, {}, dayPlus(73))).ok, true);
 
-    // After confirm, cutover at N=1 completes and keeps the confirmed encrypted copy.
+    // After confirm, cutover at N=1 completes and keeps the confirmed encrypted copy and the new one.
     const cutover = await runWithFake(
       sandbox,
       db,
@@ -3231,7 +3226,7 @@ describe('r2 B1-B4 regressions and integrity guards', () => {
       dayPlus(96)
     );
     assert.equal(cutover.ok, true);
-    assert.deepEqual(listCopies(sandbox.backupDir), [encRun.name]);
+    assert.deepEqual(listCopies(sandbox.backupDir).sort(), [encRun.name, cutover.name].sort());
   });
 
   it('B4: fails closed on non-zero truncation, same-size substitution, mid-run corruption before prune, and missing-digest records without rehashing', async () => {

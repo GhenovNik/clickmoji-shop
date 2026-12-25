@@ -125,12 +125,14 @@ the switch `FAMILY_LISTS_ENABLED` ([ops.md](ops.md#family-lists-the-switch-and-t
 - `products.familyId`: a product of that family. It is not global and has no `createdById` (constraint
   `products_family_scope_check`)
 
-`family_removals`, added by `20261224220000_add_family_removals`, is for marks of allowed deletions of family rows, so that the
-backup can tell them from a loss. **Nothing writes or reads it yet**, and `prisma/schema.prisma` does not have it.
+`family_removals`, added by `20261224220000_add_family_removals`, has the marks of allowed deletions of family rows, so that the
+backup can tell them from a loss (model `FamilyRemoval`). **Only `src/lib/family/removals.ts` writes it**, in the transaction of the
+deletion and before it: a departure of any kind, a deleted list, a removed item. **Only the backup reads it**
+([ops.md](ops.md#the-check-of-families-in-the-backup-age-2097)). No code changes or deletes a mark, and the departure trigger writes none.
 
 - `familyId` has no foreign key: a mark stays after its family is deleted
 - `number`: the order inside one family, above 0 and unique together with `familyId`. The marks of a family are 1, 2, 3 without a
-  gap: the writer takes the next number under the lock of the family. The database does not look for gaps
+  gap: the writer takes the next number under the lock of the family. The database does not look for gaps; the backup does
 - At most one mark of a family has `familyEnded` true (partial unique index `family_removals_one_ending_per_family_idx`)
 - `reason`: `left`, `removed`, `account_deleted`, `list_deleted`, `item_removed` or `product_deleted`; `familyEnded` has no
   default

@@ -16,6 +16,7 @@ import { FamilyError } from './errors';
 import { recordFamilyEvents, type FamilyEventType } from './events';
 import { actorSql, ms, nobody, type FamilyActor } from './people';
 import { isStorableText } from './text';
+import { recordFamilyRemoval } from './removals';
 
 export const FAMILY_ITEMS_PER_BATCH = 100;
 export const FAMILY_NOTE_MAX_LENGTH = 1000;
@@ -327,6 +328,7 @@ async function requireItem(tx: Tx, listId: string, itemId: string) {
 export async function removeFamilyItem(caller: FamilyCaller, listId: string, itemId: string) {
   await changeItems(caller, listId, async (tx, access, list) => {
     const item = await requireItem(tx, listId, itemId);
+    await recordFamilyRemoval(tx, access.familyId, { reason: 'item_removed', itemId: item.id });
     await tx.familyItem.delete({ where: { id: item.id } });
     await recordItemEvents(tx, access, list, 'item_removed', [item]);
   });
@@ -459,6 +461,7 @@ export async function deleteFamilyList(caller: FamilyCaller, listId: string) {
     if (list.authorId !== access.userId && !access.isOrganizer) {
       throw new FamilyError('LIST_DELETE_FORBIDDEN');
     }
+    await recordFamilyRemoval(tx, access.familyId, { reason: 'list_deleted', listId });
     await tx.familyList.delete({ where: { id: listId } });
     if (list.publishedAt) {
       await recordFamilyEvents(tx, access, [

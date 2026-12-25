@@ -21,6 +21,10 @@
 // status line cannot be written any more (the path was replaced after configuration).
 // FAKE_PHOTO_REFERENCES=<text> is the whole report of the broken references to own photos; missing
 // writes none. The default is the answer of a sound database.
+// FAKE_FAMILIES=<JSON { families: [{ id, members, … }], marks: [{ familyId, number, … }] }> is what the
+// restored copy has of the families; none by default. A database whose identities name no family table
+// gets all of them, so a test about something else is about a sound database.
+// FAKE_FAMILY_REPORT=<text> is the whole report of the families instead; missing writes none.
 // Each `docker create` with --name is logged with ledgerHas: whether FAKE_WATCH_LEDGER (the ledger
 // file) already named that container at the moment it started.
 //
@@ -129,14 +133,48 @@ function containerOutput(text, quiet) {
     appendFileSync(process.env.FAKE_DAEMON_LOG, `${text}\n`);
 }
 
+const REMOVED = ['members', 'lists', 'items', 'events', 'notifications', 'products'];
+const REMOVALS = 'public.family_removals';
+
+// The tables of the families, their counts and the report of container/family-report.sql.
+function familyData() {
+  const { families = [], marks = [] } = JSON.parse(process.env.FAKE_FAMILIES ?? '{}');
+  const numbers = (row) => REMOVED.map((column) => row[column] ?? 0);
+  const sum = (column) => families.reduce((total, row) => total + (row[column] ?? 0), 0);
+  const lines = [
+    ...families.map((row) => ['family', row.id, ...numbers(row)]),
+    ...marks.map((mark) => [
+      'mark',
+      mark.familyId,
+      mark.number,
+      mark.id ?? `mark-${mark.familyId}-${mark.number}`,
+      mark.reason ?? 'left',
+      mark.familyEnded ?? false,
+      ...numbers(mark),
+      mark.createdAt ?? 1_798_000_000_000 + mark.number,
+    ]),
+    ['end', families.length, sum('products'), marks.length],
+  ];
+  const counts = { 'public.families': families.length, [REMOVALS]: marks.length };
+  for (const column of REMOVED.slice(0, -1)) counts[`public.family_${column}`] = sum(column);
+  return { counts, report: lines.map((line) => `${JSON.stringify(line)}\n`).join('') };
+}
+
 function writeReports(workDir) {
   const out = path.join(workDir, 'out');
   mkdirSync(path.join(out, 'source'), { recursive: true });
   mkdirSync(path.join(out, 'restored'), { recursive: true });
-  const identities = process.env.FAKE_IDENTITIES ?? 'a\tid int4 NO\nb\tid int4 NO';
-  const restoredIdentities = process.env.FAKE_RESTORED_IDENTITIES ?? identities;
-  const counts = process.env.FAKE_COUNTS ?? '{"a":10,"b":20}';
-  const countLines = Object.entries(JSON.parse(counts))
+  const family = familyData();
+  const withFamilies = (text) =>
+    /^public\.famil/m.test(text)
+      ? text
+      : [text, ...Object.keys(family.counts).map((table) => `${table}\tid text NO`)].join('\n');
+  const givenIdentities = process.env.FAKE_IDENTITIES ?? 'a\tid int4 NO\nb\tid int4 NO';
+  const identities = withFamilies(givenIdentities);
+  const restoredIdentities = withFamilies(process.env.FAKE_RESTORED_IDENTITIES ?? givenIdentities);
+  const counts = JSON.parse(process.env.FAKE_COUNTS ?? '{"a":10,"b":20}');
+  const hasRemovals = restoredIdentities.includes(`${REMOVALS}\t`);
+  const countLines = Object.entries(hasRemovals ? { ...family.counts, ...counts } : counts)
     .map(([table, n]) => `${table}\t${n}`)
     .join('\n');
   writeFileSync(path.join(out, 'source', 'identities.tsv'), `${identities}\n`);
@@ -158,6 +196,10 @@ function writeReports(workDir) {
   const references = process.env.FAKE_PHOTO_REFERENCES ?? (hasUsers ? '0\n' : 'no-users\n');
   if (references !== 'missing')
     writeFileSync(path.join(out, 'restored', 'photo-references.txt'), references);
+  const familyReport =
+    process.env.FAKE_FAMILY_REPORT ?? (hasRemovals ? family.report : 'no-table\n');
+  if (familyReport !== 'missing')
+    writeFileSync(path.join(out, 'restored', 'families.jsonl'), familyReport);
   if (mode === 'cleanup-fail' || mode === 'cleanup-hang') {
     // A read-only directory with a file in it: the host cannot delete it without privilege.
     chmodSync(path.join(out, 'restored'), 0o555);

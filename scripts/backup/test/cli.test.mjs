@@ -9,6 +9,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -20,6 +21,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import {
   BARRIER,
+  SECOND_BARRIER,
   CLI,
   lockIsFree,
   containersLeft,
@@ -41,6 +43,7 @@ import {
 import {
   CONFIRMED_RECIPIENT_STATE_NAME,
   ENCRYPTED_CONFIRM_STATE_NAME,
+  FAMILY_STATE_NAME,
   EXIT,
   MESSAGES,
   WAITING_CONFIRMATION_NOTE,
@@ -781,7 +784,7 @@ describe('B2 CLI explicit confirmation and transition flow', () => {
     }
   });
 
-  it('repeated unconfirmed CLI run at N=2 caps at N+1 and reports kept first .age without claiming deleted copy was saved', async () => {
+  it('repeated unconfirmed CLI runs at N=2 cap at N+2: the first .age and the new one stay, and each run reports its own copy', async () => {
     const oldPlain = seedBackups(sandbox.backupDir, 2, {
       startDay: 2,
       encrypted: false,
@@ -793,25 +796,28 @@ describe('B2 CLI explicit confirmation and transition flow', () => {
     assert.ok(enc1);
 
     await new Promise((resolve) => setTimeout(resolve, 1100));
-    const repeat = await runCli(envFor(sandbox, db), [], { cli: sandbox.cli });
-    assert.equal(repeat.code, EXIT.ok, repeat.stderr + repeat.stdout);
-    assert.deepEqual(listCopies(sandbox.backupDir).sort(), [...oldPlain, enc1].sort());
-    assert.match(
-      repeat.stdout,
-      new RegExp(
-        `^backup: ok verify=ok decrypt=unconfirmed kept=${enc1} new=pruned \\(${WAITING_CONFIRMATION_NOTE}\\)\n$`
-      )
-    );
-    const lastStatus = readStatus(sandbox).trim().split('\n').pop();
-    assert.match(
-      lastStatus,
-      new RegExp(
-        `verify=ok decrypt=unconfirmed kept=${enc1} new=pruned prune=ok \\(${WAITING_CONFIRMATION_NOTE}\\)$`
-      )
-    );
+    for (let step = 0; step < 2; step += 1) {
+      if (step > 0) await new Promise((resolve) => setTimeout(resolve, 1100));
+      const repeat = await runCli(envFor(sandbox, db), [], { cli: sandbox.cli });
+      assert.equal(repeat.code, EXIT.ok, repeat.stderr + repeat.stdout);
+      const [name] = /clickmoji-\S+/.exec(repeat.stdout);
+      assert.notEqual(name, enc1);
+      assert.deepEqual(listCopies(sandbox.backupDir).sort(), [...oldPlain, enc1, name].sort());
+      assert.equal(
+        repeat.stdout,
+        `backup: ok ${name} verify=ok decrypt=unconfirmed (${WAITING_CONFIRMATION_NOTE})\n`
+      );
+      const lastStatus = readStatus(sandbox).trim().split('\n').pop();
+      assert.match(
+        lastStatus,
+        new RegExp(
+          `verify=ok decrypt=unconfirmed file=${name} prune=ok \\(${WAITING_CONFIRMATION_NOTE}\\)$`
+        )
+      );
+    }
   });
 
-  it('N=1 CLI cutover flow prioritizes confirmed ciphertext and clears plain copy and confirmation state', async () => {
+  it('N=1 CLI cutover flow keeps the confirmed and the new ciphertext and clears plain copy and confirmation state', async () => {
     const [p1] = seedBackups(sandbox.backupDir, 1, {
       startDay: 2,
       encrypted: false,
@@ -842,15 +848,17 @@ describe('B2 CLI explicit confirmation and transition flow', () => {
     await new Promise((resolve) => setTimeout(resolve, 1100));
     const cutover = await runCli(envN1, [], { cli: sandbox.cli });
     assert.equal(cutover.code, EXIT.ok, cutover.stderr + cutover.stdout);
-    assert.deepEqual(listCopies(sandbox.backupDir), [enc1]);
+    const [enc2] = /clickmoji-\S+/.exec(cutover.stdout);
+    assert.notEqual(enc2, enc1);
+    assert.deepEqual(listCopies(sandbox.backupDir).sort(), [enc1, enc2].sort());
     assert.equal(existsSync(path.join(sandbox.backupDir, p1)), false);
     assert.equal(
       existsSync(path.join(sandbox.backupDir, 'meta', ENCRYPTED_CONFIRM_STATE_NAME)),
       false
     );
-    assert.match(cutover.stdout, new RegExp(`^backup: ok verify=ok kept=${enc1} new=pruned\n$`));
+    assert.equal(cutover.stdout, `backup: ok ${enc2} verify=ok\n`);
     const lastStatus = readStatus(sandbox).trim().split('\n').pop();
-    assert.match(lastStatus, new RegExp(`verify=ok kept=${enc1} new=pruned prune=ok$`));
+    assert.match(lastStatus, new RegExp(`verify=ok file=${enc2} prune=ok$`));
   });
 
   it('r2 CLI B1/B2/B3/B4: digest-bound confirm, recipient policy lock, N=1 plain-transition preflight refusal, and integrity checks', async () => {
@@ -1042,9 +1050,8 @@ describe('the barrier against earlier versions, through the CLI', () => {
     assert.equal(result.status, result.stdout === '' ? 70 : 0);
     return result.stdout === 'works\n';
   };
-  const FOUND =
-    'exit ${LAUNCH_BARRIER} unless $named[0] == $opened[0] && $named[1] == $opened[1];\n';
-  const UNLINK = '    unlink($barrier) or exit ${LAUNCH_BARRIER};\n';
+  const FOUND = 'for my $barrier (@missing) {\n';
+  const UNLINK = '  if ($earlier{$barrier}) { unlink($barrier) or exit ${LAUNCH_BARRIER}; }\n';
   const KILL = "    kill 'KILL', $$;\n";
   const place = () => {
     const stat = lstatSync(BARRIER(sandbox.backupDir), { throwIfNoEntry: false });
@@ -1226,6 +1233,8 @@ describe('check-protected: may the upload of photos be released', () => {
     rmSync(path.join(sandbox.backupDir, name));
     mkdirSync(BARRIER(sandbox.backupDir));
     writeFileSync(path.join(BARRIER(sandbox.backupDir), 'README.txt'), 'barrier');
+    mkdirSync(SECOND_BARRIER(sandbox.backupDir));
+    writeFileSync(path.join(SECOND_BARRIER(sandbox.backupDir), 'README.txt'), 'barrier');
     assert.match((await check()).stdout, /есть метаданные, но нет файла копии/);
     assert.equal(existsSync(record), true);
     await copy();
@@ -1357,6 +1366,45 @@ describe('check-protected: may the upload of photos be released', () => {
     }
     rmSync(metaDir, { recursive: true });
     assert.equal((await check()).stdout, why);
+  });
+
+  it('refuses when the check of families has not started, or is not proven (AC-7)', async () => {
+    const name = await copy();
+    const record = path.join(sandbox.backupDir, 'meta', `${name}.json`);
+    const state = path.join(sandbox.backupDir, 'meta', FAMILY_STATE_NAME);
+    const meta = JSON.parse(readFileSync(record, 'utf8'));
+    const { families, ...without } = meta;
+    const change = (value) => () => writeFileSync(record, JSON.stringify(value));
+    const second = SECOND_BARRIER(sandbox.backupDir);
+    for (const [what, damage, why] of [
+      [
+        'a copy of #265',
+        change({ ...without, verify: 'ok-references' }),
+        'у последней копии нет отметки о сверке семей',
+      ],
+      ['no family part', change(without), MESSAGES.familyRecord],
+      [
+        'an unknown version',
+        change({ ...meta, families: { ...families, version: 2 } }),
+        MESSAGES.familyRecord,
+      ],
+      [
+        'no state file',
+        () => rmSync(state),
+        'нет файла meta/.family-protection.json; его запишет следующая копия',
+      ],
+      ['an unknown state', () => writeFileSync(state, '{"version":2}'), MESSAGES.familyState],
+      ['no second barrier', () => renameSync(second, `${second}.away`), MESSAGES.barrier],
+    ]) {
+      const kept = [record, state].map((file) => [file, readFileSync(file)]);
+      damage();
+      const result = await check();
+      assert.equal(result.stdout, `NOT PROTECTED: ${why}\n`, what);
+      assert.equal(result.code, 1, what);
+      for (const [file, bytes] of kept) writeFileSync(file, bytes);
+      if (!existsSync(second)) renameSync(`${second}.away`, second);
+      assert.equal((await check()).code, 0, `right again after: ${what}`);
+    }
   });
 
   it('refuses when the newest copy has no mark', async () => {
