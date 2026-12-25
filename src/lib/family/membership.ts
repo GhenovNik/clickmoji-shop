@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { imageWithoutPhoto } from '@/lib/avatars';
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import {
   familyTransaction,
@@ -15,6 +15,7 @@ import {
 } from './access';
 import { FamilyConsentError, FamilyError, type FamilyConsequences } from './errors';
 import { recordFamilyEvents } from './events';
+import { actorSql, type FamilyActor } from './people';
 import { FAMILY_NAME_MAX_LENGTH } from './protocol';
 import { recordFamilyRemoval } from './removals';
 
@@ -26,8 +27,7 @@ const digest = (value: string) => createHash('sha256').update(value).digest('hex
 // Reading
 // ---------------------------------------------------------------------------
 
-/** `image` is never the path of an own photo: that belongs to the profile of its owner alone. */
-export type FamilyPerson = { id: string; name: string | null; image: string | null };
+export type FamilyPerson = FamilyActor & { id: string };
 
 export type FamilyView = {
   id: string;
@@ -52,10 +52,8 @@ export async function readFamily(userId: string): Promise<FamilyView | null> {
   >`
     SELECT f.id, f.name, me."joinedAt",
       CASE WHEN f."inviteUntil" > (now() AT TIME ZONE 'UTC') THEN f."inviteUntil" END AS "openUntil",
-      (SELECT json_agg(json_build_object('id', u.id, 'name', u.name, 'image', u.image)
-                       ORDER BY m."joinedAt", m."userId")
-       FROM family_members m JOIN users u ON u.id = m."userId"
-       WHERE m."familyId" = f.id) AS members
+      (SELECT json_agg(${actorSql(Prisma.sql`m."userId"`)} ORDER BY m."joinedAt", m."userId")
+       FROM family_members m WHERE m."familyId" = f.id) AS members
     FROM family_members me JOIN families f ON f.id = me."familyId"
     WHERE me."userId" = ${userId}`;
   if (!row) return null;
@@ -67,7 +65,7 @@ export async function readFamily(userId: string): Promise<FamilyView | null> {
     members: row.members.map(({ id, name, image }) => ({
       id,
       name,
-      image: imageWithoutPhoto(image),
+      image,
       me: id === userId,
       organizer: id === organizerId,
     })),

@@ -1,8 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient, type Prisma } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import bcrypt from 'bcryptjs';
 import { vi } from 'vitest';
+import { photoPath } from '@/lib/avatars';
 
 // Support for the database tests of the family lists (AGE-2097). They are opt-in and destructive:
 // INTEGRATION_DATABASE_URL and DATABASE_URL name one disposable, migrated database on 127.0.0.1
@@ -145,6 +146,51 @@ export function openFamilyDatabase() {
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
 
+  /** An own photo without its upload; returns the path that `User.image` has now. */
+  async function givePhoto(userId: string, name = 'photo') {
+    const token = `${userId}-${name}`.padEnd(43, 'x');
+    const image = photoPath(token);
+    const data = { token, bytes: Buffer.from(`bytes of ${userId}-${name}`) };
+    await db.userAvatarPhoto.upsert({
+      where: { userId },
+      create: { userId, ...data },
+      update: data,
+    });
+    await db.user.update({ where: { id: userId }, data: { image } });
+    return image;
+  }
+
+  /**
+   * Starts `read` while another transaction holds the whole table, so the read waits; `change` is
+   * committed before it goes on.
+   */
+  async function whileWaiting<T>(
+    table: 'family_events' | 'user_avatar_photos',
+    change: (tx: Prisma.TransactionClient) => Promise<unknown>,
+    read: () => Promise<T>
+  ): Promise<T> {
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const holder = db.$transaction(
+      async (tx) => {
+        await tx.$executeRawUnsafe(`LOCK TABLE "${table}" IN ACCESS EXCLUSIVE MODE`);
+        await change(tx);
+        held.resolve();
+        await release.promise;
+      },
+      { timeout: ANSWER_TIMEOUT_MS * 2 }
+    );
+    await Promise.race([held.promise, holder]);
+    const reading = read();
+    try {
+      await waitForLocks(1);
+    } finally {
+      release.resolve();
+      await holder;
+    }
+    return reading;
+  }
+
   /** Waits until this many sessions of the database wait for a lock; never for a time. */
   async function waitForLocks(expected: number | (() => number)) {
     const wanted = typeof expected === 'number' ? () => expected : expected;
@@ -215,7 +261,18 @@ export function openFamilyDatabase() {
       });
     });
 
-  return { db, familyProduct, seedPeople, stateOf, familyOf, eventsOf, waitForLocks, inOrder };
+  return {
+    db,
+    familyProduct,
+    seedPeople,
+    stateOf,
+    familyOf,
+    eventsOf,
+    givePhoto,
+    waitForLocks,
+    whileWaiting,
+    inOrder,
+  };
 }
 
 export const request = (
@@ -325,6 +382,17 @@ export function familyApi(userId: string, membership?: string) {
           req('GET', undefined, `/api/family/search?q=${encodeURIComponent(term)}&locale=en`)
         )
       ),
+    /** The page that begins after `before`, exactly as the address has it. */
+    journal: (before?: string) =>
+      call(async () =>
+        (await import('@/app/api/family/journal/route')).GET(
+          req(
+            'GET',
+            undefined,
+            `/api/family/journal${before === undefined ? '' : `?before=${encodeURIComponent(before)}`}`
+          )
+        )
+      ),
     deleteAccount: (familyConsent?: unknown) =>
       call(async () =>
         (await import('@/app/api/account/route')).DELETE(
@@ -338,6 +406,23 @@ export function familyApi(userId: string, membership?: string) {
           params({ userId: targetId })
         )
       ),
+  };
+}
+
+/** The picture at `path` for this person; null is a browser without a session. */
+export async function photoFor(
+  userId: string | null,
+  path: string,
+  { isGuest = false, headers = {} }: { isGuest?: boolean; headers?: Record<string, string> } = {}
+) {
+  const { GET } = await import('@/app/api/account/photo/[token]/route');
+  const get = () =>
+    GET(request('GET', undefined, { path, headers }), params({ token: path.split('/').at(-1)! }));
+  const response = await (userId === null ? get() : as(userId, get, isGuest));
+  return {
+    status: response.status,
+    headers: Object.fromEntries(response.headers),
+    text: await response.text(),
   };
 }
 

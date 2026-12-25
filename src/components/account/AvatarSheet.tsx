@@ -3,8 +3,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslations } from 'next-intl';
 import { Camera, Check } from 'lucide-react';
+import FamilyAvatarNote from '@/components/family/FamilyAvatarNote';
 import { Avatar, CharacterPicture } from '@/components/ui/Avatar';
 import { AVATAR_KEYS, currentAvatar, type AvatarKey } from '@/lib/avatars';
+import { useFamilySwitch } from '@/providers/FamilySwitch';
 import AccountSheet, { SheetButton, SheetError } from './AccountSheet';
 import { readAccountError, useAccountErrorText, type AccountError } from './account-errors';
 import type { AccountProfile } from './account-profile';
@@ -29,6 +31,7 @@ export function AvatarChoice({
   const t = useTranslations('account');
   const tCommon = useTranslations('common');
   const errorText = useAccountErrorText();
+  const { enabled: hasFamily } = useFamilySwitch();
   // Null: the picture is not a character. It is the stored one, or the photo that was just chosen.
   const [chosen, setChosen] = useState<AvatarKey | null>(() =>
     currentAvatar(profile.id, profile.image)
@@ -175,6 +178,7 @@ export function AvatarChoice({
       <span role="status" className="sr-only">
         {preparing ? t('avatar.preparingPhoto') : photo && t('avatar.photoChosen')}
       </span>
+      {hasFamily && <FamilyAvatarNote />}
       {error && (
         <div ref={errorRef}>
           <SheetError>{errorText(error)}</SheetError>

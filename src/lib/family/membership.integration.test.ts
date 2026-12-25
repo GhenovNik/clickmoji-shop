@@ -13,7 +13,7 @@ import {
   url,
   type State,
 } from '@/test/family-harness';
-import { isPhotoPath, photoPath } from '@/lib/avatars';
+import { isPhotoPath } from '@/lib/avatars';
 
 vi.mock('@/lib/auth', async () => (await import('@/test/family-harness')).authMock);
 vi.mock('@/lib/email', async (original) =>
@@ -819,28 +819,19 @@ describe.skipIf(!url)('family membership on disposable PostgreSQL', () => {
     });
   });
 
-  // AGE-2111: the path of an own photo carries its token, and only the profile of its owner has it.
+  // Until PR C the family got null for an own photo; now it gets the path, which only present
+  // members can open (journal.integration.test.ts).
   describe('an own photo', () => {
-    const givePhoto = async (userId: string) => {
-      const image = photoPath(`${userId}-token`.padEnd(43, 'x'));
-      await h.db.userAvatarPhoto.create({
-        data: { userId, token: image.slice(photoPath('').length), bytes: Buffer.from('photo') },
-      });
-      await h.db.user.update({ where: { id: userId }, data: { image } });
-      return image;
-    };
+    type Picture = { id: string; image: string | null };
     const GOOGLE = 'https://lh3.googleusercontent.com/a/carl=s96-c';
 
-    it('is in no answer of the family, for its owner neither; other pictures stay', async () => {
-      const bodies: Record<string, unknown> = {};
+    it('is in the answers of the family for a present member; other pictures stay', async () => {
       const keep = async (name: string, answer: Promise<Answer>) => {
         const { status, body } = await answer;
         expect([name, status]).toEqual([name, 200]);
-        bodies[name] = body;
         return body as Awaited<ReturnType<typeof anna.family>>['body'];
       };
-      await givePhoto('anna');
-      await givePhoto('boris');
+      const photos = { anna: await h.givePhoto('anna'), boris: await h.givePhoto('boris') };
       await h.db.user.update({ where: { id: 'carl' }, data: { image: GOOGLE } });
       await keep('create', anna.create());
       for (const [name, api] of [
@@ -859,7 +850,7 @@ describe.skipIf(!url)('family membership on disposable PostgreSQL', () => {
       }
       await boris.complete(listId);
 
-      const pictures = { anna: null, boris: null, carl: GOOGLE, dora: '/avatars/dora.webp' };
+      const pictures = { ...photos, carl: GOOGLE, dora: '/avatars/dora.webp' };
       for (const [reader, api] of [
         ['anna', anna],
         ['boris', boris],
@@ -868,18 +859,22 @@ describe.skipIf(!url)('family membership on disposable PostgreSQL', () => {
         const { family } = await keep(`family of ${reader}`, api.family());
         const { lists } = await keep(`lists of ${reader}`, api.lists());
         const { list } = await keep(`list of ${reader}`, api.list(listId));
-        const shown = (people: { id: string; image: string | null }[]) =>
+        const shown = (people: Picture[]) =>
           Object.fromEntries(people.map(({ id, image }) => [id, image]));
         expect(shown(family.members)).toEqual(pictures);
         expect(shown(list.buyers)).toEqual(pictures);
-        expect(lists[0].author).toEqual({ id: 'anna', name: 'Anna', image: null });
-        expect(list.author).toEqual({ id: 'anna', name: 'Anna', image: null });
-        expect(list.completedBy).toEqual({ id: 'boris', name: 'Boris', image: null });
+        expect(lists[0].author).toEqual({ id: 'anna', name: 'Anna', image: photos.anna });
+        expect(list.author).toEqual({ id: 'anna', name: 'Anna', image: photos.anna });
+        expect(list.completedBy).toEqual({ id: 'boris', name: 'Boris', image: photos.boris });
       }
-      const leaking = Object.keys(bodies).filter((name) =>
-        isPhotoPath(JSON.stringify(bodies[name]))
-      );
-      expect(leaking).toEqual([]);
+
+      // The same people after they left: the names stay, the pictures do not.
+      for (const api of [boris, carl]) await api.leave(await consentOf(() => api.leave()));
+      const { list } = (await anna.list(listId)).body;
+      expect(
+        Object.fromEntries(list.buyers.map((buyer: Picture) => [buyer.id, buyer.image]))
+      ).toEqual({ ...pictures, boris: null, carl: null });
+      expect(list.completedBy).toEqual({ id: 'boris', name: 'Boris', image: null });
     });
 
     it.each([
@@ -887,8 +882,8 @@ describe.skipIf(!url)('family membership on disposable PostgreSQL', () => {
       ['by an administrator', (consent?: unknown) => admin.deleteUser('boris', consent)],
     ])('goes with the account deleted %s, and only with the consent', async (_name, remove) => {
       await makeFamily('anna', 'boris');
-      await givePhoto('anna');
-      const image = await givePhoto('boris');
+      await h.givePhoto('anna');
+      const image = await h.givePhoto('boris');
       // `refusedWithoutChange` compares every row of every table, the photo with them.
       const { status, body } = await refusedWithoutChange('CONSENT_REQUIRED', () => remove());
       expect(status).toBe(409);

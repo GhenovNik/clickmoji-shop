@@ -105,12 +105,14 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 
 ### `GET /api/account/photo/:token`
 
-- Auth: the owner of the photo; the token and the account of the session are looked up together
-- Response: `image/webp`. Nobody signed in, a guest, another account, an administrator, a replaced and an unknown token all
-  get the same empty `404`. Every answer is `private, no-store` with `nosniff`: at a shared browser the next person must not
-  see the photo. The service worker does not keep it, and `images.localPatterns` closes it to the image optimizer
-- The path is given to its owner only, by `GET /api/account` and the upload. The export, the session and the user lists of
-  an administrator have `null` in `image` instead
+- Auth: the owner of the photo; with `FAMILY_LISTS_ENABLED` on also an account that is in the same family now. The token,
+  the picture that is still in use, both memberships and the bytes are read in one statement
+- Response: `image/webp`. Nobody signed in, a guest, a stranger, a former member, an administrator, a replaced and an
+  unknown token, and a member while the switch is off all get the same empty `404`. Every answer is `private, no-store`
+  with `nosniff`: at a shared browser the next person must not see the photo. The service worker does not keep it, and
+  `images.localPatterns` closes it to the image optimizer
+- The path is given to its owner, by `GET /api/account` and the upload, and to the family of the owner, by the
+  [family answers](#family). The export, the session and the user lists of an administrator have `null` in `image` instead
 - An administrator can replace or remove the picture of another user, and with it the photo (`PUT /api/users/:userId`)
 - Failures are logged with the name and the code of the error only (`src/lib/log-failure.ts`), and Prisma does not print its
   own messages (`src/lib/prisma.ts`): the text of a database error can quote the token or the picture
@@ -147,7 +149,7 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 - Notes: hashes password when provided. Without `image` the picture and the own photo of that user stay as they are
 - The one exception to «only the owner changes the own photo»: an `image`, also `null`, replaces the picture of that user and
   deletes the own photo. The administrator does not see the token: in the answers a photo is `null`, the path of a photo is
-  refused with `400`, and `GET /api/account/photo/:token` of somebody else is always `404`
+  refused with `400`, and being an administrator opens no photo of somebody else (`GET /api/account/photo/:token`)
 
 ### `DELETE /api/users/:userId`
 
@@ -197,6 +199,11 @@ expired, replaced and unknown one; `VARIANT_MISMATCH`, `INVALID_REQUEST` (`400`)
 `{ code: "CONSENT_REQUIRED", consequences: { endsFamily }, consent }`. The second one sends `consent` back. When something
 has changed in between, the answer is a new question.
 
+**People.** The members, the persons of the lists and of the journal have `id`, `name` and `image`. `image` is
+the stored picture, the path of an own photo included, while that person is in this family, and `null` for everybody else;
+the page then shows the character that belongs to the `id`. A deleted account has no `id` and no name. No answer has an
+email.
+
 ### `GET /api/family`
 
 - Auth: signed-in, not a guest
@@ -235,6 +242,17 @@ has changed in between, the answer is a new question.
 - Auth: organizer
 - Body: `consent?`
 - Notes: removes a member
+
+### `GET /api/family/journal`
+
+- Auth: family member; the membership and the events are read in one statement
+- Query: `before?`, the `older` of the previous page
+- Response: `{ entries, older }`, the newest first, up to 30. An entry has `id`, `type`, `at` (milliseconds), `actor`,
+  `subject`, `listName`, `product` and `bought` (`{ count, total }` of a completed list). `older` is `null` on the last page
+- Notes: reads only. The place of a page is the time and the id of its last entry, so new events move nothing. A member
+  who joined later sees the earlier entries too. `member_account_deleted` names nobody: the actor can be an administrator
+  of the platform. A type that this version does not know, or an entry without what its text needs, is `unknown` with the
+  time only. A `before` that is not a place is `INVALID_REQUEST`
 
 ### `GET /api/family/lists`
 

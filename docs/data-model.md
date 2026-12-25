@@ -85,7 +85,8 @@ Source of truth: `prisma/schema.prisma`.
 - Rule: `User.image` has the token of this row, or it is a picture that is not a photo; then there is no row. Every
   change of the two is one transaction in `src/lib/avatar-photo.ts` (for an administrator in `/api/users/:userId`) that
   writes the `users` row first; that write is the lock for an upload, a choice and a deletion at the same time
-- The token is 256 random bits, new for every upload. The photo is not part of the account export
+- The token is 256 random bits, new for every upload. The photo is not part of the account export. The owner
+  reads it, and with the family lists on also those who are in the same family now ([Families](#families))
 - An administrator who replaces or removes the `image` of a user deletes the photo of that user; a change of the name does not
 - The verified backup accepts fewer rows here, but not a `User.image` without its row (`docs/ops.md`, "Tables that lose rows
   by design")
@@ -164,6 +165,10 @@ How the application works with them:
   made of it. The action is refused with `CONSENT_REQUIRED` when that value is missing or no longer true
 - **Events** are written in the transaction of the action: `list_published`, `list_completed` and others. A draft writes none.
   An event that is missing cannot be made later
+- **The journal** (`src/lib/family/journal.ts`) shows the events and writes nothing. The names of products and lists are
+  the copies in the event, the names of people are the present ones. `data` never leaves the server as it is
+- **Pictures of people** follow one rule for the members, the lists and the journal (`src/lib/family/people.ts`): only
+  while the person is in the family. The route of the photo asks for the same (`src/lib/avatar-photo.ts`)
 - **Invitation.** Only the SHA-256 of the token is stored. It is valid for 24 hours and for one person
 - **Every other reader of `products`** excludes the products of families (`familyId: null`, or the visibility rule of
   `src/lib/services/product-visibility.ts`). `src/lib/family/product-scope.test.ts` fails for a new read without it and names

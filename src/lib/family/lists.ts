@@ -1,5 +1,4 @@
 import { Prisma } from '@prisma/client';
-import { imageWithoutPhoto } from '@/lib/avatars';
 import { prisma } from '@/lib/prisma';
 import {
   familyProductSql,
@@ -15,6 +14,7 @@ import {
 } from './access';
 import { FamilyError } from './errors';
 import { recordFamilyEvents, type FamilyEventType } from './events';
+import { actorSql, ms, nobody, type FamilyActor } from './people';
 import { isStorableText } from './text';
 import { recordFamilyRemoval } from './removals';
 
@@ -25,28 +25,6 @@ export const FAMILY_NOTE_MAX_LENGTH = 1000;
 // Reading. Every read is one statement that begins at the membership of the person: there is no
 // moment between a check and the data in which the person could have left.
 // ---------------------------------------------------------------------------
-
-/**
- * Somebody named in a list. `name` null: a member without a name, or an account that is gone (`id`
- * null as well). The picture is given only for a present member of the same family, and never the
- * path of an own photo.
- */
-export type FamilyActor = { id: string | null; name: string | null; image: string | null };
-
-const actorSql = (column: Prisma.Sql) => Prisma.sql`(
-  SELECT json_build_object('id', u.id, 'name', u.name, 'image',
-    CASE WHEN EXISTS (SELECT FROM family_members am
-                      WHERE am."userId" = u.id AND am."familyId" = me."familyId") THEN u.image END)
-  FROM users u WHERE u.id = ${column})`;
-const nobody: FamilyActor = { id: null, name: null, image: null };
-/** Every actor of an answer passes here, whatever the query has found. */
-const shownActor = (found: Partial<FamilyActor> | null): FamilyActor => ({
-  ...nobody,
-  ...found,
-  image: imageWithoutPhoto(found?.image),
-});
-
-const ms = (column: Prisma.Sql) => Prisma.sql`(extract(epoch FROM ${column}) * 1000)::float8`;
 
 const organizerSql = Prisma.sql`(
   SELECT o."userId" FROM family_members o WHERE o."familyId" = me."familyId"
@@ -89,7 +67,7 @@ const summaryOf = ({ publishedAt, author, ...row }: SummaryRow): FamilyListSumma
   completedAt: row.completedAt,
   itemCount: row.itemCount,
   boughtCount: row.boughtCount,
-  author: shownActor(author),
+  author: author ?? nobody,
   canDelete: row.canDelete,
 });
 
@@ -197,8 +175,8 @@ export async function readFamilyList(
   return {
     ...summaryOf(row),
     items: row.items ?? [],
-    buyers: (row.buyers ?? []).map(({ person, count }) => ({ ...shownActor(person), count })),
-    completedBy: row.completedBy && shownActor(row.completedBy),
+    buyers: (row.buyers ?? []).map(({ person, count }) => ({ ...(person ?? nobody), count })),
+    completedBy: row.completedBy && { ...nobody, ...row.completedBy },
   };
 }
 

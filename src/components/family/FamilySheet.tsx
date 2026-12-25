@@ -25,6 +25,7 @@ import {
 } from '@/hooks/family/useFamily';
 import type { FamilyView } from '@/lib/family/membership';
 import { FAMILY_NAME_MAX_LENGTH, invitationLink, invitationToken } from '@/lib/family/protocol';
+import FamilyJournal from './FamilyJournal';
 
 type Member = FamilyView['members'][number];
 type View = 'main' | 'create' | 'join' | 'invite' | 'leave' | { remove: Member };
@@ -193,6 +194,7 @@ function Members({ family, onOpen }: { family: FamilyView; onOpen: (view: View) 
           {t('leave')}
         </SheetButton>
       </div>
+      <FamilyJournal membership={family.membership} />
     </div>
   );
 }

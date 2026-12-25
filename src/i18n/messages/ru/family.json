@@ -114,5 +114,44 @@
     "searchPlaceholder": "Найти товар в каталоге",
     "nothingFound": "В общем каталоге такого товара нет.",
     "addingTo": "Добавляем в семейный список."
+  },
+  "journal": {
+    "title": "Журнал семьи",
+    "today": "Сегодня",
+    "yesterday": "Вчера",
+    "older": "Показать более ранние",
+    "you": "Вы",
+    "list": "«{name}»",
+    "accountDeleted": "Аккаунт участника удалён",
+    "unknown": "Другое действие в семье",
+    "own": {
+      "family_created": "Вы создали семью",
+      "member_joined": "Вы теперь в семье",
+      "member_left": "Вы вышли из семьи",
+      "member_removed": "Вы удалили участника из семьи",
+      "list_published": "Вы опубликовали список",
+      "list_completed": "Вы завершили покупки",
+      "list_deleted": "Вы удалили список",
+      "item_added": "Вы добавили «<quoted>{product}</quoted>»",
+      "item_removed": "Вы убрали «<quoted>{product}</quoted>»",
+      "item_bought": "Вы купили «<quoted>{product}</quoted>»",
+      "item_unmarked": "Вы сняли отметку о покупке «<quoted>{product}</quoted>»"
+    },
+    "other": {
+      "family_created": "{name}: семья создана",
+      "member_joined": "{name} теперь в семье",
+      "member_left": "{name} больше не в семье",
+      "member_removed": "{name}: участник удалён из семьи",
+      "list_published": "{name}: список опубликован",
+      "list_completed": "{name}: покупки завершены",
+      "list_deleted": "{name}: список удалён",
+      "item_added": "{name}: добавлено «<quoted>{product}</quoted>»",
+      "item_removed": "{name}: убрано «<quoted>{product}</quoted>»",
+      "item_bought": "{name}: куплено «<quoted>{product}</quoted>»",
+      "item_unmarked": "{name}: снята отметка о покупке «<quoted>{product}</quoted>»"
+    }
+  },
+  "avatar": {
+    "visible": "В семье рядом с вашими действиями будут видны имя и аватар."
   }
 }

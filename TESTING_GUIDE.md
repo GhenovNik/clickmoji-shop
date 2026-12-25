@@ -84,7 +84,7 @@ FAMILY_E2E_DATABASE_URL=postgresql://postgres@127.0.0.1:55432/clickmoji_family_t
 
 `FAMILY_E2E_SHOTS` and `FAMILY_E2E_VIDEO` name folders for the pictures and the recordings. The ordinary run skips
 `tests/e2e/family.spec.ts`, and so does CI. The database tests are `src/lib/family/*.integration.test.ts`
-(`INTEGRATION_DATABASE_URL`).
+(`INTEGRATION_DATABASE_URL`); `journal.integration.test.ts` there covers who reads the journal and the photos of members.
 
 When bundled Chromium is unavailable locally, use an installed Chrome binary:
 

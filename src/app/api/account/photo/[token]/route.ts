@@ -12,8 +12,9 @@ const HEADERS = {
 
 const notFound = () => new NextResponse(null, { status: 404, headers: HEADERS });
 
-// The own photo of the session's account. Nobody, a guest, somebody else, an administrator, an old
-// token and an unknown one get the same answer, so an address does not tell whether it exists.
+// The photo for its owner and, while the family lists are on, for a present member of the same
+// family. Nobody, a guest, a stranger, a former member, an administrator, an old token and an
+// unknown one get the same answer, so an address does not tell whether it exists.
 export async function GET(_request: Request, { params }: { params: Promise<{ token: string }> }) {
   try {
     const guard = await requireUser();

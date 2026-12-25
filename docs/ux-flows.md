@@ -66,7 +66,8 @@
    "Choose your own photo" takes a JPEG, PNG or WebP of up to 10 MB, cuts the centred square on the
    device and shows it in the preview; nothing is sent before Save. A file that cannot be used gives
    the reason and leaves the choice as it was. There is no button to delete a photo: a character
-   that is saved takes its place, and the photo is deleted
+   that is saved takes its place, and the photo is deleted.
+   With the family lists on, a member of a family reads there that the family sees the name and the avatar
 3. "Edit profile" changes the name; the email and the date of registration are shown only. The page
    and the header of a wide screen show the saved name at once
 4. "Sign-in and password" changes the password and links Google. An account that signs in with
@@ -104,6 +105,10 @@ except that an old address of a family list says that the family lists are not a
    "Buy again" makes a new draft from it
 7. Leaving and removing a member say what is lost and ask. The person loses the family lists at once, also on an open
    page. Deleting the account asks the same question; for the last member it names the end of the family
+8. Under the members the sheet has the journal: who did what and when with the shared lists, the newest first, under
+   "Today", "Yesterday" and dates in the time of the device. "Show earlier" adds a page. The names of products are in
+   the language of the screen. Members have their own picture or photo there; a person who left keeps the name and has a
+   character, a deleted account has neither. After leaving, neither the journal nor the photos open
 
 The personal lists, products, favorites and history of a person are never shown to the family.
 
