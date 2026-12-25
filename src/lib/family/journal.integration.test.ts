@@ -57,7 +57,7 @@ describe.skipIf(!url)('the journal and the photos of a family', () => {
     expect(status).toBe(200);
     return body.entries;
   };
-  /** For example `Boris item_bought На ужин Apple` or `Anna member_removed → Boris`. */
+  /** For example `Boris item_bought Supper Apple` or `Anna member_removed → Boris`. */
   const told = ({ actor, type, subject, listName, product, bought }: FamilyJournalEntry) =>
     [
       actor && (actor.name ?? 'gone'),
