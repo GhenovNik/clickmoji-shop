@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import sharp from 'sharp';
 import { PrismaClient } from '@prisma/client';
 import {
   expect,
@@ -100,6 +101,20 @@ async function shoot(page: Page, name: string, fullPage = false) {
   });
 }
 
+/** A picture nobody took: it stands for the own photo of an invented person. */
+const inventedPhoto = () =>
+  sharp(
+    Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512">
+        <rect width="512" height="512" fill="#0e7490"/>
+        <circle cx="256" cy="200" r="96" fill="#fde68a"/>
+        <circle cx="256" cy="512" r="190" fill="#f97316"/>
+      </svg>`
+    )
+  )
+    .jpeg()
+    .toBuffer();
+
 /** Seven products of three categories; the first one has a variant to choose. */
 async function chooseProducts(db: PrismaClient) {
   const categories = await db.category.findMany({
@@ -184,7 +199,7 @@ for (const locale of ['ru', 'en', 'es'] as const) {
 
     // --- The sheet of the organizer shows the new member without a reload.
     await a.getByRole('button', { name: t.family.sheet.back }).click();
-    await expect(a.getByRole('dialog').getByText(buyerName)).toBeVisible();
+    await expect(a.getByRole('dialog').getByText(buyerName, { exact: true })).toBeVisible();
     await expect(a.getByText(buyer.email)).toHaveCount(0);
     await step(a, '06-members');
     await a.getByRole('button', { name: t.common.close, exact: true }).click();
@@ -289,6 +304,78 @@ for (const locale of ['ru', 'en', 'es'] as const) {
     await expect(rows(a).locator('button[aria-pressed="true"]')).toHaveCount(0);
     expect(await db.familyList.count({ where: { authorId: author.id } })).toBe(2);
 
+    // --- The other member takes an own photo; the avatar sheet says who sees it.
+    await b.goto('/account');
+    await b.getByRole('button', { name: t.account.avatar.change }).click();
+    await expect(b.getByRole('dialog').getByText(t.family.avatar.visible)).toBeVisible();
+    await b.getByRole('dialog').getByText(t.family.avatar.visible).scrollIntoViewIfNeeded();
+    await step(b, '14-avatar');
+    const saved = await b.request.put('/api/account/photo', { data: await inventedPhoto() });
+    expect(saved.status()).toBe(200);
+    const photo: string = (await saved.json()).user.image;
+    expect(photo).toMatch(/^\/api\/account\/photo\//);
+
+    // --- The journal: who did what and when, the newest first, with the photo of the buyer.
+    const openJournal = async (page: Page) => {
+      await page.goto('/account');
+      await page.getByRole('button', { name: t.family.sheet.title }).click();
+      const journal = page.getByRole('region', { name: t.family.journal.title });
+      await expect(journal.getByRole('heading', { name: t.family.journal.today })).toBeVisible();
+      return journal;
+    };
+    const entry = (text: string, values: Record<string, string>) =>
+      count(text.replace(/<\/?quoted>/g, ''), values);
+    const journal = await openJournal(a);
+    const entries = journal.getByRole('listitem');
+    // The family, the member, the published list, six products and the end of the shopping.
+    await expect(entries).toHaveCount(10);
+    await expect(entries.first()).toContainText(
+      entry(t.family.journal.other.list_completed, { name: buyerName })
+    );
+    await expect(entries.first()).toContainText(count(t.family.journal.list, { name: listName }));
+    await expect(entries.first()).toContainText(progress(6));
+    await expect(entries.first().locator('time')).toHaveText(/\d{1,2}:\d{2}/);
+    await expect(entries.nth(7)).toContainText(t.family.journal.own.list_published);
+    await expect(entries.last()).toContainText(t.family.journal.own.family_created);
+    const [bought] = await db.familyEvent.findMany({
+      where: { listId, type: 'item_bought' },
+      orderBy: { createdAt: 'desc' },
+      take: 1,
+    });
+    const product = {
+      ru: bought.productName,
+      en: bought.productNameEn,
+      es: bought.productNameEs ?? bought.productNameEn,
+    }[locale]!;
+    await expect(entries.nth(1)).toContainText(
+      entry(t.family.journal.other.item_bought, { name: buyerName, product })
+    );
+    const pictureWidth = (page: Page) =>
+      page
+        .getByRole('dialog')
+        .locator(`img[src*="${photo}"]`)
+        .last()
+        .evaluate((image: HTMLImageElement) => (image.complete ? image.naturalWidth : 0));
+    await expect.poll(() => pictureWidth(a)).toBeGreaterThan(0);
+    await step(a, '15-sheet');
+    await journal.evaluate((node) => node.scrollIntoView({ block: 'start' }));
+    await step(a, '16-journal');
+    await entries.last().scrollIntoViewIfNeeded();
+    await step(a, '17-journal-end');
+
+    const own = (await openJournal(b)).getByRole('listitem');
+    await expect(own.first()).toContainText(t.family.journal.own.list_completed);
+    await expect(own.nth(8)).toContainText(t.family.journal.own.member_joined);
+    await own.first().scrollIntoViewIfNeeded();
+    await step(b, '18-journal-of-the-buyer');
+    // Nobody without the family gets the photo.
+    expect((await b.request.get(photo)).status()).toBe(200);
+    expect((await a.request.get(photo)).status()).toBe(200);
+    const stranger = await openBrowser(browser, locale);
+    await signIn(stranger, await createPerson(db, 'Stranger'));
+    expect((await stranger.request.get(photo)).status()).toBe(404);
+    await stranger.close();
+
     const [stored] = await db.familyList.findMany({
       where: { id: listId },
       include: { items: true },
@@ -352,7 +439,10 @@ const layoutProblems = (scope: Locator) =>
 
 /** Tab stands on every control of `scope` in turn, on the screen and not covered. */
 async function expectKeyboardReachesAll(page: Page, scope: Locator) {
-  const controls = scope.locator('button:enabled:visible, a[href]:visible, input:enabled:visible');
+  // A group of radio buttons is one stop: the chosen one. The arrows go through the others.
+  const controls = scope.locator(
+    'button:enabled:visible, a[href]:visible, input:enabled:visible:not([type="radio"]:not(:checked))'
+  );
   const total = await controls.count();
   expect(total).toBeGreaterThan(0);
   await controls.first().focus();
@@ -401,6 +491,28 @@ async function longFamily(db: PrismaClient, author: Person, other: Person): Prom
     });
     return id;
   };
+  // More than one page of the journal: today, yesterday and last year, long names, no person, and a
+  // type that this version does not know.
+  const types = ['item_bought', 'item_added', 'list_completed', 'item_unmarked', 'member_removed'];
+  await db.familyEvent.createMany({
+    data: Array.from({ length: 34 }, (_, index) => {
+      const type = { 3: 'member_account_deleted', 5: 'from_a_later_version' }[index];
+      const product = products[index % products.length];
+      return {
+        familyId,
+        type: type ?? types[index % types.length],
+        actorId: index % 2 === 0 ? author.id : other.id,
+        subjectId: type || index % types.length !== 4 ? null : other.id,
+        listName: type
+          ? null
+          : 'Праздничныйужиндлявсейбольшойсемьи и гостей '.repeat(3).slice(0, 100),
+        productName: `${product.name} ${'оченьдлинноеназваниепродукта'.repeat(3)}`.slice(0, 100),
+        productNameEn: product.nameEn,
+        data: { bought: 3, total: 7 },
+        createdAt: new Date(Date.now() - [0, 1, 400][Math.floor(index / 12)] * 86_400_000 - index),
+      };
+    }),
+  });
   return {
     familyId,
     draft: await listOf(null, null),
@@ -438,6 +550,32 @@ for (const locale of ['ru', 'en', 'es'] as const) {
       ['completed', main, at(`/lists/family/${lists.completed}`, t.family.list.readOnly)],
       ['account', main, at('/account', t.family.sheet.title)],
       ['sheet', dialog, openSheet],
+      [
+        'journal',
+        dialog,
+        async () => {
+          await openSheet();
+          await expect(dialog.locator('li[data-entry]')).toHaveCount(30);
+          await press(t.family.journal.older);
+          await expect(dialog.locator('li[data-entry]')).toHaveCount(34);
+          await expect(dialog.locator('li[data-entry]').nth(30)).toBeFocused();
+          await expect(dialog.getByRole('heading', { name: /\d{4}/ })).toBeVisible();
+          await dialog
+            .locator('li[data-entry]')
+            .nth(23)
+            .evaluate((node) => node.scrollIntoView({ block: 'center' }));
+          await shoot(page, `375-${locale}-19-journal-days`);
+        },
+      ],
+      [
+        'avatar',
+        dialog,
+        async () => {
+          await page.goto('/account');
+          await page.getByRole('button', { name: t.account.avatar.change }).click();
+          await expect(dialog.getByText(t.family.avatar.visible)).toBeVisible();
+        },
+      ],
       [
         'invite',
         dialog,
@@ -489,6 +627,15 @@ for (const locale of ['ru', 'en', 'es'] as const) {
           await page.evaluate(() => document.fonts.ready);
           const label = `${name}, ${width} px, text ${scale} %`;
           expect.soft(await layoutProblems(scope), label).toEqual([]);
+          // The part this file is about: large text from the first row, the other from the rows
+          // without a person.
+          if (name === 'journal')
+            await dialog
+              .locator('li[data-entry]')
+              .nth(scale === 200 ? 0 : 3)
+              .evaluate((node) => node.scrollIntoView({ block: 'start' }));
+          if (name === 'avatar')
+            await dialog.getByText(t.family.avatar.visible).scrollIntoViewIfNeeded();
           if (width !== 375 || scale === 200)
             await shoot(page, `layout-${name}-${locale}-${width}-text${scale}`, scope === main);
         }
@@ -559,7 +706,10 @@ test('a removed member loses the open list at once, and the account asks before 
   const dialog = a.getByRole('dialog');
   await dialog.locator('li button').click();
   await dialog.getByRole('button', { name: t.family.remove.submit }).click();
-  await expect(dialog.getByText('Борис')).toHaveCount(0);
+  await expect(dialog.getByText('Борис', { exact: true })).toHaveCount(0);
+  await expect(dialog.locator('li[data-entry]').first()).toContainText(
+    t.family.journal.own.member_removed
+  );
   await expect(b.getByText(t.family.errors.notFound)).toBeVisible({ timeout: 10_000 });
   await expect(b.getByTestId('shopping-item')).toHaveCount(0);
   await b.goto('/lists');
@@ -676,7 +826,7 @@ test('the switch is off: no trace on the screens, 503, and the family stays', as
     expect((await page.goto(address))?.status(), address).toBe(404);
   }
   expect(asked).toEqual([]);
-  for (const address of ['', '/lists', `/lists/${lists.published}`, '/search?q=a']) {
+  for (const address of ['', '/lists', `/lists/${lists.published}`, '/journal', '/search?q=a']) {
     const answer = await context.request.get(`/api/family${address}`);
     expect([answer.status(), (await answer.json()).code], address).toEqual([503, 'FAMILY_OFF']);
   }

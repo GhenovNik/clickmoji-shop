@@ -148,7 +148,7 @@ function JournalRow({ entry }: { entry: FamilyJournalEntry }) {
           {details.map((detail) => `${detail} · `)}
           <time dateTime={new Date(entry.at).toISOString()}>
             {format.dateTime(new Date(entry.at), {
-              hour: '2-digit',
+              hour: 'numeric',
               minute: '2-digit',
               timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
             })}
