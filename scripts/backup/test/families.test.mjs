@@ -15,7 +15,14 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
-import { EXIT, FAMILY_STATE_NAME, LOCK_NAME, MESSAGES, VERIFY_FAMILIES } from '../constants.mjs';
+import {
+  ENCRYPTED_CONFIRM_STATE_NAME,
+  EXIT,
+  FAMILY_STATE_NAME,
+  LOCK_NAME,
+  MESSAGES,
+  VERIFY_FAMILIES,
+} from '../constants.mjs';
 import {
   compareFamilies,
   familyPart,
@@ -33,6 +40,7 @@ import {
   readDockerLog,
   readStatus,
   runCli,
+  runConfirmWithFake,
   runWithFake,
   seedBackups,
   syntheticDatabase,
@@ -691,6 +699,32 @@ describe('AC-4: the start of the check, and that it is never left', () => {
       assert.equal((await again(START)).exit, EXIT.ok);
       assert.equal(readFileSync(stateFile(), 'utf8'), '{"version":1}');
     });
+  });
+
+  it('an encrypted copy is confirmed only with complete data of the families', async () => {
+    sandbox = makeSandbox();
+    try {
+      const options = { checked: true, recipientFile: sandbox.recipientFile };
+      const [name] = seedBackups(sandbox.backupDir, 1, options);
+      const record = readRecord(name);
+      const state = path.join(sandbox.backupDir, 'meta', ENCRYPTED_CONFIRM_STATE_NAME);
+      const { families, ...without } = record;
+      for (const [what, damaged] of [
+        ['absent', without],
+        ['of an unknown version', { ...record, families: { ...families, version: 2 } }],
+        ['that lacks a family', { ...record, counts: { ...record.counts, 'public.families': 1 } }],
+      ]) {
+        writeFileSync(recordFile(name), JSON.stringify(damaged));
+        const result = await runConfirmWithFake(sandbox, name);
+        assert.deepEqual([result.ok, result.key], [false, 'familyRecord'], what);
+        assert.equal(existsSync(state), false, what);
+      }
+      writeFileSync(recordFile(name), JSON.stringify(record));
+      assert.equal((await runConfirmWithFake(sandbox, name)).ok, true);
+      assert.equal(existsSync(state), true);
+    } finally {
+      sandbox.cleanup();
+    }
   });
 
   it('a run killed between its publication and the state file started the check', async () => {
