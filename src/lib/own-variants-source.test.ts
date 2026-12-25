@@ -19,6 +19,7 @@ const FOUND = 'the id comes from a query under the rule in the same operation';
 
 const ALLOWED: Record<string, Reasons> = {
   'scripts/backup/test/integration.test.mjs': { sql: [1, 'a table of its own test database'] },
+  'scripts/check-own-variants.ts': { count: [1, 'counts the rows with an owner; prints a number'] },
   'scripts/db-transfer.ts': {
     sql: [1, LOCK],
     'relation variants': [

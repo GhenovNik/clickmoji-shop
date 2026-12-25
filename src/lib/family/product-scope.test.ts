@@ -20,6 +20,7 @@ const CREATES = 'creates a product without familyId';
 
 const ALLOWED: Record<string, Reasons> = {
   'prisma/seed.ts': { 'relation products': [1, CREATES] },
+  'scripts/check-own-variants.ts': { 'productVariant.count': [1, 'only a number of all rows'] },
   'scripts/db-categories.ts': { 'relation products': [1, CREATES] },
   'scripts/db-products.ts': { 'product.create': [1, CREATES] },
   'scripts/db-transfer.ts': {

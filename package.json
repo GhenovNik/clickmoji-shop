@@ -57,6 +57,7 @@
     "audit:all": "tsx scripts/audit-check.ts",
     "audit:catalog-images": "tsx scripts/audit-catalog-images.ts",
     "check:category-images": "tsx scripts/check-category-image-urls.ts",
+    "check:own-variants": "tsx scripts/check-own-variants.ts",
     "report:missing-pictures": "tsx scripts/report-missing-pictures.ts",
     "report:spanish-names": "tsx scripts/report-spanish-names.ts",
     "db:repair-catalog-images": "tsx scripts/repair-catalog-images.ts",
