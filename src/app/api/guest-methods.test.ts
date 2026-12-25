@@ -312,6 +312,8 @@ describe('the methods of a guest (AGE-2113)', () => {
     // answer before a query, about the person (200) or the body (400), which a refusal never reads.
     const reached = world.touched.length + world.limits.length > 0;
     if (METHODS_OF_GUEST[key] === 'closed') expect(world.touched).not.toEqual([]);
+    // Refuses a guest before it reads the body; its 404 is about the scope, which the body lacks.
+    else if (/^(POST|PUT) .*\/pending-emoji$/.test(key)) expect(status).toBe(404);
     else expect(reached || [200, 400].includes(status), `${status}`).toBe(true);
     expect(body.code).not.toBe('GUEST_ACCOUNT');
     expect([401, 403]).not.toContain(status);
