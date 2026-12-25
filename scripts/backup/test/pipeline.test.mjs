@@ -170,6 +170,94 @@ describe('fresh evidence at each backup mutation', () => {
     });
   }
 
+  for (const removals of [true, false]) {
+    it(`does not report success on a pair lost ${removals ? 'at the last unlink' : 'when nothing was removed'}`, async () => {
+      const [keep, second] = seedBackups(sandbox.backupDir, removals ? 2 : 1, {
+        encrypted: false,
+      });
+      const lost = record(keep);
+      const result = await inject(
+        removals
+          ? ''
+          : `docker: Object.assign(docker, {
+              shutdown: ((stop) => async () => {
+                const gone = await stop();
+                remove(${JSON.stringify(lost)});
+                return gone;
+              })(docker.shutdown.bind(docker)),
+            }),`,
+        removals ? { afterRemove: record(second), lose: lost } : {}
+      );
+      assert.equal(existsSync(lost), false, 'the injected loss happened');
+      assert.equal(result.ok, false);
+      assert.equal(result.key, 'missingMetadata');
+      assert.equal(result.exit, EXIT.failed);
+      assert.equal(result.saved, true);
+      assert.deepEqual(listCopies(sandbox.backupDir), [keep, plain].sort());
+      assert.equal(existsSync(record(plain)), true);
+      assert.doesNotMatch(
+        readFileSync(sandbox.statusFile, 'utf8').trim().split('\n').at(-1),
+        /verify=ok/
+      );
+    });
+  }
+
+  for (const loses of [true, false]) {
+    it(`confirmation ${loses ? 'does not succeed on a pair lost at its last rename' : 'succeeds on intact pairs'}`, async () => {
+      const [old] = seedBackups(sandbox.backupDir, 1, { encrypted: false });
+      const fresh = await runWithFake(sandbox, db, { BACKUP_ENCRYPT: '1' }, NOW);
+      assert.equal(fresh.ok, true);
+      const sha256 = crypto
+        .createHash('sha256')
+        .update(readFileSync(dump(fresh.name)))
+        .digest('hex');
+      const env = envFor(sandbox, db, { BACKUP_ENCRYPT: '1' });
+      const writer = launchLocked(
+        sandbox.backupDir,
+        [
+          process.execPath,
+          '--input-type=module',
+          '-e',
+          `
+          import fs from 'node:fs';
+          import { syncBuiltinESMExports } from 'node:module';
+          import { loadConfig } from './scripts/backup/config.mjs';
+          import { confirmEncryptedRestore } from './scripts/backup/confirm.mjs';
+          import { heldLock } from './scripts/backup/lock.mjs';
+          const config = loadConfig(process.env);
+          const rename = fs.renameSync;
+          fs.renameSync = (from, to) => {
+            rename(from, to);
+            if (${loses} && to.endsWith(${JSON.stringify(ENCRYPTED_CONFIRM_STATE_NAME)})) fs.rmSync(${JSON.stringify(record(old))});
+          };
+          syncBuiltinESMExports();
+          console.log(JSON.stringify(confirmEncryptedRestore({
+            config, lock: heldLock(config.backupDir), fileName: ${JSON.stringify(fresh.name)},
+            expectedSha256: ${JSON.stringify(sha256)}, projectRoot: ${JSON.stringify(sandbox.repo)},
+          })));
+          `,
+        ],
+        { env, stdio: ['ignore', 'pipe', 'inherit'] }
+      );
+      let output = '';
+      writer.stdout.on('data', (chunk) => (output += chunk));
+      await new Promise((resolve) => writer.on('close', resolve));
+      const result = JSON.parse(output);
+      assert.equal(existsSync(record(old)), !loses);
+      assert.equal(result.ok, !loses);
+      if (loses) assert.equal(result.key, 'missingMetadata');
+      assert.deepEqual(listCopies(sandbox.backupDir), [old, fresh.name].sort());
+    });
+  }
+
+  it('reports success when nothing had to be removed', async () => {
+    const [keep] = seedBackups(sandbox.backupDir, 1, { encrypted: false });
+    const result = await inject('');
+    assert.equal(result.exit, EXIT.ok);
+    assert.equal(result.pruned, 'ok');
+    assert.deepEqual(listCopies(sandbox.backupDir), [keep, plain].sort());
+  });
+
   for (const beforeRecord of [false, true]) {
     it(`stops when a record disappears before ${beforeRecord ? 'record' : 'dump'} rename`, async () => {
       const old = seedBackups(sandbox.backupDir, 2, { encrypted: false });

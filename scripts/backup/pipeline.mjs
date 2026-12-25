@@ -284,6 +284,7 @@ async function executeBackup({
   // recipient mismatch after confirmation, or incompatible transition/unconfirmed limits.
   const initialPreflight = verifyPreRunState({ config, snapshotRecipientSha256 });
   const files = guardedFiles(config.backupDir, lock, initialPreflight.records);
+  publishedState.files = files;
   for (const name of initialPreflight.interrupted) {
     files.removeCopyWithMeta(name, { interrupted: true });
   }
@@ -709,7 +710,7 @@ export async function runBackup({
   let result;
   let saved = false;
   let tempDir = null;
-  const publishedState = { name: null };
+  const publishedState = { name: null, files: null };
   try {
     await recoverContainers(docker, ledger);
     await sweepStaleTemp(tempRoot, config.backupDir, docker);
@@ -771,6 +772,15 @@ export async function runBackup({
     allGone = await docker.settle();
   } catch {
     allGone = false;
+  }
+  // The last look at every surviving pair, still under the lock: a record lost during the final
+  // removal, or while the containers were being stopped, must not end as a success.
+  if (result.ok) {
+    try {
+      publishedState.files.verify();
+    } catch (error) {
+      result = classify(error);
+    }
   }
   await releaseQuietly(lock);
   if (!allGone)

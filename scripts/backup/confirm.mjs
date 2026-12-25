@@ -437,6 +437,7 @@ export function confirmEncryptedRestore({
     }
     writeConfirmationState(files, record);
     saved = true;
+    files.verify();
     result = {
       ok: true,
       file: artifact.file,

@@ -9,9 +9,9 @@ import { inspectBackups, sha256Text, StepError } from './storage.mjs';
 export function guardedFiles(backupDir, lock, records) {
   const expected = new Map(records);
 
-  // Each call covers exactly one unlink or rename. inspectBackups revalidates every
-  // dump against its record; the record hashes also pin membership and publication state.
-  function change(operation) {
+  // inspectBackups revalidates every dump against its record; the record hashes also pin
+  // membership and publication state.
+  function verify() {
     if (!lock.held()) throw new StepError('busy', EXIT.busy);
     if (!barrierStands(backupDir)) throw new StepError('barrier', EXIT.failed);
     try {
@@ -24,6 +24,11 @@ export function guardedFiles(backupDir, lock, records) {
       if (error instanceof StepError) throw error;
       throw new StepError('corruptBackup', EXIT.failed);
     }
+  }
+
+  // Each call covers exactly one unlink or rename.
+  function change(operation) {
+    verify();
     operation();
   }
 
@@ -33,6 +38,8 @@ export function guardedFiles(backupDir, lock, records) {
 
   return {
     backupDir,
+    // A run may report success only on the state this last check has seen.
+    verify,
     remove,
     rename(from, to) {
       change(() => renameSync(from, to));
