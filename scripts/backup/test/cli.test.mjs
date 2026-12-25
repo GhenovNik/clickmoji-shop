@@ -1182,6 +1182,73 @@ describe('check-protected: may the upload of photos be released', () => {
   const statusLine = (file, size, outcome = 'ok') =>
     `2026-12-24T12:00:00.000Z\t${outcome}\tsize=${size} verify=ok file=${file} prune=ok\n`;
 
+  for (const loss of ['whole directory', 'one record', 'mismatched staged record']) {
+    it(`lost metadata (${loss}) preserves all copies and stops before dump and rotation`, async () => {
+      const dir = sandbox.backupDir;
+      const names = seedBackups(dir, 2, { encrypted: loss === 'one record', checked: true });
+      const bytes = () => listCopies(dir).map((name) => [name, readFileSync(path.join(dir, name))]);
+      const before = bytes();
+      const meta = path.join(dir, 'meta');
+      const kept = path.join(meta, `${names[1]}.json`);
+      const good = readFileSync(kept);
+      if (loss === 'whole directory') {
+        rmSync(meta, { recursive: true });
+      } else {
+        const record = path.join(meta, `${names[0]}.json`);
+        if (loss === 'mismatched staged record') {
+          const staged = JSON.parse(readFileSync(record, 'utf8'));
+          staged.sha256 = '0'.repeat(64);
+          writeFileSync(path.join(meta, `.partial-${names[0]}.json`), JSON.stringify(staged));
+        }
+        rmSync(record);
+      }
+      const env = envFor(sandbox, db, { BACKUP_ENCRYPT: '0', BACKUP_RETENTION_COUNT: '1' });
+      const result = await runCli(env, [], { cli: sandbox.cli });
+      assert.deepEqual(bytes(), before);
+      if (loss !== 'whole directory') assert.deepEqual(readFileSync(kept), good);
+      assert.equal(result.code, EXIT.failed);
+      assert.match(result.stdout, /сбой: .*метадан/);
+      assert.match(readStatus(sandbox), /\tfailed\tсбой: .*метадан/);
+      assert.deepEqual(readDockerLog(sandbox), []);
+      const protection = await check();
+      assert.equal(protection.code, 1);
+      const why =
+        loss === 'whole directory'
+          ? 'каталог meta отсутствует или не читается'
+          : MESSAGES.missingMetadata;
+      assert.equal(protection.stdout, `NOT PROTECTED: ${why}\n`);
+    });
+  }
+
+  it('reports a record without a file until a successful run cleans up interrupted pruning', async () => {
+    const [name] = seedBackups(sandbox.backupDir, 1, { encrypted: false });
+    const record = path.join(sandbox.backupDir, 'meta', `${name}.json`);
+    rmSync(path.join(sandbox.backupDir, name));
+    mkdirSync(BARRIER(sandbox.backupDir));
+    writeFileSync(path.join(BARRIER(sandbox.backupDir), 'README.txt'), 'barrier');
+    assert.match((await check()).stdout, /есть метаданные, но нет файла копии/);
+    assert.equal(existsSync(record), true);
+    await copy();
+    assert.equal(existsSync(record), false);
+    assert.equal((await check()).code, 0);
+  });
+
+  it('keeps a manual dump and removes old partial files, even beside a completed copy', async () => {
+    const [name] = seedBackups(sandbox.backupDir, 1, { encrypted: false });
+    const manual = path.join(sandbox.backupDir, 'clickmoji-20261101-084842.dump');
+    const partial = path.join(sandbox.backupDir, '.partial-old');
+    const staged = path.join(sandbox.backupDir, 'meta', `.partial-${name}.json`);
+    writeFileSync(manual, 'manual');
+    writeFileSync(partial, 'unfinished');
+    writeFileSync(staged, 'unfinished');
+    await copy();
+    assert.equal(readFileSync(manual, 'utf8'), 'manual');
+    assert.equal(existsSync(path.join(sandbox.backupDir, name)), true);
+    assert.equal(existsSync(partial), false);
+    assert.equal(existsSync(staged), false);
+    assert.equal((await check()).code, 0);
+  });
+
   it('a copy that has just succeeded is accepted, and the check changes nothing', async () => {
     seedBackups(sandbox.backupDir, 1, { encrypted: false }); // from the code before the mark
     // Files that people keep there. They are not copies of the job.
@@ -1229,7 +1296,7 @@ describe('check-protected: may the upload of photos be released', () => {
       const change = (patch) => () => writeFileSync(record, JSON.stringify({ ...meta, ...patch }));
       const integrity = MESSAGES.corruptBackup;
       for (const [what, damage, why] of [
-        ['no record', () => rmSync(record), 'у файла копии нет метаданных'],
+        ['no record', () => rmSync(record), MESSAGES.missingMetadata],
         ['no file', () => rmSync(dump), 'есть метаданные, но нет файла копии'],
         ['cut', () => writeFileSync(dump, bytes[dump].subarray(1)), integrity],
         ['same size', () => writeFileSync(dump, Buffer.alloc(bytes[dump].length, 'X')), integrity],
