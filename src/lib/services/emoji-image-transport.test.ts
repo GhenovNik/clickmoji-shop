@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AiCostUnboundedError } from './emoji-errors';
+import { generateEmojiImage } from './emoji-assets';
 import { generateWithGoogleImage, generateWithOpenAI } from './emoji-image-adapters';
 
 const PRIVATE_PROMPT = 'synthetic-private-prompt-do-not-log';
@@ -69,6 +70,41 @@ describe('real SDK image transport single-attempt boundary (no network)', () => 
       });
     }
   );
+
+  // KB#3589 N2: a picture is paid per request, so a repeat inside the SDK would be a silent second
+  // payment. This is the call the routes make, with the client they make: an upgrade of the SDK that
+  // begins to repeat fails here.
+  describe('one picture of the application is one HTTP request', () => {
+    const answered = (status: number) => async () =>
+      Response.json(
+        { error: { code: status, status: 'UNAVAILABLE', message: 'fail' } },
+        { status, headers: { 'Retry-After': '0' } }
+      );
+    const broken = (code: string) => async () => {
+      throw Object.assign(new TypeError('fetch failed'), {
+        cause: Object.assign(new Error(code), { code }),
+      });
+    };
+    it.each<[string, () => Promise<Response>]>([
+      ['408', answered(408)],
+      ['429', answered(429)],
+      ['500', answered(500)],
+      ['503', answered(503)],
+      ['a connection that breaks', broken('ECONNRESET')],
+      ['a connection that is refused', broken('ECONNREFUSED')],
+    ])('after %s', async (_name, reply) => {
+      vi.stubEnv('GOOGLE_GENAI_API_KEY', 'invented-key');
+      const fetchMock = vi.fn(reply);
+      vi.stubGlobal('fetch', fetchMock);
+      await expect(
+        generateEmojiImage({ productName: 'Milk', provider: 'gemini' })
+      ).rejects.toThrow();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(String((fetchMock.mock.calls as unknown[][])[0][0])).toContain(
+        'generativelanguage.googleapis.com'
+      );
+    });
+  });
 
   it('sends the square image request without responseFormat on the wire', async () => {
     const fetchMock = vi.fn<typeof fetch>(async () =>
