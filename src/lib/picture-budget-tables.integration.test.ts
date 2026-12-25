@@ -72,6 +72,8 @@ const ROWS_OF_MASTER = `
   INSERT INTO products (id, name, "nameEn", emoji, "categoryId", "isGlobal", "createdById", "updatedAt") VALUES
     ('apple', 'Яблоко', 'Apple', '🍏', 'fruit', true, NULL, now()),
     ('quince', 'Айва', 'Quince', '', 'fruit', false, 'anna', now());
+  INSERT INTO product_variants (id, name, "nameEn", emoji, "productId", "createdById", "updatedAt") VALUES
+    ('gala', 'Гала', 'Gala', '', 'apple', NULL, now()), ('white', 'Белое', 'White', '', 'apple', 'anna', now());
   INSERT INTO lists (id, name, "userId", "updatedAt") VALUES ('list', 'Список', 'anna', now());
   INSERT INTO items (id, note, "listId", "productId", "updatedAt") VALUES ('item', '2 кг', 'list', 'apple', now());
   INSERT INTO families (id, name) VALUES ('fam', 'Семья');
