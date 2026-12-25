@@ -20,7 +20,8 @@ import type { FamilyListView } from '@/lib/family/lists';
 import { FAMILY_LISTS_PATH } from '@/lib/family/protocol';
 import FamilyNotice from './FamilyNotice';
 import FamilyProductSearch from './FamilyProductSearch';
-import { useActorName } from './useActorName';
+import PublishSheet from './PublishSheet';
+import { useActorName, useBuyerText } from './actor';
 
 const MAIN_BUTTON =
   'w-full bg-green-600 hover:bg-green-700 text-white px-4 py-4 rounded-xl font-bold text-lg wrap-long-words transition-colors shadow-lg disabled:opacity-60 disabled:cursor-wait';
@@ -52,7 +53,10 @@ export default function FamilyListScreen({ listId }: { listId: string }) {
   const router = useRouter();
   const actorName = useActorName();
   const errorText = useFamilyErrorText();
-  const { allowed, family, failed, retry } = useFamily();
+  const buyerText = useBuyerText();
+  const [choosing, setChoosing] = useState(false);
+  // While the buyer is chosen, somebody may leave or join.
+  const { allowed, family, failed, retry } = useFamily({ live: choosing });
   const membership = family?.membership ?? null;
   const { list, error, gone, ...actions } = useFamilyList(membership, listId);
   const focus = useShoppingListFocus();
@@ -108,13 +112,21 @@ export default function FamilyListScreen({ listId }: { listId: string }) {
     try {
       await request();
       setConfirming(false);
+      setChoosing(false);
     } catch (caught) {
       setRefusal(caught);
     } finally {
       setRunning(null);
     }
   };
-  const publish = () => run('publish', async () => void (await actions.publish()));
+  const publish = (assigneeId: string | null) =>
+    run('publish', async () => void (await actions.publish(assigneeId)));
+  // Alone in the family there is nobody to choose.
+  const alone = family.members.length === 1;
+  const askForBuyer = openModalFromTrigger(() => {
+    setRefusal(null);
+    setChoosing(true);
+  });
   const complete = () => run('complete', async () => void (await actions.complete()));
   const again = () =>
     run('again', async () => {
@@ -166,6 +178,9 @@ export default function FamilyListScreen({ listId }: { listId: string }) {
           <p className="mb-2 mt-1 text-xs text-gray-600 wrap-anywhere">
             {draft ? t('list.draftHint') : t('list.author', { name: actorName(list.author) })}
           </p>
+          {list.assignee && (
+            <p className="mb-2 text-xs text-gray-600 wrap-anywhere">{buyerText(list.assignee)}</p>
+          )}
           {!completed && <FamilyProductSearch listId={listId} membership={family.membership} />}
         </div>
 
@@ -195,11 +210,12 @@ export default function FamilyListScreen({ listId }: { listId: string }) {
         )}
 
         <div className="mb-6 space-y-2">
-          {!confirming && refusalText}
+          {!confirming && !choosing && refusalText}
           {draft && (
             <button
               type="button"
-              onClick={() => void publish()}
+              aria-haspopup={alone ? undefined : 'dialog'}
+              onClick={alone ? () => void publish(null) : askForBuyer}
               disabled={running !== null}
               className={MAIN_BUTTON}
             >
@@ -243,6 +259,18 @@ export default function FamilyListScreen({ listId }: { listId: string }) {
           </Link>
         )}
       </div>
+
+      {/* The author may have published it in another tab: then there is nothing to choose. */}
+      {choosing && draft && (
+        <PublishSheet
+          members={family.members}
+          publishing={running !== null}
+          error={refusalText}
+          onChoose={() => setRefusal(null)}
+          onPublish={(assigneeId) => void publish(assigneeId)}
+          onClose={() => setChoosing(false)}
+        />
+      )}
 
       {/* Somebody else may complete the list while the question is open: then there is none. */}
       {confirming && list.state === 'published' && (

@@ -12,9 +12,11 @@ interface ListCardProps {
   path?: string;
   /** Instead of the number of items. */
   status?: string;
+  /** One more line under the name. */
+  note?: string;
 }
 
-export default function ListCard({ list, onDelete, path = '/lists', status }: ListCardProps) {
+export default function ListCard({ list, onDelete, path = '/lists', status, note }: ListCardProps) {
   const t = useTranslations('lists');
 
   return (
@@ -30,6 +32,11 @@ export default function ListCard({ list, onDelete, path = '/lists', status }: Li
         <h3 className="font-semibold text-lg sm:text-xl text-center leading-tight mb-2 line-clamp-3 wrap-anywhere text-slate-900 group-hover:text-primary transition-colors">
           {list.name}
         </h3>
+        {note && (
+          <p className="mb-2 line-clamp-3 text-center text-sm leading-snug text-slate-600 wrap-anywhere">
+            {note}
+          </p>
+        )}
         <div className="flex items-center gap-1.5 bg-slate-100 text-slate-600 px-3 py-1.5 rounded-full border border-slate-200">
           <span className="text-[11px] font-medium uppercase tracking-wide">
             {status ?? t('listCard.itemCount', { count: list._count.items })}

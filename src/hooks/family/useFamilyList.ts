@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { FamilyListView } from '@/lib/family/lists';
 import { familyKeys } from '@/lib/query-keys';
-import { familyRequest } from './family-request';
+import { familyRequest, FamilyRequestError } from './family-request';
 import { familyRetry, useFamilyErrorText, useFamilyRefusal } from './useFamily';
 import { isRefused, refreshUntilRefused } from './useFamilyLists';
 
@@ -101,11 +101,15 @@ export function useFamilyList(membership: string | null, listId: string) {
   );
 
   /** Publish, complete and buy again. The caller shows the refusal next to its button. */
-  const act = async <T>(action: 'publish' | 'complete' | 'again') => {
+  const act = async <T>(action: 'publish' | 'complete' | 'again', body?: object) => {
     try {
-      return await familyRequest<T>(`${path}/${action}`, { method: 'POST', membership });
+      return await familyRequest<T>(`${path}/${action}`, { method: 'POST', body, membership });
     } catch (error) {
       refuse(error);
+      // The person has left: whoever chooses again needs the present members.
+      if (error instanceof FamilyRequestError && error.code === 'BUYER_NOT_FOUND') {
+        await client.invalidateQueries({ queryKey: familyKeys.mine });
+      }
       throw error;
     } finally {
       await refresh();
@@ -128,7 +132,8 @@ export function useFamilyList(membership: string | null, listId: string) {
     updateNote: (itemId: string, note: string) => change({ itemId, change: { note } }),
     removeItem: (itemId: string) => change({ itemId, change: null }),
     isItemBusy: (itemId: string) => busyIds.has(itemId),
-    publish: () => act('publish'),
+    /** For one buyer, or with null for the whole family. */
+    publish: (assigneeId: string | null) => act('publish', { assigneeId }),
     complete: () => act('complete'),
     again: () => act<{ id: string }>('again'),
   };

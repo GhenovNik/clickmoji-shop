@@ -16,6 +16,7 @@ import { photoPath } from '@/lib/avatars';
 import type { FamilyJournalEntry } from '@/lib/family/journal';
 import type { FamilyListView } from '@/lib/family/lists';
 import type { FamilyView } from '@/lib/family/membership';
+import type { FamilyNotice } from '@/lib/family/notifications';
 import { forgetInvitation, pendingInvitation } from '@/lib/family/pending-invitation';
 import { invitationLink, invitationToken, MEMBERSHIP_HEADER } from '@/lib/family/protocol';
 import { familyKeys } from '@/lib/query-keys';
@@ -72,6 +73,7 @@ const summary = {
   itemCount: 2,
   boughtCount: 0,
   author: anna,
+  assignee: null,
   canDelete: true,
 };
 const item = (id: string, isPurchased = false) => ({
@@ -121,6 +123,7 @@ beforeEach(() => {
   answers = {
     'GET /api/family': () => ({ family: family('A') }),
     'GET /api/family/journal': () => ({ entries: [], older: null }),
+    'GET /api/family/notifications': () => ({ notifications: [], unread: 0 }),
     'GET /api/lists': () => [{ id: 'mine', name: 'Мой', isActive: true, _count: { items: 1 } }],
     'GET /api/categories': () => [
       { id: 'dairy', name: 'Молочное', nameEn: 'Dairy', emoji: '', isCustom: false, order: 1 },
@@ -558,6 +561,203 @@ describe('the journal in the family sheet', () => {
   });
 });
 
+describe('the notifications of the family', () => {
+  const READ = '/api/family/notifications/read';
+  const maria = { id: 'maria', name: 'Мария', image: null };
+  const notice = (id: string, more: Partial<FamilyNotice> = {}): FamilyNotice => ({
+    id,
+    event: 'list_published',
+    at: new Date(2026, 11, 24, 12, 35).getTime(),
+    unread: true,
+    list: { id: `list-${id}`, name: 'На ужин' },
+    actor: maria,
+    assignee: null,
+    bought: null,
+    buyers: [],
+    ...more,
+  });
+  let stored: FamilyNotice[];
+  /** Puts the pictures of these rows on the screen; jsdom has no layout. */
+  let appear: (...ids: string[]) => Promise<void>;
+  beforeEach(() => {
+    stored = [];
+    answers['GET /api/family/notifications'] = () => ({
+      notifications: stored,
+      unread: stored.filter(({ unread }) => unread).length,
+    });
+    answers[`POST ${READ}`] = ({ body }) => {
+      const ids = body.ids as string[];
+      stored = stored.map((one) => (ids.includes(one.id) ? { ...one, unread: false } : one));
+    };
+    const watching = new Map<Element, IntersectionObserverCallback>();
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(private readonly callback: IntersectionObserverCallback) {}
+        observe = (node: Element) => void watching.set(node, this.callback);
+        disconnect = () => watching.clear();
+      }
+    );
+    appear = async (...ids) => {
+      const entries = [...watching].map(([target, callback]) => {
+        const inside = ids.includes((target as HTMLElement).dataset.notification!);
+        return { callback, entry: { target, intersectionRatio: inside ? 1 : 0 } };
+      });
+      const [{ callback }] = entries;
+      await act(async () =>
+        callback(
+          entries.map(({ entry }) => entry as IntersectionObserverEntry),
+          {} as IntersectionObserver
+        )
+      );
+    };
+  });
+  const open = (locale?: Locale) => show(<FamilySheet onClose={vi.fn()} />, true, locale);
+  const rows = async (name = 'Уведомления') =>
+    within(await screen.findByRole('region', { name })).getAllByRole('link');
+  const marked = () => callsTo(`POST ${READ}`).map(({ body }) => body.ids);
+
+  it('stand in the row of the account as a number of their own, only when there are any', async () => {
+    answers['GET /api/account'] = () => ({ user: profile });
+    stored = [notice('a'), notice('b'), notice('c')];
+    show(<AccountPage />);
+    const row = await screen.findByRole('button', {
+      name: /Моя семья.*Новых уведомлений: 3.*Участников: 2/,
+    });
+    expect(callsTo('GET /api/family/notifications')[0].membership).toBe('A:1');
+    // The number on the page alone is not seeing them.
+    expect(marked()).toEqual([]);
+    stored = stored.map((one) => ({ ...one, unread: false }));
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(row).not.toHaveTextContent('Новых уведомлений'));
+    expect(row).toHaveTextContent('Участников: 2');
+  });
+
+  it('ask nothing for a person without a family', async () => {
+    answers['GET /api/account'] = () => ({ user: profile });
+    answers['GET /api/family'] = () => ({ family: null });
+    show(<AccountPage />);
+    await screen.findByRole('button', { name: /Моя семья/ });
+    await allAnswered();
+    expect(callsTo('GET /api/family/notifications')).toEqual([]);
+  });
+
+  it.each([
+    [
+      'ru',
+      'Уведомления',
+      'Мария: покупки завершены«На ужин» · Куплено 6 из 7 · Мария: 4 · Вы: 2 · 24 декабря в 12:35',
+      'Мария: список опубликован«На ужин» · Покупатель: вы · 24 декабря в 12:35',
+    ],
+    [
+      'en',
+      'Notifications',
+      'Мария completed the shopping“На ужин” · Bought 6 of 7 · Мария: 4 · You: 2 · December 24 at 12:35 PM',
+      'Мария published a list“На ужин” · Buyer: you · December 24 at 12:35 PM',
+    ],
+    [
+      'es',
+      'Avisos',
+      'Мария terminó la compra«На ужин» · Comprado: 6 de 7 · Мария: 4 · Tú: 2 · 24 de diciembre a las 12:35',
+      'Мария publicó una lista«На ужин» · Quién compra: tú · 24 de diciembre a las 12:35',
+    ],
+  ] as const)('tell what happened and lead to the list: %s', async (locale, title, done, made) => {
+    const me = { ...anna, me: true };
+    stored = [
+      notice('done', {
+        event: 'list_completed',
+        bought: { count: 6, total: 7 },
+        buyers: [
+          { ...maria, me: false, count: 4 },
+          { ...me, count: 2 },
+        ],
+      }),
+      notice('made', { assignee: me }),
+      notice('gone', { actor: { id: null, name: null, image: null } }),
+    ];
+    open(locale);
+    const [first, second, third] = await rows(title);
+    const text = (node: HTMLElement) => node.textContent?.replace(/\s/g, ' ');
+    expect([text(first), text(second)]).toEqual([done, made]);
+    if (locale === 'ru') expect(text(third)).toMatch(/^Удалённый аккаунт: список опубликован/);
+    // No line about a buyer when the list is for everybody.
+    expect(text(third)).not.toMatch(/Покупатель|Buyer|Quién/);
+    expect(first).toHaveAttribute('href', '/lists/family/list-done');
+    // At the top of the sheet: before the members.
+    const members = document.querySelector('#family-members')!;
+    expect(first.compareDocumentPosition(members) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('are read when they were on the screen, each once, and stay there', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    stored = [notice('a'), notice('b'), notice('old', { unread: false })];
+    open();
+    expect(await rows()).toHaveLength(3);
+    expect(marked()).toEqual([]);
+    await appear('a', 'old');
+    await waitFor(() => expect(marked()).toEqual([['a']]));
+    await act(() => vi.advanceTimersByTimeAsync(11_000));
+    expect(marked()).toEqual([['a']]);
+    expect(await rows()).toHaveLength(3);
+
+    // One that comes later is not read before it is seen.
+    stored = [notice('new'), ...stored];
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    expect(await rows()).toHaveLength(4);
+    expect(marked()).toEqual([['a']]);
+    await appear('new', 'b');
+    await waitFor(() => expect(marked()).toEqual([['a'], ['new', 'b']]));
+  });
+
+  it('stay with their number when the marking fails, and it is tried again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const works = answers[`POST ${READ}`];
+    answers[`POST ${READ}`] = () => refusal('FAMILY_FAILED', 500);
+    stored = [notice('a')];
+    open();
+    await rows();
+    await appear('a');
+    await waitFor(() => expect(marked()).toEqual([['a']]));
+    expect(await rows()).toHaveLength(1);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(client.getQueryData(familyKeys.notifications('A:1'))).toMatchObject({ unread: 1 });
+    answers[`POST ${READ}`] = works;
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    await waitFor(() =>
+      expect(client.getQueryData(familyKeys.notifications('A:1'))).toMatchObject({ unread: 0 })
+    );
+    expect(await rows()).toHaveLength(1);
+  });
+
+  it('offer another try when they cannot be read, and say nothing false', async () => {
+    answers['GET /api/family/notifications'] = () => refusal('INVALID_REQUEST', 400);
+    open();
+    const alert = await screen.findByRole('alert');
+    expect(screen.getByText('Анна · вы')).toBeVisible();
+    stored = [notice('a')];
+    answers['GET /api/family/notifications'] = () => ({ notifications: stored, unread: 1 });
+    fireEvent.click(within(alert).getByRole('button'));
+    expect(await rows()).toHaveLength(1);
+  });
+
+  it.each(['GET /api/family/notifications', `POST ${READ}`])(
+    'are hidden and forgotten when %s refuses the membership',
+    async (key) => {
+      stored = [notice('a')];
+      open();
+      await rows();
+      answers[key] = () => refusal('FAMILY_NOT_FOUND', 404);
+      answers['GET /api/family'] = () => new Promise(() => {});
+      if (key.startsWith('POST')) await appear('a');
+      else await act(() => client.invalidateQueries({ queryKey: familyKeys.data }));
+      await waitFor(() => expect(screen.queryByText(/Мария/)).toBeNull());
+      expect(JSON.stringify(client.getQueriesData({ queryKey: familyKeys.all }))).not.toMatch(
+        /Мария/
+      );
+    }
+  );
+});
+
 describe('the choice of an avatar', () => {
   const NOTE = 'В семье рядом с вашими действиями будут видны имя и аватар.';
   const openChoice = async (enabled = true) => {
@@ -746,6 +946,119 @@ describe('one family list', () => {
     answers[`POST ${PATH}/again`] = () => ({ id: 'next' });
     await press('Купить снова');
     await waitFor(() => expect(nav.router.push).toHaveBeenCalledWith('/lists/family/next'));
+  });
+
+  describe('is published', () => {
+    const PUBLISH = `POST ${PATH}/publish`;
+    const third = { id: 'carl', name: 'Карл', image: null, me: false, organizer: false };
+    const three = family('A', { members: [...family('A').members, third] });
+    const option = (name: string) => screen.getByRole('radio', { name });
+    const openWindow = async () => {
+      show(<FamilyListScreen listId="supper" />);
+      await press('Опубликовать для семьи');
+      return within(await screen.findByRole('dialog', { name: 'Кто купит?' }));
+    };
+    beforeEach(() => {
+      let current = list({ state: 'draft' });
+      answers['GET /api/family'] = () => ({ family: three });
+      answers[`GET ${PATH}`] = () => ({ list: current });
+      answers[PUBLISH] = ({ body }) => {
+        const assignee = three.members.find(({ id }) => id === body.assigneeId);
+        current = list({ assignee: assignee ?? null });
+      };
+    });
+
+    it('for the whole family by one press in the window', async () => {
+      const dialog = await openWindow();
+      expect(
+        dialog.getAllByRole('radio').map((node) => node.closest('label')?.textContent)
+      ).toEqual(['Вся семья', 'Анна · вы', 'Участник', 'Карл']);
+      expect(option('Вся семья')).toBeChecked();
+      expect(callsTo(PUBLISH)).toEqual([]);
+      fireEvent.click(dialog.getByRole('button', { name: 'Опубликовать для семьи' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(callsTo(PUBLISH).map(({ body }) => body)).toEqual([{ assigneeId: null }]);
+      expect(await screen.findByRole('button', { name: 'Завершить' })).toBeVisible();
+      expect(screen.queryByText(/Покупатель/)).toBeNull();
+    });
+
+    it.each([
+      ['Карл', 'carl', 'Покупатель: Карл'],
+      ['Анна · вы', 'anna', 'Покупатель: вы'],
+    ])('for %s, who is then on the list', async (name, id, line) => {
+      const dialog = await openWindow();
+      fireEvent.click(option(name));
+      expect(option(name)).toBeChecked();
+      expect(option('Вся семья')).not.toBeChecked();
+      fireEvent.click(dialog.getByRole('button', { name: 'Опубликовать для семьи' }));
+      expect(await screen.findByText(line)).toBeVisible();
+      expect(callsTo(PUBLISH).map(({ body }) => body)).toEqual([{ assigneeId: id }]);
+    });
+
+    it('not at all when the window is closed', async () => {
+      const dialog = await openWindow();
+      fireEvent.click(dialog.getByRole('button', { name: 'Отмена' }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(callsTo(PUBLISH)).toEqual([]);
+    });
+
+    it('at once when there is nobody else to choose', async () => {
+      answers['GET /api/family'] = () => ({
+        family: family('A', { members: [{ ...anna, me: true, organizer: true }] }),
+      });
+      show(<FamilyListScreen listId="supper" />);
+      await press('Опубликовать для семьи');
+      expect(await screen.findByRole('button', { name: 'Завершить' })).toBeVisible();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(callsTo(PUBLISH).map(({ body }) => body)).toEqual([{ assigneeId: null }]);
+    });
+
+    it('not for a person who has left: the window stays with the present members', async () => {
+      const works = answers[PUBLISH];
+      const dialog = await openWindow();
+      fireEvent.click(option('Карл'));
+      answers[PUBLISH] = () => refusal('BUYER_NOT_FOUND', 404);
+      answers['GET /api/family'] = () => ({ family: family('A') });
+      const submit = dialog.getByRole('button', { name: 'Опубликовать для семьи' });
+      fireEvent.click(submit);
+      expect(await dialog.findByRole('alert')).toHaveTextContent('Этого человека нет в семье');
+      expect(screen.queryByRole('radio', { name: 'Карл' })).toBeNull();
+      // Nobody is chosen instead, so the next press does not go to the whole family by itself.
+      for (const radio of dialog.getAllByRole('radio')) expect(radio).not.toBeChecked();
+      expect(submit).toBeDisabled();
+      expect(callsTo(PUBLISH)).toHaveLength(1);
+
+      answers[PUBLISH] = works;
+      fireEvent.click(option('Вся семья'));
+      expect(dialog.queryByRole('alert')).toBeNull();
+      fireEvent.click(submit);
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(callsTo(PUBLISH).at(-1)?.body).toEqual({ assigneeId: null });
+    });
+
+    it('with members who left while the window is open taken out of it', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const dialog = await openWindow();
+      answers['GET /api/family'] = () => ({ family: family('A') });
+      await act(() => vi.advanceTimersByTimeAsync(6_000));
+      expect(screen.queryByRole('radio', { name: 'Карл' })).toBeNull();
+      expect(option('Вся семья')).toBeChecked();
+      expect(dialog.getByRole('button', { name: 'Опубликовать для семьи' })).toBeEnabled();
+    });
+  });
+
+  it('names the buyer on its card among the lists, and only a chosen one', async () => {
+    answers['GET /api/family/lists'] = () => ({
+      lists: [
+        { ...summary, name: 'Для Бориса', assignee: { ...boris, name: 'Борис', me: false } },
+        { ...summary, id: 'all', name: 'Для всех' },
+      ],
+    });
+    show(<FamilyListsScreen />);
+    expect(
+      await screen.findByRole('link', { name: /Для Бориса.*Покупатель: Борис/ })
+    ).toBeVisible();
+    expect(screen.getByRole('link', { name: /Для всех/ })).not.toHaveTextContent('Покупатель');
   });
 
   it('finds only what the family search answers', async () => {

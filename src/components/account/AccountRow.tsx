@@ -14,12 +14,15 @@ export default function AccountRow({
   tint,
   label,
   value,
+  news,
   onOpen,
 }: {
   icon: LucideIcon;
   tint: string;
   label: string;
   value?: { text: string; label: string };
+  /** What waits behind the row, in a filled mark: it is not to be taken for `value`. */
+  news?: { text: string; label: string };
   onOpen: () => void;
 }) {
   return (
@@ -38,6 +41,12 @@ export default function AccountRow({
         <Icon size={22} aria-hidden="true" />
       </span>
       <span className="min-w-0 flex-1">{label}</span>
+      {news && (
+        <span className="min-w-7 shrink-0 rounded-full bg-primary px-2 py-1 text-center text-sm font-bold leading-tight text-primary-foreground">
+          <span aria-hidden="true">{news.text}</span>
+          <span className="sr-only">{news.label}</span>
+        </span>
+      )}
       {value && (
         <span className="shrink-0 text-base font-medium text-muted-foreground">
           <span aria-hidden="true">{value.text}</span>
