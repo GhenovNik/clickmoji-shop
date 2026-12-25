@@ -182,11 +182,11 @@ describe('fresh evidence at each backup mutation', () => {
           : `docker: Object.assign(docker, {
               shutdown: ((stop) => async () => {
                 const gone = await stop();
-                remove(${JSON.stringify(lost)});
+                remove(lose);
                 return gone;
               })(docker.shutdown.bind(docker)),
             }),`,
-        removals ? { afterRemove: record(second), lose: lost } : {}
+        removals ? { afterRemove: record(second), lose: lost } : { lose: lost }
       );
       assert.equal(existsSync(lost), false, 'the injected loss happened');
       assert.equal(result.ok, false);
@@ -264,8 +264,9 @@ describe('fresh evidence at each backup mutation', () => {
       const lost = record(old[0]);
       const result = await inject(
         beforeRecord
-          ? `onBeforeMetaRename: () => remove(${JSON.stringify(lost)})`
-          : `publishCopy: (src, dest) => { writePrivateCopy(src, dest); remove(${JSON.stringify(lost)}); }`
+          ? 'onBeforeMetaRename: () => remove(lose)'
+          : 'publishCopy: (src, dest) => { writePrivateCopy(src, dest); remove(lose); }',
+        { lose: lost }
       );
       assert.equal(existsSync(lost), false);
       assert.equal(result.key, 'missingMetadata');
