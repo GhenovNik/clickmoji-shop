@@ -59,7 +59,7 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
     const secret = `СЕКРЕТ-${id}`;
     const token = photoToken(id);
     await h.db.userAvatarPhoto.create({
-      data: { userId: id, token, bytes: Buffer.from(`SECRET-${id} photo`) },
+      data: { userId: id, token, bytes: Buffer.from(`picture of ${id}`) },
     });
     await h.db.user.update({ where: { id }, data: { image: photoPath(token) } });
     await h.db.product.create({
@@ -262,15 +262,16 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
     call('search/route.ts GET', 200, (_me, other) => ({ query: `q=${secretName(other)}` })),
     call('account/route.ts GET', 200),
     call('account/export/route.ts GET', 200),
-    // The own photo is served to its owner; the family does not open it to a member.
+    // The photo of a person is not closed to the family: a present member sees it next to the actions.
     call('account/photo/[token]/route.ts GET', 200, (me) => ({
       params: { token: photoToken(me) },
     })),
-    call('account/photo/[token]/route.ts GET', 404, (_me, other) => ({
+    call('account/photo/[token]/route.ts GET', 200, (_me, other) => ({
       params: { token: photoToken(other) },
     })),
     call('family/route.ts GET', 200),
     call('family/lists/route.ts GET', 200),
+    call('family/journal/route.ts GET', 200),
     call('family/search/route.ts GET', 200, (_me, other) => ({ query: `q=${secretName(other)}` })),
     // The private product of nobody enters a family list, the own one included.
     call('family/lists/[listId]/items/route.ts POST', 404, (_me, other) => ({
@@ -323,7 +324,7 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { items: draftItems } = (await familyApi(other).list(drafts[other].list)).body.list;
     const secrets = new RegExp(
-      `(СЕКРЕТ|SECRET)-${other}|"${other}-|${drafts[other].list}|${draftItems[0].id}|${other}@|${photoToken(other)}`
+      `(СЕКРЕТ|SECRET)-${other}|"${other}-|${drafts[other].list}|${draftItems[0].id}|${other}@`
     );
     const before = rowsOf(await h.stateOf(), other);
     for (const { route, status, run } of calls) {
@@ -337,6 +338,8 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
       // The import repeats the line the caller typed; everything else shows nothing at all.
       const typed = route.startsWith('lists/import-text');
       expect(text, route).not.toMatch(typed ? new RegExp(`"${other}-|${other}@`) : secrets);
+      // The path of a photo carries its token: only the family gets it, and no other answer.
+      if (!route.startsWith('family/')) expect(text, route).not.toContain(photoToken(other));
       expect(rowsOf(await h.stateOf(), other), route).toEqual(before);
     }
     quiet.mockRestore();

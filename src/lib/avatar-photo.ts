@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { photoPath } from '@/lib/avatars';
+import { familyListsEnabled } from '@/lib/family/switch';
 import { prisma } from '@/lib/prisma';
 
 // The rule of an own photo (AGE-2111): a user has at most one row in `user_avatar_photos`, and
@@ -49,12 +50,20 @@ export async function replaceImage(
 }
 
 /**
- * The photo with this token, if it belongs to this account and is its picture now. All of it is one
- * question. A row that lost its reference, for example while an older version ran, is not shown.
+ * The photo with this token, if it is the picture of its owner now and the viewer may see it: the
+ * owner, and while the family lists are on (AGE-2097) everybody who is in the same family now. All
+ * of it is one statement, so a person who leaves while it waits gets nothing. A row that lost its
+ * reference, for example while an older version ran, is not shown.
  */
-export async function readAvatarPhoto(userId: string, token: string) {
+export async function readAvatarPhoto(viewerId: string, token: string) {
+  const isShown = { isGuest: false, image: photoPath(token) };
+  const own = { userId: viewerId, user: isShown };
+  const viewer = { userId: viewerId, user: { isGuest: false } };
+  const ofFamily = {
+    user: { ...isShown, familyMembership: { family: { members: { some: viewer } } } },
+  };
   const photo = await prisma.userAvatarPhoto.findFirst({
-    where: { token, userId, user: { isGuest: false, image: photoPath(token) } },
+    where: { token, ...(familyListsEnabled() ? { OR: [own, ofFamily] } : own) },
     select: { bytes: true },
   });
   return photo?.bytes ?? null;

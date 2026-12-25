@@ -66,8 +66,8 @@ export function isPhotoPath(image: string | null | undefined): image is string {
 }
 
 /**
- * The `image` for every answer except the profile of its owner. The path of a photo has its token,
- * so it goes to the page that shows the photo and nowhere else.
+ * The `image` for every answer except the profile of its owner and the answers of the family. The
+ * path of a photo has its token, so it goes to the pages that show the photo and nowhere else.
  */
 export function imageWithoutPhoto(image: string | null | undefined): string | null {
   return isPhotoPath(image) ? null : (image ?? null);
