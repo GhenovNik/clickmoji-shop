@@ -103,13 +103,21 @@ except that an old address of a family list says that the family lists are not a
    family and that only its members see it, then the product goes to the list, and its creator may ask for a picture.
    A product of the family has a basket in its row of the search. It asks first: the product disappears for the whole
    family, and the lists keep its name without the picture. Any member can do this
-5. "Publish for the family" shows the list to everybody. Any member adds, notes, marks and removes; the page of the
+5. "Publish for the family" asks who will buy. The whole family is chosen at first, so one more press publishes; the
+   author can choose one member instead, also the own person. A family of one is not asked. The chosen buyer stands on
+   the card and on the page of the list; it is not changed later. When that person has just left, the window stays,
+   says so and chooses nobody. The list is shown to everybody in each case. Any member adds, notes, marks and removes; the page of the
    other follows within a few seconds
 6. "Complete" says how much is bought and by whom, and asks. A completed list is read only and stays with the family.
    "Buy again" makes a new draft from it
 7. Leaving and removing a member say what is lost and ask. The person loses the family lists at once, also on an open
    page. Deleting the account asks the same question; for the last member it names the end of the family
-8. Under the members the sheet has the journal: who did what and when with the shared lists, the newest first, under
+8. Two events make a notification in the app: a published list, for the chosen buyer or else for all others, and a completed
+   one, for its author and the chosen buyer, with the count and who bought how many. Nobody is notified of an own
+   action. The number of unread ones stands in the row "My family", beside the number of members, and the notifications are
+   at the top of the sheet. One that was on the screen is read; when that cannot be saved it stays and is tried
+   again. A read one stays for a day. A press opens its list
+9. Under the members the sheet has the journal: who did what and when with the shared lists, the newest first, under
    "Today", "Yesterday" and dates in the time of the device. "Show earlier" adds a page. The names of products are in
    the language of the screen. A deleted product is an entry too. Members have their own picture or photo there; a person who left keeps the name and has a
    character, a deleted account has neither. After leaving, neither the journal nor the photos open

@@ -26,6 +26,7 @@ import {
 import type { FamilyView } from '@/lib/family/membership';
 import { FAMILY_NAME_MAX_LENGTH, invitationLink, invitationToken } from '@/lib/family/protocol';
 import FamilyJournal from './FamilyJournal';
+import FamilyNotifications from './FamilyNotifications';
 
 type Member = FamilyView['members'][number];
 type View = 'main' | 'create' | 'join' | 'invite' | 'leave' | { remove: Member };
@@ -148,6 +149,7 @@ function Members({ family, onOpen }: { family: FamilyView; onOpen: (view: View) 
 
   return (
     <div className="space-y-4">
+      <FamilyNotifications membership={family.membership} />
       <section aria-labelledby="family-members">
         <h3 id="family-members" className="mb-1 font-heading text-[1.0625rem] font-bold">
           {t('members')}

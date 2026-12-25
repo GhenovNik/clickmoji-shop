@@ -22,6 +22,8 @@ export const FAMILY_ERROR_STATUS = {
   LIST_COMPLETED: 409,
   LIST_NOT_COMPLETED: 409,
   PRODUCT_NOT_FOUND: 404,
+  // One answer for a person who is unknown, has left or is in another family.
+  BUYER_NOT_FOUND: 404,
   VARIANT_MISMATCH: 400,
   INVALID_REQUEST: 400,
   FAMILY_FAILED: 500,
@@ -43,6 +45,7 @@ export const FAMILY_ERROR_TEXT = {
   LIST_COMPLETED: 'listCompleted',
   LIST_NOT_COMPLETED: 'listNotCompleted',
   PRODUCT_NOT_FOUND: 'productNotFound',
+  BUYER_NOT_FOUND: 'buyerNotFound',
   VARIANT_MISMATCH: 'variantMismatch',
   INVALID_REQUEST: 'invalid',
   FAMILY_FAILED: 'failed',

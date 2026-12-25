@@ -11,6 +11,13 @@ export type FamilyActor = { id: string | null; name: string | null; image: strin
 
 export const nobody: FamilyActor = { id: null, name: null, image: null };
 
+/** The same for a reader who may be that person. */
+export type SeenPerson = FamilyActor & { me: boolean };
+
+export const seenBy =
+  (userId: string) =>
+  (found: FamilyActor | null): SeenPerson => ({ ...(found ?? nobody), me: found?.id === userId });
+
 /**
  * The one rule of names and pictures for every answer of the family. The statement around it reads
  * the membership of the caller as `me`, so the rule holds for the moment of the read. SQL null when

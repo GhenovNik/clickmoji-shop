@@ -165,7 +165,7 @@ export function openFamilyDatabase() {
    * committed before it goes on.
    */
   async function whileWaiting<T>(
-    table: 'family_events' | 'user_avatar_photos',
+    table: 'family_events' | 'family_notifications' | 'user_avatar_photos',
     change: (tx: Prisma.TransactionClient) => Promise<unknown>,
     read: () => Promise<T>
   ): Promise<T> {
@@ -334,10 +334,11 @@ export function familyApi(userId: string, membership?: string) {
       call(async () =>
         (await import('@/app/api/family/lists/[listId]/route')).DELETE(req('DELETE'), list(listId))
       ),
-    publish: (listId: string) =>
+    /** Without a second argument the request has no body, as before there was a buyer. */
+    publish: (listId: string, assigneeId?: unknown) =>
       call(async () =>
         (await import('@/app/api/family/lists/[listId]/publish/route')).POST(
-          req('POST'),
+          req('POST', assigneeId === undefined ? undefined : { assigneeId }),
           list(listId)
         )
       ),
@@ -400,6 +401,12 @@ export function familyApi(userId: string, membership?: string) {
           req('DELETE'),
           params({ productId })
         )
+      ),
+    notifications: () =>
+      call(async () => (await import('@/app/api/family/notifications/route')).GET(req('GET'))),
+    markRead: (ids: unknown) =>
+      call(async () =>
+        (await import('@/app/api/family/notifications/read/route')).POST(req('POST', { ids }))
       ),
     /** The page that begins after `before`, exactly as the address has it. */
     journal: (before?: string) =>

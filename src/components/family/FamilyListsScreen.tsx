@@ -14,6 +14,7 @@ import type { FamilyListSummary } from '@/lib/family/lists';
 import { FAMILY_LISTS_PATH } from '@/lib/family/protocol';
 import FamilyNotice from './FamilyNotice';
 import FamilySwitchTabs from './FamilySwitchTabs';
+import { useBuyerText } from './actor';
 
 const GRID =
   'grid grid-cols-2 @max-[15rem]:grid-cols-1 xs:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4';
@@ -28,6 +29,7 @@ export default function FamilyListsScreen() {
   const lists = useFamilyLists(family?.membership ?? null);
   const refuse = useFamilyRefusal();
   const errorText = useFamilyErrorText();
+  const buyerText = useBuyerText();
   const [showCreateModal, setShowCreateModal] = useState(false);
 
   if (!allowed || family === null) {
@@ -70,6 +72,7 @@ export default function FamilyListsScreen() {
           ? t('lists.draft')
           : t('lists.progress', { bought: list.boughtCount, total: list.itemCount })
       }
+      note={list.assignee ? buyerText(list.assignee) : undefined}
       onDelete={list.canDelete ? deleteList : undefined}
     />
   );

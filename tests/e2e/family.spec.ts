@@ -118,6 +118,14 @@ async function shoot(page: Page, name: string, fullPage = false) {
   });
 }
 
+/** The row of the account page that opens the sheet of the family. */
+const familyRowOf = (page: Page, t: Pick<Messages, 'family'>) =>
+  page.getByRole('button', { name: t.family.sheet.title });
+const unreadText = (t: Pick<Messages, 'family'>, count: number) =>
+  t.family.notifications.unread.replace('{count}', String(count));
+const noticesOf = (page: Page, t: Pick<Messages, 'family'>) =>
+  page.getByRole('dialog').getByRole('region', { name: t.family.notifications.title });
+
 /** A picture nobody took: it stands for the own photo of an invented person. */
 const inventedPhoto = () =>
   sharp(
@@ -298,15 +306,44 @@ for (const locale of ['ru', 'en', 'es'] as const) {
     await expect(b.getByText(listName)).toHaveCount(0);
     expect((await b.request.get(`/api/family/lists/${listId}`)).status()).toBe(404);
     await a.getByRole('button', { name: t.family.list.publish }).click();
+    const who = a.getByRole('dialog', { name: t.family.buyer.title });
+    await expect(who.getByRole('radio', { name: t.family.buyer.everyone })).toBeChecked();
+    await expect(who.getByRole('radio')).toHaveCount(3);
+    await who.getByRole('radio', { name: buyerName, exact: true }).check();
+    await step(a, '09-who-will-buy');
+    await who.getByRole('button', { name: t.family.list.publish }).click();
     const progress = (bought: number) => count(t.family.lists.progress, { bought, total: 7 });
     await expect(a.getByText(progress(0))).toBeVisible();
+    await expect(a.getByText(count(t.family.buyer.chosen, { name: buyerName }))).toBeVisible();
+    await step(a, '09-published-with-buyer');
     const card = b.getByRole('link', { name: listName });
     await expect(card).toBeVisible({ timeout: 10_000 });
     await expect(card).toContainText(progress(0));
+    await expect(card).toContainText(t.family.buyer.chosenYou);
     await step(b, '09-family-lists');
 
+    // --- The buyer sees the number and the notification, and opens the list from it.
+    await b.goto('/account');
+    await expect(familyRowOf(b, t)).toHaveAccessibleName(new RegExp(unreadText(t, 1)));
+    await expect(familyRowOf(b, t)).toHaveAccessibleName(
+      new RegExp(count(t.family.sheet.count, { count: 2 }))
+    );
+    await step(b, '09-unread-number');
+    await familyRowOf(b, t).click();
+    const told = noticesOf(b, t).getByRole('link');
+    await expect(told).toHaveCount(1);
+    await expect(told).toContainText(
+      count(t.family.journal.other.list_published, { name: authorName })
+    );
+    await expect(told).toContainText(t.family.buyer.chosenYou);
+    await expect
+      .poll(() => db.familyNotification.count({ where: { listId, readAt: { not: null } } }))
+      .toBe(1);
+    await step(b, '09-notification');
+    await told.click();
+    await expect(b).toHaveURL(listUrl);
+
     // --- The other member buys six of seven; the author watches without a reload.
-    await card.click();
     await expect(rows(b)).toHaveCount(7);
     await expect(b.getByText(note)).toBeVisible();
     for (let bought = 1; bought <= 6; bought += 1) {
@@ -343,6 +380,12 @@ for (const locale of ['ru', 'en', 'es'] as const) {
 
     // --- The other member takes an own photo; the avatar sheet says who sees it.
     await b.goto('/account');
+    await expect(familyRowOf(b, t)).toHaveAccessibleName(
+      new RegExp(count(t.family.sheet.count, { count: 2 }))
+    );
+    await b.waitForLoadState('networkidle');
+    await expect(familyRowOf(b, t)).not.toHaveAccessibleName(new RegExp(unreadText(t, 1)));
+    await step(b, '13-number-is-gone');
     await b.getByRole('button', { name: t.account.avatar.change }).click();
     await expect(b.getByRole('dialog').getByText(t.family.avatar.visible)).toBeVisible();
     await b.getByRole('dialog').getByText(t.family.avatar.visible).scrollIntoViewIfNeeded();
@@ -351,6 +394,24 @@ for (const locale of ['ru', 'en', 'es'] as const) {
     expect(saved.status()).toBe(200);
     const photo: string = (await saved.json()).user.image;
     expect(photo).toMatch(/^\/api\/account\/photo\//);
+
+    // --- The author is told of the end, with the count and the buyers.
+    await a.goto('/account');
+    await expect(familyRowOf(a, t)).toHaveAccessibleName(new RegExp(unreadText(t, 1)));
+    await familyRowOf(a, t).click();
+    const ended = noticesOf(a, t).getByRole('link');
+    await expect(ended).toHaveCount(1);
+    await expect(ended).toContainText(
+      count(t.family.journal.other.list_completed, { name: buyerName })
+    );
+    await expect(ended).toContainText(progress(6));
+    await expect(ended).toContainText(`${buyerName}: 6`);
+    await expect(ended).toHaveAttribute('href', `/lists/family/${listId}`);
+    await step(a, '14-notification-of-the-end');
+    await expect
+      .poll(() => db.familyNotification.count({ where: { listId, readAt: null } }))
+      .toBe(0);
+    expect(await db.familyNotification.count({ where: { listId } })).toBe(2);
 
     // --- The journal: who did what and when, the newest first, with the photo of the buyer.
     const openJournal = async (page: Page) => {
@@ -674,13 +735,18 @@ for (const locale of ['ru', 'en', 'es'] as const) {
 }
 
 /** A family of both with one list of each kind, all names as long as they may be. */
-async function longFamily(db: PrismaClient, author: Person, other: Person): Promise<Family> {
+async function longFamily(
+  db: PrismaClient,
+  author: Person,
+  other: Person,
+  buyer?: Person
+): Promise<Family> {
   const { variant, batches } = await chooseProducts(db);
   const products = [variant.product, ...batches.flatMap((batch) => batch.products)];
   const { id: familyId } = await db.family.create({
     data: { name: 'Семья-с-очень-длинным-названием-которое-не-помещается-в-строку'.slice(0, 60) },
   });
-  for (const [index, { id: userId }] of [author, other].entries()) {
+  for (const [index, { id: userId }] of [author, other, ...(buyer ? [buyer] : [])].entries()) {
     await db.familyMember.create({
       data: { familyId, userId, joinedAt: new Date(Date.now() - 60_000 + index) },
     });
@@ -694,6 +760,7 @@ async function longFamily(db: PrismaClient, author: Person, other: Person): Prom
         publishedAt,
         completedAt,
         completedById: completedAt && other.id,
+        assigneeId: publishedAt && buyer?.id,
         items: {
           create: products.map((product, index) => ({
             productId: product.id,
@@ -731,12 +798,33 @@ async function longFamily(db: PrismaClient, author: Person, other: Person): Prom
       };
     }),
   });
-  return {
+  const lists = {
     familyId,
     draft: await listOf(null, null),
     published: await listOf(new Date(), null),
     completed: await listOf(new Date(), new Date()),
   };
+  const told = { recipientId: author.id, actorId: other.id };
+  await db.familyNotification.createMany({
+    data: [
+      { ...told, listId: lists.published, event: 'list_published' },
+      {
+        ...told,
+        listId: lists.completed,
+        event: 'list_completed',
+        data: {
+          total: 7,
+          bought: 6,
+          buyers: [
+            { userId: buyer?.id ?? null, count: 3 },
+            { userId: other.id, count: 2 },
+            { userId: author.id, count: 1 },
+          ],
+        },
+      },
+    ],
+  });
+  return lists;
 }
 
 for (const locale of ['ru', 'en', 'es'] as const) {
@@ -744,7 +832,8 @@ for (const locale of ['ru', 'en', 'es'] as const) {
     const t = messagesOf(locale);
     const author = await createPerson(db, 'Константинопольскаяанастасия'.repeat(3).slice(0, 80));
     const other = await createPerson(db, null);
-    const lists = await longFamily(db, author, other);
+    const buyer = await createPerson(db, 'Александраекатерининская'.repeat(4).slice(0, 80));
+    const lists = await longFamily(db, author, other, buyer);
     const context = await openBrowser(browser, locale);
     await signIn(context, author);
     const page = await context.newPage();
@@ -752,21 +841,33 @@ for (const locale of ['ru', 'en', 'es'] as const) {
     const dialog = page.getByRole('dialog');
     const at = (path: string, ready: string) => async () => {
       await page.goto(path);
-      await expect(page.getByText(ready).first()).toBeVisible();
+      await expect(main.getByText(ready, { exact: true })).toBeVisible();
     };
     const openSheet = async () => {
       await page.goto('/account');
       await page.getByRole('button', { name: t.family.sheet.title }).click();
       await expect(dialog.getByText(t.family.sheet.privacy)).toBeVisible();
+      await expect(noticesOf(page, t).getByRole('link')).toHaveCount(2);
     };
     const press = (name: string) => dialog.getByRole('button', { name, exact: true }).click();
     const screens: [string, Locator, () => Promise<void>][] = [
       ['lists', main, at('/lists/family', t.family.lists.completed)],
       ['personal', main, at('/lists', t.family.lists.personal)],
       ['draft', main, at(`/lists/family/${lists.draft}`, t.family.list.draftHint)],
+      [
+        'publish',
+        dialog,
+        async () => {
+          await at(`/lists/family/${lists.draft}`, t.family.list.draftHint)();
+          await main.getByRole('button', { name: t.family.list.publish }).click();
+          await expect(dialog.getByRole('radio')).toHaveCount(4);
+          await dialog.getByRole('radio', { name: buyer.name!, exact: true }).check();
+          await shoot(page, `layout-publish-${locale}-375-text100`);
+        },
+      ],
       ['published', main, at(`/lists/family/${lists.published}`, t.family.list.complete)],
       ['completed', main, at(`/lists/family/${lists.completed}`, t.family.list.readOnly)],
-      ['account', main, at('/account', t.family.sheet.title)],
+      ['account', main, at('/account', unreadText(t, 2))],
       ['sheet', dialog, openSheet],
       [
         'journal',
@@ -818,7 +919,7 @@ for (const locale of ['ru', 'en', 'es'] as const) {
         dialog,
         async () => {
           await openSheet();
-          await dialog.locator('li button').click();
+          await dialog.locator('li button').first().click();
           await expect(dialog.getByRole('button', { name: t.family.remove.submit })).toBeEnabled();
         },
       ],
@@ -854,6 +955,12 @@ for (const locale of ['ru', 'en', 'es'] as const) {
               .evaluate((node) => node.scrollIntoView({ block: 'start' }));
           if (name === 'avatar')
             await dialog.getByText(t.family.avatar.visible).scrollIntoViewIfNeeded();
+          if (name === 'sheet')
+            await noticesOf(page, t).evaluate((node) => node.scrollIntoView({ block: 'start' }));
+          if (name === 'publish')
+            await dialog
+              .getByRole('radio', { checked: true })
+              .evaluate((node) => node.scrollIntoView({ block: 'center' }));
           if (width !== 375 || scale === 200)
             await shoot(page, `layout-${name}-${locale}-${width}-text${scale}`, scope === main);
         }
@@ -882,6 +989,19 @@ test('the list is published, bought and completed by the keyboard alone', async 
     await page.keyboard.press('Enter');
   };
   await enter(page.getByRole('button', { name: t.family.list.publish }));
+  const who = page.getByRole('dialog', { name: t.family.buyer.title });
+  await expect(who).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(who).toHaveCount(0);
+  await expect(page.getByRole('button', { name: t.family.list.publish })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await who.getByRole('radio', { name: t.family.buyer.everyone }).focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(who.getByRole('radio', { name: 'Boris', exact: true })).toBeChecked();
+  await page.keyboard.press('Tab');
+  await expect(who.getByRole('button', { name: t.family.list.publish })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText(t.family.buyer.chosen.replace('{name}', 'Boris'))).toBeVisible();
   const complete = page.getByRole('button', { name: t.family.list.complete, exact: true });
   await expect(complete).toBeVisible();
   await enter(page.locator('[data-testid="shopping-item"] button[aria-pressed="false"]').first());
@@ -900,6 +1020,121 @@ test('the list is published, bought and completed by the keyboard alone', async 
   await enter(dialog.getByRole('button', { name: t.family.list.complete, exact: true }));
   await expect(page.getByText(t.family.list.readOnly)).toBeVisible();
   await context.close();
+});
+
+test('of three only the chosen buyer is told, and a person who has left cannot be chosen', async ({
+  browser,
+  db,
+}) => {
+  const t = messagesOf('ru');
+  const { product } = (await chooseProducts(db)).variant;
+  const people = [
+    await createPerson(db, 'Анна'),
+    await createPerson(db, 'Борис'),
+    await createPerson(db, 'Вера'),
+  ];
+  const [author, buyer, third] = people;
+  const { id: familyId } = await db.family.create({ data: { name: 'Дом у реки' } });
+  for (const [index, { id: userId }] of people.entries()) {
+    await db.familyMember.create({
+      data: { familyId, userId, joinedAt: new Date(Date.now() - 60_000 + index) },
+    });
+  }
+  const draft = async (name: string) =>
+    (
+      await db.familyList.create({
+        data: {
+          familyId,
+          authorId: author.id,
+          name,
+          items: { create: { productId: product.id, productName: product.name } },
+        },
+      })
+    ).id;
+  const [first, second] = [await draft('На ужин'), await draft('На дачу')];
+  const pages = [];
+  for (const person of people) {
+    const context = await openBrowser(browser, 'ru');
+    await signIn(context, person);
+    pages.push(await context.newPage());
+  }
+  const [a, b, c] = pages;
+  const told = async (listId: string) =>
+    (
+      await db.familyNotification.findMany({ where: { listId }, orderBy: { createdAt: 'asc' } })
+    ).map(({ event, recipientId }) => [event, people.find(({ id }) => id === recipientId)?.name]);
+  const unread = async (page: Page, count: number) => {
+    await page.goto('/account');
+    await expect(familyRowOf(page, t)).toHaveAccessibleName(/Участников: 3/);
+    await page.waitForLoadState('networkidle');
+    if (count > 0) {
+      await expect(familyRowOf(page, t)).toHaveAccessibleName(new RegExp(unreadText(t, count)));
+    } else {
+      await expect(familyRowOf(page, t)).not.toHaveAccessibleName(/Новых уведомлений/);
+    }
+  };
+  const who = a.getByRole('dialog', { name: t.family.buyer.title });
+  const publish = who.getByRole('button', { name: t.family.list.publish });
+  const openWindow = async (listId: string) => {
+    await a.goto(`/lists/family/${listId}`);
+    await a.getByRole('button', { name: t.family.list.publish }).click();
+    await expect(who.getByRole('radio')).toHaveCount(4);
+  };
+
+  // --- For Boris: he is told, the third member only sees the list.
+  await openWindow(first);
+  await who.getByRole('radio', { name: 'Борис', exact: true }).check();
+  await publish.click();
+  await expect(a.getByText('Покупатель: Борис')).toBeVisible();
+  expect(await told(first)).toEqual([['list_published', 'Борис']]);
+  await unread(a, 0);
+  await unread(b, 1);
+  await unread(c, 0);
+  await c.goto('/lists/family');
+  await expect(c.getByRole('link', { name: 'На ужин' })).toContainText('Покупатель: Борис');
+
+  // --- The third member completes it: the author and the buyer are told, once each.
+  await c.goto(`/lists/family/${first}`);
+  await c.locator('[data-testid="shopping-item"] button[aria-pressed="false"]').click();
+  await c.getByRole('button', { name: t.family.list.complete, exact: true }).click();
+  await c.getByRole('dialog').getByRole('button', { name: t.family.list.complete }).click();
+  await expect(c.getByText(t.family.list.readOnly)).toBeVisible();
+  const [, ...ended] = await told(first);
+  expect(ended.sort()).toEqual([
+    ['list_completed', 'Анна'],
+    ['list_completed', 'Борис'],
+  ]);
+  await unread(a, 1);
+  await unread(b, 2);
+  await unread(c, 0);
+
+  // --- The chosen person leaves while the window is open: nothing is published, it stays open.
+  const membership = (await (await c.request.get('/api/family')).json()).family.membership;
+  const leave = (data: object) =>
+    c.request.post('/api/family/leave', { headers: { 'x-family-membership': membership }, data });
+  const { consent } = await (await leave({})).json();
+  await openWindow(second);
+  await who.getByRole('radio', { name: 'Вера', exact: true }).check();
+  // Right after an answer about the members, so the press comes before the next one.
+  await a.waitForResponse((answer) => new URL(answer.url()).pathname === '/api/family');
+  const left = await leave({ consent });
+  expect(left.ok(), await left.text()).toBe(true);
+  const refusal = a.waitForResponse((answer) => answer.url().endsWith(`${second}/publish`));
+  await publish.click();
+  expect((await (await refusal).json()).code).toBe('BUYER_NOT_FOUND');
+  await expect(who.getByRole('alert')).toHaveText(t.family.errors.buyerNotFound);
+  await expect(who.getByRole('radio')).toHaveCount(3);
+  await expect(who.getByRole('radio', { checked: true })).toHaveCount(0);
+  await expect(publish).toBeDisabled();
+  await shoot(a, '375-ru-28-buyer-has-left');
+  expect((await db.familyList.findUniqueOrThrow({ where: { id: second } })).publishedAt).toBeNull();
+  expect(await told(second)).toEqual([]);
+  await who.getByRole('radio', { name: t.family.buyer.everyone }).check();
+  await publish.click();
+  await expect(who).toHaveCount(0);
+  await expect(a.getByText(/Покупатель/)).toHaveCount(0);
+  expect(await told(second)).toEqual([['list_published', 'Борис']]);
+  for (const page of pages) await page.context().close();
 });
 
 test('a removed member loses the open list at once, and the account asks before its deletion', async ({
@@ -972,7 +1207,9 @@ test('the switch is off: the address of a family list adds nothing to a personal
   });
   const card = page.getByTestId('products-grid').getByRole('button').first();
   const refused = async () => {
-    await expect(page.getByText(t.family.errors.off)).toBeVisible();
+    // A streamed page is for a moment in the document twice: Next keeps the part that came later in a
+    // hidden element beside `main` until it takes its place.
+    await expect(page.getByRole('main').getByText(t.family.errors.off)).toBeVisible();
     await page.waitForLoadState('networkidle');
     await expect(card).toHaveCount(0);
     await expect(page.getByRole('main').getByRole('textbox')).toHaveCount(0);
@@ -1017,7 +1254,7 @@ test('the switch is off: no trace on the screens, 503, and the family stays', as
   const stored = () =>
     db.family.findUniqueOrThrow({
       where: { id: lists.familyId },
-      include: { members: true, lists: { include: { items: true } } },
+      include: { members: true, lists: { include: { items: true, notifications: true } } },
     });
   const before = await stored();
 
@@ -1044,7 +1281,14 @@ test('the switch is off: no trace on the screens, 503, and the family stays', as
     expect((await page.goto(address))?.status(), address).toBe(404);
   }
   expect(asked).toEqual([]);
-  for (const address of ['', '/lists', `/lists/${lists.published}`, '/journal', '/search?q=a']) {
+  for (const address of [
+    '',
+    '/lists',
+    `/lists/${lists.published}`,
+    '/journal',
+    '/notifications',
+    '/search?q=a',
+  ]) {
     const answer = await context.request.get(`/api/family${address}`);
     expect([answer.status(), (await answer.json()).code], address).toEqual([503, 'FAMILY_OFF']);
   }
@@ -1056,6 +1300,8 @@ test('the switch is off: no trace on the screens, 503, and the family stays', as
   const again = await on.newPage();
   await again.goto(`/lists/family/${lists.published}`);
   await expect(again.getByTestId('shopping-item')).toHaveCount(7);
+  await again.goto('/account');
+  await expect(familyRowOf(again, t)).toHaveAccessibleName(new RegExp(unreadText(t, 2)));
   await context.close();
   await on.close();
 });

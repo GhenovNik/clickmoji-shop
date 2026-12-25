@@ -1,6 +1,16 @@
 'use client';
 
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { familyKeys } from '@/lib/query-keys';
 
 const FamilySwitchContext = createContext<{
   enabled: boolean;
@@ -27,6 +37,13 @@ export function FamilySwitchProvider({
 }) {
   const [refused, setRefused] = useState(false);
   const turnOff = useCallback(() => setRefused(true), []);
+  const client = useQueryClient();
+  // Here and not in the family part: that has left the screen by now and can clear nothing.
+  useEffect(() => {
+    if (!refused) return;
+    void client.cancelQueries({ queryKey: familyKeys.data });
+    client.removeQueries({ queryKey: familyKeys.data });
+  }, [client, refused]);
   const value = useMemo(
     () => ({ enabled: enabled && !refused, refused, turnOff }),
     [enabled, refused, turnOff]

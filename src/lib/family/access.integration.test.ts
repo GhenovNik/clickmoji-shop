@@ -137,6 +137,17 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
       drafts[id] = { list, item: items[0].id };
     }
     shared = await makeList('anna', 'Общий', ['pear']);
+    // One notification for each; the text of its data stands for what only the reader may know.
+    await h.db.familyNotification.deleteMany();
+    await h.db.familyNotification.createMany({
+      data: ['anna', 'boris'].map((id) => ({
+        id: `${id}-notification`,
+        recipientId: id,
+        listId: shared,
+        event: 'list_completed',
+        data: { bought: 1, total: 1, buyers: [{ userId: `СЕКРЕТ-${id}`, count: 1 }] },
+      })),
+    });
     // Old rows of the caller may point at a private product of somebody else.
     for (const [id, other] of [
       ['anna', 'boris'],
@@ -273,6 +284,11 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
     call('family/route.ts GET', 200),
     call('family/lists/route.ts GET', 200),
     call('family/journal/route.ts GET', 200),
+    call('family/notifications/route.ts GET', 200),
+    // The answer is the same for an id of nobody; the row of the other person stays unread.
+    call('family/notifications/read/route.ts POST', 200, (_me, other) => ({
+      body: { ids: [`${other}-notification`] },
+    })),
     call('family/search/route.ts GET', 200, (_me, other) => ({ query: `q=${secretName(other)}` })),
     // The private product of nobody enters a family list, the own one included.
     call('family/lists/[listId]/items/route.ts POST', 404, (_me, other) => ({
@@ -288,6 +304,10 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
         ['family/lists/[listId]/route.ts GET', draft],
         ['family/lists/[listId]/route.ts DELETE', draft],
         ['family/lists/[listId]/publish/route.ts POST', draft],
+        [
+          'family/lists/[listId]/publish/route.ts POST',
+          (me: string, other: string) => ({ ...draft(me, other), body: { assigneeId: me } }),
+        ],
         ['family/lists/[listId]/complete/route.ts POST', draft],
         ['family/lists/[listId]/again/route.ts POST', draft],
         ['family/lists/[listId]/items/[itemId]/route.ts DELETE', draftItem],
@@ -568,11 +588,18 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
 
     it('is read by every request, and everything is there again after it is on', async () => {
       const anna = familyApi('anna');
-      const before = [await anna.family(), await anna.lists(), await anna.list(shared)];
+      const answers = async () => [
+        await anna.family(),
+        await anna.lists(),
+        await anna.list(shared),
+        await anna.notifications(),
+      ];
+      const before = await answers();
       vi.stubEnv('FAMILY_LISTS_ENABLED', '0');
       expect((await anna.family()).status).toBe(503);
       vi.stubEnv('FAMILY_LISTS_ENABLED', '1');
-      expect([await anna.family(), await anna.lists(), await anna.list(shared)]).toEqual(before);
+      expect(await answers()).toEqual(before);
+      expect(before[3].body.unread).toBe(1);
     });
 
     it('leaves the personal routes as they are', async () => {

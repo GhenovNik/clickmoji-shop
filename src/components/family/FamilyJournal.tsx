@@ -2,15 +2,13 @@
 
 import { useEffect, useRef } from 'react';
 import { useFormatter, useLocale, useTranslations } from 'next-intl';
-import { UserRound } from 'lucide-react';
 import { SheetButton, SheetError } from '@/components/account/AccountSheet';
-import { Avatar } from '@/components/ui/Avatar';
 import LoadFailed from '@/components/ui/LoadFailed';
 import { useFamilyJournal } from '@/hooks/family/useFamilyJournal';
 import type { Locale } from '@/i18n/config';
 import { localizedNamePair } from '@/lib/catalog-name';
 import type { FamilyJournalEntry } from '@/lib/family/journal';
-import { useActorName } from './useActorName';
+import { ActorPicture, useActorName } from './actor';
 
 const midnight = (at: number, daysBefore = 0) => {
   const date = new Date(at);
@@ -134,14 +132,7 @@ function JournalRow({ entry }: { entry: FamilyJournalEntry }) {
       tabIndex={-1}
       className="flex min-h-14 items-center gap-[12px] py-[13px] focus:outline-none"
     >
-      {person?.id ? (
-        <Avatar userId={person.id} image={person.image} />
-      ) : (
-        // Nobody to show: the account is gone, or the event names no person.
-        <span className="flex size-[44px] shrink-0 items-center justify-center rounded-full bg-slate-100 text-muted-foreground">
-          <UserRound size={20} aria-hidden="true" />
-        </span>
-      )}
+      <ActorPicture actor={person} />
       <span className="min-w-0 flex-1 leading-snug">
         <b className="block hyphens-none">{text}</b>
         <small className="block text-[0.875rem] text-muted-foreground">
