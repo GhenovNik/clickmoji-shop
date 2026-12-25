@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createRecoveryVerificationToken } from '@/lib/auth-tokens';
 import { isEmailVerificationRequired, sendVerificationEmail } from '@/lib/email';
 import { isGuestEmail } from '@/lib/guest';
+import { returnPath } from '@/lib/return-path';
 import {
   checkRateLimit,
   getClientIp,
@@ -20,7 +21,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ message: t('api.auth.verificationNotRequired') });
     }
 
-    const { email } = await request.json();
+    const { email, callbackUrl } = await request.json();
     const normalizedEmail = normalizeEmail(email || '');
     const ip = getClientIp(request);
 
@@ -53,7 +54,7 @@ export async function POST(request: Request) {
     const delivery = await createRecoveryVerificationToken(normalizedEmail);
     if (delivery) {
       try {
-        await sendVerificationEmail({ ...delivery, locale });
+        await sendVerificationEmail({ ...delivery, locale, returnTo: returnPath(callbackUrl) });
       } catch (sendError) {
         // The answer must not depend on whether the account exists, so only the log tells them apart.
         // Errors of the email module carry no address or token; a stack is not needed here.

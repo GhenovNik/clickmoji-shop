@@ -2,6 +2,7 @@ import NextAuth, { type NextAuthOptions } from 'next-auth';
 import { decode } from 'next-auth/jwt';
 import type { NextRequest } from 'next/server';
 import { getAppBaseUrl } from '@/lib/app-url';
+import { redirectWithReturnPath, returnPathOfAuthUrl } from '@/lib/auth-return-path';
 import {
   authOptions,
   googleLinkAuthOptions,
@@ -33,10 +34,12 @@ import {
 import {
   expiredCookieHeader,
   guestUpgradeOAuthCookieNames,
+  guestUpgradeOAuthCookies,
   guestUpgradeStateCookieName,
   intentCookieHeader,
   oauthRoundTripCookieNames,
 } from '@/lib/guest-upgrade-oauth';
+import { withReturnPath } from '@/lib/return-path';
 
 /**
  * NextAuth routes (AGE-1667). The explicit guest upgrade uses the same Google provider and redirect
@@ -68,16 +71,24 @@ type UpgradeHandler = (request: NextRequest, context: RouteContext) => Promise<R
 const REGISTER_EXPIRED_PATH = '/register?upgrade=expired';
 
 /** A callback refusal: a redirect, as NextAuth's own callback refusals are. */
-function expiredRedirect(request: Request): Response {
-  return Response.redirect(new URL(REGISTER_EXPIRED_PATH, request.url), 302);
+function expiredRedirect(request: NextRequest, secure: boolean): Response {
+  const path = withReturnPath(REGISTER_EXPIRED_PATH, upgradeReturnPath(request, secure));
+  return Response.redirect(new URL(path, request.url), 302);
+}
+
+/** Where the person started this upgrade: the callback-url cookie of its own NextAuth instance. */
+function upgradeReturnPath(request: NextRequest, secure: boolean): string | null {
+  const { name } = guestUpgradeOAuthCookies(secure).callbackUrl;
+  return returnPathOfAuthUrl(request, request.cookies.get(name)?.value);
 }
 
 /**
  * A start refusal. The NextAuth client reads `url` from the JSON and navigates there; a redirect
  * would be followed by fetch and break its JSON read.
  */
-function expiredStartJson(request: Request): Response {
-  return Response.json({ url: new URL(REGISTER_EXPIRED_PATH, request.url).toString() });
+function expiredStartJson(request: Request, callbackUrl: string | null): Response {
+  const path = withReturnPath(REGISTER_EXPIRED_PATH, returnPathOfAuthUrl(request, callbackUrl));
+  return Response.json({ url: new URL(path, request.url).toString() });
 }
 
 function withCookies(response: Response, cookies: string[]): Response {
@@ -127,14 +138,15 @@ async function roundTripState(request: NextRequest, name: string): Promise<strin
 async function startGoogleUpgrade(
   request: NextRequest,
   context: RouteContext,
-  secure: boolean
+  secure: boolean,
+  callbackUrl: string | null
 ): Promise<Response> {
   const clearArm = expiredCookieHeader(GUEST_UPGRADE_ARM_COOKIE, secure);
   const arm = await readGuestUpgradeArm(request.cookies.get(GUEST_UPGRADE_ARM_COOKIE)?.value);
   const guest = await resolveRegistrationGuest(request);
   const options: NextAuthOptions | null = guestUpgradeAuthOptions(secure);
   if (!arm || !options || guest.kind !== 'guest' || guest.userId !== arm.guestUserId) {
-    return withCookies(expiredStartJson(request), [clearArm]);
+    return withCookies(expiredStartJson(request, callbackUrl), [clearArm]);
   }
 
   const upgrade = NextAuth(options) as UpgradeHandler;
@@ -143,7 +155,7 @@ async function startGoogleUpgrade(
 
   const state = await authorizationState(response);
   // No state in the authorization URL: no intent is set, so the start fails closed.
-  if (!state) return withCookies(expiredStartJson(request), [clearArm]);
+  if (!state) return withCookies(expiredStartJson(request, callbackUrl), [clearArm]);
 
   let value: string;
   try {
@@ -175,10 +187,15 @@ async function finishGoogleUpgrade(
     const cleared = belongsToThisAttempt
       ? guestUpgradeOAuthCookieNames(secure).map((name) => expiredCookieHeader(name, secure))
       : [];
-    return withCookies(expiredRedirect(request), cleared);
+    return withCookies(expiredRedirect(request, secure), cleared);
   }
 
-  const response = await upgrade(request, context);
+  const response = redirectWithReturnPath(
+    request,
+    await upgrade(request, context),
+    upgradeReturnPath(request, secure),
+    { skipErrorPages: true }
+  );
   const cleared = [...guestUpgradeOAuthCookieNames(secure), GUEST_UPGRADE_INTENT_COOKIE].map(
     (name) => expiredCookieHeader(name, secure)
   );
@@ -250,7 +267,7 @@ async function dispatch(request: NextRequest, context: RouteContext): Promise<Re
       return startGoogleLink(request, context, secure);
     }
     if (fields.get(GUEST_UPGRADE_START_FIELD) === GUEST_UPGRADE_START_VALUE) {
-      return startGoogleUpgrade(request, context, secure);
+      return startGoogleUpgrade(request, context, secure, fields.get('callbackUrl'));
     }
     return ordinaryHandler(request, context);
   }
@@ -266,16 +283,31 @@ async function dispatch(request: NextRequest, context: RouteContext): Promise<Re
     const upgradeState = await roundTripState(request, guestUpgradeStateCookieName(secure));
     const explicit =
       Boolean(requestState) && (intent?.state === requestState || upgradeState === requestState);
-    if (!explicit) return ordinaryHandler(request, context);
+    if (!explicit) return ordinarySignInResponse(request, context, secure);
 
     // Never the ordinary instance: without the upgrade instance, the explicit round trip is refused.
     const options = guestUpgradeAuthOptions(secure);
-    if (!options) return expiredRedirect(request);
+    if (!options) return expiredRedirect(request, secure);
     const upgrade = NextAuth(options) as UpgradeHandler;
     return finishGoogleUpgrade(request, context, upgrade, secure, intent?.state ?? null);
   }
 
+  if (request.method === 'GET') return ordinarySignInResponse(request, context, secure);
   return ordinaryHandler(request, context);
+}
+
+/** The ordinary instance; a refused sign-in opens /login with the address it started from. */
+async function ordinarySignInResponse(
+  request: NextRequest,
+  context: RouteContext,
+  secure: boolean
+) {
+  const cookie = request.cookies.get(`${secure ? '__Secure-' : ''}next-auth.callback-url`)?.value;
+  return redirectWithReturnPath(
+    request,
+    await ordinaryHandler(request, context),
+    returnPathOfAuthUrl(request, cookie)
+  );
 }
 
 export async function GET(request: NextRequest, context: RouteContext) {

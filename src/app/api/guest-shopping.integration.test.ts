@@ -131,7 +131,7 @@ describe.skipIf(!url)('server guest shopping on PostgreSQL', () => {
     await db.$disconnect();
   });
 
-  it('runs guest Start -> list -> add -> purchase -> history -> restore with funnel correlation, isolation, AI block, and cleanup', async () => {
+  it('runs guest Start -> list -> add -> purchase -> completion with funnel correlation, isolation, AI block, and cleanup', async () => {
     const { FUNNEL_GUEST_COOKIE, recordFunnelEvent, signGuestId } = await import('@/lib/funnel');
     const { NEXTAUTH_SESSION_COOKIE } = await import('@/lib/guest');
     const { authOptions } = await import('@/lib/auth');
@@ -142,7 +142,7 @@ describe.skipIf(!url)('server guest shopping on PostgreSQL', () => {
     const signedVisitCookie = signGuestId(visitGuestId) ?? '';
     await recordFunnelEvent({ type: 'VISIT', guestId: visitGuestId, userId: null });
 
-    // 1. Start creates a real User (isGuest=true) + starter lists + signed NextAuth JWT cookie.
+    // 1. Start creates a real User (isGuest=true) + one list + signed NextAuth JWT cookie.
     authHolder.session = null;
     const guestRes = await routes.guestAuth.POST(
       new Request('http://localhost:3000/api/auth/guest', {
@@ -187,7 +187,7 @@ describe.skipIf(!url)('server guest shopping on PostgreSQL', () => {
       cookie: `NEXT_LOCALE=ru; ${FUNNEL_GUEST_COOKIE}=${signedVisitCookie}`,
     };
 
-    // 2. Guest lists, adding, purchasing, history completion and restore.
+    // 2. The guest's list, adding, purchasing and completion; history opens after registration.
     const listsRes = await routes.lists.GET(
       new Request('http://localhost/api/lists', { headers: reqHeaders })
     );
@@ -197,7 +197,7 @@ describe.skipIf(!url)('server guest shopping on PostgreSQL', () => {
       name: string;
       isActive: boolean;
     }>;
-    expect(starterLists).toHaveLength(5);
+    expect(starterLists).toHaveLength(1);
     const activeList = starterLists.find((l) => l.isActive)!;
 
     await new Promise((r) => setTimeout(r, 10));
@@ -240,8 +240,8 @@ describe.skipIf(!url)('server guest shopping on PostgreSQL', () => {
     const historyListRes = await routes.history.GET(
       new Request('http://localhost/api/history', { headers: reqHeaders })
     );
-    expect(historyListRes.status).toBe(200);
-    expect(await historyListRes.json()).toHaveLength(1);
+    expect(historyListRes.status).toBe(403);
+    expect(await db.listHistory.count({ where: { userId: guestUser.id } })).toBe(1);
 
     const restoreRes = await routes.restore.POST(
       new Request(`http://localhost/api/history/${historyBody.id}/restore`, {
@@ -251,8 +251,8 @@ describe.skipIf(!url)('server guest shopping on PostgreSQL', () => {
       }),
       { params: Promise.resolve({ historyId: historyBody.id }) }
     );
-    expect(restoreRes.status).toBe(200);
-    expect((await restoreRes.json()).createdCount).toBe(1);
+    expect(restoreRes.status).toBe(403);
+    expect(await db.list.count({ where: { userId: guestUser.id } })).toBe(1);
 
     // Funnel report connects VISIT -> REGISTER -> LIST_CREATE -> ITEM_ADD -> ITEM_PURCHASE for this guest.
     const report = await getFunnelReport();

@@ -4,6 +4,7 @@ import type { Locale } from '@/i18n/config';
 import { messages } from '@/i18n/messages';
 import { getAppBaseUrl } from './app-url';
 import { isGuestEmail } from './guest';
+import { withReturnPath } from './return-path';
 
 const resendApiKey = process.env.RESEND_API_KEY;
 const resendFromEmail = process.env.RESEND_FROM_EMAIL;
@@ -15,6 +16,8 @@ export type EmailContent = { subject: string; text: string; html: string };
 
 // Every email goes out in the language of the request that triggered it.
 type EmailRequest = { email: string; token: string; locale: Locale };
+// The checked return address of a registration goes on through its confirmation link.
+type VerificationRequest = EmailRequest & { returnTo?: string | null };
 
 export function isEmailServiceConfigured(): boolean {
   return Boolean(resendApiKey && resendFromEmail);
@@ -38,9 +41,17 @@ function linkWithCredentials(path: string, { email, token }: { email: string; to
   return url.toString();
 }
 
-export function buildVerificationEmail({ email, token, locale }: EmailRequest): EmailContent {
+export function buildVerificationEmail({
+  email,
+  token,
+  locale,
+  returnTo,
+}: VerificationRequest): EmailContent {
   const t = emailTranslator(locale);
-  const verifyUrl = linkWithCredentials('/api/auth/verify', { email, token });
+  const verifyUrl = withReturnPath(
+    linkWithCredentials('/api/auth/verify', { email, token }),
+    returnTo
+  );
 
   return {
     subject: t('verification.subject'),
@@ -111,7 +122,7 @@ async function send(email: string, content: EmailContent) {
   }
 }
 
-export async function sendVerificationEmail(request: EmailRequest) {
+export async function sendVerificationEmail(request: VerificationRequest) {
   await send(request.email, buildVerificationEmail(request));
 }
 

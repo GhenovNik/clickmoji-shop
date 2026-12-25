@@ -12,8 +12,9 @@ export const STARTER_LISTS = [
   { key: 'urgent', isActive: false },
 ] as const;
 
-export function starterListData(t: Translator, userId: string) {
-  return STARTER_LISTS.map(({ key, isActive }) => ({
+/** All starter lists for an account; a guest shops with one reusable list, the active one. */
+export function starterListData(t: Translator, userId: string, { isGuest = false } = {}) {
+  return STARTER_LISTS.filter(({ isActive }) => isActive || !isGuest).map(({ key, isActive }) => ({
     name: t(`api.lists.defaultNames.${key}`),
     isActive,
     userId,

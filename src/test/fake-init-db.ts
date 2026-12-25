@@ -15,6 +15,9 @@ export type FakeInitList = {
   createdAt: Date;
 };
 
+/** The row of the caller, as the lock reads it; null when the user is gone. */
+export type FakeInitUser = { isGuest: boolean; createdAt: Date };
+
 export type FakeInitHooks = {
   beforeListCreateMany?: (userId: string) => Promise<void> | void;
   onUserLockWait?: (userId: string) => void;
@@ -32,7 +35,8 @@ export type FakeInitTx = {
 };
 
 export function createFakeInitDb(seed: { lists?: FakeInitList[] } = {}) {
-  const state: { lists: FakeInitList[] } = {
+  const state: { lists: FakeInitList[]; user: FakeInitUser | null } = {
+    user: { isGuest: false, createdAt: new Date('2026-01-01T00:00:00Z') },
     lists: (seed.lists ?? []).map((row) => ({ ...row })),
   };
   const calls: string[] = [];
@@ -113,7 +117,7 @@ export function createFakeInitDb(seed: { lists?: FakeInitList[] } = {}) {
         calls.push(`$queryRaw:${table}`);
         if (table === 'users') {
           releases.push(await acquireUserLock(String(values[0])));
-          return [{ id: String(values[0]) }];
+          return state.user ? [{ ...state.user }] : [];
         }
         return [];
       },
