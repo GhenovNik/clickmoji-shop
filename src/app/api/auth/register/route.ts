@@ -9,6 +9,7 @@ import { getPasswordValidationError } from '@/lib/validation/password';
 import { starterListData } from '@/lib/starter-lists';
 import { getGuestIdFromRequest, recordFunnelEvent } from '@/lib/funnel';
 import { isGuestEmail } from '@/lib/guest';
+import { returnPath } from '@/lib/return-path';
 import {
   clearSessionCookie,
   encodeOrdinarySession,
@@ -34,7 +35,8 @@ export async function POST(request: Request) {
   const locale = getRequestLocale(request);
   const t = getServerTranslator(locale);
   try {
-    const { email, password, name } = await request.json();
+    const { email, password, name, callbackUrl } = await request.json();
+    const returnTo = returnPath(callbackUrl);
     const normalizedEmail = normalizeEmail(email || '');
     const ip = getClientIp(request);
 
@@ -106,6 +108,7 @@ export async function POST(request: Request) {
         email: normalizedEmail,
         password,
         name: trimmedName,
+        returnTo,
       });
     }
 
@@ -129,7 +132,7 @@ export async function POST(request: Request) {
     if (requiresEmailVerification) {
       try {
         const token = await createEmailVerificationToken(normalizedEmail);
-        await sendVerificationEmail({ email: normalizedEmail, token, locale });
+        await sendVerificationEmail({ email: normalizedEmail, token, locale, returnTo });
         emailSent = true;
       } catch (emailError) {
         console.error('Verification email error:', emailError);
@@ -188,6 +191,7 @@ type PromoteArgs = {
   email: string;
   password: string;
   name: string | null;
+  returnTo: string | null;
 };
 
 /**
@@ -209,6 +213,7 @@ async function promoteGuestRegistration({
   email,
   password,
   name,
+  returnTo,
 }: PromoteArgs) {
   if (!process.env.AUTH_SECRET && !process.env.NEXTAUTH_SECRET) {
     throw new Error('Auth secret is missing');
@@ -240,7 +245,7 @@ async function promoteGuestRegistration({
       ? async (tx) => {
           try {
             const token = await createEmailVerificationToken(email, tx);
-            await sendVerificationEmail({ email, token, locale });
+            await sendVerificationEmail({ email, token, locale, returnTo });
           } catch (emailError) {
             console.error('Verification email error:', emailError);
             throw new VerificationDeliveryError();

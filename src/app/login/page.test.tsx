@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import LoginPage from './page';
+import { messages } from '@/i18n/messages';
 import { renderWithIntl } from '@/test/intl';
 
 // AGE-1618 AC-2/AC-3: after a successful sign-in the guest returns to the page the login
@@ -20,13 +21,16 @@ vi.mock('next/navigation', () => ({
 const nextauth = vi.hoisted(() => ({
   signIn: vi.fn(),
   getProviders: vi.fn(),
+  session: { data: null, status: 'unauthenticated' } as { data: unknown; status: string },
 }));
 vi.mock('next-auth/react', () => ({
   signIn: nextauth.signIn,
   getProviders: nextauth.getProviders,
+  useSession: () => nextauth.session,
 }));
 
 beforeEach(() => {
+  nextauth.session = { data: null, status: 'unauthenticated' };
   nav.push.mockReset();
   nav.refresh.mockReset();
   nav.search = new URLSearchParams('callbackUrl=/categories/c1/products');
@@ -245,5 +249,65 @@ describe('the login page error messages', () => {
 
     expect(await screen.findByText(text)).toBeTruthy();
     expect(nav.push).not.toHaveBeenCalled();
+  });
+});
+
+describe('the login page and the list of a guest (AGE-2113)', () => {
+  const guest = { data: { user: { id: 'g', isGuest: true } }, status: 'authenticated' };
+  const notice = messages.ru.guest.login;
+
+  it.each(['ru', 'en', 'es'] as const)('tells a guest what stays behind in %s', (locale) => {
+    nextauth.session = guest;
+    renderWithIntl(<LoginPage />, { locale });
+    expect(screen.getByText(messages[locale].guest.login.notice)).toBeVisible();
+    expect(
+      screen.getByRole('link', { name: messages[locale].guest.login.createAccount })
+    ).toHaveAttribute('href', '/register?callbackUrl=%2Fcategories%2Fc1%2Fproducts');
+  });
+
+  it('says nothing about a guest list to a visitor, and keeps the address on the way to /register', () => {
+    renderWithIntl(<LoginPage />);
+    expect(screen.queryByText(notice.notice)).toBeNull();
+    expect(screen.getByRole('link', { name: 'Зарегистрироваться' })).toHaveAttribute(
+      'href',
+      '/register?callbackUrl=%2Fcategories%2Fc1%2Fproducts'
+    );
+  });
+
+  it('signs nobody in before the session is known', async () => {
+    nextauth.session = { data: undefined, status: 'loading' };
+    const { container, rerender } = renderWithIntl(<LoginPage />);
+    const google = await screen.findByRole('button', { name: 'Войти через Google' });
+    expect(google).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Войти' })).toBeDisabled();
+    fireEvent.click(google);
+    fillAndSubmit(container);
+    expect(nextauth.signIn).not.toHaveBeenCalled();
+    expect(screen.queryByText(notice.notice)).toBeNull();
+
+    nextauth.session = guest;
+    rerender(<LoginPage />);
+    expect(screen.getByText(notice.notice)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Войти' })).toBeEnabled();
+    expect(google).toBeEnabled();
+  });
+
+  it('sends the address with the repeated letter', async () => {
+    nav.search = new URLSearchParams('verified=expired&callbackUrl=/lists/l1');
+    const fetchMock = vi.fn(async () => Response.json({ message: 'ok' }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { container } = renderWithIntl(<LoginPage />);
+    fireEvent.change(container.querySelector('input[name="email"]')!, {
+      target: { value: 'a@example.test' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: messages.ru.auth.login.resendAgain }));
+    expect(await screen.findByText(messages.ru.auth.login.resendSent)).toBeVisible();
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/auth/resend',
+      expect.objectContaining({
+        body: JSON.stringify({ email: 'a@example.test', callbackUrl: '/lists/l1' }),
+      })
+    );
+    vi.unstubAllGlobals();
   });
 });

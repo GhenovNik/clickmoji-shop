@@ -134,9 +134,9 @@ describe('the rows of each kind of account (AC-1)', () => {
         expect(screen.queryAllByText(messages[l].account.delete.onlyAdmin)).toHaveLength(
           'role' in profile ? 1 : 0
         );
-        expect(screen.queryAllByRole('link', { name: menu.createAccount })).toHaveLength(
-          isGuest ? 1 : 0
-        );
+        expect(
+          screen.queryAllByRole('link', { name: messages[l].guest.offer.create })
+        ).toHaveLength(isGuest ? 1 : 0);
         expect(screen.queryAllByText('user@example.com')).toHaveLength(isGuest ? 0 : 1);
         expect(
           screen.getByText(isGuest ? messages[l].account.profile.signInMethodGuest : 'Alice')

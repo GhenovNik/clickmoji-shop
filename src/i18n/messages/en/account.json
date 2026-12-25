@@ -1,8 +1,6 @@
 {
   "page": {
     "title": "Account",
-    "guestSubtitle": "You’re signed in as a guest. Your lists and history are stored on the server.",
-    "guestSaveHint": "Add an email and password to sign in from any device. Your lists and purchases stay where they are.",
     "backHome": "Back home",
     "loadError": "Failed to load account details"
   },
@@ -55,8 +53,6 @@
     "share": "Share ClickMoji",
     "remove": "Delete account",
     "nameMissing": "No name yet",
-    "guestCardTitle": "Save your list",
-    "createAccount": "Create account",
     "retry": "Try again"
   },
   "edit": {

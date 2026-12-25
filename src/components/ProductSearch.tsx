@@ -6,8 +6,9 @@ import Link from 'next/link';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
-import { useSessionVerificationPending } from '@/providers/QueryProvider';
 import { useLocale, useTranslations } from 'next-intl';
+import { AccountOfferSheet } from '@/components/account/AccountOffer';
+import { useShopperState } from '@/hooks/useShopperState';
 import { listsQueryKey, useActiveList } from '@/hooks/useListsQuery';
 import { useQueryView } from '@/hooks/useQueryView';
 import { queryKeys } from '@/lib/query-keys';
@@ -28,6 +29,7 @@ import { useCatalogCategories } from '@/hooks/useCatalogCategories';
 import { cn } from '@/lib/utils';
 import type { PendingEmojiOffer } from '@/lib/pending-emoji-offer';
 import { PendingEmojiActions } from '@/components/products/PendingEmojiActions';
+import { openModalFromTrigger } from '@/components/ui/Modal';
 import { settleCatalogAddAttempt, type CatalogAddAttempt } from '@/lib/catalog-add-attempt';
 
 const NO_RESULTS: ProductCard[] = [];
@@ -91,8 +93,13 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
   const router = useRouter();
   const queryClient = useQueryClient();
   const { data: session } = useSession();
-  const sessionPending = useSessionVerificationPending();
+  const shopper = useShopperState();
+  const sessionPending = shopper === 'loading';
+  // Creation of a product and of its picture: the server refuses a guest and a visitor.
+  const canCreate = shopper === 'account';
+  const [offerOpen, setOfferOpen] = useState(false);
   const t = useTranslations('catalog');
+  const tGuest = useTranslations('guest.search');
   const locale = useLocale();
   const choice = answer?.query === query ? answer : null;
   const hasDraftForm = Boolean(choice?.draft && (choice.canReject || choice.cards.length === 0));
@@ -153,6 +160,8 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
 
   // Close dropdown when clicking outside
   useEffect(() => {
+    // A press in the offer is outside too, but the results stay below it.
+    if (offerOpen) return;
     function handleClickOutside(event: MouseEvent) {
       if (searchRef.current && !searchRef.current.contains(event.target as Node)) {
         setIsOpen(false);
@@ -161,7 +170,7 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
 
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+  }, [offerOpen]);
 
   const addProductMutation = useMutation({
     mutationFn: ({
@@ -511,7 +520,21 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
               ) : (
                 <p className="text-center text-gray-500 mb-3">{t('search.noResults')}</p>
               )}
-              {!retryProduct &&
+              {shopper === 'guest' && (
+                <div className="text-center text-sm text-gray-700">
+                  <p>{tGuest('ownProducts')}</p>
+                  <button
+                    type="button"
+                    aria-haspopup="dialog"
+                    onClick={openModalFromTrigger(() => setOfferOpen(true))}
+                    className="min-h-11 text-blue-600 underline"
+                  >
+                    {tGuest('createAccount')}
+                  </button>
+                </div>
+              )}
+              {canCreate &&
+                !retryProduct &&
                 !hasDraftForm &&
                 (!choice || choice.canReject || choice.cards.length === 0) && (
                   <button
@@ -538,11 +561,13 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
                     )}
                   </button>
                 )}
-              <p className="text-xs text-gray-400 mt-2 text-center">
-                {t('search.aiHintCategory')}
-                <br />
-                {t('search.aiHintImage')}
-              </p>
+              {canCreate && (
+                <p className="text-xs text-gray-400 mt-2 text-center">
+                  {t('search.aiHintCategory')}
+                  <br />
+                  {t('search.aiHintImage')}
+                </p>
+              )}
             </div>
           ) : (
             <ProductSearchRows
@@ -556,6 +581,10 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
             />
           )}
         </div>
+      )}
+
+      {offerOpen && shopper === 'guest' && (
+        <AccountOfferSheet reason="ownProducts" onClose={() => setOfferOpen(false)} />
       )}
     </div>
   );

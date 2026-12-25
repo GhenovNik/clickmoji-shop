@@ -17,6 +17,8 @@ import {
   X,
 } from 'lucide-react';
 import { queryKeys } from '@/lib/query-keys';
+import { AccountOfferCard } from '@/components/account/AccountOffer';
+import { useShopperState } from '@/hooks/useShopperState';
 import { useRestoreHistory } from '@/hooks/useListMutations';
 import { namePair, namesOf, spanishName, type NamesByLocale } from '@/lib/catalog-name';
 import { ProductImage } from '@/components/ui/ProductImage';
@@ -90,7 +92,8 @@ const NO_HISTORY: HistoryList[] = [];
 
 export default function HistoryPage() {
   const router = useRouter();
-  const { data: session, status } = useSession();
+  const { status } = useSession();
+  const shopper = useShopperState();
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [search, setSearch] = useState('');
@@ -111,7 +114,7 @@ export default function HistoryPage() {
   const query = useQuery({
     queryKey: historyKey,
     queryFn: fetchHistory,
-    enabled: !!session?.user,
+    enabled: shopper === 'account',
   });
   const history = query.data ?? NO_HISTORY;
   const view = useQueryView(query, historyKey, { empty: history.length === 0 });
@@ -123,7 +126,7 @@ export default function HistoryPage() {
   }, [history, term]);
 
   const handleRestore = async (historyId: string) => {
-    if (!session?.user) {
+    if (shopper !== 'account') {
       alert(t('list.signInToRestore'));
       return;
     }
@@ -187,7 +190,9 @@ export default function HistoryPage() {
           <p className="text-gray-700">{t('page.subtitle')}</p>
         </div>
 
-        {view === 'failed' ? (
+        {shopper === 'guest' ? (
+          <AccountOfferCard reason="history" className="mx-auto max-w-[480px]" />
+        ) : view === 'failed' ? (
           <LoadFailed onRetry={query.refetch} />
         ) : view === 'loading' ? (
           <div className="text-center text-gray-500">{tCommon('loading')}</div>

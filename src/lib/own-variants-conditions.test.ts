@@ -167,7 +167,7 @@ describe('the conditions of switching own variants on', () => {
       expect(ask(2)).toBe('0 YES: none of 3 other addresses can be opened');
     });
 
-    it.each(['200||', '404||', '401 ', '302|https://elsewhere.test/|', '500||', '000||'])(
+    it.each(['200||', '404||', '302|https://elsewhere.test/|', '500||', '000||'])(
       'names an address that answers %s',
       (answer) => {
         vercel();

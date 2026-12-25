@@ -66,7 +66,7 @@ function failure(request: Request, error: unknown, what: 'saveFailed' | 'deleteF
 }
 
 /** Creates a variant, or renames one when the path names it. */
-export async function answerVariantSave(request: Request, params: Promise<Ids>): Promise<Response> {
+export async function answerVariantSave(request: Request, ids: Ids): Promise<Response> {
   if (!ownVariantsEnabled()) return notFound(request);
   const locale = getRequestLocale(request);
   const t = getServerTranslator(locale);
@@ -74,7 +74,7 @@ export async function answerVariantSave(request: Request, params: Promise<Ids>):
     const guard = await requireUser();
     if (guard instanceof Response) return guard;
     const { user } = guard.session;
-    const { productId, variantId } = await params;
+    const { productId, variantId } = ids;
     // A guest has no variant to rename, so a rename is refused as an unknown id below.
     if (user.isGuest && !variantId) {
       return NextResponse.json({ error: t('api.aiQuota.guestDisabled') }, { status: 403 });
@@ -143,14 +143,11 @@ export async function answerVariantSave(request: Request, params: Promise<Ids>):
 }
 
 /** Works while the switch is off too: a person can always remove what is their own. */
-export async function answerVariantDelete(
-  request: Request,
-  params: Promise<Required<Ids>>
-): Promise<Response> {
+export async function answerVariantDelete(request: Request, ids: Required<Ids>): Promise<Response> {
   try {
     const guard = await requireUser();
     if (guard instanceof Response) return guard;
-    const { productId, variantId } = await params;
+    const { productId, variantId } = ids;
     const deleted =
       areIds(productId, variantId) &&
       (await deleteOwnVariant({ userId: guard.session.user.id, productId, variantId }));

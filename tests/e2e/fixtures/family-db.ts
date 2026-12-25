@@ -8,8 +8,11 @@ export const FAMILY_ON_ORIGIN = 'http://127.0.0.1:3197';
 export const FAMILY_OFF_ORIGIN = 'http://127.0.0.1:3198';
 export const FAMILY_PASSWORD = 'Password123';
 
+export const familyDatabaseUrl = (value: string | undefined) =>
+  disposableDatabaseUrl(FAMILY_DB_ENV, value);
+
 /** Only a disposable database of this machine: the run writes people and a catalogue into it. */
-export function familyDatabaseUrl(value: string | undefined): string {
+export function disposableDatabaseUrl(variable: string, value: string | undefined): string {
   let url: URL | null = null;
   try {
     url = new URL(value ?? '');
@@ -17,7 +20,7 @@ export function familyDatabaseUrl(value: string | undefined): string {
     // Refused below, without the value: it may hold a password.
   }
   if (!url || url.hostname !== '127.0.0.1' || !/^\/[a-z0-9_]+_test$/.test(url.pathname)) {
-    throw new Error(`${FAMILY_DB_ENV} must name a disposable *_test database on 127.0.0.1`);
+    throw new Error(`${variable} must name a disposable *_test database on 127.0.0.1`);
   }
   return url.href;
 }

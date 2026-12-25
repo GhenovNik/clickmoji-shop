@@ -15,12 +15,16 @@ import Providers from '@/components/Providers';
 import { purchaseIntentStore } from '@/hooks/purchaseIntent';
 import type { ListData } from '@/hooks/useShoppingListItems';
 
-const session = vi.hoisted(() => ({ status: 'authenticated', id: 'A' as string | null }));
+const session = vi.hoisted(() => ({
+  status: 'authenticated',
+  id: 'A' as string | null,
+  isGuest: false,
+}));
 vi.mock('next-auth/react', () => ({
   SessionProvider: ({ children }: { children: React.ReactNode }) => children,
   useSession: () => ({
     status: session.status,
-    data: session.id ? { user: { id: session.id } } : null,
+    data: session.id ? { user: { id: session.id, isGuest: session.isGuest } } : null,
   }),
 }));
 
@@ -318,5 +322,46 @@ describe('account-bound mounted consumers', () => {
     });
     expect(await view.findByText('A list')).toBeVisible();
     expect(read).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a guest that becomes an account under the same id (AGE-2113)', () => {
+  const KEYS = [
+    queryKeys.lists(),
+    queryKeys.list('x'),
+    queryKeys.history(),
+    queryKeys.favorites(),
+  ] as const;
+
+  it.each([
+    ['promotion', true, false, true],
+    ['the same guest again', true, true, false],
+    ['the same account again', false, false, false],
+  ] as const)('%s', async (_name, before, after, stale) => {
+    session.status = 'authenticated';
+    session.id = 'A';
+    session.isGuest = before;
+    let client!: QueryClient;
+    function CaptureClient() {
+      client = useQueryClient();
+      return null;
+    }
+    const tree = () => (
+      <Providers>
+        <CaptureClient />
+      </Providers>
+    );
+    const view = render(tree());
+    const first = client;
+    for (const key of KEYS) client.setQueryData(key, { items: [] });
+    session.isGuest = after;
+    view.rerender(tree());
+    await act(async () => {});
+    expect(client).toBe(first);
+    expect(KEYS.map((key) => client.getQueryState(key)?.isInvalidated ?? true)).toEqual(
+      KEYS.map(() => stale)
+    );
+    view.unmount();
+    session.isGuest = false;
   });
 });

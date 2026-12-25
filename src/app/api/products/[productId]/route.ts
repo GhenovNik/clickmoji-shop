@@ -233,7 +233,8 @@ export async function PUT(
       return updatedWithRelations
         ? {
             ...updatedWithRelations,
-            variants: markVariants(updatedWithRelations.variants, guard.session.user.id),
+            // Shared ones only, so none is the own one of the administrator either.
+            variants: markVariants(updatedWithRelations.variants, null),
           }
         : updatedProduct;
     });

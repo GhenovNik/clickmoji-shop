@@ -7,5 +7,7 @@ export async function POST(
   request: Request,
   { params }: { params: Promise<{ productId: string }> }
 ): Promise<Response> {
-  return answerVariantSave(request, params);
+  const { productId } = await params;
+  // Only the product: an id of a variant is what makes a save a rename.
+  return answerVariantSave(request, { productId });
 }

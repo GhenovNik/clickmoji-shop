@@ -197,6 +197,7 @@
     "categoryImageRequired": "Se requiere un emoji o una imagen personalizada (imageUrl)",
     "createCategoryFailed": "No se pudo crear la categoría",
     "fetchFunnelFailed": "No se pudieron cargar las estadísticas de conversión",
+    "guestAccountRequired": "Para esto necesitas una cuenta. Créala y tu lista se conservará.",
     "guestSessionFailed": "No se pudo iniciar la sesión de invitado. Inténtalo de nuevo.",
     "guestActivityFailed": "No se pudo guardar la actividad del invitado. Inténtalo de nuevo.",
     "categoryInUse": "La categoría se usa en un producto de una familia y no se puede eliminar"

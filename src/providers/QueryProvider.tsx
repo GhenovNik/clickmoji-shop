@@ -6,6 +6,8 @@ import { createContext, useContext, useEffect, useLayoutEffect, useState } from 
 import type { MutableRefObject } from 'react';
 import { useSession } from 'next-auth/react';
 import { purchaseIntentStore } from '@/hooks/purchaseIntent';
+import { queryKeys } from '@/lib/query-keys';
+import { refreshQueryCache } from '@/lib/refresh-query-cache';
 
 const SessionVerificationPending = createContext(false);
 
@@ -35,7 +37,21 @@ function createClient() {
   });
 }
 
-export type IdentityHolder = { identity: string | null; client: QueryClient; generation: number };
+export type IdentityHolder = {
+  identity: string | null;
+  client: QueryClient;
+  generation: number;
+  /** Whether the last verified session of this identity was a guest's. */
+  isGuest?: boolean;
+};
+
+// What a guest may not read, or reads with other rights, by the account it becomes.
+const CHANGED_BY_PROMOTION = [
+  queryKeys.lists(),
+  queryKeys.listPrefix(),
+  queryKeys.history(),
+  queryKeys.favorites(),
+];
 
 export function QueryProvider({
   children,
@@ -53,6 +69,8 @@ export function QueryProvider({
   if (status === 'unauthenticated') observed = null;
   const userId = data?.user?.id;
   if (status === 'authenticated' && typeof userId === 'string' && userId) observed = userId;
+
+  const isGuest = data?.user ? Boolean(data.user.isGuest) : undefined;
 
   const [provisionalClient] = useState(createClient);
   const [current, setCurrent] = useState(() => holder.current);
@@ -84,7 +102,12 @@ export function QueryProvider({
     store.retainProvider();
     store.observeSession(status, identity);
     if (sessionChanged) onSessionChange();
-  }, [holder, identity, onSessionChange, selected, sessionChanged, status]);
+    // A promotion keeps the id and therefore this cache (AGE-2113), so its data is loaded again.
+    if (selected.isGuest && isGuest === false) {
+      refreshQueryCache(selected.client, CHANGED_BY_PROMOTION);
+    }
+    selected.isGuest = isGuest;
+  }, [holder, identity, isGuest, onSessionChange, selected, sessionChanged, status]);
 
   // Once an account has been seen the subtree may contain account-scoped queries, including
   // catalog queries. Withhold it until the same owner is verified or a fresh cache is selected.

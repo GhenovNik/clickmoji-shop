@@ -3,6 +3,7 @@ import { apiText } from '@/lib/api-messages';
 import { checkListName, LIST_NAME_MAX_LENGTH } from '@/lib/list-name';
 import { prisma } from '@/lib/prisma';
 import { requireUser } from '@/lib/auth-guards';
+import { guestRefusal } from '@/lib/guest-refusal';
 import { visibleItemsWhere } from '@/lib/product-visibility';
 import { getGuestIdFromRequest, recordFunnelEvent } from '@/lib/funnel';
 
@@ -45,6 +46,8 @@ export async function POST(request: Request) {
     const guard = await requireUser();
     if (guard instanceof Response) return guard;
     const { session } = guard;
+    const refusal = await guestRefusal(session, request);
+    if (refusal) return refusal;
 
     const { name, isActive } = await request.json();
 

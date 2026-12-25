@@ -3,12 +3,11 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { useSession } from 'next-auth/react';
 import { ShoppingCart, History, Star, Grid, LogIn, User } from 'lucide-react';
-import { useSessionVerificationPending } from '@/providers/QueryProvider';
+import { useShopperState } from '@/hooks/useShopperState';
 import { cn } from '@/lib/utils';
 
-const authenticatedNavItems = [
+const accountNavItems = [
   { href: '/lists', label: 'lists', icon: ShoppingCart },
   { href: '/categories', label: 'categories', icon: Grid },
   { href: '/categories/favorites', label: 'favorites', icon: Star },
@@ -16,10 +15,23 @@ const authenticatedNavItems = [
   { href: '/account', label: 'account', icon: User },
 ] as const;
 
-const anonymousNavItems = [
+const guestNavItems = [
+  { href: '/lists', label: 'myList', icon: ShoppingCart },
+  { href: '/categories', label: 'catalog', icon: Grid },
+  { href: '/account', label: 'account', icon: User },
+] as const;
+
+const visitorNavItems = [
   { href: '/categories', label: 'catalog', icon: Grid },
   { href: '/login', label: 'login', icon: LogIn },
 ] as const;
+
+const NAV_ITEMS = {
+  loading: [],
+  visitor: visitorNavItems,
+  guest: guestNavItems,
+  account: accountNavItems,
+} as const;
 
 // Pages that render no bottom navigation at any width.
 const PATHS_WITHOUT_MOBILE_NAV = ['/login', '/register', '/forgot-password', '/reset-password'];
@@ -33,11 +45,10 @@ export function isMobileNavShown(pathname: string | null) {
 export default function MobileNav() {
   const pathname = usePathname();
   const t = useTranslations('nav');
-  const { data: session, status } = useSession();
-  const sessionPending = useSessionVerificationPending() || status === 'loading';
+  const tGuest = useTranslations('guest.nav');
   // Until the session is known the bar keeps its place without links: a signed-in shopper must
   // never see the visitor's navigation.
-  const navItems = session?.user ? authenticatedNavItems : sessionPending ? [] : anonymousNavItems;
+  const navItems = NAV_ITEMS[useShopperState()];
 
   if (!isMobileNavShown(pathname)) {
     return null;
@@ -75,7 +86,7 @@ export default function MobileNav() {
               {/* The size follows the bar, not only the font setting: the longest label of the three
                   languages keeps inside its fifth of a 320px screen. */}
               <span className="whitespace-nowrap text-[length:min(0.6875rem,3.3cqi)] leading-tight font-bold">
-                {t(item.label)}
+                {item.label === 'myList' ? tGuest('myList') : t(item.label)}
               </span>
             </Link>
           );

@@ -313,16 +313,18 @@ async function startSignIn(
     arm: armFirst = explicit,
     link = false,
     validCsrf = true,
+    callbackUrl = '/',
   }: {
     explicit?: boolean;
     arm?: boolean;
     link?: boolean;
     validCsrf?: boolean;
+    callbackUrl?: string;
   } = {}
 ) {
   if (armFirst) await arm(jar);
   const csrfToken = validCsrf ? await csrf(jar) : '';
-  const form: Record<string, string> = { csrfToken, callbackUrl: '/', json: 'true' };
+  const form: Record<string, string> = { csrfToken, callbackUrl, json: 'true' };
   if (explicit) form[GUEST_UPGRADE_START_FIELD] = GUEST_UPGRADE_START_VALUE;
   if (link) form[GOOGLE_LINK_START_FIELD] = GOOGLE_LINK_START_VALUE;
   const response = await send(jar, 'POST', '/api/auth/signin/google', form);
@@ -853,4 +855,69 @@ describe('explicit Google linking', () => {
     const retry = await finishSignIn(savedCookies, state);
     expect(retry.headers.get('location')).toBe(`${BASE}/account?google=expired`);
   });
+});
+
+describe('the return address of a Google round trip (AGE-2113)', () => {
+  const ADDRESS = '/categories/c1/products?listId=l1&q=a%26b';
+  const kept = `callbackUrl=${encodeURIComponent(ADDRESS)}`.replace(/%20/g, '+');
+  const addressOf = (location: string | null) => {
+    const url = new URL(location!, 'http://localhost:3000');
+    return [url.pathname, url.searchParams.get('callbackUrl')];
+  };
+
+  it('opens the address after a promotion', async () => {
+    const jar: Jar = new Map();
+    await seedGuest(jar);
+    const { state } = await startSignIn(jar, { explicit: true, callbackUrl: ADDRESS });
+    world.profile = shopper;
+    const location = new URL((await finishSignIn(jar, state)).headers.get('location')!);
+    expect(location.pathname + location.search).toBe(ADDRESS);
+  });
+
+  it('keeps the address in every refusal of an upgrade', async () => {
+    // A refused start: no arm.
+    const jar: Jar = new Map();
+    await seedGuest(jar);
+    const refused = await startSignIn(jar, { explicit: true, arm: false, callbackUrl: ADDRESS });
+    expect(addressOf(refused.url)).toEqual(['/register', ADDRESS]);
+    expect(refused.url).toContain(kept);
+
+    // Canceled at Google: the page of the sign-in, still with the address.
+    const canceled = await startSignIn(jar, { explicit: true, callbackUrl: ADDRESS });
+    const answer = await finishSignIn(jar, canceled.state, { error: 'access_denied' });
+    expect(addressOf(answer.headers.get('location'))).toEqual(['/login', ADDRESS]);
+
+    // The address has an account.
+    const taken = await startSignIn(jar, { explicit: true, callbackUrl: ADDRESS });
+    world.profile = alex;
+    const conflict = (await finishSignIn(jar, taken.state)).headers.get('location');
+    expect(addressOf(conflict)).toEqual(['/register', ADDRESS]);
+    expect(conflict).toContain('upgrade=email-taken');
+
+    // The intent of the attempt is gone when Google answers.
+    const lost = await startSignIn(jar, { explicit: true, callbackUrl: ADDRESS });
+    jar.delete(GUEST_UPGRADE_INTENT_COOKIE);
+    const expired = (await finishSignIn(jar, lost.state)).headers.get('location');
+    expect(addressOf(expired)).toEqual(['/register', ADDRESS]);
+    expect(expired).toContain('upgrade=expired');
+  });
+
+  it('keeps the address when an ordinary sign-in is canceled', async () => {
+    const jar: Jar = new Map();
+    const { state } = await startSignIn(jar, { callbackUrl: ADDRESS });
+    await finishSignIn(jar, state, { error: 'access_denied' });
+    // NextAuth sends its error page on to the sign-in page with the full URL of the address.
+    const answer = await send(jar, 'GET', '/api/auth/signin?error=OAuthCallback');
+    expect(addressOf(answer.headers.get('location'))).toEqual(['/login', ADDRESS]);
+  });
+
+  it.each(['https://evil.example/x', `/${'a'.repeat(512)}`])(
+    'gives a refused start no address for %s',
+    async (callbackUrl) => {
+      const jar: Jar = new Map();
+      await seedGuest(jar);
+      const refused = await startSignIn(jar, { explicit: true, arm: false, callbackUrl });
+      expect(refusedTo(refused.url)).toBe('/register?upgrade=expired');
+    }
+  );
 });

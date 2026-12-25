@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { listsQueryKey, useActiveList } from './useListsQuery';
 import { useQueryView } from './useQueryView';
+import { useShopperState } from './useShopperState';
 import { queryKeys } from '@/lib/query-keys';
 import { refreshQueryCache } from '@/lib/refresh-query-cache';
 import {
@@ -69,7 +70,8 @@ const addToListAPI = async (
 
 export function useFavorites() {
   const router = useRouter();
-  const { data: session, status } = useSession();
+  const { status } = useSession();
+  const shopper = useShopperState();
   const { activeListId } = useActiveList();
   const queryClient = useQueryClient();
   const t = useTranslations('catalog.shared');
@@ -89,7 +91,7 @@ export function useFavorites() {
   const favoritesQuery = useQuery({
     queryKey: queryKeys.favorites(),
     queryFn: fetchFavoritesAPI,
-    enabled: !!session?.user,
+    enabled: shopper === 'account',
   });
   const favorites = favoritesQuery.data ?? [];
   const view = useQueryView(favoritesQuery, queryKeys.favorites(), {

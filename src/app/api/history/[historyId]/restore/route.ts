@@ -4,6 +4,7 @@ import { checkListName, LIST_NAME_MAX_LENGTH, shortenListName } from '@/lib/list
 import { prisma } from '@/lib/prisma';
 import { HISTORY_ITEM_OMIT } from '@/lib/catalog-omit';
 import { requireUser } from '@/lib/auth-guards';
+import { guestRefusal } from '@/lib/guest-refusal';
 import { visibleProductsWhere, visibleVariantsWhere } from '@/lib/product-visibility';
 import { getGuestIdFromRequest, recordFunnelEvent } from '@/lib/funnel';
 
@@ -15,6 +16,8 @@ export async function POST(
     const guard = await requireUser();
     if (guard instanceof Response) return guard;
     const { session } = guard;
+    const refusal = await guestRefusal(session, request);
+    if (refusal) return refusal;
 
     const { historyId } = await params;
     const body = await request.json().catch(() => ({}));

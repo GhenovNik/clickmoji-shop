@@ -1,8 +1,6 @@
 {
   "page": {
     "title": "Cuenta",
-    "guestSubtitle": "Usas ClickMoji como invitado. Tus listas y tu historial se guardan en el servidor.",
-    "guestSaveHint": "Añade un correo y una contraseña para acceder desde cualquier dispositivo. Conservarás tus listas y compras.",
     "backHome": "Volver al inicio",
     "loadError": "No se pudieron cargar los datos de la cuenta"
   },
@@ -55,8 +53,6 @@
     "share": "Compartir ClickMoji",
     "remove": "Eliminar cuenta",
     "nameMissing": "Aún sin nombre",
-    "guestCardTitle": "Guarda tu lista",
-    "createAccount": "Crear cuenta",
     "retry": "Reintentar"
   },
   "edit": {
