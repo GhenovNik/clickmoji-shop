@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireUser } from '@/lib/auth-guards';
+import { guestRefusal } from '@/lib/guest-refusal';
 import {
   checkRateLimit,
   getRequestLocale,
@@ -15,6 +16,8 @@ export async function GET(request: Request) {
   try {
     const guard = await requireUser();
     if (guard instanceof Response) return guard;
+    const refusal = await guestRefusal(guard.session, request);
+    if (refusal) return refusal;
     const userId = guard.session.user.id;
 
     const rateLimit = await checkRateLimit({

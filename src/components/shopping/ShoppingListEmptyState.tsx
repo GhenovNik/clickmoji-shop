@@ -1,6 +1,7 @@
 'use client';
 
 import { ShoppingCart, ClipboardList } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { shortenListName } from '@/lib/list-name';
@@ -14,6 +15,8 @@ interface ShoppingListEmptyStateProps {
   listsHref?: string;
   addHref?: string;
   subtitle?: string;
+  /** The purchase of this list was completed here a moment ago. */
+  finished?: { title: string; subtitle: string };
 }
 
 export default function ShoppingListEmptyState({
@@ -23,8 +26,15 @@ export default function ShoppingListEmptyState({
   listsHref = '/lists',
   addHref = '/categories',
   subtitle,
+  finished,
 }: ShoppingListEmptyStateProps) {
   const t = useTranslations('lists');
+  const isFinished = Boolean(finished);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  // The button of the completion is gone with the items: the focus goes to the result of it.
+  useEffect(() => {
+    if (isFinished) titleRef.current?.focus();
+  }, [isFinished]);
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-6">
@@ -45,10 +55,16 @@ export default function ShoppingListEmptyState({
         >
           <div className="text-center">
             <ShoppingCart className="mx-auto mb-4 size-20 text-gray-400" aria-hidden="true" />
-            <h1 className="text-3xl font-bold mb-4 text-gray-900 wrap-anywhere">
-              {t('emptyState.title', { listName: shortenListName(listName) })}
+            <h1
+              ref={titleRef}
+              tabIndex={finished ? -1 : undefined}
+              className="text-3xl font-bold mb-4 text-gray-900 wrap-anywhere focus:outline-none"
+            >
+              {finished?.title ?? t('emptyState.title', { listName: shortenListName(listName) })}
             </h1>
-            <p className="text-gray-700 mb-8">{subtitle ?? t('emptyState.subtitle')}</p>
+            <p className="text-gray-700 mb-8 wrap-anywhere">
+              {finished?.subtitle ?? subtitle ?? t('emptyState.subtitle')}
+            </p>
             <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
               <Link
                 href={addHref}

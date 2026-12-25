@@ -18,7 +18,8 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 
 ### `POST /api/auth/guest`
 
-- Auth: public; starts a guest account/session (`201`) or reuses an existing live session (`200`)
+- Auth: public; starts a guest account/session with one list (`201`) or reuses an existing live
+  session (`200`). What a guest may call is the table in [guest-shopping.md](guest-shopping.md)
 
 ### `POST /api/auth/guest-upgrade`
 
@@ -27,7 +28,8 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 ### `POST /api/auth/register`
 
 - Auth: public
-- Body: `email`, `password`, `name?`
+- Body: `email`, `password`, `name?`, `callbackUrl?` (a path of this site of at most 512 characters for the
+  link of the letter; any other value is ignored)
 - Response: `{ message, emailSent, requiresEmailVerification, user }`
 - Notes: validates password, applies rate limits, hashes password, creates default lists
 
@@ -53,13 +55,13 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 ### `GET /api/auth/verify`
 
 - Auth: public
-- Query: `email`, `token`
-- Notes: consumes email verification token and redirects to `/login?verified=...`
+- Query: `email`, `token`, `callbackUrl?`
+- Notes: consumes email verification token and redirects to `/login?verified=...`, with the accepted `callbackUrl`
 
 ### `POST /api/auth/resend`
 
 - Auth: public
-- Body: `email`
+- Body: `email`, `callbackUrl?` (as for `register`)
 - Response: the same 200 and `{ message }` whether or not the account exists and the email went out; a failed send is only logged
 - Notes: only active when email verification is required; uses IP/email rate limits
 
@@ -119,7 +121,7 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 
 ### `GET /api/account/export`
 
-- Auth: signed in; downloads the caller's account data as a JSON attachment. The own photo is not in it: `image` is `null`
+- Auth: signed in, not a guest (`403`, `GUEST_ACCOUNT`); downloads the caller's account data as a JSON attachment. The own photo is not in it: `image` is `null`
 
 ### `POST /api/account/password`
 
@@ -436,7 +438,7 @@ email.
 
 ### `POST /api/lists`
 
-- Auth: signed in
+- Auth: signed in, not a guest (`403`, `GUEST_ACCOUNT`)
 - Body: `name` (a string of 1 to 100 characters after trimming, otherwise `400` before any write),
   `isActive?`
 - Notes: deactivates existing active list when `isActive` is true
@@ -444,7 +446,8 @@ email.
 ### `POST /api/lists/init`
 
 - Auth: signed in
-- Notes: creates default lists if none exist
+- Notes: creates default lists if none exist: five for an account, one for a guest. The session is checked again
+  under the lock of the user row; one that became stale meanwhile gets `401` and creates nothing
 
 ### `GET /api/lists/:listId`
 
@@ -521,7 +524,7 @@ email.
 
 ### `GET /api/history`
 
-- Auth: signed in
+- Auth: signed in, not a guest (`403`, `GUEST_ACCOUNT`)
 - Response: recent list completion snapshots with items
 
 ### `POST /api/history`
@@ -535,12 +538,12 @@ email.
 
 ### `DELETE /api/history/:historyId`
 
-- Auth: signed in
+- Auth: signed in, not a guest (`403`, `GUEST_ACCOUNT`)
 - Notes: deletes a history entry owned by current user
 
 ### `POST /api/history/:historyId/restore`
 
-- Auth: signed in
+- Auth: signed in, not a guest (`403`, `GUEST_ACCOUNT`)
 - Body: `name?` (when sent, the same check as for `POST /api/lists`; without it the name of the
   snapshot, shortened to 100 characters)
 - Response: `{ listId, createdCount, skippedCount }`
@@ -551,18 +554,18 @@ email.
 
 ### `GET /api/favorites`
 
-- Auth: signed in
+- Auth: signed in, not a guest (`403`, `GUEST_ACCOUNT`)
 - Response: favorites ordered by `usageCount`
 
 ### `POST /api/favorites`
 
-- Auth: signed in
+- Auth: signed in, not a guest (`403`, `GUEST_ACCOUNT`)
 - Body: `productId`
 - Notes: upsert with `usageCount` increment
 
 ### `DELETE /api/favorites`
 
-- Auth: signed in
+- Auth: signed in, not a guest (`403`, `GUEST_ACCOUNT`)
 - Query: `productId`
 
 ## Search

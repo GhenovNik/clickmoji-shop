@@ -2,6 +2,7 @@
 
 import { Star } from 'lucide-react';
 import { useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useLocale, useTranslations } from 'next-intl';
 import type { Product } from '@/hooks/useProductSelection';
 import { localizedName, namePair, namesOf } from '@/lib/catalog-name';
@@ -23,6 +24,8 @@ interface ProductCardProps {
   onSelectVariant?: (product: Product, variantId: string) => void;
   onToggleFavorite: (productId: string) => void;
   onToggleVariantFavorite?: (variantId: string) => void;
+  /** Given when favorites are closed for this person: every star of the card calls only this. */
+  onFavoriteRefused?: () => void;
 }
 
 export default function ProductCard({
@@ -36,6 +39,7 @@ export default function ProductCard({
   onSelectVariant,
   onToggleFavorite,
   onToggleVariantFavorite,
+  onFavoriteRefused,
 }: ProductCardProps) {
   const t = useTranslations('catalog.shared');
   const locale = useLocale();
@@ -48,10 +52,20 @@ export default function ProductCard({
     ? variants.find((variant) => variant.id === selectedVariantId)
     : undefined;
 
-  const handleFavoriteClick = (e: React.MouseEvent) => {
+  const handleFavoriteClick = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
-    onToggleFavorite(product.id);
+    if (onFavoriteRefused) openModalFromTrigger(onFavoriteRefused)(e);
+    else onToggleFavorite(product.id);
   };
+
+  // One window at a time: the menu gives the focus back to its chip first, and the window that
+  // explains the refusal returns it there.
+  const handleRefusedVariant =
+    onFavoriteRefused &&
+    (() => {
+      flushSync(() => setVariantsOpen(false));
+      onFavoriteRefused();
+    });
 
   return (
     <div className="relative h-full">
@@ -145,7 +159,7 @@ export default function ProductCard({
             onSelectVariant?.(product, variantId);
             setVariantsOpen(false);
           }}
-          onToggleFavorite={onToggleVariantFavorite}
+          onToggleFavorite={handleRefusedVariant ?? onToggleVariantFavorite}
           onClose={() => setVariantsOpen(false)}
         />
       )}

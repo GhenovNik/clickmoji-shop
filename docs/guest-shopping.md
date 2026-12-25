@@ -1,16 +1,18 @@
 # Server-backed guest shopping (AGE-1667)
 
 Pressing **Start** on the landing page creates a real, server-backed guest session. The guest
-can build lists, add products, purchase, and read history, without registering.
+has one list and can shop with it any number of times without registering. Everything else opens with
+an account, and registration loses nothing (AGE-2113, see "One list for a guest").
 
 ## Flow
 
 1. `Start` calls `POST /api/auth/guest` (no body).
-2. The route creates a `User` row with `isGuest = true`, a placeholder email, and five starter
-   lists in one transaction. It then mints an ordinary NextAuth session cookie (JWT) for that
+2. The route creates a `User` row with `isGuest = true`, a placeholder email, and one starter
+   list in one transaction. It then mints an ordinary NextAuth session cookie (JWT) for that
    row. A valid existing session is reused instead of creating another guest.
-3. Lists, items, purchases, history and restore use the normal authenticated routes. Their
-   ownership checks are unchanged, so a guest sees and changes only its own data.
+3. Lists, items and purchases use the normal authenticated routes. Their ownership checks are
+   unchanged, so a guest sees and changes only its own data. The methods that need an account
+   answer `403` with the code `GUEST_ACCOUNT`.
 4. Registration is `POST /api/auth/register`. With a live guest session it promotes that guest in
    place, keeping the same `User.id` and its data (see "Guest to account promotion" below). Without
    one it creates an ordinary account as before.
@@ -56,6 +58,66 @@ can build lists, add products, purchase, and read history, without registering.
 
 - **Avatar.** The guest row gets a random character at its creation (`src/lib/avatars.ts`). A guest sees it on `/account`
   and cannot change it; `PATCH /api/account` answers `403`.
+
+## One list for a guest (AGE-2113)
+
+This table is the contract. The server decides by `isGuest` of the database row that `requireUser`
+reads, never by the claim in the cookie. `src/app/api/guest-methods.test.ts` compares it with every
+exported method, so a new route has to choose its side.
+
+| Method                                                                                                               | Guest, server                                        | Guest, screen                                                     | Account                          |
+| -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------------------------- | -------------------------------- |
+| `POST /api/auth/guest`                                                                                               | One list                                             | Opens the catalogue                                               | Reuses the session               |
+| `POST /api/lists/init`                                                                                               | One list when there is none                          | Called when there is no list                                      | Five lists when there is none    |
+| `GET /api/lists`; `GET`, `PUT`, `DELETE /api/lists/[id]`; `POST`, `PUT`, `DELETE` of items                           | Open, all own lists                                  | Open                                                              | Open                             |
+| `POST /api/history` (complete)                                                                                       | Open                                                 | Open; the guest stays on the list                                 | Open; leads to `/history`        |
+| `GET /api/products`, `/search`, `/categories`, `/emoji/search`                                                       | Open                                                 | Open                                                              | Open                             |
+| `POST /api/lists`                                                                                                    | `GUEST_ACCOUNT`                                      | The tile "New list" opens the offer                               | Open                             |
+| `GET /api/history`, `DELETE /api/history/[id]`                                                                       | `GUEST_ACCOUNT`                                      | `/history` shows the offer; the links to it stay                  | Open                             |
+| `POST /api/history/[id]/restore`                                                                                     | `GUEST_ACCOUNT`                                      | Not reachable                                                     | Open                             |
+| `GET`, `POST`, `DELETE /api/favorites`                                                                               | `GUEST_ACCOUNT`                                      | The page of favourites shows the offer; a star opens it           | Open                             |
+| `GET /api/account/export`                                                                                            | `GUEST_ACCOUNT`: it contains the history             | Not shown                                                         | Open                             |
+| `POST /api/lists/import-text`, `POST /api/products/smart-create`, `POST` and `PUT /api/admin/products/pending-emoji` | Refused as before AGE-2113, with the same body       | Not shown; an empty search says that own products need an account | Open                             |
+| `PATCH`, `DELETE /api/account`, `PUT /api/account/photo`                                                             | Refused as before, with the same code                | Not shown                                                         | Open                             |
+| `GET /api/account`, `GET /api/account/photo/[token]`, `POST /api/account/password`                                   | As before                                            | As before                                                         | Open                             |
+| `/api/family/**`                                                                                                     | Refused, whether `FAMILY_LISTS_ENABLED` is on or off | Not shown                                                         | By the switch and the membership |
+| Methods behind `requireAdmin`, and the upload                                                                        | Refused                                              | Not shown                                                         | Only the owner administrator     |
+
+Decisions:
+
+- **A refusal comes first.** `guestRefusal` runs right after `requireUser`, before the body is read and
+  before any limit, quota or write. Only the activity time of the guest is recorded, as for every
+  authenticated request.
+- **One list needs no constraint in the database.** A guest cannot create a second list, and
+  `POST /api/lists/init` locks the row of the user before it counts, so two tabs create one. A guest from
+  before this change keeps all its lists, and nothing of it is deleted or rewritten.
+- **The session is checked again under the lock.** `init` may wait while the promotion commits. The request
+  was a guest's, the row is an account's now: it gets `401` and inserts nothing. Without this check the new
+  account would get five lists next to its own one.
+- **Old guests lose the pages, not the rows.** Favorites and history that a guest collected earlier are
+  closed as well, stay in the database and open after registration. Completed purchases are still saved.
+- **Four states of a screen** (`useShopperState`): `loading`, `visitor`, `guest`, `account`. An action that
+  needs an account asks for `account`; "not a guest" is not a right. While the session loads there is
+  neither the action nor the offer, and no request to a closed method.
+- **The offer.** `/history` and the favourites show it in the page; a press on "New list", on a star or in
+  an empty search opens it over the page. It names the family only while `FAMILY_LISTS_ENABLED` is on.
+- **Nothing is mixed at a sign-in.** `/login` tells a guest that the list does not move to another account
+  and cannot be opened after the sign-in, and both buttons wait until the session is known.
+- **The same id, new rights.** The promotion keeps `User.id` and therefore the query cache of the tab, so
+  `QueryProvider` loads the lists, the history and the favorites again when a guest becomes an account.
+  Another open tab learns it when the person returns to it.
+
+### The return address
+
+The offer leads to `/register?callbackUrl=<path>`, and every way of registering returns there: at once,
+through Google, or after the confirmation letter, also a repeated one and one opened in another browser.
+`returnPath` (`src/lib/return-path.ts`) accepts only a path of this site of at most 512 characters and is
+applied again wherever the address enters: the pages, `register`, `resend`, `verify` and the redirects of
+the Google upgrade. Any other value means the default page. The letter holds the address in its link; it is
+not stored. The products marked in a category are kept in `sessionStorage` and so return only in the same
+tab; a blocked storage loses the marks, not the address. The closed action itself is not repeated.
+
+The browser tests of this section are `tests/e2e/guest.spec.ts` ([TESTING_GUIDE.md](../TESTING_GUIDE.md)).
 
 ## Guest to account promotion (AGE-1667)
 

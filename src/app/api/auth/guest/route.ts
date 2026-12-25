@@ -27,7 +27,7 @@ import { starterListData } from '@/lib/starter-lists';
 /**
  * POST /api/auth/guest - ensures a real User-backed NextAuth session for anonymous shoppers.
  * Reuses an active existing session (guest or regular) without minting churned accounts, creates
- * starter lists, and links the funnel REGISTER + LIST_CREATE milestones to the existing VISIT ID.
+ * the guest's one list, and links the funnel REGISTER + LIST_CREATE milestones to the existing VISIT ID.
  */
 export async function POST(request: Request) {
   const locale = getRequestLocale(request);
@@ -118,7 +118,7 @@ export async function POST(request: Request) {
       }
 
       await tx.list.createMany({
-        data: starterListData(t, created.id),
+        data: starterListData(t, created.id, { isGuest: true }),
       });
 
       return created;

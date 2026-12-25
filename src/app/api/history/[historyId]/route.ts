@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
 import { prisma } from '@/lib/prisma';
 import { requireUser } from '@/lib/auth-guards';
+import { guestRefusal } from '@/lib/guest-refusal';
 
 export async function DELETE(
   request: Request,
@@ -11,6 +12,8 @@ export async function DELETE(
     const guard = await requireUser();
     if (guard instanceof Response) return guard;
     const { session } = guard;
+    const refusal = await guestRefusal(session, request);
+    if (refusal) return refusal;
 
     const { historyId } = await params;
 

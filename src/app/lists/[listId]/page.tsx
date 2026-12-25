@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { ShoppingCart, ClipboardList } from 'lucide-react';
 import { useLists } from '@/store/lists';
+import { useShopperState } from '@/hooks/useShopperState';
 import { useShoppingListItems } from '@/hooks/useShoppingListItems';
 import { useShoppingListFocus } from '@/hooks/useShoppingListFocus';
 import { useShoppingListPresentation } from '@/hooks/useShoppingListPresentation';
@@ -14,6 +15,7 @@ import ShoppingSections from '@/components/shopping/ShoppingSections';
 import ShoppingListEmptyState from '@/components/shopping/ShoppingListEmptyState';
 import ProductSearch from '@/components/ProductSearch';
 import ImportListModal from '@/components/shopping/ImportListModal';
+import { shortenListName } from '@/lib/list-name';
 import LoadFailed from '@/components/ui/LoadFailed';
 import { openModalFromTrigger } from '@/components/ui/Modal';
 
@@ -23,9 +25,12 @@ export default function ShoppingListPage({ params }: { params: Promise<{ listId:
   const { setActiveList } = useLists();
   const { listId } = use(params);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
-  // Text import is refused for guests by POST /api/lists/import-text, so no entry point is shown.
-  const canImportFromText = !session?.user?.isGuest;
+  const shopper = useShopperState();
+  // POST /api/lists/import-text needs an account, and so does the history that shows a completed
+  // purchase: a guest has no import and stays on the emptied list.
+  const canImportFromText = shopper === 'account';
   const t = useTranslations('lists');
+  const tFinished = useTranslations('guest.finished');
   const tCommon = useTranslations('common');
   const focus = useShoppingListFocus();
   const presentation = useShoppingListPresentation();
@@ -44,7 +49,10 @@ export default function ShoppingListPage({ params }: { params: Promise<{ listId:
     isPurchaseDisabled,
     isListBusy,
     isCompleteDisabled,
-  } = useShoppingListItems(listId, status === 'authenticated' && !!session?.user?.id);
+    purchaseFinished,
+  } = useShoppingListItems(listId, status === 'authenticated' && !!session?.user?.id, {
+    stayAfterComplete: shopper === 'guest',
+  });
 
   useEffect(() => {
     if (status === 'loading') {
@@ -87,6 +95,16 @@ export default function ShoppingListPage({ params }: { params: Promise<{ listId:
           listName={list?.name || t('listPage.listFallback')}
           onImport={() => setIsImportModalOpen(true)}
           showImport={canImportFromText}
+          finished={
+            purchaseFinished
+              ? {
+                  title: tFinished('title'),
+                  subtitle: tFinished('subtitle', {
+                    listName: shortenListName(list?.name || t('listPage.listFallback')),
+                  }),
+                }
+              : undefined
+          }
         />
       ) : (
         <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 -mx-4 sm:mx-0 px-3 py-2 sm:p-5 pb-24 rounded-2xl">
@@ -195,14 +213,16 @@ export default function ShoppingListPage({ params }: { params: Promise<{ listId:
       )}
 
       {/* Outside the states above: its report must survive the refresh its own import causes. */}
-      <ImportListModal
-        listId={listId}
-        isOpen={isImportModalOpen}
-        onClose={() => setIsImportModalOpen(false)}
-        onSuccess={() => {
-          // Refresh will happen automatically after modal closes
-        }}
-      />
+      {canImportFromText && (
+        <ImportListModal
+          listId={listId}
+          isOpen={isImportModalOpen}
+          onClose={() => setIsImportModalOpen(false)}
+          onSuccess={() => {
+            // Refresh will happen automatically after modal closes
+          }}
+        />
+      )}
     </>
   );
 }

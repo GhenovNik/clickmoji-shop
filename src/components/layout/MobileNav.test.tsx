@@ -17,6 +17,7 @@ vi.mock('@/providers/QueryProvider', () => ({
 
 const VISITOR = ['/categories', '/login'];
 const SHOPPER = ['/lists', '/categories', '/categories/favorites', '/history', '/account'];
+const GUEST = ['/lists', '/categories', '/account'];
 const links = () => screen.queryAllByRole('link').map((link) => link.getAttribute('href'));
 
 beforeEach(() => {
@@ -47,7 +48,7 @@ describe('the bottom navigation', () => {
 
   it.each([
     ['a confirmed visitor', null, 'unauthenticated', VISITOR],
-    ['a guest', { user: { id: 'g', isGuest: true } }, 'authenticated', SHOPPER],
+    ['a guest', { user: { id: 'g', isGuest: true } }, 'authenticated', GUEST],
     ['an account', { user: { id: 'u' } }, 'authenticated', SHOPPER],
     ['an account whose session is read again', { user: { id: 'u' } }, 'loading', SHOPPER],
   ] as const)('shows %s the right links', (_who, data, status, expected) => {
@@ -56,5 +57,16 @@ describe('the bottom navigation', () => {
     renderWithIntl(<MobileNav />);
 
     expect(links()).toEqual(expected);
+  });
+
+  it.each([
+    ['ru', ['Мой список', 'Каталог', 'Аккаунт']],
+    ['en', ['My list', 'Catalog', 'Account']],
+    ['es', ['Mi lista', 'Catálogo', 'Cuenta']],
+  ] as const)('names the sections of a guest in %s', (locale, names) => {
+    auth.data = { user: { id: 'g', isGuest: true } };
+    auth.status = 'authenticated';
+    renderWithIntl(<MobileNav />, { locale });
+    expect(screen.getAllByRole('link').map((link) => link.textContent)).toEqual(names);
   });
 });

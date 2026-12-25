@@ -3,10 +3,11 @@
 import { Star } from 'lucide-react';
 import { Suspense, useEffect } from 'react';
 import Link from 'next/link';
-import { useSession } from 'next-auth/react';
 import { useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useLists } from '@/store/lists';
+import { AccountOfferCard } from '@/components/account/AccountOffer';
+import { useShopperState } from '@/hooks/useShopperState';
 import { useFavorites } from '@/hooks/useFavorites';
 import { useFamilyTarget } from '@/hooks/family/useFamilyTarget';
 import FamilyNotice from '@/components/family/FamilyNotice';
@@ -16,7 +17,7 @@ import LoadFailed from '@/components/ui/LoadFailed';
 import { favoriteKey } from '@/lib/favorites';
 
 function FavoritesPageContent() {
-  const { data: session } = useSession();
+  const shopper = useShopperState();
   const searchParams = useSearchParams();
   const { setActiveList } = useLists();
   const t = useTranslations('catalog');
@@ -49,7 +50,7 @@ function FavoritesPageContent() {
     return <FamilyNotice catalogue>{tFamily(familyTarget.refusal ?? 'notFound')}</FamilyNotice>;
   }
 
-  if (view === 'loading') {
+  if (shopper === 'loading' || (shopper === 'account' && view === 'loading')) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="text-2xl">{tCommon('loading')}</div>
@@ -57,7 +58,7 @@ function FavoritesPageContent() {
     );
   }
 
-  if (!session?.user) {
+  if (shopper === 'visitor') {
     return null;
   }
 
@@ -73,7 +74,9 @@ function FavoritesPageContent() {
           <p className="text-gray-700">{t('favoritesPage.subtitle')}</p>
         </div>
 
-        {view === 'failed' ? (
+        {shopper === 'guest' ? (
+          <AccountOfferCard reason="favorites" className="mx-auto max-w-[480px]" />
+        ) : view === 'failed' ? (
           <LoadFailed onRetry={retry} />
         ) : favorites.length === 0 ? (
           <div className="text-center py-12 bg-white rounded-2xl shadow-md">

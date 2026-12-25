@@ -2,12 +2,13 @@ import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
 import { prisma } from '@/lib/prisma';
 import { requireUser } from '@/lib/auth-guards';
+import { isSessionTokenValidForRow } from '@/lib/guest';
 import { getRequestLocale, getServerTranslator } from '@/lib/auth-security';
 import { starterListData } from '@/lib/starter-lists';
 import { getGuestIdFromRequest, recordFunnelEvent } from '@/lib/funnel';
 
-// POST /api/lists/init - create starter lists when the account has none, named in the
-// language of the request.
+// POST /api/lists/init - when the caller has no list, create the starter lists of an account or the
+// one list of a guest, named in the language of the request.
 export async function POST(request: Request) {
   const t = getServerTranslator(getRequestLocale(request));
   try {
@@ -18,8 +19,14 @@ export async function POST(request: Request) {
     // Two overlapping requests must not both create the starter set. Lock the caller's user row
     // first: a second transaction waits on it and, at Read Committed, reads the lists committed
     // by the first one after the lock is released.
-    const created = await prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM users WHERE id = ${session.user.id} FOR UPDATE`;
+    const outcome = await prisma.$transaction(async (tx) => {
+      const [row] = await tx.$queryRaw<{ isGuest: boolean; createdAt: Date }[]>`
+        SELECT "isGuest", "createdAt" FROM users WHERE id = ${session.user.id} FOR UPDATE`;
+
+      // The row may have changed while this request waited: a guest who became an account, or a
+      // deleted user. The locked row can only refuse the session, never add a right to it.
+      const claims = { sessionIssuedAt: session.sessionIssuedAt, isGuest: session.user.isGuest };
+      if (!row || !isSessionTokenValidForRow(claims, row)) return 'stale';
 
       // Do not duplicate lists for initialized accounts.
       const existingLists = await tx.list.findMany({
@@ -28,17 +35,20 @@ export async function POST(request: Request) {
         },
       });
 
-      if (existingLists.length > 0) return false;
+      if (existingLists.length > 0) return 'exists';
 
       // Create the starter lists.
       await tx.list.createMany({
-        data: starterListData(t, session.user.id),
+        data: starterListData(t, session.user.id, { isGuest: row.isGuest }),
       });
 
-      return true;
+      return 'created';
     });
 
-    if (!created) {
+    if (outcome === 'stale') {
+      return NextResponse.json({ error: await apiText(request, 'unauthorized') }, { status: 401 });
+    }
+    if (outcome === 'exists') {
       return NextResponse.json({ message: await apiText(request, 'listsAlreadyExist') });
     }
 
