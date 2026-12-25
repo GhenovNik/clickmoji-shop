@@ -81,7 +81,7 @@ async function reassignProducts() {
     }
 
     const existingProducts = await prisma.product.findMany({
-      where: { name: { in: rule.productNames } },
+      where: { name: { in: rule.productNames }, familyId: null },
       select: { name: true },
     });
 
@@ -89,7 +89,7 @@ async function reassignProducts() {
     const missingNames = rule.productNames.filter((name) => !foundNames.has(name));
 
     const updateResult = await prisma.product.updateMany({
-      where: { name: { in: rule.productNames } },
+      where: { name: { in: rule.productNames }, familyId: null },
       data: { categoryId: category.id },
     });
 
@@ -105,6 +105,7 @@ async function removeDuplicateProducts() {
   console.log('🔍 Searching for duplicate products...\n');
 
   const allProducts = await prisma.product.findMany({
+    where: { familyId: null },
     orderBy: { createdAt: 'asc' },
   });
 
@@ -153,11 +154,11 @@ async function removeDuplicateProducts() {
   console.log('🗑️  Deleting duplicates...\n');
 
   const deleteResult = await prisma.product.deleteMany({
-    where: { id: { in: toDelete } },
+    where: { id: { in: toDelete }, familyId: null },
   });
 
   console.log(`✅ Deleted ${deleteResult.count} duplicate products\n`);
-  const remainingProducts = await prisma.product.count();
+  const remainingProducts = await prisma.product.count({ where: { familyId: null } });
   console.log(`📊 Remaining products: ${remainingProducts}`);
   console.log('🎉 Done!');
 }
@@ -275,7 +276,7 @@ Respond ONLY with valid JSON array in this exact format:
     }
 
     const existingProduct = await prisma.product.findFirst({
-      where: { OR: [{ name: product.nameRu }, { nameEn: product.nameEn }] },
+      where: { familyId: null, OR: [{ name: product.nameRu }, { nameEn: product.nameEn }] },
     });
 
     if (existingProduct) {

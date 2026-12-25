@@ -8,6 +8,7 @@ import { useTranslations } from 'next-intl';
 import { useListsManagement } from '@/hooks/useListsManagement';
 import ListCard from '@/components/lists/ListCard';
 import CreateListModal from '@/components/lists/CreateListModal';
+import FamilySwitchTabs from '@/components/family/FamilySwitchTabs';
 import LoadFailed from '@/components/ui/LoadFailed';
 import { openModalFromTrigger } from '@/components/ui/Modal';
 
@@ -36,25 +37,30 @@ export default function ListsPage() {
         <p className="text-slate-600 font-normal">{t('listsPage.subtitle')}</p>
       </div>
 
+      <FamilySwitchTabs current="personal" />
+
       {view === 'failed' ? (
         <LoadFailed onRetry={retry} />
       ) : (
-        <div className="grid grid-cols-2 xs:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-          {lists.map((list) => (
-            <ListCard key={list.id} list={list} onDelete={deleteList} />
-          ))}
+        // One column when enlarged text leaves two of them no room for a word.
+        <div className="@container">
+          <div className="grid grid-cols-2 @max-[15rem]:grid-cols-1 xs:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+            {lists.map((list) => (
+              <ListCard key={list.id} list={list} onDelete={deleteList} />
+            ))}
 
-          <button
-            onClick={openModalFromTrigger(() => setShowCreateModal(true))}
-            className="rounded-2xl border border-dashed border-slate-300 p-6 flex flex-col items-center justify-center gap-3 min-h-[160px] bg-white/90 hover:border-primary hover:bg-white shadow-sm hover:shadow-md group transition-all"
-          >
-            <div className="w-12 h-12 rounded-full bg-primary/10 flex items-center justify-center group-hover:bg-primary group-hover:text-white transition-colors">
-              <span className="text-2xl font-bold">+</span>
-            </div>
-            <span className="font-medium text-sm text-slate-800 text-center">
-              {t('listsPage.newList')}
-            </span>
-          </button>
+            <button
+              onClick={openModalFromTrigger(() => setShowCreateModal(true))}
+              className="rounded-2xl border border-dashed border-slate-300 p-6 flex flex-col items-center justify-center gap-3 min-h-[160px] bg-white/90 hover:border-primary hover:bg-white shadow-sm hover:shadow-md group transition-all"
+            >
+              <div className="w-12 h-12 rounded-full bg-primary/10 flex items-center justify-center group-hover:bg-primary group-hover:text-white transition-colors">
+                <span className="text-2xl font-bold">+</span>
+              </div>
+              <span className="font-medium text-sm text-slate-800 text-center">
+                {t('listsPage.newList')}
+              </span>
+            </button>
+          </div>
         </div>
       )}
 

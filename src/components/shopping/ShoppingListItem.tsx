@@ -29,6 +29,8 @@ interface ShoppingListItemProps {
   toggleButtonRef?: Ref<HTMLButtonElement>;
   onToggleFocus?: FocusEventHandler<HTMLButtonElement>;
   view?: ShoppingView;
+  /** A completed list of the family: the row shows the mark and has no controls but the note. */
+  readOnly?: boolean;
 }
 
 export default function ShoppingListItem({
@@ -41,6 +43,7 @@ export default function ShoppingListItem({
   toggleButtonRef,
   onToggleFocus,
   view = 'list',
+  readOnly = false,
 }: ShoppingListItemProps) {
   const [isEditingNote, setIsEditingNote] = useState(false);
   const [isSavingNote, setIsSavingNote] = useState(false);
@@ -95,7 +98,8 @@ export default function ShoppingListItem({
       aria-busy={busy || undefined}
       onTouchStart={(event) => {
         swipeStart.current = null;
-        if (busy || isEditingNote || isConfirmingRemoval || event.touches.length !== 1) return;
+        if (readOnly || busy || isEditingNote || isConfirmingRemoval || event.touches.length !== 1)
+          return;
         if ((event.target as Element).closest('button:not([data-swipe]), input, a')) return;
         const touch = event.touches[0];
         swipeStart.current = { x: touch.clientX, y: touch.clientY, id: touch.identifier };
@@ -195,10 +199,14 @@ export default function ShoppingListItem({
         aria-hidden={isConfirmingRemoval || undefined}
         className={cn(
           'col-start-3 row-start-1 row-span-2 flex items-center',
-          view === 'grid' && 'grid grid-cols-[24px_44px] grid-rows-2'
+          view === 'grid' && 'grid grid-cols-[24px_44px] grid-rows-2',
+          // With enlarged text the buttons leave no room for the name: they go under it. The
+          // width is in rem, so a phone with the usual text size never comes here.
+          view === 'list' &&
+            '@max-[13rem]:col-span-full @max-[13rem]:col-start-1 @max-[13rem]:row-span-1 @max-[13rem]:row-start-4 @max-[13rem]:justify-self-end'
         )}
       >
-        {onUpdateNote && !isEditingNote && !item.isPurchased && (
+        {onUpdateNote && !readOnly && !isEditingNote && !item.isPurchased && (
           <button
             type="button"
             disabled={busy}
@@ -211,7 +219,7 @@ export default function ShoppingListItem({
             // In the list the area grows to 44px over the end of the name; the icon stays put.
             className={cn(
               'group/note flex items-center justify-end text-muted-foreground hover:text-primary transition-colors disabled:opacity-50 disabled:pointer-events-none',
-              view === 'grid' ? 'w-6 h-6' : 'w-11 h-11 -ml-5'
+              view === 'grid' ? 'w-6 h-6' : 'w-11 h-11 -ml-5 @max-[13rem]:ml-0'
             )}
           >
             <span className="flex size-6 items-center justify-center rounded-full group-hover/note:bg-primary/5">
@@ -220,34 +228,37 @@ export default function ShoppingListItem({
           </button>
         )}
 
-        <button
-          type="button"
-          ref={removeButtonRef}
-          disabled={busy}
-          aria-label={t('item.remove', { name: productName })}
-          onClick={(e) => {
-            e.stopPropagation();
-            setIsConfirmingRemoval(true);
-          }}
-          className={cn(
-            'flex items-center justify-center w-6 h-6 text-muted-foreground/60 hover:text-destructive hover:bg-destructive/10 rounded-full transition-colors disabled:opacity-50 disabled:pointer-events-none',
-            view === 'grid' && 'col-start-1 row-start-2'
-          )}
-        >
-          <X size={14} className="hidden sm:block" />
-          <MoreHorizontal size={16} className="sm:hidden" />
-        </button>
+        {!readOnly && (
+          <button
+            type="button"
+            ref={removeButtonRef}
+            disabled={busy}
+            aria-label={t('item.remove', { name: productName })}
+            onClick={(e) => {
+              e.stopPropagation();
+              setIsConfirmingRemoval(true);
+            }}
+            className={cn(
+              'flex items-center justify-center w-6 h-6 text-muted-foreground/60 hover:text-destructive hover:bg-destructive/10 rounded-full transition-colors disabled:opacity-50 disabled:pointer-events-none',
+              view === 'grid' && 'col-start-1 row-start-2'
+            )}
+          >
+            <X size={14} className="hidden sm:block" />
+            <MoreHorizontal size={16} className="sm:hidden" />
+          </button>
+        )}
 
         <button
           type="button"
           ref={toggleButtonRef}
-          disabled={purchaseDisabled}
+          disabled={purchaseDisabled || readOnly}
           onFocus={onToggleFocus}
           aria-label={t('item.purchased', { name: productName })}
           aria-pressed={item.isPurchased}
           onClick={() => onToggle(item.id)}
           className={cn(
             'flex items-center justify-center min-w-11 min-h-11 rounded-full cursor-pointer touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60',
+            readOnly && 'disabled:cursor-default disabled:opacity-100',
             view === 'grid' && 'col-start-2 row-start-1 row-span-2'
           )}
         >

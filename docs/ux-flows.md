@@ -62,7 +62,11 @@
 1. Open the account page: the avatar, the name, the email and a list of actions. No form is open
 2. The avatar, or "Change avatar" in "Edit profile", opens twelve characters with a preview. Only Save
    changes the avatar; closing goes back to where the choice was opened, with the typed name kept.
-   With a picture of Google no character is chosen, and Save waits for a choice
+   With a picture of Google or an own photo no character is chosen, and Save waits for a choice.
+   "Choose your own photo" takes a JPEG, PNG or WebP of up to 10 MB, cuts the centred square on the
+   device and shows it in the preview; nothing is sent before Save. A file that cannot be used gives
+   the reason and leaves the choice as it was. There is no button to delete a photo: a character
+   that is saved takes its place, and the photo is deleted
 3. "Edit profile" changes the name; the email and the date of registration are shown only. The page
    and the header of a wide screen show the saved name at once
 4. "Sign-in and password" changes the password and links Google. An account that signs in with
@@ -70,13 +74,38 @@
    shown on the page after the return, nothing has to be opened
 5. "Share ClickMoji" shows a QR code of the public address, drawn on the device, the system menu
    where the browser has one, and a copy button. The address never contains the open page or a list
-6. "Delete account" asks for the password, or for a typed word when there is none. The cross,
+6. "Delete account" asks for the password, or for a typed word when there is none. A member of a family is
+   also asked about the family lists before anything is deleted. The cross,
    Cancel, Escape and a press outside send nothing and drop what was typed. The only administrator
    reads the reason instead of the button
 7. A guest sees the own avatar without a way to change it, "Create account" and the sharing
 
 Every action opens its own bottom sheet. An error stays in its sheet, a success is shown on the
 page; both follow the language switch.
+
+## Family
+
+Behind the switch `FAMILY_LISTS_ENABLED`; while it is off nothing of this section is on the screens,
+except that an old address of a family list says that the family lists are not available.
+
+1. "My family" in the account opens the sheet: create a family, or join by the link of an invitation. A guest does
+   not have the row
+2. The organizer makes an invitation: a QR code, "Copy link" and "Revoke the invitation". It works for 24 hours and for one
+   person
+3. The link opens a page that says what the family will see. Opening it uses nothing up. A person without a session signs
+   in or registers first; the invitation waits in the tab. "Join the family" joins
+4. A member has "Personal / Family" above the lists. "New list" makes a draft that only its author sees; products come
+   from the search in the list or from the categories, and go to that list. The address of the catalogue names it
+   (`familyListId`). When it cannot be used (switched off, a guest, a former family, a completed list, a broken
+   address), the catalogue says why and adds nothing; "Catalog" there leads to the ordinary one
+5. "Publish for the family" shows the list to everybody. Any member adds, notes, marks and removes; the page of the
+   other follows within a few seconds
+6. "Complete" says how much is bought and by whom, and asks. A completed list is read only and stays with the family.
+   "Buy again" makes a new draft from it
+7. Leaving and removing a member say what is lost and ask. The person loses the family lists at once, also on an open
+   page. Deleting the account asks the same question; for the last member it names the end of the family
+
+The personal lists, products, favorites and history of a person are never shown to the family.
 
 ## E2E smoke contract
 

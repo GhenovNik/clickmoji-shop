@@ -7,15 +7,22 @@ import { shortenListName } from '@/lib/list-name';
 
 interface ShoppingListEmptyStateProps {
   listName: string;
-  onImport: () => void;
+  onImport?: () => void;
   /** Guests cannot use text import, so the page hides the action for them. */
   showImport?: boolean;
+  /** Where the lists of this kind are, and where products are added to this one. */
+  listsHref?: string;
+  addHref?: string;
+  subtitle?: string;
 }
 
 export default function ShoppingListEmptyState({
   listName,
   onImport,
   showImport = true,
+  listsHref = '/lists',
+  addHref = '/categories',
+  subtitle,
 }: ShoppingListEmptyStateProps) {
   const t = useTranslations('lists');
 
@@ -24,7 +31,7 @@ export default function ShoppingListEmptyState({
       <div className="max-w-2xl mx-auto">
         <div className="mb-6 hidden sm:flex items-center justify-between gap-4">
           <Link
-            href="/lists"
+            href={listsHref}
             className="inline-flex items-center gap-2 text-blue-600 hover:text-blue-800 font-medium"
           >
             <span>←</span>
@@ -41,10 +48,10 @@ export default function ShoppingListEmptyState({
             <h1 className="text-3xl font-bold mb-4 text-gray-900 wrap-anywhere">
               {t('emptyState.title', { listName: shortenListName(listName) })}
             </h1>
-            <p className="text-gray-700 mb-8">{t('emptyState.subtitle')}</p>
+            <p className="text-gray-700 mb-8">{subtitle ?? t('emptyState.subtitle')}</p>
             <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
               <Link
-                href="/categories"
+                href={addHref}
                 className="inline-block bg-blue-600 hover:bg-blue-700 text-white px-8 py-3 rounded-xl font-semibold transition-colors"
               >
                 {t('emptyState.addProducts')}

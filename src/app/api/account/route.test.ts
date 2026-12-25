@@ -443,6 +443,8 @@ vi.mock('@/lib/prisma', () => {
           }
         },
       },
+      // Nobody here is in a family; the deletion of a member has tests on a real database.
+      familyMember: { findUnique: async () => null },
       emailVerificationToken: {
         deleteMany: async ({ where }: { where: Record<string, unknown> }) => {
           recordOp('emailVerificationToken', 'deleteMany');

@@ -15,7 +15,8 @@ export async function GET(request?: Request) {
       include: {
         _count: {
           select: {
-            products: true,
+            // The public number never counts the products of a family (AGE-2097).
+            products: { where: { familyId: null } },
           },
         },
       },

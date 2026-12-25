@@ -82,7 +82,7 @@ export async function PUT(
       if (versionedImage || legacyImage || editsDictionary || Array.isArray(variants)) {
         await tx.$queryRaw`SELECT id FROM products WHERE id = ${productId} FOR UPDATE`;
         const stored = await tx.product.findUnique({
-          where: { id: productId },
+          where: { id: productId, familyId: null },
           select: {
             localizedImages: true,
             updatedAt: true,
@@ -137,7 +137,8 @@ export async function PUT(
           (url) => typeof url === 'string' && canonicalStoredImageKey(url)
         ) && isCustom !== false;
       const updatedProduct = await tx.product.update({
-        where: { id: productId },
+        // A product of a family is no catalogue product: here it is as absent as an unknown id.
+        where: { id: productId, familyId: null },
         omit: PRODUCT_OMIT,
         data: {
           ...(name && { name }),
@@ -218,7 +219,7 @@ export async function PUT(
       }
 
       const updatedWithRelations = await tx.product.findUnique({
-        where: { id: productId },
+        where: { id: productId, familyId: null },
         omit: PRODUCT_OMIT,
         include: { variants: { omit: VARIANT_OMIT }, category: true },
       });
@@ -258,7 +259,7 @@ export async function DELETE(
     const { productId } = await params;
 
     await prisma.product.delete({
-      where: { id: productId },
+      where: { id: productId, familyId: null },
     });
 
     return NextResponse.json({ success: true });

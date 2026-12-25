@@ -1,0 +1,280 @@
+'use client';
+
+import { useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { ShoppingCart } from 'lucide-react';
+import AccountSheet, { SheetButton, SheetError } from '@/components/account/AccountSheet';
+import ShoppingListEmptyState from '@/components/shopping/ShoppingListEmptyState';
+import ShoppingSections from '@/components/shopping/ShoppingSections';
+import LoadFailed from '@/components/ui/LoadFailed';
+import { openModalFromTrigger } from '@/components/ui/Modal';
+import { useFamily, useFamilyErrorText } from '@/hooks/family/useFamily';
+import { useFamilyList } from '@/hooks/family/useFamilyList';
+import { isRefused } from '@/hooks/family/useFamilyLists';
+import { useShoppingListFocus } from '@/hooks/useShoppingListFocus';
+import type { Item } from '@/hooks/useShoppingListItems';
+import { useShoppingListPresentation } from '@/hooks/useShoppingListPresentation';
+import type { FamilyActor, FamilyListView } from '@/lib/family/lists';
+import { FAMILY_LISTS_PATH } from '@/lib/family/protocol';
+import FamilyNotice from './FamilyNotice';
+import FamilyProductSearch from './FamilyProductSearch';
+
+const MAIN_BUTTON =
+  'w-full bg-green-600 hover:bg-green-700 text-white px-4 py-4 rounded-xl font-bold text-lg wrap-long-words transition-colors shadow-lg disabled:opacity-60 disabled:cursor-wait';
+
+function useActorName() {
+  const t = useTranslations('family.list');
+  return ({ id, name }: FamilyActor) =>
+    name?.trim() || t(id === null ? 'accountGone' : 'memberUnnamed');
+}
+
+function Buyers({ list }: { list: FamilyListView }) {
+  const t = useTranslations('family.list');
+  const actorName = useActorName();
+  return (
+    <div className="wrap-anywhere text-gray-700">
+      <p className="font-semibold">
+        {t('boughtOf', { bought: list.boughtCount, total: list.itemCount })}
+      </p>
+      {list.buyers.length > 0 && (
+        <ul className="mt-1 text-[0.9375rem]">
+          {list.buyers.map((buyer, index) => (
+            <li key={buyer.id ?? `gone-${index}`}>{`${actorName(buyer)}: ${buyer.count}`}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** One list of the family in the present list screen: prepared, bought, completed. */
+export default function FamilyListScreen({ listId }: { listId: string }) {
+  const t = useTranslations('family');
+  const tPage = useTranslations('lists.listPage');
+  const tCommon = useTranslations('common');
+  const router = useRouter();
+  const actorName = useActorName();
+  const errorText = useFamilyErrorText();
+  const { allowed, family, failed, retry } = useFamily();
+  const membership = family?.membership ?? null;
+  const { list, error, gone, ...actions } = useFamilyList(membership, listId);
+  const focus = useShoppingListFocus();
+  const presentation = useShoppingListPresentation();
+  const [confirming, setConfirming] = useState(false);
+  const [running, setRunning] = useState<'publish' | 'complete' | 'again' | null>(null);
+  const [refusal, setRefusal] = useState<unknown>(null);
+
+  const noCategory = t('list.noCategory');
+  const items = useMemo<Item[]>(
+    () =>
+      (list?.items ?? []).map((item) => ({
+        ...item,
+        product: {
+          ...item.product,
+          // The product is gone: its names stay, in a group of their own after the others.
+          category: item.product.category ?? {
+            name: noCategory,
+            emoji: '',
+            order: Number.MAX_SAFE_INTEGER,
+          },
+        },
+      })),
+    [list?.items, noCategory]
+  );
+
+  if (!allowed) return <FamilyNotice>{t('errors.off')}</FamilyNotice>;
+  if (family === null || gone || isRefused(error)) {
+    return <FamilyNotice>{t('errors.notFound')}</FamilyNotice>;
+  }
+  if (failed || error) {
+    return (
+      <div className="mx-auto max-w-2xl space-y-6 py-6">
+        <Link href={FAMILY_LISTS_PATH} className="text-blue-600 hover:text-blue-800 font-medium">
+          ← {tPage('backToLists')}
+        </Link>
+        <LoadFailed onRetry={failed ? retry : actions.retry} />
+      </div>
+    );
+  }
+  if (!family || !list) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="text-2xl">{tCommon('loading')}</div>
+      </div>
+    );
+  }
+
+  const run = async (action: NonNullable<typeof running>, request: () => Promise<void>) => {
+    if (running) return;
+    setRunning(action);
+    setRefusal(null);
+    try {
+      await request();
+      setConfirming(false);
+    } catch (caught) {
+      setRefusal(caught);
+    } finally {
+      setRunning(null);
+    }
+  };
+  const publish = () => run('publish', async () => void (await actions.publish()));
+  const complete = () => run('complete', async () => void (await actions.complete()));
+  const again = () =>
+    run('again', async () => {
+      const { id } = await actions.again();
+      router.push(`${FAMILY_LISTS_PATH}/${id}`);
+    });
+
+  const draft = list.state === 'draft';
+  const completed = list.state === 'completed';
+  const addHref = `/categories?familyListId=${encodeURIComponent(listId)}`;
+  if (list.items.length === 0 && !completed) {
+    return (
+      <ShoppingListEmptyState
+        listName={list.name}
+        showImport={false}
+        listsHref={FAMILY_LISTS_PATH}
+        addHref={addHref}
+        subtitle={draft ? t('list.emptySubtitle') : undefined}
+      />
+    );
+  }
+
+  const refusalText = refusal ? <SheetError>{errorText(refusal)}</SheetError> : null;
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 -mx-4 sm:mx-0 px-3 py-2 sm:p-5 pb-24 rounded-2xl">
+      <div className="max-w-2xl mx-auto">
+        <div className="mb-3 hidden sm:flex items-center justify-between gap-4">
+          <Link
+            href={FAMILY_LISTS_PATH}
+            className="inline-flex items-center gap-2 text-blue-600 hover:text-blue-800 font-medium"
+          >
+            <span>←</span>
+            <span>{tPage('backToLists')}</span>
+          </Link>
+        </div>
+
+        <div className="mb-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h1 className="flex min-w-0 flex-1 basis-32 items-center gap-2 text-xl sm:text-3xl font-bold text-gray-900">
+              <ShoppingCart className="size-6 sm:size-8 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 truncate">{list.name}</span>
+            </h1>
+            <p className="shrink-0 rounded-full bg-blue-100 px-2.5 py-1 text-xs font-medium text-gray-700">
+              {draft
+                ? t('lists.draft')
+                : t('lists.progress', { bought: list.boughtCount, total: list.itemCount })}
+            </p>
+          </div>
+          <p className="mb-2 mt-1 text-xs text-gray-600 wrap-anywhere">
+            {draft ? t('list.draftHint') : t('list.author', { name: actorName(list.author) })}
+          </p>
+          {!completed && <FamilyProductSearch listId={listId} membership={family.membership} />}
+        </div>
+
+        <ShoppingSections
+          listId={listId}
+          items={items}
+          presentation={presentation}
+          focus={focus}
+          onToggle={actions.togglePurchased}
+          onRemove={actions.removeItem}
+          onUpdateNote={actions.updateNote}
+          isItemBusy={actions.isItemBusy}
+          isPurchaseDisabled={actions.isItemBusy}
+          readOnly={completed}
+        />
+
+        {completed && (
+          <div className="mb-4 space-y-1 rounded-2xl bg-white/60 p-4">
+            <p className="font-semibold text-gray-900">{t('list.readOnly')}</p>
+            <Buyers list={list} />
+            {list.completedBy && (
+              <p className="text-gray-700 wrap-anywhere">
+                {t('list.completedBy', { name: actorName(list.completedBy) })}
+              </p>
+            )}
+          </div>
+        )}
+
+        <div className="mb-6 space-y-2">
+          {!confirming && refusalText}
+          {draft && (
+            <button
+              type="button"
+              onClick={() => void publish()}
+              disabled={running !== null}
+              className={MAIN_BUTTON}
+            >
+              {t(running === 'publish' ? 'list.publishing' : 'list.publish')}
+            </button>
+          )}
+          {list.state === 'published' && (
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              onClick={openModalFromTrigger(() => {
+                setRefusal(null);
+                setConfirming(true);
+              })}
+              className={MAIN_BUTTON}
+            >
+              {t('list.complete')}
+            </button>
+          )}
+          {completed && (
+            <>
+              <button
+                type="button"
+                onClick={() => void again()}
+                disabled={running !== null}
+                className={MAIN_BUTTON}
+              >
+                {t('list.again')}
+              </button>
+              <p className="text-center text-sm text-gray-600">{t('list.againHint')}</p>
+            </>
+          )}
+        </div>
+
+        {!completed && (
+          <Link
+            href={addHref}
+            className="block bg-blue-600 hover:bg-blue-700 text-white px-2 py-3 rounded-xl text-sm font-semibold text-center transition-colors"
+          >
+            {tPage('addProducts')}
+          </Link>
+        )}
+      </div>
+
+      {/* Somebody else may complete the list while the question is open: then there is none. */}
+      {confirming && list.state === 'published' && (
+        <AccountSheet
+          title={t('list.completeTitle')}
+          onClose={() => setConfirming(false)}
+          busy={running !== null}
+        >
+          <div className="space-y-3.5">
+            <Buyers list={list} />
+            <p className="text-muted-foreground">{t('list.completeHint')}</p>
+            {refusalText}
+            <div className="space-y-2.5">
+              <SheetButton onClick={() => void complete()} disabled={running !== null}>
+                {t(running === 'complete' ? 'list.completing' : 'list.complete')}
+              </SheetButton>
+              <SheetButton
+                tone="light"
+                onClick={() => setConfirming(false)}
+                disabled={running !== null}
+              >
+                {tCommon('cancel')}
+              </SheetButton>
+            </div>
+          </div>
+        </AccountSheet>
+      )}
+    </div>
+  );
+}

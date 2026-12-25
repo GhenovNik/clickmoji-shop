@@ -8,6 +8,7 @@ import {
 } from '@/lib/auth-security';
 import { getPasswordIssue, getPasswordValidationError } from '@/lib/validation/password';
 import { changeAccountPassword } from '@/lib/account';
+import { logFailure } from '@/lib/log-failure';
 
 export async function POST(request: Request) {
   const locale = getRequestLocale(request);
@@ -86,7 +87,7 @@ export async function POST(request: Request) {
         );
     }
   } catch (error) {
-    console.error('Error changing password:', error);
+    logFailure('Error changing password:', error);
     return NextResponse.json(
       { error: t('api.account.passwordUpdateFailed'), code: 'PASSWORD_UPDATE_FAILED' },
       { status: 500 }

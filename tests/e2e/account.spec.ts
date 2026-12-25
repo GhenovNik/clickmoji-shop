@@ -1,9 +1,17 @@
 import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import sharp from 'sharp';
 import type ruAccount from '../../src/i18n/messages/ru/account.json';
 import { AVATAR_KEYS } from '../../src/lib/avatars';
 import { decodeQr } from '../../src/test/decode-qr';
+import {
+  animatedPng,
+  photoFile,
+  photoWithLocation,
+  portraitFile,
+  svgFile,
+} from '../../src/test/photo-files';
 import { mockAuthenticatedShopping } from './fixtures/auth';
 
 // AGE-2111. The API is replaced; the real route and database are covered by
@@ -22,6 +30,8 @@ const messages = { ru: account('ru'), en: account('en'), es: account('es') };
 const ORIGIN = 'https://clickmoji-shop.vercel.app';
 // A picture of Google: another host, so it shows how the browser asks for it.
 const GOOGLE_PICTURE = 'https://lh3.example.test/a/photo=s96-c';
+// The own photo is an address of this site; the server itself is replaced here.
+const PHOTO = '/api/account/photo/fixture-token';
 const WIDTHS = [320, 375, 390, 430];
 const shots = process.env.ACCOUNT_SHOTS_DIR;
 
@@ -46,6 +56,31 @@ const accounts: Record<Kind, object> = {
   },
 };
 
+const inWebKit = (page: Page) => page.context().browser()!.browserType().name() === 'webkit';
+/** On macOS, Safari stops only at text fields with Tab; Option+Tab stops at every control. */
+const pressTab = (page: Page) =>
+  page.keyboard.press(inWebKit(page) && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab');
+
+/**
+ * Playwright cannot read a Blob that WebKit sends (postDataBuffer() is null, and the server gets the
+ * bytes), so the page keeps what it gives to fetch().
+ */
+async function keepSentBlob(page: Page) {
+  await page.addInitScript(() => {
+    const send = window.fetch;
+    window.fetch = (input, init) => {
+      const body = init?.body;
+      if (!(body instanceof Blob)) return send(input, init);
+      return body.arrayBuffer().then((bytes) => {
+        Object.assign(window, { sentBlob: [...new Uint8Array(bytes)] });
+        return send(input, init);
+      });
+    };
+  });
+  return async () =>
+    Buffer.from(await page.evaluate(() => (window as unknown as { sentBlob: number[] }).sentBlob));
+}
+
 type Sent = { method: string; path: string; body: unknown };
 
 async function openAccount(
@@ -66,6 +101,20 @@ async function openAccount(
       contentType: 'image/svg+xml',
       body: '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="64"><rect width="96" height="64" fill="#7c93b5"/><circle cx="48" cy="26" r="12" fill="#fff"/><ellipse cx="48" cy="60" rx="24" ry="18" fill="#fff"/></svg>',
     });
+  });
+  // The picture that was sent last, or the one of a person who already has a photo.
+  let photo: Buffer = await portraitFile();
+  const sentBlob = await keepSentBlob(page);
+  await page.route('**/api/account/photo**', async (route) => {
+    const request = route.request();
+    if (request.method() === 'GET') {
+      await route.fulfill({ body: photo, contentType: 'image/jpeg' });
+      return;
+    }
+    photo = await sentBlob();
+    if (!inWebKit(page)) expect(request.postDataBuffer()!.equals(photo)).toBe(true);
+    sent.push({ method: request.method(), path: new URL(request.url()).pathname, body: photo });
+    await route.fulfill({ json: { user: { image: `${PHOTO}-${sent.length}` } } });
   });
   await page
     .context()
@@ -159,6 +208,8 @@ async function layoutProblems(page: Page, scope: Locator) {
     for (const node of [root, ...root.querySelectorAll('*')]) {
       const box = node.getBoundingClientRect();
       if (!box.width || !box.height) continue;
+      // Text for a screen reader only: it is one pixel on purpose.
+      if (node.closest('.sr-only')) continue;
       if (box.left < -0.5 || box.right > window.innerWidth + 0.5)
         problems.push(`${name(node)} leaves the screen: ${box.left}..${box.right}`);
       if (node instanceof HTMLElement) {
@@ -182,7 +233,7 @@ async function layoutProblems(page: Page, scope: Locator) {
 async function expectKeyboardReachesAll(page: Page, scope: Locator) {
   // Tab stops once at a group of radio buttons: at the chosen one, or at the first.
   const controls = scope.locator(
-    'button:enabled, a[href], input:enabled:not([type=radio]), input[type=radio]:checked, fieldset:not(:has(:checked)) div:first-child > input[type=radio]'
+    'button:enabled, a[href], input:enabled:not([type=radio], [hidden]), input[type=radio]:checked, fieldset:not(:has(:checked)) div:first-child > input[type=radio]'
   );
   const total = await controls.count();
   await controls.first().focus();
@@ -201,7 +252,7 @@ async function expectKeyboardReachesAll(page: Page, scope: Locator) {
         { message: `control ${index} is on the screen when it has the focus`, timeout: 2000 }
       )
       .toBe(true);
-    if (index < total - 1) await page.keyboard.press('Tab');
+    if (index < total - 1) await pressTab(page);
   }
 }
 
@@ -221,6 +272,13 @@ async function shoot(page: Page, name: string) {
   mkdirSync(shots, { recursive: true });
   await page.screenshot({ path: path.join(shots, `${name}.png`), animations: 'disabled' });
 }
+
+const chooseFile = async (scope: Locator, buffer: Buffer, name = 'photo.jpg') =>
+  scope.getByTestId('avatar-file').setInputFiles({ name, mimeType: 'image/jpeg', buffer });
+const preview = (scope: Locator) => scope.getByTestId('avatar-preview').locator('img');
+/** The browser decodes and encodes the picture first; a busy machine needs more than 5 s for it. */
+const expectChosenPhoto = (scope: Locator) =>
+  expect(preview(scope)).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
 
 test.use({ serviceWorkers: 'block', hasTouch: true });
 
@@ -270,6 +328,25 @@ test.describe('AGE-2111 account: layout', () => {
               if (largest) await shoot(page, `text200-${kind}-${name}-${locale}`);
               expect(await layoutProblems(page, dialog), `${kind}: ${name}`).toEqual([]);
               await expectKeyboardReachesAll(page, dialog);
+              if (name === 'avatar' && kind === 'password') {
+                const button = messages[locale].avatar.choosePhoto;
+                const atPhotoButton = () =>
+                  dialog
+                    .getByRole('button', { name: button })
+                    .evaluate((node) => node.scrollIntoView({ block: 'end' }));
+                await atPhotoButton();
+                await chooseFile(dialog, await photoFile({ width: 600, height: 400 }));
+                await expectChosenPhoto(dialog);
+                await expect(preview(dialog)).toBeInViewport({ ratio: 0.99 });
+                expect(await layoutProblems(page, dialog), 'preview of a photo').toEqual([]);
+                await expectKeyboardReachesAll(page, dialog);
+                await atPhotoButton();
+                await chooseFile(dialog, Buffer.from('text'));
+                await expect(dialog.getByRole('alert')).toBeInViewport({ ratio: 1 });
+                if (largest) await shoot(page, `text200-photo-error-${locale}`);
+                expect(await layoutProblems(page, dialog), 'error of a photo').toEqual([]);
+                await expectKeyboardReachesAll(page, dialog);
+              }
               await page.keyboard.press('Escape');
               await expect(dialog).toHaveCount(0);
               await expect(row(page, name, locale)).toBeFocused();
@@ -385,11 +462,13 @@ test.describe('AGE-2111 account: behaviour at 375 px', () => {
       // The keyboard alone: Tab to the group, an arrow to the next character, Tab to the button.
       await page.keyboard.press('Enter');
       await expect(chooser.getByRole('button', { name: 'Закрыть', exact: true })).toBeFocused();
-      await page.keyboard.press('Tab');
+      await pressTab(page);
       await expect(chooser.getByRole('radio', { name: avatar.names.apple })).toBeFocused();
       await page.keyboard.press('ArrowRight');
       await expect(chooser.getByRole('radio', { name: avatar.names.cheese })).toBeChecked();
-      await page.keyboard.press('Tab');
+      await pressTab(page);
+      await expect(chooser.getByRole('button', { name: avatar.choosePhoto })).toBeFocused();
+      await pressTab(page);
       await page.keyboard.press('Enter');
       await expect(chooser).toHaveCount(0);
       await expect(opener).toBeFocused();
@@ -397,6 +476,137 @@ test.describe('AGE-2111 account: behaviour at 375 px', () => {
       expect(sent).toEqual([{ method: 'PATCH', path: '/api/account', body: { avatar: 'cheese' } }]);
     });
   }
+
+  for (const locale of ['ru', 'en', 'es'] as const) {
+    test(`an own photo is chosen, refused, saved and kept in ${locale} @smoke`, async ({
+      page,
+    }) => {
+      const { avatar } = messages[locale];
+      const sent = await openAccount(page, { locale });
+      const onPage = page.locator('main img');
+      let dialog = await openSheet(page, 'avatar', locale);
+      await expect(dialog.getByRole('button', { name: avatar.choosePhoto })).toBeVisible();
+
+      const file = await portraitFile();
+      await chooseFile(dialog, file);
+      await expectChosenPhoto(dialog);
+      await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
+      await expectPicturesLoaded(dialog);
+      await shoot(page, `photo-preview-${locale}`);
+
+      const chosen = await preview(dialog).getAttribute('src');
+      for (const [issue, bytes] of [
+        ['PHOTO_TYPE', svgFile()],
+        ['PHOTO_ANIMATED', await animatedPng()],
+        ['PHOTO_FILE_TOO_LARGE', Buffer.alloc(10 * 1024 * 1024 + 1)],
+        ['PHOTO_UNREADABLE', Buffer.from('\xff\xd8\xff text', 'latin1')],
+      ] as const) {
+        await chooseFile(dialog, bytes);
+        await expect(dialog.getByRole('alert')).toHaveText(avatar.photoIssue[issue]);
+        await expect(dialog.getByRole('alert')).toBeInViewport({ ratio: 1 });
+        await expect(preview(dialog)).toHaveAttribute('src', chosen!);
+      }
+      await shoot(page, `photo-error-${locale}`);
+      expect(sent).toEqual([]);
+
+      await dialog.getByRole('button', { name: messages[locale].avatar.choosePhoto }).focus();
+      await chooseFile(dialog, file);
+      await expect(dialog.getByRole('alert')).toHaveCount(0);
+      await dialog.locator('button[type=submit]').click();
+      await expect(dialog).toHaveCount(0);
+      await expect(onPage).toHaveAttribute('src', new RegExp(PHOTO));
+      await expect(page.getByText(avatar.saved)).toBeVisible();
+      expect(sent.map(({ method, path }) => [method, path])).toEqual([
+        ['PUT', '/api/account/photo'],
+      ]);
+      await shoot(page, `photo-main-${locale}`);
+
+      // A person who comes back with a stored photo.
+      await openAccount(page, { locale, profile: { image: PHOTO } });
+      await expect(onPage).toHaveAttribute('src', new RegExp(`${PHOTO}$`));
+      dialog = await openSheet(page, 'avatar', locale);
+      await expect(preview(dialog)).toHaveAttribute('src', new RegExp(`${PHOTO}$`));
+      await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
+      await expect(dialog.locator('button[type=submit]')).toBeDisabled();
+      await shoot(page, `photo-current-${locale}`);
+    });
+  }
+
+  test('the button opens the choice of a file, and a photo that is not saved is forgotten @smoke', async ({
+    page,
+  }) => {
+    const { avatar } = messages.ru;
+    const sent = await openAccount(page);
+    // In place before the click: the browser holds back its own window only for a listener.
+    page.on('filechooser', () => {});
+    const closings: ((dialog: Locator) => Promise<void>)[] = [
+      (dialog) => dialog.getByRole('button', { name: 'Отмена', exact: true }).click(),
+      (dialog) => dialog.getByRole('button', { name: 'Закрыть', exact: true }).click(),
+      () => page.keyboard.press('Escape'),
+    ];
+    for (const close of closings) {
+      const dialog = await openSheet(page, 'avatar', 'ru');
+      await expect(preview(dialog)).toHaveAttribute('src', /apple/);
+      const opened = page.waitForEvent('filechooser');
+      await dialog.getByRole('button', { name: avatar.choosePhoto }).click();
+      const chooser = await opened;
+      expect(chooser.isMultiple()).toBe(false);
+      await chooser.setFiles({
+        name: 'photo.jpg',
+        mimeType: 'image/jpeg',
+        buffer: await portraitFile(),
+      });
+      await expectChosenPhoto(dialog);
+      await close(dialog);
+      await expect(dialog).toHaveCount(0);
+      await expect(row(page, 'avatar', 'ru')).toBeFocused();
+      await expect(page.locator('main img')).toHaveAttribute('src', /apple/);
+    }
+    expect(sent).toEqual([]);
+  });
+
+  test('a photo leaves the device as an upright square without its location @smoke', async ({
+    page,
+  }) => {
+    const sent = await openAccount(page);
+    // 900 × 300 as stored by the camera, green in the middle; the mark says «turn by 90°».
+    const middle = await photoFile({ width: 300, height: 150, format: 'png', colour: '#10c010' });
+    const rest = await photoFile({ width: 300, height: 150, format: 'png', colour: '#1010c0' });
+    const turned = await sharp(
+      await photoFile({ width: 900, height: 300, format: 'png', colour: '#c01010' })
+    )
+      .composite([
+        { input: middle, left: 300, top: 0 },
+        { input: rest, left: 300, top: 150 },
+      ])
+      .withMetadata({ orientation: 6 })
+      .jpeg({ quality: 95 })
+      .toBuffer();
+    for (const file of [await photoWithLocation(), turned]) {
+      const dialog = await openSheet(page, 'avatar', 'ru');
+      await chooseFile(dialog, file);
+      await expectChosenPhoto(dialog);
+      await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+      const body = sent.at(-1)!.body as Buffer;
+      expect(body.includes('Fixture camera')).toBe(false);
+      const { width, height, exif, orientation } = await sharp(body).metadata();
+      expect(width).toBe(height);
+      expect(exif?.includes('GPS') ?? false).toBe(false);
+      expect(orientation ?? 1).toBe(1);
+    }
+    const { data, info } = await sharp(sent.at(-1)!.body as Buffer)
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    expect([info.width, info.height]).toEqual([300, 300]);
+    const strongest = (x: number, y: number) => {
+      const pixel = [...data.subarray((y * info.width + x) * 3).subarray(0, 3)];
+      return ['red', 'green', 'blue'][pixel.indexOf(Math.max(...pixel))];
+    };
+    // Turned to the right: the upper half of the middle is now its right half.
+    expect([strongest(250, 20), strongest(250, 280)]).toEqual(['green', 'green']);
+    expect([strongest(50, 20), strongest(50, 280)]).toEqual(['blue', 'blue']);
+  });
 
   test('pictures come without the optimizer, a broken one becomes a character @smoke', async ({
     page,

@@ -356,7 +356,7 @@ async function main() {
 
   // Report the final catalog totals.
   const totalCategories = await prisma.category.count();
-  const totalProducts = await prisma.product.count();
+  const totalProducts = await prisma.product.count({ where: { familyId: null } });
 
   console.log('\n🎉 Seed completed successfully!');
   console.log(`📊 Created ${totalCategories} categories`);

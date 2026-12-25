@@ -6,7 +6,9 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { Eye, EyeOff, ShoppingCart } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { afterSignInPath } from '@/lib/family/pending-invitation';
 import { safeCallbackUrl } from '@/lib/safe-callback-url';
+import { useFamilySwitch } from '@/providers/FamilySwitch';
 
 function LoginForm() {
   const t = useTranslations('auth');
@@ -24,7 +26,11 @@ function LoginForm() {
   const verified = searchParams.get('verified');
   const resetStatus = searchParams.get('reset');
   const deleted = searchParams.get('deleted');
-  const callbackUrl = safeCallbackUrl(searchParams.get('callbackUrl'));
+  const requestedUrl = searchParams.get('callbackUrl');
+  const { enabled: familyEnabled } = useFamilySwitch();
+  // Read at the moment of the sign-in: the registration comes here without an address.
+  const returnUrl = () =>
+    requestedUrl ? safeCallbackUrl(requestedUrl) : afterSignInPath(familyEnabled);
 
   useEffect(() => {
     if (verified === 'expired') {
@@ -82,7 +88,7 @@ function LoginForm() {
         return;
       }
 
-      router.push(callbackUrl);
+      router.push(returnUrl());
       router.refresh();
     } catch {
       setError(t('login.failed'));
@@ -97,7 +103,7 @@ function LoginForm() {
     }
 
     setError('');
-    await signIn('google', { callbackUrl });
+    await signIn('google', { callbackUrl: returnUrl() });
   }
 
   async function handleResend() {

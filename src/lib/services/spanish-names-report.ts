@@ -32,8 +32,12 @@ export function countSpanishNames(rows: LocalizedName[]): SpanishNamesCount {
 export function readSpanishNames(db: PrismaClient): Promise<SpanishNamesReport> {
   return readOnlyTransaction(db, async (tx) => {
     const names = { name: true, nameEn: true, nameEs: true } as const;
-    const products = await tx.product.findMany({ select: { ...names, isGlobal: true } });
+    const products = await tx.product.findMany({
+      where: { familyId: null },
+      select: { ...names, isGlobal: true },
+    });
     const variants = await tx.productVariant.findMany({
+      where: { product: { familyId: null } },
       select: { ...names, product: { select: { isGlobal: true } } },
     });
     const categories = await tx.category.findMany({ select: names });

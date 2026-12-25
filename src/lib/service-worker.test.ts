@@ -75,6 +75,18 @@ describe('public/sw.js', () => {
     expect(worker.network).toHaveBeenCalledTimes(2);
   });
 
+  it('never keeps an own photo, asked for by a page or opened as one (AGE-2111)', async () => {
+    const worker = loadWorker();
+    const photo = '/api/account/photo/token';
+
+    await worker.request(photo, 'no-cors');
+    await worker.request(photo, 'navigate');
+    await worker.request(photo, 'no-cors');
+
+    expect(worker.store.size).toBe(0);
+    expect(worker.network).toHaveBeenCalledTimes(3);
+  });
+
   it('caches content-hashed build output and serves it from the cache afterwards', async () => {
     const worker = loadWorker();
     const asset = '/_next/static/chunks/app-123.js';

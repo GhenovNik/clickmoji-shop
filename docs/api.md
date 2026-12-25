@@ -68,7 +68,7 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 ### `GET /api/account`
 
 - Auth: signed in; returns the current account profile under `user`. `image` is the stored picture: the path of a
-  character, the address of a Google picture, or `null`; for `null` the page derives a character from `id`
+  character, the address of a Google picture, the path of the own photo, or `null`; for `null` the page derives a character from `id`
 
 ### `PATCH /api/account`
 
@@ -76,7 +76,8 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 - Body: `name?`, 1 to 80 characters (code points) after trimming, without control characters; `avatar?`, a key of
   `AVATAR_KEYS` in `src/lib/avatars.ts`, for example `egg`. At least one of them. An absent field stays as it is; both are
   written together or not at all. The server builds the path of the picture. The account comes from the session only;
-  every other field, such as `id`, `email`, `role` or `image`, is ignored
+  every other field, such as `id`, `email`, `role` or `image`, is ignored. The choice of a character also deletes the own
+  photo, in the same transaction; there is no other call for that
 - Response: `{ user: { name?, image? } }` with the stored values of the sent fields. The session has the new name after its next read, which takes it
   from the database; a name sent in a session update has no effect
 - Errors: `400` with `NAME_INVALID` and `issue` (`required`, also for `null`; `tooLong`; `controlCharacter`), `400` with
@@ -86,11 +87,37 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 
 ### `DELETE /api/account`
 
-- Auth: signed in, not a guest; deletes the account after password or confirmation phrase check
+- Auth: signed in, not a guest; deletes the account after password or confirmation phrase check, with its photo
+- Family: a member gets `409` with `CONSENT_REQUIRED` first and nothing is deleted; see [Family](#family). The same body with
+  `familyConsent` deletes the account
+
+### `PUT /api/account/photo`
+
+- Auth: signed in, not a guest (`403`, `GUEST_PROFILE`); replaces the caller's own photo
+- Body: the picture itself, JPEG, PNG or WebP, at most 1 MB (1048576 bytes, counted as they arrive). There is no field, so
+  no request can name another account. The type is read from the content; the declared type and name are ignored
+- The stored picture is made anew: orientation applied, centred square of at most 512 × 512, WebP of at most 150 KB,
+  no metadata. A picture that does not fit gets a lower quality, then a smaller size
+- Response: `{ user: { image } }`, the path of the photo with a new random token; the old path stops working
+- Errors, each leaves the old picture as it was: `415` with `PHOTO_TYPE` (also SVG and GIF) or `PHOTO_ANIMATED` (WebP, APNG),
+  `413` with `PHOTO_TOO_LARGE`, `422` with `PHOTO_DIMENSIONS` (more than 4096 × 4096 pixels) or `PHOTO_UNREADABLE` (damaged
+  or cut off), `401`, `429` (20 requests in 15 minutes for one account), `500` with `PHOTO_SAVE_FAILED`
+
+### `GET /api/account/photo/:token`
+
+- Auth: the owner of the photo; the token and the account of the session are looked up together
+- Response: `image/webp`. Nobody signed in, a guest, another account, an administrator, a replaced and an unknown token all
+  get the same empty `404`. Every answer is `private, no-store` with `nosniff`: at a shared browser the next person must not
+  see the photo. The service worker does not keep it, and `images.localPatterns` closes it to the image optimizer
+- The path is given to its owner only, by `GET /api/account` and the upload. The export, the session and the user lists of
+  an administrator have `null` in `image` instead
+- An administrator can replace or remove the picture of another user, and with it the photo (`PUT /api/users/:userId`)
+- Failures are logged with the name and the code of the error only (`src/lib/log-failure.ts`), and Prisma does not print its
+  own messages (`src/lib/prisma.ts`): the text of a database error can quote the token or the picture
 
 ### `GET /api/account/export`
 
-- Auth: signed in; downloads the caller's account data as a JSON attachment
+- Auth: signed in; downloads the caller's account data as a JSON attachment. The own photo is not in it: `image` is `null`
 
 ### `POST /api/account/password`
 
@@ -117,19 +144,25 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 
 - Auth: admin
 - Body: `email?`, `name?`, `password?`, `role?`, `image?`
-- Notes: hashes password when provided
+- Notes: hashes password when provided. Without `image` the picture and the own photo of that user stay as they are
+- The one exception to «only the owner changes the own photo»: an `image`, also `null`, replaces the picture of that user and
+  deletes the own photo. The administrator does not see the token: in the answers a photo is `null`, the path of a photo is
+  refused with `400`, and `GET /api/account/photo/:token` of somebody else is always `404`
 
 ### `DELETE /api/users/:userId`
 
 - Auth: admin
 - Notes: prevents deleting own account
+- Family: for a member of a family the first answer is `409` with `CONSENT_REQUIRED` and nothing is deleted; the request is
+  repeated with the body `{ familyConsent }`. The answer does not name the family or its lists
+- Errors: `401` also when the caller stops being an administrator while the request waits; nothing is deleted
 
 ## Categories
 
 ### `GET /api/categories`
 
 - Auth: public
-- Response: categories with `_count.products`
+- Response: categories with `_count.products`; the products of families are not counted
 
 ### `POST /api/categories`
 
@@ -146,7 +179,123 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 ### `DELETE /api/categories/:categoryId`
 
 - Auth: admin
-- Notes: cascades products; the image stays in UploadThing; leftovers are removed by `npm run db:files`, which must run with the app stopped (with writers running it can delete a file attached during the run; a safe protocol is AGE-1472)
+- Notes: `409` with `CATEGORY_IN_USE`, and nothing is deleted, while a family has a product in it; cascades products; the image stays in UploadThing; leftovers are removed by `npm run db:files`, which must run with the app stopped (with writers running it can delete a file attached during the run; a safe protocol is AGE-1472)
+
+## Family
+
+For a signed-in account that is not a guest. The whole part is behind `FAMILY_LISTS_ENABLED`; while it is off every route
+answers `503` with `FAMILY_OFF` before it reads the session. The person comes from the session only. The optional header
+`x-family-membership` names the membership the page was opened with (`membership` in the answer of `GET /api/family`); a request of a
+former one is refused as `FAMILY_NOT_FOUND`.
+
+A refusal is `{ error, code }`: `GUEST_ACCOUNT` and `ORGANIZER_ONLY`, `LIST_DELETE_FORBIDDEN` (`403`); `FAMILY_NOT_FOUND` (`404`), the same for an
+absent id, an id of another family and a draft of another member; `PRODUCT_NOT_FOUND` (`404`); `ALREADY_MEMBER`,
+`CONSENT_REQUIRED`, `LIST_EMPTY`, `LIST_DRAFT`, `LIST_COMPLETED`, `LIST_NOT_COMPLETED` (`409`); `INVITATION_INVALID` (`410`), the same for a used, revoked,
+expired, replaced and unknown one; `VARIANT_MISMATCH`, `INVALID_REQUEST` (`400`); `FAMILY_FAILED` (`500`).
+
+**Consent.** An action that may end the family is asked twice. The first request changes nothing and gets `409`
+`{ code: "CONSENT_REQUIRED", consequences: { endsFamily }, consent }`. The second one sends `consent` back. When something
+has changed in between, the answer is a new question.
+
+### `GET /api/family`
+
+- Auth: signed-in, not a guest
+- Response: `{ family }` with its members and `membership`, or `null`
+
+### `POST /api/family`
+
+- Auth: signed-in, not a guest
+- Body: `name` (1 to 60 characters)
+- Notes: creates a family; the caller is its organizer
+
+### `POST /api/family/invitation`
+
+- Auth: organizer
+- Notes: a new invitation for 24 hours and one person; the previous one stops working
+
+### `DELETE /api/family/invitation`
+
+- Auth: organizer
+- Notes: revokes the invitation
+
+### `POST /api/family/join`
+
+- Auth: signed-in, not a guest
+- Body: `token`
+- Notes: joins the family of the invitation; its term is judged again after the wait for the family
+
+### `POST /api/family/leave`
+
+- Auth: family member
+- Body: `consent?`
+- Notes: the own drafts are deleted; the last member takes the family along
+
+### `DELETE /api/family/members/:userId`
+
+- Auth: organizer
+- Body: `consent?`
+- Notes: removes a member
+
+### `GET /api/family/lists`
+
+- Auth: family member
+- Notes: published and completed lists and the own drafts
+
+### `POST /api/family/lists`
+
+- Auth: family member
+- Body: `name`
+- Notes: a new draft
+
+### `GET /api/family/lists/:listId`
+
+- Auth: family member
+- Notes: the list with its items; a draft only for its author
+
+### `DELETE /api/family/lists/:listId`
+
+- Auth: family member
+- Notes: deletes the list: a draft by its author, any other list by its author or the organizer
+
+### `POST /api/family/lists/:listId/publish`
+
+- Auth: family member
+- Notes: shows the draft to the family; an empty one is refused
+
+### `POST /api/family/lists/:listId/complete`
+
+- Auth: family member
+- Notes: completes the list; a second press changes nothing
+
+### `POST /api/family/lists/:listId/again`
+
+- Auth: family member
+- Notes: a new draft of the caller with the items of a completed list
+
+### `POST /api/family/lists/:listId/items`
+
+- Auth: family member
+- Body: `items: { productId, variantId?, note? }[]`, up to 100
+- Notes: adds products of the shared catalogue, all or none
+
+### `PUT /api/family/lists/:listId/items/:itemId`
+
+- Auth: family member
+- Body: `isPurchased?`, `note?`
+- Notes: marks an item or writes its note
+
+### `DELETE /api/family/lists/:listId/items/:itemId`
+
+- Auth: family member
+- Notes: removes the item
+
+### `GET /api/family/search`
+
+- Auth: family member
+- Query: `q`, `locale?`
+- Response: `{ products }`
+- Notes: only products a family list accepts: the shared catalogue. The membership is checked after the products are read,
+  so a person who left meanwhile gets `FAMILY_NOT_FOUND`
 
 ## Products
 

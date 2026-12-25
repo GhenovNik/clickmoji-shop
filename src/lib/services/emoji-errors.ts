@@ -1,3 +1,5 @@
+import { safeErrorName } from '../log-failure';
+
 export type EmojiProvider = 'gemini' | 'gpt-image';
 
 export type EmojiProviderUnavailableReason = 'missing-key' | 'quota' | 'auth';
@@ -219,7 +221,7 @@ export function summarizeEmojiGenerationFailure(error: unknown): EmojiGeneration
     error instanceof Error &&
     (error as { code?: unknown }).code === 'MONTHLY_BUDGET_RECONCILIATION_FAILED'
   ) {
-    return { errorClass: error.name };
+    return { errorClass: safeErrorName(error) };
   }
 
   const status = readNumberField(error, 'status');

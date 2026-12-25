@@ -73,6 +73,19 @@ Chromium. Run it in WebKit, the closest automated check for Safari, after a chan
 CI=1 npx playwright test tests/e2e/picture-import.spec.ts --project=picture-webkit
 ```
 
+The family lists have a run of their own, with two browsers, a production build served twice (the switch on and off)
+and a real database. Give it a migrated database on this machine whose name ends with `_test`; it adds people and
+families, and a small catalogue when there is none:
+
+```bash
+FAMILY_E2E_DATABASE_URL=postgresql://postgres@127.0.0.1:55432/clickmoji_family_test \
+  npx playwright test --config playwright.family.config.ts
+```
+
+`FAMILY_E2E_SHOTS` and `FAMILY_E2E_VIDEO` name folders for the pictures and the recordings. The ordinary run skips
+`tests/e2e/family.spec.ts`, and so does CI. The database tests are `src/lib/family/*.integration.test.ts`
+(`INTEGRATION_DATABASE_URL`).
+
 When bundled Chromium is unavailable locally, use an installed Chrome binary:
 
 ```bash
@@ -247,7 +260,11 @@ INTEGRATION_DATABASE_URL="${INTEGRATION_DATABASE_URL:?}" npx vitest run src/app/
 `src/app/api/account/profile.integration.test.ts` changes the own name through the real guard and route. It
 creates and removes its own rows, so it can share that database. `avatar.integration.test.ts` next to it
 follows the picture of a user from each of the four places of creation, through the upgrade of a guest
-and a sign-in, to the own choice.
+and a sign-in, to the own choice. `photo/photo.integration.test.ts` covers the own photo: its owner and
+everybody else, every refused file, and uploads, choices and deletions that run at the same time. The
+order is set by a lock that the test holds. The same photo in a browser, with two people, the service
+worker and the back button, is `tests/e2e-google-link/own-photo.spec.ts`; it needs the database of that
+configuration.
 
 Use UTF-8 with Unicode case conversion (tested on PostgreSQL 17 with ICU locale `und`).
 The guest upgrade suite enables the simulated Google callbacks with fixture settings.

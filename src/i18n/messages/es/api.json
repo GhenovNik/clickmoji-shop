@@ -198,6 +198,7 @@
     "createCategoryFailed": "No se pudo crear la categoría",
     "fetchFunnelFailed": "No se pudieron cargar las estadísticas de conversión",
     "guestSessionFailed": "No se pudo iniciar la sesión de invitado. Inténtalo de nuevo.",
-    "guestActivityFailed": "No se pudo guardar la actividad del invitado. Inténtalo de nuevo."
+    "guestActivityFailed": "No se pudo guardar la actividad del invitado. Inténtalo de nuevo.",
+    "categoryInUse": "La categoría se usa en un producto de una familia y no se puede eliminar"
   }
 }

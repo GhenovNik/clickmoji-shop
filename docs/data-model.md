@@ -7,12 +7,13 @@ Source of truth: `prisma/schema.prisma`.
 ### User
 
 - `id`, `email`, `name`, `image`, `role`
-- `image` is the path of a character (`/avatars/<key>.webp`) or the address of a Google picture. A new row gets a random
+- `image` is the path of a character (`/avatars/<key>.webp`), the address of a Google picture or the path of the own photo
+  (`/api/account/photo/<token>`, see `UserAvatarPhoto`). A new row gets a random
   character when no picture is supplied; an older row may be `null` and is not filled (`src/lib/avatars.ts`)
 - `password` is stored as a bcrypt hash (created in registration handler)
 - `emailVerified` is nullable and used by verification-gated sign-in
 - `createdProductsCount` counts private products created by smart-create and confirmed imports, without a lifetime cap
-- Relations: `lists`, `favorites`, `histories`, `aiUsage`, `importRequests`
+- Relations: `lists`, `favorites`, `histories`, `aiUsage`, `importRequests`, `avatarPhoto`
 
 ### EmailVerificationToken
 
@@ -31,7 +32,7 @@ Source of truth: `prisma/schema.prisma`.
 
 ### Product
 
-- `name`, `nameEn`, `emoji`, `isCustom`, `imageUrl`, `isGlobal`, `createdById`
+- `name`, `nameEn`, `emoji`, `isCustom`, `imageUrl`, `isGlobal`, `createdById`, `familyId` (see [Families](#families))
 - Relations: `category`, `variants`, `items`, `favorites`
 - Admin-created products are global; signed-in user smart-created products are scoped through
   `createdById`
@@ -75,13 +76,19 @@ Source of truth: `prisma/schema.prisma`.
 - A temporary service copy of what is in the lists: expired rows are deleted by later imports, and
   the table is not part of the account export
 
-### Personal photo (table only, not used yet)
+### UserAvatarPhoto
 
-- Table `user_avatar_photos`, added by the migration `20261224060000_add_user_avatar_photos`. It is not in
-  `prisma/schema.prisma`, and no code reads or writes it
+- Table `user_avatar_photos`: the own photo of an account, at most 512 × 512 WebP without metadata
 - `userId`: primary key, so one row per user; deleted with the user (cascade)
 - `token`: unique text; `bytes`: the picture, 1 to 153600 bytes (150 KB), enforced by the database constraint
-  `user_avatar_photos_bytes_check`; `updatedAt`. All columns are required
+  `user_avatar_photos_bytes_check`, which Prisma does not know; `updatedAt`. All columns are required
+- Rule: `User.image` has the token of this row, or it is a picture that is not a photo; then there is no row. Every
+  change of the two is one transaction in `src/lib/avatar-photo.ts` (for an administrator in `/api/users/:userId`) that
+  writes the `users` row first; that write is the lock for an upload, a choice and a deletion at the same time
+- The token is 256 random bits, new for every upload. The photo is not part of the account export
+- An administrator who replaces or removes the `image` of a user deletes the photo of that user; a change of the name does not
+- The verified backup accepts fewer rows here, but not a `User.image` without its row (`docs/ops.md`, "Tables that lose rows
+  by design")
 
 ### ListHistoryItem
 
@@ -100,10 +107,11 @@ Source of truth: `prisma/schema.prisma`.
 - `usageCount`
 - Unique per `userId + productId`
 
-## Families (tables only, not used yet)
+## Families
 
-Added by the migration `20261224200000_add_family_tables`. The tables and the column `products.familyId` are not in
-`prisma/schema.prisma`, and no code reads or writes them.
+Added by the migration `20261224200000_add_family_tables`. All of it is written and read by `src/lib/family/` only, behind
+the switch `FAMILY_LISTS_ENABLED` ([ops.md](ops.md#family-lists-the-switch-and-the-rollback-age-2097)). Not used yet: `family_notifications`,
+`family_lists.assigneeId`, and the products of a family (`products.familyId`), which nothing creates.
 
 - `families`: `name`, the open invitation (`inviteHash` unique, `inviteUntil`), `revision`
 - `family_members`: primary key `userId`, so a person is in at most one family; `familyId`, `joinedAt`
@@ -130,6 +138,21 @@ What the database enforces for every writer:
   `clickmoji.family_product_write` equals its `familyId`. Set it with `set_config(..., true)` after the membership check;
   it is not an authorization. A delete by a cascade is refused too, so a category with a family product cannot be
   deleted. `familyId` never changes after the insert, and family products have no variants, with the setting too
+
+How the application works with them:
+
+- **Order of the locks**, everywhere: the rows of `users` concerned, `FOR UPDATE`, in the order of their ids; then the
+  row of the family; then the membership, the list and the consent are read again in a new statement. A removal locks
+  both people. An action on a list locks the row of the person first as well, so a removal and a purchase cannot pass
+  each other
+- **Consent.** Leaving, a removal and every deletion of a user say what would be lost now (`endsFamily`) and carry a value
+  made of it. The action is refused with `CONSENT_REQUIRED` when that value is missing or no longer true
+- **Events** are written in the transaction of the action: `list_published`, `list_completed` and others. A draft writes none.
+  An event that is missing cannot be made later
+- **Invitation.** Only the SHA-256 of the token is stored. It is valid for 24 hours and for one person
+- **Every other reader of `products`** excludes the products of families (`familyId: null`, or the visibility rule of
+  `src/lib/services/product-visibility.ts`). `src/lib/family/product-scope.test.ts` fails for a new read without it and names
+  the allowed exceptions. The Prisma client of the application leaves `familyId` out of its results
 
 ## Indexes and constraints
 

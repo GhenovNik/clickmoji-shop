@@ -30,6 +30,19 @@ vi.mock('@/lib/email', async (original) => ({
   isEmailVerificationRequired: () => true,
   sendVerificationEmail: (request: { email: string }) => mail.send(request),
 }));
+// The routes of the account and the users keep the text of an error out of the log (log-failure.ts), and
+// only that text names the refusing key. So the errors that they hand over are read here.
+const failures = vi.hoisted((): unknown[] => []);
+vi.mock('@/lib/log-failure', async (original) => {
+  const real = await original<typeof import('@/lib/log-failure')>();
+  return {
+    ...real,
+    logFailure: (what: string, error: unknown) => {
+      failures.push(error);
+      real.logFailure(what, error);
+    },
+  };
+});
 
 const REFUSED = {
   product: 'a family product is written only by its family',
@@ -188,10 +201,10 @@ describe.skipIf(!url)('family tables on disposable PostgreSQL', () => {
   // The routes answer 500 and log the reason: a refusal for another reason must not pass for this one.
   async function routeRefuses(run: () => Promise<Response>, reason: string) {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    failures.length = 0;
     try {
       const response = await run();
-      const logged = log.mock.calls
-        .flat()
+      const logged = [...log.mock.calls.flat(), ...failures]
         .map((part) => `${String(part)} ${JSON.stringify(part)}`)
         .join('\n');
       expect(logged).toContain(reason);
@@ -199,6 +212,11 @@ describe.skipIf(!url)('family tables on disposable PostgreSQL', () => {
     } finally {
       log.mockRestore();
     }
+  }
+  // Since PR B the service names the reason itself, with a typed answer.
+  async function routeAnswers(run: () => Promise<Response>, status: number, code: string) {
+    const response = await run();
+    expect([response.status, (await response.json()).code]).toEqual([status, code]);
   }
   const json = (method: string, body?: unknown) =>
     new Request('http://localhost/api', {
@@ -348,31 +366,30 @@ describe.skipIf(!url)('family tables on disposable PostgreSQL', () => {
           },
         });
         const before = await stateOf();
-        await routeRefuses(() => own('anna'), REFUSED.user);
+        await routeAnswers(() => own('anna'), 409, 'CONSENT_REQUIRED');
         expect(await stateOf()).toEqual(before);
       });
 
       it('is refused for an administrator', async () => {
         await seedFamily('anna', last);
         const before = await stateOf();
-        await routeRefuses(() => byAdmin('anna'), REFUSED.user);
+        await routeAnswers(() => byAdmin('anna'), 409, 'CONSENT_REQUIRED');
         expect(await stateOf()).toEqual(before);
       });
 
       it('is refused for the undo of a registration', async () => {
         let before: State = {};
-        await routeRefuses(
-          () =>
-            register(async (userId) => {
-              await seedFamily(userId, last);
-              before = await stateOf();
-            }),
-          REFUSED.user
-        );
-        const after = await stateOf();
+        const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const response = await register(async (userId) => {
+          await seedFamily(userId, last);
+          before = await stateOf();
+        });
+        log.mockRestore();
+        expect(response.status).toBe(503);
         expect(before.family_members).toHaveLength(last ? 1 : 2);
-        // The present undo deletes the mail token before the user, in a transaction of its own.
-        expect(after).toEqual({ ...before, email_verification_tokens: [] });
+        // The account and the token of the mail stay together.
+        expect(before.email_verification_tokens).toHaveLength(1);
+        expect(await stateOf()).toEqual(before);
       });
 
       it('is refused for the guest cleanup', async () => {
@@ -380,9 +397,9 @@ describe.skipIf(!url)('family tables on disposable PostgreSQL', () => {
         await seedFamily('anna', last);
         const before = await stateOf();
         const run = await script('scripts/guest-cleanup.ts');
-        expect(run.output).toContain('Guest cleanup failed');
-        expect(run.output).toContain(REFUSED.user);
-        expect(run.status).toBe(1);
+        // One refused guest is reported and does not fail the run.
+        expect(run.output).toContain('"deletedCount":0,"refusedCount":1');
+        expect(run.status).toBe(0);
         expect(await stateOf()).toEqual(before);
       });
 
@@ -449,39 +466,39 @@ describe.skipIf(!url)('family tables on disposable PostgreSQL', () => {
       return PUT(json('PUT', body), { params: Promise.resolve({ productId }) });
     };
 
+    // Since PR B the routes of the catalogue do not find a family product at all; the guard of the
+    // database stays behind them (`the guard of family products` below asks it directly).
     it.each([
-      ['a name', { name: 'Чужое', nameEn: 'Taken' }, REFUSED.product],
-      ['a category', { categoryId: 'fruit' }, REFUSED.product],
-      [
-        'a picture language',
-        { localizedImages: { en: 'https://utfs.io/f/new.webp' } },
-        REFUSED.product,
-      ],
-      // Nothing but variants: the route does not write the product row at all.
-      ['a variant', { variants: [{ name: 'Большая', nameEn: 'Large' }] }, REFUSED.variant],
-    ])('product PUT of %s is refused', async (_name, body, reason) => {
-      await routeRefuses(() => put('fam-jam', body), reason);
+      ['a name', { name: 'Чужое', nameEn: 'Taken' }],
+      ['a category', { categoryId: 'fruit' }],
+      ['a picture language', { localizedImages: { en: 'https://utfs.io/f/new.webp' } }],
+      ['a variant', { variants: [{ name: 'Большая', nameEn: 'Large' }] }],
+    ])('product PUT of %s is refused', async (_name, body) => {
+      await routeRefuses(() => put('fam-jam', body), 'P2025');
       await unchanged();
     });
 
     it('product DELETE is refused', async () => {
       const { DELETE } = await import('@/app/api/products/[productId]/route');
       const params = Promise.resolve({ productId: 'fam-jam' });
-      await routeRefuses(() => DELETE(json('DELETE'), { params }), REFUSED.product);
+      await routeRefuses(() => DELETE(json('DELETE'), { params }), 'P2025');
       await unchanged();
     });
 
-    it('a move to another category is refused, also for the other products of the request', async () => {
+    it('a move to another category takes the other products of the request only', async () => {
       const { POST } = await import('@/app/api/products/move-category/route');
-      const body = { productIds: ['soap', 'fam-jam'], newCategoryId: 'fruit' };
-      await routeRefuses(() => POST(json('POST', body)), REFUSED.product);
-      await unchanged();
+      const response = await POST(
+        json('POST', { productIds: ['soap', 'fam-jam'], newCategoryId: 'fruit' })
+      );
+      expect(response.status).toBe(200);
+      expect((await response.json()).movedCount).toBe(1);
+      expect(familyOf(await stateOf())).toEqual(familyOf(before));
     });
 
     it('the delete of its category is refused as a whole', async () => {
       const { DELETE } = await import('@/app/api/categories/[categoryId]/route');
       const params = Promise.resolve({ categoryId: 'home' });
-      await routeRefuses(() => DELETE(json('DELETE'), { params }), REFUSED.product);
+      await routeAnswers(() => DELETE(json('DELETE'), { params }), 409, 'CATEGORY_IN_USE');
       await unchanged();
     });
 
@@ -551,9 +568,9 @@ describe.skipIf(!url)('family tables on disposable PostgreSQL', () => {
       expect(familyOf(await stateOf())).toEqual(familyOf(before));
     });
 
-    it('the writers of picture languages are refused', async () => {
+    it('the writers of picture languages do not touch it', async () => {
       // Without a language address of its own the dictionary of this row would be filled.
-      expect(await messageOf(() => applyBackfill(db))).toContain(REFUSED.product);
+      await applyBackfill(db);
       await unchanged();
 
       await db.emojiLibraryItem.create({
@@ -574,23 +591,37 @@ describe.skipIf(!url)('family tables on disposable PostgreSQL', () => {
         locale: 'es',
         imageUrl: 'https://utfs.io/f/family-jam-es.webp',
       };
-      expect(await messageOf(() => importImageLocaleCell(db, spanish))).toContain(REFUSED.product);
-      await unchanged();
+      expect((await importImageLocaleCell(db, spanish)).changed).toEqual({
+        product: 0,
+        variant: 0,
+      });
+      expect(familyOf(await stateOf())).toEqual(familyOf(before));
     });
 
     it('the clean-up scripts do not write it', async () => {
       const { CATALOG_CLEANUP_PLAN } = await import('@/lib/services/catalog-cleanup');
-      const reassigned = await script('scripts/db-products.ts', ['reassign']);
-      expect(reassigned.status).toBe(1);
-      expect(familyOf(await stateOf())).toEqual(familyOf(before));
-
-      // The same name as an older product of the shared catalogue: a duplicate for this script.
+      // An older product of the shared catalogue has the same name. The script itself gives every
+      // category it is missing the same unique order, so both are here already.
       const older = new Date('2020-01-01T00:00:00Z');
       const cookies = { name: 'Печенье', nameEn: 'Coockies', emoji: '', categoryId: 'fruit' };
       await db.product.create({ data: { ...cookies, createdAt: older } });
+      await db.category.createMany({
+        data: ['Рыба и морепродукты', 'Сладости'].map((name, i) => ({
+          name,
+          nameEn: name,
+          emoji: '',
+          order: 900 + i,
+        })),
+      });
+      const reassigned = await script('scripts/db-products.ts', ['reassign']);
+      expect(reassigned.output).toContain('Сладости: moved 1 products');
+      expect(reassigned.status, reassigned.output).toBe(0);
+      expect(familyOf(await stateOf())).toEqual(familyOf(before));
+
+      // For the next script the family product would be the duplicate of the shared one.
       const deduplicated = await script('scripts/db-products.ts', ['remove-duplicate-products']);
-      expect(deduplicated.output).toContain('(ID: fam-jam)');
-      expect(deduplicated.status).toBe(1);
+      expect(deduplicated.output).not.toContain('fam-jam');
+      expect(deduplicated.status, deduplicated.output).toBe(0);
       expect(familyOf(await stateOf())).toEqual(familyOf(before));
 
       // The whole plan of the catalogue clean-up runs, and its rename takes the shared product only.
@@ -673,7 +704,7 @@ describe.skipIf(!url)('family tables on disposable PostgreSQL', () => {
       }
     });
 
-    it('db-transfer does not replace a catalogue that holds it', { timeout: 60_000 }, async () => {
+    it('db-transfer replaces the catalogue around it', { timeout: 60_000 }, async () => {
       const work = mkdtempSync(join(tmpdir(), 'age-2097-'));
       let target = '';
       try {
@@ -717,22 +748,58 @@ describe.skipIf(!url)('family tables on disposable PostgreSQL', () => {
         const held = await rows();
         expect(held.output).toContain('fam-jam');
 
-        writeFileSync(join(work, 'neon-export.json'), '{"categories":[]}');
-        const replace = () =>
-          script('scripts/db-transfer.ts', ['import-to-local'], { cwd: work, env });
-        const refused = await replace();
-        expect(refused.output).toContain('Database transfer failed');
-        expect(refused.status).toBe(1);
+        const category = (id: string, name: string, order: number) => ({
+          id,
+          name,
+          nameEn: name,
+          emoji: '',
+          order,
+          isCustom: false,
+          imageUrl: null,
+          products: [] as object[],
+        });
+        const replace = (...categories: object[]) => {
+          writeFileSync(join(work, 'neon-export.json'), JSON.stringify({ categories }));
+          return script('scripts/db-transfer.ts', ['import-to-local'], { cwd: work, env });
+        };
+        // The name of its category is wanted by another one: refused, nothing changed.
+        const taken = await replace(category('new', 'Своё', 1));
+        expect(taken.output).toContain('would rename a category that a family product uses');
+        expect(taken.status).toBe(1);
         expect(await rows()).toEqual(held);
 
-        // The same replacement goes through once the family product is gone.
-        const freed = await psql(
+        // A shared product in a list of the family counts as referenced.
+        const listed = await psql(
           '-c',
-          `BEGIN; SET LOCAL clickmoji.family_product_write = 'fam'; DELETE FROM products; COMMIT;`
+          `INSERT INTO products (id, name, "nameEn", emoji, "categoryId", "updatedAt")
+             VALUES ('pear', 'Груша', 'Pear', '', 'fruit', now());
+           INSERT INTO family_lists (id, "familyId", name, "updatedAt") VALUES ('l', 'fam', 'x', now());
+           INSERT INTO family_items (id, "listId", "productId", "productName", "updatedAt")
+             VALUES ('i', 'l', 'pear', 'Груша', now());`
         );
-        expect(freed.status, freed.output).toBe(0);
-        const replaced = await replace();
+        expect(listed.status, listed.output).toBe(0);
+        const withPear = await rows();
+        const referenced = await replace(category('veg', 'Овощи', 1));
+        expect(referenced.output).toContain('referenced by local lists, family lists');
+        expect(await rows()).toEqual(withPear);
+        await psql('-c', `DELETE FROM family_items`);
+
+        // Everything else is replaced; its order goes to the category that needs it.
+        const replaced = await replace(category('veg', 'Овощи', 1), category('sea', 'Рыба', 2));
         expect(replaced.output).toContain('Catalogue replacement completed');
+        const product = held.output.split('\n').find((line) => line.includes('fam-jam'));
+        const after = await psql(
+          '-c',
+          'SELECT to_jsonb(p) FROM products p',
+          '-c',
+          'SELECT id, name, "order" FROM categories ORDER BY "order"'
+        );
+        expect(after.output.trim().split('\n')).toEqual([
+          product,
+          'veg|Овощи|1',
+          'sea|Рыба|2',
+          'home|Своё|3',
+        ]);
       } finally {
         rmSync(work, { recursive: true, force: true });
         if (target) rmSync(join('/tmp', target), { recursive: true, force: true });

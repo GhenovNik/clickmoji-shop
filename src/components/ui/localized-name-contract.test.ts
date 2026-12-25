@@ -10,7 +10,7 @@ const DISPLAY_SITES = [
   'src/components/favorites/FavoriteCard.tsx',
   'src/components/shopping/ShoppingListItem.tsx',
   'src/components/shopping/ShoppingCategoryGroup.tsx',
-  'src/components/ProductSearch.tsx',
+  'src/components/products/ProductSearchRows.tsx',
   'src/components/admin/products/ProductsTable.tsx',
   'src/components/admin/categories/CategoriesTable.tsx',
   'src/components/admin/categories/ProductMoveModal.tsx',
@@ -33,7 +33,7 @@ describe('catalogue name display sites', () => {
 // category passes `primaryOnly`. Product and variant labels keep the small English line.
 const CATEGORY_LABEL_SITES = [
   'src/components/shopping/ShoppingCategoryGroup.tsx',
-  'src/components/ProductSearch.tsx',
+  'src/components/products/ProductSearchRows.tsx',
   'src/components/admin/categories/CategoriesTable.tsx',
   'src/components/admin/products/ProductsTable.tsx',
   'src/app/history/page.tsx',

@@ -179,6 +179,17 @@ describe('requireUser guest activity before a protected request', () => {
     expect(store.users[0].guestLastActiveAt?.getTime()).toBe(minutesAgo(5).getTime());
   });
 
+  it('does not write an unknown name of the failure', async () => {
+    seed({ id: 'guest-fail', guestLastActiveAt: minutesAgo(5) });
+    store.auth = sessionFor('guest-fail');
+    store.failNextUpdate = Object.assign(new Error('failed'), { name: 'k7-'.repeat(15) });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    expect(asResponse(await requireUser())?.status).toBe(503);
+    expect(log.mock.calls).toEqual([[expect.any(String), { errorName: 'UnknownError' }]]);
+    log.mockRestore();
+  });
+
   it('refuses with 401 when the guest row is already gone (touch count 0), and does not revive it', async () => {
     seed({ id: 'guest-gone', guestLastActiveAt: minutesAgo(5) });
     store.auth = sessionFor('guest-gone');

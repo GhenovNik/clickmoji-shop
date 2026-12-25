@@ -26,4 +26,36 @@ describe('prisma module lazy initialization', () => {
 
     expect(() => prisma.user).toThrow('DATABASE_URL is not set');
   });
+
+  it('writes the call of a failed query, and not an unknown value in its place', async () => {
+    const handlers: ((event: { target: unknown; message: string }) => void)[] = [];
+    vi.doMock('@prisma/client', () => ({
+      PrismaClient: class {
+        user = {};
+        $on(_event: string, handler: (typeof handlers)[number]) {
+          handlers.push(handler);
+        }
+      },
+    }));
+    vi.doMock('./prisma-adapter', () => ({ createPrismaPgAdapter: () => ({}) }));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    // The client is kept between reloads of the module.
+    const kept = globalThis as { prisma?: unknown };
+    delete kept.prisma;
+    try {
+      const { prisma } = await import('./prisma');
+      expect(prisma.user).toBeDefined();
+      for (const target of ['user.update', 'k7-'.repeat(15)])
+        handlers[0]({ target, message: 'a refused row' });
+      expect(log.mock.calls).toEqual([
+        ['Prisma error:', { target: 'user.update' }],
+        ['Prisma error:', { target: 'unknown' }],
+      ]);
+    } finally {
+      delete kept.prisma;
+      log.mockRestore();
+      vi.doUnmock('@prisma/client');
+      vi.doUnmock('./prisma-adapter');
+    }
+  });
 });
