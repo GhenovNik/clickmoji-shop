@@ -508,15 +508,27 @@ barriers stand, and that the last status line is the success of this copy. Anyth
 
 #### Repair
 
-This is a separate operation, and **the curator decides on it each time**. It never rewrites the history that is there: no mark is
-changed or deleted, and no record, state file or barrier is edited by hand. Until it is done the copies stay as they are, because
-every run stops. When there is no copy with the mark `ok-families` that fits, stop and ask the curator.
+This is a separate operation, and **the curator decides on it each time**. No mark that is there is changed or deleted, and no
+record, state file or barrier is edited by hand. Until it is done the copies stay as they are, because every run stops. When there
+is no copy with the mark `ok-families` that fits, stop and ask the curator.
 
-- **Marks were lost or changed (step 1).** Restore the last good copy into a separate empty database and compare `family_removals`
-  with Production. Put back only the rows that are missing or different, exactly as they are in the copy, and keep every newer mark. If a newer
-  mark has taken the number of a lost one, stop: this cannot be put back without rewriting the history.
-- **Rows are gone without a mark (step 2).** Compare with the last good copy in the same way, and put the rows back. If the loss is
-  known and accepted, one run with `--allow-row-drop` records it.
+**Before any action, save the present state**: make a separate new copy of the whole database, outside `backups/`, and check that it
+holds the marks that are newer than the last good copy. Keep it. Without it, do nothing.
+
+**The one rule for marks:** a missing mark may only be added, exactly as it is in the last good copy, and only when its number in that
+family is free. In every other case stop, change and delete nothing, and let the curator decide on it separately:
+
+- a mark that is there differs from the copy;
+- the number of a missing mark is taken;
+- there is an extra mark: it is not in the copy, and it is not a newer one. A newer mark has a number above the last one of that family in
+  the copy, and the family had not ended there.
+
+The cases:
+
+- **The history does not continue (step 1).** Restore the last good copy into a separate empty database and compare all of
+  `family_removals` with Production before adding anything. Then follow the rule for marks. Newer marks stay as they are.
+- **Rows are gone without a mark (step 2).** Compare with the last good copy in the same way, and put back the missing rows; no mark
+  is written for them. If the loss is known and accepted, one run with `--allow-row-drop` records it.
 - **The whole database was restored from an older copy.** First move every newer copy, each together with its record, out of `backups/`
   into a directory of its own, and keep them. The copy that was restored must have the mark `ok-families`; it is then the newest one, and the
   next run compares with it. The marks made after it are in the copies that were set aside: list them, and let the curator decide
