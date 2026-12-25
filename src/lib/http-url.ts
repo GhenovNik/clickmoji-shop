@@ -45,7 +45,7 @@ export function isUploadthingPictureUrl(rawUrl: string): boolean {
 }
 
 // Only shipped static images may be opened as local previews.
-const STATIC_CATALOG_PREVIEWS = new Set([
+export const STATIC_CATALOG_PREVIEWS: ReadonlySet<string> = new Set([
   '/apple-touch-icon.png',
   '/icon.svg',
   '/icons/icon-192.png',

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireUser } from '@/lib/auth-guards';
 import { getRequestLocale, getServerTranslator } from '@/lib/auth-security';
+import { logFailure } from '@/lib/log-failure';
 import type { FamilyCaller } from './access';
 import { FAMILY_ERROR_STATUS, FAMILY_ERROR_TEXT, FamilyConsentError, FamilyError } from './errors';
 import { familyListsEnabled } from './switch';
@@ -45,7 +46,7 @@ export async function familyRoute(
     return NextResponse.json(result ?? { success: true }, { headers: NO_STORE });
   } catch (error) {
     if (error instanceof FamilyError) return familyErrorResponse(request, error);
-    console.error('Family request failed:', error);
+    logFailure('Family request failed:', error);
     return familyErrorResponse(request, new FamilyError('FAMILY_FAILED'));
   }
 }

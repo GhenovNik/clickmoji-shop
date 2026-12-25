@@ -1,6 +1,7 @@
 // The twelve characters a person can have as an avatar (AGE-2111). The pictures are
-// public/avatars/<key>.webp and `User.image` holds the path of one, or the address of a picture
-// that Google supplied. The browser names a character by its key; only the server builds the path.
+// public/avatars/<key>.webp and `User.image` holds the path of one, the address of a picture that
+// Google supplied, or the path of the own photo. The browser names a character by its key; only the
+// server builds a path.
 //
 // An account without a picture gets a character from its id, so the order and the number of the
 // keys must not change: otherwise these people would see another character.
@@ -50,4 +51,24 @@ export function currentAvatar(userId: string, image: string | null | undefined):
  */
 export function pictureForNewUser(supplied?: string | null): string {
   return supplied || avatarPath(AVATAR_KEYS[Math.floor(Math.random() * AVATAR_KEYS.length)]);
+}
+
+const PHOTO_PATH = '/api/account/photo/';
+
+/** The `image` of a person with an own photo. Only src/lib/avatar-photo.ts stores it. */
+export function photoPath(token: string): string {
+  return PHOTO_PATH + token;
+}
+
+/** Whether an `image` leads to an own photo, also as a whole address. */
+export function isPhotoPath(image: string | null | undefined): image is string {
+  return Boolean(image?.includes(PHOTO_PATH));
+}
+
+/**
+ * The `image` for every answer except the profile of its owner. The path of a photo has its token,
+ * so it goes to the page that shows the photo and nowhere else.
+ */
+export function imageWithoutPhoto(image: string | null | undefined): string | null {
+  return isPhotoPath(image) ? null : (image ?? null);
 }

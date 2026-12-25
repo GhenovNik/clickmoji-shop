@@ -36,4 +36,13 @@ describe('auth()', () => {
       { errorName: 'Error' }
     );
   });
+
+  it('does not write an unknown name of the failure', async () => {
+    doubles.getServerSession.mockRejectedValue(
+      Object.assign(new Error('failed'), { name: 'k7-'.repeat(15) })
+    );
+
+    await expect(auth()).resolves.toBeNull();
+    expect(console.warn).toHaveBeenCalledWith(expect.any(String), { errorName: 'UnknownError' });
+  });
 });

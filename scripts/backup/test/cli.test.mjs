@@ -5,6 +5,7 @@ import {
   chmodSync,
   existsSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -18,10 +19,13 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import {
+  BARRIER,
   CLI,
   lockIsFree,
   containersLeft,
+  EARLIER_LAUNCHER,
   envFor,
+  FAKE_DOCKER,
   listCopies,
   makeProjectRepo,
   makeSandbox,
@@ -633,7 +637,11 @@ describe('B2 CLI explicit confirmation and transition flow', () => {
 
   it('rejects missing, unencrypted, foreign, incomplete, tampered, and symlinked artifacts without writing confirmation or deleting anything', async () => {
     const oldPlain = seedBackups(sandbox.backupDir, 1, { startDay: 3, encrypted: false });
-    const [validEnc] = seedBackups(sandbox.backupDir, 1, { startDay: 1, encrypted: true });
+    const [validEnc] = seedBackups(sandbox.backupDir, 1, {
+      startDay: 1,
+      encrypted: true,
+      checked: true,
+    });
     const validSha = crypto
       .createHash('sha256')
       .update(readFileSync(path.join(sandbox.backupDir, validEnc)))
@@ -695,7 +703,11 @@ describe('B2 CLI explicit confirmation and transition flow', () => {
   });
 
   it('enforces early Git guard (disabled git, non-ignored state path, non-main backups) and shared lock on --confirm-encrypted-restore', async () => {
-    const [enc] = seedBackups(sandbox.backupDir, 1, { startDay: 1, encrypted: true });
+    const [enc] = seedBackups(sandbox.backupDir, 1, {
+      startDay: 1,
+      encrypted: true,
+      checked: true,
+    });
     const encSha = crypto
       .createHash('sha256')
       .update(readFileSync(path.join(sandbox.backupDir, enc)))
@@ -978,6 +990,348 @@ describe('B2 CLI explicit confirmation and transition flow', () => {
     } finally {
       b2Fresh.cleanup();
     }
+  });
+});
+
+describe('the barrier against earlier versions, through the CLI', () => {
+  const plain = (extra = {}) => envFor(sandbox, db, { BACKUP_ENCRYPT: '0', ...extra });
+  const run = (env, args = []) => runCli(env, args, { cli: sandbox.cli });
+
+  // A docker that first runs `line`, then does what the fake docker does.
+  function dockerThatFirst(line) {
+    const file = path.join(sandbox.root, 'docker.sh');
+    writeFileSync(file, `#!/bin/sh\n${line}\nexec '${FAKE_DOCKER}' "$@"\n`, { mode: 0o755 });
+    return { BACKUP_DOCKER_BIN: file };
+  }
+
+  it('a run leaves only a short README in the directory and rotates as before', async () => {
+    const old = seedBackups(sandbox.backupDir, 2, { encrypted: false });
+    writeFileSync(BARRIER(sandbox.backupDir), '');
+    assert.equal((await run(plain())).code, EXIT.ok);
+    assert.deepEqual(readdirSync(BARRIER(sandbox.backupDir)), ['README.txt']);
+    assert.match(
+      readFileSync(path.join(BARRIER(sandbox.backupDir), 'README.txt'), 'utf8'),
+      /Do not delete/
+    );
+    const copies = listCopies(sandbox.backupDir);
+    assert.equal(copies.length, 2);
+    assert.equal(copies.includes(old[1]), false, 'the oldest one is gone');
+  });
+
+  it('an empty directory, left by an interrupted first run, is completed', async () => {
+    mkdirSync(BARRIER(sandbox.backupDir), { recursive: true });
+    assert.equal((await run(plain())).code, EXIT.ok);
+    assert.deepEqual(readdirSync(BARRIER(sandbox.backupDir)), ['README.txt']);
+  });
+
+  // The code in the sandbox with `text` put after `anchor` in lock.mjs; returns how to undo it.
+  function changeLock(anchor, text) {
+    const file = path.join(path.dirname(sandbox.cli), 'lock.mjs');
+    const source = readFileSync(file, 'utf8');
+    assert.equal(source.split(anchor).length, 2, 'the anchor is there once');
+    writeFileSync(
+      file,
+      source.replace(anchor, () => anchor + text)
+    );
+    return () => writeFileSync(file, source);
+  }
+  // Runs the launcher of the earlier versions with a command that only leaves a trace.
+  const earlierWorks = () => {
+    const args = ['-e', EARLIER_LAUNCHER, BARRIER(sandbox.backupDir), '/bin/echo', 'works'];
+    const result = spawnSync('/usr/bin/perl', args, { encoding: 'utf8' });
+    assert.equal(result.status, result.stdout === '' ? 70 : 0);
+    return result.stdout === 'works\n';
+  };
+  const FOUND =
+    'exit ${LAUNCH_BARRIER} unless $named[0] == $opened[0] && $named[1] == $opened[1];\n';
+  const UNLINK = '    unlink($barrier) or exit ${LAUNCH_BARRIER};\n';
+  const KILL = "    kill 'KILL', $$;\n";
+  const place = () => {
+    const stat = lstatSync(BARRIER(sandbox.backupDir), { throwIfNoEntry: false });
+    if (!stat) return 'nothing';
+    return stat.isFile() ? 'file' : readdirSync(BARRIER(sandbox.backupDir)).join() || 'empty';
+  };
+
+  for (const [when, anchor, text, left, earlier] of [
+    ['before the earlier file is removed', FOUND, KILL, 'file', true],
+    ['between the removal and the directory', UNLINK, KILL, 'nothing', true],
+    ['before the README', "$ENV{'${LOCK_FD_ENV}'} = fileno($fh);\n", KILL, 'empty', false],
+    [
+      'while the README is written',
+      'if (lstatSync(barrier).isDirectory() && readdirSync(barrier).length === 0) {\n',
+      "writePrivateText(path.join(barrier, BARRIER_README), ''); process.kill(process.pid, 'SIGKILL');\n",
+      'README.txt',
+      false,
+    ],
+  ]) {
+    it(`killed ${when}: no copy is made or removed, and the next run completes the barrier`, async () => {
+      const old = seedBackups(sandbox.backupDir, 2, { encrypted: false });
+      writeFileSync(BARRIER(sandbox.backupDir), '');
+      const undo = changeLock(anchor, text);
+      assert.equal((await run(plain())).code, 128 + 9);
+      undo();
+      assert.equal(place(), left);
+      assert.equal(readDockerCalls(), 0);
+      assert.deepEqual(listCopies(sandbox.backupDir), [...old].sort());
+      // Until the directory is there, an earlier version works as it did before the change. The new
+      // code has published nothing yet at that point.
+      assert.equal(earlierWorks(), earlier);
+      assert.equal((await run(plain())).code, EXIT.ok);
+      assert.equal(place(), 'README.txt');
+      assert.equal(earlierWorks(), false);
+      assert.equal(listCopies(sandbox.backupDir).length, 2);
+    });
+  }
+
+  it('an earlier version that takes the name between the removal and the directory wins that turn', async () => {
+    const old = seedBackups(sandbox.backupDir, 2, { encrypted: false });
+    writeFileSync(BARRIER(sandbox.backupDir), '');
+    const resume = path.join(sandbox.root, 'resume');
+    const undo = changeLock(
+      UNLINK,
+      `    until (-e '${resume}') { select(undef, undef, undef, 0.01) }\n`
+    );
+    const current = run(plain());
+    assert.ok(await waitFor(() => place() === 'nothing', 10_000));
+    assert.equal(earlierWorks(), true);
+    writeFileSync(resume, '');
+    const refused = await current;
+    undo();
+    assert.equal(refused.code, EXIT.failed);
+    assert.equal(refused.stdout, `backup: ${MESSAGES.barrier}\n`);
+    assert.equal(readDockerCalls(), 0);
+    assert.deepEqual(listCopies(sandbox.backupDir), [...old].sort());
+    assert.equal(place(), 'file', 'the file of the earlier version is not touched');
+    assert.equal((await run(plain())).code, EXIT.ok);
+    assert.equal(place(), 'README.txt');
+    assert.equal(earlierWorks(), false);
+  });
+
+  for (const [what, make] of [
+    ['a symbolic link', (place) => symlinkSync(sandbox.tmp, place)],
+    [
+      'a directory with something else in it',
+      (place) => {
+        mkdirSync(place);
+        writeFileSync(path.join(place, 'notes'), 'mine');
+      },
+    ],
+    [
+      'a README that is a link',
+      (place) => {
+        mkdirSync(place);
+        symlinkSync(sandbox.recipientFile, path.join(place, 'README.txt'));
+      },
+    ],
+  ]) {
+    it(`${what} in its place stops a copy and a confirmation: nothing is written or removed`, async () => {
+      const [first, second] = seedBackups(sandbox.backupDir, 2, { checked: true });
+      make(BARRIER(sandbox.backupDir));
+      const sha = crypto.createHash('sha256').update('old 1').digest('hex');
+      const confirm = ['--confirm-encrypted-restore', first, '--sha256', sha];
+      for (const args of [[], ['--allow-row-drop'], confirm]) {
+        const result = await run(plain(), args);
+        assert.equal(result.code, EXIT.failed, args.join(' '));
+        assert.equal(result.stdout, `backup: ${MESSAGES.barrier}\n`);
+        assert.ok(readStatus(sandbox).endsWith(`\tfailed\t${MESSAGES.barrier}\n`));
+      }
+      assert.equal(readDockerCalls(), 0);
+      assert.deepEqual(listCopies(sandbox.backupDir), [second, first]);
+      assert.equal(
+        existsSync(path.join(sandbox.backupDir, 'meta', ENCRYPTED_CONFIRM_STATE_NAME)),
+        false
+      );
+    });
+  }
+
+  it('a barrier that disappears during the dump: nothing is published, no copy is removed', async () => {
+    const old = seedBackups(sandbox.backupDir, 2, { encrypted: false });
+    const extra = dockerThatFirst(`rm -r '${BARRIER(sandbox.backupDir)}' 2>/dev/null`);
+    const result = await run(plain(extra));
+    assert.equal(result.code, EXIT.failed);
+    assert.equal(result.stdout, `backup: ${MESSAGES.barrier}\n`);
+    assert.deepEqual(listCopies(sandbox.backupDir), [...old].sort());
+  });
+});
+
+describe('check-protected: may the upload of photos be released', () => {
+  const command = () => path.join(path.dirname(sandbox.cli), 'check-protected.mjs');
+  // No database address and no key: only the two paths.
+  const check = (extra = {}) =>
+    runCli(
+      {
+        PATH: process.env.PATH,
+        BACKUP_DIR: sandbox.backupDir,
+        BACKUP_STATUS_FILE: sandbox.statusFile,
+        ...extra,
+      },
+      [],
+      { cli: command() }
+    );
+  const copy = async () => {
+    const env = envFor(sandbox, db, { BACKUP_ENCRYPT: '0' });
+    assert.equal((await runCli(env, [], { cli: sandbox.cli })).code, EXIT.ok);
+    return listCopies(sandbox.backupDir).at(-1);
+  };
+  const refused = async (what, extra) => {
+    const result = await check(extra);
+    assert.equal(result.code, 1, what);
+    assert.match(result.stdout, /^NOT PROTECTED: .+\n$/, what);
+    assert.equal(result.stderr, '', what);
+  };
+  const statusLine = (file, size, outcome = 'ok') =>
+    `2026-12-24T12:00:00.000Z\t${outcome}\tsize=${size} verify=ok file=${file} prune=ok\n`;
+
+  it('a copy that has just succeeded is accepted, and the check changes nothing', async () => {
+    seedBackups(sandbox.backupDir, 1, { encrypted: false }); // from the code before the mark
+    // Files that people keep there. They are not copies of the job.
+    for (const other of [
+      'clickmoji-20261101-084842.dump',
+      'age-1465-before.dump',
+      'age-1465-before.list',
+      'before-import.dump',
+    ]) {
+      writeFileSync(path.join(sandbox.backupDir, other), 'by hand');
+    }
+    const name = await copy();
+    const state = () =>
+      readdirSync(sandbox.backupDir, { recursive: true })
+        .sort()
+        .map((file) => [file, lstatSync(path.join(sandbox.backupDir, file)).mtimeMs]);
+    const before = [state(), readStatus(sandbox)];
+    const result = await check();
+    assert.equal(result.stdout, `PROTECTED: ${name}; копий проверено: 2, с отметкой: 1\n`);
+    assert.equal(result.code, 0);
+    assert.deepEqual([state(), readStatus(sandbox)], before);
+  });
+
+  it('counts the copies and the marks', async () => {
+    seedBackups(sandbox.backupDir, 1, { encrypted: false, checked: true });
+    await copy();
+    assert.match((await check()).stdout, /; копий проверено: 2, с отметкой: 2\n$/);
+  });
+
+  for (const which of ['newest', 'older']) {
+    it(`refuses whatever is wrong with the ${which} copy, and accepts it again when it is right`, async () => {
+      const [older] = seedBackups(sandbox.backupDir, 1, { encrypted: false, checked: true });
+      const newest = await copy();
+      const name = which === 'newest' ? newest : older;
+      const dump = path.join(sandbox.backupDir, name);
+      const record = path.join(sandbox.backupDir, 'meta', `${name}.json`);
+      const bytes = { [dump]: readFileSync(dump), [record]: readFileSync(record) };
+      const meta = JSON.parse(bytes[record]);
+      const outside = path.join(sandbox.root, 'outside');
+      const instead = (file, make) => () => {
+        rmSync(file);
+        writeFileSync(outside, bytes[file]);
+        make(outside, file);
+      };
+      const change = (patch) => () => writeFileSync(record, JSON.stringify({ ...meta, ...patch }));
+      const integrity = MESSAGES.corruptBackup;
+      for (const [what, damage, why] of [
+        ['no record', () => rmSync(record), 'у файла копии нет метаданных'],
+        ['no file', () => rmSync(dump), 'есть метаданные, но нет файла копии'],
+        ['cut', () => writeFileSync(dump, bytes[dump].subarray(1)), integrity],
+        ['same size', () => writeFileSync(dump, Buffer.alloc(bytes[dump].length, 'X')), integrity],
+        ['empty', () => writeFileSync(dump, ''), integrity],
+        ['record is not JSON', () => writeFileSync(record, '{'), integrity],
+        ['record of another file', change({ name: 'clickmoji-20260101T000000Z.dump' }), integrity],
+        ['unknown mark', change({ verify: 'new' }), integrity],
+        ['suspicious', change({ verify: 'suspicious' }), 'есть копия с отметкой suspicious'],
+        ['file is a link', instead(dump, symlinkSync), integrity],
+        ['file is a hard link', instead(dump, linkSync), integrity],
+        ['file is a directory', instead(dump, (_, file) => mkdirSync(file)), integrity],
+        ['record is a link', instead(record, symlinkSync), integrity],
+        ['record is a hard link', instead(record, linkSync), integrity],
+        ['record is a directory', instead(record, (_, file) => mkdirSync(file)), integrity],
+      ]) {
+        damage();
+        const result = await check();
+        assert.equal(result.stdout, `NOT PROTECTED: ${why}\n`, what);
+        assert.equal(result.code, 1, what);
+        for (const file of [dump, record, outside]) rmSync(file, { recursive: true, force: true });
+        for (const file of [dump, record]) writeFileSync(file, bytes[file], { mode: 0o600 });
+      }
+      assert.equal((await check()).code, 0);
+    });
+  }
+
+  it('refuses leftovers and unknown files, but knows the state files of the job', async () => {
+    const name = await copy();
+    const metaDir = path.join(sandbox.backupDir, 'meta');
+    const partial = 'остались файлы прерванной публикации (.partial-…)';
+    const unknown = 'в каталоге meta есть посторонний файл';
+    for (const [file, why] of [
+      [path.join(sandbox.backupDir, `.partial-${name}`), partial],
+      [path.join(metaDir, `.partial-${name}.json`), partial],
+      [path.join(metaDir, `.partial-${ENCRYPTED_CONFIRM_STATE_NAME}`), partial],
+      [path.join(metaDir, 'clickmoji-20261101-084842.dump.json'), unknown],
+      [path.join(metaDir, 'notes'), unknown],
+    ]) {
+      writeFileSync(file, '{}');
+      assert.equal((await check()).stdout, `NOT PROTECTED: ${why}\n`, file);
+      rmSync(file);
+    }
+    for (const state of [ENCRYPTED_CONFIRM_STATE_NAME, CONFIRMED_RECIPIENT_STATE_NAME]) {
+      writeFileSync(path.join(metaDir, state), '{}');
+    }
+    assert.equal((await check()).code, 0);
+  });
+
+  it('refuses when the directory of the records is missing or cannot be read', async () => {
+    await copy();
+    const metaDir = path.join(sandbox.backupDir, 'meta');
+    const why = 'NOT PROTECTED: каталог meta отсутствует или не читается\n';
+    chmodSync(metaDir, 0o000);
+    try {
+      assert.equal((await check()).stdout, why);
+    } finally {
+      chmodSync(metaDir, 0o700);
+    }
+    rmSync(metaDir, { recursive: true });
+    assert.equal((await check()).stdout, why);
+  });
+
+  it('refuses when the newest copy has no mark', async () => {
+    const name = await copy();
+    const file = path.join(sandbox.backupDir, 'meta', `${name}.json`);
+    const meta = JSON.parse(readFileSync(file, 'utf8'));
+    writeFileSync(file, JSON.stringify({ ...meta, verify: 'ok' }));
+    await refused('unmarked');
+  });
+
+  it('refuses a status that is not of this copy', async () => {
+    const [older] = seedBackups(sandbox.backupDir, 1, { encrypted: false, checked: true });
+    const name = await copy();
+    const sizeOf = (file) => statSync(path.join(sandbox.backupDir, file)).size;
+    const good = readStatus(sandbox);
+    for (const [what, text] of [
+      ['another size', statusLine(name, sizeOf(name) + 1)],
+      ['a failed run', statusLine(name, sizeOf(name), 'failed')],
+      ['a later failure', `${good}2026-12-24T12:00:00.000Z\tfailed\t${MESSAGES.busy}\n`],
+      ['an older copy', statusLine(older, sizeOf(older))],
+      ['a path', statusLine(`../backups/${name}`, sizeOf(name))],
+      ['a line that was cut', good.slice(0, -1)],
+      ['a later line that was cut', `${good}2026-12-24T12:00:00.000Z\tfai`],
+      ['nothing', ''],
+    ]) {
+      writeFileSync(sandbox.statusFile, text);
+      await refused(what);
+    }
+    rmSync(sandbox.statusFile);
+    await refused('no file');
+    writeFileSync(sandbox.statusFile, good);
+    assert.equal((await check()).code, 0);
+  });
+
+  it('refuses when the barrier is not there, and with wrong settings', async () => {
+    await copy();
+    await refused('no directory given', { BACKUP_DIR: '' });
+    await refused('another directory', { BACKUP_DIR: sandbox.tmp });
+    rmSync(BARRIER(sandbox.backupDir), { recursive: true });
+    await refused('no barrier');
+    writeFileSync(BARRIER(sandbox.backupDir), '');
+    await refused('the lock file of an earlier version');
   });
 });
 

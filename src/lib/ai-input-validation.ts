@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { Locale } from '@/i18n/config';
 import { getServerTranslator } from '@/lib/auth-security';
+import { readBodyWithinLimit } from '@/lib/bounded-body';
 import { MAX_IMPORT_TEXT_CHARS } from '@/lib/import-lines';
 
 export const AI_INPUT_LIMITS = {
@@ -34,40 +35,6 @@ export class AiInputTooLargeError extends Error {
 
 type BoundedBodyNamespace = 'products' | 'errors' | 'import';
 
-async function readUtf8BodyWithinLimit(request: Request, maxBytes: number): Promise<string | null> {
-  const contentLengthHeader = request.headers.get('content-length');
-  if (contentLengthHeader !== null) {
-    const declared = Number(contentLengthHeader.trim());
-    if (Number.isFinite(declared) && declared > maxBytes) {
-      return null;
-    }
-  }
-
-  if (!request.body) {
-    const text = await request.text();
-    return Buffer.byteLength(text, 'utf8') <= maxBytes ? text : null;
-  }
-
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      totalBytes += value.byteLength;
-      if (totalBytes > maxBytes) {
-        await reader.cancel().catch(() => undefined);
-        return null;
-      }
-      chunks.push(value);
-    }
-  }
-
-  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString('utf8');
-}
-
 /**
  * Reads and parses a JSON object request body with a strict UTF-8 byte ceiling before
  * any downstream validation or AI provider work runs. Returns 413 on oversized bodies and 400
@@ -85,8 +52,8 @@ export async function readBoundedJsonBody({
   namespace: BoundedBodyNamespace;
 }): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; response: Response }> {
   const t = getServerTranslator(locale);
-  const rawText = await readUtf8BodyWithinLimit(request, maxBytes);
-  if (rawText === null) {
+  const body = await readBodyWithinLimit(request, maxBytes);
+  if (body === null) {
     return {
       ok: false,
       response: NextResponse.json(
@@ -98,7 +65,7 @@ export async function readBoundedJsonBody({
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(rawText);
+    parsed = JSON.parse(body.toString('utf8'));
   } catch {
     return {
       ok: false,

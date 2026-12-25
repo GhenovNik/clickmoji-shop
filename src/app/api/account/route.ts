@@ -15,6 +15,7 @@ import {
 import { isAvatarKey } from '@/lib/avatars';
 import { familyErrorResponse } from '@/lib/family/http';
 import { ACCOUNT_NAME_MESSAGE_VALUES, parseAccountName } from '@/lib/validation/account-name';
+import { logFailure } from '@/lib/log-failure';
 
 export async function GET(request: Request) {
   const locale = getRequestLocale(request);
@@ -36,7 +37,7 @@ export async function GET(request: Request) {
       { headers: { 'Cache-Control': 'private, no-store' } }
     );
   } catch (error) {
-    console.error('Error fetching account:', error);
+    logFailure('Error fetching account:', error);
     return NextResponse.json(
       { error: t('api.account.fetchFailed'), code: 'FETCH_FAILED' },
       { status: 500 }
@@ -125,7 +126,7 @@ export async function PATCH(request: Request) {
         return guestRefusal();
     }
   } catch (error) {
-    console.error('Error updating account profile:', error);
+    logFailure('Error updating account profile:', error);
     return NextResponse.json(
       { error: t('api.account.profileUpdateFailed'), code: 'PROFILE_UPDATE_FAILED' },
       { status: 500 }
@@ -217,7 +218,7 @@ export async function DELETE(request: Request) {
         return familyErrorResponse(request, result.refusal);
     }
   } catch (error) {
-    console.error('Error deleting account:', error);
+    logFailure('Error deleting account:', error);
     return NextResponse.json(
       { error: t('api.account.deleteFailed'), code: 'DELETE_FAILED' },
       { status: 500 }

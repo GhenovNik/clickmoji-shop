@@ -1,4 +1,5 @@
 import { useTranslations } from 'next-intl';
+import { PHOTO_ISSUES } from '@/lib/avatar-photo-format';
 import { ACCOUNT_NAME_MESSAGE_VALUES, type AccountNameIssue } from '@/lib/validation/account-name';
 import { PASSWORD_MESSAGE_VALUES, type PasswordIssue } from '@/lib/validation/password';
 
@@ -13,6 +14,8 @@ const SERVER_ERROR_CODES = [
   'CURRENT_PASSWORD_REQUIRED',
   'CONFIRMATION_REQUIRED',
   'AVATAR_INVALID',
+  ...PHOTO_ISSUES,
+  'PHOTO_SAVE_FAILED',
   'GUEST_ACCOUNT',
   'GUEST_PROFILE',
   'LAST_ADMIN',
@@ -90,6 +93,15 @@ export function useAccountErrorText() {
         return tApi('account.deleteConfirmationRequired', { word: t('delete.phraseWord') });
       case 'AVATAR_INVALID':
         return t('avatar.invalid');
+      case 'PHOTO_TYPE':
+      case 'PHOTO_ANIMATED':
+      case 'PHOTO_FILE_TOO_LARGE':
+      case 'PHOTO_TOO_LARGE':
+      case 'PHOTO_DIMENSIONS':
+      case 'PHOTO_UNREADABLE':
+        return t(`avatar.photoIssue.${error.code}`);
+      case 'PHOTO_SAVE_FAILED':
+        return t('avatar.photoSaveFailed');
       case 'GUEST_ACCOUNT':
         return tApi('account.guestDeleteForbidden');
       case 'GUEST_PROFILE':

@@ -3,6 +3,7 @@ import { getToken } from 'next-auth/jwt';
 import type { NextRequest } from 'next/server';
 import { isValidEmail, normalizeEmail } from './auth-security';
 import { isGuestEmail, isSessionTokenFreshForUser } from './guest';
+import { logFailure } from './log-failure';
 import { prisma } from './prisma';
 
 const LINK_PURPOSE = 'google-account-link';
@@ -129,6 +130,8 @@ export async function linkGoogleAccount(
     return result.count === 1 ? 'linked' : 'conflict';
   } catch (error) {
     if (isUniqueConstraintViolation(error)) return 'conflict';
-    throw error;
+    // next-auth puts the message of what is thrown here into the address of its error page.
+    logFailure('Error linking a Google account:', error);
+    throw new Error('The Google account was not linked');
   }
 }

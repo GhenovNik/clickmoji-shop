@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import type { Prisma } from '@prisma/client';
-import { avatarPath, type AvatarKey } from '@/lib/avatars';
+import { replaceImage } from '@/lib/avatar-photo';
+import { avatarPath, imageWithoutPhoto, type AvatarKey } from '@/lib/avatars';
 import { prisma } from '@/lib/prisma';
 import { localizedImagesOf } from '@/lib/product-image';
 import { legacyEnglishOf } from '@/lib/picture-storage';
@@ -70,23 +71,25 @@ export type ChangeProfileResult =
   | { status: 'not_found' }
   | { status: 'guest_account' };
 
-/** Writes the given fields in one statement; a field that is absent stays as it is. */
+/**
+ * Writes the given fields in one statement; a field that is absent stays as it is. The choice of a
+ * character also removes the own photo.
+ */
 export async function changeAccountProfile(params: {
   userId: string;
   name?: string;
   avatar?: AvatarKey;
 }): Promise<ChangeProfileResult> {
   const { userId, name, avatar } = params;
-  const user = {
-    ...(name !== undefined && { name }),
-    ...(avatar !== undefined && { image: avatarPath(avatar) }),
-  };
+  const image = avatar && avatarPath(avatar);
+  const user = { ...(name !== undefined && { name }), ...(image !== undefined && { image }) };
   // The guest condition is part of the write, so a row cannot change its kind in between.
-  const updated = await prisma.user.updateMany({
-    where: { id: userId, isGuest: false },
-    data: user,
-  });
-  if (updated.count > 0) return { status: 'updated', user };
+  const where = { id: userId, isGuest: false };
+  const count =
+    image === undefined
+      ? (await prisma.user.updateMany({ where, data: user })).count
+      : await replaceImage(where, { ...user, image });
+  if (count > 0) return { status: 'updated', user };
 
   const stillExists = await prisma.user.findUnique({
     where: { id: userId },
@@ -461,7 +464,7 @@ export async function exportAccountData(userId: string) {
 
     return {
       exportedAt: new Date().toISOString(),
-      profile,
+      profile: { ...profile, image: imageWithoutPhoto(profile.image) },
       lists,
       history,
       favorites,

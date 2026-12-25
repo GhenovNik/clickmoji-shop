@@ -29,6 +29,7 @@ model User {
   aiUsage          AiUsageCounter[]
   funnelEvents     FunnelEvent[]
   importRequests   ImportRequest[]
+  avatarPhoto      UserAvatarPhoto?
 
   // Family lists (AGE-2097). A member cannot be deleted before the membership is (RESTRICT).
   familyMembership        FamilyMember?
@@ -46,6 +47,19 @@ model User {
 
   @@index([isGuest, guestLastActiveAt])
   @@map("users")
+}
+
+// The personal photo of an account (AGE-2111): `User.image` holds its path with `token`. The size of
+// `bytes` is also limited by a CHECK of the table, which Prisma does not know. Written only by
+// src/lib/avatar-photo.ts and removed with the choice of another picture.
+model UserAvatarPhoto {
+  userId    String   @id
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token     String   @unique
+  bytes     Bytes
+  updatedAt DateTime @updatedAt
+
+  @@map("user_avatar_photos")
 }
 
 model EmailVerificationToken {
