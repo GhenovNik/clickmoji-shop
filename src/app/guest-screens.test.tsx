@@ -4,6 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { messages } from '@/i18n/messages';
 import { purchaseIntentStore } from '@/hooks/purchaseIntent';
+import { queryKeys } from '@/lib/query-keys';
 import { FamilySwitchProvider } from '@/providers/FamilySwitch';
 import { renderWithIntl } from '@/test/intl';
 
@@ -326,10 +327,10 @@ describe('a completed purchase', () => {
 
     // The next purchase in the same list: the word about the last one is gone.
     server.items = [bought()];
-    await act(() => client.invalidateQueries({ queryKey: ['list', 'l1'] }));
+    await act(() => client.invalidateQueries({ queryKey: queryKeys.list('l1') }));
     expect(await screen.findByRole('button', { name: completePurchase })).toBeEnabled();
     server.items = [];
-    await act(() => client.invalidateQueries({ queryKey: ['list', 'l1'] }));
+    await act(() => client.invalidateQueries({ queryKey: queryKeys.list('l1') }));
     expect(await screen.findByRole('heading', { name: /«Основной» пуст/ })).toBeVisible();
     expect(screen.queryByText(text.guest.finished.title)).toBeNull();
   });
