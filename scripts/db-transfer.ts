@@ -239,6 +239,8 @@ async function replaceCatalogue(target: PrismaClient, categories: Catalogue) {
             { favorites: { some: {} } },
             { historyItems: { some: {} } },
             { familyItems: { some: {} } },
+            // An own variant of a person would be deleted with the product.
+            { variants: { some: { createdById: { not: null } } } },
             {
               variants: {
                 some: {
@@ -257,7 +259,7 @@ async function replaceCatalogue(target: PrismaClient, categories: Catalogue) {
       });
       if (referenced)
         throw new TransferError(
-          'Replacement would remove products referenced by local lists, family lists, history or favorites'
+          'Replacement would remove products referenced by local lists, family lists, history or favorites, or with own variants of people'
         );
 
       await tx.product.deleteMany({ where: omitted });

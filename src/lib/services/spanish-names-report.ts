@@ -38,15 +38,16 @@ export function readSpanishNames(db: PrismaClient): Promise<SpanishNamesReport> 
     });
     const variants = await tx.productVariant.findMany({
       where: { product: { familyId: null } },
-      select: { ...names, product: { select: { isGlobal: true } } },
+      select: { ...names, createdById: true, product: { select: { isGlobal: true } } },
     });
+    const shared = (row: (typeof variants)[number]) => row.product.isGlobal && !row.createdById;
     const categories = await tx.category.findMany({ select: names });
     return {
       products: countSpanishNames(products.filter((row) => row.isGlobal)),
-      variants: countSpanishNames(variants.filter((row) => row.product.isGlobal)),
+      variants: countSpanishNames(variants.filter(shared)),
       categories: countSpanishNames(categories),
       privateProducts: countSpanishNames(products.filter((row) => !row.isGlobal)),
-      privateVariants: countSpanishNames(variants.filter((row) => !row.product.isGlobal)),
+      privateVariants: countSpanishNames(variants.filter((row) => !shared(row))),
     };
   });
 }
@@ -56,7 +57,7 @@ const TITLES: Record<keyof SpanishNamesReport, string> = {
   variants: 'Variants of shared products',
   categories: 'Categories',
   privateProducts: "Users' own products",
-  privateVariants: "Variants of users' own products",
+  privateVariants: "Variants of users' own products and users' own variants",
 };
 
 export function formatSpanishNames(report: SpanishNamesReport): string {

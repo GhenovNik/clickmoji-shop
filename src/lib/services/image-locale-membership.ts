@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client';
+import { SHARED_VARIANTS } from '../product-visibility';
 import { productPictureUrls, type ProductPicture } from '../product-image';
 
 export type CatalogPicture = ProductPicture & {
@@ -27,7 +28,7 @@ export async function readImageLocaleCatalog(
     orderBy: { id: 'asc' },
   });
   const variants = await tx.productVariant.findMany({
-    where: { product: { familyId: null } },
+    where: { product: { familyId: null }, ...SHARED_VARIANTS },
     select: CATALOG_PICTURE,
     orderBy: { id: 'asc' },
   });
