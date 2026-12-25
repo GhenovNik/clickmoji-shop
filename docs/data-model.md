@@ -111,17 +111,19 @@ Source of truth: `prisma/schema.prisma`.
 ## Families
 
 Added by the migration `20261224200000_add_family_tables`. All of it is written and read by `src/lib/family/` only, behind
-the switch `FAMILY_LISTS_ENABLED` ([ops.md](ops.md#family-lists-the-switch-and-the-rollback-age-2097)). Not used yet: `family_notifications`
-and `family_lists.assigneeId`.
+the switch `FAMILY_LISTS_ENABLED` ([ops.md](ops.md#family-lists-the-switch-and-the-rollback-age-2097)).
 
 - `families`: `name`, the open invitation (`inviteHash` unique, `inviteUntil`), `revision`
 - `family_members`: primary key `userId`, so a person is in at most one family; `familyId`, `joinedAt`
 - `family_lists`: `publishedAt` null is a draft; a list cannot be completed without being published (constraint
-  `family_lists_completed_published_check`); `authorId`, `assigneeId` (the buyer), `completedById`
+  `family_lists_completed_published_check`); `authorId`, `completedById`, `assigneeId` (the buyer chosen when the list was published;
+  null is the whole family; not changed later)
 - `family_items`: the names of the product and the variant are copies taken when the item was added, so an item stays
   readable without its product; `addedById`, `purchasedById`
 - `family_events`: the journal; `subjectId` is the person concerned; no name of a person is stored
-- `family_notifications`: one row per recipient, list and event; deleted with the membership of the recipient
+- `family_notifications`: one row per recipient, list and event (unique), `list_published` or `list_completed`;
+  `readAt`; `data` has the counts of a completed list and ids, never a name; deleted with the membership of the recipient
+  and with the list
 - `products.familyId`: a product of that family. It is not global and has no `createdById` (constraint
   `products_family_scope_check`). `src/lib/family/products.ts` is the only code that creates, changes or deletes one: a member makes
   it from a family list, its creator may add a picture, any member deletes it
@@ -168,7 +170,12 @@ How the application works with them:
   An event that is missing cannot be made later
 - **The journal** (`src/lib/family/journal.ts`) shows the events and writes nothing. The names of products and lists are
   the copies in the event, the names of people are the present ones. `data` never leaves the server as it is
-- **Pictures of people** follow one rule for the members, the lists and the journal (`src/lib/family/people.ts`): only
+- **Notifications** (`src/lib/family/notifications.ts`) are written by two actions only, in their transaction and under the
+  lock of the family. Publishing tells the chosen buyer, or without one all other members; completing tells the author
+  and the chosen buyer. Never the person who acts, and only those who are members at that moment. Nothing is made later
+  from the state of a list: one published before this code has none for that. The deletion of a list or a member counts
+  its notifications in the mark
+- **Pictures of people** follow one rule for the members, the lists, the notifications and the journal (`src/lib/family/people.ts`): only
   while the person is in the family. The route of the photo asks for the same (`src/lib/avatar-photo.ts`)
 - **Invitation.** Only the SHA-256 of the token is stored. It is valid for 24 hours and for one person
 - **Who sees a product** is one rule in `src/lib/product-visibility.ts`, for Prisma and for SQL, and every caller names its scope.

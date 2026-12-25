@@ -191,7 +191,8 @@ answers `503` with `FAMILY_OFF` before it reads the session. The person comes fr
 former one is refused as `FAMILY_NOT_FOUND`.
 
 A refusal is `{ error, code }`: `GUEST_ACCOUNT` and `ORGANIZER_ONLY`, `LIST_DELETE_FORBIDDEN` (`403`); `FAMILY_NOT_FOUND` (`404`), the same for an
-absent id, an id of another family and a draft of another member; `PRODUCT_NOT_FOUND` (`404`); `ALREADY_MEMBER`,
+absent id, an id of another family and a draft of another member; `PRODUCT_NOT_FOUND` (`404`); `BUYER_NOT_FOUND` (`404`), the same for a person who left, one of another family
+and one who never was; `ALREADY_MEMBER`,
 `CONSENT_REQUIRED`, `LIST_EMPTY`, `LIST_DRAFT`, `LIST_COMPLETED`, `LIST_NOT_COMPLETED` (`409`); `INVITATION_INVALID` (`410`), the same for a used, revoked,
 expired, replaced and unknown one; `VARIANT_MISMATCH`, `INVALID_REQUEST` (`400`); `FAMILY_FAILED` (`500`).
 
@@ -199,7 +200,7 @@ expired, replaced and unknown one; `VARIANT_MISMATCH`, `INVALID_REQUEST` (`400`)
 `{ code: "CONSENT_REQUIRED", consequences: { endsFamily }, consent }`. The second one sends `consent` back. When something
 has changed in between, the answer is a new question.
 
-**People.** The members, the persons of the lists and of the journal have `id`, `name` and `image`. `image` is
+**People.** The members, the persons of the lists, of the notifications and of the journal have `id`, `name` and `image`. `image` is
 the stored picture, the path of an own photo included, while that person is in this family, and `null` for everybody else;
 the page then shows the character that belongs to the `id`. A deleted account has no `id` and no name. No answer has an
 email.
@@ -254,10 +255,26 @@ email.
   of the platform. A type that this version does not know, or an entry without what its text needs, is `unknown` with the
   time only. A `before` that is not a place is `INVALID_REQUEST`
 
+### `GET /api/family/notifications`
+
+- Auth: family member; the membership and the notifications are read in one statement
+- Response: `{ notifications, unread }`. `unread` counts all unread ones of the caller. `notifications` has up to 20, the newest
+  first: the unread ones, and for a day after reading the read ones. When there are more, the unread ones stay. One has
+  `id`, `event` (`list_published` or `list_completed`), `at` (milliseconds), `unread`, `list` (`id`, `name`), `actor`, `assignee`
+  (of a published list), `bought` (`{ count, total }`) and `buyers` (of a completed list)
+- Notes: reads only and marks nothing
+
+### `POST /api/family/notifications/read`
+
+- Auth: family member
+- Body: `ids`, 1 to 20
+- Notes: marks these as read. Only the own ones of this membership change; any other id is passed over in silence
+
 ### `GET /api/family/lists`
 
 - Auth: family member
-- Notes: published and completed lists and the own drafts
+- Notes: published and completed lists and the own drafts. `assignee` is the buyer chosen when the list was published, with
+  `me`; `null` is the whole family. A buyer who leaves while the list is open is no longer one
 
 ### `POST /api/family/lists`
 
@@ -278,12 +295,16 @@ email.
 ### `POST /api/family/lists/:listId/publish`
 
 - Auth: family member
-- Notes: shows the draft to the family; an empty one is refused
+- Body: `assigneeId?`, the buyer, who is a member now; without a body, or with `null`, the list is for the whole family
+- Notes: shows the draft to the family and notifies the buyer, or without one all other members; never the caller. An empty
+  list and a buyer who is no member (`BUYER_NOT_FOUND`) are refused and nothing is written. A second press changes
+  nothing: the first buyer stays, and nobody is notified again
 
 ### `POST /api/family/lists/:listId/complete`
 
 - Auth: family member
-- Notes: completes the list; a second press changes nothing
+- Notes: completes the list and notifies its author and its chosen buyer, once each and never the caller; a second press
+  changes nothing
 
 ### `POST /api/family/lists/:listId/again`
 
