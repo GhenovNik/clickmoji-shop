@@ -33,6 +33,7 @@ export const familyKeys = {
   list: (membership: string, listId: string) =>
     ['family', 'data', membership, 'list', listId] as const,
   journal: (membership: string) => ['family', 'data', membership, 'journal'] as const,
+  searches: (membership: string) => ['family', 'data', membership, 'search'] as const,
   search: (membership: string, term: string, locale: string) =>
     ['family', 'data', membership, 'search', term, locale] as const,
 };

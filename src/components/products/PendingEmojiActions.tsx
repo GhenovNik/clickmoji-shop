@@ -20,17 +20,29 @@ function Unavailable({ reason }: { reason: PendingEmojiOffer['reason'] }) {
   );
 }
 
+/** Another route that takes the same two steps, for products that are not the person's own. */
+export type PicturePlace = {
+  url: string;
+  headers?: Record<string, string>;
+  /** Called with the body of a refusal; the text of it is shown here anyway. */
+  onRefusal?: (answer: unknown) => void;
+};
+
+const OWN_PICTURES: PicturePlace = { url: PENDING_EMOJI_API };
+
 export function PendingEmojiActions({
   offer,
   productId,
   name,
   preview,
+  place = OWN_PICTURES,
   onSaved,
 }: {
   offer: PendingEmojiOffer;
   productId: string;
   name: string;
   preview?: Preview;
+  place?: PicturePlace;
   onSaved?: () => void;
 }) {
   const t = useTranslations('common.pendingEmoji');
@@ -48,9 +60,9 @@ export function PendingEmojiActions({
     setBusy(true);
     setError('');
     try {
-      const response = await fetch(PENDING_EMOJI_API, {
+      const response = await fetch(place.url, {
         method,
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...place.headers },
         body: JSON.stringify({
           scope: offer.scope,
           productId,
@@ -59,6 +71,7 @@ export function PendingEmojiActions({
       });
       const data = await response.json();
       if (!response.ok || typeof data.imageUrl !== 'string') {
+        place.onRefusal?.(data);
         setError(typeof data.error === 'string' ? data.error : t('requestFailed'));
         return;
       }
