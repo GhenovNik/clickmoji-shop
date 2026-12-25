@@ -42,6 +42,8 @@ Source of truth: `prisma/schema.prisma`.
 - `name`, `nameEn`, `emoji`
 - Relation: `product`
 - Used in admin product forms and product selection flows
+- The database also has `createdById`, the person whose own variant the row is, with an index and a key that deletes the
+  variant with its owner. Null: a shared variant. Nothing reads or writes it yet, so it is not in `schema.prisma`
 
 ### List
 
