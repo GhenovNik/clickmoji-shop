@@ -29,8 +29,8 @@ const REASONS = [
 ];
 const NUMBERS = ['members', 'lists', 'items', 'events', 'notifications', 'products'];
 
-// AGE-2097, FR-1 and AC-1 of the addendum on family removals: the table of marks exists, and the
-// application does not know it. Opt-in and destructive, see `@/test/family-harness`.
+// AGE-2097, FR-1 and AC-1 of the addendum on family removals: the table of marks and its rules. What
+// the application writes into it is in `family/removals.integration.test.ts`. Opt-in and destructive, see `@/test/family-harness`.
 describe.skipIf(!url)('the marks of family removals on disposable PostgreSQL', () => {
   let h: ReturnType<typeof openFamilyDatabase>;
 
@@ -213,8 +213,7 @@ describe.skipIf(!url)('the marks of family removals on disposable PostgreSQL', (
     await makeList('anna', 'К покупке', ['apple', 'pear']);
     await makeList('anna', 'Черновик', ['plum'], { publish: false });
     await h.familyProduct(familyId);
-    const numbers = { members: 1, lists: 2, items: 3, events: 1, notifications: 0, products: 1 };
-    await mark({ familyId, familyEnded: true, ...numbers });
+    await mark({ familyId, items: 4 });
     const before = await h.stateOf();
     expect(before.families).toHaveLength(1);
     expect(before.products.filter((row) => row.familyId === familyId)).toHaveLength(1);
@@ -227,7 +226,13 @@ describe.skipIf(!url)('the marks of family removals on disposable PostgreSQL', (
     const after = await h.stateOf();
     for (const table of FAMILY_TABLES) expect(after[table], table).toEqual([]);
     expect(after.products.filter((row) => row.familyId !== null)).toEqual([]);
-    expect(after.family_removals).toEqual(before.family_removals);
-    expect(after.family_removals).toMatchObject([{ familyId, familyEnded: true, ...numbers }]);
+    // The earlier mark is as it was, and the departure has added the one of the ending.
+    expect(after.family_removals).toContainEqual(before.family_removals[0]);
+    expect(after.family_removals.sort((a, b) => Number(a.number) - Number(b.number))).toMatchObject(
+      [
+        { familyId, number: 1, items: 4, familyEnded: false },
+        { familyId, number: 2, familyEnded: true, members: 1, lists: 2, items: 3, products: 1 },
+      ]
+    );
   });
 });

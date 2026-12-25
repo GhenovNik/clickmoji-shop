@@ -16,6 +16,7 @@ import {
 import { FamilyConsentError, FamilyError, type FamilyConsequences } from './errors';
 import { recordFamilyEvents } from './events';
 import { FAMILY_NAME_MAX_LENGTH } from './protocol';
+import { recordFamilyRemoval } from './removals';
 
 export const INVITATION_HOURS = 24;
 
@@ -206,7 +207,7 @@ function consentTo(action: DepartureAction, access: FamilyAccess, endsFamily: bo
 /**
  * The only code that deletes a membership. The caller holds the locks of `access`. The database
  * trigger does everything that follows from a departure; it is told who acts and why, for this
- * transaction only.
+ * transaction only. The mark for the backup is written here and not by the trigger.
  */
 async function depart(
   tx: Tx,
@@ -217,6 +218,11 @@ async function depart(
   const expected = consentTo(action, access, consequences.endsFamily);
   if (consent !== expected) throw new FamilyConsentError(consequences, expected);
 
+  await recordFamilyRemoval(tx, access.familyId, {
+    reason: DEPARTURE_REASON[action],
+    userId: access.userId,
+    endsFamily: consequences.endsFamily,
+  });
   await tx.$executeRaw`
     SELECT set_config('clickmoji.family_departure_actor', ${actorId}, true),
       set_config('clickmoji.family_departure_reason', ${DEPARTURE_REASON[action]}, true)`;

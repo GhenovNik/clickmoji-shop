@@ -585,3 +585,27 @@ model FamilyNotification {
   @@index([listId])
   @@map("family_notifications")
 }
+
+// A mark of an allowed deletion of family rows: written by src/lib/family/removals.ts before the
+// deletion, read by the check of the backup, never changed or deleted. No relation: the mark outlives
+// the family. The database also has a partial unique index that Prisma cannot describe:
+// family_removals_one_ending_per_family_idx on familyId where familyEnded.
+model FamilyRemoval {
+  id            String   @id @default(cuid())
+  familyId      String
+  // The order inside one family: 1, 2, 3 without a gap.
+  number        Int
+  reason        String
+  familyEnded   Boolean
+  // How many rows were removed.
+  members       Int      @default(0)
+  lists         Int      @default(0)
+  items         Int      @default(0)
+  events        Int      @default(0)
+  notifications Int      @default(0)
+  products      Int      @default(0)
+  createdAt     DateTime @default(now())
+
+  @@unique([familyId, number])
+  @@map("family_removals")
+}
