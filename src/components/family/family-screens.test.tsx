@@ -11,6 +11,9 @@ import FavoritesPage from '@/app/categories/favorites/page';
 import ListsPage from '@/app/lists/page';
 import LoginPage from '@/app/login/page';
 import DeleteAccountSheet from '@/components/account/DeleteAccountSheet';
+import type { Locale } from '@/i18n/config';
+import { photoPath } from '@/lib/avatars';
+import type { FamilyJournalEntry } from '@/lib/family/journal';
 import type { FamilyListView } from '@/lib/family/lists';
 import type { FamilyView } from '@/lib/family/membership';
 import { forgetInvitation, pendingInvitation } from '@/lib/family/pending-invitation';
@@ -113,6 +116,7 @@ beforeEach(() => {
   calls = [];
   answers = {
     'GET /api/family': () => ({ family: family('A') }),
+    'GET /api/family/journal': () => ({ entries: [], older: null }),
     'GET /api/lists': () => [{ id: 'mine', name: 'Мой', isActive: true, _count: { items: 1 } }],
     'GET /api/categories': () => [
       { id: 'dairy', name: 'Молочное', nameEn: 'Dairy', emoji: '', isCustom: false, order: 1 },
@@ -143,12 +147,13 @@ afterEach(() => {
 });
 
 let client: QueryClient;
-function show(ui: ReactElement, enabled = true) {
+function show(ui: ReactElement, enabled = true, locale: Locale = 'ru') {
   client = new QueryClient({ defaultOptions: { queries: { staleTime: 300_000, retry: false } } });
   return renderWithIntl(
     <QueryClientProvider client={client}>
       <FamilySwitchProvider enabled={enabled}>{ui}</FamilySwitchProvider>
-    </QueryClientProvider>
+    </QueryClientProvider>,
+    { locale }
   );
 }
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
@@ -347,6 +352,219 @@ describe('the family sheet', () => {
       expect(callsTo('POST /api/family/join')).toEqual([]);
     }
   );
+});
+
+describe('the journal in the family sheet', () => {
+  const me = { ...anna, me: true };
+  const maria = { id: 'maria', name: 'Мария', image: photoPath('m'.repeat(43)), me: false };
+  const gone = { id: null, name: null, image: null, me: false };
+  const milk = { name: 'Молоко', nameEn: 'Milk', nameEs: 'Leche' };
+  /** This long ago in whole days of the reader, at 12:35 there. */
+  const daysAgo = (days: number) => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate() - days, 12, 35).getTime();
+  };
+  let next = 0;
+  const event = (
+    type: FamilyJournalEntry['type'],
+    actor: FamilyJournalEntry['actor'],
+    more: Partial<FamilyJournalEntry> = {}
+  ): FamilyJournalEntry => ({
+    id: `e${(next += 1)}`,
+    type,
+    at: daysAgo(0),
+    actor,
+    subject: null,
+    listName: null,
+    product: null,
+    bought: null,
+    ...more,
+  });
+  const journal = (entries: FamilyJournalEntry[], older: string | null = null) => {
+    answers['GET /api/family/journal'] = () => ({ entries, older });
+  };
+  const open = (locale?: Locale) => show(<FamilySheet onClose={vi.fn()} />, true, locale);
+  const section = (name = 'Журнал семьи') => screen.findByRole('region', { name });
+  const rows = async (name?: string) =>
+    within(await section(name))
+      .getAllByRole('listitem')
+      .map((row) => row.textContent);
+
+  it('tells who, what and when without guessing a gender', async () => {
+    const listName = 'На ужин';
+    journal([
+      event('list_completed', maria, { listName, bought: { count: 6, total: 7 } }),
+      event('list_completed', me, { listName }),
+      event('item_bought', maria, { listName, product: milk }),
+      event('item_bought', me, { listName, product: milk }),
+      event('item_unmarked', maria, { listName, product: milk }),
+      event('item_added', gone, { listName, product: milk }),
+      event('item_removed', { ...maria, name: null }, { listName, product: milk }),
+      event('list_published', me, { listName }),
+      event('list_deleted', maria, { listName }),
+      event('member_removed', me, { subject: maria }),
+      event('member_removed', maria, { subject: me }),
+      event('member_left', null, { subject: maria }),
+      event('member_joined', maria),
+      event('member_account_deleted', null),
+      event('unknown', null),
+      event('family_created', me),
+    ]);
+    open();
+    expect(await rows()).toEqual([
+      'Мария: покупки завершены«На ужин» · Куплено 6 из 7 · 12:35',
+      'Вы завершили покупки«На ужин» · 12:35',
+      'Мария: куплено «Молоко»«На ужин» · 12:35',
+      'Вы купили «Молоко»«На ужин» · 12:35',
+      'Мария: снята отметка о покупке «Молоко»«На ужин» · 12:35',
+      'Удалённый аккаунт: добавлено «Молоко»«На ужин» · 12:35',
+      'Участник: убрано «Молоко»«На ужин» · 12:35',
+      'Вы опубликовали список«На ужин» · 12:35',
+      'Мария: список удалён«На ужин» · 12:35',
+      'Вы удалили участника из семьиМария · 12:35',
+      'Мария: участник удалён из семьиВы · 12:35',
+      'Мария больше не в семье12:35',
+      'Мария теперь в семье12:35',
+      'Аккаунт участника удалён12:35',
+      'Другое действие в семье12:35',
+      'Вы создали семью12:35',
+    ]);
+  });
+
+  it.each([
+    ['en', 'Family journal', 'You bought “Milk”“Supper” · 12:35 PM', 'Today'],
+    ['es', 'Diario de la familia', 'Compraste «Leche»«Supper» · 12:35', 'Hoy'],
+  ] as const)(
+    'names the product in the language of the screen: %s',
+    async (locale, name, row, day) => {
+      journal([event('item_bought', me, { listName: 'Supper', product: milk })]);
+      open(locale);
+      expect((await rows(name)).map((text) => text?.replace(/\s/g, ' '))).toEqual([row]);
+      expect(screen.getByRole('heading', { name: day })).toBeVisible();
+    }
+  );
+
+  it('puts the days of the reader above the rows, after the present content', async () => {
+    const old = new Date(2024, 11, 24, 0, 5).getTime();
+    journal([
+      event('member_joined', maria),
+      event('member_joined', maria, { at: daysAgo(1) }),
+      event('member_joined', maria, { at: old }),
+      event('family_created', me, { at: old - 10 * 60_000 }),
+    ]);
+    open();
+    const shown = await section();
+    expect(
+      within(shown)
+        .getAllByRole('heading')
+        .map((node) => node.textContent)
+    ).toEqual(['Сегодня', 'Вчера', '24 декабря 2024 г.', '23 декабря 2024 г.']);
+    const leave = button('Выйти из семьи');
+    expect(leave.compareDocumentPosition(shown) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('shows the photo of a member, and the character when it does not load', async () => {
+    journal([event('member_joined', maria)]);
+    open();
+    const picture = (await section()).querySelector('img')!;
+    expect(picture.src).toContain(maria.image);
+    fireEvent.error(picture);
+    expect((await section()).querySelector('img')?.getAttribute('src')).toMatch(
+      /\/avatars\/\w+\.webp$/
+    );
+  });
+
+  it('reads older pages by the button only, each event once, and goes on from there', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const [a, b, c, d] = [milk, milk, milk, milk].map((product, index) =>
+      event('item_bought', me, { product, listName: `Список ${index}` })
+    );
+    journal([b, c], '2_c');
+    answers['GET /api/family/journal?before=2_c'] = () => ({ entries: [d], older: null });
+    open();
+    expect(await rows()).toHaveLength(2);
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(calls.filter(({ path }) => path.includes('before='))).toEqual([]);
+
+    await press('Показать более ранние');
+    await waitFor(async () => expect(await rows()).toHaveLength(3));
+    expect(screen.queryByRole('button', { name: 'Показать более ранние' })).toBeNull();
+    expect(document.activeElement).toHaveTextContent('Список 3');
+
+    // A new event moves the end of the first page; every page is read again from its new place.
+    journal([a, b], '3_b');
+    answers['GET /api/family/journal?before=3_b'] = () => ({ entries: [c, d], older: null });
+    await act(() => vi.advanceTimersByTimeAsync(11_000));
+    expect((await rows()).map((row) => row?.match(/Список \d/)?.[0])).toEqual([
+      'Список 0',
+      'Список 1',
+      'Список 2',
+      'Список 3',
+    ]);
+    expect(callsTo('GET /api/family/journal')[0].membership).toBe('A:1');
+  });
+
+  it('says that older ones were not read, and keeps what is there', async () => {
+    journal([event('family_created', me)], '1_a');
+    answers['GET /api/family/journal?before=1_a'] = () => refusal('INVALID_REQUEST', 400);
+    open();
+    await press('Показать более ранние');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Проверьте введённые данные');
+    expect(await rows()).toHaveLength(1);
+    expect(button('Показать более ранние')).toBeEnabled();
+  });
+
+  it('offers another try when the first page fails, and the members stay', async () => {
+    answers['GET /api/family/journal'] = () => refusal('INVALID_REQUEST', 400);
+    open();
+    expect(await screen.findByRole('alert')).toBeVisible();
+    expect(screen.getByText('Анна · вы')).toBeVisible();
+    journal([event('family_created', me)]);
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button'));
+    expect(await rows()).toHaveLength(1);
+  });
+
+  it('is hidden and forgotten when the server refuses the membership', async () => {
+    journal([event('member_joined', maria)]);
+    open();
+    expect(await rows()).toHaveLength(1);
+    answers['GET /api/family/journal'] = () => refusal('FAMILY_NOT_FOUND', 404);
+    answers['GET /api/family'] = () => new Promise(() => {});
+    await act(() => client.invalidateQueries({ queryKey: familyKeys.data }));
+    await waitFor(() => expect(screen.queryByText(/Мария/)).toBeNull());
+    expect(document.querySelector('img[src*="/api/account/photo/"]')).toBeNull();
+    expect(JSON.stringify(client.getQueriesData({ queryKey: familyKeys.all }))).not.toMatch(
+      /Мария|photo/
+    );
+  });
+});
+
+describe('the choice of an avatar', () => {
+  const NOTE = 'В семье рядом с вашими действиями будут видны имя и аватар.';
+  const openChoice = async (enabled = true) => {
+    answers['GET /api/account'] = () => ({ user: profile });
+    show(<AccountPage />, enabled);
+    await press('Изменить аватар');
+    expect(await screen.findByRole('button', { name: 'Выбрать своё фото' })).toBeVisible();
+  };
+
+  it('tells a member that the family sees the name and the picture', async () => {
+    await openChoice();
+    expect(await screen.findByText(NOTE)).toBeVisible();
+  });
+
+  it('says nothing of it to a person without a family', async () => {
+    answers['GET /api/family'] = () => ({ family: null });
+    await openChoice();
+    await waitFor(() => expect(client.getQueryData(familyKeys.mine)).toBeNull());
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it('says and asks nothing while the switch is off', async () => {
+    await openChoice(false);
+    expect(screen.queryByText(NOTE)).toBeNull();
+    expect(calls.filter(({ path }) => path.startsWith('/api/family'))).toEqual([]);
+  });
 });
 
 describe('an opened invitation', () => {
