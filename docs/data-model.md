@@ -124,6 +124,16 @@ the switch `FAMILY_LISTS_ENABLED` ([ops.md](ops.md#family-lists-the-switch-and-t
 - `products.familyId`: a product of that family. It is not global and has no `createdById` (constraint
   `products_family_scope_check`)
 
+`family_removals`, added by `20261224220000_add_family_removals`, is for marks of allowed deletions of family rows, so that the
+backup can tell them from a loss. **Nothing writes or reads it yet**, and `prisma/schema.prisma` does not have it.
+
+- `familyId` has no foreign key: a mark stays after its family is deleted
+- `reason`: `left`, `removed`, `account_deleted`, `list_deleted`, `item_removed` or `product_deleted`; `familyEnded` has no
+  default
+- `members`, `lists`, `items`, `events`, `notifications`, `products`: how many rows were removed; none is negative and at least
+  one is above 0, also when the family ended, because its last member is a removed row
+- No name, no title and no id of a person, a list or a product is stored
+
 What the database enforces for every writer:
 
 - **A user who is in a family cannot be deleted** (`family_members.userId` is `ON DELETE RESTRICT`). Delete the membership
