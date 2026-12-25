@@ -173,6 +173,16 @@ describe.skipIf(!url)('the products of a family', () => {
       expect(JSON.stringify(product)).not.toContain(family);
     });
 
+    it('is kept by no cache, as every answer of the family', async () => {
+      const { POST } = await import('@/app/api/family/lists/[listId]/products/route');
+      const params = Promise.resolve({ listId: supper });
+      const answer = await as('anna', () => POST(request('POST', ask()), { params }));
+      expect([answer.status, answer.headers.get('cache-control')]).toEqual([
+        409,
+        'private, no-store',
+      ]);
+    });
+
     it('takes the quota of the caller, and only for the call of the provider', async () => {
       await boris.createProduct(supper, ask());
       await made(boris);
@@ -329,6 +339,33 @@ describe.skipIf(!url)('the products of a family', () => {
       expect(fake.analyze).toHaveBeenCalledTimes(1);
     });
 
+    // The table the request waits for: the variants belong to the search, the categories are read
+    // for the provider after it.
+    it.each([
+      ['during the first search: no card', 'product_variants', true],
+      ['just before the paid call: nobody is asked', 'categories', false],
+    ] as const)('the member leaves %s', async (_name, table, exists) => {
+      if (exists) await made();
+      const { consent } = (await boris.leave()).body;
+      const held = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const holder = h.db.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(`LOCK TABLE ${table} IN ACCESS EXCLUSIVE MODE`);
+        held.resolve();
+        await release.promise;
+      });
+      await held.promise;
+      const creating = boris.createProduct(supper, ask());
+      await h.waitForLocks(1);
+      expect((await boris.leave(consent)).status).toBe(200);
+      release.resolve();
+      await holder;
+      const { status, body } = await creating;
+      expect([status, body.code]).toEqual([404, 'FAMILY_NOT_FOUND']);
+      expect(body).not.toHaveProperty('cards');
+      expect(fake.analyze).not.toHaveBeenCalled();
+    });
+
     it('is refused as well when the AI names no known category', async () => {
       fake.analyze.mockImplementation(async () => ({
         result: { nameRu: 'Повидло', nameEn: 'Marmalade', categoryName: 'Nowhere' },
@@ -405,26 +442,31 @@ describe.skipIf(!url)('the products of a family', () => {
     expect(await found(boris, 'Варенье')).toEqual([]);
   });
 
-  it('answers a search with nothing when the member leaves while it runs', async () => {
-    await made();
-    const { consent } = (await boris.leave()).body;
-    let release!: () => void;
-    const held = Promise.withResolvers<void>();
-    const holder = h.db.$transaction(async (tx) => {
-      await tx.$executeRawUnsafe('LOCK TABLE product_variants IN ACCESS EXCLUSIVE MODE');
-      held.resolve();
-      await new Promise<void>((resolve) => (release = resolve));
-    });
-    await held.promise;
-    const searching = boris.search('Варенье');
-    await h.waitForLocks(1);
-    expect((await boris.leave(consent)).status).toBe(200);
-    release();
-    await holder;
-    const { status, body } = await searching;
-    expect([status, body.code]).toEqual([404, 'FAMILY_NOT_FOUND']);
-    expect(body).not.toHaveProperty('products');
-  });
+  it.each(['', ' and comes back'])(
+    'answers a search with nothing when the member leaves%s while it runs',
+    async (then) => {
+      await made();
+      const { consent } = (await boris.leave()).body;
+      let release!: () => void;
+      const held = Promise.withResolvers<void>();
+      const holder = h.db.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe('LOCK TABLE product_variants IN ACCESS EXCLUSIVE MODE');
+        held.resolve();
+        await new Promise<void>((resolve) => (release = resolve));
+      });
+      await held.promise;
+      const searching = boris.search('Варенье');
+      await h.waitForLocks(1);
+      expect((await boris.leave(consent)).status).toBe(200);
+      // Another membership of the same family; the request named none.
+      if (then) await joinAgain();
+      release();
+      await holder;
+      const { status, body } = await searching;
+      expect([status, body.code]).toEqual([404, 'FAMILY_NOT_FOUND']);
+      expect(body).not.toHaveProperty('products');
+    }
+  );
 
   describe('the picture', () => {
     const own = (id: string, method: 'POST' | 'PUT', body: object) =>
@@ -479,6 +521,49 @@ describe.skipIf(!url)('the products of a family', () => {
       for (const who of [anna, carl]) expect((await who.picture('POST', step)).status).toBe(404);
       expect((await boris.picture('POST', { ...step, productId: 'apple' })).status).toBe(404);
       expect((await boris.picture('POST', { ...step, scope: 'x' })).status).toBe(404);
+      expect(fake.generate).not.toHaveBeenCalled();
+    });
+
+    // An offer names only products of its creation. The write must not depend on that alone.
+    it('reaches no product outside of the family, even when an offer names one', async () => {
+      const { product: other } = (
+        await carl.createProduct(await makeList('carl', 'Чай', ['apple']), press())
+      ).body;
+      const { emojiOffer } = await made(boris);
+      const [key, record] = [...store].find(([name]) => name.endsWith(emojiOffer.scope))!;
+      store.set(
+        key,
+        JSON.stringify({ ...JSON.parse(record), ids: ['anna-own', 'apple', other.id] })
+      );
+      await h.db.product.updateMany({
+        where: { id: { in: ['anna-own', 'apple'] } },
+        data: { emojiPending: true, imageUrl: null },
+      });
+      for (const productId of ['anna-own', 'apple', other.id]) {
+        const step = { scope: emojiOffer.scope, productId };
+        expect((await boris.picture('POST', step)).status, productId).toBe(404);
+        store.set(`pending-emoji:attempt:${productId}`, PICTURE);
+        expect((await boris.picture('PUT', step)).status, productId).toBe(404);
+        expect(await picture(productId)).toBeNull();
+      }
+      expect(fake.generate).not.toHaveBeenCalled();
+    });
+
+    it('is not painted for a creator who leaves before the paid call', async () => {
+      const { product, emojiOffer } = await made(boris);
+      const shared = globalThis.fetch;
+      let left = false;
+      vi.stubGlobal('fetch', async (...call: Parameters<typeof fetch>) => {
+        const answer = await shared(...call);
+        if (!left && String(call[1]?.body).includes(emojiOffer.scope)) {
+          left = true;
+          await leave(boris);
+        }
+        return answer;
+      });
+      const step = { scope: emojiOffer.scope, productId: product.id };
+      const { status, body } = await boris.picture('POST', step);
+      expect([left, status, body.code]).toEqual([true, 404, 'FAMILY_NOT_FOUND']);
       expect(fake.generate).not.toHaveBeenCalled();
     });
 
