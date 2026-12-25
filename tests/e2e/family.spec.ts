@@ -841,7 +841,7 @@ for (const locale of ['ru', 'en', 'es'] as const) {
     const dialog = page.getByRole('dialog');
     const at = (path: string, ready: string) => async () => {
       await page.goto(path);
-      await expect(page.getByText(ready).first()).toBeVisible();
+      await expect(main.getByText(ready, { exact: true })).toBeVisible();
     };
     const openSheet = async () => {
       await page.goto('/account');
@@ -1207,7 +1207,9 @@ test('the switch is off: the address of a family list adds nothing to a personal
   });
   const card = page.getByTestId('products-grid').getByRole('button').first();
   const refused = async () => {
-    await expect(page.getByText(t.family.errors.off)).toBeVisible();
+    // A streamed page is for a moment in the document twice: Next keeps the part that came later in a
+    // hidden element beside `main` until it takes its place.
+    await expect(page.getByRole('main').getByText(t.family.errors.off)).toBeVisible();
     await page.waitForLoadState('networkidle');
     await expect(card).toHaveCount(0);
     await expect(page.getByRole('main').getByRole('textbox')).toHaveCount(0);
