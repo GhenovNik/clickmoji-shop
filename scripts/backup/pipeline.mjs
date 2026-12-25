@@ -10,7 +10,6 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -60,6 +59,7 @@ import {
 } from './git.mjs';
 import { barrierStands, completeBarrier, pidAlive } from './lock.mjs';
 import { Ledger, LedgerError } from './ledger.mjs';
+import { guardedFiles } from './mutations.mjs';
 import { RETENTION_TABLES } from './retention-tables.mjs';
 import { selectRetention, selectTransitionRetention } from './retention.mjs';
 import {
@@ -73,11 +73,11 @@ import {
   versionArgs,
 } from './docker.mjs';
 import {
-  cleanupIncompletePublishes,
+  cleanupLeftovers,
   ensurePrivateDir,
   fsyncFile,
+  inspectBackups,
   listBackups,
-  removeCopyWithMeta,
   report,
   reportBusy,
   reportFailure,
@@ -167,7 +167,8 @@ function latestCounts(entries) {
 function verifyPreRunState({ config, snapshotRecipientSha256 }) {
   readConfirmationState(config.backupDir);
   const recipientPolicy = readRecipientPolicy(config.backupDir);
-  const entries = listBackups(config.backupDir);
+  const inventory = inspectBackups(config.backupDir);
+  const { entries } = inventory;
 
   if (config.encrypt) {
     if (recipientPolicy && recipientPolicy.recipientSha256 !== snapshotRecipientSha256) {
@@ -190,19 +191,20 @@ function verifyPreRunState({ config, snapshotRecipientSha256 }) {
     }
   }
 
-  return { entries, recipientPolicy };
+  return inventory;
 }
 
 // Copy into the backup directory under a partial name (0600 from creation), then rename.
-// A reader never sees a partial copy, and a failure leaves no partial files behind.
+// A failed guard preserves the current state, including any recovery marker.
 function publish({
-  backupDir,
+  files,
   sourceFile,
   name,
   meta,
   copyFile = writePrivateCopy,
   onBeforeMetaRename = null,
 }) {
+  const { backupDir } = files;
   ensurePrivateDir(backupDir);
   const metaDir = path.join(backupDir, META_DIR);
   ensurePrivateDir(metaDir);
@@ -213,22 +215,28 @@ function publish({
   let dumpMoved = false;
   try {
     if (existsSync(finalDump) || existsSync(finalMeta)) throw new Error('name taken');
-    rmSync(partialDump, { force: true });
-    rmSync(partialMeta, { force: true });
+    files.remove(partialDump);
+    files.remove(partialMeta);
     copyFile(sourceFile, partialDump);
     fsyncFile(partialDump);
     if (statSync(partialDump).size !== meta.sizeBytes || sha256File(partialDump) !== meta.sha256) {
       throw new Error('published digest mismatch');
     }
-    writePrivateText(partialMeta, JSON.stringify(meta));
-    renameSync(partialDump, finalDump);
+    const text = JSON.stringify(meta);
+    writePrivateText(partialMeta, text);
+    // Until the second rename the synced partial record identifies this exact dump.
+    files.publishDump(partialDump, finalDump, partialMeta, text);
     dumpMoved = true;
     if (onBeforeMetaRename) onBeforeMetaRename(finalDump, partialMeta, finalMeta);
-    renameSync(partialMeta, finalMeta);
-  } catch {
-    rmSync(partialDump, { force: true });
-    rmSync(partialMeta, { force: true });
-    if (dumpMoved) rmSync(finalDump, { force: true });
+    files.publishRecord(partialMeta, finalMeta);
+  } catch (error) {
+    if (error instanceof StepError) throw error;
+    if (dumpMoved) {
+      files.removeCopyWithMeta(name, { interrupted: true });
+    } else {
+      files.remove(partialDump);
+      files.remove(partialMeta);
+    }
     throw new StepError('publish', EXIT.failed);
   }
 }
@@ -275,6 +283,11 @@ async function executeBackup({
   // Fail closed early on corrupted confirmation/policy state, corrupted existing copies,
   // recipient mismatch after confirmation, or incompatible transition/unconfirmed limits.
   const initialPreflight = verifyPreRunState({ config, snapshotRecipientSha256 });
+  const files = guardedFiles(config.backupDir, lock, initialPreflight.records);
+  publishedState.files = files;
+  for (const name of initialPreflight.interrupted) {
+    files.removeCopyWithMeta(name, { interrupted: true });
+  }
 
   // A container step counts only when its start exited 0 AND the daemon has been seen to hold no
   // container of its name. A zero exit alone is not proof: the daemon may be unreachable or still
@@ -415,7 +428,9 @@ async function executeBackup({
 
   // Re-verify existing backup integrity, recipient policy, and transition bounds immediately before
   // publishing, in case any file changed during dump/verify/encrypt.
-  verifyPreRunState({ config, snapshotRecipientSha256 });
+  if (verifyPreRunState({ config, snapshotRecipientSha256 }).interrupted.length) {
+    throw new StepError('missingMetadata', EXIT.failed);
+  }
 
   const databaseSha256 = ['categories', 'emoji_library_items', 'stored_image_files'].every(
     (table) => identities.has(`public.${table}`) && counts.has(`public.${table}`)
@@ -447,7 +462,7 @@ async function executeBackup({
   if (!lock.held()) throw new StepError('busy', EXIT.busy);
   if (!barrierStands(config.backupDir)) throw new StepError('barrier', EXIT.failed);
   publish({
-    backupDir: config.backupDir,
+    files,
     sourceFile: sourceToPublish,
     name,
     meta,
@@ -466,8 +481,9 @@ async function executeBackup({
   } else {
     try {
       if (!barrierStands(config.backupDir)) throw new StepError('barrier', EXIT.failed);
-      cleanupIncompletePublishes(config.backupDir);
-      const entries = listBackups(config.backupDir);
+      const { entries, interrupted } = inspectBackups(config.backupDir);
+      if (interrupted.length) throw new StepError('missingMetadata', EXIT.failed);
+      cleanupLeftovers(files);
       const recipientPolicy = readRecipientPolicy(config.backupDir);
       if (config.encrypt) {
         if (recipientPolicy && recipientPolicy.recipientSha256 !== snapshotRecipientSha256) {
@@ -493,10 +509,10 @@ async function executeBackup({
           waitingNote = waitingForConfirmation ? WAITING_CONFIRMATION_NOTE : null;
           for (const old of plan.remove) {
             if (onBeforePruneRemove) onBeforePruneRemove(old, plan);
-            removeCopyWithMeta(config.backupDir, old);
+            files.removeCopyWithMeta(old);
           }
           if (confirmed && !listBackups(config.backupDir).some((entry) => !entry.encrypted)) {
-            clearConfirmationState(config.backupDir);
+            clearConfirmationState(files);
           }
         } else {
           const { remove } = selectRetention(entries, config.keepCount, {
@@ -504,9 +520,9 @@ async function executeBackup({
           });
           for (const old of remove) {
             if (onBeforePruneRemove) onBeforePruneRemove(old, { remove });
-            removeCopyWithMeta(config.backupDir, old);
+            files.removeCopyWithMeta(old);
           }
-          clearConfirmationState(config.backupDir);
+          clearConfirmationState(files);
           if (!recipientPolicy) {
             waitingForConfirmation = true;
             waitingNote = WAITING_FIRST_CONFIRMATION_NOTE;
@@ -516,11 +532,11 @@ async function executeBackup({
         const { remove } = selectRetention(entries, config.keepCount);
         for (const old of remove) {
           if (onBeforePruneRemove) onBeforePruneRemove(old, { remove });
-          removeCopyWithMeta(config.backupDir, old);
+          files.removeCopyWithMeta(old);
         }
         // Any successful unencrypted publication starts a fresh unencrypted baseline and
         // invalidates any older encrypted-restore confirmation, while keeping durable recipient policy.
-        clearConfirmationState(config.backupDir);
+        clearConfirmationState(files);
       }
     } catch (error) {
       if (error instanceof StepError) throw error;
@@ -694,7 +710,7 @@ export async function runBackup({
   let result;
   let saved = false;
   let tempDir = null;
-  const publishedState = { name: null };
+  const publishedState = { name: null, files: null };
   try {
     await recoverContainers(docker, ledger);
     await sweepStaleTemp(tempRoot, config.backupDir, docker);
@@ -756,6 +772,15 @@ export async function runBackup({
     allGone = await docker.settle();
   } catch {
     allGone = false;
+  }
+  // The last look at every surviving pair, still under the lock: a record lost during the final
+  // removal, or while the containers were being stopped, must not end as a success.
+  if (result.ok) {
+    try {
+      publishedState.files.verify();
+    } catch (error) {
+      result = classify(error);
+    }
   }
   await releaseQuietly(lock);
   if (!allGone)
