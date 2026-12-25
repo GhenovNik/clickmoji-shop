@@ -88,6 +88,8 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 ### `DELETE /api/account`
 
 - Auth: signed in, not a guest; deletes the account after password or confirmation phrase check, with its photo
+- Family: a member gets `409` with `CONSENT_REQUIRED` first and nothing is deleted; see [Family](#family). The same body with
+  `familyConsent` deletes the account
 
 ### `PUT /api/account/photo`
 
@@ -151,13 +153,16 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 
 - Auth: admin
 - Notes: prevents deleting own account
+- Family: for a member of a family the first answer is `409` with `CONSENT_REQUIRED` and nothing is deleted; the request is
+  repeated with the body `{ familyConsent }`. The answer does not name the family or its lists
+- Errors: `401` also when the caller stops being an administrator while the request waits; nothing is deleted
 
 ## Categories
 
 ### `GET /api/categories`
 
 - Auth: public
-- Response: categories with `_count.products`
+- Response: categories with `_count.products`; the products of families are not counted
 
 ### `POST /api/categories`
 
@@ -174,7 +179,123 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 ### `DELETE /api/categories/:categoryId`
 
 - Auth: admin
-- Notes: cascades products; the image stays in UploadThing; leftovers are removed by `npm run db:files`, which must run with the app stopped (with writers running it can delete a file attached during the run; a safe protocol is AGE-1472)
+- Notes: `409` with `CATEGORY_IN_USE`, and nothing is deleted, while a family has a product in it; cascades products; the image stays in UploadThing; leftovers are removed by `npm run db:files`, which must run with the app stopped (with writers running it can delete a file attached during the run; a safe protocol is AGE-1472)
+
+## Family
+
+For a signed-in account that is not a guest. The whole part is behind `FAMILY_LISTS_ENABLED`; while it is off every route
+answers `503` with `FAMILY_OFF` before it reads the session. The person comes from the session only. The optional header
+`x-family-membership` names the membership the page was opened with (`membership` in the answer of `GET /api/family`); a request of a
+former one is refused as `FAMILY_NOT_FOUND`.
+
+A refusal is `{ error, code }`: `GUEST_ACCOUNT` and `ORGANIZER_ONLY`, `LIST_DELETE_FORBIDDEN` (`403`); `FAMILY_NOT_FOUND` (`404`), the same for an
+absent id, an id of another family and a draft of another member; `PRODUCT_NOT_FOUND` (`404`); `ALREADY_MEMBER`,
+`CONSENT_REQUIRED`, `LIST_EMPTY`, `LIST_DRAFT`, `LIST_COMPLETED`, `LIST_NOT_COMPLETED` (`409`); `INVITATION_INVALID` (`410`), the same for a used, revoked,
+expired, replaced and unknown one; `VARIANT_MISMATCH`, `INVALID_REQUEST` (`400`); `FAMILY_FAILED` (`500`).
+
+**Consent.** An action that may end the family is asked twice. The first request changes nothing and gets `409`
+`{ code: "CONSENT_REQUIRED", consequences: { endsFamily }, consent }`. The second one sends `consent` back. When something
+has changed in between, the answer is a new question.
+
+### `GET /api/family`
+
+- Auth: signed-in, not a guest
+- Response: `{ family }` with its members and `membership`, or `null`
+
+### `POST /api/family`
+
+- Auth: signed-in, not a guest
+- Body: `name` (1 to 60 characters)
+- Notes: creates a family; the caller is its organizer
+
+### `POST /api/family/invitation`
+
+- Auth: organizer
+- Notes: a new invitation for 24 hours and one person; the previous one stops working
+
+### `DELETE /api/family/invitation`
+
+- Auth: organizer
+- Notes: revokes the invitation
+
+### `POST /api/family/join`
+
+- Auth: signed-in, not a guest
+- Body: `token`
+- Notes: joins the family of the invitation; its term is judged again after the wait for the family
+
+### `POST /api/family/leave`
+
+- Auth: family member
+- Body: `consent?`
+- Notes: the own drafts are deleted; the last member takes the family along
+
+### `DELETE /api/family/members/:userId`
+
+- Auth: organizer
+- Body: `consent?`
+- Notes: removes a member
+
+### `GET /api/family/lists`
+
+- Auth: family member
+- Notes: published and completed lists and the own drafts
+
+### `POST /api/family/lists`
+
+- Auth: family member
+- Body: `name`
+- Notes: a new draft
+
+### `GET /api/family/lists/:listId`
+
+- Auth: family member
+- Notes: the list with its items; a draft only for its author
+
+### `DELETE /api/family/lists/:listId`
+
+- Auth: family member
+- Notes: deletes the list: a draft by its author, any other list by its author or the organizer
+
+### `POST /api/family/lists/:listId/publish`
+
+- Auth: family member
+- Notes: shows the draft to the family; an empty one is refused
+
+### `POST /api/family/lists/:listId/complete`
+
+- Auth: family member
+- Notes: completes the list; a second press changes nothing
+
+### `POST /api/family/lists/:listId/again`
+
+- Auth: family member
+- Notes: a new draft of the caller with the items of a completed list
+
+### `POST /api/family/lists/:listId/items`
+
+- Auth: family member
+- Body: `items: { productId, variantId?, note? }[]`, up to 100
+- Notes: adds products of the shared catalogue, all or none
+
+### `PUT /api/family/lists/:listId/items/:itemId`
+
+- Auth: family member
+- Body: `isPurchased?`, `note?`
+- Notes: marks an item or writes its note
+
+### `DELETE /api/family/lists/:listId/items/:itemId`
+
+- Auth: family member
+- Notes: removes the item
+
+### `GET /api/family/search`
+
+- Auth: family member
+- Query: `q`, `locale?`
+- Response: `{ products }`
+- Notes: only products a family list accepts: the shared catalogue. The membership is checked after the products are read,
+  so a person who left meanwhile gets `FAMILY_NOT_FOUND`
 
 ## Products
 

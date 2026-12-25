@@ -11,6 +11,8 @@ import UserMenu from '@/components/UserMenu';
 import Link from 'next/link';
 import { Home } from 'lucide-react';
 import { canonicalOrigin } from '@/lib/canonical-origin';
+import { familyListsEnabled } from '@/lib/family/switch';
+import { FamilySwitchProvider } from '@/providers/FamilySwitch';
 
 export const metadata: Metadata = {
   metadataBase: new URL(canonicalOrigin()),
@@ -63,27 +65,29 @@ export default async function RootLayout({
       <body className="antialiased bg-background pb-mobile-nav-clearance sm:pb-safe-bottom">
         <NextIntlClientProvider>
           <Providers>
-            <PwaRegister />
-            <header className="fixed top-0 left-0 right-0 h-safe-header pt-safe-header bg-white/50 backdrop-blur-md z-40 px-safe-4 flex items-center justify-between border-b border-border/50 sm:sticky">
-              <Link
-                href="/"
-                aria-label={t('home')}
-                className="flex items-center gap-2 cursor-pointer"
-              >
-                <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-primary/10 text-primary">
-                  <Home className="h-5 w-5" aria-hidden="true" />
-                </span>
-                <span className="font-heading font-bold text-xl tracking-tight hidden min-[420px]:block">
-                  ClickMoji
-                </span>
-              </Link>
-              <UserMenu />
-            </header>
-            <main className="pt-safe-main sm:pt-20 px-safe-4 max-w-7xl mx-auto min-h-screen">
-              {children}
-            </main>
-            <SiteFooter />
-            <MobileNav />
+            <FamilySwitchProvider enabled={familyListsEnabled()}>
+              <PwaRegister />
+              <header className="fixed top-0 left-0 right-0 h-safe-header pt-safe-header bg-white/50 backdrop-blur-md z-40 px-safe-4 flex items-center justify-between border-b border-border/50 sm:sticky">
+                <Link
+                  href="/"
+                  aria-label={t('home')}
+                  className="flex items-center gap-2 cursor-pointer"
+                >
+                  <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                    <Home className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <span className="font-heading font-bold text-xl tracking-tight hidden min-[420px]:block">
+                    ClickMoji
+                  </span>
+                </Link>
+                <UserMenu />
+              </header>
+              <main className="pt-safe-main sm:pt-20 px-safe-4 max-w-7xl mx-auto min-h-screen">
+                {children}
+              </main>
+              <SiteFooter />
+              <MobileNav />
+            </FamilySwitchProvider>
           </Providers>
         </NextIntlClientProvider>
       </body>

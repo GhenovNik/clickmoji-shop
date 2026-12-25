@@ -12,9 +12,8 @@ import { listsQueryKey, useActiveList } from '@/hooks/useListsQuery';
 import { useQueryView } from '@/hooks/useQueryView';
 import { queryKeys } from '@/lib/query-keys';
 import { refreshQueryCache } from '@/lib/refresh-query-cache';
-import { draftName, localizedName, namesOf } from '@/lib/catalog-name';
-import { LocalizedName, VariantSuffix } from '@/components/ui/LocalizedName';
-import { cardId, cardImageUrl, cardName, type ProductCard } from '@/lib/product-card';
+import { draftName, localizedName } from '@/lib/catalog-name';
+import type { ProductCard } from '@/lib/product-card';
 import type { ProductDraft } from '@/lib/product-choice';
 import {
   draftFormKey,
@@ -23,9 +22,8 @@ import {
   type CreateChoice,
 } from '@/lib/smart-create';
 import { ProductCardList } from '@/components/products/ProductCardList';
-import { CategoryIcon } from '@/components/catalog/CategoryIcon';
+import { ProductSearchRows } from '@/components/products/ProductSearchRows';
 import { ProductCreateDraftForm } from '@/components/products/ProductCreateDraftForm';
-import { ProductImage } from '@/components/ui/ProductImage';
 import { useCatalogCategories } from '@/hooks/useCatalogCategories';
 import { cn } from '@/lib/utils';
 import type { PendingEmojiOffer } from '@/lib/pending-emoji-offer';
@@ -547,81 +545,15 @@ export default function ProductSearch({ compact = false }: { compact?: boolean }
               </p>
             </div>
           ) : (
-            <div className="py-2">
-              {results.map((product) => {
-                const name = cardName(product, locale);
-                const imageUrl = cardImageUrl(product, locale);
-                return (
-                  <button
-                    key={cardId(product)}
-                    onClick={() => handleAddProduct(product)}
-                    disabled={addProductMutation.isPending}
-                    className="w-full px-4 py-3 hover:bg-gray-100 flex items-center gap-3 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    <ProductImage src={imageUrl} alt={name} size={48} className="h-12 w-12" />
-                    <div className="flex-1 text-left">
-                      <LocalizedName
-                        names={namesOf(product)}
-                        locale={locale}
-                        primaryClassName="font-medium text-gray-900"
-                        suffix={
-                          product.matchedVariant && (
-                            <VariantSuffix
-                              names={namesOf(product.matchedVariant)}
-                              locale={locale}
-                            />
-                          )
-                        }
-                      />
-                      <p className="text-sm text-gray-500 flex items-center gap-1">
-                        <CategoryIcon
-                          category={product.category}
-                          label=""
-                          size={20}
-                          imageClassName="w-5 h-5 object-contain inline-block shrink-0"
-                          fallbackClassName="h-5 w-5 shrink-0 rounded-md"
-                        />
-                        <LocalizedName
-                          names={namesOf(product.category)}
-                          locale={locale}
-                          primaryOnly
-                        />
-                      </p>
-                      {!product.matchedVariant && product.variants.length > 0 && (
-                        <div className="mt-2">
-                          <select
-                            value={selectedVariants[product.id] || ''}
-                            onChange={(event) => {
-                              event.stopPropagation();
-                              setSelectedVariants((current) => ({
-                                ...current,
-                                [product.id]: event.target.value || null,
-                              }));
-                            }}
-                            onClick={(event) => event.stopPropagation()}
-                            className="mt-1 w-full rounded-md border border-gray-300 px-2 py-1 text-xs text-gray-900"
-                          >
-                            <option value="">{t('shared.noVariant')}</option>
-                            {product.variants.map((variant) => (
-                              <option key={variant.id} value={variant.id}>
-                                {localizedName(variant, locale)}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
-                    </div>
-                    <span className="text-green-600 font-semibold">
-                      {addProductMutation.isPending ? (
-                        <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                      ) : (
-                        '+'
-                      )}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+            <ProductSearchRows
+              products={results}
+              adding={addProductMutation.isPending}
+              selectedVariants={selectedVariants}
+              onSelectVariant={(productId, variantId) =>
+                setSelectedVariants((current) => ({ ...current, [productId]: variantId }))
+              }
+              onAdd={handleAddProduct}
+            />
           )}
         </div>
       )}

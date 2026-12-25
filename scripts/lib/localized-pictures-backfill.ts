@@ -90,6 +90,7 @@ const MODEL_ACCESS: Record<BackfillModel, ModelAccess> = {
     load: async (db) =>
       (
         await db.product.findMany({
+          where: { familyId: null },
           select: {
             id: true,
             imageUrl: true,
@@ -108,7 +109,7 @@ const MODEL_ACCESS: Record<BackfillModel, ModelAccess> = {
       })),
     write: (db, write) =>
       db.product.update({
-        where: { id: write.id },
+        where: { id: write.id, familyId: null },
         data: {
           ...(write.imageTextLocale !== undefined && { imageTextLocale: write.imageTextLocale }),
           ...(write.localizedImages !== undefined && {
@@ -121,6 +122,7 @@ const MODEL_ACCESS: Record<BackfillModel, ModelAccess> = {
     load: async (db) =>
       (
         await db.productVariant.findMany({
+          where: { product: { familyId: null } },
           select: {
             id: true,
             imageUrl: true,

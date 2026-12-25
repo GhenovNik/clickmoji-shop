@@ -146,7 +146,7 @@ async function checkConstraint() {
 
   try {
     const lists = await prisma.list.findMany();
-    const products = await prisma.product.findMany({ take: 1 });
+    const products = await prisma.product.findMany({ where: { familyId: null }, take: 1 });
 
     if (lists.length === 0 || products.length === 0) {
       console.log('No lists or products found to test with');

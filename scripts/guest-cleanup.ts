@@ -58,6 +58,7 @@ async function main() {
         cutoff: result.cutoff.toISOString(),
         matchedCount: result.matchedCount,
         deletedCount: result.deletedCount,
+        refusedCount: result.refusedCount ?? 0,
       })
     );
   } finally {

@@ -375,7 +375,10 @@ export async function loadCatalogIndex(
 ): Promise<CatalogIndex> {
   const [products, variants, categories] = await Promise.all([
     prisma.product.findMany({
-      where: { OR: [{ isGlobal: true }, { id: { in: [...new Set(productIds)] } }] },
+      where: {
+        familyId: null,
+        OR: [{ isGlobal: true }, { id: { in: [...new Set(productIds)] } }],
+      },
       select: {
         id: true,
         name: true,

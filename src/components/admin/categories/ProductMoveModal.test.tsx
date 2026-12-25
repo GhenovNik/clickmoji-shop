@@ -104,7 +104,7 @@ describe('ProductMoveModal -> POST /api/products/move-category', () => {
     expect(onMoveComplete).toHaveBeenCalledTimes(1);
     expect(state.body).toEqual({ productIds: ['milk', 'cheese'], newCategoryId: 'drinks' });
     expect(state.updated).toEqual([
-      { where: { id: { in: ['milk', 'cheese'] } }, data: { categoryId: 'drinks' } },
+      { where: { id: { in: ['milk', 'cheese'] }, familyId: null }, data: { categoryId: 'drinks' } },
     ]);
     expect(onClose).toHaveBeenCalledTimes(1);
   });

@@ -198,6 +198,7 @@
     "createCategoryFailed": "Failed to create category",
     "fetchFunnelFailed": "Failed to load funnel analytics",
     "guestSessionFailed": "Could not start a guest session. Please try again.",
-    "guestActivityFailed": "Could not save guest activity. Please try again."
+    "guestActivityFailed": "Could not save guest activity. Please try again.",
+    "categoryInUse": "The category is used by a product of a family and cannot be deleted"
   }
 }

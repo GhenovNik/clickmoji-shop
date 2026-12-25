@@ -110,11 +110,11 @@ describe('UI polish contract', () => {
     const productSurfaces = [
       'src/app/history/page.tsx',
       'src/components/FavoritesSection.tsx',
-      'src/components/ProductSearch.tsx',
       'src/components/favorites/FavoriteCard.tsx',
       'src/components/products/PendingEmojiActions.tsx',
       'src/components/products/ProductCard.tsx',
       'src/components/products/ProductCardList.tsx',
+      'src/components/products/ProductSearchRows.tsx',
       'src/components/products/VariantMenu.tsx',
       'src/components/shopping/ShoppingListItem.tsx',
     ];
@@ -123,6 +123,17 @@ describe('UI polish contract', () => {
       const source = read(file);
       expect(source, file).toContain("import { ProductImage } from '@/components/ui/ProductImage'");
       expect(source, file).toMatch(/<ProductImage\b/);
+      expect(source, file).not.toContain("from 'next/image'");
+      expect(source, file).not.toContain('<img');
+    }
+
+    // Both searches show their products through the shared rows and add no picture of their own.
+    for (const file of [
+      'src/components/ProductSearch.tsx',
+      'src/components/family/FamilyProductSearch.tsx',
+    ]) {
+      const source = read(file);
+      expect(source, file).toMatch(/<ProductSearchRows\b/);
       expect(source, file).not.toContain("from 'next/image'");
       expect(source, file).not.toContain('<img');
     }

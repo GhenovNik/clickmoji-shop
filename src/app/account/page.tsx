@@ -5,20 +5,15 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { getProviders, signOut, useSession } from 'next-auth/react';
 import { useTranslations } from 'next-intl';
-import {
-  Camera,
-  ChevronRight,
-  KeyRound,
-  PencilLine,
-  Share2,
-  Trash2,
-  type LucideIcon,
-} from 'lucide-react';
+import { Camera, KeyRound, PencilLine, Share2, Trash2 } from 'lucide-react';
+import AccountRow, { CLEAR_OF_BARS } from '@/components/account/AccountRow';
 import AccessSheet from '@/components/account/AccessSheet';
 import AvatarSheet from '@/components/account/AvatarSheet';
 import DeleteAccountSheet from '@/components/account/DeleteAccountSheet';
 import EditProfileSheet from '@/components/account/EditProfileSheet';
 import ShareSheet from '@/components/account/ShareSheet';
+import FamilyAccountRow from '@/components/family/FamilyAccountRow';
+import FamilySheet from '@/components/family/FamilySheet';
 import {
   readAccountError,
   useAccountErrorText,
@@ -28,9 +23,10 @@ import type { AccountProfile } from '@/components/account/account-profile';
 import { Avatar } from '@/components/ui/Avatar';
 import { openModalFromTrigger } from '@/components/ui/Modal';
 import { cn } from '@/lib/utils';
+import { useFamilySwitch } from '@/providers/FamilySwitch';
 import { useRefreshSession } from '@/providers/SessionRefresh';
 
-type SheetName = 'avatar' | 'edit' | 'access' | 'share' | 'delete';
+type SheetName = 'avatar' | 'edit' | 'access' | 'share' | 'delete' | 'family';
 type SavedNotice = 'avatar' | 'name' | 'password';
 const SAVED_TEXTS = {
   avatar: 'avatar.saved',
@@ -47,45 +43,9 @@ const GOOGLE_REFUSALS = {
   failed: 'failed',
 } as const;
 
-// The header and the bottom navigation are fixed over the page. Without these margins a control
-// that gets the focus from the keyboard can stay behind them.
-const CLEAR_OF_BARS = 'scroll-mt-20 scroll-mb-24';
-
 // The end of the session gives the providers a new key, so the page is mounted again during the
 // deletion and its state is lost. This says to the new copy why nobody is signed in.
 let accountWasDeleted = false;
-
-function AccountRow({
-  icon: Icon,
-  tint,
-  label,
-  onOpen,
-}: {
-  icon: LucideIcon;
-  tint: string;
-  label: string;
-  onOpen: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      aria-haspopup="dialog"
-      onClick={openModalFromTrigger(onOpen)}
-      className={cn(
-        CLEAR_OF_BARS,
-        'flex min-h-16 w-full items-center gap-[12px] px-[14px] py-3 text-left text-[1.0625rem] font-bold leading-tight text-foreground transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary'
-      )}
-    >
-      <span
-        className={cn('flex size-[39px] shrink-0 items-center justify-center rounded-[13px]', tint)}
-      >
-        <Icon size={22} aria-hidden="true" />
-      </span>
-      <span className="min-w-0 flex-1">{label}</span>
-      <ChevronRight size={19} className="shrink-0 text-slate-500" aria-hidden="true" />
-    </button>
-  );
-}
 
 function RowGroup({ children }: { children: ReactNode }) {
   return (
@@ -100,6 +60,7 @@ export default function AccountPage() {
   const { status } = useSession();
   const refreshSession = useRefreshSession();
   const t = useTranslations('account');
+  const { enabled: hasFamily } = useFamilySwitch();
   const tCommon = useTranslations('common');
   const errorText = useAccountErrorText();
 
@@ -355,6 +316,7 @@ export default function AccountPage() {
         )}
 
         <RowGroup>
+          {hasFamily && !profile.isGuest && <FamilyAccountRow onOpen={() => setSheet('family')} />}
           <AccountRow
             icon={Share2}
             tint="bg-rose-100 text-rose-700"
@@ -387,6 +349,7 @@ export default function AccountPage() {
           ))}
       </div>
 
+      {hasFamily && !profile.isGuest && sheet === 'family' && <FamilySheet onClose={closeSheet} />}
       {sheet === 'share' && <ShareSheet onClose={closeSheet} />}
       {!profile.isGuest && sheet === 'avatar' && (
         <AvatarSheet

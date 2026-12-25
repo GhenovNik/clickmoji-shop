@@ -62,10 +62,17 @@ const updateCategoryAPI = async (id: string, data: CategoryInput, imageUrl?: str
   return res.json();
 };
 
+/** The server names the reason: a product of a family uses the category (AGE-2097). */
+export class CategoryInUseError extends Error {}
+
 const deleteCategoryAPI = async (id: string) => {
   const res = await fetch(`/api/categories/${id}`, {
     method: 'DELETE',
   });
+  if (res.status === 409) {
+    const { error } = (await res.json()) as { error: string };
+    throw new CategoryInUseError(error);
+  }
   if (!res.ok) throw new Error('Failed to delete category');
   return res.json();
 };

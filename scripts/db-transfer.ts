@@ -51,17 +51,23 @@ const commands = ['export-neon', 'import-to-local', 'migrate-data'];
 const exportPath = () => join(process.cwd(), 'neon-export.json');
 
 async function readCatalogue(source: PrismaClient): Promise<SourceCategory[]> {
-  // A source from before AGE-2095 has no Spanish columns, and asking for one fails the read.
-  const spanish = await source.$queryRaw<{ table: string }[]>`
-    SELECT table_name AS table FROM information_schema.columns
-    WHERE table_schema = current_schema() AND column_name = 'nameEs'
+  // A source from before AGE-2095 has no Spanish columns, one from before AGE-2097 no family of a
+  // product, and asking for a missing column fails the read.
+  const columns = await source.$queryRaw<{ table: string; column: string }[]>`
+    SELECT table_name AS table, column_name AS column FROM information_schema.columns
+    WHERE table_schema = current_schema() AND column_name IN ('nameEs', 'familyId')
       AND table_name IN ('categories', 'products')`;
-  const has = (name: string) => spanish.some(({ table }) => table === name);
+  const has = (name: string, column = 'nameEs') =>
+    columns.some((row) => row.table === name && row.column === column);
   return source.category.findMany({
     select: {
       ...categoryFields,
       ...(has('categories') && { nameEs: true }),
-      products: { select: { ...productFields, ...(has('products') && { nameEs: true }) } },
+      products: {
+        // The products of a family belong to its members and never leave their database.
+        ...(has('products', 'familyId') && { where: { familyId: null } }),
+        select: { ...productFields, ...(has('products') && { nameEs: true }) },
+      },
     },
     orderBy: { order: 'asc' },
   });
@@ -194,7 +200,7 @@ async function replaceCatalogue(target: PrismaClient, categories: Catalogue) {
     async (tx) => {
       // Keep the reference check and the following replacement consistent with concurrent writes.
       await tx.$executeRaw`LOCK TABLE categories, products, product_variants, items, favorites,
-      variant_favorites, list_history_items IN SHARE ROW EXCLUSIVE MODE`;
+      variant_favorites, list_history_items, family_items IN SHARE ROW EXCLUSIVE MODE`;
       if ((await tx.user.count({ where: { id: { in: ownerIds } } })) !== ownerIds.length) {
         throw new TransferError('A catalogue owner ID does not exist in the local target');
       }
@@ -223,7 +229,8 @@ async function replaceCatalogue(target: PrismaClient, categories: Catalogue) {
       ) {
         throw new TransferError('Replacement would expose retained private variant images');
       }
-      const omitted = { id: { notIn: productIds } };
+      // The products of the families in the target are neither replaced nor removed.
+      const omitted = { id: { notIn: productIds }, familyId: null };
       const referenced = await tx.product.findFirst({
         where: {
           ...omitted,
@@ -231,6 +238,7 @@ async function replaceCatalogue(target: PrismaClient, categories: Catalogue) {
             { items: { some: {} } },
             { favorites: { some: {} } },
             { historyItems: { some: {} } },
+            { familyItems: { some: {} } },
             {
               variants: {
                 some: {
@@ -238,6 +246,7 @@ async function replaceCatalogue(target: PrismaClient, categories: Catalogue) {
                     { items: { some: {} } },
                     { favorites: { some: {} } },
                     { historyItems: { some: {} } },
+                    { familyItems: { some: {} } },
                   ],
                 },
               },
@@ -248,7 +257,7 @@ async function replaceCatalogue(target: PrismaClient, categories: Catalogue) {
       });
       if (referenced)
         throw new TransferError(
-          'Replacement would remove products referenced by local lists, history or favorites'
+          'Replacement would remove products referenced by local lists, family lists, history or favorites'
         );
 
       await tx.product.deleteMany({ where: omitted });
@@ -305,7 +314,19 @@ async function replaceCatalogue(target: PrismaClient, categories: Catalogue) {
           await tx.product.upsert({ where: { id: product.id }, create: data, update: data });
         }
       }
-      await tx.category.deleteMany({ where: obsolete });
+      // Every other product was moved or removed above, so only a category that a family product
+      // uses is left. It stays as it was: a replacement that needs its name is refused instead.
+      await tx.category.deleteMany({ where: { ...obsolete, products: { none: {} } } });
+      const retained = existing.filter(({ id }) => !categoryIds.includes(id));
+      const last = Math.max(0, ...existing.map(({ order }) => order), ...finalOrderOwners.keys());
+      for (const [index, { id, name, order }] of retained.entries()) {
+        if ((await tx.category.count({ where: { id } })) === 0) continue;
+        if (finalNameOwners.has(name)) {
+          throw new TransferError('Replacement would rename a category that a family product uses');
+        }
+        const free = finalOrderOwners.has(order) ? last + 1 + index : order;
+        await tx.category.update({ where: { id }, data: { name, order: free } });
+      }
     },
     { timeout: 120_000 }
   );

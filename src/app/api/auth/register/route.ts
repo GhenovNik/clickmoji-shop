@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { pictureForNewUser } from '@/lib/avatars';
 import { prisma } from '@/lib/prisma';
 import { createEmailVerificationToken } from '@/lib/auth-tokens';
+import { undoRegistration } from '@/lib/registration-undo';
 import { isEmailVerificationRequired, sendVerificationEmail } from '@/lib/email';
 import { getPasswordValidationError } from '@/lib/validation/password';
 import { starterListData } from '@/lib/starter-lists';
@@ -135,12 +136,7 @@ export async function POST(request: Request) {
 
         // Strict mode: do not keep half-registered accounts if confirmation email was not sent.
         // Only this request's freshly created row is removed; a promoted guest never reaches here.
-        await prisma.emailVerificationToken.deleteMany({
-          where: { email: normalizedEmail },
-        });
-        await prisma.user.delete({
-          where: { id: user.id },
-        });
+        await undoRegistration(user.id);
 
         return NextResponse.json({ error: t('api.auth.verificationEmailFailed') }, { status: 503 });
       }

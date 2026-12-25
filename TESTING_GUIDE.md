@@ -73,6 +73,19 @@ Chromium. Run it in WebKit, the closest automated check for Safari, after a chan
 CI=1 npx playwright test tests/e2e/picture-import.spec.ts --project=picture-webkit
 ```
 
+The family lists have a run of their own, with two browsers, a production build served twice (the switch on and off)
+and a real database. Give it a migrated database on this machine whose name ends with `_test`; it adds people and
+families, and a small catalogue when there is none:
+
+```bash
+FAMILY_E2E_DATABASE_URL=postgresql://postgres@127.0.0.1:55432/clickmoji_family_test \
+  npx playwright test --config playwright.family.config.ts
+```
+
+`FAMILY_E2E_SHOTS` and `FAMILY_E2E_VIDEO` name folders for the pictures and the recordings. The ordinary run skips
+`tests/e2e/family.spec.ts`, and so does CI. The database tests are `src/lib/family/*.integration.test.ts`
+(`INTEGRATION_DATABASE_URL`).
+
 When bundled Chromium is unavailable locally, use an installed Chrome binary:
 
 ```bash

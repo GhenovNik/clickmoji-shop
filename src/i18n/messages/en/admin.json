@@ -258,5 +258,10 @@
     "accountId": "Your account id:",
     "recovery": "How to restore owner access: docs/admin-owner.md in the repository.",
     "backHome": "← Home"
+  },
+  "familyDeletion": {
+    "keeps": "This user is in a family. The user's drafts of family lists will be deleted with the account. Continue?",
+    "ends": "This user is the last member of a family. The whole family with its lists and products will be deleted with the account. Continue?",
+    "changed": "The family of this user has changed. Delete the user?"
   }
 }

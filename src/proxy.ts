@@ -4,6 +4,8 @@ import { getToken } from 'next-auth/jwt';
 import { LOCALE_COOKIE } from '@/i18n/config';
 import { adminOwnerRefusal } from '@/lib/admin-owner';
 import { isAdminPath } from '@/lib/admin-path';
+import { FAMILY_JOIN_PATH } from '@/lib/family/protocol';
+import { familyListsEnabled } from '@/lib/family/switch';
 import { isSessionTokenValidForRow } from '@/lib/guest';
 import { prisma } from '@/lib/prisma';
 import {
@@ -119,7 +121,12 @@ export default async function proxy(request: NextRequest) {
   // Guest status comes from the DB label of the active account, never from the token alone.
   const isGuest = !hasE2EAuth && Boolean(activeAccount?.isGuest);
   const userRole = hasE2EAuth ? 'USER' : activeAccount?.role;
-  const isPublicRoute = publicRoutes.includes(pathname) || isPublicCatalogRoute(pathname);
+  const isPublicRoute =
+    publicRoutes.includes(pathname) ||
+    isPublicCatalogRoute(pathname) ||
+    // The page keeps the invitation in the tab and then offers the sign-in itself: the token is in
+    // the fragment, so a redirect from here could not carry it (AGE-2097, FR-4).
+    (pathname === FAMILY_JOIN_PATH && familyListsEnabled());
 
   if (isAdminPath(pathname)) {
     if (!isLoggedIn) {

@@ -31,6 +31,17 @@ model User {
   importRequests   ImportRequest[]
   avatarPhoto      UserAvatarPhoto?
 
+  // Family lists (AGE-2097). A member cannot be deleted before the membership is (RESTRICT).
+  familyMembership        FamilyMember?
+  authoredFamilyLists     FamilyList[]         @relation("FamilyListAuthor")
+  assignedFamilyLists     FamilyList[]         @relation("FamilyListAssignee")
+  completedFamilyLists    FamilyList[]         @relation("FamilyListCompleter")
+  addedFamilyItems        FamilyItem[]         @relation("FamilyItemAdder")
+  boughtFamilyItems       FamilyItem[]         @relation("FamilyItemBuyer")
+  actedFamilyEvents       FamilyEvent[]        @relation("FamilyEventActor")
+  subjectFamilyEvents     FamilyEvent[]        @relation("FamilyEventSubject")
+  sentFamilyNotifications FamilyNotification[] @relation("FamilyNotificationActor")
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -174,11 +185,18 @@ model Product {
   favorites    Favorite[]
   historyItems ListHistoryItem[]
 
+  // A product of a family (AGE-2097): not global, without a personal owner and without variants.
+  // The database refuses a write to it outside a transaction that names its family.
+  familyId    String?
+  family      Family?      @relation(fields: [familyId], references: [id], onDelete: Cascade)
+  familyItems FamilyItem[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([categoryId])
   @@index([name])
+  @@index([familyId])
   @@map("products")
 }
 
@@ -229,6 +247,7 @@ model ProductVariant {
   items        Item[]
   favorites    VariantFavorite[]
   historyItems ListHistoryItem[]
+  familyItems  FamilyItem[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -425,4 +444,144 @@ enum StoredImageFileState {
   active
   pending
   deleted
+}
+
+// Family lists (AGE-2097). The triggers and checks of 20261224200000_add_family_tables are not
+// visible here: a departure is handled by the database alone. See docs/data-model.md.
+model Family {
+  id          String    @id @default(cuid())
+  name        String
+  // The open invitation: only the hash of its token.
+  inviteHash  String?   @unique
+  inviteUntil DateTime?
+  revision    Int       @default(0)
+  createdAt   DateTime  @default(now())
+
+  members  FamilyMember[]
+  lists    FamilyList[]
+  events   FamilyEvent[]
+  products Product[]
+
+  @@map("families")
+}
+
+// The primary key is the person: at most one family each.
+model FamilyMember {
+  userId   String   @id
+  user     User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  familyId String
+  family   Family   @relation(fields: [familyId], references: [id], onDelete: Cascade)
+  joinedAt DateTime @default(now())
+
+  notifications FamilyNotification[]
+
+  @@index([familyId, joinedAt])
+  @@map("family_members")
+}
+
+// publishedAt null: a draft, seen by its author only.
+model FamilyList {
+  id            String    @id @default(cuid())
+  familyId      String
+  family        Family    @relation(fields: [familyId], references: [id], onDelete: Cascade)
+  name          String
+  authorId      String?
+  author        User?     @relation("FamilyListAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  assigneeId    String?
+  assignee      User?     @relation("FamilyListAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  completedById String?
+  completedBy   User?     @relation("FamilyListCompleter", fields: [completedById], references: [id], onDelete: SetNull)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  publishedAt   DateTime?
+  completedAt   DateTime?
+
+  items         FamilyItem[]
+  events        FamilyEvent[]
+  notifications FamilyNotification[]
+
+  @@index([familyId])
+  @@index([authorId])
+  @@index([assigneeId])
+  @@index([completedById])
+  @@map("family_lists")
+}
+
+// The names are copies taken when the item was added: the item stays readable without its product.
+model FamilyItem {
+  id            String          @id @default(cuid())
+  listId        String
+  list          FamilyList      @relation(fields: [listId], references: [id], onDelete: Cascade)
+  productId     String?
+  product       Product?        @relation(fields: [productId], references: [id], onDelete: SetNull)
+  variantId     String?
+  variant       ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+  productName   String
+  productNameEn String?
+  productNameEs String?
+  variantName   String?
+  variantNameEn String?
+  variantNameEs String?
+  note          String?
+  isPurchased   Boolean         @default(false)
+  purchasedAt   DateTime?
+  addedById     String?
+  addedBy       User?           @relation("FamilyItemAdder", fields: [addedById], references: [id], onDelete: SetNull)
+  purchasedById String?
+  purchasedBy   User?           @relation("FamilyItemBuyer", fields: [purchasedById], references: [id], onDelete: SetNull)
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  @@index([listId])
+  @@index([productId])
+  @@index([variantId])
+  @@index([addedById])
+  @@index([purchasedById])
+  @@map("family_items")
+}
+
+// The journal. No name of a person is stored. The types are listed in src/lib/family/events.ts.
+model FamilyEvent {
+  id            String      @id @default(cuid())
+  familyId      String
+  family        Family      @relation(fields: [familyId], references: [id], onDelete: Cascade)
+  actorId       String?
+  actor         User?       @relation("FamilyEventActor", fields: [actorId], references: [id], onDelete: SetNull)
+  subjectId     String?
+  subject       User?       @relation("FamilyEventSubject", fields: [subjectId], references: [id], onDelete: SetNull)
+  type          String
+  listId        String?
+  list          FamilyList? @relation(fields: [listId], references: [id], onDelete: SetNull)
+  listName      String?
+  productName   String?
+  productNameEn String?
+  productNameEs String?
+  data          Json?
+  createdAt     DateTime    @default(now())
+
+  @@index([familyId, createdAt])
+  @@index([actorId])
+  @@index([subjectId])
+  @@index([listId])
+  @@map("family_events")
+}
+
+// Not written yet (AGE-2097 FR-13).
+model FamilyNotification {
+  id          String       @id @default(cuid())
+  recipientId String
+  recipient   FamilyMember @relation(fields: [recipientId], references: [userId], onDelete: Cascade)
+  actorId     String?
+  actor       User?        @relation("FamilyNotificationActor", fields: [actorId], references: [id], onDelete: SetNull)
+  listId      String
+  list        FamilyList   @relation(fields: [listId], references: [id], onDelete: Cascade)
+  event       String
+  data        Json?
+  createdAt   DateTime     @default(now())
+  readAt      DateTime?
+
+  @@unique([recipientId, listId, event])
+  @@index([actorId])
+  @@index([listId])
+  @@map("family_notifications")
 }

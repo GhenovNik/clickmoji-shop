@@ -181,6 +181,8 @@ const fakePrisma = vi.hoisted(() => {
       updateMany: async () => ({ count: 0 }),
     },
     emailVerificationToken: { deleteMany: async () => ({ count: 0 }) },
+    // Nobody here is in a family.
+    familyMember: { findUnique: async () => null },
     $executeRaw: async () => 0,
     $queryRaw: async (query: TemplateStringsArray, email?: string) => {
       if (query[0].includes('FROM users WHERE lower(email)')) {

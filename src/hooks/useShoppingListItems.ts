@@ -43,7 +43,7 @@ export type Item = {
   variant?: {
     id: string;
     name: string;
-    nameEn: string;
+    nameEn: string | null;
     nameEs?: string | null;
     imageUrl: string | null;
     imageTextLocale?: string | null;

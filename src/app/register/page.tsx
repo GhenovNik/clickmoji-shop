@@ -12,6 +12,8 @@ import { getProviders, signIn, useSession } from 'next-auth/react';
 import Link from 'next/link';
 import { Eye, EyeOff, ShoppingCart } from 'lucide-react';
 import LegalLinks from '@/components/LegalLinks';
+import { afterSignInPath } from '@/lib/family/pending-invitation';
+import { useFamilySwitch } from '@/providers/FamilySwitch';
 import {
   GOOGLE_PROVIDER_ID,
   GUEST_UPGRADE_START_FIELD,
@@ -37,6 +39,7 @@ export default function RegisterPage() {
   const tCommon = useTranslations('common');
   const router = useRouter();
   const { data: session, status } = useSession();
+  const { enabled: familyEnabled } = useFamilySwitch();
   const isGuest = Boolean(session?.user?.isGuest);
   // The providers mount this page again when the identity changes, so after a sign-in there is a
   // new, empty form with no memory of the submitted one. An account has nothing to do here.
@@ -65,8 +68,8 @@ export default function RegisterPage() {
   }, []);
 
   useEffect(() => {
-    if (hasAccount) router.replace('/');
-  }, [hasAccount, router]);
+    if (hasAccount) router.replace(afterSignInPath(familyEnabled));
+  }, [familyEnabled, hasAccount, router]);
 
   const upgradeNoticeKey = upgradeNoticeKeyFor(upgradeReason);
   const shownError = error || (upgradeNoticeKey ? t(upgradeNoticeKey) : '');
@@ -85,7 +88,7 @@ export default function RegisterPage() {
       }
       // The option is sent as a form field of the POST, which is what makes the start explicit.
       void signIn(GOOGLE_PROVIDER_ID, {
-        callbackUrl: '/',
+        callbackUrl: afterSignInPath(familyEnabled),
         [GUEST_UPGRADE_START_FIELD]: GUEST_UPGRADE_START_VALUE,
       });
     } catch {
@@ -144,7 +147,7 @@ export default function RegisterPage() {
           router.push('/login?registered=auto');
           return;
         }
-        router.push('/');
+        router.push(afterSignInPath(familyEnabled));
         router.refresh();
       } catch {
         router.push('/login?registered=auto');
