@@ -123,6 +123,7 @@ export function isValidCounts(counts) {
 // Completed, accepted copies in the backup directory, by the time in their file name.
 // Recognizes both unencrypted (.dump) and encrypted (.dump.age) copies and uses a single
 // publication completeness model across baseline comparison, transition retention, and cleanup.
+/** @returns {ReturnType<typeof inspectPair> | {status: 'interrupted', recordHash: string, entry?: never}} */
 export function inspectCompletedBackup(backupDir, name, match) {
   const published = inspectPair(backupDir, name, match, `${name}.json`);
   if (published.status !== 'incomplete') return published;
