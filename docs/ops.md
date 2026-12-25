@@ -2280,6 +2280,10 @@ opens only for its owner, and the data of the families stays as it is. The delet
 
 Only the curator sets the value for Production.
 
+**Before the first activation** the curator needs a separate solution for the backup, which tells a lawful end of a family
+from an unexplained loss: while there are few families, one that ends is more than 20% of the family tables and stops the
+copy ([row-count drop guard](#verified-production-backups-and-retention-age-1669)).
+
 ### Turning it on or off
 
 1. Set `FAMILY_LISTS_ENABLED` for the environment in Vercel.
