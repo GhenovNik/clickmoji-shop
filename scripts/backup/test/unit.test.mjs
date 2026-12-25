@@ -59,7 +59,13 @@ import {
 import { formatStatusLine } from '../status.mjs';
 import { RETENTION_TABLES } from '../retention-tables.mjs';
 import { selectRetention, selectTransitionRetention } from '../retention.mjs';
-import { HERE, makeProjectRepo, makeSandbox, syntheticDatabase } from './helpers.mjs';
+import {
+  FAMILY_TABLES,
+  HERE,
+  makeProjectRepo,
+  makeSandbox,
+  syntheticDatabase,
+} from './helpers.mjs';
 
 const VALID_RECIPIENT = `age1${'q'.repeat(58)}`;
 
@@ -883,12 +889,35 @@ describe('list of tables with a retention period (AGE-1979)', () => {
 
   it('AGE-2111: the list in use holds the own photos, which people remove themselves', () => {
     assert.deepEqual([...retentionTableNames(RETENTION_TABLES)].sort(), [
+      ...FAMILY_TABLES,
       'public.import_requests',
       'public.user_avatar_photos',
     ]);
     const photos = RETENTION_TABLES.find((e) => e.table === 'public.user_avatar_photos');
     assert.equal(photos.deletedBy, 'user');
     assert.equal('hours' in photos, false, 'no period is invented');
+  });
+
+  it('AGE-2097: the list in use holds every table of the family migration, and not the products', () => {
+    const sql = readFileSync(
+      path.join(HERE, '../../../prisma/migrations/20261224200000_add_family_tables/migration.sql'),
+      'utf8'
+    );
+    const created = [...sql.matchAll(/^CREATE TABLE "(\w+)"/gm)].map(
+      ([, name]) => `public.${name}`
+    );
+    assert.deepEqual(created.sort(), FAMILY_TABLES);
+    // What a family takes with it when it ends: its own tables, and its products, which stay guarded.
+    const cascades = [...sql.matchAll(/^ALTER TABLE "(\w+)"([^;]*)/gm)]
+      .filter(([, , change]) => change.includes('ON DELETE CASCADE'))
+      .map(([, name]) => `public.${name}`)
+      .filter((name) => !created.includes(name));
+    assert.deepEqual(cascades, ['public.products']);
+    assert.equal(retentionTableNames(RETENTION_TABLES).has('public.products'), false);
+    for (const { deletedBy, spec } of RETENTION_TABLES.filter((e) => created.includes(e.table))) {
+      assert.equal(deletedBy, 'user');
+      assert.match(spec, /AGE-2097-family-lists\.md$/);
+    }
   });
 
   it('AC-4: accepts an empty list and names quoted as the reports quote them', () => {

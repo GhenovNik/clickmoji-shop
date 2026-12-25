@@ -38,6 +38,16 @@ export const LOCK_WORKER = path.join(HERE, 'lock-worker.mjs');
 export const RUN_LOCKED = path.join(HERE, 'run-locked.mjs');
 chmodSync(FAKE_DOCKER, 0o755);
 
+/** The tables of the families (AGE-2097), in order. The unit test compares them with the migration. */
+export const FAMILY_TABLES = [
+  'public.families',
+  'public.family_events',
+  'public.family_items',
+  'public.family_lists',
+  'public.family_members',
+  'public.family_notifications',
+];
+
 // Fixed clock for the tests: the new copy is named clickmoji-20261124T120000Z.dump.age.
 export const NOW = new Date('2026-11-24T12:00:00.000Z');
 export const NEW_NAME = 'clickmoji-20261124T120000Z.dump.age';
