@@ -496,9 +496,15 @@ for (const locale of ['ru', 'en', 'es'] as const) {
  * but they must not leave the screen either.
  */
 const layoutProblems = (scope: Locator) =>
-  scope.evaluate((root) => {
+  scope.evaluate(async (root) => {
     const problems: string[] = [];
     const page = document.documentElement;
+    // The buttons of the import window move to a new size of the text over a moment.
+    const ends = document.getAnimations().filter(({ effect }) => {
+      const { iterations } = effect?.getTiming() ?? {};
+      return iterations !== Infinity;
+    });
+    await Promise.allSettled(ends.map(({ finished }) => finished));
     if (page.scrollWidth > page.clientWidth) problems.push(`page is ${page.scrollWidth} px wide`);
     // The name of a product must stay readable next to the buttons of its row.
     for (const row of root.querySelectorAll('[data-testid="shopping-item"]')) {
@@ -525,12 +531,14 @@ const layoutProblems = (scope: Locator) =>
         node.scrollWidth > node.clientWidth + 1
       )
         problems.push(`${name}: the text is wider than the control`);
+      // A finger meets a switch through its label.
+      const area = (node.closest('label') ?? node).getBoundingClientRect();
       if (
         node.matches('button, a, input') &&
         !node.matches(present) &&
-        (box.width < 43.9 || box.height < 43.9)
+        (area.width < 43.9 || area.height < 43.9)
       )
-        problems.push(`${name} is ${box.width}x${box.height}`);
+        problems.push(`${name} is ${area.width}x${area.height}`);
     }
     return problems;
   });
@@ -539,7 +547,7 @@ const layoutProblems = (scope: Locator) =>
 async function expectKeyboardReachesAll(page: Page, scope: Locator) {
   // A group of radio buttons is one stop: the chosen one. The arrows go through the others.
   const controls = scope.locator(
-    'button:enabled:visible, a[href]:visible, select:enabled:visible, input:enabled:visible:not([type="radio"]:not(:checked))'
+    'button:enabled:visible, a[href]:visible, select:enabled:visible, textarea:enabled:visible, input:enabled:visible:not([type="radio"]:not(:checked))'
   );
   const total = await controls.count();
   expect(total).toBeGreaterThan(0);
@@ -547,6 +555,7 @@ async function expectKeyboardReachesAll(page: Page, scope: Locator) {
   for (let index = 0; index < total; index += 1) {
     const control = controls.nth(index);
     await expect(control).toBeFocused();
+    await expect(control).toBeInViewport();
     if (index < total - 1) await page.keyboard.press('Tab');
   }
 }
@@ -734,6 +743,221 @@ for (const locale of ['ru', 'en', 'es'] as const) {
   });
 }
 
+/** A family of two, with the named people signed in, each in a browser of their own. */
+async function homeOfTwo(browser: Browser, db: PrismaClient, locale: Locale, video?: string) {
+  const [firstName, secondName, familyName] = {
+    ru: ['Анна', 'Борис', 'Дом у реки'],
+    en: ['Anna', 'Boris', 'River house'],
+    es: ['Ana', 'Boris', 'Casa del río'],
+  }[locale];
+  const people = [await createPerson(db, firstName), await createPerson(db, secondName)];
+  const { id: familyId } = await db.family.create({ data: { name: familyName } });
+  const pages: Page[] = [];
+  for (const [index, person] of people.entries()) {
+    await db.familyMember.create({
+      data: { familyId, userId: person.id, joinedAt: new Date(Date.now() - 60_000 + index) },
+    });
+    const context = await openBrowser(browser, locale, video && `${video}-${index + 1}`);
+    await signIn(context, person);
+    pages.push(await context.newPage());
+  }
+  const listOf = async (name: string, publishedAt: Date | null) =>
+    (
+      await db.familyList.create({
+        data: { familyId, authorId: people[0].id, name, publishedAt },
+      })
+    ).id;
+  return { people, familyId, familyName, pages, listOf };
+}
+
+/** What a page sends that can write or cost something, and every search of words. */
+function importTraffic(page: Page) {
+  const sent: string[] = [];
+  page.on('request', (request) => {
+    const { pathname } = new URL(request.url());
+    if (!pathname.startsWith('/api/') || pathname.startsWith('/api/auth')) return;
+    if (request.method() !== 'GET' || pathname.endsWith('/search'))
+      sent.push(`${request.method()} ${pathname}`);
+  });
+  return sent;
+}
+
+for (const locale of ['ru', 'en', 'es'] as const) {
+  test(`a text becomes rows of a family list: ${locale}`, async ({ browser, db, provider }) => {
+    const t = messagesOf(locale);
+    const copy = t.lists.importModal;
+    const { listName, text, jam, milk, cheese } = {
+      ru: {
+        listName: 'На ужин',
+        text: ['Молоко 2 л', 'Сыр', 'Варенье из роз 1 банка'],
+        jam: 'Варенье из роз',
+        milk: 'Молоко',
+        cheese: 'Сыр',
+      },
+      en: {
+        listName: 'For supper',
+        text: ['Milk 2 l', 'Cheese', 'Rose petal jam 1 jar'],
+        jam: 'Rose petal jam',
+        milk: 'Milk',
+        cheese: 'Cheese',
+      },
+      es: {
+        listName: 'Para la cena',
+        text: ['Leche 2 l', 'Queso', 'Mermelada de rosas 1 frasco'],
+        jam: 'Mermelada de rosas',
+        milk: 'Leche',
+        cheese: 'Queso',
+      },
+    }[locale];
+    const { familyId, familyName, pages, listOf } = await homeOfTwo(
+      browser,
+      db,
+      locale,
+      `${locale}-import`
+    );
+    const [a, b] = pages;
+    const listId = await listOf(listName, null);
+    const step = (page: Page, name: string) => shoot(page, `375-${locale}-${name}`);
+    const category = await db.category.findFirstOrThrow({ orderBy: { order: 'asc' } });
+    provider.draft = [
+      {
+        line: 1,
+        nameRu: 'Варенье из роз',
+        nameEn: 'Rose petal jam',
+        categoryName: category.nameEn,
+      },
+    ];
+    const asked = provider.asked;
+    const itemsOf = () =>
+      db.familyItem.findMany({ where: { listId }, orderBy: { createdAt: 'asc' } });
+
+    // --- From the empty draft of the author; nothing is written before the press.
+    await a.goto(`/lists/family/${listId}`);
+    const sent = importTraffic(a);
+    await a.getByRole('button', { name: t.lists.emptyState.importFromText }).click();
+    const dialog = a.getByRole('dialog', { name: copy.title });
+    await dialog.getByRole('textbox', { name: copy.textLabel }).fill(text.join('\n'));
+    await step(a, '30-import-text');
+    await dialog.getByRole('button', { name: copy.review, exact: true }).click();
+    const target = t.family.import.target
+      .replace('{list}', listName)
+      .replace('{family}', familyName);
+    await expect(dialog.getByText(target)).toBeVisible();
+    await expect(dialog.getByRole('listitem')).toHaveCount(3);
+    await a.waitForLoadState('networkidle');
+    await step(a, '31-import-names-the-list');
+    expect(sent.filter((one) => one.startsWith('POST'))).toEqual([]);
+    expect(await itemsOf()).toEqual([]);
+    expect(provider.asked).toBe(asked);
+
+    // --- The known products arrive; the unknown one waits for a decision.
+    await dialog.getByRole('button', { name: copy.import, exact: true }).click();
+    await expect(dialog.getByText(copy.partialTitle)).toBeVisible();
+    await expect(dialog.getByText(t.family.product.catalogue)).toBeVisible();
+    await expect(dialog.getByText(target)).toBeVisible();
+    expect(provider.asked).toBe(asked + 1);
+    expect(await db.product.count({ where: { familyId } })).toBe(0);
+    expect((await itemsOf()).map(({ productNameEn }) => productNameEn)).toEqual(['Milk', 'Cheese']);
+    await dialog.getByText(t.family.product.catalogue).scrollIntoViewIfNeeded();
+    await step(a, '32-import-new-product');
+    await dialog.getByRole('button', { name: copy.createOne, exact: true }).click();
+    await expect(dialog.getByText(copy.createdTitle)).toBeVisible();
+    await step(a, '33-import-created');
+    const [made, ...more] = await db.product.findMany({ where: { familyId } });
+    expect(more).toEqual([]);
+    expect(made).toMatchObject({ nameEn: 'Rose petal jam', isGlobal: false, createdById: null });
+    expect(provider.asked).toBe(asked + 1);
+    await dialog.getByRole('button', { name: copy.emojiLater, exact: true }).click();
+    await expect(a.getByTestId('shopping-item')).toHaveCount(3);
+    for (const name of [milk, cheese, jam]) {
+      await expect(a.getByTestId('shopping-item').filter({ hasText: name })).toHaveCount(1);
+    }
+    await step(a, '34-import-in-the-list');
+
+    // --- The draft is only the author's; published, the other member has all of it.
+    expect((await b.request.get(`/api/family/lists/${listId}`)).status()).toBe(404);
+    await a.getByRole('button', { name: t.family.list.publish }).click();
+    await a.getByRole('dialog').getByRole('button', { name: t.family.list.publish }).click();
+    await expect(a.getByRole('dialog')).toHaveCount(0);
+    await b.goto(`/lists/family/${listId}`);
+    await expect(b.getByTestId('shopping-item')).toHaveCount(3);
+    await expect(b.getByTestId('shopping-item').filter({ hasText: jam })).toBeVisible();
+    await expect(
+      b
+        .getByTestId('shopping-item')
+        .filter({ hasText: milk })
+        .getByText(/2 [лl]/)
+    ).toBeVisible();
+    await step(b, '35-import-seen-by-the-other');
+
+    // --- The other one imports from the list screen, and the product of the family is a card now.
+    await b.getByRole('button', { name: t.lists.listPage.importFromText }).click();
+    const second = b.getByRole('dialog', { name: copy.title });
+    // An import stores no Spanish name: the product shows its English one, as from a personal import.
+    const shown = locale === 'es' ? made.nameEn : jam;
+    await second.getByRole('textbox', { name: copy.textLabel }).fill(shown);
+    await second.getByRole('button', { name: copy.review, exact: true }).click();
+    await second.getByRole('button', { name: copy.import, exact: true }).click();
+    await expect(second.getByText(copy.doneTitle)).toBeVisible();
+    await expect(second).toHaveCount(0);
+    expect(provider.asked).toBe(asked + 1);
+    expect(await db.product.count({ where: { familyId } })).toBe(1);
+    // Only the routes of the family were asked, for the words too.
+    expect(sent.filter((one) => !one.includes(' /api/family/'))).toEqual([]);
+    expect(sent).toContain(`POST /api/family/lists/${listId}/import`);
+    for (const page of pages) await page.context().close();
+  });
+}
+
+test('a photo becomes rows of a family list in the present way', async ({
+  browser,
+  db,
+  provider,
+}) => {
+  const t = messagesOf('ru');
+  const copy = t.lists.importModal;
+  const { familyId, familyName, pages, listOf } = await homeOfTwo(browser, db, 'ru', 'ru-photo');
+  const [a, b] = pages;
+  const listId = await listOf('На дачу', new Date());
+  const category = await db.category.findFirstOrThrow({ orderBy: { order: 'asc' } });
+  provider.draft = [
+    { line: 1, nameRu: 'Хлеб белый', nameEn: 'White bread', categoryName: category.nameEn },
+    { line: 2, nameRu: 'Помидоры', nameEn: 'Tomatoes', categoryName: category.nameEn },
+  ];
+  await a.goto(`/lists/family/${listId}`);
+  await b.goto(`/lists/family/${listId}`);
+  // Not the author: any member may add to a published list.
+  const sent = importTraffic(b);
+  await b.getByRole('button', { name: t.lists.emptyState.importFromText }).click();
+  const dialog = b.getByRole('dialog', { name: copy.title });
+  await dialog
+    .locator('input[type="file"]')
+    .setInputFiles(path.join('tests/e2e/fixtures/pictures', 'list-ru.png'));
+  await expect(dialog.getByText(copy.pictureDone)).toBeVisible({ timeout: 60_000 });
+  await shoot(b, '375-ru-36-photo-text');
+  // Neither the picture nor its text has gone anywhere.
+  expect(sent).toEqual([]);
+  await dialog.getByRole('button', { name: copy.review, exact: true }).click();
+  await expect(
+    dialog.getByText(
+      t.family.import.target.replace('{list}', 'На дачу').replace('{family}', familyName)
+    )
+  ).toBeVisible();
+  await shoot(b, '375-ru-37-photo-review');
+  await dialog.getByRole('button', { name: copy.import, exact: true }).click();
+  await expect(dialog.getByText(copy.partialTitle)).toBeVisible();
+  await dialog.getByRole('button', { name: /Создать .*2/ }).click();
+  await expect(dialog.getByText(copy.createdTitle)).toBeVisible();
+  await shoot(b, '375-ru-38-photo-created');
+  await dialog.getByRole('button', { name: copy.emojiLater, exact: true }).click();
+  // The other member sees them without a reload.
+  await expect(a.getByTestId('shopping-item')).toHaveCount(5, { timeout: 15_000 });
+  await shoot(a, '375-ru-39-photo-seen-by-the-other');
+  expect(await db.product.count({ where: { familyId } })).toBe(2);
+  expect(sent.filter((one) => !one.includes(' /api/family/'))).toEqual([]);
+  for (const page of pages) await page.context().close();
+});
+
 /** A family of both with one list of each kind, all names as long as they may be. */
 async function longFamily(
   db: PrismaClient,
@@ -827,8 +1051,14 @@ async function longFamily(
   return lists;
 }
 
-for (const locale of ['ru', 'en', 'es'] as const) {
-  test(`every width, 200 % text, long names, keyboard: ${locale}`, async ({ browser, db }) => {
+for (const [part, locale] of (['family', 'import'] as const).flatMap((part) =>
+  (['ru', 'en', 'es'] as const).map((locale) => [part, locale] as const)
+)) {
+  test(`every width, 200 % text, long names, keyboard: ${part}, ${locale}`, async ({
+    browser,
+    db,
+    provider,
+  }) => {
     const t = messagesOf(locale);
     const author = await createPerson(db, 'Константинопольскаяанастасия'.repeat(3).slice(0, 80));
     const other = await createPerson(db, null);
@@ -850,6 +1080,20 @@ for (const locale of ['ru', 'en', 'es'] as const) {
       await expect(noticesOf(page, t).getByRole('link')).toHaveCount(2);
     };
     const press = (name: string) => dialog.getByRole('button', { name, exact: true }).click();
+    const copy = t.lists.importModal;
+    const category = await db.category.findFirstOrThrow({ orderBy: { order: 'asc' } });
+    const openImport = async () => {
+      await at(`/lists/family/${lists.draft}`, t.family.list.draftHint)();
+      await main.getByRole('button', { name: t.lists.listPage.importFromText }).click();
+      await dialog
+        .getByRole('textbox', { name: copy.textLabel })
+        .fill(`${LONG_PRODUCT} 1\n${LONG_PRODUCT} 2`);
+    };
+    const reviewImport = async () => {
+      await openImport();
+      await press(copy.review);
+      await expect(dialog.getByRole('listitem')).toHaveCount(2);
+    };
     const screens: [string, Locator, () => Promise<void>][] = [
       ['lists', main, at('/lists/family', t.family.lists.completed)],
       ['personal', main, at('/lists', t.family.lists.personal)],
@@ -933,8 +1177,36 @@ for (const locale of ['ru', 'en', 'es'] as const) {
         },
       ],
       ['notice', main, at('/lists/family/absent', t.family.errors.notFound)],
+      ['import-text', dialog, openImport],
+      ['import-review', dialog, reviewImport],
+      [
+        'import-report',
+        dialog,
+        async () => {
+          await reviewImport();
+          provider.draft = [1, 2].map((line) => ({
+            line,
+            nameRu: `${LONG_PRODUCT} ${line}`,
+            nameEn: `${LONG_PRODUCT} ${line}`,
+            categoryName: category.nameEn,
+          }));
+          await press(copy.import);
+          await expect(dialog.getByText(t.family.product.catalogue)).toBeVisible();
+        },
+      ],
+      [
+        'import-created',
+        dialog,
+        async () => {
+          await reviewImport();
+          await press(copy.import);
+          await dialog.getByRole('button', { name: copy.createOne, exact: true }).first().click();
+          await expect(dialog.getByText(copy.createdTitle)).toBeVisible();
+        },
+      ],
     ];
     for (const [name, scope, open] of screens) {
+      if (name.startsWith('import-') !== (part === 'import')) continue;
       await page.setViewportSize(PHONE);
       await open();
       for (const width of [320, 375, 390, 430]) {
@@ -964,6 +1236,13 @@ for (const locale of ['ru', 'en', 'es'] as const) {
           if (width !== 375 || scale === 200)
             await shoot(page, `layout-${name}-${locale}-${width}-text${scale}`, scope === main);
         }
+      }
+      if (part === 'import') {
+        // The hardest size: the content must keep a place of its own beside the buttons.
+        await page.setViewportSize({ width: 320, height: PHONE.height });
+        const body = (await scope.locator('.modal-body').boundingBox())!;
+        expect.soft(body.height, `${name}, 320 px, text 200 %`).toBeGreaterThan(300);
+        await expectKeyboardReachesAll(page, scope);
       }
       await page.evaluate(() => (document.documentElement.style.fontSize = ''));
       await page.setViewportSize(PHONE);

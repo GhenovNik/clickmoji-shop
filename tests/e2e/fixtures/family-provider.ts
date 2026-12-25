@@ -4,10 +4,12 @@ import { createServer } from 'node:http';
 export const FAKE_PROVIDER_ORIGIN = 'http://127.0.0.1:3199';
 
 export type FakeDraft = { nameRu: string; nameEn: string; categoryName: string };
+/** The answer about the lines of an import; `line` counts from 1 among the lines it was asked for. */
+export type FakeLines = (FakeDraft & { line: number })[];
 
 /** The provider of texts on this machine. It answers with `draft`, costs nothing and knows nobody. */
 export async function startFakeProvider() {
-  const provider = { draft: null as FakeDraft | null, asked: 0, close: async () => {} };
+  const provider = { draft: null as FakeDraft | FakeLines | null, asked: 0, close: async () => {} };
   const server = createServer((request, response) => {
     request.resume();
     request.on('end', () => {

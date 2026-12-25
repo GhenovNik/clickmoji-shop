@@ -7,6 +7,7 @@ import { ImportRequestError, useImportListText } from '@/hooks/useListMutations'
 import { ImportSearchContext, type ImportPlace } from '@/hooks/import-place';
 import { usePictureText } from '@/hooks/usePictureText';
 import type { Locale } from '@/i18n/config';
+import { cn } from '@/lib/utils';
 import { PendingEmojiActions } from '@/components/products/PendingEmojiActions';
 import Modal, { ModalBody, ModalFooter } from '@/components/ui/Modal';
 import {
@@ -380,6 +381,9 @@ export default function ImportListModal({
   const isLost =
     lostRequest !== null && (!!report || lostRequest === JSON.stringify(stepOf(toSend)));
 
+  // With large text on a narrow screen the buttons go one below the other. This and the class of the
+  // panel below are of a family window only: the personal one keeps its look.
+  const footer = place ? 'flex flex-wrap gap-3 [&>button]:basis-auto' : 'flex gap-3';
   const targetNote = place && <p className="text-sm text-gray-700 wrap-anywhere">{place.target}</p>;
 
   return (
@@ -387,7 +391,7 @@ export default function ImportListModal({
       label={t('importModal.title')}
       onClose={handleClose}
       closeDisabled={isImporting}
-      className="max-w-2xl"
+      className={cn('max-w-2xl', place && 'modal-panel-large-text')}
     >
       <div className="modal-header flex justify-between items-center">
         <h2 className="text-2xl font-bold text-gray-900">{t('importModal.title')}</h2>
@@ -439,7 +443,7 @@ export default function ImportListModal({
               />
             </ImportSearchContext>
           </ModalBody>
-          <ModalFooter className="flex gap-3">
+          <ModalFooter className={footer}>
             <button
               type="button"
               onClick={handleClose}
@@ -493,6 +497,7 @@ export default function ImportListModal({
                 onLanguage={setChosenLanguage}
                 onFile={readPicture}
                 onCancel={picture.cancel}
+                wraps={!!place}
               />
               {error && (
                 <p role="alert" className="text-red-500 text-sm mt-2">
@@ -514,7 +519,7 @@ export default function ImportListModal({
               </ul>
             </div>
           </ModalBody>
-          <ModalFooter className="flex gap-3">
+          <ModalFooter className={footer}>
             <button type="button" onClick={handleClose} className={cancelButton}>
               {t('importModal.cancel')}
             </button>
