@@ -51,12 +51,12 @@ export default function DeleteFamilyProductDialog({
           </p>
         )}
       </ModalBody>
-      <ModalFooter className="flex gap-3">
+      <ModalFooter className="flex flex-wrap gap-3">
         <button
           type="button"
           disabled={pending}
           onClick={() => onClose(false)}
-          className="min-w-0 flex-1 rounded-xl bg-gray-100 px-3 py-3 font-medium text-gray-800 disabled:opacity-50"
+          className="flex-[1_1_7rem] rounded-xl bg-gray-100 px-3 py-3 font-medium text-gray-800 disabled:opacity-50"
         >
           {common('cancel')}
         </button>
@@ -64,7 +64,7 @@ export default function DeleteFamilyProductDialog({
           type="button"
           disabled={pending}
           onClick={remove}
-          className="min-w-0 flex-1 rounded-xl bg-red-600 px-3 py-3 font-medium text-white disabled:opacity-50"
+          className="flex-[1_1_7rem] rounded-xl bg-red-600 px-3 py-3 font-medium text-white disabled:opacity-50"
         >
           {pending ? t('deleting') : common('delete')}
         </button>

@@ -546,6 +546,9 @@ The cases:
 - A mark that was written and lost again between two copies leaves a gap only when a later mark of that family exists. When it was the
   last one, its rows are missing without a mark and step 2 stops, within the first limit.
 - A family that was created and lost without a mark between two copies was in no copy.
+- When the newest copy disappears together with its record, the next run compares with an older copy and cannot notice it: the
+  state file holds only the version. A loss that only the missing copy would have shown stays unseen. Nothing detects this;
+  what to do is a decision of the curator.
 
 ### Включение копий на Mac mini
 

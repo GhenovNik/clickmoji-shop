@@ -38,15 +38,16 @@ export function ProductSearchRows({
       {products.map((product) => {
         const name = cardName(product, locale);
         const imageUrl = cardImageUrl(product, locale);
+        const deletable = Boolean(onDelete && product.ofFamily);
         const row = (
           <button
             key={cardId(product)}
             onClick={() => onAdd(product)}
             disabled={adding}
-            className="w-full px-4 py-3 hover:bg-gray-100 flex items-center gap-3 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            className={`${deletable ? 'min-w-0 flex-[1_1_11rem] flex-wrap' : 'w-full'} px-4 py-3 hover:bg-gray-100 flex items-center gap-3 transition-colors disabled:opacity-50 disabled:cursor-not-allowed`}
           >
             <ProductImage src={imageUrl} alt={name} size={48} className="h-12 w-12" />
-            <div className="flex-1 text-left">
+            <div className={`text-left ${deletable ? 'min-w-0 flex-[1_1_4.5rem]' : 'flex-1'}`}>
               <LocalizedName
                 names={namesOf(product)}
                 locale={locale}
@@ -93,10 +94,13 @@ export function ProductSearchRows({
             </span>
           </button>
         );
-        if (!onDelete || !product.ofFamily) return row;
-        // Beside the row and not in it: a press of it adds nothing.
+        if (!onDelete || !deletable) return row;
+        // Beside the row and not in it: a press of it adds nothing. Large text puts it below.
         return (
-          <div key={cardId(product)} className="flex items-center pr-1.5 wrap-anywhere">
+          <div
+            key={cardId(product)}
+            className="flex flex-wrap items-center justify-end pr-1.5 wrap-anywhere"
+          >
             {row}
             <button
               type="button"

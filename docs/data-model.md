@@ -111,8 +111,8 @@ Source of truth: `prisma/schema.prisma`.
 ## Families
 
 Added by the migration `20261224200000_add_family_tables`. All of it is written and read by `src/lib/family/` only, behind
-the switch `FAMILY_LISTS_ENABLED` ([ops.md](ops.md#family-lists-the-switch-and-the-rollback-age-2097)). Not used yet: `family_notifications`,
-`family_lists.assigneeId`, and the products of a family (`products.familyId`), which nothing creates.
+the switch `FAMILY_LISTS_ENABLED` ([ops.md](ops.md#family-lists-the-switch-and-the-rollback-age-2097)). Not used yet: `family_notifications`
+and `family_lists.assigneeId`.
 
 - `families`: `name`, the open invitation (`inviteHash` unique, `inviteUntil`), `revision`
 - `family_members`: primary key `userId`, so a person is in at most one family; `familyId`, `joinedAt`
@@ -123,11 +123,12 @@ the switch `FAMILY_LISTS_ENABLED` ([ops.md](ops.md#family-lists-the-switch-and-t
 - `family_events`: the journal; `subjectId` is the person concerned; no name of a person is stored
 - `family_notifications`: one row per recipient, list and event; deleted with the membership of the recipient
 - `products.familyId`: a product of that family. It is not global and has no `createdById` (constraint
-  `products_family_scope_check`)
+  `products_family_scope_check`). `src/lib/family/products.ts` is the only code that creates, changes or deletes one: a member makes
+  it from a family list, its creator may add a picture, any member deletes it
 
 `family_removals`, added by `20261224220000_add_family_removals`, has the marks of allowed deletions of family rows, so that the
 backup can tell them from a loss (model `FamilyRemoval`). **Only `src/lib/family/removals.ts` writes it**, in the transaction of the
-deletion and before it: a departure of any kind, a deleted list, a removed item. **Only the backup reads it**
+deletion and before it: a departure of any kind, a deleted list, a removed item, a deleted product. **Only the backup reads it**
 ([ops.md](ops.md#the-check-of-families-in-the-backup-age-2097)). No code changes or deletes a mark, and the departure trigger writes none.
 
 - `familyId` has no foreign key: a mark stays after its family is deleted
@@ -170,8 +171,12 @@ How the application works with them:
 - **Pictures of people** follow one rule for the members, the lists and the journal (`src/lib/family/people.ts`): only
   while the person is in the family. The route of the photo asks for the same (`src/lib/avatar-photo.ts`)
 - **Invitation.** Only the SHA-256 of the token is stored. It is valid for 24 hours and for one person
-- **Every other reader of `products`** excludes the products of families (`familyId: null`, or the visibility rule of
-  `src/lib/services/product-visibility.ts`). `src/lib/family/product-scope.test.ts` fails for a new read without it and names
+- **Who sees a product** is one rule in `src/lib/product-visibility.ts`, for Prisma and for SQL, and every caller names its scope.
+  `{ userId }`: the shared catalogue and the private products of this person. `{ familyId }`, only in a family list: the shared
+  catalogue and the products of this family, never a private product, the own ones included. A family scope without an id throws
+- **A deleted family product** leaves one mark, one event with its three names, and the items with their stored names and without
+  a picture. The file goes only by the reference guards of the storage
+- **Every other reader of `products`** excludes the products of families (`familyId: null`, or the scope of a person). `src/lib/family/product-scope.test.ts` fails for a new read without it and names
   the allowed exceptions. The Prisma client of the application leaves `familyId` out of its results
 
 ## Indexes and constraints

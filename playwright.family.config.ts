@@ -5,6 +5,7 @@ import {
   FAMILY_ON_ORIGIN,
   familyDatabaseUrl,
 } from './tests/e2e/fixtures/family-db';
+import { FAKE_PROVIDER_ORIGIN } from './tests/e2e/fixtures/family-provider';
 
 // The family lists with two browsers, real servers and a real database (AGE-2097, AC-6, AC-12).
 // The database is a disposable, migrated one on this machine:
@@ -25,11 +26,15 @@ const server = (origin: string, switchValue: string, before = '') => ({
     NEXTAUTH_SECRET: 'age-2097-local-only',
     AUTH_URL: origin,
     NEXTAUTH_URL: origin,
-    // Neither a shared limiter, nor a mail, nor an AI provider may be reached from here.
+    // Neither a shared limiter, nor a mail, nor a real AI provider may be reached from here.
     UPSTASH_REDIS_REST_URL: '',
     UPSTASH_REDIS_REST_TOKEN: '',
     RESEND_API_KEY: '',
     OPENAI_API_KEY: '',
+    // The drafts of new products come from the fake of the test.
+    GOOGLE_GENAI_API_KEY: 'local-only',
+    GEMINI_API_KEY: '',
+    GOOGLE_GEMINI_BASE_URL: FAKE_PROVIDER_ORIGIN,
     NEXT_TELEMETRY_DISABLED: '1',
   },
 });

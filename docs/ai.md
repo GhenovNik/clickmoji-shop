@@ -289,7 +289,7 @@ against the branch SHA recorded in the log manifest.
 
 - Emoji generation: `POST /api/emoji/generate`
 - Bulk import: `POST /api/products/bulk-import`
-- Smart create: `POST /api/products/smart-create`
+- Smart create: `POST /api/products/smart-create`, and for a family list `POST /api/family/lists/:listId/products`
 - Import list from free text: `POST /api/lists/import-text`
 
 ## Service boundaries
@@ -332,6 +332,8 @@ call it, and the interface only draws the answer.
 - One `exact` card for the person's own words is used without a question. Any other match stops the
   creation until the person takes a card or rejects the shown ones. An `exact` card cannot be
   rejected: the person renames.
+- In a family list the same steps look at the shared products and those of the family instead, never at a private one, and the
+  membership is checked immediately before the paid call.
 - A failed search is an error (`503`), never "nothing found".
 - The AI gets a name only when no card is left: in `smart-create` after the person's confirmation,
   in `import-text` for all remaining lines in one call. What it returns is a draft (names and a
@@ -488,7 +490,8 @@ on their own they do not bound spend:
 - `POST /api/emoji/generate`: `ai:emoji-generate:<userId>`, 20 requests/hour
 - `POST /api/emoji/upload`: `ai:emoji-upload:<userId>`, 40 requests/hour
 - `POST /api/products/bulk-import`: `ai:bulk-import:<userId>`, 10 requests/hour
-- `POST /api/products/smart-create`: `ai:smart-create:<userId>`, 20 requests/hour
+- `POST /api/products/smart-create`: `ai:smart-create:<userId>`, 20 requests/hour, shared with
+  `POST /api/family/lists/:listId/products`
 - `POST /api/lists/import-text`: `ai:import:<userId>`, 10 AI calls/hour
 
 `smart-create` and `import-text` count a request only when it is about to call the AI. A request
@@ -517,13 +520,15 @@ transaction spanning the provider call. Failed reservations never refund. Proces
 outage can conservatively retain a unit; ambiguous compensation is never blindly retried.
 See `docs/ops.md` for operational handling. Units by route:
 
-| Route                                    | Auth  | Units                                                           |
-| ---------------------------------------- | ----- | --------------------------------------------------------------- |
-| `POST /api/lists/import-text`            | user  | 1 for all lines without a card together; 0 when there are none  |
-| `POST /api/products/smart-create`        | user  | 1 for a confirmed name without a draft; 0 otherwise             |
-| `POST /api/admin/products/pending-emoji` | user  | 1 for the picture of a product from the user's own offer        |
-| `POST /api/emoji/generate`               | admin | 1 for the image                                                 |
-| `POST /api/products/bulk-import`         | admin | 1 for successful analysis of the whole batch (retries included) |
+| Route                                     | Auth  | Units                                                           |
+| ----------------------------------------- | ----- | --------------------------------------------------------------- |
+| `POST /api/lists/import-text`             | user  | 1 for all lines without a card together; 0 when there are none  |
+| `POST /api/products/smart-create`         | user  | 1 for a confirmed name without a draft; 0 otherwise             |
+| `POST /api/admin/products/pending-emoji`  | user  | 1 for the picture of a product from the user's own offer        |
+| `POST /api/family/lists/:listId/products` | user  | as `smart-create`, from the same counter of the caller          |
+| `POST /api/family/products/picture`       | user  | as `pending-emoji`                                              |
+| `POST /api/emoji/generate`                | admin | 1 for the image                                                 |
+| `POST /api/products/bulk-import`          | admin | 1 for successful analysis of the whole batch (retries included) |
 
 Limit per role, read on every request (`AI_DAILY_CALLS_PER_USER` for users,
 `AI_DAILY_CALLS_PER_ADMIN` for administrators):

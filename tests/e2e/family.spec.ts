@@ -23,6 +23,7 @@ import {
   FAMILY_PASSWORD,
   familyDatabaseUrl,
 } from './fixtures/family-db';
+import { startFakeProvider } from './fixtures/family-provider';
 
 // AGE-2097, AC-6 and AC-12: two people, two browsers, the real server and database. Started by
 // playwright.family.config.ts only. FAMILY_E2E_SHOTS names a folder for the pictures, and
@@ -43,7 +44,16 @@ const PHONE = { width: 375, height: 812 };
 const shots = process.env.FAMILY_E2E_SHOTS;
 const videos = process.env.FAMILY_E2E_VIDEO;
 
-const test = base.extend<object, { db: PrismaClient }>({
+type Provider = Awaited<ReturnType<typeof startFakeProvider>>;
+const test = base.extend<object, { db: PrismaClient; provider: Provider }>({
+  provider: [
+    async ({}, use) => {
+      const provider = await startFakeProvider();
+      await use(provider);
+      await provider.close();
+    },
+    { scope: 'worker' },
+  ],
   db: [
     async ({}, use) => {
       const db = new PrismaClient({
@@ -97,6 +107,8 @@ async function shoot(page: Page, name: string, fullPage = false) {
   await page.screenshot({
     path: path.join(shots, `${name}.png`),
     animations: 'disabled',
+    // The badges of a development server are not a part of the screen.
+    style: 'nextjs-portal, .tsqd-parent-container { display: none }',
     fullPage,
   });
 }
@@ -441,7 +453,7 @@ const layoutProblems = (scope: Locator) =>
 async function expectKeyboardReachesAll(page: Page, scope: Locator) {
   // A group of radio buttons is one stop: the chosen one. The arrows go through the others.
   const controls = scope.locator(
-    'button:enabled:visible, a[href]:visible, input:enabled:visible:not([type="radio"]:not(:checked))'
+    'button:enabled:visible, a[href]:visible, select:enabled:visible, input:enabled:visible:not([type="radio"]:not(:checked))'
   );
   const total = await controls.count();
   expect(total).toBeGreaterThan(0);
@@ -454,6 +466,187 @@ async function expectKeyboardReachesAll(page: Page, scope: Locator) {
 }
 
 type Family = { familyId: string; draft: string; published: string; completed: string };
+
+const LONG_PRODUCT =
+  'Варенье из лепестков чайной розы Оченьдлинноеназваниебезпробеловвсемьесемьдесят';
+
+/** A product of the family as its service writes it. */
+const createFamilyProduct = (db: PrismaClient, familyId: string, name: string, nameEn: string) =>
+  db.$transaction(async (tx) => {
+    const { id: categoryId } = await tx.category.findFirstOrThrow({ orderBy: { order: 'asc' } });
+    await tx.$executeRaw`SELECT set_config('clickmoji.family_product_write', ${familyId}, true)`;
+    return tx.product.create({
+      data: { name, nameEn, emoji: '', categoryId, isGlobal: false, familyId },
+      select: { id: true },
+    });
+  });
+
+for (const locale of ['ru', 'en', 'es'] as const) {
+  test(`a product of the family: made, found by the other, deleted: ${locale}`, async ({
+    browser,
+    db,
+    provider,
+  }) => {
+    const t = messagesOf(locale);
+    const [authorName, otherName, typed] = {
+      ru: ['Анна', 'Борис', 'Варенье из роз'],
+      en: ['Anna', 'Boris', 'Rose petal jam'],
+      es: ['Ana', 'Boris', 'Mermelada de rosas'],
+    }[locale];
+    const author = await createPerson(db, authorName);
+    const other = await createPerson(db, otherName);
+    const { familyId, published, draft } = await longFamily(db, author, other);
+    await db.familyList.update({ where: { id: published }, data: { name: 'ClickMoji' } });
+    const listPath = `/lists/family/${published}`;
+    const category = await db.category.findFirstOrThrow({ orderBy: { order: 'asc' } });
+    const pages: Page[] = [];
+    for (const person of [author, other]) {
+      const context = await openBrowser(browser, locale);
+      await signIn(context, person);
+      pages.push(await context.newPage());
+    }
+    const [a, b] = pages;
+    const step = (page: Page, name: string) => shoot(page, `375-${locale}-${name}`);
+    const field = (page: Page) =>
+      page.getByRole('textbox', { name: t.family.list.searchPlaceholder });
+    const main = a.getByRole('main');
+
+    // --- The search finds nothing; the form says whose catalogue it is before anything is saved.
+    await a.goto(listPath);
+    await field(a).fill(typed);
+    await expect(a.getByText(t.family.list.nothingFound)).toBeVisible();
+    await step(a, '20-nothing-found');
+    provider.draft = {
+      nameRu: 'Варенье из роз',
+      nameEn: 'Rose petal jam',
+      categoryName: category.nameEn,
+    };
+    const asked = provider.asked;
+    await a.getByRole('button', { name: t.catalog.search.createWithAi }).click();
+    await expect(a.getByText(t.family.product.catalogue)).toBeVisible();
+    expect(provider.asked).toBe(asked + 1);
+    expect(await db.product.count({ where: { familyId } })).toBe(0);
+    for (const width of [320, 375, 390, 430]) {
+      for (const scale of [100, 200]) {
+        await a.setViewportSize({ width, height: PHONE.height });
+        await a.evaluate((size) => {
+          document.documentElement.style.fontSize = size;
+        }, `${scale}%`);
+        expect.soft(await layoutProblems(main), `form, ${width} px, text ${scale} %`).toEqual([]);
+      }
+    }
+    await a.evaluate(() => (document.documentElement.style.fontSize = ''));
+    await a.setViewportSize(PHONE);
+    await a.getByText(t.family.product.catalogue).scrollIntoViewIfNeeded();
+    await step(a, '21-form-names-the-family');
+    await expectKeyboardReachesAll(a, a.getByRole('group', { name: t.catalog.createForm.title }));
+    await a.keyboard.press('Enter');
+    await expect(a.getByText(t.common.pendingEmoji.providerUnavailable)).toHaveCount(0);
+    await expect(a.getByRole('button', { name: t.common.pendingEmoji.generate })).toBeVisible();
+    await step(a, '22-created');
+    const [made, ...more] = await db.product.findMany({ where: { familyId } });
+    expect(more).toEqual([]);
+    expect(made).toMatchObject({ nameEn: 'Rose petal jam', isGlobal: false, createdById: null });
+    if (locale === 'es') expect(made.nameEs).toBe(typed);
+    expect(provider.asked).toBe(asked + 1);
+    await expect(a.getByTestId('shopping-item')).toHaveCount(8);
+
+    // --- The other member finds it in the family list, and not in the personal search.
+    await b.goto(listPath);
+    await field(b).fill(typed);
+    const remove = b.getByRole('button', {
+      name: t.family.product.delete.replace('{name}', typed),
+    });
+    await expect(remove).toBeVisible();
+    await step(b, '23-found-by-the-other');
+    const personal = await b.request.get(`/api/search?q=${encodeURIComponent(typed)}`);
+    expect(personal.status()).toBe(200);
+    expect(await personal.text()).not.toContain(made.id);
+
+    // --- The basket asks first and adds nothing; the focus comes back to it.
+    await remove.click();
+    const question = b.getByRole('dialog');
+    await expect(question.getByText(t.family.product.deleteHint)).toBeVisible();
+    await step(b, '24-delete-question');
+    await question.getByRole('button', { name: t.common.cancel }).click();
+    await expect(remove).toBeFocused();
+    await b.keyboard.press('Enter');
+    await expect(question).toBeVisible();
+    await b.keyboard.press('Escape');
+    await expect(remove).toBeFocused();
+    expect(await db.familyItem.count({ where: { listId: published } })).toBe(8);
+    await remove.click();
+    await question.getByRole('button', { name: t.common.delete, exact: true }).click();
+    await expect(question).toHaveCount(0);
+    await expect(remove).toHaveCount(0);
+    await expect(b.getByText(t.family.list.nothingFound)).toBeVisible();
+    expect(await db.product.count({ where: { familyId } })).toBe(0);
+
+    // --- The name stays in the list, and the journal tells who deleted the product.
+    await b.keyboard.press('Escape');
+    const row = b.getByTestId('shopping-item').filter({ hasText: typed });
+    await expect(row).toBeVisible();
+    // The row moves to the products without a category while the list is read again.
+    await expect(() => row.scrollIntoViewIfNeeded({ timeout: 1_000 })).toPass();
+    await step(b, '25-the-name-stays');
+    await a.goto('/account');
+    await a.getByRole('button', { name: t.family.sheet.title }).click();
+    const text = t.family.journal.other.product_deleted
+      .replace(/<\/?quoted>/g, '')
+      .replace('{name}', otherName)
+      .replace('{product}', typed);
+    const entry = a.locator('li[data-entry]').filter({ hasText: text });
+    await expect(entry).toBeVisible();
+    await entry.scrollIntoViewIfNeeded();
+    await step(a, '26-journal');
+
+    // --- A long name next to the basket, and the question about it.
+    const long = await createFamilyProduct(db, familyId, LONG_PRODUCT, LONG_PRODUCT);
+    await a.goto(`/lists/family/${draft}`);
+    await field(a).fill('Варенье из лепестков');
+    const basket = a.getByRole('button', {
+      name: t.family.product.delete.replace('{name}', LONG_PRODUCT),
+    });
+    await expect(basket).toBeVisible();
+    const sizes = async (name: string, scope: Locator) => {
+      for (const width of [320, 375, 390, 430]) {
+        for (const scale of [100, 200]) {
+          await a.setViewportSize({ width, height: PHONE.height });
+          await a.evaluate((size) => {
+            document.documentElement.style.fontSize = size;
+          }, `${scale}%`);
+          expect
+            .soft(await layoutProblems(scope), `${name}, ${width} px, text ${scale} %`)
+            .toEqual([]);
+          if (width === 320) await shoot(a, `layout-${name}-${locale}-${width}-text${scale}`);
+        }
+      }
+      await a.evaluate(() => (document.documentElement.style.fontSize = ''));
+      await a.setViewportSize(PHONE);
+    };
+    await sizes('long-row', main);
+    const box = (await basket.boundingBox())!;
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    await basket.click();
+    const about = a.getByRole('dialog');
+    await expect(about.getByText(LONG_PRODUCT)).toBeVisible();
+    await sizes('long-question', about);
+    await expectKeyboardReachesAll(a, about);
+
+    // --- Another member was first: the usual refusal, and one entry in the journal.
+    expect((await b.request.delete(`/api/family/products/${long.id}`)).status()).toBe(200);
+    await about.getByRole('button', { name: t.common.delete, exact: true }).click();
+    await expect(about.getByRole('alert')).toHaveText(t.family.errors.productNotFound);
+    await step(a, '27-already-deleted');
+    await about.getByRole('button', { name: t.common.cancel }).click();
+    await expect(basket).toHaveCount(0);
+    await expect(field(a)).toBeFocused();
+    const events = { familyId, type: 'product_deleted' };
+    expect(await db.familyEvent.count({ where: events })).toBe(2);
+    expect(await db.familyRemoval.count({ where: { familyId } })).toBe(2);
+    for (const page of pages) await page.context().close();
+  });
+}
 
 /** A family of both with one list of each kind, all names as long as they may be. */
 async function longFamily(db: PrismaClient, author: Person, other: Person): Promise<Family> {
