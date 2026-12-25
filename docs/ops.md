@@ -217,7 +217,7 @@ schema. Keep checks for unrelated drift and verify the complete schema once the 
 Verified production backups run via `npm run db:backup:verified` (`node scripts/backup/cli.mjs`) inside pinned PostgreSQL 17 containers.
 
 - **What automated verification proves (and does not prove):**
-  - Every run dumps the source database (`pg_dump --format=custom`), restores that plaintext `dump.custom` into a disposable PostgreSQL 17 cluster, and verifies schema identities, applied Prisma migration, row counts, and that every own photo a user has as a picture is in the copy (`verifyScope: "plaintext"` and `verify: "ok-references"` in `meta/<copy>.json`).
+  - Every run dumps the source database (`pg_dump --format=custom`), restores that plaintext `dump.custom` into a disposable PostgreSQL 17 cluster, and verifies schema identities, applied Prisma migration, row counts, that every own photo a user has as a picture is in the copy, and that no family lost rows without a mark ([The check of families in the backup](#the-check-of-families-in-the-backup-age-2097)) (`verifyScope: "plaintext"` and `verify: "ok-families"` in `meta/<copy>.json`).
   - Each published copy records `sizeBytes` and `sha256` in `meta/<copy>.json`. Before taking, confirming, or pruning any backup, the script verifies the exact byte size and `sha256` of existing accepted copies; any truncation, same-size byte substitution, or legacy record lacking a recorded digest (which is never auto-promoted by re-hashing) fails closed and preserves all existing copies intact.
   - When `BACKUP_ENCRYPT=1`, the script snapshots the validated public key from `BACKUP_AGE_RECIPIENT_FILE` into the temporary run directory outside any repository, encrypts `dump.custom` with `age` using that exact snapshot, stamps the same snapshot's `recipientSha256`, and verifies non-empty ciphertext output before atomic publication.
   - Automated runs hold **no private key** and therefore **do not prove decryption** of `.dump.age` with the operator's `age` identity. Proving `.dump.age` decryption and restore requires an explicit operator restore test and confirmation (binding the exact ciphertext `sha256` from the restored snapshot) before old unencrypted `.dump` copies are deleted or saved encrypted copies are rotated.
@@ -293,7 +293,7 @@ Verified production backups run via `npm run db:backup:verified` (`node scripts/
        npm run db:backup:verified -- --confirm-encrypted-restore "$BACKUP_FILE" --sha256 "${RESTORED_SHA256:?Complete the restore successfully before confirming}"
        ```
 
-       (or `node scripts/backup/cli.mjs --confirm-encrypted-restore "$BACKUP_FILE" --sha256 "$RESTORED_SHA256"` with `BACKUP_DIR` and `BACKUP_STATUS_FILE` set). Under the shared lock (`.backup.writer.lock`) and Git guard, this verifies that the on-disk `.dump.age` and its `meta/<copy>.json` still match `"$RESTORED_SHA256"`, that the record has the mark of checked photo references (`verify` is `ok-references`, see _Tables that lose rows by design_), and records the confirmation into `backups/meta/.encrypted-restore-confirmed.json` (`0600`) as well as the durable confirmed public-key policy in `backups/meta/.confirmed-recipient.json` (`0600`). Missing, incomplete, foreign, corrupted/substituted, digest-mismatched, unmarked, or stale files (older than a newer `.dump`) are rejected without deleting anything.
+       (or `node scripts/backup/cli.mjs --confirm-encrypted-restore "$BACKUP_FILE" --sha256 "$RESTORED_SHA256"` with `BACKUP_DIR` and `BACKUP_STATUS_FILE` set). Under the shared lock (`.backup.families.lock`) and Git guard, this verifies that the on-disk `.dump.age` and its `meta/<copy>.json` still match `"$RESTORED_SHA256"`, that the record has the mark of checked photo references and families (`verify` is `ok-families`), and records the confirmation into `backups/meta/.encrypted-restore-confirmed.json` (`0600`) as well as the durable confirmed public-key policy in `backups/meta/.confirmed-recipient.json` (`0600`). Missing, incomplete, foreign, corrupted/substituted, digest-mismatched, unmarked, or stale files (older than a newer `.dump`) are rejected without deleting anything.
 
     5. **Run the next successful encrypted backup to complete the cutover:**
 
@@ -333,55 +333,18 @@ Verified production backups run via `npm run db:backup:verified` (`node scripts/
     - **Broken references stop the copy.** In the restored copy every `users.image` that leads to an own photo must have a row of the same user with the same token. When the row is missing, belongs to somebody else or has another token, or when the address is damaged (a cut end, a host before the path), the run fails with `сбой: у пользователей указаны фото, которых нет в копии (N)`: nothing is published and no existing copy is removed. `N` is the number of such users; no token, user or address is written anywhere. `--allow-row-drop` does not bypass it. A check that fails or gives no number is `сбой: проверка не пройдена`. The query is `scripts/backup/container/photo-references.sql`.
     - To repair, compare the photos with the last good copy, which is still there. Restore the lost rows, or give the affected users another picture, and run the job again.
     - **What it cannot notice:** when the reference and the row disappear together, one copy looks exactly like a person who went back to a character. No copy is refused for that, and two such copies replace the good ones.
-  - **The mark of a checked copy:** `verify` in `meta/<copy>.json` is `ok-references` when the references were checked, and `ok` in a copy of the previous code, which did not check them. The status line and the output say `verify=ok` for both.
-    - The previous code takes a copy with `ok-references` for a damaged one. It stops with `сбой: нарушена или не подтверждена целостность существующей резервной копии` before the dump. This is a second layer only: the first version (#156) does not read the mark, and no version notices a marked copy whose file is gone. What stops all of them is the barrier below.
-    - The current code reads both. Never write the mark into a record by hand, and never delete copies to make older code run.
-    - `--confirm-encrypted-restore` accepts only a copy with the mark. For another one it stops with `сбой: у этой копии не проверены ссылки на фото…`, and a confirmation that was recorded earlier for such a copy no longer lets the job delete the unencrypted copies. Make a new copy, restore it and confirm that one. If the job refuses the new copy because of the limit, raise `BACKUP_RETENTION_COUNT` until the confirmation.
-  - **The barrier against earlier versions:** every version of `scripts/backup` before [PR #265](https://github.com/GhenovNik/clickmoji-shop/pull/265) takes its lock on the file `backups/.backup.lock`. The current code locks `.backup.writer.lock` and keeps a **directory** with a `README.txt` under the earlier name.
+  - **The mark of a checked copy:** `verify` in `meta/<copy>.json` is `ok-families` when the references and the families were checked, `ok-references` in a copy of [PR #265](https://github.com/GhenovNik/clickmoji-shop/pull/265), which checked only the references, and `ok` in a copy of the code before it. The status line and the output say `verify=ok` for all.
+    - Earlier code takes a copy with a mark it does not know for a damaged one. It stops with `сбой: нарушена или не подтверждена целостность существующей резервной копии` before the dump. This is a second layer only: the first version (#156) does not read the mark, and no version notices a marked copy whose file is gone. What stops all of them is the barrier below.
+    - The current code reads all three. Never write the mark into a record by hand, and never delete copies to make older code run.
+    - `--confirm-encrypted-restore` accepts only a copy with `ok-families`. For another one it stops with `сбой: у этой копии не проверены ссылки на фото или семьи…`, and a confirmation that was recorded earlier for such a copy no longer lets the job delete the unencrypted copies. Make a new copy, restore it and confirm that one. If the job refuses the new copy because of the limit, raise `BACKUP_RETENTION_COUNT` until the confirmation.
+  - **The barrier against earlier versions:** every version of `scripts/backup` before [PR #265](https://github.com/GhenovNik/clickmoji-shop/pull/265) takes its lock on the file `backups/.backup.lock`, and the versions from there until the check of families on `backups/.backup.writer.lock`. The current code locks `.backup.families.lock` and keeps a **directory** with a `README.txt` under each of the two earlier names.
     - An earlier version cannot open a directory as its lock. It stops before the dump with a non-zero exit code and `сбой: уже выполняется другое снятие` in the status (or, from a separate clone, with the error about the directory). It publishes and removes nothing, also with `--allow-row-drop`, also when a copy is missing.
     - **From when:** from the first run of the current code that takes the lock, even if that run fails later. Merging or updating the checkout alone changes nothing. If an earlier version is working at that moment, the current one reports busy and changes nothing; run it again.
-    - Every run and every `--confirm-encrypted-restore` checks the barrier, a run again before it publishes and before it removes copies. If there is a link, another file or anything unexpected in its place, the run stops with `сбой: на месте .backup.lock нет каталога…`. Look at what is there and move it away; the next run puts the barrier back.
-    - **What it does not stop:** a person who deletes the directory or the copies, and code that does not use this lock. Do not delete `.backup.lock` to make older code run.
+    - Every run and every `--confirm-encrypted-restore` checks the barrier, a run again before it publishes and before it removes copies. If there is a link, another file or anything unexpected in its place, the run stops with `сбой: на месте .backup.lock или .backup.writer.lock нет каталога…`. Look at what is there and move it away; the next run puts the barrier back.
+    - **What it does not stop:** a person who deletes the directory or the copies, and code that does not use this lock. Do not delete `.backup.lock` or `.backup.writer.lock` to make older code run.
   - **Rollout order for `user_avatar_photos`:** the scheduled job runs the code of the main checkout, which a merge does not update, and that checkout can be far behind `master`. The protection therefore goes first, and the upload of photos ([PR #262](https://github.com/GhenovNik/clickmoji-shop/pull/262)) last. The table is already in Production (migration `20261224060000_add_user_avatar_photos`, applied on 2026-12-24), so the entry cannot cause the configuration error there.
     1. Merge the PR with this protection ([PR #265](https://github.com/GhenovNik/clickmoji-shop/pull/265)). It has no upload.
-    2. The curator updates the main checkout and checks it **before** the copy. The commands only read; they print no address, no key and nothing from `.env`:
-
-       ```sh
-       REPO=~/Projects/clickmoji-shop
-       MERGE=$(cd "$REPO" && gh pr view 265 --json mergeCommit -q .mergeCommit.oid)
-       (
-         cd "$REPO" || exit 1
-         bad=0
-         check() { if [ "$1" = 0 ]; then echo "ok: $2"; else echo "FAIL: $2"; bad=1; fi; }
-         [ -n "$MERGE" ] && git merge-base --is-ancestor "$MERGE" HEAD 2>/dev/null
-         check $? "HEAD contains the merge of the protection"
-         changes=$(git status --porcelain -- scripts/backup package.json) && [ -z "$changes" ]
-         check $? "no local changes in scripts/backup and package.json"
-         node --input-type=module -e '
-           import { readFileSync } from "node:fs";
-           const dir = process.cwd() + "/scripts/backup/";
-           const { VERIFY_CHECKED, BARRIER_NAME, LOCK_NAME } = await import(dir + "constants.mjs");
-           const { RETENTION_TABLES } = await import(dir + "retention-tables.mjs");
-           const has = (file, text) => readFileSync(dir + file, "utf8").includes(text);
-           const good = VERIFY_CHECKED === "ok-references" &&
-             RETENTION_TABLES.some((entry) => entry.table === "public.user_avatar_photos") &&
-             has("container/photo-references.sql", "/api/account/photo/") &&
-             has("container/verify.sh", "photo-references.sql") &&
-             has("pipeline.mjs", "verify: VERIFY_CHECKED") &&
-             BARRIER_NAME === ".backup.lock" && LOCK_NAME !== BARRIER_NAME &&
-             has("lock.mjs", "mkdir($barrier") && has("pipeline.mjs", "completeBarrier(") &&
-             has("check-protected.mjs", "barrierStands(");
-           process.exit(good ? 0 : 1);
-         ' 2>/dev/null
-         check $? "the check of the references, the table, the mark and the barrier are there"
-         imports=$(grep -hoE "from '[^']+'" scripts/backup/*.mjs) && [ -z "$(echo "$imports" | grep -vE "from '(\./|node:)")" ]
-         check $? "the backup needs no npm packages, nothing to install"
-         if [ "$bad" = 0 ]; then echo READY; else echo "NOT READY"; exit 1; fi
-       )
-       ```
-
-       Expected: four lines with `ok:` and `READY`. With any `FAIL:` do not start a copy. `npm ci` is not needed for the job, and the image of the tools is the same as before.
-
+    2. The curator updates the main checkout and checks it **before** the copy, with condition 2 of [The check of families in the backup](#the-check-of-families-in-the-backup-age-2097). That code contains PR #265. `npm ci` is not needed for the job.
     3. One copy succeeds with the new code. **After** it, and while no backup is running:
 
        ```sh
@@ -392,8 +355,8 @@ Verified production backups run via `npm run db:backup:verified` (`node scripts/
 
        Expected: `PROTECTED: clickmoji-<UTC>.dump; копий проверено: 2, с отметкой: 1` with the name of the new copy, and exit code 0. The command only reads and needs no address and no key. It checks that:
        - every copy has both its file and its record in `meta/`, and passes the integrity check of the job (type, size, SHA-256);
-       - the **newest** copy has the mark. Right after the first run the older one is from the previous code and rightly has none, so that is not a refusal; the last number says how many have it. An unmarked copy is intact, but nobody checked its references;
-       - the last status line is the success of the newest copy, and the barrier stands.
+       - the **newest** copy has the mark `ok-families`. Right after the first run the older one is from the previous code and rightly has none, so that is not a refusal; the last number says how many have it. An unmarked copy is intact, but nobody checked its families;
+       - the last status line is the success of the newest copy, the state file of the check of families is there, and both barriers stand.
 
        Files with other names beside the copies (old manual dumps, lists) are not looked at. An older copy that is gone together with its record is seen only in the number of copies. Anything else is `NOT PROTECTED: <reason>` and exit code 1; a later line in the status, for example a failed run, is enough. Find the reason, then make a new copy.
        - An interrupted publication with a matching staged record is recovered on the next run. A dump with missing metadata instead stops the job (see **Missing metadata** above). The check only reports these states; it never repairs them.
@@ -403,7 +366,7 @@ Verified production backups run via `npm run db:backup:verified` (`node scripts/
     4. Only then merge PR #262. If step 2 or 3 is not confirmed, do not merge it.
   - **Revert:**
     - PR #262 may be reverted. The protection stays: the photos remain in the table, and the deletion of an account still removes them.
-    - Do not revert the protection. If its code is reverted anyway, or the main checkout goes back to an earlier commit, **no new copies are made**: every run stops at the barrier, and the existing copies stay. The status then gets only failures. To repair, bring the code of PR #265 back and run the job; the barrier and the copies need no change.
+    - Do not revert the protection. If its code is reverted anyway, or the main checkout goes back to an earlier commit, **no new copies are made**: every run stops at the barrier, and the existing copies stay. The status then gets only failures. To repair, bring the current code back and run the job; the barrier and the copies need no change.
     - Never bring back only the entry in `retention-tables.mjs` without the check of the references: that code would accept a loss of photos and rotate the good copies out.
 
 - **Choosing between retained copies and Neon PITR:**
@@ -431,6 +394,140 @@ Verified production backups run via `npm run db:backup:verified` (`node scripts/
       age -d -i /dev/stdin "/backup/$BACKUP_FILE" | pg_restore --no-owner --no-privileges --exit-on-error --dbname "$PGDATABASE"
     '
     ```
+
+### The check of families in the backup (AGE-2097)
+
+This section is the only place for the rules of versions, of the first protected copy and of switching the family lists on.
+Other places link here.
+
+The site writes a mark into `family_removals` for every deletion of family rows that it allows
+([data-model.md](data-model.md#families)). The backup reads the rows and the marks of every family from the restored copy and
+compares them with the record of the newest copy, in two steps:
+
+1. **The history.** The marks of every family are the ones of the previous copy, unchanged, followed by new ones, and a family that
+   ended stays ended. Otherwise the run stops with `сбой: шаг 1, …`, and no option accepts it.
+2. **The rows.** Every row that is gone is named by a new mark. Otherwise the run stops with `сбой: шаг 2, …`, the tables and the
+   number of families. `--allow-row-drop` accepts this for one copy; the tables are then in `confirmedRowDrops`, and a family
+   that is gone without an ending is `accepted`. Only the curator decides this, after looking for the rows.
+
+A stop publishes nothing and removes no copy. The messages and the status have no id of a family. For the six family tables
+this replaces the guard of 20 %. `products` keeps that guard as well: a lawful end of a family that had more than 20 % of all
+products still needs one `--allow-row-drop`.
+
+#### What stands in the backup directory
+
+- `verify` in the record of a new copy is `ok-families`: the references to photos and the families were checked. The part `families`
+  of the record has the id, the state, the numbers of rows and marks of every family, and one SHA-256 over its marks.
+- `meta/.family-protection.json` is written after the first copy with this mark. From then on the newest copy must have the mark and
+  a complete part, and the database must have the table. Anything else stops every run, also with `--allow-row-drop`.
+- The lock is `.backup.families.lock`. Under the two earlier names, `.backup.lock` and `.backup.writer.lock`, stand directories with
+  a `README.txt` ("The barrier" above).
+
+**From the first run of this code, no earlier version of `scripts/backup` can work in that directory**, even when that run fails
+later. The backup code is not rolled back below the merge of [PR #272](https://github.com/GhenovNik/clickmoji-shop/pull/272); correct errors forward.
+Do not remove the directories, the state file or a record to make older code run.
+
+#### The first protected copy
+
+It is made before the first family exists: the run accepts as the start only a database that has the table `family_removals` and has
+no family, no product of a family and no mark. Otherwise it stops with `сбой: первая копия со сверкой семей…` or
+`сбой: в базе нет таблицы отметок…`.
+
+1. The migration `20261224220000_add_family_removals` is applied to Production, and then PR #272 is merged.
+2. The curator updates the main checkout, and condition 2 below answers `YES`.
+3. The scheduled job makes one copy, or the curator starts it: `~/Projects/clickmoji-shop/scripts/backup/run-scheduled.sh`.
+4. Condition 3 below answers `PROTECTED` with the name of this copy.
+
+#### Before switching the family lists on
+
+`FAMILY_LISTS_ENABLED` is switched on only when all three commands say yes. The curator runs them and records the output. They only
+read and print no secret. No answer, an error or any other output counts as no. Condition 1 needs a signed in `vercel` and `gh`.
+
+**Condition 1: the deployed site contains the marks.**
+
+```sh
+# family condition 1
+(
+  PR=272
+  REPOSITORY=GhenovNik/clickmoji-shop
+  SITE=clickmoji-shop.vercel.app
+  no() { echo "NO: $1"; exit 1; }
+  sha() { printf '%s' "$1" | grep -qxE '[0-9a-f]{40}'; }
+  merge=$(gh pr view "$PR" --repo "$REPOSITORY" --json mergeCommit -q .mergeCommit.oid) && sha "$merge" || no "the merge of PR #$PR is unknown"
+  deployed=$(vercel api "/v13/deployments/$SITE" --raw | node -e '
+    const d = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    if (d.readyState !== "READY" || d.target !== "production") process.exit(1);
+    process.stdout.write(d.meta.githubCommitSha);
+  ' 2>/dev/null) && sha "$deployed" || no "the deployed commit is unknown"
+  relation=$(gh api "repos/$REPOSITORY/compare/$merge...$deployed" -q .status) || no "the two commits cannot be compared"
+  case "$relation" in
+    ahead | identical) echo "YES: the site runs $deployed, which contains $merge" ;;
+    *) no "the site runs $deployed, which does not contain $merge" ;;
+  esac
+)
+```
+
+**Condition 2: the checkout of the scheduled backup has the check, unchanged.**
+
+```sh
+# family condition 2
+(
+  PR=272
+  REPOSITORY=GhenovNik/clickmoji-shop
+  no() { echo "NO: $1"; exit 1; }
+  cd ~/Projects/clickmoji-shop || no "there is no checkout"
+  merge=$(gh pr view "$PR" --repo "$REPOSITORY" --json mergeCommit -q .mergeCommit.oid) &&
+    printf '%s' "$merge" | grep -qxE '[0-9a-f]{40}' || no "the merge of PR #$PR is unknown"
+  git merge-base --is-ancestor "$merge" HEAD 2>/dev/null || no "HEAD does not contain $merge"
+  changes=$(git --no-optional-locks status --porcelain --ignored --untracked-files=all -- scripts/backup package.json) || no "git status failed"
+  [ -z "$changes" ] || no "scripts/backup or package.json has local changes"
+  echo "YES: the checkout is at $(git rev-parse HEAD), which contains $merge"
+)
+```
+
+**Condition 3: the first protected copy is there.** While no backup is running:
+
+```sh
+# family condition 3
+BACKUP_DIR=~/Projects/clickmoji-shop/backups \
+BACKUP_STATUS_FILE=~/Library/Logs/clickmoji-backup/status.tsv \
+  node ~/Projects/clickmoji-shop/scripts/backup/check-protected.mjs
+```
+
+Yes is `PROTECTED: clickmoji-<UTC>.dump; копий проверено: N, с отметкой: M` and exit code 0. It checks that every copy has its file and
+its record and is intact, that the newest one has the mark and complete data of the families, that the state file and both
+barriers stand, and that the last status line is the success of this copy. Anything else is `NOT PROTECTED: <reason>`.
+
+#### The lowest version of the site
+
+- **Before the first switching on** no family exists, and the site is rolled back as after any other addition. This is true only until
+  the first switching on. Empty tables do not prove that it never happened: a family may have been made and deleted.
+- **After it, or when it is not known**, the lowest version is the merge commit of PR #272, also for the instant rollback of Vercel. An older
+  version deletes family rows without a mark, and the next copy then stops at step 2: a false alarm, not a loss.
+- Marks are never changed or deleted, and the table `family_removals` is not dropped once a family has existed.
+
+#### Repair
+
+This is a separate operation, and **the curator decides on it each time**. It never rewrites the history that is there: no mark is
+changed or deleted, and no record, state file or barrier is edited by hand. Until it is done the copies stay as they are, because
+every run stops. When there is no copy with the mark `ok-families` that fits, stop and ask the curator.
+
+- **Marks were lost or changed (step 1).** Restore the last good copy into a separate empty database and compare `family_removals`
+  with Production. Put back only the rows that are missing or different, exactly as they are in the copy, and keep every newer mark. If a newer
+  mark has taken the number of a lost one, stop: this cannot be put back without rewriting the history.
+- **Rows are gone without a mark (step 2).** Compare with the last good copy in the same way, and put the rows back. If the loss is
+  known and accepted, one run with `--allow-row-drop` records it.
+- **The whole database was restored from an older copy.** First move every newer copy, each together with its record, out of `backups/`
+  into a directory of its own, and keep them. The copy that was restored must have the mark `ok-families`; it is then the newest one, and the
+  next run compares with it. The marks made after it are in the copies that were set aside: list them, and let the curator decide
+  for each removal whether it is repeated through the site. Do not insert those marks by hand; their rows are back.
+
+#### What it cannot notice
+
+- Rows that were added since the previous copy can hide the loss of as many rows of the same table of the same family.
+- A mark that was written and lost again between two copies leaves a gap only when a later mark of that family exists. When it was the
+  last one, its rows are missing without a mark and step 2 stops, within the first limit.
+- A family that was created and lost without a mark between two copies was in no copy.
 
 ### Включение копий на Mac mini
 
@@ -1094,11 +1191,12 @@ Each encrypted copy has a record `meta/<copy>.json` written next to it. Its fiel
 
 - `name`: the copy's file name.
 - `createdAt`: the UTC start of the backup run, written before the dump was taken. This is the copy's recovery point.
-- `verify`: `ok-references` for an accepted copy (including one accepted via `--allow-row-drop`); `ok` for one that the previous code accepted without the check of the photo references. Any other value makes the copy unusable for the backup job. Copies with a >20% table row drop without `--allow-row-drop` are rejected before publishing, unless every such table loses rows by design; legacy records may carry `suspicious`, which is an operator decision, not a pass.
+- `verify`: `ok-families` for an accepted copy (including one accepted via `--allow-row-drop`); `ok-references` for one that was accepted without the check of the families, and `ok` for one without the check of the photo references too. Any other value makes the copy unusable for the backup job. Copies with a >20% table row drop without `--allow-row-drop` are rejected before publishing, unless every such table loses rows by design; legacy records may carry `suspicious`, which is an operator decision, not a pass.
 - `migration`: the latest applied migration of the copied database.
 - `counts`: exact `count(*)` per table, keyed `schema.table`.
+- `families`: the rows and marks of each family, by its id; only with `ok-families`.
 - `flagged`: tables flagged as suspicious.
-- `confirmedRowDrops`: the tables whose >20% row drop was accepted via `--allow-row-drop`; absent when there were none. A table that loses rows by design is never listed here: its lost rows show only in `counts`.
+- `confirmedRowDrops`: the tables whose >20% row drop, or whose loss of family rows, was accepted via `--allow-row-drop`; absent when there were none. A table that loses rows by design is never listed here: its lost rows show only in `counts`.
 
 Read them without printing the whole record:
 
@@ -1114,7 +1212,7 @@ printf 'record: verify=%s migration=%s createdAt=%s\n' "$RECORD_VERIFY" "$RECORD
 
 Pass only when **all** of these hold, all run on the restored target:
 
-1. restore exit is `0`, and `RECORD_VERIFY` is `ok-references`, or `ok` for a copy of the previous code (then users may point to photos that the copy does not have; look for them with `scripts/backup/container/photo-references.sql`);
+1. restore exit is `0`, and `RECORD_VERIFY` is `ok-families`, or `ok-references` or `ok` for a copy of earlier code (with `ok` users may point to photos that the copy does not have; look for them with `scripts/backup/container/photo-references.sql`);
 2. the table list and every count equal the record exactly (a missing or extra table blocks the recovery):
 
    ```sh
@@ -2281,7 +2379,8 @@ server reads it at the beginning of every family request and of every page. Whil
 shown, every `/api/family` route answers `503` with the code `FAMILY_OFF` and does not touch the database, and the data
 of the families stays as it is. The deletion of an account works in both states and asks for the family consent in both.
 
-Only the curator sets the value for Production.
+Only the curator sets the value for Production, and switches it on only after
+[the three conditions](#before-switching-the-family-lists-on).
 
 ### Turning it on or off
 
@@ -2322,9 +2421,8 @@ or delete the rows of a family.
   ever begun, the ordinary rollback to an older version is open, and so is the SQL rollback in the text of
   [PR #266](https://github.com/GhenovNik/clickmoji-shop/pull/266). Empty tables alone do not prove this: a family may have been made and
   deleted, and a request may be under way.
-- **After it, or when it is not known** whether the switch was ever on, the lowest version is the merge commit of
-  AGE-2097 PR B (`AGE-2097: Family lists: prepare, buy, complete (switched off)`). This is also the limit for the instant
-  rollback of Vercel. Errors are corrected forward. The migration is not rolled back. An older version cannot delete
+- **After it, or when it is not known** whether the switch was ever on, there is a lowest version:
+  [The lowest version of the site](#the-lowest-version-of-the-site). Errors are corrected forward. The migration is not rolled back. An older version cannot delete
   an account that is in a family, and it does not keep the products of a family out of the catalogue.
 - A backup and a restore contain every family table. `scripts/db-transfer.ts` copies the shared catalogue only: it neither
   takes the products of a family nor removes them from the target.
