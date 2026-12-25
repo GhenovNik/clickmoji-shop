@@ -886,6 +886,7 @@ type FileBackup = {
 type StagedReports = {
   htmlPath: string;
   htmlTmp?: string;
+  htmlSha256: string;
   htmlBackup: FileBackup;
   reportPath: string;
   reportTmp?: string;
@@ -1370,6 +1371,23 @@ function fileIdentity(targetPath: string): string | undefined {
   return `${stat.dev}:${stat.ino}`;
 }
 
+// True only when the file is proven to be the one this run wrote. Linux may give a freed inode to the
+// file that replaces it, and a write in place keeps the inode, so the content must match as well.
+// A file that cannot be read is not proven ours: the rollback leaves it alone.
+function isOwnFile(targetPath: string, identity: string | undefined, sha256: string): boolean {
+  if (!identity) return false;
+  try {
+    const content = readRegularFileIfPresent(targetPath);
+    return (
+      content !== undefined &&
+      sha256Hex(content) === sha256 &&
+      fileIdentity(targetPath) === identity
+    );
+  } catch {
+    return false;
+  }
+}
+
 function assertRegularOrMissingTarget(targetPath: string): void {
   const existing = lstatSync(targetPath, { throwIfNoEntry: false });
   if (existing?.isSymbolicLink()) {
@@ -1418,6 +1436,7 @@ function stageReports(
   const { writeHtml = true, writeReport = true } = targets;
   const staged: StagedReports = {
     htmlPath,
+    htmlSha256: sha256Hex(htmlContent),
     htmlBackup: { existed: false },
     reportPath,
   };
@@ -1439,13 +1458,11 @@ function stageReports(
 }
 
 function commitStagedReports(staged: StagedReports): void {
-  let htmlCommitted = false;
   let htmlCommittedId: string | undefined;
   try {
     if (staged.htmlTmp) {
       commitAtomicTemp(staged.htmlTmp, staged.htmlPath);
       staged.htmlTmp = undefined;
-      htmlCommitted = true;
       htmlCommittedId = fileIdentity(staged.htmlPath);
     }
     if (staged.reportTmp) {
@@ -1453,7 +1470,7 @@ function commitStagedReports(staged: StagedReports): void {
       staged.reportTmp = undefined;
     }
   } catch (error) {
-    if (htmlCommitted && htmlCommittedId && fileIdentity(staged.htmlPath) === htmlCommittedId) {
+    if (isOwnFile(staged.htmlPath, htmlCommittedId, staged.htmlSha256)) {
       try {
         restoreFileOrUnlink(staged.htmlPath, staged.htmlBackup);
       } catch {

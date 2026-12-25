@@ -385,6 +385,63 @@ describe('атомарная публикация пачек, откат при 
     expect(existsSync(join(reviewDir, '.acceptance.lock'))).toBe(true);
   }, 60_000);
 
+  // Linux may give a freed inode to the file that replaces it, so dev:ino alone does not prove that the
+  // file is ours. A write in place keeps the inode on every system and sets that state up for certain.
+  it.each([
+    { name: 'прежний HTML был', initialHtml: 'initial-html', readFails: false },
+    { name: 'прежнего HTML не было', initialHtml: undefined, readFails: false },
+    { name: 'файл не читается', initialHtml: 'initial-html', readFails: true },
+  ])(
+    'откат не трогает чужой HTML с тем же inode и другим содержимым: $name',
+    async ({ initialHtml, readFails }) => {
+      const root = makeDir('emoji-same-inode-nonclobber-');
+      const attempt = join(root, 'attempt');
+      const reviewDir = join(root, 'review');
+      const reportPath = join(root, 'report.json');
+      const htmlPath = join(reviewDir, 'index.html');
+      mkdirSync(attempt);
+      mkdirSync(reviewDir);
+      const sheet = await sheet3x3([30, 90, 200]);
+      writeFileSync(join(attempt, 'text-011.png'), sheet);
+      writeFileSync(join(attempt, 'text-011-en.png'), sheet);
+      if (initialHtml !== undefined) writeFileSync(htmlPath, initialHtml);
+
+      let ownInode: number | undefined;
+      fsHooks.onRenameSync = (_from, to) => {
+        if (to !== reportPath) return;
+        ownInode = statSync(htmlPath).ino;
+        writeFileSync(htmlPath, 'external-winner-html');
+        if (readFails) {
+          fsHooks.onOpenSync = (path) => {
+            if (path === htmlPath) throw new Error('EACCES: html is unreadable');
+          };
+        }
+        throw Object.assign(new Error('EIO: report rename failed'), { code: 'EIO' });
+      };
+      await expect(
+        runAcceptance({
+          dir: attempt,
+          manifest: [text011],
+          batchIds: ['text-011'],
+          attempt: 1,
+          acceptDir: join(root, 'accept'),
+          reviewDir,
+          reportPath,
+          ocrName: 'fake',
+          ocr: fakeOkOcr,
+        })
+      ).rejects.toThrow('EIO: report rename failed');
+      fsHooks.onRenameSync = null;
+      fsHooks.onOpenSync = null;
+
+      expect(existsSync(htmlPath)).toBe(true);
+      expect(readFileSync(htmlPath, 'utf8')).toBe('external-winner-html');
+      expect(statSync(htmlPath).ino).toBe(ownInode);
+      expect(readdirSync(reviewDir).filter((name) => name.includes('.tmp-'))).toEqual([]);
+    },
+    60_000
+  );
+
   it('отклоняет поддельные поля восстановления и строит отчёты из проверенных строк', async () => {
     const root = makeDir('emoji-untrusted-pending-report-');
     const dir = join(root, 'input');
