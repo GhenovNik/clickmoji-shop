@@ -1,10 +1,15 @@
-import { NextResponse } from 'next/server';
-import { apiText } from '@/lib/api-messages';
+import { answerVariantDelete, answerVariantSave } from '@/lib/services/own-variant-requests';
+
+export const maxDuration = 60;
 
 type Context = { params: Promise<{ productId: string; variantId: string }> };
 
-const closed = async (request: Request, _context: Context): Promise<Response> =>
-  NextResponse.json({ error: await apiText(request, 'productNotFound') }, { status: 404 });
+// PATCH /api/products/[productId]/variants/[variantId] - rename an own variant.
+export async function PATCH(request: Request, { params }: Context): Promise<Response> {
+  return answerVariantSave(request, params);
+}
 
-export const PATCH = closed;
-export const DELETE = closed;
+// DELETE /api/products/[productId]/variants/[variantId] - delete an own variant.
+export async function DELETE(request: Request, { params }: Context): Promise<Response> {
+  return answerVariantDelete(request, params);
+}

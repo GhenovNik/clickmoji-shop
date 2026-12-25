@@ -1,9 +1,11 @@
-import { NextResponse } from 'next/server';
-import { apiText } from '@/lib/api-messages';
+import { answerVariantSave } from '@/lib/services/own-variant-requests';
 
+export const maxDuration = 60;
+
+// POST /api/products/[productId]/variants - an own variant of a product the person sees.
 export async function POST(
   request: Request,
-  _context: { params: Promise<{ productId: string }> }
+  { params }: { params: Promise<{ productId: string }> }
 ): Promise<Response> {
-  return NextResponse.json({ error: await apiText(request, 'productNotFound') }, { status: 404 });
+  return answerVariantSave(request, params);
 }

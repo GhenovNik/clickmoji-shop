@@ -423,15 +423,97 @@ export async function searchManyProducts({
   const ofFamily = scope.familyId ? await familyProductIds(db, scope.familyId, ids) : null;
 
   return cleaned.map((term) =>
-    (rankedByTerm.get(term) ?? []).flatMap(({ productId, variantId, match }) => {
-      const product = productById.get(productId);
-      if (!product) return [];
-      const matchedVariant: CardVariant | null =
-        product.variants.find((variant) => variant.id === variantId) ?? null;
-      if (variantId && !matchedVariant) return [];
-      return [{ ...product, match, matchedVariant, ...(ofFamily?.has(productId) && OF_FAMILY) }];
+    (rankedByTerm.get(term) ?? []).flatMap((found) => {
+      const card = cardOf(productById.get(found.productId), found);
+      return card ? [{ ...card, ...(ofFamily?.has(found.productId) && OF_FAMILY) }] : [];
     })
   );
+}
+
+/** The card of a found product or variant; null when its row is gone since the search. */
+function cardOf(
+  product: ReturnType<typeof cardRow> | undefined,
+  { variantId, match }: Pick<RankedCard, 'variantId' | 'match'>
+): ProductCard | null {
+  const matchedVariant = product?.variants.find((variant) => variant.id === variantId) ?? null;
+  if (!product || (variantId && !matchedVariant)) return null;
+  return { ...product, match, matchedVariant };
+}
+
+/**
+ * What stands in the way of a new name of a variant (AGE-1980, FR-4). The words are compared as in
+ * the search above, but every candidate of the statement is looked at: the search hides a variant
+ * behind its product and shows ten cards, and a taken name may be behind both.
+ *
+ * `taken`: a product or a variant of this parent has the name; it is offered and cannot be rejected.
+ * `similar`: the best ten of all other cards; the person may say that it is another one.
+ */
+export async function findVariantNameCards({
+  name,
+  parent,
+  variantId,
+  locale,
+  db = prisma,
+  ...scope
+}: {
+  name: string;
+  /** `name`: as the interface shows it, for «Виноград белый» next to «белый». */
+  parent: { id: string; name: string };
+  /** The variant that is renamed: its present name is not in its own way. */
+  variantId?: string;
+  locale: CatalogLocale;
+  db?: SearchDb;
+} & ProductScope): Promise<{ taken: ProductCard[]; similar: ProductCard[] }> {
+  const terms = [name, `${parent.name} ${name}`].map((text, index) => ({
+    text: text.normalize('NFC').toLowerCase().trim(),
+    index,
+  }));
+  const rules: NameRules = { exact: locale === 'es' ? 'shown' : 'stored', words: 'shown' };
+  const candidates = (await findCandidates(db, terms, scope, locale)).filter(
+    (candidate) => !variantId || candidate.variantId !== variantId
+  );
+  const classed = terms.flatMap(({ text, index }) => {
+    const typed = [...new Set(productWords(text))];
+    const cards = candidates
+      .filter((candidate) => candidate.term === index)
+      .flatMap((candidate) => {
+        const match = classOf(typed, candidate, rules);
+        return match ? [{ ...candidate, match }] : [];
+      });
+    const ofParent = (card: RankedCard) => card.productId === parent.id;
+    // A translation shared by several products forbids none of them, but the parent is one product.
+    return [
+      ...cards.filter(ofParent),
+      ...withoutSharedTranslation(
+        typed,
+        cards.filter((card) => !ofParent(card)),
+        rules
+      ),
+    ];
+  });
+
+  const best = new Map<string, RankedCard>();
+  for (const card of classed.sort((a, b) => CLASS_ORDER[a.match] - CLASS_ORDER[b.match])) {
+    const id = card.variantId ?? card.productId;
+    if (!best.has(id)) best.set(id, card);
+  }
+  const isTaken = (card: RankedCard) =>
+    card.match === 'exact' && (!card.variantId || card.productId === parent.id);
+  const cards = [...best.values()];
+  const taken = cards.filter(isTaken);
+  const similar = cards
+    .filter((card) => !isTaken(card) && (card.variantId || card.productId !== parent.id))
+    .slice(0, SEARCH_LIMIT);
+
+  const wanted = taken.length > 0 ? taken : similar;
+  if (wanted.length === 0) return { taken: [], similar: [] };
+  const rows = await db.product.findMany({
+    where: { id: { in: wanted.map((card) => card.productId) } },
+    select: productSelect(scope),
+  });
+  const productById = new Map(rows.map((row) => [row.id, cardRow(row, scope)]));
+  const shown = wanted.flatMap((card) => cardOf(productById.get(card.productId), card) ?? []);
+  return taken.length > 0 ? { taken: shown, similar: [] } : { taken: [], similar: shown };
 }
 
 /**

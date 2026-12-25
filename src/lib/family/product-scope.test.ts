@@ -101,8 +101,14 @@ const ALLOWED: Record<string, Reasons> = {
     'product.count': [1, '`shared` names isGlobal true'],
     'productVariant.count': [1, '`shared` names isGlobal true'],
   },
+  'src/lib/services/own-variants.ts': {
+    'sql products': [1, 'locks the row; the next statements ask for the visible product'],
+    'productVariant.update': [1, 'the own variant that the same transaction has found'],
+    'productVariant.delete': [1, 'the own variant that the same transaction has found'],
+    'productVariant.create': [1, VARIANTS],
+  },
   'src/lib/services/product-creation.ts': { 'product.create': [1, CREATES] },
-  'src/lib/services/product-search.ts': { 'product.findMany': [2, BY_ID] },
+  'src/lib/services/product-search.ts': { 'product.findMany': [3, BY_ID] },
 };
 
 const CLIENT_CALL = /^(product|productVariant)$/;
