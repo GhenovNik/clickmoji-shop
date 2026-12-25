@@ -15,8 +15,8 @@ import {
 } from './access';
 import { FamilyError } from './errors';
 import { recordFamilyEvents, type FamilyEventType } from './events';
-import { recordFamilyRemoval } from './removals';
 import { isStorableText } from './text';
+import { recordFamilyRemoval } from './removals';
 
 export const FAMILY_ITEMS_PER_BATCH = 100;
 export const FAMILY_NOTE_MAX_LENGTH = 1000;
