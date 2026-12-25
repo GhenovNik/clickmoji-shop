@@ -140,13 +140,14 @@ describe.skipIf(!url)('the marks of family removals', () => {
         const consent = await consentOf(() => act());
         expect(await marksOf(family)).toEqual([]); // the question is not an action
         const mark = await marked(family, reason, () => act(consent));
-        // boris: his draft with two items, his six notifications and the one of anna about his draft.
+        // boris: his draft with two items, his six notifications of the fixture, the two that the
+        // lists of anna made when they were published, and the one of anna about his draft.
         expect(mark).toMatchObject({
           members: 1,
           lists: 1,
           items: 2,
           events: 0,
-          notifications: 7,
+          notifications: 9,
           products: 0,
           familyEnded: false,
         });
@@ -204,6 +205,42 @@ describe.skipIf(!url)('the marks of family removals', () => {
     ]) {
       expect(text).not.toContain(word);
     }
+  });
+
+  // The rows here are made by the actions alone, so the numbers are those of real families.
+  it('counts the notifications that publishing and completing made, on every path', async () => {
+    const family = await makeFamily('anna', 'boris', 'carl');
+    const carl = familyApi('carl');
+    const completed = async (author: string, buyer?: string) => {
+      const listId = await makeList(author, 'Список', ['apple'], { publish: false });
+      expect((await familyApi(author).publish(listId, buyer)).status).toBe(200);
+      expect((await carl.complete(listId)).status).toBe(200);
+      return listId;
+    };
+    const [forAll, forBoris] = [await completed('anna'), await completed('anna', 'boris')];
+    await completed('boris');
+    const open = await makeList('carl', 'Открытый', ['pear']);
+    expect(await h.db.familyNotification.count()).toBe(3 + 3 + 3 + 2);
+
+    // Read or not, they go with their list.
+    const { notifications } = (await boris.notifications()).body;
+    await boris.markRead([notifications[0].id]);
+    const ofAll = await marked(family, 'list_deleted', () => anna.deleteList(forAll));
+    expect(ofAll).toMatchObject({ lists: 1, items: 1, notifications: 3 });
+    const ofBoris = await marked(family, 'list_deleted', () => anna.deleteList(forBoris));
+    expect(ofBoris.notifications).toBe(3);
+    // What is left for boris: the end of his own list, and the open list of carl.
+    const removal = await consentOf(() => anna.remove('boris'));
+    const left = await marked(family, 'removed', () => anna.remove('boris', removal));
+    expect(left).toMatchObject({ members: 1, lists: 0, notifications: 2 });
+    const deletion = await consentOf(() => carl.deleteAccount());
+    const gone = await marked(family, 'account_deleted', () => carl.deleteAccount(deletion));
+    expect(gone.notifications).toBe(1);
+    expect((await anna.complete(open)).status).toBe(200);
+    const end = await consentOf(() => anna.leave());
+    const last = await marked(family, 'left', () => anna.leave(end));
+    expect(last).toMatchObject({ familyEnded: true, notifications: 2 });
+    expect(await h.db.familyNotification.count()).toBe(0);
   });
 
   it('counts for one family only, and each family has its own order', async () => {

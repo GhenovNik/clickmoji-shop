@@ -3,7 +3,7 @@ import type { LocalizedName } from '@/lib/catalog-name';
 import { prisma } from '@/lib/prisma';
 import { isSameMembership, type FamilyCaller } from './access';
 import type { FamilyEventType } from './events';
-import { actorSql, ms, nobody, type FamilyActor } from './people';
+import { actorSql, ms, seenBy, type FamilyActor, type SeenPerson } from './people';
 
 // The journal (AGE-2097, FR-9) shows what the actions and the trigger have recorded. It writes
 // nothing, and its answer is a projection: a field that is not named here does not leave the server.
@@ -40,7 +40,6 @@ const SHOWN = {
 >;
 
 export type FamilyJournalType = keyof typeof SHOWN;
-type JournalPerson = FamilyActor & { me: boolean };
 
 export type FamilyJournalEntry = {
   id: string;
@@ -49,9 +48,9 @@ export type FamilyJournalEntry = {
   /** Milliseconds. */
   at: number;
   /** Null: the journal does not say who acted. An account that is gone has an `id` of null. */
-  actor: JournalPerson | null;
+  actor: SeenPerson | null;
   /** Who left or was removed. */
-  subject: JournalPerson | null;
+  subject: SeenPerson | null;
   listName: string | null;
   /** The names as they were when it happened. */
   product: LocalizedName | null;
@@ -114,10 +113,7 @@ function entryOf(row: EventRow, userId: string): FamilyJournalEntry {
       bought: null,
     };
   }
-  const person = (found: FamilyActor | null): JournalPerson => ({
-    ...(found ?? nobody),
-    me: found?.id === userId,
-  });
+  const person = seenBy(userId);
   const { count, total } = row;
   return {
     id: row.id,

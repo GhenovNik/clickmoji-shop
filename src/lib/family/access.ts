@@ -145,6 +145,8 @@ export type LockedList = {
   id: string;
   name: string;
   authorId: string | null;
+  /** The buyer chosen when the list was published; null: the whole family. */
+  assigneeId: string | null;
   publishedAt: Date | null;
   completedAt: Date | null;
 };
@@ -156,7 +158,8 @@ export async function requireList(
   listId: string
 ): Promise<LockedList> {
   const [list] = await tx.$queryRaw<LockedList[]>`
-    SELECT l.id, l.name, l."authorId", l."publishedAt", l."completedAt" FROM family_lists l
+    SELECT l.id, l.name, l."authorId", l."assigneeId", l."publishedAt", l."completedAt"
+    FROM family_lists l
     WHERE l.id = ${listId} AND l."familyId" = ${access.familyId}
       AND ${visibleFamilyListSql(access.userId)}
     FOR UPDATE`;

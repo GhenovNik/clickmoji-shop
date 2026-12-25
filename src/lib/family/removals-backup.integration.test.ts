@@ -166,6 +166,26 @@ describe.skipIf(!url)('the marks of the site in the check of the backup', () => 
     ]);
   });
 
+  it('accepts a deleted list with its notifications, and refuses the same loss without a mark', async () => {
+    const family = await makeFamily('anna', 'boris');
+    const list = await makeList('anna', 'supper', ['apple']);
+    expect((await familyApi('boris').complete(list)).status).toBe(200);
+    const seen = await read();
+    expect(seen.get(family)!.rows.notifications).toBe(2);
+    const before = compareFamilies([], seen).entries;
+
+    const byHand = await read([], [`DELETE FROM family_notifications WHERE "listId" = '${list}'`]);
+    expect(compareFamilies(before, byHand)).toMatchObject({
+      lost: 1,
+      tables: ['family_notifications'],
+    });
+
+    expect((await familyApi('anna').deleteList(list)).status).toBe(200);
+    const after = await read();
+    expect(after.get(family)!.rows.notifications).toBe(0);
+    expect(compareFamilies(before, after)).toMatchObject({ history: 0, lost: 0 });
+  });
+
   it('accepts a deleted product of the family, and refuses the same loss without a mark', async () => {
     const family = await makeFamily('anna', 'boris');
     await h.familyProduct(family);

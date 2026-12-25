@@ -14,7 +14,8 @@ import {
 } from './access';
 import { FamilyError } from './errors';
 import { recordFamilyEvents, type FamilyEventType } from './events';
-import { actorSql, ms, nobody, type FamilyActor } from './people';
+import { notifyFamily, type ListResult } from './notifications';
+import { actorSql, ms, nobody, seenBy, type FamilyActor, type SeenPerson } from './people';
 import { isStorableText } from './text';
 import { recordFamilyRemoval } from './removals';
 
@@ -40,13 +41,16 @@ export type FamilyListSummary = {
   itemCount: number;
   boughtCount: number;
   author: FamilyActor;
+  /** The buyer chosen when the list was published; null: the whole family. */
+  assignee: SeenPerson | null;
   /** The author, and for a published list the organizer. */
   canDelete: boolean;
 };
 
-type SummaryRow = Omit<FamilyListSummary, 'state' | 'author'> & {
+type SummaryRow = Omit<FamilyListSummary, 'state' | 'author' | 'assignee'> & {
   publishedAt: number | null;
   author: FamilyActor | null;
+  assignee: FamilyActor | null;
 };
 
 const summarySql = (userId: string) => Prisma.sql`
@@ -56,10 +60,14 @@ const summarySql = (userId: string) => Prisma.sql`
   (SELECT count(*)::int FROM family_items i WHERE i."listId" = l.id) AS "itemCount",
   (SELECT count(*)::int FROM family_items i WHERE i."listId" = l.id AND i."isPurchased") AS "boughtCount",
   ${actorSql(Prisma.sql`l."authorId"`)} AS author,
+  ${actorSql(Prisma.sql`l."assigneeId"`)} AS assignee,
   (l."authorId" IS NOT DISTINCT FROM ${userId}
     OR (l."publishedAt" IS NOT NULL AND ${organizerSql} = ${userId})) AS "canDelete"`;
 
-const summaryOf = ({ publishedAt, author, ...row }: SummaryRow): FamilyListSummary => ({
+const summaryOf = (
+  { publishedAt, author, assignee, ...row }: SummaryRow,
+  userId: string
+): FamilyListSummary => ({
   id: row.id,
   name: row.name,
   state: row.completedAt !== null ? 'completed' : publishedAt !== null ? 'published' : 'draft',
@@ -68,6 +76,7 @@ const summaryOf = ({ publishedAt, author, ...row }: SummaryRow): FamilyListSumma
   itemCount: row.itemCount,
   boughtCount: row.boughtCount,
   author: author ?? nobody,
+  assignee: assignee && seenBy(userId)(assignee),
   canDelete: row.canDelete,
 });
 
@@ -83,7 +92,9 @@ export async function readFamilyLists(caller: FamilyCaller): Promise<FamilyListS
             WHERE l."familyId" = me."familyId" AND ${visibleFamilyListSql(userId)}) s
     ) AS lists
     FROM family_members me WHERE me."userId" = ${userId}`;
-  return row && isSameMembership(caller, row) ? (row.lists ?? []).map(summaryOf) : null;
+  return row && isSameMembership(caller, row)
+    ? (row.lists ?? []).map((list) => summaryOf(list, userId))
+    : null;
 }
 
 type Names = { name: string; nameEn: string | null; nameEs: string | null };
@@ -173,7 +184,7 @@ export async function readFamilyList(
     WHERE me."userId" = ${userId} AND l.id = ${listId}`;
   if (!row || !isSameMembership(caller, row)) return null;
   return {
-    ...summaryOf(row),
+    ...summaryOf(row, userId),
     items: row.items ?? [],
     buyers: (row.buyers ?? []).map(({ person, count }) => ({ ...(person ?? nobody), count })),
     completedBy: row.completedBy && { ...nobody, ...row.completedBy },
@@ -362,15 +373,34 @@ export async function updateFamilyItem(
   });
 }
 
-/** Shows the draft to the family. A repeated press has no second effect. */
-export async function publishFamilyList(caller: FamilyCaller, listId: string) {
+/**
+ * Shows the draft to the family, for one buyer of it or, with null, for everybody. A repeated press
+ * has no second effect: the first buyer stays.
+ */
+export async function publishFamilyList(
+  caller: FamilyCaller,
+  listId: string,
+  assigneeId: string | null = null
+) {
   await changeList(caller, listId, async (tx, access, list) => {
+    const memberIds = access.members.map(({ userId }) => userId);
+    if (assigneeId !== null && !memberIds.includes(assigneeId)) {
+      throw new FamilyError('BUYER_NOT_FOUND');
+    }
     if (list.publishedAt) return;
     if ((await tx.familyItem.count({ where: { listId } })) === 0) {
       throw new FamilyError('LIST_EMPTY');
     }
-    await tx.familyList.update({ where: { id: listId }, data: { publishedAt: new Date() } });
+    await tx.familyList.update({
+      where: { id: listId },
+      data: { publishedAt: new Date(), assigneeId },
+    });
     await recordFamilyEvents(tx, access, [{ type: 'list_published', list }]);
+    await notifyFamily(tx, access, {
+      event: 'list_published',
+      listId,
+      to: assigneeId === null ? memberIds : [assigneeId],
+    });
   });
 }
 
@@ -393,17 +423,18 @@ export async function completeFamilyList(caller: FamilyCaller, listId: string) {
     for (const { purchasedById } of bought) {
       counts.set(purchasedById, (counts.get(purchasedById) ?? 0) + 1);
     }
-    await recordFamilyEvents(tx, access, [
-      {
-        type: 'list_completed',
-        list,
-        data: {
-          total: items.length,
-          bought: bought.length,
-          buyers: [...counts].map(([userId, count]) => ({ userId, count })),
-        },
-      },
-    ]);
+    const data: ListResult = {
+      total: items.length,
+      bought: bought.length,
+      buyers: [...counts].map(([userId, count]) => ({ userId, count })),
+    };
+    await recordFamilyEvents(tx, access, [{ type: 'list_completed', list, data }]);
+    await notifyFamily(tx, access, {
+      event: 'list_completed',
+      listId,
+      to: [list.authorId, list.assigneeId],
+      data,
+    });
   });
 }
 

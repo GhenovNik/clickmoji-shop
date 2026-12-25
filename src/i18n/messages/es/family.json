@@ -13,6 +13,7 @@
     "listCompleted": "La lista ya está terminada y no se puede cambiar.",
     "listNotCompleted": "Solo se puede repetir una lista terminada.",
     "productNotFound": "Producto no encontrado.",
+    "buyerNotFound": "Esta persona no está en la familia. Elige de nuevo quién compra.",
     "variantMismatch": "Esta variante pertenece a otro producto.",
     "invalid": "Revisa los datos introducidos.",
     "failed": "No se pudo completar la acción. Inténtalo de nuevo."
@@ -115,6 +116,12 @@
     "nothingFound": "Ese producto no está ni en el catálogo compartido ni en el de la familia.",
     "addingTo": "Añadiendo a una lista familiar."
   },
+  "buyer": {
+    "title": "¿Quién hará la compra?",
+    "everyone": "Toda la familia",
+    "chosen": "Quién compra: {name}",
+    "chosenYou": "Quién compra: tú"
+  },
   "product": {
     "catalogue": "El producto se guardará en el catálogo de tu familia. Solo lo verán sus miembros.",
     "createdButAddFailed": "El producto se creó en el catálogo de la familia, pero no se pudo añadir a la lista.",
@@ -122,6 +129,10 @@
     "deleteTitle": "¿Eliminar el producto?",
     "deleteHint": "El producto desaparecerá para toda la familia. En las listas quedará su nombre sin la imagen.",
     "deleting": "Eliminando..."
+  },
+  "notifications": {
+    "title": "Avisos",
+    "unread": "Avisos nuevos: {count}"
   },
   "journal": {
     "title": "Diario de la familia",
