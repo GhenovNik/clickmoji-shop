@@ -31,17 +31,25 @@ import DeleteFamilyProductDialog from './DeleteFamilyProductDialog';
 /** A product made here. It is in the family catalogue already, whatever happens to the list. */
 type Created = { id: string; name: string; offer: PendingEmojiOffer | null; added: boolean };
 
+type Target = { listId: string; membership: string | null };
+
 /**
  * The search of a family list: the shared catalogue and the products of the family. What is in
  * neither is created here, by the same steps as a personal product, and belongs to the family.
+ *
+ * Everything typed, proposed and awaited belongs to one list and one membership: another one starts
+ * with an empty search. A membership that only became known is not another one.
  */
-export default function FamilyProductSearch({
-  listId,
-  membership,
-}: {
-  listId: string;
-  membership: string | null;
-}) {
+export default function FamilyProductSearch({ listId, membership }: Target) {
+  const [owner, setOwner] = useState({ listId, membership, turn: 0 });
+  if (owner.listId !== listId || owner.membership !== membership) {
+    const same = owner.listId === listId && owner.membership === null;
+    setOwner({ listId, membership, turn: owner.turn + (same ? 0 : 1) });
+  }
+  return <TargetSearch key={owner.turn} listId={listId} membership={membership} />;
+}
+
+function TargetSearch({ listId, membership }: Target) {
   const t = useTranslations('family');
   const tCatalog = useTranslations('catalog');
   const locale = useLocale();
@@ -69,6 +77,12 @@ export default function FamilyProductSearch({
   // An answer for a name that was typed over, or for a screen that is gone, changes nothing.
   const version = useRef(0);
   useEffect(() => () => void (version.current += 1), []);
+  // An addition goes on after a change of the text, but the page of a former target opens nothing.
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => void (gone.current = true);
+  }, []);
 
   const hasDraftForm = Boolean(choice?.draft && (choice.canReject || choice.cards.length === 0));
   const categories = useCatalogCategories({ enabled: hasDraftForm });
@@ -120,6 +134,7 @@ export default function FamilyProductSearch({
     try {
       const variantId = product.matchedVariant?.id ?? selectedVariants[product.id] ?? null;
       await addItems([{ productId: product.id, variantId }]);
+      if (gone.current) return;
       clear();
       router.push(listPath);
     } catch (caught) {
@@ -136,6 +151,7 @@ export default function FamilyProductSearch({
     setError(null);
     try {
       await addItems([{ productId: product.id, variantId: null }]);
+      if (gone.current) return;
       setCreated({ ...product, added: true });
       clear();
       if (!product.offer) router.push(listPath);
