@@ -8,6 +8,7 @@ import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { listsQueryKey, useActiveList } from './useListsQuery';
 import { useQueryView } from './useQueryView';
+import { useShopperState } from './useShopperState';
 import { queryKeys } from '@/lib/query-keys';
 import { useFamilyErrorText } from './family/useFamily';
 import { useAddFamilyItems } from './family/useFamilyList';
@@ -127,6 +128,7 @@ export function useProductSelection(categoryId: string, familyTarget?: FamilyTar
   const router = useRouter();
   const { data: session } = useSession();
   const sessionPending = useSessionVerificationPending();
+  const shopper = useShopperState();
   const { activeListId } = useActiveList({ enabled: !familyTarget });
   const queryClient = useQueryClient();
   const t = useTranslations('catalog.shared');
@@ -210,7 +212,7 @@ export function useProductSelection(categoryId: string, familyTarget?: FamilyTar
   const { data: favoritesData = [] } = useQuery({
     queryKey: queryKeys.favorites(),
     queryFn: fetchFavoritesAPI,
-    enabled: !!session?.user,
+    enabled: shopper === 'account',
   });
 
   // A starred variant is its own favorite: it does not make the whole product a favorite.

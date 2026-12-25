@@ -6,6 +6,7 @@ import enCatalog from './messages/en/catalog.json';
 import enCommon from './messages/en/common.json';
 import enEmail from './messages/en/email.json';
 import enFamily from './messages/en/family.json';
+import enGuest from './messages/en/guest.json';
 import enHistory from './messages/en/history.json';
 import enHome from './messages/en/home.json';
 import enLegal from './messages/en/legal.json';
@@ -18,6 +19,7 @@ import esCatalog from './messages/es/catalog.json';
 import esCommon from './messages/es/common.json';
 import esEmail from './messages/es/email.json';
 import esFamily from './messages/es/family.json';
+import esGuest from './messages/es/guest.json';
 import esHistory from './messages/es/history.json';
 import esHome from './messages/es/home.json';
 import esLegal from './messages/es/legal.json';
@@ -31,6 +33,7 @@ import ruCatalog from './messages/ru/catalog.json';
 import ruCommon from './messages/ru/common.json';
 import ruEmail from './messages/ru/email.json';
 import ruFamily from './messages/ru/family.json';
+import ruGuest from './messages/ru/guest.json';
 import ruHistory from './messages/ru/history.json';
 import ruHome from './messages/ru/home.json';
 import ruLegal from './messages/ru/legal.json';
@@ -49,6 +52,7 @@ const ru = {
   common: ruCommon,
   email: ruEmail,
   family: ruFamily,
+  guest: ruGuest,
   history: ruHistory,
   home: ruHome,
   legal: ruLegal,
@@ -68,6 +72,7 @@ const en: Messages = {
   common: enCommon,
   email: enEmail,
   family: enFamily,
+  guest: enGuest,
   history: enHistory,
   home: enHome,
   legal: enLegal,
@@ -85,6 +90,7 @@ const es: Messages = {
   common: esCommon,
   email: esEmail,
   family: esFamily,
+  guest: esGuest,
   history: esHistory,
   home: esHome,
   legal: esLegal,

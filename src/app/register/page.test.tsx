@@ -13,6 +13,10 @@ const auth = vi.hoisted(() => ({
   loading: false,
 }));
 vi.mock('next/navigation', () => ({ useRouter: () => router }));
+const requestSessionRefresh = vi.hoisted(() => vi.fn());
+vi.mock('@/components/Providers', () => ({
+  useRequestSessionRefresh: () => requestSessionRefresh,
+}));
 vi.mock('next-auth/react', () => ({
   signIn: auth.signIn,
   getProviders: auth.getProviders,
@@ -44,6 +48,7 @@ beforeEach(() => {
     google: { id: 'google' },
   });
   window.history.replaceState({}, '', '/register');
+  requestSessionRefresh.mockReset();
   router.push.mockReset();
   router.refresh.mockReset();
   router.replace.mockReset();
@@ -313,5 +318,70 @@ describe('RegisterPage guest upgrade (AGE-1667)', () => {
     renderWithIntl(<RegisterPage />, { locale });
 
     expect(screen.getByText(text, { exact: false })).toBeTruthy();
+  });
+});
+
+describe('RegisterPage return address (AGE-2113)', () => {
+  const ADDRESS = '/categories/c1/products?listId=l1';
+  const query = `callbackUrl=${encodeURIComponent(ADDRESS)}`;
+  const sent = () =>
+    JSON.parse((vi.mocked(fetch).mock.calls[0][1] as { body: string }).body) as object;
+
+  beforeEach(() => {
+    window.history.replaceState({}, '', `/register?${query}`);
+    auth.session = { user: { isGuest: true } };
+    auth.signIn.mockResolvedValue({ error: null });
+  });
+
+  it('returns there at once without a confirmation', async () => {
+    stubRegister({ requiresEmailVerification: false });
+    renderWithIntl(<RegisterPage />);
+    submit('password1');
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith(ADDRESS));
+    expect(sent()).toMatchObject({ callbackUrl: ADDRESS });
+    expect(requestSessionRefresh).not.toHaveBeenCalled();
+  });
+
+  it('takes it to the sign-in, where nobody is a guest any more', async () => {
+    stubRegister({ requiresEmailVerification: true });
+    renderWithIntl(<RegisterPage />);
+    submit('password1');
+    await waitFor(() =>
+      expect(router.push).toHaveBeenCalledWith(`/login?registered=verify&${query}`)
+    );
+    expect(requestSessionRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps it through a refused attempt, to Google and to /login', async () => {
+    stubRegister({ error: 'refused' }, false);
+    renderWithIntl(<RegisterPage />);
+    submit('password1');
+    await screen.findByText('refused');
+    expect(screen.getByRole('link', { name: 'Войти' })).toHaveAttribute('href', `/login?${query}`);
+
+    stubRegister({ ok: true });
+    fireEvent.click(await screen.findByRole('button', { name: /Google/ }));
+    await waitFor(() =>
+      expect(auth.signIn).toHaveBeenCalledWith(
+        'google',
+        expect.objectContaining({ callbackUrl: ADDRESS })
+      )
+    );
+  });
+
+  it('leads a person who is signed in already there', async () => {
+    auth.session = { user: { isGuest: false } };
+    renderWithIntl(<RegisterPage />);
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith(ADDRESS));
+  });
+
+  it.each(['https://evil.example/', `/${'a'.repeat(512)}`])('ignores %s', async (address) => {
+    window.history.replaceState({}, '', `/register?callbackUrl=${encodeURIComponent(address)}`);
+    stubRegister({ requiresEmailVerification: false });
+    renderWithIntl(<RegisterPage />);
+    expect(screen.getByRole('link', { name: 'Войти' })).toHaveAttribute('href', '/login');
+    submit('password1');
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/'));
+    expect(sent()).toMatchObject({ callbackUrl: null });
   });
 });

@@ -39,6 +39,8 @@ vi.mock('next-auth/react', () => ({
   getProviders: vi.fn(async () => ({})),
 }));
 
+vi.mock('@/components/Providers', () => ({ useRequestSessionRefresh: () => () => {} }));
+
 vi.mock('next-intl/server', () => ({
   getLocale: async () => intlServer.locale,
   getTranslations: async (namespace: keyof (typeof messages)['ru']) =>
@@ -165,7 +167,7 @@ describe('AccountPage', () => {
       expect(document.getElementById('deleteConfirmation')).toBeNull();
       expect(document.getElementById('deletePassword')).toBeNull();
       expect(screen.queryByText(/@guest\.clickmoji\.invalid/)).toBeNull();
-      expect(screen.getByText(messages[locale].account.page.guestSubtitle)).toBeTruthy();
+      expect(screen.getByText(messages[locale].guest.account.subtitle)).toBeTruthy();
     }
   );
 
@@ -173,7 +175,7 @@ describe('AccountPage', () => {
     vi.stubGlobal('fetch', mockProfileFetch(false, true, 'Alice'));
     renderWithIntl(<AccountPage />, { locale: 'en' });
     expect(await screen.findByText('Alice')).toBeTruthy();
-    expect(screen.getByText(messages.en.account.page.guestSubtitle)).toBeTruthy();
+    expect(screen.getByText(messages.en.guest.account.subtitle)).toBeTruthy();
   });
 
   it.each(['ru', 'en'] as const)(
@@ -243,13 +245,15 @@ describe('AccountPage guest and upgraded views (AGE-1667)', () => {
   it.each(['ru', 'en'] as const)(
     'hides the technical guest address and offers the save-account action in %s',
     async (locale) => {
+      window.history.replaceState({}, '', '/account');
       vi.stubGlobal('fetch', mockProfileFetch(false, true, null));
       renderWithIntl(<AccountPage />, { locale });
 
       const cta = await screen.findByRole('link', {
-        name: messages[locale].account.menu.createAccount,
+        name: messages[locale].guest.offer.create,
       });
-      expect(cta.getAttribute('href')).toBe('/register');
+      // Registration returns to the page of the offer.
+      expect(cta.getAttribute('href')).toBe('/register?callbackUrl=%2Faccount');
       expect(document.body.textContent).not.toContain('@guest.clickmoji.invalid');
     }
   );
@@ -259,7 +263,7 @@ describe('AccountPage guest and upgraded views (AGE-1667)', () => {
     renderWithIntl(<AccountPage />, { locale: 'en' });
 
     expect(await screen.findByText('user@example.com')).toBeTruthy();
-    expect(screen.queryByRole('link', { name: messages.en.account.menu.createAccount })).toBeNull();
+    expect(screen.queryByRole('link', { name: messages.en.guest.offer.create })).toBeNull();
   });
 });
 

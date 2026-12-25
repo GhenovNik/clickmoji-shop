@@ -19,3 +19,13 @@ export function withReturnPath(path: string, returnTo: string | null | undefined
   if (!returnTo) return path;
   return `${path}${path.includes('?') ? '&' : '?'}${RETURN_PATH_PARAM}=${encodeURIComponent(returnTo)}`;
 }
+
+/** The return address in the query of the open page. For the browser only. */
+export function returnPathInQuery(): string | null {
+  return returnPath(new URLSearchParams(window.location.search).get(RETURN_PATH_PARAM));
+}
+
+/** The open page itself as a return address. For the browser only. */
+export function currentReturnPath(): string | null {
+  return returnPath(window.location.pathname + window.location.search);
+}
