@@ -159,7 +159,10 @@ describe('fresh evidence at each backup mutation', () => {
         assert.equal(result.key, 'missingMetadata');
         assert.equal(result.saved, true);
         assert.deepEqual(listCopies(sandbox.backupDir), [keep, second, plain].sort());
-        assert.deepEqual([keep, second].map((name) => readFileSync(dump(name))), remaining);
+        assert.deepEqual(
+          [keep, second].map((name) => readFileSync(dump(name))),
+          remaining
+        );
         assert.equal(existsSync(record(second)), true);
         assert.equal(existsSync(record(plain)), true);
       }
@@ -205,7 +208,10 @@ describe('fresh evidence at each backup mutation', () => {
     assert.equal(retry.exit, EXIT.ok);
     assert.equal(existsSync(marker), false);
     assert.deepEqual(listCopies(sandbox.backupDir), [good, retry.name].sort());
-    assert.deepEqual([dump(good), record(good)].map((file) => readFileSync(file)), bytes);
+    assert.deepEqual(
+      [dump(good), record(good)].map((file) => readFileSync(file)),
+      bytes
+    );
   });
 });
 

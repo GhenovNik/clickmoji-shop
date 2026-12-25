@@ -13,7 +13,6 @@ import {
   readdirSync,
   readFileSync,
   readSync,
-  rmSync,
   writeSync,
 } from 'node:fs';
 import path from 'node:path';
@@ -133,7 +132,7 @@ export function inspectCompletedBackup(backupDir, name, match) {
   try {
     const staged = inspectPair(backupDir, name, match, `.partial-${name}.json`);
     if (staged.status === 'complete' && staged.entry.referencesChecked) {
-      return { status: 'interrupted' };
+      return { status: 'interrupted', recordHash: staged.recordHash };
     }
   } catch (error) {
     if (!(error instanceof StepError)) throw error;
@@ -221,6 +220,7 @@ function inspectPair(backupDir, name, match, record) {
 
   return {
     status: 'complete',
+    recordHash: sha256Text(raw),
     entry: {
       name,
       time: parseStampTime(match[1]),
@@ -241,57 +241,46 @@ function inspectPair(backupDir, name, match, record) {
 export function inspectBackups(backupDir) {
   const entries = [];
   const interrupted = [];
-  if (!existsSync(backupDir)) return { entries, interrupted };
+  const records = new Map();
+  if (!existsSync(backupDir)) return { entries, interrupted, records };
   for (const name of readdirSync(backupDir)) {
     const match = BACKUP_NAME_PATTERN.exec(name);
     if (!match) continue;
     const inspected = inspectCompletedBackup(backupDir, name, match);
-    if (inspected.status === 'complete') entries.push(inspected.entry);
-    if (inspected.status === 'interrupted') interrupted.push(name);
+    if (inspected.status === 'complete') {
+      entries.push(inspected.entry);
+      records.set(`${name}.json`, inspected.recordHash);
+    } else if (inspected.status === 'interrupted') {
+      interrupted.push(name);
+      records.set(`.partial-${name}.json`, inspected.recordHash);
+    }
   }
-  return { entries, interrupted };
+  return { entries, interrupted, records };
 }
 
 export function listBackups(backupDir) {
   return inspectBackups(backupDir).entries;
 }
 
-export function removeCopyWithMeta(backupDir, name) {
-  rmSync(path.join(backupDir, name), { force: true });
-  rmSync(path.join(backupDir, META_DIR, `${name}.json`), { force: true });
-}
-
-// Only the writer, after a complete preflight. Recheck before removing the dump first:
-// another interruption leaves a partial record, never a dump without its marker.
-export function cleanupIncompletePublishes(backupDir, interrupted) {
-  for (const name of interrupted) {
-    const match = BACKUP_NAME_PATTERN.exec(name);
-    if (!match || inspectCompletedBackup(backupDir, name, match).status !== 'interrupted') {
-      throw new StepError('missingMetadata', EXIT.failed);
-    }
-    rmSync(path.join(backupDir, name));
-    rmSync(path.join(backupDir, META_DIR, `.partial-${name}.json`));
-  }
-}
-
 // After publication, clean up temporaries and records left by interrupted pruning.
-export function cleanupLeftovers(backupDir) {
+export function cleanupLeftovers(files) {
+  const { backupDir } = files;
   for (const name of readdirSync(backupDir)) {
     if (name.startsWith('.partial-')) {
-      rmSync(path.join(backupDir, name), { force: true });
+      files.remove(path.join(backupDir, name));
     }
   }
   const metaDir = path.join(backupDir, META_DIR);
   if (existsSync(metaDir)) {
     for (const name of readdirSync(metaDir)) {
       if (name.startsWith('.partial-')) {
-        rmSync(path.join(metaDir, name), { force: true });
+        files.remove(path.join(metaDir, name));
         continue;
       }
       if (name.endsWith('.json')) {
         const copyName = name.slice(0, -'.json'.length);
         if (BACKUP_NAME_PATTERN.test(copyName) && !existsSync(path.join(backupDir, copyName))) {
-          rmSync(path.join(metaDir, name), { force: true });
+          files.remove(path.join(metaDir, name));
         }
       }
     }
