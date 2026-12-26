@@ -664,9 +664,9 @@ provider: there only a refusal for access or quota is free, and every other end 
   - every part that came has a **listed shape**. A final picture: only `inlineData` with an `image/` type and data. A final text: only a `text`
     that is not empty. Beside them only `thoughtSignature`, `thought: false` and fields that are null may be there. Everything else, also a field
     that we do not know, a second kind of content in the same part, or a candidate of another shape, proves nothing. One candidate without
-    content is a refusal;
+    content, or whose content has no `parts` and no other field than `role`, is a refusal: no part came;
   - only final pictures came, and the candidates have at least their tokens (1,120 for one of `1K`), or only final texts, and the candidates are
-    more than 0, or nothing came. A mixture, or a second candidate without content, cannot be matched to the counts;
+    more than 0, or nothing came. A mixture, or a second candidate without parts, cannot be matched to the counts;
   - the bigint column can hold the sum. Counts and rates are multiplied as integers and rounded up, without floats.
 
   Then every part is charged at its own rate, also above the reservation: the candidates at the rate of text when only texts came, else at the

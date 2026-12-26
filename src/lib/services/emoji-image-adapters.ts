@@ -302,8 +302,10 @@ function partsOf(candidate: Candidate): Part[] | null {
   if (!fieldsOf(candidate)) return null;
   const { content } = candidate;
   if (content == null) return [];
-  const known = fieldsOf(content)?.every((name) => name === 'parts' || name === 'role');
-  return known && Array.isArray(content.parts) ? content.parts : null;
+  if (!fieldsOf(content)?.every((name) => name === 'parts' || name === 'role')) return null;
+  // A picture that Google refuses can come as a content without parts.
+  if (content.parts == null) return [];
+  return Array.isArray(content.parts) ? content.parts : null;
 }
 
 /** What came in an answer: final pictures, final texts, and all that is not surely one of them. */
