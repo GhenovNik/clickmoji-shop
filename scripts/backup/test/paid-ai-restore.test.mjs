@@ -37,8 +37,15 @@ describe(
     let copies = 0;
 
     // A URL as the text wants it: TLS, and the address that a container of pg_run reaches.
-    const url = (database, user = 'target_owner') =>
-      `postgresql://${user}:${server.password}@${host}:5432/${database}?sslmode=require`;
+    const url = (database, user = 'target_owner') => {
+      const address = new URL('postgresql://localhost:5432');
+      address.hostname = host;
+      address.username = user;
+      address.password = server.password;
+      address.pathname = `/${database}`;
+      address.searchParams.set('sslmode', 'require');
+      return address.href;
+    };
     const shell = (command, { target, production = url('app', 'reader'), role = 'site' }) =>
       execute('/bin/bash', ['-c', `${COMMANDS}${command}`], {
         env: {
