@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { MediaModality } from '@google/genai';
+import type { MediaModality, ModalityTokenCount } from '@google/genai';
 import { AI_INPUT_LIMITS } from '@/lib/ai-input-validation';
 import {
   AiCostUnboundedError,
@@ -918,14 +918,26 @@ const USAGE_FIELDS: Record<keyof GoogleUsageMetadataLike, true> = {
   trafficType: true,
 };
 
-/** Google has reported something about a picture that the proof of its cost does not read. */
+const ENTRY_FIELDS: Record<keyof ModalityTokenCount, true> = { modality: true, tokenCount: true };
+
+const hasUnknownField = (value: unknown, known: object) =>
+  isObject(value) &&
+  Object.entries(value).some(([name, field]) => field != null && !Object.hasOwn(known, name));
+
+/**
+ * Google has reported something about a picture that the proof of its cost does not read, in the
+ * report or in an entry of a breakdown. A malformed report is no such thing by itself.
+ */
 export const hasUnknownImageUsage = ({ imageAttempts }: Pick<AiUsageRecorder, 'imageAttempts'>) =>
   imageAttempts.some(
     ({ googleUsageMetadata: report }) =>
-      isObject(report) &&
-      Object.entries(report).some(
-        ([name, value]) => value != null && !Object.hasOwn(USAGE_FIELDS, name)
-      )
+      hasUnknownField(report, USAGE_FIELDS) ||
+      Object.keys(USAGE_BREAKDOWNS).some((breakdown) => {
+        const entries = report?.[breakdown as keyof typeof USAGE_BREAKDOWNS];
+        return (
+          Array.isArray(entries) && entries.some((entry) => hasUnknownField(entry, ENTRY_FIELDS))
+        );
+      })
   );
 
 /** The tokens that a breakdown names, without those of `except`; undefined when it is malformed. */

@@ -699,7 +699,7 @@ provider: there only a refusal for access or quota is free, and every other end 
   Null is not taken for absent in a count, a breakdown or the `tokenCount` of an entry, and an entry must have its `tokenCount`. The matrix in
   `src/lib/image-ai-call.test.ts` holds every field against every form of a value, and is complete by the types.
 
-  A field of the report that we do not know is **no** objection: the SDK passes the report through, so a new field of Google would else make every
+  A field that we do not know, in the report or in an entry of a breakdown, is **no** objection: the SDK passes the report through, so a new field of Google would else make every
   picture cost its full reservation. It writes `image_usage_unknown_field` to the log, once for a call.
 
   Then every part is charged at its own rate, also above the reservation: the candidates at the rate of text when only texts came, else at the
