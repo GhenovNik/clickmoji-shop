@@ -3164,10 +3164,15 @@ its [error](https://vercel.com/docs/errors) `DEPLOYMENT_NOT_FOUND` or `DEPLOYMEN
 the protection of the project covers by its own settings. A 401 alone may come from the application and is no sign. A password, an
 allowed network or any other protection is not recognised and counts as no.
 
+An address of a removed deployment can also answer `410` with the error `GONE`. That alone is not enough, because the application
+or a header it sets could say the same. The command then asks the API of Vercel for the deployment of this very address, and the
+address is closed only when the API answers that there is no such deployment. When the deployment exists, its id is missing or the
+question fails in any other way, the address counts as open.
+
 ```sh
 # own variants condition 2
 CLOSED_AT='' node - <<'JS'
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const SITE = 'clickmoji-shop.vercel.app';
 const no = (reason) => {
   console.log(`NO: ${reason}`);
@@ -3191,7 +3196,16 @@ const day = /^(\d{4}-\d\d-\d\d)T\d\d:\d\d(:\d\d)?(Z|[+-]\d\d:\d\d)$/.exec(proces
 const isDay = !Number.isNaN(Date.parse(day)) && new Date(day).toISOString().startsWith(day);
 if (!isDay || !(closedAt <= Date.now())) no('the time of the last closing is missing, wrong or still to come');
 const over = closedAt + 30 * 60 * 1000;
-const isOpen = (host, isCovered) => {
+const isRemoved = (id) => {
+  // Vercel finds no deployment for a malformed id either, so the id is checked first.
+  if (!/^dpl_[A-Za-z0-9]+$/.test(id)) return false;
+  const { status, stdout, stderr } = spawnSync('vercel', ['api', `/v13/deployments/${id}`, '--raw'], {
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000,
+  });
+  const said = stderr.replace(/^\s*<claude-code-hint [^>]*\/>/, '').trim();
+  return status === 1 && stdout === '' && said === 'Error: Deployment not found (404)';
+};
+const isOpen = (host, id, isCovered) => {
   // The protection of Vercel stands before the site, so this public file tells whether it is there.
   const [code, target, error] = run('curl', [
     '-s', '-o', '/dev/null', '--max-time', '20',
@@ -3199,6 +3213,7 @@ const isOpen = (host, isCovered) => {
   ]).trim().split('|');
   if (code === '401') return !isCovered;
   if (/^30[1278]$/.test(code)) return !/^https:\/\/vercel\.com\/sso-api(\?|$)/.test(target);
+  if (code === '410' && error === 'GONE') return !isRemoved(id);
   return !(/^(404|410)$/.test(code) && /^DEPLOYMENT_(NOT_FOUND|DELETED)$/.test(error));
 };
 try {
@@ -3213,10 +3228,10 @@ try {
     (one) => one.deploymentId !== current.id && !one.redirect
   );
   const hosts = [
-    ...others.filter((one) => !/^(ERROR|CANCELED|DELETED)$/.test(state(one))).map(({ url }) => url),
-    ...aliases.map(({ alias }) => alias),
+    ...others.filter((one) => !/^(ERROR|CANCELED|DELETED)$/.test(state(one))).map(({ url, uid }) => ({ host: url, id: uid })),
+    ...aliases.map(({ alias, deploymentId }) => ({ host: alias, id: deploymentId })),
   ];
-  if (hosts.some((host) => !/^[a-z0-9.-]+$/i.test(host ?? ''))) throw new Error('not a host');
+  if (hosts.some(({ host }) => !/^[a-z0-9.-]+$/i.test(host ?? ''))) throw new Error('not a host');
   // Vercel Authentication of a project covers every address, or every one but the domains of the project.
   const { ssoProtection } = api(`/v9/projects/${encodeURIComponent(current.projectId)}`);
   const domains = all(`/v9/projects/${encodeURIComponent(current.projectId)}/domains?order=DESC`, 'domains').map(({ name }) => name);
@@ -3224,7 +3239,7 @@ try {
     ssoProtection?.deploymentType === 'all' ||
     (/^(all_except_custom_domains|prod_deployment_urls_and_all_previews)$/.test(ssoProtection?.deploymentType) &&
       !domains.includes(host));
-  const open = hosts.filter((host) => isOpen(host, isCovered(host)));
+  const open = hosts.filter(({ host, id }) => isOpen(host, id, isCovered(host))).map(({ host }) => host);
   if (open.length > 0) no(`not known to be closed: ${open.join(' ')}`);
   if (over > Date.now()) no(`requests of the last closed address may run until ${new Date(over).toISOString()}`);
   console.log(`YES: all ${hosts.length} other addresses are closed; their requests are over since ${new Date(over).toISOString()}`);
