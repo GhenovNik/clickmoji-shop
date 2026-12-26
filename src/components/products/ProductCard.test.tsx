@@ -285,6 +285,120 @@ describe('the variants of a product card', () => {
   });
 });
 
+describe('the picture of a picked variant', () => {
+  const withPictures: Product = {
+    ...product,
+    variants: [
+      {
+        id: 'skimmed',
+        name: 'Обезжиренное',
+        nameEn: 'Skimmed',
+        imageUrl: '/uploads/skimmed-ru.png',
+        localizedImages: { en: '/uploads/skimmed-en.png' },
+      },
+      { id: 'whole', name: 'Цельное', nameEn: 'Whole', imageUrl: '/uploads/whole.png' },
+      { id: 'plain', name: 'Обычное', nameEn: 'Plain' },
+    ],
+  };
+
+  function renderChoice(locale: 'ru' | 'en' = 'ru') {
+    const card = (variantId: string | null, isSelected: boolean) => (
+      <ProductCard
+        product={withPictures}
+        isSelected={isSelected}
+        isFavorite={false}
+        showFavorite
+        selectedVariantId={variantId}
+        favoriteVariantIds={new Set()}
+        onToggle={vi.fn()}
+        onSelectVariant={vi.fn()}
+        onToggleFavorite={vi.fn()}
+      />
+    );
+    const utils = renderWithIntl(card(null, false), { locale });
+    return {
+      pick: (variantId: string | null) => utils.rerender(card(variantId, true)),
+      takeBack: () => utils.rerender(card(null, false)),
+    };
+  }
+
+  const pictures = () => [...screen.getByTestId('product-card').querySelectorAll('img')];
+  /** What a person sees: the pictures that are not transparent. */
+  const seen = () =>
+    pictures()
+      .filter((img) => !img.className.includes('opacity-0'))
+      .map((img) => decodeURIComponent(img.getAttribute('src') ?? ''));
+  const coming = () => pictures().find((img) => img.className.includes('opacity-0'))!;
+  async function arrive(file: string) {
+    fireEvent.load(coming());
+    await waitFor(() => expect(seen()).toEqual([expect.stringContaining(file)]));
+    expect(pictures()).toHaveLength(1);
+  }
+
+  it.each([
+    ['ru', 'milk-ru.png', 'skimmed-ru.png'],
+    ['en', 'milk-en.png', 'skimmed-en.png'],
+  ] as const)('is shown in %s, and the one of the product returns', async (locale, own, picked) => {
+    const { pick, takeBack } = renderChoice(locale);
+    await arrive(own);
+
+    pick('skimmed');
+    // Until the new picture is there, the former one stays: no empty tile in between.
+    expect(seen()).toEqual([expect.stringContaining(own)]);
+    expect(screen.queryByTestId('product-placeholder')).toBeNull();
+    await arrive(picked);
+
+    takeBack();
+    expect(seen()).toEqual([expect.stringContaining(picked)]);
+    expect(screen.queryByTestId('product-placeholder')).toBeNull();
+    await arrive(own);
+  });
+
+  it('changes from one variant to another without the picture of the product in between', async () => {
+    const { pick } = renderChoice();
+    await arrive('milk-ru.png');
+    pick('skimmed');
+    await arrive('skimmed-ru.png');
+
+    pick('whole');
+    expect(seen()).toEqual([expect.stringContaining('skimmed-ru.png')]);
+    await arrive('whole.png');
+  });
+
+  it('is the one of the product, untouched, when the variant has none', async () => {
+    const { pick } = renderChoice();
+    await arrive('milk-ru.png');
+    const [before] = pictures();
+
+    pick('plain');
+
+    expect(pictures()).toEqual([before]);
+    expect(seen()).toEqual([expect.stringContaining('milk-ru.png')]);
+  });
+
+  it('that does not load gives way to the placeholder, as in the menu of the variants', async () => {
+    const { pick, takeBack } = renderChoice();
+    await arrive('milk-ru.png');
+    pick('skimmed');
+    fireEvent.error(coming());
+    expect(pictures()).toEqual([]);
+    expect(screen.getByTestId('product-placeholder')).toBeTruthy();
+
+    takeBack();
+    await arrive('milk-ru.png');
+    expect(screen.queryByTestId('product-placeholder')).toBeNull();
+  });
+
+  it('leaves the name of the card to the product', async () => {
+    const { pick } = renderChoice('en');
+    await arrive('milk-en.png');
+    pick('skimmed');
+    expect(screen.getByTestId('product-card')).toHaveAccessibleName('Milk Milk');
+    await arrive('skimmed-en.png');
+    expect(screen.getByTestId('product-card')).toHaveAccessibleName('Milk Milk');
+  });
+});
+
 describe('a favorite card', () => {
   const favorite: FavoriteProduct = { id: 'fav-1', productId: product.id, product };
 

@@ -4,7 +4,7 @@ import { Star } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import type { Product } from '@/hooks/useProductSelection';
 import { localizedName, namePair, namesOf } from '@/lib/catalog-name';
-import { productImageUrl } from '@/lib/product-image';
+import { variantImageUrl } from '@/lib/product-image';
 import { productNameClassName } from './product-name';
 import Modal, { ModalBody, ModalFooter } from '@/components/ui/Modal';
 import { ProductImage } from '@/components/ui/ProductImage';
@@ -36,7 +36,6 @@ export default function VariantMenu({
   const tCommon = useTranslations('common');
   const locale = useLocale();
   const productName = localizedName(product, locale);
-  const productImage = productImageUrl(product, locale);
 
   return (
     <Modal
@@ -65,16 +64,7 @@ export default function VariantMenu({
           {(product.variants ?? []).map((variant) => {
             const name = localizedName(variant, locale);
             const hasSecondary = namePair(namesOf(variant), locale).secondary !== undefined;
-            // A variant without a picture of its own shows the product's.
-            const variantImage = productImageUrl(
-              {
-                imageUrl: variant.imageUrl ?? null,
-                imageTextLocale: variant.imageTextLocale,
-                localizedImages: variant.localizedImages,
-              },
-              locale
-            );
-            const image = variantImage || productImage;
+            const image = variantImageUrl(product, variant, locale);
             const picked = variant.id === pickedVariantId;
             const starred = favoriteVariantIds?.has(variant.id) ?? false;
 
