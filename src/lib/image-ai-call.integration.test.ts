@@ -362,6 +362,22 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('paid picture calls', () 
   const usd = (micro: number) =>
     `${Math.floor(micro / 1_000_000)}.${String(micro % 1_000_000).padStart(6, '0')}`;
 
+  /** The 50 seconds of a call pass when the returned function is called. */
+  function endOfTime() {
+    const real = globalThis.setTimeout;
+    let end = () => {};
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+      run: () => void,
+      ms: number,
+      ...rest: unknown[]
+    ) => {
+      if (ms !== 50_000) return real(run, ms, ...rest);
+      end = run;
+      return real(() => {}, 0);
+    }) as typeof setTimeout);
+    return () => end();
+  }
+
   type Work = (tx: Prisma.TransactionClient) => Promise<unknown>;
   /** The client of the application; `run` gets the transaction with this number, from now on. */
   async function interceptTransaction(
@@ -424,11 +440,23 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('paid picture calls', () 
       ['PERSONAL_EMOJI_ATTEMPTS_PER_MONTH', 'ten', 503],
       ['PERSONAL_EMOJI_ATTEMPTS_PER_MONTH', '-1', 503],
       ['PERSONAL_EMOJI_ATTEMPTS_PER_MONTH', '1.5', 503],
+      ['PERSONAL_EMOJI_ATTEMPTS_PER_MONTH', '+1', 503],
+      ['PERSONAL_EMOJI_ATTEMPTS_PER_MONTH', '1e3', 503],
+      ['PERSONAL_EMOJI_ATTEMPTS_PER_MONTH', '9007199254740992', 503],
+      ['PERSONAL_EMOJI_ATTEMPTS_PER_MONTH', '9007199254740993', 503],
+      ['PERSONAL_EMOJI_ATTEMPTS_PER_MONTH', '9'.repeat(400), 503],
       ['PERSONAL_EMOJI_ATTEMPTS_PER_MONTH', '0', 403],
       ['PERSONAL_EMOJI_MONTHLY_BUDGET_USD', '6 USD', 503],
       ['PERSONAL_EMOJI_MONTHLY_BUDGET_USD', '-6', 503],
+      ['PERSONAL_EMOJI_MONTHLY_BUDGET_USD', '+6', 503],
+      ['PERSONAL_EMOJI_MONTHLY_BUDGET_USD', '6e0', 503],
+      ['PERSONAL_EMOJI_MONTHLY_BUDGET_USD', '6.0000001', 503],
+      ['PERSONAL_EMOJI_MONTHLY_BUDGET_USD', '9007199254740993', 503],
+      ['PERSONAL_EMOJI_MONTHLY_BUDGET_USD', '9'.repeat(400), 503],
       ['PERSONAL_EMOJI_MONTHLY_BUDGET_USD', '0', 403],
       ['AI_MONTHLY_BUDGET_USD', 'x', 503],
+      ['AI_MONTHLY_BUDGET_USD', '9007199254740993', 503],
+      ['AI_MONTHLY_BUDGET_USD', '9'.repeat(400), 503],
     ])('AC-1 %s=%s refuses without a call', async (name, value, status) => {
       setting(name, value);
       const before = await h.stateOf();
@@ -449,6 +477,31 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('paid picture calls', () 
       expect(fake.google).toHaveBeenCalledTimes(10);
       // The attempts belong to one person.
       expect((await personalCall('dora')).status).toBe(200);
+    });
+
+    it('AC-1 attempts=9007199254740991 is the largest number that is read', async () => {
+      setting('PERSONAL_EMOJI_ATTEMPTS_PER_MONTH', '9007199254740991');
+      expect((await personalCall('carl')).status).toBe(200);
+    });
+
+    it.each(['9007199254740992', '9007199254740993', '9'.repeat(400), '-1', '1.5', '1e3'])(
+      'AC-1 a daily limit of %s means the default',
+      async (value) => {
+        setting('AI_DAILY_CALLS_PER_USER', value);
+        const windowStart = new Date(new Date().setUTCHours(0, 0, 0, 0));
+        await h.db.aiUsageCounter.create({ data: { userId: 'carl', windowStart, count: 29 } });
+        expect((await personalCall('carl')).status).toBe(200);
+        expect((await personalCall('carl')).status).toBe(429);
+        expect(fake.google).toHaveBeenCalledTimes(1);
+      }
+    );
+
+    it('AC-1 a daily limit of 9007199254740991 is kept', async () => {
+      setting('AI_DAILY_CALLS_PER_USER', '9007199254740991');
+      const windowStart = new Date(new Date().setUTCHours(0, 0, 0, 0));
+      await h.db.aiUsageCounter.create({ data: { userId: 'carl', windowStart, count: 30 } });
+      expect((await personalCall('carl')).status).toBe(200);
+      expect(await units('carl')).toBe(31);
     });
 
     it('AC-1 a guest gets no picture', async () => {
@@ -758,6 +811,106 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('paid picture calls', () 
       if (situation === 'a new holder') {
         next.finish(picture(usage()));
         expect((await next.answer).status).toBe(200);
+      }
+    });
+  });
+
+  describe('AC-2 (c) a late answer after a timeout that could not be recorded', () => {
+    const LATE = {
+      'a cost above the reservation': { answer: picture(usage(70_000)), above: true },
+      'a cost below it': { answer: picture(usage()), above: false },
+      'a 5xx': { answer: http(503), above: false },
+    };
+    const SITUATIONS = [
+      'alone',
+      'after the expired place',
+      'with a new holder',
+      'in a new month',
+      'after the account is deleted',
+    ] as const;
+    const cases = (['personal text', 'pending-emoji'] as const).flatMap((kind) =>
+      SITUATIONS.flatMap((situation) =>
+        (Object.keys(LATE) as (keyof typeof LATE)[]).map((late) => [kind, late, situation] as const)
+      )
+    );
+
+    it.each(cases)('AC-2 (c) %s: %s, %s', async (kind, late, situation) => {
+      at('2026-12-31T23:00:00Z');
+      const { answer, above } = LATE[late];
+      const press = await ready(kind);
+      const timeIsOver = endOfTime();
+      const call = await running(press);
+      const [{ reserved }] = await calls();
+      const { callId } = await h.db.imageAiCall.findFirstOrThrow();
+      const broken = [
+        await interceptTransaction(1, async () => Promise.reject(new Error(MARKER))),
+        await interceptTransaction(2, async () => Promise.reject(new Error(MARKER))),
+      ];
+      timeIsOver();
+      expect((await call.answer).status).toBeGreaterThanOrEqual(500);
+      broken.reverse().forEach(({ restore }) => restore());
+      expect(await calls()).toMatchObject([{ state: 'open', recorded: null }]);
+
+      if (situation === 'in a new month') vi.setSystemTime(new Date('2027-01-01T01:00:00Z'));
+      if (situation === 'after the account is deleted') {
+        await h.db.$executeRaw`DELETE FROM family_members WHERE "userId" = ${OWNER[kind]}`;
+        await h.db.$executeRaw`DELETE FROM users WHERE id = ${OWNER[kind]}`;
+      }
+      let next: Awaited<ReturnType<typeof running>> | undefined;
+      if (situation !== 'alone' && situation !== 'after the account is deleted') {
+        await expirePlace();
+        next = await running(() => personalCall('dora'));
+        if (situation !== 'with a new holder') {
+          next.finish(picture(usage()));
+          expect((await next.answer).status).toBe(200);
+        }
+      }
+      const holder = await h.db.imageAiCallPlace.findFirstOrThrow();
+
+      // The late answer takes two steps: the end as unknown, and the proven cost.
+      const steps = await interceptTransaction(0, (real) => real());
+      if (answer instanceof Error) call.fail(answer);
+      else call.finish(answer);
+      await vi.waitFor(() => expect(steps.seen()).toBe(2));
+      steps.restore();
+      const { endImageCall } = await import('@/lib/image-ai-account');
+      expect(await endImageCall(callId, { state: 'unknown' })).toBe('late');
+
+      const [record, ...others] = await calls();
+      expect(record).toMatchObject({ state: above ? 'settled' : 'unknown', month: '2026-12' });
+      if (above) expect(record.recorded).toBeGreaterThan(reserved);
+      else expect(record.recorded).toBe(reserved);
+      expect(others).toHaveLength(next ? 1 : 0);
+      const recordedIn = (month: string) =>
+        [record, ...others]
+          .filter((row) => row.month === month)
+          .reduce((sum, { recorded }) => sum + (recorded ?? 0), 0);
+      for (const [month, { reserved: open, spent }] of Object.entries(await months())) {
+        expect(spent).toBe(recordedIn(month));
+        expect(open).toBe(situation === 'with a new holder' ? RESERVED : 0);
+      }
+      if (next) expect(await h.db.imageAiCallPlace.findFirstOrThrow()).toEqual(holder);
+      else expect(await place()).toBe(false);
+      expect(fake.upload).not.toHaveBeenCalled();
+      expect(logged.includes('image_call_above_reservation')).toBe(above);
+      const deleted = situation === 'after the account is deleted';
+      expect(await units(OWNER[kind])).toBe(deleted ? 0 : 1);
+      if (isPersonal(kind)) {
+        expect(await attempts('carl')).toEqual(deleted ? [] : ['failed']);
+        expect(await h.db.personalEmojiDraft.count({ where: { userId: 'carl' } })).toBe(0);
+      }
+
+      // Both steps again change nothing.
+      const after = await h.stateOf();
+      const costMicroUsd = BigInt(above ? record.recorded! : 0);
+      expect(await endImageCall(callId, { state: 'unknown' })).toBe('late');
+      expect(await endImageCall(callId, { state: 'settled', costMicroUsd, billed: !!above })).toBe(
+        'late'
+      );
+      expect(await h.stateOf()).toEqual(after);
+      if (situation === 'with a new holder') {
+        next!.finish(picture(usage()));
+        expect((await next!.answer).status).toBe(200);
       }
     });
   });
@@ -1085,17 +1238,7 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('paid picture calls', () 
 
     it.each(KINDS)('AC-3 %s: our own end after 50 seconds is unknown', async (kind) => {
       const press = await ready(kind);
-      const real = globalThis.setTimeout;
-      let end = () => {};
-      vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
-        run: () => void,
-        ms: number,
-        ...rest: unknown[]
-      ) => {
-        if (ms !== 50_000) return real(run, ms, ...rest);
-        end = run;
-        return real(() => {}, 0);
-      }) as typeof setTimeout);
+      const end = endOfTime();
       const call = await running(press);
       end();
       expect((await call.answer).status).toBeGreaterThanOrEqual(500);

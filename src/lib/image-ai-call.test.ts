@@ -102,7 +102,10 @@ describe('AC-3 the end of a call', () => {
     ['a blocked prompt', { promptFeedback: { blockReason: 'SAFETY' } }, settled(0, true)],
     [
       'a blocked prompt with its input',
-      { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: { promptTokenCount: 80 } },
+      {
+        promptFeedback: { blockReason: 'SAFETY' },
+        usageMetadata: { promptTokenCount: 80, totalTokenCount: 80 },
+      },
       settled(120, true),
     ],
     ['no candidates and no reason', {}, { state: 'unknown' }],
@@ -145,8 +148,8 @@ describe('AC-3 the end of a call', () => {
     expect(ends()).toMatchObject([{ state: 'unknown' }]);
     answer.resolve(picture(usage));
     vi.useRealTimers();
-    await vi.waitFor(() => expect(ends()).toHaveLength(2));
-    expect(ends()[1]).toMatchObject({ state: 'settled' });
+    await vi.waitFor(() => expect(ends()).toHaveLength(3));
+    expect(ends().slice(1)).toMatchObject([{ state: 'unknown' }, { state: 'settled' }]);
   });
 
   it('AC-2 (c) gives out no picture that came after its place', async () => {
@@ -157,6 +160,226 @@ describe('AC-3 the end of a call', () => {
   it('gives out no picture whose cost is not written down', async () => {
     fake.end.mockRejectedValue(new Error('no database'));
     await expect(personal()).rejects.toMatchObject({ reason: 'reconciliation_db_error' });
+  });
+});
+
+describe('AC-3 what proves the cost of an answer of Google', () => {
+  // The rates of input, text and thinking, and images per million tokens.
+  const MODELS = {
+    'gemini-nano-banana-2.1': [1.5, 7.5, 30],
+    'gemini-3.1-flash-lite-image': [0.25, 1.5, 30],
+    'gemini-nano-banana-3': [1.5, 7.5, 30],
+    'gemini-3.1-flash-image': [0.5, 3, 60],
+  } as const;
+  type Model = keyof typeof MODELS;
+  const press = (model: Model) => {
+    if (model === 'gemini-nano-banana-2.1') return personal();
+    const branded = model === 'gemini-nano-banana-3';
+    if (!branded) vi.stubEnv('GOOGLE_IMAGE_MODEL', model);
+    return runImageAiCall(
+      user,
+      'en',
+      () => generateEmojiImage({ productName: 'quince', branded }),
+      { branded }
+    );
+  };
+
+  const image = { inlineData: { mimeType: 'image/png', data: TINY_PNG_BASE64 } };
+  const text = { text: 'No picture.' };
+  const parts =
+    (...content: object[]) =>
+    (usageMetadata?: object) => ({
+      candidates: [{ finishReason: 'STOP', content: { parts: content } }],
+      usageMetadata,
+    });
+  const refused = (usageMetadata?: object) => ({
+    candidates: [{ finishReason: 'IMAGE_SAFETY' }],
+    usageMetadata,
+  });
+  const blocked = (usageMetadata?: object) => ({
+    promptFeedback: { blockReason: 'SAFETY' },
+    usageMetadata,
+  });
+  const report = (
+    promptTokenCount?: unknown,
+    candidatesTokenCount?: unknown,
+    totalTokenCount?: unknown,
+    rest: object = {}
+  ) => ({ promptTokenCount, candidatesTokenCount, totalTokenCount, ...rest });
+  const BIG = Number.MAX_SAFE_INTEGER;
+
+  /** The proven tokens: input, image rate, text rate; null when the report proves nothing. */
+  type Proven = [input: number, candidates: number, thoughts: number] | null;
+  const CASES: Record<string, [answer: object, proven: Proven]> = {
+    'a picture': [parts(image)(report(80, 1120, 1200)), [80, 1120, 0]],
+    'a picture with thoughts': [
+      parts(image)(report(9, 1120, 2057, { thoughtsTokenCount: 928 })),
+      [9, 1120, 928],
+    ],
+    'a picture with every part': [
+      parts(image)(
+        report(80, 1303, 1500, { thoughtsTokenCount: 100, toolUsePromptTokenCount: 17 })
+      ),
+      [97, 1303, 100],
+    ],
+    'a picture above the reservation': [parts(image)(report(80, 70_000, 70_080)), [80, 70_000, 0]],
+    'a picture and 0 of 80': [parts(image)(report(80, 0, 80)), null],
+    'a picture and 1 of 81': [parts(image)(report(80, 1, 81)), null],
+    'a picture without its count': [parts(image)(report(80, undefined, 80)), null],
+    'a picture without total and thoughts': [parts(image)(report(80, 1120)), null],
+    'a picture and one token less than it has': [parts(image)(report(80, 1119, 1199)), null],
+    'two pictures': [parts(image, image)(report(80, 2240, 2320)), [80, 2240, 0]],
+    'two pictures and one token less': [parts(image, image)(report(80, 2239, 2319)), null],
+    'two candidates with a picture each and the tokens of one': [
+      {
+        candidates: [
+          { finishReason: 'STOP', content: { parts: [image] } },
+          { finishReason: 'STOP', content: { parts: [image] } },
+        ],
+        usageMetadata: report(80, 1120, 1200),
+      },
+      null,
+    ],
+    'a total one below the sum': [parts(image)(report(80, 1120, 1199)), null],
+    'a total one above the sum': [parts(image)(report(80, 1120, 1201)), null],
+    'no prompt count': [parts(image)(report(undefined, 1120, 1200)), null],
+    'no prompt count and a total that fits the rest': [
+      parts(image)(report(undefined, 1120, 1120)),
+      null,
+    ],
+    'a prompt of 0': [parts(image)(report(0, 1120, 1120)), null],
+    'NaN thoughts': [
+      parts(image)(report(80, 1120, 1200, { thoughtsTokenCount: Number.NaN })),
+      null,
+    ],
+    'a negative tool count': [
+      parts(image)(report(80, 1120, 1200, { toolUsePromptTokenCount: -1 })),
+      null,
+    ],
+    'a fraction': [parts(image)(report(80.5, 1120, 1200.5)), null],
+    'a string': [parts(image)(report('80', 1120, 1200)), null],
+    'a string among the thoughts': [
+      parts(image)(report(80, 1120, 1200, { thoughtsTokenCount: '5' })),
+      null,
+    ],
+    null: [parts(image)(report(80, 1120, 1200, { thoughtsTokenCount: null })), null],
+    'a count above the safe integers': [parts(image)(report(80, 2 ** 53, 2 ** 53 + 80)), null],
+    'a sum above the safe integers': [parts(image)(report(BIG, 1120, BIG)), null],
+    'only thoughts': [parts(image)({ thoughtsTokenCount: 200 }), null],
+    'an empty report': [parts(image)({}), null],
+    'a report that is no object': [parts(image)('80' as unknown as object), null],
+    'only text': [parts(text)(report(80, 20, 100)), [80, 20, 0]],
+    'only text of 0 tokens': [parts(text)(report(80, 0, 80)), null],
+    'only text without its count': [parts(text)(report(80, undefined, 80)), null],
+    'only text that is counted as thoughts': [
+      parts(text)(report(80, 0, 100, { thoughtsTokenCount: 20 })),
+      null,
+    ],
+    'only a thought': [
+      parts({ ...text, thought: true })(report(80, undefined, 100, { thoughtsTokenCount: 20 })),
+      [80, 0, 20],
+    ],
+    'only a thought of 0 tokens': [
+      parts({ ...text, thought: true })(report(80, undefined, 80)),
+      null,
+    ],
+    'a draft picture that the report leaves out': [
+      parts({ ...image, thought: true }, image)(report(8, 318, 698, { thoughtsTokenCount: 372 })),
+      null,
+    ],
+    'a refused picture with its thoughts': [
+      refused(report(80, undefined, 280, { thoughtsTokenCount: 200 })),
+      [80, 0, 200],
+    ],
+    'a refused picture whose thoughts are counted twice': [
+      refused(report(80, 200, 280, { thoughtsTokenCount: 200 })),
+      null,
+    ],
+    'a blocked prompt without a report': [blocked(), [0, 0, 0]],
+    'a blocked prompt with an empty report': [blocked({}), [0, 0, 0]],
+    'a blocked prompt with its report': [blocked(report(80, undefined, 80)), [80, 0, 0]],
+    'a blocked prompt without its total': [blocked(report(80)), null],
+    'a blocked prompt with a wrong total': [blocked(report(80, undefined, 81)), null],
+    'a blocked prompt with a malformed count': [blocked(report(Number.NaN)), null],
+  };
+  const all = (Object.keys(MODELS) as Model[]).flatMap((model) =>
+    Object.keys(CASES).map((name) => [model, name] as const)
+  );
+  const endOf = (model: Model, proven: Proven) => {
+    if (!proven) return { state: 'unknown' };
+    const [input, thinking, picture] = MODELS[model];
+    const micro =
+      Math.ceil(proven[0] * input) +
+      Math.ceil(proven[1] * picture) +
+      Math.ceil(proven[2] * thinking);
+    return { state: 'settled', costMicroUsd: BigInt(micro), billed: true };
+  };
+
+  it.each(all)('AC-3 %s: %s', async (model, name) => {
+    const [answer, proven] = CASES[name];
+    fake.google.mockResolvedValue(answer);
+    await press(model).catch(() => {});
+    expect(fake.google.mock.calls[0][0].model).toBe(model);
+    expect(ends()).toMatchObject([endOf(model, proven)]);
+  });
+
+  it.each(all)('AC-2 (c) %s, late: %s', async (model, name) => {
+    const [answer, proven] = CASES[name];
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const late = Promise.withResolvers<object>();
+    fake.google.mockReturnValue(late.promise);
+    const result = press(model).catch((error: { kind: string }) => error.kind);
+    await vi.waitFor(() => expect(fake.google).toHaveBeenCalled());
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(await result).toBe('timeout');
+    vi.useRealTimers();
+    late.resolve(answer);
+    const expected = proven ? [{ state: 'unknown' }, endOf(model, proven)] : [{ state: 'unknown' }];
+    await vi.waitFor(() => expect(ends().slice(1)).toMatchObject(expected));
+  });
+
+  it('AC-3 the numbers of 2.1 are 33,720 for the usual picture', async () => {
+    await personal();
+    expect(ends()).toMatchObject([{ state: 'settled', costMicroUsd: BigInt(33_720) }]);
+  });
+});
+
+describe('AC-2 (c) two failed recordings and a late answer', () => {
+  /** The call has passed its time, and both tries to record it have failed. */
+  async function lost(failures = 1) {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const answer = Promise.withResolvers<object>();
+    fake.google.mockReturnValue(answer.promise);
+    for (let i = 0; i < failures; i += 1) fake.end.mockRejectedValueOnce(new Error('no database'));
+    const result = personal().catch((error: { reason: string }) => error.reason);
+    await vi.waitFor(() => expect(fake.google).toHaveBeenCalled());
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(await result).toBe('reconciliation_db_error');
+    vi.useRealTimers();
+    expect(ends()).toMatchObject([{ state: 'unknown' }]);
+    return answer;
+  }
+
+  it('AC-2 (c) ends the call as unknown first and then adds the proven cost', async () => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const answer = await lost();
+    answer.resolve(
+      picture({ promptTokenCount: 80, candidatesTokenCount: 70_000, totalTokenCount: 70_080 })
+    );
+    await vi.waitFor(() => expect(ends()).toHaveLength(3));
+    expect(ends().slice(1)).toMatchObject([
+      { state: 'unknown' },
+      { state: 'settled', costMicroUsd: BigInt(2_100_120) },
+    ]);
+    expect(warned.mock.calls).toEqual([['image_call_above_reservation']]);
+  });
+
+  it('AC-2 (c) adds nothing while the call is not ended as unknown', async () => {
+    const answer = await lost(2);
+    answer.resolve(picture(usage));
+    await vi.waitFor(() => expect(ends()).toHaveLength(2));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(ends()).toMatchObject([{ state: 'unknown' }, { state: 'unknown' }]);
   });
 });
 
