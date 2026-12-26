@@ -3,6 +3,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanupInactiveGuests } from '@/lib/guest-cleanup';
+import { promoteGuestAccount } from '@/lib/guest-promotion';
+import { savePersonalPicture } from '@/lib/personal-emoji';
 import { cardId } from '@/lib/product-card';
 import { undoRegistration } from '@/lib/registration-undo';
 import { newImportRequestId } from '@/lib/import-request';
@@ -503,6 +505,49 @@ describe.skipIf(!url)('a kept personal picture', { timeout: 30_000 }, () => {
       expect((await productOf(id))!.imageUrl).toBe(imageUrl);
     });
 
+    it('AC-10 FR-15 a category takes no such address and keeps its own', async () => {
+      const { imageUrl } = await makeProduct('anna');
+      const own = 'https://utfs.io/f/category.webp';
+      const put = (body: object) =>
+        call('admin', 'categories/[categoryId] PUT', { params: { categoryId: 'home' }, body });
+      expect((await put({ imageUrl: own })).status).toBe(200);
+      const before = await h.db.category.findMany({ orderBy: { id: 'asc' } });
+      for (const address of [
+        imageUrl,
+        imageUrl.toUpperCase(),
+        `https://clickmoji.example${imageUrl}`,
+      ]) {
+        for (const answer of [
+          await put({ name: 'New name', order: 5, imageUrl: address }),
+          await call('admin', 'categories POST', {
+            body: { name: 'Jars', nameEn: 'Jars', order: 1, imageUrl: address },
+          }),
+        ]) {
+          expect([answer.status, answer.body.error]).toEqual([400, 'Invalid image URL format']);
+        }
+      }
+      expect(await h.db.category.findMany({ orderBy: { id: 'asc' } })).toEqual(before);
+      expect((await call(null, 'categories GET')).text).not.toContain('personal-emoji');
+    });
+
+    it('AC-10 an address sent with a variant is written nowhere', async () => {
+      const { imageUrl } = await makeProduct('anna');
+      const pictures = { imageUrl, imageUrlEn: imageUrl, localizedImages: { es: imageUrl } };
+      const variant = (name: string) => ({ name, nameEn: name, ...pictures });
+      const made = await call('admin', 'products POST', {
+        body: { name: 'Medlar', nameEn: 'Medlar', categoryId: 'home', variants: [variant('Red')] },
+      });
+      const { id } = made.body;
+      const [red] = await h.db.productVariant.findMany({ where: { productId: id } });
+      const changed = await edit('admin', id, {
+        variants: [{ ...variant('Dark red'), id: red.id }, variant('Green')],
+      });
+      expect([made.status, changed.status]).toEqual([200, 200]);
+      const rows = await h.db.productVariant.findMany({ where: { productId: id } });
+      expect(rows.map(({ name }) => name).sort()).toEqual(['Dark red', 'Green']);
+      expect(JSON.stringify([made.body, changed.body, red, rows])).not.toContain('personal-emoji');
+    });
+
     it('AC-10 a replacement by an administrator deletes the saved picture', async () => {
       const { id, token } = await makeProduct('anna');
       const other = 'https://utfs.io/f/other.webp';
@@ -603,6 +648,113 @@ describe.skipIf(!url)('a kept personal picture', { timeout: 30_000 }, () => {
   });
 
   describe('AC-11 the deletion of an account', () => {
+    it.each(['first', 'second'])(
+      'AC-11 by an administrator, with the save %s: nothing of the person stays',
+      async (place) => {
+        const token = await makeDraft('anna');
+        const saving = () => keep('anna', token);
+        const removing = () => familyApi('admin').deleteUser('anna');
+        const isFirst = place === 'first';
+        const answers = await h.inOrder(
+          'users',
+          'anna',
+          ...(isFirst ? [saving, removing] : [removing, saving])
+        );
+        expect(answers.map(({ status }) => status)).toEqual([200, isFirst ? 200 : 409]);
+        expect(await h.db.user.count({ where: { id: 'anna' } })).toBe(0);
+        // The product stays without a creator, as before, and has no picture.
+        expect(await h.db.product.findMany({ where: { isGlobal: false } })).toMatchObject(
+          isFirst ? [{ createdById: null, imageUrl: null }] : []
+        );
+        expect(await h.db.personalEmoji.count()).toBe(0);
+        expect(await h.db.personalEmojiDraft.count()).toBe(0);
+      }
+    );
+
+    describe('a guest who becomes an account during the cleanup', () => {
+      const becomeGuest = (id: string) =>
+        h.db.user.update({
+          where: { id },
+          data: { isGuest: true, guestLastActiveAt: new Date(Date.now() - 100 * 24 * HOUR) },
+        });
+      const promote = () =>
+        promoteGuestAccount({
+          userId: 'anna',
+          guestId: null,
+          email: 'anna@example.test',
+          passwordHash: 'synthetic',
+          name: 'Anna',
+          emailVerified: new Date(),
+        });
+      const cleanup = (handOff: () => Promise<number>, beforeLock?: () => Promise<unknown>) =>
+        cleanupInactiveGuests({
+          db: {
+            user: h.db.user,
+            $transaction: async (run: never) => {
+              await beforeLock?.();
+              return h.db.$transaction(run, { timeout: 20_000 });
+            },
+          } as never,
+          inactiveDays: 30,
+          handOff,
+        });
+
+      it('AC-11 before the lock: the account and what it saves meanwhile stay', async () => {
+        const token = await makeDraft('anna');
+        const carls = await makeProduct('carl', 'Rowan syrup');
+        await becomeGuest('anna');
+        await becomeGuest('carl');
+        let saving: ReturnType<typeof keep>;
+        const result = await cleanup(
+          async () => {
+            // The rows of both are locked now, and only one of them goes.
+            saving = keep('anna', token);
+            await h.waitForLocks(1);
+            return 0;
+          },
+          async () => expect((await promote()).status).toBe('promoted')
+        );
+        expect(result).toMatchObject({ matchedCount: 2, deletedCount: 1 });
+        expect((await saving!).status).toBe(200);
+        expect((await pictureFor('anna', token)).status).toBe(200);
+        expect(await h.db.user.count({ where: { id: { in: ['anna', 'carl'] } } })).toBe(1);
+        expect(await h.db.personalEmoji.findMany()).toMatchObject([{ userId: 'anna', token }]);
+        expect((await productOf(carls.id))!.imageUrl).toBeNull();
+      });
+
+      it('AC-11 after the lock: the guest goes, saves nothing and leaves no address', async () => {
+        const kept = await makeProduct('anna', 'Medlar paste');
+        const token = await makeDraft('anna');
+        await h.db.list.create({
+          data: { userId: 'boris', name: 'Mine', items: { create: { productId: kept.id } } },
+        });
+        await becomeGuest('anna');
+        let promoting: ReturnType<typeof promote>;
+        let saved: Awaited<ReturnType<typeof savePersonalPicture>>;
+        const result = await cleanup(async () => {
+          promoting = promote();
+          await h.waitForLocks(1);
+          // It does not wait: the row is still that of a guest.
+          saved = await savePersonalPicture({
+            userId: 'anna',
+            token,
+            name: NAME,
+            categoryId: 'home',
+            locale: 'en',
+          });
+          return 0;
+        });
+        expect(result).toMatchObject({ matchedCount: 1, deletedCount: 1 });
+        expect((await promoting!).status).toBe('expired');
+        expect(saved!.status).toBe('no_account');
+        expect((await keep('anna', token)).status).toBe(401);
+        expect(await h.db.user.count({ where: { id: 'anna' } })).toBe(0);
+        expect((await productOf(kept.id))!.imageUrl).toBeNull();
+        expect(await h.db.personalEmoji.count()).toBe(0);
+        expect(JSON.stringify(await h.stateOf())).not.toContain('personal-emoji');
+      });
+    });
+
     /** Each place that deletes a user, with what makes the person fit for it. */
     const PLACES: Record<string, { before?: () => Promise<unknown>; run: () => Promise<unknown> }> =
       {

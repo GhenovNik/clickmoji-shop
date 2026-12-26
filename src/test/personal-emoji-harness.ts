@@ -14,11 +14,19 @@ export const googleMock = {
   },
 };
 /** What was asked of the hourly limit, and what it answers. */
-export const limit = { keys: [] as string[], allowed: true };
+export const limit = {
+  keys: [] as string[],
+  allowed: true,
+  /** Runs once, before the next answer. */
+  meanwhile: undefined as (() => Promise<void>) | undefined,
+};
 export const limitMock = async (original: () => Promise<object>) => ({
   ...(await original()),
   checkRateLimit: async ({ key }: { key: string }) => {
     limit.keys.push(key);
+    const { meanwhile } = limit;
+    limit.meanwhile = undefined;
+    await meanwhile?.();
     return { allowed: limit.allowed, resetAt: Date.now() + 60_000 };
   },
 });

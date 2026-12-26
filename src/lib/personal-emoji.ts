@@ -103,8 +103,11 @@ export async function outcomeOfPress(
   const read = () => prisma.personalEmojiAttempt.findUnique({ where: { id: callId } });
   let attempt = await read();
   if (!attempt) {
+    if (!(await prisma.imageAiCall.count({ where: { callId } }))) return 'unknown';
+    // The first press may have been committed between the two reads.
+    attempt = await read();
     // The record outlives the attempts of a deleted account.
-    return (await prisma.imageAiCall.count({ where: { callId } })) ? 'refused' : 'unknown';
+    if (!attempt) return 'refused';
   }
   if (attempt.userId !== userId || attempt.requestDigest !== digest) return 'refused';
   if (attempt.outcome === 'running') {

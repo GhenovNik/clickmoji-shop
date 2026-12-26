@@ -224,7 +224,8 @@ export const answerPress = (request: Request) =>
       limit: 20,
       windowMs: 60 * 60 * 1000,
     });
-    if (!limit.allowed) return rateLimitResponse(limit.resetAt, locale);
+    // The first press with this id may have been accepted since: then its outcome is the answer.
+    if (!limit.allowed) return (await known()) ?? rateLimitResponse(limit.resetAt, locale);
     if (!process.env.GOOGLE_GENAI_API_KEY?.trim()) {
       return say.refuse(503, 'personal_google_unavailable', say.text('googleUnavailable'));
     }

@@ -6,6 +6,7 @@ import { spanishEdit, validSpanishEdits } from '@/lib/spanish-edit';
 import { requireAdmin } from '@/lib/auth-guards';
 import { lockCategoryOrder, swapCategoryPosition } from '@/lib/services/category-order';
 import { logFailure } from '@/lib/log-failure';
+import { isPersonalPicturePath } from '@/lib/personal-picture-path';
 
 // Replaced or deleted pictures are not removed from UploadThing here: between checking that
 // nothing shows a file and deleting it, another request could attach the same URL again. A
@@ -31,6 +32,13 @@ export async function PUT(
             max: AI_INPUT_LIMITS.MAX_PRODUCT_NAME_LENGTH,
           }),
         },
+        { status: 400 }
+      );
+    }
+
+    if (isPersonalPicturePath(imageUrl)) {
+      return NextResponse.json(
+        { error: await apiText(request, 'invalidImageUrl') },
         { status: 400 }
       );
     }

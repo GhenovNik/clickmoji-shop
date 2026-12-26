@@ -201,8 +201,10 @@ export async function personalAllowance(
   if (aiDailyLimit(user.role, user.isGuest) === 0) return null;
   const now = new Date();
   const call = { callId: '', user, reservedMicroUsd };
-  const usedUp = await findUsedUp(prisma, call, now, budget.limitMicroUsd, personal);
+  let usedUp = await findUsedUp(prisma, call, now, budget.limitMicroUsd, personal);
   const used = await countedAttempts(prisma, user.id, startOfUtcMonth(now));
+  const resetAt = nextUtcMonthStart(now).getTime();
+  if (used >= personal.attempts) usedUp ??= { reason: 'personal_attempts_used_up', resetAt };
   return {
     attempts: { limit: personal.attempts, left: Math.max(personal.attempts - used, 0) },
     usedUp,

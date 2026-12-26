@@ -172,13 +172,13 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 
 - Auth: admin
 - Body: `name`, `nameEn`, `emoji?`, `order`, `isCustom?`, `imageUrl?`
-- Notes: requires either `emoji` or `imageUrl`; a taken `order` shifts that category and every later one up by one
+- Notes: requires either `emoji` or `imageUrl`; a taken `order` shifts that category and every later one up by one; an address of a personal picture is refused with `400`
 
 ### `PUT /api/categories/:categoryId`
 
 - Auth: admin
 - Body: `name?`, `nameEn?`, `emoji?`, `order?`, `isCustom?`, `imageUrl?`
-- Notes: a taken `order` is swapped with its holder, in one transaction with the other fields: a failed save changes nothing; a replaced image stays in UploadThing; leftovers are removed by `npm run db:files`, which must run with the app stopped (with writers running it can delete a file attached during the run; a safe protocol is AGE-1472)
+- Notes: an address of a personal picture is refused with `400`, and the category keeps its picture; a taken `order` is swapped with its holder, in one transaction with the other fields: a failed save changes nothing; a replaced image stays in UploadThing; leftovers are removed by `npm run db:files`, which must run with the app stopped (with writers running it can delete a file attached during the run; a safe protocol is AGE-1472)
 
 ### `DELETE /api/categories/:categoryId`
 
@@ -644,7 +644,7 @@ has `code` and `error` in the language of the request; `401`, the hourly `429` a
   press), `form`, `categoryId` and
   - `form=text`: `name` (<= 120 chars);
   - `form=photo`: `photo` (JPEG, PNG or WebP), `hint?` (<= 120 chars)
-- `404` `personal_pictures_off` before the body is read, for everybody whom the switch does not let in
+- `401` without a session, then `404` `personal_pictures_off` for everybody whom the switch does not let in; both before the body is read
 - Response: an outcome. `200` `{ outcome: 'stored', picture }`, where `picture.state` is `draft` (with `draft`), `saved` (with `token`,
   `productId`, `imageUrl`), `replaced`, `expired` or `gone` (it was saved, and the product or its picture is not there any more);
   `202` `{ outcome: 'running' }`; `200` `{ outcome: 'failed', counted }` for a repeated press of a failed call. All but a draft have `message`

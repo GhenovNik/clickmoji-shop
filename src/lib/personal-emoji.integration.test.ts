@@ -31,6 +31,8 @@ import {
   svgFile,
 } from '@/test/photo-files';
 import { acceptPictures, emptyPictureAccount } from '@/test/picture-account';
+import { prisma } from '@/lib/prisma';
+import { as } from '@/test/family-harness';
 
 vi.mock('@/lib/auth', async () => (await import('@/test/family-harness')).authMock);
 vi.mock('@/lib/auth-security', async (original) =>
@@ -67,6 +69,7 @@ describe.skipIf(!url)('a press for a personal picture', { timeout: 30_000 }, () 
     }
     limit.keys = [];
     limit.allowed = true;
+    limit.meanwhile = undefined;
     logged = readLogs();
     google.mockReset().mockImplementation(() => drawn());
     await emptyPictureAccount(h.db);
@@ -331,6 +334,80 @@ describe.skipIf(!url)('a press for a personal picture', { timeout: 30_000 }, () 
       expect(await h.db.imageAiCall.count()).toBe(1);
       // A repeated press takes nothing of the hour.
       expect(limit.keys).toHaveLength(1);
+    });
+
+    /** The first press is committed after the attempt was read and before the calls are counted. */
+    const betweenTheReads = (run: () => Promise<unknown>) => {
+      const count = prisma.imageAiCall.count.bind(prisma.imageAiCall);
+      vi.spyOn(prisma.imageAiCall, 'count').mockImplementationOnce((async (args: never) => {
+        await run();
+        return count(args);
+      }) as never);
+    };
+
+    it.each([
+      ['pressed again', press],
+      ['asked for', ask],
+    ])('AC-8 a press committed between the two reads is found when it is %s', async (_, send) => {
+      const fields = textPress();
+      const { asked, answer } = waitingGoogle();
+      let first: ReturnType<typeof press>;
+      betweenTheReads(async () => {
+        first = press('anna', fields);
+        await asked;
+      });
+      const second = await send('anna', fields);
+      answer.resolve(await drawn());
+      expect((await first!).status).toBe(200);
+      expect([second.status, second.body.outcome]).toEqual([202, 'running']);
+      expect(google).toHaveBeenCalledTimes(1);
+      expect(await attempts('anna')).toEqual(['stored']);
+    });
+
+    it.each<[string, string, Fields]>([
+      ['of another account', 'boris', {}],
+      ['of another request', 'anna', { name: 'Medlar paste' }],
+    ])('AC-8 an id %s, committed between the two reads, is refused', async (_, viewer, other) => {
+      const fields = textPress();
+      for (const send of [press, ask]) {
+        const id = randomUUID();
+        betweenTheReads(() => press('anna', { ...fields, id }));
+        const answer = await send(viewer, { ...fields, ...other, id });
+        expect([answer.status, answer.body]).toEqual([409, REFUSED]);
+      }
+      expect(google).toHaveBeenCalledTimes(2);
+      expect(await attempts('boris')).toEqual([]);
+    });
+
+    it('AC-8 a press accepted before the hour refuses gives its outcome; an unknown id waits', async () => {
+      const running = textPress();
+      const { asked, answer } = waitingGoogle();
+      let first: ReturnType<typeof press>;
+      limit.meanwhile = async () => {
+        first = press('anna', running);
+        await asked;
+        limit.allowed = false;
+      };
+      const during = await press('anna', running);
+      answer.resolve(await drawn());
+      const made = await first!;
+      expect([during.status, during.body.outcome]).toEqual([202, 'running']);
+
+      const stored = textPress({ name: 'Medlar paste' });
+      limit.allowed = true;
+      let second: Awaited<typeof first>;
+      limit.meanwhile = async () => {
+        second = await press('anna', stored);
+        limit.allowed = false;
+      };
+      const after = await press('anna', stored);
+      expect([made.status, after.status, after.body]).toEqual([200, 200, second!.body]);
+
+      expect(google).toHaveBeenCalledTimes(2);
+      const unknown = await unchanged(() => press('anna', textPress()));
+      expect([unknown.status, unknown.headers['retry-after']]).toEqual([429, expect.any(String)]);
+      expect(google).toHaveBeenCalledTimes(2);
+      expect(await h.db.imageAiCall.count()).toBe(2);
     });
 
     it('AC-8 the language is no part of a press: another one gets the same outcome, unpaid', async () => {
@@ -706,6 +783,23 @@ describe.skipIf(!url)('a press for a personal picture', { timeout: 30_000 }, () 
       expect(texts.size).toBe(cases.length * LOCALES.length);
     }, 60_000);
 
+    it('AC-8 FR-18 the last attempt, taken while the state is read, is told as used up', async () => {
+      vi.stubEnv('PERSONAL_EMOJI_ATTEMPTS_PER_MONTH', '1');
+      const count = prisma.personalEmojiAttempt.count.bind(prisma.personalEmojiAttempt);
+      const spy = vi.spyOn(prisma.personalEmojiAttempt, 'count');
+      spy.mockImplementationOnce(count as never).mockImplementationOnce((async (args: never) => {
+        expect((await press('anna', textPress())).status).toBe(200);
+        return count(args);
+      }) as never);
+      const { body } = await call('anna', 'personal-emoji GET');
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(body).toMatchObject({
+        attempts: { limit: 1, left: 0 },
+        usedUp: { code: 'personal_attempts_used_up' },
+      });
+      expect((await call('anna', 'personal-emoji GET')).body.usedUp).toEqual(body.usedUp);
+    });
+
     it('AC-8 FR-23 with the share used up the draft is there, is saved, and the date is told', async () => {
       const token = await makeDraft('anna');
       const before = (await call('anna', 'personal-emoji GET')).body;
@@ -757,6 +851,26 @@ describe.skipIf(!url)('a press for a personal picture', { timeout: 30_000 }, () 
         });
       }
       await nothingTaken();
+    });
+
+    it('AC-14 off: 401 without a session, else 404, and the body is not read', async () => {
+      vi.stubEnv('PERSONAL_EMOJI_ENABLED', undefined);
+      const { POST } = await import('@/app/api/personal-emoji/route');
+      const send = async (viewer: string | null) => {
+        const request = new Request('http://localhost/api/personal-emoji', {
+          method: 'POST',
+          body: formOf(textPress()),
+        });
+        const run = () => POST(request);
+        const { status } = await (viewer ? as(viewer, run) : run());
+        return [status, request.bodyUsed];
+      };
+      expect(await send(null)).toEqual([401, false]);
+      expect(await send('anna')).toEqual([404, false]);
+      await nothingTaken();
+      // The same request with the switch on is read, so the test can tell.
+      vi.stubEnv('PERSONAL_EMOJI_ENABLED', '1');
+      expect(await send('anna')).toEqual([200, true]);
     });
 
     it('AC-14 `admin` is for administrators, `1` for every account, and a guest has none', async () => {

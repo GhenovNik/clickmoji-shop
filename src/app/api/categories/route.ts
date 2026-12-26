@@ -6,6 +6,7 @@ import { spanishEdit, validSpanishEdits } from '@/lib/spanish-edit';
 import { requireAdmin } from '@/lib/auth-guards';
 import { freeCategoryPosition, lockCategoryOrder } from '@/lib/services/category-order';
 import { logFailure } from '@/lib/log-failure';
+import { isPersonalPicturePath } from '@/lib/personal-picture-path';
 
 export async function GET(request?: Request) {
   try {
@@ -63,6 +64,13 @@ export async function POST(request: Request) {
             max: AI_INPUT_LIMITS.MAX_PRODUCT_NAME_LENGTH,
           }),
         },
+        { status: 400 }
+      );
+    }
+
+    if (isPersonalPicturePath(imageUrl)) {
+      return NextResponse.json(
+        { error: await apiText(request, 'invalidImageUrl') },
         { status: 400 }
       );
     }

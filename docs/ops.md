@@ -1001,11 +1001,11 @@ A signed-in person makes a picture for an own product, by a name or by a photo. 
 
 `PERSONAL_EMOJI_ENABLED` decides who may make a **new** one. It is read by the server, at each press:
 
-| Value                      | Who                                                   |
-| -------------------------- | ----------------------------------------------------- |
-| absent, or any other value | nobody: a press answers `404` before its body is read |
-| `admin`                    | administrators                                        |
-| `1`                        | every signed-in person; a guest never                 |
+| Value                      | Who                                                                                |
+| -------------------------- | ---------------------------------------------------------------------------------- |
+| absent, or any other value | nobody: a press answers `404`, or `401` without a session, before its body is read |
+| `admin`                    | administrators                                                                     |
+| `1`                        | every signed-in person; a guest never                                              |
 
 In every state the pictures that are there are shown to their owners, a draft of less than 24 hours can be saved, the outcome of an earlier press
 can be asked for, and each deletion takes its pictures along. Picture calls of the other routes do not depend on it, and neither do
