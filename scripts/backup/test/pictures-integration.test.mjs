@@ -286,7 +286,7 @@ const LAWFUL = [
   ],
 ];
 
-describe('the picture budget on real PostgreSQL 17 (AC-6)', { skip: SKIP, concurrency: 5 }, () => {
+describe('the picture budget on real PostgreSQL 17 (AC-6)', { skip: SKIP }, () => {
   let server;
   let base;
   let count = 0;
