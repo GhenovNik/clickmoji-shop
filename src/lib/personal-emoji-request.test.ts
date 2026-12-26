@@ -10,10 +10,13 @@ import {
 } from './personal-picture-path';
 
 const ID = '0b0f1f6e-3c1a-4d38-9d59-2f2f3c1c7a11';
+const OTHER_ID = '6d1c5a52-9a0e-4c57-8f0b-7e0f3f1b2c22';
 type Field = [string, string | Buffer];
+/** The fields in their order; the id comes first when they have none. */
 async function read(...fields: Field[]) {
   const form = new FormData();
-  for (const [name, value] of [['id', ID], ...fields] as Field[]) {
+  const own = fields.some(([name]) => name === 'id');
+  for (const [name, value] of own ? fields : ([['id', ID], ...fields] as Field[])) {
     form.append(name, typeof value === 'string' ? value : new Blob([new Uint8Array(value)]));
   }
   return readPersonalEmojiPress(new Request('http://localhost', { method: 'POST', body: form }));
@@ -58,9 +61,36 @@ describe('the digest of a press (AGE-2098, FR-12)', () => {
     expect(new Set(digests).size).toBe(requests.length);
   });
 
-  it('AC-8 is the same for the same request, in any order of the fields', async () => {
-    const fields: Field[] = [['form', 'photo'], ['categoryId', 'home'], photo('jar')];
-    expect(await digest(...fields)).toBe(await digest(...fields.toReversed()));
+  const BOTH: [string, Field[]][] = [
+    [
+      'text',
+      [
+        ['form', 'text'],
+        ['categoryId', 'home'],
+        ['name', 'jam'],
+      ],
+    ],
+    ['photo', [['form', 'photo'], ['categoryId', 'home'], photo('jar'), ['hint', 'jam']]],
+  ];
+
+  it.each(BOTH)('AC-8 %s: the id is in it, so two presses never look the same', async (_, data) => {
+    const first = await digest(['id', ID], ...data);
+    expect(await digest(['id', OTHER_ID], ...data)).not.toBe(first);
+  });
+
+  it.each(BOTH)('AC-8 %s: one id and one data give one digest in any order', async (_, data) => {
+    const fields: Field[] = [['id', ID], ...data];
+    const first = await digest(...fields);
+    expect(await digest(...fields)).toBe(first);
+    expect(await digest(...fields.toReversed())).toBe(first);
+    expect(await digest(...data, ['id', ID])).toBe(first);
+  });
+
+  it.each(BOTH)('AC-8 %s: an id has one writing, in lower case', async (_, data) => {
+    expect(await read(['id', ID], ...data)).toMatchObject({ callId: ID });
+    for (const id of [ID.toUpperCase(), `${ID.slice(0, -1)}A`, ` ${ID}`, `{${ID}}`]) {
+      expect(await read(['id', id], ...data)).toBe('invalid');
+    }
   });
 
   it('AC-8 a body that is not multipart is refused unread', async () => {

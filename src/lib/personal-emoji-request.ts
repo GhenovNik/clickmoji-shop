@@ -7,11 +7,12 @@ import { readDraftName } from '@/lib/services/product-creation';
 /** One press of «Create», and the same body again when its outcome is asked for. */
 export type PersonalEmojiPress = {
   callId: string;
-  /** The lowercase hexadecimal SHA-256 of everything that was sent. */
+  /** The lowercase hexadecimal SHA-256 of everything that was sent, the id included. */
   digest: string;
   categoryId: string;
 } & ({ form: 'text'; name: string } | { form: 'photo'; hint: string; photo: Buffer });
 
+// Lower case only: an id has one writing, for the digest and for the row.
 const PRESS_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const FIELDS = {
   text: ['id', 'form', 'categoryId', 'name'],
@@ -55,10 +56,12 @@ export async function readPersonalEmojiPress(
   if (!categoryId || !CATEGORY_ID_PATTERN.test(categoryId)) return 'invalid';
 
   // A list as JSON keeps the ends of its values apart, so two different requests never look the same.
+  // The id is in it, so the digests of two presses say nothing about each other (FR-12).
   const digestOf = (words: string | null, photo: Buffer | null) =>
     createHash('sha256')
       .update(
         JSON.stringify([
+          callId,
           form,
           categoryId,
           words,

@@ -477,6 +477,64 @@ describe.skipIf(!url)('a press for a personal picture', { timeout: 30_000 }, () 
       expect(await h.db.personalEmojiAttempt.count()).toBe(1);
     });
 
+    // One id with the same data, then with other data: both routes, by text and by photo.
+    describe.each(['text', 'photo'] as const)('AC-8 one id sent again, by %s', (form) => {
+      const presses = async () => {
+        if (form === 'text') {
+          const fields = textPress();
+          return { fields, others: [{ ...fields, name: 'Quince jam' }] };
+        }
+        const [photo, other] = await Promise.all([
+          photoFile({ width: 300, height: 200 }),
+          photoFile({ width: 300, height: 200, colour: '#3030c0' }),
+        ]);
+        const fields = photoPress(photo, { hint: 'jar' });
+        return {
+          fields,
+          others: [
+            { ...fields, photo: other },
+            { ...fields, hint: 'jars' },
+          ],
+        };
+      };
+
+      it.each([
+        ['generation', press],
+        ['outcome', ask],
+      ] as const)('AC-8 %s: the same data is the same outcome, unpaid', async (_, send) => {
+        const { fields } = await presses();
+        const made = await press('anna', fields);
+        expect([made.status, made.body.picture.state]).toEqual([200, 'draft']);
+        const reversed = Object.fromEntries(Object.entries(fields).toReversed());
+        for (const again of [fields, reversed]) {
+          const { status, body } = await unchanged(() => send('anna', again));
+          expect([status, body]).toEqual([200, made.body]);
+        }
+        expect(google).toHaveBeenCalledTimes(1);
+      });
+
+      it.each([
+        ['generation', press],
+        ['outcome', ask],
+      ] as const)('AC-8 %s: other data is the one refusal, unpaid', async (_, send) => {
+        const { fields, others } = await presses();
+        await press('anna', fields);
+        for (const other of others) {
+          const { status, body } = await unchanged(() => send('anna', other));
+          expect([status, body]).toEqual([409, REFUSED]);
+        }
+        expect(google).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    it('AC-8 the digest that is kept belongs to its id: two presses, one data, two digests', async () => {
+      const first = textPress();
+      await press('anna', first);
+      await press('anna', { ...first, id: randomUUID() });
+      const kept = await h.db.personalEmojiAttempt.findMany({ select: { requestDigest: true } });
+      expect(new Set(kept.map(({ requestDigest }) => requestDigest)).size).toBe(2);
+    });
+
     it('AC-8 one account, one id and another name, hint, photo, form or category', async () => {
       const text = textPress();
       const photo = await photoFile({ width: 300, height: 200 });
