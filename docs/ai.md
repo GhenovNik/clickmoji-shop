@@ -652,14 +652,22 @@ runs on the whole site.**
 This is [Google's own table](https://ai.google.dev/gemini-api/docs/billing#am-i-charged-for-failed-requests) and holds for no other
 provider: there only a refusal for access or quota is free, and every other end costs the full reservation. Nothing is ever released by time.
 
-- **What proves a cost.** Google defines [`totalTokenCount`](https://ai.google.dev/api/generate-content#UsageMetadata) as the sum of prompt,
-  tool, candidates and thoughts. A report of a picture model proves the cost only when all of this holds:
+- **What proves a cost.** [Google's reference](https://ai.google.dev/api/generate-content#UsageMetadata), read on 2026-12-26, says of
+  `totalTokenCount`: "Total token count for the generation request (prompt + tool-use prompt + thoughts + response candidates)". It does not say
+  when a count is left out; in the types of `@google/genai` every count is optional, so each may be missing. A report of a picture model proves
+  the cost only when all of this holds:
   - every count that is present is a safe non-negative integer; the total and a positive prompt count are present;
   - the total equals that sum. Only then a count that is left out is 0. A lower or a higher total proves nothing;
   - what came fits: the candidates have at least the tokens of the returned pictures (1,120 for one of `1K`), and no content has 0 tokens.
 
   Then every part is charged at its own rate, also above the reservation. Anything else is `unknown`; nothing is estimated from a part of a
   report. The rule is the same for all Google picture models, for an error after the answer and for a late answer. Texts keep their own rule.
+
+  An ordinary answer with one picture of `1K`: prompt 80, candidates 1,303, thoughts 433, total 1,816. This example
+  ([google-picture-usage.json](../src/test/google-picture-usage.json)) is **built by us from the documentation, not a recorded answer**. A real
+  `usageMetadata` of a picture of `gemini-nano-banana-2.1`, published by Google or recorded here, is UNKNOWN: the first live picture will show it.
+  A known exception, [measured by others](https://github.com/BerriAI/litellm/pull/52702): AI Studio reports one picture too few when the answer shows a
+  draft picture (a part with `thought: true`). We do not ask for thoughts; such an answer would be `unknown`, at the full reservation.
 
 - **A dead function.** After its two minutes the next taking first records the dead call in full (`image_call_expired`), in a
   transaction of its own, and then takes the place.

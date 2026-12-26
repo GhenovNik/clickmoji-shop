@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { proveImageCallCost } from '@/lib/ai-pricing';
 import { TINY_PNG_BASE64 } from '@/test/emoji-image-fixtures';
+import built from '@/test/google-picture-usage.json';
 import type { ImageCall, ImageCallEnd, Taking } from '@/lib/image-ai-account';
 
 // The door without a database: what is taken, sent and recorded. The account itself is tested on
@@ -341,6 +342,24 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
   it('AC-3 the numbers of 2.1 are 33,720 for the usual picture', async () => {
     await personal();
     expect(ends()).toMatchObject([{ state: 'settled', costMicroUsd: BigInt(33_720) }]);
+  });
+
+  it('AC-3 the example that is built from the documentation of Google is proven', async () => {
+    fake.google.mockResolvedValue(parts(image)(built.usageMetadata));
+    await press('gemini-nano-banana-2.1');
+    // 80 x 1.5, 1303 x 30 and 433 x 7.5.
+    expect(ends()).toMatchObject([{ state: 'settled', costMicroUsd: BigInt(42_458) }]);
+  });
+
+  it.each([
+    'promptTokenCount',
+    'candidatesTokenCount',
+    'thoughtsTokenCount',
+    'totalTokenCount',
+  ] as const)('AC-3 that example without %s proves nothing', async (name) => {
+    fake.google.mockResolvedValue(parts(image)({ ...built.usageMetadata, [name]: undefined }));
+    await press('gemini-nano-banana-2.1');
+    expect(ends()).toMatchObject([{ state: 'unknown' }]);
   });
 });
 
