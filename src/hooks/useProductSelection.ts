@@ -35,6 +35,8 @@ export type Product = {
     imageUrl?: string | null;
     imageTextLocale?: string | null;
     localizedImages?: unknown;
+    /** True for a variant that this person made. */
+    isOwn?: boolean;
   }[];
   category: {
     id: string;
@@ -158,9 +160,14 @@ export function useProductSelection(categoryId: string, familyTarget?: FamilyTar
   });
   const { isLoading: productsLoading, isError: productsError } = productsQuery;
   const visibleProducts = productsQuery.data ?? NO_PRODUCTS;
-  // A family list takes the shared catalogue only; the server refuses a private product too.
+  // A family list takes the shared catalogue only; the server refuses a private product or variant.
   const products = useMemo(
-    () => (familyTarget ? visibleProducts.filter((one) => one.isGlobal) : visibleProducts),
+    () =>
+      familyTarget
+        ? visibleProducts
+            .filter((one) => one.isGlobal)
+            .map((one) => ({ ...one, variants: one.variants?.filter(({ isOwn }) => !isOwn) }))
+        : visibleProducts,
     [familyTarget, visibleProducts]
   );
   const addFamilyItems = useAddFamilyItems(
@@ -293,6 +300,12 @@ export function useProductSelection(categoryId: string, familyTarget?: FamilyTar
     });
   };
 
+  /** A variant that is gone leaves its product picked bare. */
+  const forgetVariant = (variantId: string) =>
+    setSelectedVariants((current) =>
+      Object.fromEntries(Object.entries(current).filter(([, id]) => id !== variantId))
+    );
+
   const toggleFavorite = async (productId: string) => {
     if (!session?.user) {
       alert(t('signInForFavorites'));
@@ -340,12 +353,23 @@ export function useProductSelection(categoryId: string, familyTarget?: FamilyTar
     addPending.current = true;
     setAdding(true);
 
+    // An own variant may have been picked before the page was opened for a family list.
+    const closedVariants = new Set(
+      familyTarget
+        ? visibleProducts.flatMap(({ variants = [] }) =>
+            variants.filter(({ isOwn }) => isOwn).map(({ id }) => id)
+          )
+        : []
+    );
     const selectedItems = products
       .filter((product) => selectedProducts.has(product.id))
-      .map((product) => ({
-        productId: product.id,
-        variantId: selectedVariants[product.id] || null,
-      }));
+      .map((product) => {
+        const variantId = selectedVariants[product.id] || null;
+        return {
+          productId: product.id,
+          variantId: variantId && closedVariants.has(variantId) ? null : variantId,
+        };
+      });
 
     try {
       // This endpoint commits the entire validated batch or none of it.
@@ -382,6 +406,7 @@ export function useProductSelection(categoryId: string, familyTarget?: FamilyTar
     addError,
     toggleProduct,
     selectVariant,
+    forgetVariant,
     toggleFavorite,
     toggleVariantFavorite,
     addToList,
