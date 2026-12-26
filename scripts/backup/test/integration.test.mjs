@@ -31,7 +31,8 @@ import {
 } from '../constants.mjs';
 import { PICTURE_TABLES } from '../picture-calls.mjs';
 import { RETENTION_TABLES } from '../retention-tables.mjs';
-import { startContainer } from './containers.mjs';
+import { ownerArgs, ownerNumber } from '../ownership.mjs';
+import { removeByNumber, startContainer } from './containers.mjs';
 import { HERE, listCopies, lockIsFree, makeSandbox, readStatus, seedBackups } from './helpers.mjs';
 
 const enabled = process.env.CLICKMOJI_BACKUP_INTEGRATION === '1';
@@ -121,7 +122,7 @@ describe(
   { skip: !dockerUp && 'set CLICKMOJI_BACKUP_INTEGRATION=1 and start Docker' },
   () => {
     const sandbox = makeSandbox();
-    // Scope observation and emergency cleanup to this suite's bind mounts.
+    // Scope observation to this suite's bind mounts. Nothing is removed because of them.
     const sandboxComponent = '/' + path.basename(sandbox.root) + '/';
     const toolContainers = (step) =>
       namedToolContainers(step).filter((name) => {
@@ -821,6 +822,7 @@ describe(
       // session is rolled back only after the run has ended.
       let holder = null;
       let child = null;
+      const failures = [];
       try {
         holder = spawn(
           'docker',
@@ -901,6 +903,8 @@ describe(
         );
         assert.doesNotMatch(`${output}${readStatus(sandbox)}`, new RegExp(password));
         assert.match(readStatus(sandbox), /\tfailed\tсбой: прервано\n$/);
+      } catch (error) {
+        failures.push(error);
       } finally {
         // Runs on success, assertion failure and timeout alike: nothing started here may outlive it.
         if (child && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
@@ -911,8 +915,16 @@ describe(
             holder.kill('SIGKILL');
           }
         }
-        for (const name of toolContainers()) docker(['rm', '-f', '-v', name]);
+        // Only a container whose number the stopped run has left in its ledger.
+        try {
+          for (const entry of new Ledger(sandbox.backupDir).entries()) removeByNumber(entry);
+        } catch (error) {
+          failures.push(error);
+        }
       }
+      if (failures.length > 1)
+        throw new AggregateError(failures, failures.map(({ message }) => message).join('; '));
+      if (failures.length === 1) throw failures[0];
     });
 
     it('the cleanup fallback removes a tree the host cannot delete, with its container proven gone', async () => {
@@ -926,6 +938,7 @@ describe(
       const made = docker([
         'run',
         '--rm',
+        ...ownerArgs(ownerNumber()),
         '--entrypoint',
         '/bin/sh',
         '--mount',

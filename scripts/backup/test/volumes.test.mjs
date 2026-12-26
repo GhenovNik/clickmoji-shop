@@ -7,11 +7,13 @@
 // there. Exactly those must be gone. The numbers are printed beside.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
-import { EXIT, LEDGER_NAME } from '../constants.mjs';
-import { listCopies, makeSandbox } from './helpers.mjs';
+import { EXIT, LEDGER_NAME, MESSAGES, POSTGRES_BASE_IMAGE } from '../constants.mjs';
+import { ownerArgs, ownerNumber } from '../ownership.mjs';
+import { removeOwned } from './containers.mjs';
+import { listCopies, makeSandbox, readStatus } from './helpers.mjs';
 import { execute, SKIP, startPostgres } from './real-postgres.mjs';
 
 const TIMEOUT_MS = 15_000;
@@ -44,7 +46,7 @@ describe('no anonymous volume outlives its container', { skip: SKIP, timeout: 90
   let earlier;
   const groups = []; // the runs of the backup, each a process group of its own
   const file = (name) => path.join(sandbox.root, name);
-  // [{ id, name, volumes }] of every container made through the stand-in.
+  // [{ id, name, number, volumes }] of every container made through the stand-in, the number as it was sent.
   const made = () =>
     !existsSync(file('made'))
       ? []
@@ -52,7 +54,7 @@ describe('no anonymous volume outlives its container', { skip: SKIP, timeout: 90
           .split('\n')
           .filter(Boolean)
           .map((line) => line.trim().split(' '))
-          .map(([id, name, ...own]) => ({ id, name: name.slice(1), volumes: own }));
+          .map(([number, id, name, ...own]) => ({ id, name: name.slice(1), number, volumes: own }));
   const madeStep = (step) =>
     made().find(({ name }) => name.startsWith(`clickmoji-backup-${step}-`));
 
@@ -65,7 +67,8 @@ describe('no anonymous volume outlives its container', { skip: SKIP, timeout: 90
       `#!/bin/sh
 case "$1" in create|run) ;; port) [ ! -e '${file('no-port')}' ] || exit 1; exec docker "$@" ;; *) exec docker "$@" ;; esac
 id=$(docker "$@") || exit $?
-docker inspect -f '{{.Id}} {{.Name}}{{range .Mounts}}{{if eq .Type "volume"}} {{.Name}}{{end}}{{end}}' "$id" >> '${file('made')}'
+for arg; do case "$arg" in clickmoji.owner=*) number=\${arg#*=} ;; esac; done
+docker inspect -f "$number "'{{.Id}} {{.Name}}{{range .Mounts}}{{if eq .Type "volume"}} {{.Name}}{{end}}{{end}}' "$id" >> '${file('made')}'
 case "$*" in *clickmoji-backup-dump-*) [ ! -e '${file('late')}' ] || exec sleep 120 ;; esac
 echo "$id"
 `,
@@ -77,9 +80,16 @@ echo "$id"
   afterEach(async () => {
     for (const child of groups.splice(0)) killGroup(child);
     const there = new Set(await docker('ps', '-aq', '--no-trunc'));
-    const left = made().filter(({ id }) => there.has(id));
-    for (const { id } of left) await execute('docker', ['rm', '-f', '-v', id]);
+    const errors = [];
+    for (const container of made().filter(({ id }) => there.has(id))) {
+      try {
+        removeOwned(container);
+      } catch (error) {
+        errors.push(error.message);
+      }
+    }
     sandbox.cleanup();
+    assert.deepEqual(errors, []);
   });
 
   // The volumes that were seen are gone. The daemon removes a container with --rm on its own, a moment later.
@@ -205,6 +215,48 @@ echo "$id"
         const { status, output } = await next.done;
         assert.equal(status, EXIT.ok, output);
       });
+      await nothingLeft(t, 3);
+    });
+
+    // Somebody else's container, with the name that the ledger of an earlier run holds. It has the label of
+    // another number, so this test can prove it its own and remove it at the end.
+    it('and the volume of a container that is not proven ours stays, whatever its name is', async (t) => {
+      const name = `clickmoji-backup-dump-${ownerNumber().slice(0, 12)}`;
+      const number = ownerNumber();
+      const run = ['run', '-d', '--rm', '--name', name, ...ownerArgs(number)];
+      const image = [POSTGRES_BASE_IMAGE, 'sleep', '600'];
+      const result = await execute(bin, [...run, '--entrypoint', '', ...image]);
+      assert.equal(result.status, 0, result.stderr);
+      const [foreign] = made();
+      const [volume] = foreign.volumes;
+      assert.ok(volume);
+      const there = async () => {
+        assert.deepEqual(await docker('ps', '-q', '--no-trunc', '--filter', `name=^${name}$`), [
+          foreign.id,
+        ]);
+        assert.ok((await volumes()).includes(volume), 'its volume is there');
+      };
+      mkdirSync(sandbox.backupDir, { recursive: true, mode: 0o700 });
+      for (const [numbers, why] of [
+        [{ [name]: ownerNumber() }, 'не доказано, что он наш'],
+        [{}, 'старая запись без номера'],
+      ]) {
+        const ledger = { containers: [name], states: { [name]: 'exists' }, numbers };
+        writeFileSync(path.join(sandbox.backupDir, LEDGER_NAME), JSON.stringify(ledger));
+        const { status, output } = await start().done;
+        assert.equal(status, EXIT.failed);
+        for (const text of [output, readStatus(sandbox)])
+          assert.ok(text.includes(`${MESSAGES.containers}: ${name} (${why})`), text);
+        const kept = JSON.parse(readFileSync(path.join(sandbox.backupDir, LEDGER_NAME), 'utf8'));
+        assert.deepEqual(kept.containers, [name]);
+        await there();
+      }
+      assert.equal(made().length, 1, 'no run started a container');
+      removeOwned(foreign);
+      await nothingLeft(t, 1);
+      // With the name free, the entry is proven gone and the next run makes its copy.
+      const { status, output } = await start().done;
+      assert.equal(status, EXIT.ok, output);
       await nothingLeft(t, 3);
     });
   });

@@ -658,7 +658,8 @@ async function executeBackup({
 
 // Containers a previous run recorded and could not clear. Each is reconciled from the state the
 // ledger holds for it, and must be cleared; until all are, this run does nothing else. A name that is
-// still pending (its create was never seen) stays, and so does this run.
+// still pending (its create was never seen) stays, and so does this run. The same for a container that is
+// not proven ours, which nothing here removes: every one of them is looked at, so that all are named.
 async function recoverContainers(docker, ledger) {
   let entries;
   try {
@@ -667,10 +668,9 @@ async function recoverContainers(docker, ledger) {
     if (error instanceof LedgerError) throw new StepError('containers', EXIT.failed);
     throw error;
   }
-  for (const { name, state } of entries) {
-    if (!(await docker.reconcileRecorded(name, state)))
-      throw new StepError('containers', EXIT.failed);
-  }
+  let clear = true;
+  for (const entry of entries) clear = (await docker.reconcileRecorded(entry)) && clear;
+  if (!clear) throw new StepError('containers', EXIT.failed);
 }
 
 // Every entry of the directory except the ownership marker.
@@ -715,6 +715,13 @@ export async function removeTemp(tempDir, docker, remove = hostRemove) {
   removeQuietly(path.join(tempDir, TEMP_MARKER), remove);
   removeQuietly(tempDir, remove);
   return !existsSync(tempDir);
+}
+
+// Names the containers that are not cleared, and why: a person may have to look at them.
+function containersFailure(docker) {
+  const left = docker.leftBehind();
+  const detail = left ? `${MESSAGES.containers}: ${left}` : undefined;
+  return { ok: false, key: 'containers', exit: EXIT.failed, detail };
 }
 
 function classify(error) {
@@ -842,7 +849,7 @@ export async function runBackup({
   }
   if (!containersGone) {
     await releaseQuietly(lock);
-    return report(config, now, { ok: false, key: 'containers', exit: EXIT.failed }, saved);
+    return report(config, now, containersFailure(docker), saved);
   }
 
   let removed = true;
@@ -868,8 +875,7 @@ export async function runBackup({
     }
   }
   await releaseQuietly(lock);
-  if (!allGone)
-    return report(config, now, { ok: false, key: 'containers', exit: EXIT.failed }, saved);
+  if (!allGone) return report(config, now, containersFailure(docker), saved);
   if (!removed) {
     // Plaintext left on disk is reported even when the copy itself succeeded.
     result = { ok: false, key: 'cleanup', exit: EXIT.failed };

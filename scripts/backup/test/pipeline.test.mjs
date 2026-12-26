@@ -1797,7 +1797,10 @@ describe('a zero exit does not prove that the container is gone (B1a)', () => {
       assert.equal(readFileSync(path.join(sandbox.backupDir, name), 'utf8'), before[i])
     );
     assert.equal(ledgerNames().length, 1, 'the ledger keeps the dump container');
-    assert.equal(readStatus(sandbox).trim().split('\t')[2], MESSAGES.containers);
+    assert.equal(
+      readStatus(sandbox).trim().split('\t')[2],
+      `${MESSAGES.containers}: ${ledgerNames()[0]} (нет ясного ответа docker)`
+    );
   });
 
   it('the next run proves that container gone before anything else, then completes', async () => {
@@ -1805,18 +1808,20 @@ describe('a zero exit does not prove that the container is gone (B1a)', () => {
     await runWithFake(sandbox, db, { FAKE_DOCKER_PS: 'fail' });
     const [leftover] = ledgerNames();
     assert.ok(leftover, 'a name is recorded');
+    const number = JSON.parse(readFileSync(ledgerPath(), 'utf8')).numbers[leftover];
 
     const from = readDockerLog(sandbox).length;
     const next = await runWithFake(sandbox, db);
     assert.equal(next.ok, true);
     const later = readDockerLog(sandbox).slice(from);
-    const removal = later.findIndex(
-      (call) => call.argv[0] === 'rm' && call.argv.includes(leftover)
-    );
-    const firstRun = later.findIndex((call) => call.argv[0] === 'create');
+    // It ended by itself, so there is nothing to remove. Neither its number nor its name is listed.
+    const looks = later.filter((call) => call.argv[0] === 'ps').slice(0, 2);
+    const [byNumber, byName] = looks.map((call) => call.argv[call.argv.indexOf('--filter') + 1]);
+    assert.equal(byNumber, `label=clickmoji.owner=${number}`);
+    assert.equal(byName, `name=^${leftover}$`);
     assert.ok(
-      removal >= 0 && removal < firstRun,
-      'the leftover is removed before any container starts'
+      later.indexOf(looks[1]) < later.findIndex((call) => call.argv[0] === 'create'),
+      'the leftover is proven gone before any container starts'
     );
     assert.deepEqual(ledgerNames(), [], 'ledger cleared once absence is proven');
   });
@@ -1860,9 +1865,7 @@ describe('the cleanup fallback is a tracked container too (B1b)', () => {
       const next = await runWithFake(sandbox, db, {}, LATER);
       assert.equal(next.ok, true, 'the next run completes once the leftover is gone');
       const later = readDockerLog(sandbox).slice(from);
-      const removal = later.findIndex(
-        (call) => call.argv[0] === 'rm' && call.argv.includes(leftover)
-      );
+      const removal = later.findIndex((call) => call.argv[0] === 'rm' && call.target === leftover);
       const firstRun = later.findIndex((call) => call.argv[0] === 'create');
       assert.ok(removal >= 0 && removal < firstRun, 'removed before any container starts');
       assert.deepEqual(containersLeft(sandbox), []);
@@ -2153,7 +2156,7 @@ describe('a create whose answer is pending is never cleared by an empty listing 
         );
         const later = callsFrom(from);
         const removal = later.findIndex(
-          (call) => call.argv[0] === 'rm' && call.argv.includes(pending.name)
+          (call) => call.argv[0] === 'rm' && call.target === pending.name
         );
         const firstCreate = later.findIndex((call) => call.argv[0] === 'create');
         assert.ok(

@@ -8,6 +8,17 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DOCKER_TIMEOUT_MS, TEMP_MARKER, TOOLS_IMAGE } from './constants.mjs';
 import { LIBPQ_ENV_NAMES } from './config.mjs';
+import {
+  FULL_ID,
+  listNamedArgs,
+  listOwnedArgs,
+  ownerArgs,
+  ownerNumber,
+  parseIds,
+  provesOwner,
+  readOwnerArgs,
+  removeArgs,
+} from './ownership.mjs';
 
 export const CONTAINER_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -49,23 +60,10 @@ export const buildImageArgs = () => [
   CONTAINER_DIR,
 ];
 
-// Names of containers, all states, matching exactly `name`. Empty output means no container.
-export const listNamedArgs = (name) => [
-  'ps',
-  '-a',
-  '--filter',
-  `name=^${name}$`,
-  '--format',
-  '{{.Names}}',
-];
-// `-v` takes the anonymous volume of the PostgreSQL image too. `--rm` does so by itself only for a
-// container that has run to its end, not when it was only created or this command comes first.
-// Docker removes no named volume with it.
-export const removeArgs = (name) => ['rm', '-f', '-v', name];
 // The container is created first (`create`, bounded) and only then started (`start -a`, which
 // runs for as long as the step takes). Splitting the two gives a point at which the daemon is
 // known to hold the container: once `create` has exited 0.
-export const startArgs = (name) => ['start', '-a', name];
+export const startArgs = (id) => ['start', '-a', id];
 
 export function dumpArgs({ name, workDir }) {
   return [
@@ -150,8 +148,25 @@ const nameOf = (args) => (args.includes('--name') ? args[args.indexOf('--name') 
 // What the daemon is known to hold for a container name, as recorded in the ledger:
 //   pending  - a create was sent and its outcome is not known. The daemon may still create it,
 //              at any later time. Only seeing it in a listing settles that.
-//   exists   - creation succeeded or the daemon listed the container by name.
+//   exists   - creation succeeded or the daemon listed the container.
 // An empty listing alone never settles a pending create.
+//
+// What a look at the daemon says about a recorded container:
+//   ours     - one container has its number, and the label of that id was read back. Only this is removed.
+//   absent   - the daemon answered: none has the number, and none has the name.
+//   foreign  - one that is not proven ours has the name, or its label is not the number, or more than one
+//              has the number. It is neither our container nor its absence: nothing is removed or cleared.
+//   numberless - one has the name of an entry of an older ledger, which has no number. Never removed.
+//   unknown  - no answer, or one that cannot be read.
+const LEFT = {
+  ours: 'удаление не подтверждено',
+  absent: 'создание без ответа, контейнера пока нет',
+  foreign: 'не доказано, что он наш',
+  numberless: 'старая запись без номера',
+  unknown: 'нет ясного ответа docker',
+};
+// A container with --rm can go between the listing and the reading of its label: look again.
+const LOOKS = 3;
 
 // Runs docker with the libpq variables in its environment. Variables from the caller's own
 // environment with the same names are removed first, so only the configured source is used.
@@ -172,7 +187,8 @@ export class DockerRunner {
     );
     this.env = { ...inherited, ...containerEnv };
     this.children = new Map(); // tracked child -> { signalled, closed }
-    this.containers = new Map(); // name -> pending or exists, for names not yet cleared
+    this.containers = new Map(); // name -> { state, number }, for names not yet cleared
+    this.left = new Map(); // name -> why it stays, of the last look
     this.aborted = false;
     this.shutdownPromise = null;
     this.ledger = null; // set by the pipeline once the lock is held
@@ -245,63 +261,100 @@ export class DockerRunner {
     return result;
   }
 
-  // The daemon's answer about a name: 'present' when listed, 'absent' when the daemon answered
-  // with an empty listing, 'unknown' when it did not answer or failed.
-  async #observe(name) {
-    const result = await this.#spawnOnce(listNamedArgs(name), {
-      timeoutMs: this.timeoutMs,
-      capture: true,
-    });
-    if (result.code !== 0) return 'unknown';
-    return result.stdout.trim() === '' ? 'absent' : 'present';
+  // The full ids that match, or null when the daemon did not answer or the answer cannot be read.
+  async #ids(args) {
+    const result = await this.#spawnOnce(args, { timeoutMs: this.timeoutMs, capture: true });
+    return result.code === 0 ? parseIds(result.stdout) : null;
+  }
+
+  // { seen, id }: what the daemon holds for a recorded container (see above). The id only for `ours`.
+  async #observe(name, number) {
+    for (let look = 0; look < LOOKS; look += 1) {
+      let ids = number ? await this.#ids(listOwnedArgs(number)) : [];
+      if (ids?.length === 0) ids = await this.#ids(listNamedArgs(name));
+      if (ids === null) return { seen: 'unknown' };
+      if (ids.length === 0) return { seen: 'absent' };
+      if (!number) return { seen: 'numberless' };
+      if (ids.length > 1) return { seen: 'foreign' };
+      const [id] = ids;
+      const label = await this.#spawnOnce(readOwnerArgs(id), {
+        timeoutMs: this.timeoutMs,
+        capture: true,
+      });
+      if (label.timedOut) return { seen: 'unknown' };
+      if (label.code === 0)
+        return provesOwner(label.stdout, id, number) ? { seen: 'ours', id } : { seen: 'foreign' };
+    }
+    return { seen: 'unknown' };
   }
 
   #setState(name, state) {
     this.ledger?.setState(name, state); // durable first; throws when the ledger cannot be written
-    this.containers.set(name, state);
+    this.containers.get(name).state = state;
   }
 
-  // Clears a name only after it has existed and is now proven absent. A pending create may still
-  // land, so leave its record alone until the daemon lists it. Container removal is followed by
-  // a fresh listing, which is the proof; the removal itself is never the proof.
+  // One look, with what it settles: a container that was seen has been created. For an entry without a
+  // number the name is all there is, so a container of that name counts as seen, as it always did.
+  async #look(name) {
+    const look = await this.#observe(name, this.containers.get(name).number);
+    if (look.seen === 'ours' || look.seen === 'numberless') this.#setState(name, 'exists');
+    this.left.set(name, LEFT[look.seen]);
+    return look;
+  }
+
+  // Clears a name only after its container has existed and is now proven absent. A pending create may
+  // still land, so leave its record alone until the daemon lists it. Only a container that is proven ours
+  // is removed, by its id. A fresh look follows, which is the proof; the removal itself is never the proof.
   // Returns true only when the name is cleared.
   async #reconcile(name) {
-    const first = await this.#observe(name);
-    if (first === 'present') this.#setState(name, 'exists');
-    if (this.containers.get(name) === 'pending') return false;
-    await this.#spawnOnce(removeArgs(name), { timeoutMs: this.timeoutMs });
-    const seen = await this.#observe(name);
-    if (seen === 'present') this.#setState(name, 'exists');
-    if (seen !== 'absent') return false;
+    const { id } = await this.#look(name); // only of a container that is proven ours
+    if (this.containers.get(name).state === 'pending') return false;
+    if (id) await this.#spawnOnce(removeArgs(id), { timeoutMs: this.timeoutMs });
+    if ((await this.#look(name)).seen !== 'absent') return false;
     try {
       this.ledger?.remove(name);
     } catch {
       return false;
     }
     this.containers.delete(name);
+    this.left.delete(name);
     return true;
   }
 
-  // Never throws: any failure keeps the name.
+  // The recorded containers that are not cleared, for a person: `name (why)`, ...
+  leftBehind() {
+    return [...this.containers.keys()]
+      .map((name) => `${name} (${this.left.get(name) ?? 'запись не снята'})`)
+      .join(', ');
+  }
+
+  // Never throws: any failure keeps the name. The end of a step and a stop may work on one name at the same
+  // time. What the other one has cleared is cleared.
   async #reconcileSafely(name) {
     try {
       return await this.#reconcile(name);
     } catch {
-      return false;
+      return !this.containers.has(name);
     }
   }
 
-  // create (bounded) -> start -a (unbounded) -> reconcile. The identity is recorded before create.
+  // create (bounded) -> start -a (unbounded) -> reconcile. The identity, the name and the number that
+  // the label of the container gets, is recorded before create. The container is started by the id that
+  // create has answered.
   // `boundedStart` is for the cleanup step only: it is a short removal, and once its create has exited 0
   // the container is known to exist, so a start that does not finish is killed and the container removed.
   async #container(createArgs, { afterAbort = false, boundedStart = false } = {}) {
     const name = nameOf(createArgs);
-    this.ledger?.add(name); // durable before the daemon can know about the container
-    this.containers.set(name, 'pending');
-    const created = await this.#spawnOnce(createArgs, {
+    const number = ownerNumber();
+    this.ledger?.add(name, number); // durable before the daemon can know about the container
+    this.containers.set(name, { state: 'pending', number });
+    const [create, ...options] = createArgs;
+    const created = await this.#spawnOnce([create, ...ownerArgs(number), ...options], {
       timeoutMs: this.timeoutMs,
       tracked: true,
+      capture: true,
     });
+    const id = created.stdout.trim();
     if (created.code === 0) {
       this.#setState(name, 'exists');
     }
@@ -313,7 +366,9 @@ export class DockerRunner {
       // A stop arrived while the create was in flight: the container is known, so it is removed.
       return { code: 130, absent: await this.#reconcileSafely(name) };
     }
-    const started = await this.#spawnOnce(startArgs(name), {
+    // An answer that is no id: the container is looked for by its number and removed, never started.
+    if (!FULL_ID.test(id)) return { code: 1, absent: await this.#reconcileSafely(name) };
+    const started = await this.#spawnOnce(startArgs(id), {
       tracked: true,
       timeoutMs: boundedStart ? this.timeoutMs : null,
     });
@@ -334,9 +389,9 @@ export class DockerRunner {
     return this.#container(createArgs, { afterAbort: true, boundedStart: true });
   }
 
-  // A name recorded by an earlier run, with the state the ledger holds for it.
-  async reconcileRecorded(name, state) {
-    this.containers.set(name, state);
+  // An entry recorded by an earlier run, as the ledger holds it.
+  async reconcileRecorded({ name, state, number }) {
+    this.containers.set(name, { state, number });
     return this.#reconcileSafely(name);
   }
 
@@ -356,7 +411,7 @@ export class DockerRunner {
 
   // Order matters. SIGTERM to the start client is forwarded to its container, whose PID 1 is a
   // shell that ignores it while a child (pg_dump) is blocked: the client then never closes. So no
-  // step waits on a client without a bound, and containers are removed by name before the last wait.
+  // step waits on a client without a bound, and containers are removed before the last wait.
   async stopChildren() {
     await this.#closed(STOP_GRACE_MS);
     if (this.children.size > 0) await this.settle();

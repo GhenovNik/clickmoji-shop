@@ -253,6 +253,27 @@ Verified production backups run via `npm run db:backup:verified` (`node scripts/
   - **Missing metadata:** if a `clickmoji-<UTC>.dump` or `.dump.age` has neither a final record nor a matching staged record, including when all of `meta/` is gone, the job exits 1 before dumping or rotating. The status and CLI report `сбой: у файла копии нет подтверждённых метаданных…`. Keep the files and restore the original records from a trusted source; do not manufacture records from the remaining dumps. A previous version that uses the same writer lock but predates this check can still delete such dumps. Do not run it to clear the error.
   - **A clock that went back:** the newest copy is found by the time in its name. When the new copy would not be later than every copy that is there (whole seconds), the run stops with `сбой: время новой копии не позже уже сделанной…`, before the dump and again before the publication, and publishes and removes nothing. Correct the clock of the computer and run the job again. When it is an existing copy that has a time in the future, do not rename or delete it: the curator decides.
   - **The newest copy is gone, its record is not:** the run stops before the dump with `сбой: есть запись о более новой копии…`, because an older copy would hide a loss. Put the file back from a trusted source. When it cannot be found, the curator decides; the record is the only trace of the copy.
+  - **A container that the run does not clear:** the run stops with `сбой: не удалось подтвердить остановку контейнера: <name> (<reason>)`. The entry stays in `backups/.backup.ledger`, and no later run starts a container or publishes until it is cleared. Every container of the backup has the label `clickmoji.owner` with a random number, which is in the ledger before the container is asked for. The job removes a container, together with its anonymous volume, only when the label of that full id holds the recorded number. A name alone proves nothing.
+    - `не доказано, что он наш`: a container has the name but not the number, or several have the number. `старая запись без номера`: the entry was written by an earlier version, so nothing can prove whose container has that name. The job never removes either of them.
+    - `удаление не подтверждено`, `нет ясного ответа docker`: Docker did not remove or did not answer. Check that Docker runs, then start the job again.
+    - `создание без ответа, контейнера пока нет`: Docker never answered the request, so the container may still appear. The next run removes it when it does. An empty list is no proof, and the job never clears this entry by itself.
+
+    For the first two reasons, and for the last one when it does not go away:
+    1. Start no backup and remove nothing: no `docker rm`, no `docker volume rm`, no `prune`, no edit of `.backup.ledger`.
+    2. Look at the ledger and at the container. Put the name of the message in `NAME`. These commands only read. Do not run `docker inspect` without `--format`: it prints the environment of the container, which can hold the address of the database.
+
+       ```bash
+       NAME='<name of the message>'
+       cat ~/Projects/clickmoji-shop/backups/.backup.ledger
+       docker ps -a --no-trunc --filter "name=^${NAME}$" --format '{{.ID}} {{.Names}} {{.Image}} {{.CreatedAt}} {{.Status}}'
+       docker ps -a --no-trunc --filter "label=clickmoji.owner" --format '{{.ID}} {{.Names}} {{.Label "clickmoji.owner"}}'
+       docker inspect --type container --format '{{.Id}} {{json .Config.Labels}} {{json .Mounts}}' "$NAME"
+       ```
+
+    3. Look at every volume that `Mounts` shows: `docker volume inspect <volume>`, and `docker ps -a --no-trunc --filter volume=<volume>` for who else uses it.
+    4. Give the curator the message and the four answers. **The curator decides** whose container it is, whether it and its volume may go, and what happens to the entry. Until then everything stays.
+    5. When the container is gone or has another name, start the job again. It clears an entry whose container has been seen. An entry that says `создание без ответа` stays, and the curator decides about it too.
+
   - **Warning:** Never run `git clean -x` (or `git clean -fdx`) in the main checkout and never delete `backups/`, or all retained copies and their `meta/` records will be lost.
 
 - **Settings, modes, and step-by-step cutover to production:**

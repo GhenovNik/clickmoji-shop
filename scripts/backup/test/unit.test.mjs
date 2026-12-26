@@ -1113,26 +1113,34 @@ describe('the ledger reads an older name-only file as pending (round 6)', () => 
     try {
       const name = 'clickmoji-backup-dump-0123456789ab';
       writeFileSync(path.join(dir, '.backup.ledger'), JSON.stringify({ containers: [name] }));
-      assert.deepEqual(new Ledger(dir).entries(), [{ name, state: 'pending' }]);
+      assert.deepEqual(new Ledger(dir).entries(), [{ name, state: 'pending', number: null }]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it('states are written with the names, and an unknown state fails closed', () => {
+  it('states and numbers are written with the names, and an unknown state fails closed', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'clickmoji-ledger-'));
     try {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       const ledger = new Ledger(dir);
       const name = 'clickmoji-backup-dump-0123456789ab';
-      ledger.add(name);
+      const number = '0f'.repeat(16);
+      ledger.add(name, number);
       ledger.setState(name, 'exists');
-      assert.deepEqual(ledger.entries(), [{ name, state: 'exists' }]);
+      assert.deepEqual(ledger.entries(), [{ name, state: 'exists', number }]);
       writeFileSync(
         path.join(dir, '.backup.ledger'),
         JSON.stringify({ containers: [name], states: { [name]: 'gone' } })
       );
       assert.throws(() => ledger.entries(), LedgerError);
+      for (const numbers of [[], { [name]: 'x' }, { [name]: 7 }]) {
+        writeFileSync(
+          path.join(dir, '.backup.ledger'),
+          JSON.stringify({ containers: [name], numbers })
+        );
+        assert.throws(() => ledger.entries(), LedgerError);
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
