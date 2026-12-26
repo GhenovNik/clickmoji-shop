@@ -29,6 +29,7 @@ await withDisposablePostgres(
           ? files
           : [
               'src/lib/personal-emoji.integration.test.ts',
+              'src/lib/personal-emoji-early.integration.test.ts',
               'src/lib/personal-emoji-saved.integration.test.ts',
               'src/lib/personal-emoji-tools.integration.test.ts',
             ]),

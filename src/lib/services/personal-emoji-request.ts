@@ -19,7 +19,7 @@ import {
 import { PHOTO_ISSUE_STATUS, type PhotoIssue } from '@/lib/avatar-photo-format';
 import { photoForModel } from '@/lib/avatar-photo-image';
 import { guestRefusal } from '@/lib/guest-refusal';
-import { type PersonalDraft, personalAllowance } from '@/lib/image-ai-account';
+import { isOpenCallOf, type PersonalDraft, personalAllowance } from '@/lib/image-ai-account';
 import { runImageAiCall } from '@/lib/image-ai-call';
 import { logFailure } from '@/lib/log-failure';
 import {
@@ -187,7 +187,51 @@ export const answerOutcome = (request: Request) =>
     return outcomeAnswer(outcome, say);
   });
 
-/** One press of «Create», by a name or by a photo. */
+/**
+ * Everything between the id of a press and the money, in the order of FR-12: the refusal, or what the
+ * call needs. `answerPress` asks for the id again after every end of this function.
+ */
+async function preparePress(
+  press: PersonalEmojiPress,
+  userId: string,
+  locale: Locale,
+  say: Answers
+): Promise<Response | { referenceJpeg?: string }> {
+  await forgetExpiredDrafts();
+
+  let referenceJpeg: string | undefined;
+  if (press.form === 'photo') {
+    const photo = await photoForModel(press.photo);
+    if ('issue' in photo) return say.photo(photo.issue);
+    referenceJpeg = photo.jpeg.toString('base64');
+  }
+  if (!(await prisma.category.count({ where: { id: press.categoryId } }))) {
+    return say.noCategory();
+  }
+  const limit = await checkRateLimit({
+    key: `ai:personal-emoji:${userId}`,
+    limit: 20,
+    windowMs: 60 * 60 * 1000,
+  });
+  if (!limit.allowed) return rateLimitResponse(limit.resetAt, locale);
+  if (!process.env.GOOGLE_GENAI_API_KEY?.trim()) {
+    return say.refuse(503, 'personal_google_unavailable', say.text('googleUnavailable'));
+  }
+  if (press.form === 'text') {
+    const cards = await exactCards(press.name, userId, locale);
+    if (!cards) return say.searchFailed();
+    if (cards.length > 0) return say.exactCard(cards);
+  }
+  return { referenceJpeg };
+}
+
+/**
+ * One press of «Create», by a name or by a photo.
+ *
+ * The first press with this id may be accepted at any moment after the first question about it. So
+ * whatever ends this one before a call of its own, a refusal or an error, the outcome of the id comes
+ * first (FR-12).
+ */
 export const answerPress = (request: Request) =>
   safely(request, 'requestFailed', async (locale, say) => {
     const guard = await requireUser();
@@ -206,37 +250,30 @@ export const answerPress = (request: Request) =>
       if (outcome === 'unknown') return null;
       return outcome === 'refused' ? say.invalidPress() : outcomeAnswer(outcome, say);
     };
+    /** After an error. A second one does not take the place of the first. */
+    const knownInSpite = () =>
+      known().catch((error) => {
+        logFailure('The outcome of a press was not read:', error);
+        return null;
+      });
     const before = await known();
     if (before) return before;
-    await forgetExpiredDrafts();
 
-    let referenceJpeg: string | undefined;
-    if (press.form === 'photo') {
-      const photo = await photoForModel(press.photo);
-      if ('issue' in photo) return say.photo(photo.issue);
-      referenceJpeg = photo.jpeg.toString('base64');
+    let prepared: Awaited<ReturnType<typeof preparePress>>;
+    try {
+      prepared = await preparePress(press, user.id, locale, say);
+    } catch (error) {
+      const outcome = await knownInSpite();
+      if (!outcome) throw error;
+      logFailure('Personal picture request failed:', error);
+      return outcome;
     }
-    if (!(await prisma.category.count({ where: { id: press.categoryId } }))) {
-      return say.noCategory();
-    }
-    const limit = await checkRateLimit({
-      key: `ai:personal-emoji:${user.id}`,
-      limit: 20,
-      windowMs: 60 * 60 * 1000,
-    });
-    // The first press with this id may have been accepted since: then its outcome is the answer.
-    if (!limit.allowed) return (await known()) ?? rateLimitResponse(limit.resetAt, locale);
-    if (!process.env.GOOGLE_GENAI_API_KEY?.trim()) {
-      return say.refuse(503, 'personal_google_unavailable', say.text('googleUnavailable'));
-    }
-    if (press.form === 'text') {
-      const cards = await exactCards(press.name, user.id, locale);
-      if (!cards) return say.searchFailed();
-      if (cards.length > 0) return say.exactCard(cards);
-    }
+    if (prepared instanceof Response) return (await known()) ?? prepared;
+    const { referenceJpeg } = prepared;
 
     let refused: Response | undefined;
     let taken = false;
+    let inDoubt: string | undefined;
     try {
       const words = press.form === 'text' ? press.name : press.hint;
       const made = await runImageAiCall(
@@ -253,6 +290,9 @@ export const answerPress = (request: Request) =>
               source: press.form,
               bytes: await personalDraftImage(imageBuffer),
             }),
+            inDoubt: (insertedBy) => {
+              inDoubt = insertedBy;
+            },
           },
           beforeOperation: async () => {
             taken = true;
@@ -262,11 +302,13 @@ export const answerPress = (request: Request) =>
       if (made instanceof Response) refused = made;
     } catch (error) {
       console.error('Personal picture failed:', summarizeEmojiGenerationFailure(error));
-      return await failureAnswer(error, { user, press, locale, say });
+      const outcome = taken ? null : await knownInSpite();
+      return outcome ?? (await failureAnswer(error, { user, press, locale, say }));
     }
     if (refused) refused = await withCode(refused);
     if (refused && taken) return refused;
-    // Without a call of its own, this press may be the second one with its id: then the first counts.
+    // An open call that this press could not take back is not one that runs: nothing was sent for it.
+    if (refused && inDoubt && (await isOpenCallOf(press.callId, inDoubt))) return refused;
     return (await known()) ?? refused ?? say.invalidPress();
   });
 

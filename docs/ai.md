@@ -733,7 +733,8 @@ provider: there only a refusal for access or quota is free, and every other end 
   then a higher proven cost adds the difference: a late 4xx, 5xx or lower cost changes nothing. It gives out no picture, gives no attempt
   back and does not touch the place of another call.
 - **A lost answer of the database.** The step is repeated once and sees in the row whether the first try was committed. When the taking is
-  in doubt, nothing is sent and the call is cancelled. When a cost cannot be written twice, the picture is not given out, and the place expires:
+  in doubt, nothing is sent and the call is cancelled. When that is not confirmed either, the call may stay open until its place expires; the press
+  that made it is refused then and is not told that it runs. When a cost cannot be written twice, the picture is not given out, and the place expires:
   the full reservation is recorded then. After a timeout the late answer is still awaited and does the same earlier. There are no more tries than
   these two for each step, so a proven cost above the reservation can miss the account; `image_call_above_reservation` is logged once before
   the recording and does not need the database.

@@ -54,7 +54,8 @@ describe('the longest time of a picture call', () => {
   });
 });
 
-describe('docs/ops.md: the limit read right before open', () => {
+// Up to 12 starts of bash and node in one test.
+describe('docs/ops.md: the limit read right before open', { timeout: 30_000 }, () => {
   const parts = readFileSync('docs/ops.md', 'utf8').split('```sh\n# picture call function limit\n');
   let bin: string;
   beforeAll(() => {

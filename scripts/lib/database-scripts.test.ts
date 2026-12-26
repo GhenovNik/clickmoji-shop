@@ -11,6 +11,9 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 // address of a personal picture. Every script here runs from start to end with a fake client that
 // refuses one step or two. No database is opened.
 
+// `run` waits up to ten seconds for the end of a script, so a test needs more than the usual five.
+vi.setConfig({ testTimeout: 30_000 });
+
 const MARKER = 'synthetic-text-of-a-row';
 const OUT = mkdtempSync(join(tmpdir(), 'database-scripts-'));
 afterAll(() => rmSync(OUT, { recursive: true, force: true }));
