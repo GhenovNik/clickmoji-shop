@@ -58,7 +58,7 @@ export async function PUT(
 
     return NextResponse.json(category);
   } catch (error) {
-    console.error('Error updating category:', error);
+    logFailure('Error updating category:', error);
     return NextResponse.json(
       { error: await apiText(request, 'updateCategoryFailed') },
       { status: 500 }

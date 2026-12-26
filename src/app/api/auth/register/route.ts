@@ -131,13 +131,8 @@ export async function POST(request: Request) {
 
     let emailSent = false;
     if (requiresEmailVerification) {
-      try {
-        const token = await createEmailVerificationToken(normalizedEmail);
-        await sendVerificationEmail({ email: normalizedEmail, token, locale, returnTo });
-        emailSent = true;
-      } catch (emailError) {
-        console.error('Verification email error:', emailError);
-
+      emailSent = await sendFirstMail({ email: normalizedEmail, locale, returnTo });
+      if (!emailSent) {
         // Strict mode: do not keep half-registered accounts if confirmation email was not sent.
         // Only this request's freshly created row is removed; a promoted guest never reaches here.
         await undoRegistration(user.id);
@@ -180,6 +175,31 @@ export async function POST(request: Request) {
   } catch (error) {
     logFailure('Registration error:', error);
     return NextResponse.json({ error: t('api.auth.registrationFailed') }, { status: 500 });
+  }
+}
+
+/** Makes the token and sends the mail. False when either fails, which the log tells apart. */
+async function sendFirstMail(
+  request: Omit<Parameters<typeof sendVerificationEmail>[0], 'token'>,
+  tx?: Parameters<typeof createEmailVerificationToken>[1]
+): Promise<boolean> {
+  let token: string;
+  try {
+    token = await createEmailVerificationToken(request.email, tx);
+  } catch (error) {
+    logFailure('Verification token error:', error);
+    return false;
+  }
+  try {
+    await sendVerificationEmail({ ...request, token });
+    return true;
+  } catch (sendError) {
+    // Errors of the email module carry no address or token.
+    console.error(
+      'Verification email error:',
+      sendError instanceof Error ? sendError.message : 'unknown'
+    );
+    return false;
   }
 }
 
@@ -244,11 +264,7 @@ async function promoteGuestRegistration({
     emailVerified: requiresEmailVerification ? null : new Date(),
     beforeCommit: requiresEmailVerification
       ? async (tx) => {
-          try {
-            const token = await createEmailVerificationToken(email, tx);
-            await sendVerificationEmail({ email, token, locale, returnTo });
-          } catch (emailError) {
-            console.error('Verification email error:', emailError);
+          if (!(await sendFirstMail({ email, locale, returnTo }, tx))) {
             throw new VerificationDeliveryError();
           }
         }

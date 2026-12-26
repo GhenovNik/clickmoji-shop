@@ -8,7 +8,7 @@ import {
 } from '@/lib/admin-owner';
 import { prisma } from '@/lib/prisma';
 import { apiText } from '@/lib/api-messages';
-import { safeErrorName } from '@/lib/log-failure';
+import { hideFailure, safeErrorName } from '@/lib/log-failure';
 import { recordGuestActivity } from '@/lib/guest-activity';
 import { GUEST_ACTIVITY_TOUCH_INTERVAL_MS, isSessionTokenValidForRow } from '@/lib/guest';
 
@@ -67,16 +67,18 @@ async function readCurrentUser() {
     return NextResponse.json({ error: await apiText(undefined, 'unauthorized') }, { status: 401 });
   }
 
-  const dbUser = await prisma.user.findUnique({
-    where: { id: session.user.id },
-    select: {
-      id: true,
-      role: true,
-      isGuest: true,
-      guestLastActiveAt: true,
-      createdAt: true,
-    },
-  });
+  const dbUser = await hideFailure('The account was not read', () =>
+    prisma.user.findUnique({
+      where: { id: session.user.id },
+      select: {
+        id: true,
+        role: true,
+        isGuest: true,
+        guestLastActiveAt: true,
+        createdAt: true,
+      },
+    })
+  );
 
   if (
     !dbUser ||

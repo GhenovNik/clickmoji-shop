@@ -7,6 +7,7 @@ import { isAdminPath } from '@/lib/admin-path';
 import { FAMILY_JOIN_PATH } from '@/lib/family/protocol';
 import { familyListsEnabled } from '@/lib/family/switch';
 import { isSessionTokenValidForRow } from '@/lib/guest';
+import { hideFailure } from '@/lib/log-failure';
 import { prisma } from '@/lib/prisma';
 import {
   checkRateLimit,
@@ -107,10 +108,12 @@ export default async function proxy(request: NextRequest) {
     typeof token?.id === 'string' && token.id.length > 0 && token.sub === token.id;
   const account =
     token && hasCompleteIdentity
-      ? await prisma.user.findUnique({
-          where: { id: token.id as string },
-          select: { id: true, createdAt: true, role: true, isGuest: true },
-        })
+      ? await hideFailure('The account was not read', () =>
+          prisma.user.findUnique({
+            where: { id: token.id as string },
+            select: { id: true, createdAt: true, role: true, isGuest: true },
+          })
+        )
       : null;
   // Same predicate as the jwt callback (guest.ts): a guest token whose row is now an account is
   // signed out here too, so the route guard and the session agree on who is logged in.

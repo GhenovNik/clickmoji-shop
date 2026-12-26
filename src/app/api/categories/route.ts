@@ -5,6 +5,7 @@ import { AI_INPUT_LIMITS } from '@/lib/ai-input-validation';
 import { spanishEdit, validSpanishEdits } from '@/lib/spanish-edit';
 import { requireAdmin } from '@/lib/auth-guards';
 import { freeCategoryPosition, lockCategoryOrder } from '@/lib/services/category-order';
+import { logFailure } from '@/lib/log-failure';
 
 export async function GET(request?: Request) {
   try {
@@ -24,7 +25,7 @@ export async function GET(request?: Request) {
 
     return NextResponse.json(categories);
   } catch (error) {
-    console.error('Error fetching categories:', error);
+    logFailure('Error fetching categories:', error);
     return NextResponse.json(
       { error: await apiText(request, 'fetchCategoriesFailed') },
       { status: 500 }
@@ -87,7 +88,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json(category);
   } catch (error) {
-    console.error('Error creating category:', error);
+    logFailure('Error creating category:', error);
     return NextResponse.json(
       { error: await apiText(request, 'createCategoryFailed') },
       { status: 500 }

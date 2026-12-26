@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { getLocale } from 'next-intl/server';
 import { readAdminPageAccess } from '@/lib/admin-page';
+import { hideFailure } from '@/lib/log-failure';
 import { prisma } from '@/lib/prisma';
 import { isCatalogPreviewUrl } from '@/lib/http-url';
 import { readImageLocaleReport } from '@/lib/services/image-locale-report';
@@ -14,7 +15,7 @@ export default async function AdminImageLocalesPage() {
   if (access.status !== 'owner') return null;
 
   const [{ rows, totals, unlabelled }, locale] = await Promise.all([
-    readImageLocaleReport(prisma),
+    hideFailure('The languages of pictures were not read', () => readImageLocaleReport(prisma)),
     getLocale(),
   ]);
   const copy = getImageLocaleCopy(locale);

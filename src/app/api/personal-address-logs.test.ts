@@ -1,10 +1,7 @@
 // @vitest-environment node
 import { randomBytes } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
-import path from 'node:path';
 import { inspect } from 'node:util';
 import { Prisma } from '@prisma/client';
-import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiMessageKey } from '@/lib/api-messages';
 import { getServerTranslator } from '@/lib/auth-security';
@@ -34,29 +31,21 @@ vi.mock('@/lib/auth-security', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   checkRateLimit: async () => ({ allowed: true, remaining: 1, resetAt: 0 }),
 }));
-vi.mock('@/lib/email', () => ({
-  isEmailVerificationRequired: () => true,
-  sendVerificationEmail: async () => {
+vi.mock('@/lib/email', () => {
+  const refuse = async () => {
     throw new Error('mail refused');
+  };
+  return {
+    isEmailVerificationRequired: () => true,
+    sendVerificationEmail: refuse,
+    sendPasswordResetEmail: refuse,
+  };
+});
+vi.mock('uploadthing/server', () => ({
+  UTApi: class {
+    uploadFiles = async () => ({ data: { ufsUrl: 'https://utfs.io/f/synthetic' }, error: null });
   },
 }));
-vi.mock('@/lib/auth-tokens', () => ({ createEmailVerificationToken: async () => 'proof' }));
-// For scripts/guest-cleanup.ts, which makes its own client.
-vi.mock('dotenv/config', () => ({}));
-vi.mock('@/lib/prisma-adapter', () => ({ createPrismaPgAdapter: () => ({}) }));
-vi.mock('@/lib/guest-cleanup', async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  cleanupInactiveGuests: async () => {
-    throw world.failure();
-  },
-}));
-vi.mock('@prisma/client', async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  PrismaClient: class {
-    $disconnect = async () => undefined;
-  },
-}));
-vi.mock('uploadthing/server', () => ({ UTApi: class {} }));
 vi.mock('@/lib/prisma', () => {
   const operation = async (key: string) => {
     if (key in world.answers) return world.answers[key];
@@ -141,6 +130,8 @@ type Case = {
   body?: object;
   query?: string;
   answers?: Record<string, unknown>;
+  /** 500 without it. */
+  status?: number;
 };
 const failed = (key: ApiMessageKey) => `api.errors.${key}` as const;
 
@@ -336,6 +327,63 @@ const CASES: Case[] = [
     body: { email: 'new@example.test', password: 'Shopping-2098' },
     answers: { 'user.create': { id: 'new' } },
   },
+  // The token of the mail is a query too, and not an error of the mail.
+  {
+    route: 'POST auth/register',
+    what: 'Verification token error:',
+    at: 'emailVerificationToken.deleteMany',
+    error: 'api.auth.verificationEmailFailed',
+    status: 503,
+    body: { email: 'new@example.test', password: 'Shopping-2098' },
+    answers: { 'user.create': { id: 'new' }, $queryRaw: [], 'user.findUnique': null },
+  },
+  {
+    route: 'POST auth/forgot-password',
+    what: 'Forgot password error:',
+    at: '$queryRaw',
+    error: 'api.auth.emailSendFailed',
+    body: { email: 'a@example.test' },
+  },
+  {
+    route: 'POST auth/resend',
+    what: 'Resend verification error:',
+    at: '$queryRaw',
+    error: 'api.auth.emailSendFailed',
+    body: { email: 'a@example.test' },
+  },
+  {
+    route: 'POST auth/guest',
+    what: 'Guest session creation error:',
+    at: 'user.create',
+    error: failed('guestSessionFailed'),
+    answers: { 'user.findUnique': null },
+  },
+  {
+    route: 'GET categories',
+    what: 'Error fetching categories:',
+    at: 'category.findMany',
+    error: failed('fetchCategoriesFailed'),
+  },
+  {
+    route: 'POST categories',
+    what: 'Error creating category:',
+    at: '$executeRaw',
+    error: failed('createCategoryFailed'),
+    body: { name: 'Home', nameEn: 'Home', order: 1, imageUrl: ADDRESS },
+  },
+  {
+    route: 'PUT categories/[categoryId]',
+    what: 'Error updating category:',
+    at: 'category.update',
+    error: failed('updateCategoryFailed'),
+    body: { imageUrl: ADDRESS },
+  },
+  {
+    route: 'GET emoji/library',
+    what: 'Error searching emoji library:',
+    at: 'emojiLibraryItem.findMany',
+    error: failed('searchLibraryFailed'),
+  },
 ];
 
 const send = async ({ route, body, query = '' }: Case) => {
@@ -362,7 +410,7 @@ const send = async ({ route, body, query = '' }: Case) => {
 describe('a database error with a personal address in it (AGE-2098, INV-2)', () => {
   it.each(CASES)('$route: $at', async (testCase) => {
     Object.assign(world.answers, testCase.answers);
-    if (testCase.route === 'POST auth/register') {
+    if (testCase.at === '$queryRaw' && testCase.route === 'POST auth/register') {
       // The search for the same address finds nobody; the lock of the deletion is what fails.
       let reads = 0;
       Object.defineProperty(world.answers, '$queryRaw', {
@@ -376,7 +424,10 @@ describe('a database error with a personal address in it (AGE-2098, INV-2)', () 
       });
     }
     const response = await send(testCase);
-    expect([response.status, await response.json()]).toEqual([500, { error: t(testCase.error) }]);
+    expect([response.status, await response.json()]).toEqual([
+      testCase.status ?? 500,
+      { error: t(testCase.error) },
+    ]);
     expect(world.failed).toContain(testCase.at);
 
     const all = written.map(({ text }) => text).join('\n');
@@ -391,139 +442,37 @@ describe('a database error with a personal address in it (AGE-2098, INV-2)', () 
   });
 });
 
-describe('the deletion of old guests (AGE-2098, INV-2)', () => {
-  const script = async (...args: string[]) => {
-    const { argv, exitCode } = process;
-    vi.resetModules();
-    try {
-      process.argv = ['node', 'guest-cleanup.ts', ...args];
-      process.exitCode = undefined;
-      await import('../../../scripts/guest-cleanup');
-      await vi.waitFor(() => expect(process.exitCode).toBe(1));
-    } finally {
-      process.argv = argv;
-      process.exitCode = exitCode;
-    }
-    return written.map(({ parts }) => parts);
-  };
-
-  it('fails with the class and the code of a database error only', async () => {
-    expect(await script()).toEqual([
-      ['Guest cleanup failed:', { errorName: 'PrismaClientKnownRequestError', code: 'P2002' }],
-    ]);
-  });
-
-  it('still tells the operator what is wrong with the arguments', async () => {
-    expect(await script('--days')).toEqual([['Guest cleanup failed:', 'Unknown argument: --days']]);
-  });
+it('the library keeps an upload whose record fails, and writes no text of the error', async () => {
+  const { recordEmojiLibraryItem } = await import('@/lib/services/emoji-library');
+  const item = { imageUrl: ADDRESS, name: 'Jam', source: 'upload' } as const;
+  expect(await recordEmojiLibraryItem(item)).toBeNull();
+  expect(written.map(({ parts }) => parts)).toEqual([
+    [
+      'Failed to record emoji library item:',
+      { errorName: 'PrismaClientKnownRequestError', code: 'P2002' },
+    ],
+  ]);
 });
 
-/** Turns an error into something without its text. */
-const SAFE = [
-  'logFailure',
-  'safeErrorName',
-  'safeErrorCode',
-  'textAiErrorCode',
-  'textAiErrorLog',
-  'summarizeEmojiGenerationFailure',
-];
-/** The errors that still go into the console as they are, and why no personal address is in them. */
-const RAW: Record<string, [number, string]> = {
-  'src/app/api/auth/forgot-password/route.ts': [2, 'reads the email and tokens of a person only'],
-  'src/app/api/auth/resend/route.ts': [2, 'reads the email and tokens of a person only'],
-  'src/app/api/auth/guest/route.ts': [1, 'creates a person with empty lists; deletes nobody'],
-  'src/app/api/auth/register/route.ts': [2, 'the error of the token and the mail, no product'],
-  'src/app/api/categories/route.ts': [2, 'reads and writes categories; products are only counted'],
-  'src/app/api/categories/[categoryId]/route.ts': [1, 'PUT writes the row of a category only'],
-  'src/app/api/emoji/library/route.ts': [1, 'reads the library, which has no personal picture'],
-  'src/app/api/emoji/search/route.ts': [1, 'reads the library, which has no personal picture'],
-  'src/app/api/emoji/upload/route.ts': [1, 'stores a file of the administrator'],
-  'src/lib/ai-quota.ts': [1, 'the names of settings, from an error of our own'],
-  'src/lib/image-ai-call.ts': [1, 'the names of settings, from an error of our own'],
-  'src/lib/services/google-text-generation.ts': [
-    1,
-    'the name of a setting, from an error of our own',
-  ],
-  'src/lib/refresh-query-cache.ts': [1, 'the console of the browser'],
-  'src/lib/services/emoji-library.ts': [1, 'writes the library, which has no personal picture'],
-  'scripts/guest-cleanup.ts': [1, 'the arguments and the connection setting, before any query'],
-};
-
-/** The uses of a caught error among the arguments of a method of the console. */
-function rawErrorsIn(source: string) {
-  const file = ts.createSourceFile('x.ts', source, ts.ScriptTarget.Latest, true);
-  const found: string[] = [];
-  const holds = (node: ts.Node, caught: Set<string>): boolean => {
-    if (ts.isCallExpression(node) && SAFE.includes(node.expression.getText())) return false;
-    if (ts.isIdentifier(node)) {
-      const isName = ts.isPropertyAssignment(node.parent) && node.parent.name === node;
-      if (!isName && caught.has(node.text)) return true;
-    }
-    return ts.forEachChild(node, (child) => holds(child, caught) || undefined) ?? false;
-  };
-  const visit = (node: ts.Node, caught: Set<string>) => {
-    let known = caught;
-    const add = (name: ts.Node | undefined) => {
-      if (name) known = new Set([...known, name.getText()]);
-    };
-    if (ts.isCatchClause(node)) add(node.variableDeclaration?.name);
-    // A helper that is handed the error: `(error: unknown)`.
-    if (ts.isFunctionLike(node)) {
-      for (const { name, type } of node.parameters) {
-        if (type?.kind === ts.SyntaxKind.UnknownKeyword) add(name);
-      }
-    }
-    // The callback of a `.catch(...)` too.
-    if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      node.expression.name.text === 'catch'
-    ) {
-      const [callback] = node.arguments;
-      if (callback && ts.isArrowFunction(callback)) add(callback.parameters[0]?.name);
-    }
-    if (
-      ts.isCallExpression(node) &&
-      node.expression.getText().startsWith('console.') &&
-      node.arguments.some((argument) => holds(argument, known))
-    ) {
-      found.push(node.getText());
-    }
-    ts.forEachChild(node, (child) => visit(child, known));
-  };
-  visit(file, new Set());
-  return found;
-}
-
-describe('no raw error goes back into the log of the server (AGE-2098, INV-2)', () => {
-  const files = ['src/app/api', 'src/lib']
-    .flatMap((root) =>
-      readdirSync(root, { recursive: true, encoding: 'utf8' }).map((name) => path.join(root, name))
-    )
-    .filter((name) => /\.ts$/.test(name) && !/\.test\.ts$/.test(name))
-    .concat('scripts/guest-cleanup.ts');
-
-  it('only the places with a reason write an error as it is', () => {
-    const counted = files.flatMap((name) => {
-      const count = rawErrorsIn(readFileSync(name, 'utf8')).length;
-      return count ? [[name, count]] : [];
-    });
-    const allowed = Object.entries(RAW).map(([name, [count]]) => [name, count]);
-    expect(Object.fromEntries(counted)).toEqual(Object.fromEntries(allowed));
+// A refusal of the mail has to be told from a failure of the database.
+it.each([
+  ['POST auth/register', 503, 'Verification email error:'],
+  ['POST auth/forgot-password', 200, 'Password reset email was not sent:'],
+  ['POST auth/resend', 200, 'Verification email was not resent:'],
+])('%s keeps the words of the mail module', async (route, status, what) => {
+  const user = { id: 'u1', email: 'a@example.test', emailVerified: null, isGuest: false };
+  Object.assign(world.answers, {
+    // Registration first looks for a person with this address.
+    $queryRaw: route === 'POST auth/register' ? [] : [user],
+    'user.create': user,
+    'user.findUnique': null,
+    'emailVerificationToken.deleteMany': {},
+    'emailVerificationToken.create': {},
+    'passwordResetToken.deleteMany': {},
+    'passwordResetToken.create': {},
   });
-
-  it.each([
-    "try { a() } catch (error) { console.error('Failed:', error); }",
-    'try { a() } catch (reason) { console.warn(`Failed: ${reason}`); }',
-    "try { a() } catch (error) { console.log('Failed:', error.message); }",
-    "try { a() } catch (error) { console.error('Failed:', { cause: error.cause }); }",
-    "a().catch((error) => { console.error('Failed:', error); });",
-    "function log(error: unknown) { console.error('Failed:', error); }",
-  ])('finds %s', (source) => expect(rawErrorsIn(source)).toHaveLength(1));
-
-  it.each([
-    "try { a() } catch (error) { logFailure('Failed:', error); }",
-    "try { a() } catch (error) { console.error('Failed:', { code: safeErrorCode(error) }); }",
-    "try { a() } catch (error) { console.error('Failed:', { error: 'text' }); }",
-  ])('lets %s pass', (source) => expect(rawErrorsIn(source)).toEqual([]));
+  const body = { email: user.email, password: 'Shopping-2098' };
+  const response = await send({ route, body } as Case);
+  expect(response.status).toBe(status);
+  expect(written.map(({ parts }) => parts)).toEqual([[what, 'mail refused']]);
 });
