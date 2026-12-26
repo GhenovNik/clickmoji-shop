@@ -644,7 +644,7 @@ describe('paid AI on a restored database, by the text of docs/ops.md', { skip: S
     it('behind the closed barrier the refusal is proven, with and without the present month', async () => {
       const target = await barred();
       for (const months of ['', 'DELETE FROM ai_monthly_budgets;']) {
-        await server.psql(months, target);
+        await server.psql(`SET session_replication_role = replica; ${months}`, target);
         const before = await everything(target);
         const result = await shell('paid_ai_closed_on_target', { target, role });
         assert.equal(result.status, 0, result.stderr);
