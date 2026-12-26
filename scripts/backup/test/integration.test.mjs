@@ -27,7 +27,7 @@ import {
   MESSAGES,
   POSTGRES_BASE_IMAGE,
   TOOLS_IMAGE,
-  VERIFY_FAMILIES,
+  VERIFY_PICTURES,
 } from '../constants.mjs';
 import { RETENTION_TABLES } from '../retention-tables.mjs';
 import { HERE, listCopies, lockIsFree, makeSandbox, readStatus, seedBackups } from './helpers.mjs';
@@ -38,7 +38,7 @@ const dockerUp =
 
 const docker = (args, options = {}) => spawnSync('docker', args, { encoding: 'utf8', ...options });
 
-// The real migrations of the families, over the few columns of older tables that they build on.
+// The real migrations of the families and of the picture budget, over the few columns of older tables that they build on.
 const migration = (name) =>
   readFileSync(
     new URL(`../../../prisma/migrations/${name}/migration.sql`, import.meta.url),
@@ -46,10 +46,12 @@ const migration = (name) =>
   );
 const FAMILY_SQL = `
 CREATE TABLE IF NOT EXISTS users (id text PRIMARY KEY, image text);
-CREATE TABLE products (id text PRIMARY KEY, "isGlobal" boolean NOT NULL DEFAULT false, "createdById" text);
+CREATE TABLE products (id text PRIMARY KEY, "isGlobal" boolean NOT NULL DEFAULT false, "createdById" text, "imageUrl" text);
 CREATE TABLE product_variants (id text PRIMARY KEY, "productId" text NOT NULL REFERENCES products ON DELETE CASCADE);
 ${migration('20261224200000_add_family_tables')}
-${migration('20261224220000_add_family_removals')}`;
+${migration('20261224220000_add_family_removals')}
+${migration('20261124000000_add_ai_monthly_budgets')}
+${migration('20261225230000_add_picture_budget')}`;
 
 const SCHEMA_SQL = `
 ${FAMILY_SQL}
@@ -261,7 +263,7 @@ describe(
       const meta = JSON.parse(
         readFileSync(path.join(sandbox.backupDir, 'meta', `${copy}.json`), 'utf8')
       );
-      assert.equal(meta.verify, VERIFY_FAMILIES);
+      assert.equal(meta.verify, VERIFY_PICTURES);
       assert.equal(meta.migration, '20261124000000_add_ai_monthly_budgets');
       assert.equal(meta.counts['public."User"'], 50);
       assert.equal(meta.counts['public."Product"'], 7);
@@ -692,7 +694,7 @@ describe(
           'families'
         );
         accepted(run('families')); // the first protected copy
-        assert.equal(newestRecord().verify, VERIFY_FAMILIES);
+        assert.equal(newestRecord().verify, VERIFY_PICTURES);
         // One stays, with a mark; one ended before; one is to go.
         psql(
           `${['stays', 'ended', 'goes'].map(family).join('')}
