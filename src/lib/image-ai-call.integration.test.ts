@@ -892,7 +892,9 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('paid picture calls', () 
       if (next) expect(await h.db.imageAiCallPlace.findFirstOrThrow()).toEqual(holder);
       else expect(await place()).toBe(false);
       expect(fake.upload).not.toHaveBeenCalled();
-      expect(logged.includes('image_call_above_reservation')).toBe(above);
+      expect(logged.filter((line) => line === 'image_call_above_reservation')).toHaveLength(
+        above ? 1 : 0
+      );
       const deleted = situation === 'after the account is deleted';
       expect(await units(OWNER[kind])).toBe(deleted ? 0 : 1);
       if (isPersonal(kind)) {
@@ -914,6 +916,40 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('paid picture calls', () 
       }
     });
   });
+
+  it.each([
+    ['above the reservation', 70_000, 1],
+    ['below it', undefined, 0],
+  ])(
+    'AC-2 (c) a late cost %s has its code also when no recording succeeds',
+    async (_name, tokens, codes) => {
+      const press = await ready('personal text');
+      const timeIsOver = endOfTime();
+      const call = await running(press);
+      // From here every transaction fails: two of the timeout and two of the late answer.
+      const { prisma } = await import('@/lib/prisma');
+      await prisma.$queryRaw`SELECT 1`;
+      const client = (globalThis as unknown as { prisma: { $transaction: unknown } }).prisma;
+      const real = client.$transaction;
+      const tries = vi.fn(async () => Promise.reject(new Error(MARKER)));
+      client.$transaction = tries;
+      try {
+        timeIsOver();
+        expect((await call.answer).status).toBeGreaterThanOrEqual(500);
+        expect(tries).toHaveBeenCalledTimes(2);
+        call.finish(picture(usage(tokens)));
+        await vi.waitFor(() => expect(tries).toHaveBeenCalledTimes(4));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(tries).toHaveBeenCalledTimes(4);
+      } finally {
+        client.$transaction = real;
+      }
+      expect(logged.filter((line) => line === 'image_call_above_reservation')).toHaveLength(codes);
+      expect(await calls()).toMatchObject([{ state: 'open', recorded: null }]);
+      expect(await h.db.personalEmojiDraft.count()).toBe(0);
+      expect(fake.upload).not.toHaveBeenCalled();
+    }
+  );
 
   it('AC-2 (b) the step of the expired place does not end a call within its term', async () => {
     const { endImageCall } = await import('@/lib/image-ai-account');

@@ -1,6 +1,12 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { proveImageCallCost } from '@/lib/ai-pricing';
+import {
+  proveImageCallCost,
+  resolveImagePricingConfig,
+  SUPPORTED_GOOGLE_IMAGE_MODELS,
+  TEXT_MODEL_RATES,
+  usdPerMillionToMicroUsd,
+} from '@/lib/ai-pricing';
 import { TINY_PNG_BASE64 } from '@/test/emoji-image-fixtures';
 import built from '@/test/google-picture-usage.json';
 import type { ImageCall, ImageCallEnd, Taking } from '@/lib/image-ai-account';
@@ -35,7 +41,11 @@ const picture = (usageMetadata?: object) => ({
   ],
   usageMetadata,
 });
-const personal = (referenceJpeg?: string, beforeOperation?: () => Promise<Response | void>) =>
+const personal = (
+  referenceJpeg?: string,
+  beforeOperation?: () => Promise<Response | void>,
+  after = async () => {}
+) =>
   runImageAiCall(
     user,
     'en',
@@ -45,7 +55,10 @@ const personal = (referenceJpeg?: string, beforeOperation?: () => Promise<Respon
       personal: {
         callId: 'press-1',
         requestDigest: 'f'.repeat(64),
-        draft: async () => ({ name: 'quince', source: 'text', bytes: new Uint8Array([1]) }),
+        draft: async () => {
+          await after();
+          return { name: 'quince', source: 'text', bytes: new Uint8Array([1]) };
+        },
       },
     }
   );
@@ -173,14 +186,18 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
     'gemini-3.1-flash-image': [0.5, 3, 60],
   } as const;
   type Model = keyof typeof MODELS;
-  const press = (model: Model) => {
-    if (model === 'gemini-nano-banana-2.1') return personal();
+  const press = (model: Model, after = async () => {}) => {
+    if (model === 'gemini-nano-banana-2.1') return personal(undefined, undefined, after);
     const branded = model === 'gemini-nano-banana-3';
     if (!branded) vi.stubEnv('GOOGLE_IMAGE_MODEL', model);
     return runImageAiCall(
       user,
       'en',
-      () => generateEmojiImage({ productName: 'quince', branded }),
+      async () => {
+        const made = await generateEmojiImage({ productName: 'quince', branded });
+        await after();
+        return made;
+      },
       { branded }
     );
   };
@@ -193,6 +210,25 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
       candidates: [{ finishReason: 'STOP', content: { parts: content } }],
       usageMetadata,
     });
+  const candidates = (...contents: (object[] | undefined)[]) => ({
+    candidates: contents.map((content) => ({
+      finishReason: 'STOP',
+      content: content && { parts: content },
+    })),
+  });
+  const sound = { inlineData: { mimeType: 'audio/wav', data: TINY_PNG_BASE64 } };
+  /** A picture with something else, which no count can be matched to. */
+  const MIXED: Record<string, object[]> = {
+    'a picture and a text': [text, image],
+    'a picture and a thought': [{ ...text, thought: true }, image],
+    'a picture and a draft': [{ ...image, thought: true }, image],
+    'a picture, a text and a thought': [{ ...text, thought: true }, text, image],
+    'a picture and an empty part': [image, {}],
+    'a picture and an empty text': [image, { text: '' }],
+    'a picture and data that is no image': [image, sound],
+    'a picture and image data without bytes': [image, { inlineData: { mimeType: 'image/png' } }],
+    'a picture and a file': [image, { fileData: { fileUri: 'x', mimeType: 'image/png' } }],
+  };
   const refused = (usageMetadata?: object) => ({
     candidates: [{ finishReason: 'IMAGE_SAFETY' }],
     usageMetadata,
@@ -278,7 +314,7 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
     ],
     'only a thought': [
       parts({ ...text, thought: true })(report(80, undefined, 100, { thoughtsTokenCount: 20 })),
-      [80, 0, 20],
+      null,
     ],
     'only a thought of 0 tokens': [
       parts({ ...text, thought: true })(report(80, undefined, 80)),
@@ -288,6 +324,34 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
       parts({ ...image, thought: true }, image)(report(8, 318, 698, { thoughtsTokenCount: 372 })),
       null,
     ],
+    'a picture with a signature, and no thought': [
+      parts({ ...image, thought: false, thoughtSignature: 'c2ln' })(report(80, 1120, 1200)),
+      [80, 1120, 0],
+    ],
+    'two candidates with a picture each': [
+      { ...candidates([image], [image]), usageMetadata: report(80, 2240, 2320) },
+      [80, 2240, 0],
+    ],
+    'a picture and a second candidate without content': [
+      { ...candidates([image], undefined), usageMetadata: report(80, 1120, 1200) },
+      null,
+    ],
+    ...Object.fromEntries(
+      Object.entries(MIXED).flatMap(([name, content]) => [
+        [`${name}, by 80/1120/0/1200`, [parts(...content)(report(80, 1120, 1200)), null]],
+        [
+          `${name}, with a big rest`,
+          [parts(...content)(report(80, 1303, 1816, { thoughtsTokenCount: 433 })), null],
+        ],
+      ])
+    ),
+    'two pictures and a text': [parts(image, text, image)(report(80, 2300, 2380)), null],
+    'only data that is no image': [parts(sound)(report(80, 1120, 1200)), null],
+    'only image data without bytes': [
+      parts({ inlineData: { mimeType: 'image/png' } })(report(80, 1120, 1200)),
+      null,
+    ],
+    'only an empty part': [parts({})(report(80, 20, 100)), null],
     'a refused picture with its thoughts': [
       refused(report(80, undefined, 280, { thoughtsTokenCount: 200 })),
       [80, 0, 200],
@@ -321,6 +385,14 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
     fake.google.mockResolvedValue(answer);
     await press(model).catch(() => {});
     expect(fake.google.mock.calls[0][0].model).toBe(model);
+    expect(ends()).toMatchObject([endOf(model, proven)]);
+  });
+
+  it.each(all)('AC-3 %s, an error after the answer: %s', async (model, name) => {
+    const [answer, proven] = CASES[name];
+    fake.google.mockResolvedValue(answer);
+    const failed = press(model, async () => Promise.reject(new Error('after the answer')));
+    await expect(failed).rejects.toThrow();
     expect(ends()).toMatchObject([endOf(model, proven)]);
   });
 
@@ -363,6 +435,61 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
   });
 });
 
+describe('AC-3 exact money', () => {
+  const answered = (candidatesTokenCount: number) => ({
+    provider: 'gemini' as const,
+    model: 'gemini-nano-banana-2.1',
+    promptChars: 1,
+    outcome: 'ok' as const,
+    googleUsageMetadata: {
+      promptTokenCount: 1,
+      candidatesTokenCount,
+      totalTokenCount: candidatesTokenCount + 1,
+    },
+  });
+  const prove = (count: number, times = 1) =>
+    proveImageCallCost({
+      recorder: { imageAttempts: Array(times).fill(answered(count)), imageRequestSent: true },
+      finished: 'result',
+    });
+
+  it('AC-3 a count near the largest safe integer is not rounded', () => {
+    expect(prove(9_007_199_254_740_989)).toMatchObject({
+      state: 'settled',
+      costMicroUsd: BigInt('270215977642229672'),
+    });
+  });
+
+  it('AC-3 a sum that the bigint column cannot hold is not proven', () => {
+    // 9223372036854775807 is the largest: 34 answers are below it, 35 are above.
+    expect(prove(9_007_199_254_740_989, 34)).toMatchObject({ state: 'settled' });
+    expect(prove(9_007_199_254_740_989, 35)).toEqual({ state: 'unknown' });
+  });
+
+  it('AC-3 every rate of the tables gives the same as before for ordinary counts', () => {
+    const rates = new Set([
+      ...Object.values(TEXT_MODEL_RATES).flatMap((rate) => Object.values(rate)),
+      ...SUPPORTED_GOOGLE_IMAGE_MODELS.flatMap((model) => {
+        const { spec } = resolveImagePricingConfig({ provider: 'gemini', model });
+        return [
+          spec.inputUsdPerMillion,
+          spec.textOutputUsdPerMillion,
+          spec.imageOutputUsdPerMillion,
+        ];
+      }),
+    ]);
+    expect([...rates].sort((a, b) => a - b)).toEqual([0.25, 0.3, 0.5, 1.5, 2.5, 3, 7.5, 30, 60]);
+    const different: string[] = [];
+    for (const rate of rates) {
+      for (let tokens = 0; tokens <= 200_000; tokens += 1) {
+        const before = BigInt(Math.ceil(tokens * rate));
+        if (usdPerMillionToMicroUsd(tokens, rate) !== before) different.push(`${tokens} x ${rate}`);
+      }
+    }
+    expect(different).toEqual([]);
+  });
+});
+
 describe('AC-2 (c) two failed recordings and a late answer', () => {
   /** The call has passed its time, and both tries to record it have failed. */
   async function lost(failures = 1) {
@@ -393,12 +520,43 @@ describe('AC-2 (c) two failed recordings and a late answer', () => {
     expect(warned.mock.calls).toEqual([['image_call_above_reservation']]);
   });
 
-  it('AC-2 (c) adds nothing while the call is not ended as unknown', async () => {
-    const answer = await lost(2);
-    answer.resolve(picture(usage));
-    await vi.waitFor(() => expect(ends()).toHaveLength(2));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(ends()).toMatchObject([{ state: 'unknown' }, { state: 'unknown' }]);
+  it.each([
+    ['above the reservation', 70_000, [['image_call_above_reservation']]],
+    ['below it', 1_120, []],
+  ])(
+    'AC-2 (c) a cost %s adds nothing while the call is not ended as unknown, but has its code',
+    async (_name, candidatesTokenCount, codes) => {
+      const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const answer = await lost(2);
+      const totalTokenCount = 80 + candidatesTokenCount;
+      answer.resolve(picture({ promptTokenCount: 80, candidatesTokenCount, totalTokenCount }));
+      await vi.waitFor(() => expect(ends()).toHaveLength(2));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(ends()).toMatchObject([{ state: 'unknown' }, { state: 'unknown' }]);
+      expect(warned.mock.calls).toEqual(codes);
+    }
+  );
+
+  it('AC-2 (c) an answer that is proven before the time is over has its code once', async () => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    fake.google.mockResolvedValue(
+      picture({ promptTokenCount: 80, candidatesTokenCount: 70_000, totalTokenCount: 70_080 })
+    );
+    const work = Promise.withResolvers<void>();
+    const operation = vi.fn(async () => {
+      await generateEmojiImage({ productName: 'quince' });
+      operation.mockName('answered');
+      await work.promise;
+    });
+    const result = runImageAiCall(user, 'en', operation).catch((error: { kind: string }) => error);
+    await vi.waitFor(() => expect(operation.getMockName()).toBe('answered'));
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(await result).toMatchObject({ kind: 'timeout' });
+    vi.useRealTimers();
+    work.resolve();
+    await vi.waitFor(() => expect(ends()).toHaveLength(3));
+    expect(warned.mock.calls).toEqual([['image_call_above_reservation']]);
   });
 });
 

@@ -42,7 +42,7 @@ type TokenRatesPerMillionUsd = {
  * aligned with https://ai.google.dev/gemini-api/docs/pricing.
  * Helium Standard: https://aistudio.google.com/docs/pricing#gemini-helium
  */
-const TEXT_MODEL_RATES: Record<string, TokenRatesPerMillionUsd> = {
+export const TEXT_MODEL_RATES: Record<string, TokenRatesPerMillionUsd> = {
   'gemini-helium': { inputUsdPerMillion: 1.5, outputUsdPerMillion: 7.5 },
   'gemini-3.5-flash-lite': { inputUsdPerMillion: 0.3, outputUsdPerMillion: 2.5 },
   'gemini-2.5-flash': { inputUsdPerMillion: 0.3, outputUsdPerMillion: 2.5 },
@@ -246,7 +246,7 @@ function safeNonNegativeInt(value: unknown): number | undefined {
   return value;
 }
 
-function usdPerMillionToMicroUsd(tokens: number, usdPerMillion: number): bigint {
+export function usdPerMillionToMicroUsd(tokens: number, usdPerMillion: number): bigint {
   if (tokens <= 0 || usdPerMillion <= 0) return ZERO_MICRO_USD;
   // Since 1 USD = 1_000_000 micro-USD, usdPerMillion equals micro-USD per single token.
   // Round up so positive usage never rounds down to 0 micro-USD.
