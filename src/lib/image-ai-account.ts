@@ -38,8 +38,6 @@ export type PersonalDraft = {
 export type ImageCall = {
   callId: string;
   user: { id: string; role: string | null | undefined; isGuest?: boolean };
-  /** The UTC month and day of this moment pay for the call. */
-  now: Date;
   reservedMicroUsd: bigint;
   /** Only for a personal picture: the SHA-256 of everything that the press sent. */
   requestDigest?: string;
@@ -49,8 +47,11 @@ type Refusal =
   | { reason: 'busy' | 'unavailable' | 'known' | 'off' | 'guest' }
   | { reason: AiUsedUpCode | 'day_used_up'; resetAt: number };
 
-/** `takenAt`: the call holds its place at most since then, by the clock of this process. */
-export type Taking = { taken: true; takenAt: number } | ({ taken: false } & Refusal);
+/**
+ * `takenAt`: the call holds its place at most since then, by the clock of this process.
+ * `now`: the call got its place; the UTC month and day of this moment pay for it.
+ */
+export type Taking = { taken: true; takenAt: number; now: Date } | ({ taken: false } & Refusal);
 
 export type ImageCallEnd =
   | { state: 'cancelled' }
@@ -131,21 +132,24 @@ export async function takeImageCall(call: ImageCall): Promise<Taking> {
   }
 
   const takenAt = Date.now();
+  let now = new Date(takenAt);
   let insertedBy: string | undefined;
   try {
     await accounting(async (tx) => {
       insertedBy = undefined;
       const place = await lockForTaking(tx, call.user.id);
-      const usedUp = await findUsedUp(tx, call, budget.limitMicroUsd, personal);
+      // Only now: the wait for the place may pass midnight. Each try of the transaction reads it anew.
+      now = new Date();
+      const usedUp = await findUsedUp(tx, call, now, budget.limitMicroUsd, personal);
       if (usedUp) throw new Refused(usedUp);
       if (!place.free) throw new Refused({ reason: 'busy' });
       if (await tx.imageAiCall.count({ where: { callId: call.callId } })) {
         throw new Refused({ reason: 'known' });
       }
-      await insertCall(tx, call, (writtenBy) => (insertedBy = writtenBy));
-      await takeMoneyAndUnit(tx, call);
+      await insertCall(tx, call, now, (writtenBy) => (insertedBy = writtenBy));
+      await takeMoneyAndUnit(tx, call, now);
     });
-    return { taken: true, takenAt };
+    return { taken: true, takenAt, now };
   } catch (error) {
     if (error instanceof Refused) {
       if (error.refusal.reason === 'personal_share_used_up') console.warn('personal_share_used_up');
@@ -155,7 +159,7 @@ export async function takeImageCall(call: ImageCall): Promise<Taking> {
     // Perhaps only the answer to the commit was lost. Nothing is sent, so the call is taken back; the
     // transaction that inserted it is compared, because a second press may have come with the same id.
     if (insertedBy !== undefined) {
-      const unitOf = { userId: call.user.id, now: call.now };
+      const unitOf = { userId: call.user.id, now };
       await endImageCall(call.callId, { state: 'cancelled' }, { insertedBy, unitOf }).catch(
         () => {}
       );
@@ -181,7 +185,8 @@ async function lockForTaking(tx: Prisma.TransactionClient, userId: string) {
 /** What waiting cannot change before the new month. An open call is not counted: it may cost less. */
 async function findUsedUp(
   tx: Prisma.TransactionClient,
-  { user, now, reservedMicroUsd }: ImageCall,
+  { user, reservedMicroUsd }: ImageCall,
+  now: Date,
   limitMicroUsd: bigint,
   personal: { attempts: number; shareMicroUsd: bigint } | undefined
 ): Promise<Refusal | null> {
@@ -213,7 +218,8 @@ async function findUsedUp(
 // no attempt is open, and what `findUsedUp` has counted is all there is.
 async function insertCall(
   tx: Prisma.TransactionClient,
-  { callId, user, now, reservedMicroUsd, requestDigest }: ImageCall,
+  { callId, user, reservedMicroUsd, requestDigest }: ImageCall,
+  now: Date,
   inserted: (writtenBy: string) => void
 ) {
   const monthStart = startOfUtcMonth(now);
@@ -242,7 +248,8 @@ async function insertCall(
 
 async function takeMoneyAndUnit(
   tx: Prisma.TransactionClient,
-  { user, now, reservedMicroUsd }: ImageCall
+  { user, reservedMicroUsd }: ImageCall,
+  now: Date
 ) {
   const month = await reserveMonthlyAiBudget({ ceilingMicroUsd: reservedMicroUsd, now, db: tx });
   if (!month.allowed) {
@@ -271,7 +278,10 @@ type EndConditions = {
   onlyExpired?: boolean;
   /** Only the row that this transaction has inserted. */
   insertedBy?: string;
-  /** Whose daily unit goes back with the call: only when nothing was sent. */
+  /**
+   * Whose daily unit goes back with the call: only when `beforeOperation` or a too long wait before
+   * the sending has ended it. An operation that fails before the sending, as without a key, keeps it.
+   */
   unitOf?: { userId: string; now: Date };
 };
 

@@ -534,8 +534,9 @@ Text operations and image attempts share a daily budget per user, stored in Post
 A text unit is one **successful logical operation**, including all service retries, fallback and AI
 response parsing. `src/lib/text-ai-call.ts` reserves once before calling the service and compensates
 once if that operation throws, including parse failures. A successful AI result stays charged if
-subsequent persistence or route validation fails. A picture costs one unit from the moment it is sent, whatever its end.
-A call that was refused by the last check below was not sent, so its unit goes back.
+subsequent persistence or route validation fails. A picture costs one unit from its taking, whatever its end. The
+unit goes back only when the last check below ends the call, or the wait before the sending was too long; an operation that fails before the
+sending, as without a key, costs no money and keeps the unit.
 
 The text service's total retry/fallback budget is 30 seconds; all three text routes export
 `maxDuration = 60`. Exhausted temporary availability is HTTP 503 with `Retry-After: 60` and a
@@ -634,7 +635,7 @@ runs on the whole site.**
 
 1. **Taking**, one transaction in `READ COMMITTED`, all or nothing: the place for two minutes by the clock of the database, the next row of the
    record, the reservation of the month, one daily unit and, for a personal picture, one attempt. Locks are taken in one order:
-   `users` row, place, record, attempt, month, daily counter.
+   `users` row, place, record, attempt, month, daily counter. The UTC month and day are those of the moment after the lock of the place.
 2. **The last question** (`beforeOperation`). A refusal, or more than 60 seconds since the taking, cancels the call: nothing was sent, 0 is
    recorded, the unit and the place go back.
 3. **One request of at most 50 seconds**, then it is aborted. `maxDuration` of the three routes is 60, so a call cannot outlive its place.
@@ -658,12 +659,18 @@ provider: there only a refusal for access or quota is free, and every other end 
   the cost only when all of this holds:
   - every count that is present is a safe non-negative integer; the total and a positive prompt count are present;
   - the total equals that sum. Only then a count that is left out is 0. A lower or a higher total proves nothing;
-  - every part that came is covered. Only final pictures: the candidates have at least their tokens (1,120 for one of `1K`). Only final texts:
-    the candidates are more than 0. A thought or a draft (`thought: true`), a picture together with anything else, an empty part, data that is
-    no picture, or a second candidate without content cannot be matched to the counts and prove nothing;
+  - a breakdown (`promptTokensDetails`, `toolUsePromptTokensDetails`, `candidatesTokensDetails`) that is present is a list of such integers, and
+    its sum is not above its count. It may leave tokens out;
+  - every part that came has a **listed shape**. A final picture: only `inlineData` with an `image/` type and data. A final text: only a `text`
+    that is not empty. Beside them only `thoughtSignature`, `thought: false` and fields that are null may be there. Everything else, also a field
+    that we do not know, a second kind of content in the same part, or a candidate of another shape, proves nothing. One candidate without
+    content is a refusal;
+  - only final pictures came, and the candidates have at least their tokens (1,120 for one of `1K`), or only final texts, and the candidates are
+    more than 0, or nothing came. A mixture, or a second candidate without content, cannot be matched to the counts;
   - the bigint column can hold the sum. Counts and rates are multiplied as integers and rounded up, without floats.
 
-  Then every part is charged at its own rate, also above the reservation. Anything else is `unknown`; nothing is estimated from a part of a
+  Then every part is charged at its own rate, also above the reservation: the candidates at the rate of text when only texts came, else at the
+  rate of pictures. Anything else is `unknown`; nothing is estimated from a part of a
   report. The rule is the same for all Google picture models, for an error after the answer and for a late answer. Texts keep their own rule.
 
   An ordinary answer with one picture of `1K`: prompt 80, candidates 1,303, thoughts 433, total 1,816. This example

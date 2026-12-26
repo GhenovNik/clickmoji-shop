@@ -9,20 +9,22 @@ export const openImageAccount = {
   takeImageCall: async (_call: ImageCall): Promise<Taking> => ({
     taken: true,
     takenAt: Date.now(),
+    now: new Date(),
   }),
   endImageCall: async (_callId: string, _end: ImageCallEnd) => 'recorded' as const,
 };
 
 /** Keeps only the month and the daily unit, through the `$queryRaw` that the test has faked. */
 export function ledgerImageAccount() {
-  const open = new Map<string, ImageCall>();
+  const open = new Map<string, ImageCall & { now: Date }>();
   return {
     ...openImageAccount,
     async takeImageCall(call: ImageCall): Promise<Taking> {
       const { reserveMonthlyAiBudget, settleMonthlyAiBudget, startOfUtcMonth } =
         await import('@/lib/ai-budget');
       const { aiDailyLimit, reserveAiCall } = await import('@/lib/ai-quota');
-      const { user, now, reservedMicroUsd } = call;
+      const { user, reservedMicroUsd } = call;
+      const now = new Date();
       if (aiDailyLimit(user.role, user.isGuest) === 0) return { taken: false, reason: 'off' };
       try {
         const month = await reserveMonthlyAiBudget({ ceilingMicroUsd: reservedMicroUsd, now });
@@ -43,8 +45,8 @@ export function ledgerImageAccount() {
       } catch {
         return { taken: false, reason: 'unavailable' };
       }
-      open.set(call.callId, call);
-      return { taken: true, takenAt: Date.now() };
+      open.set(call.callId, { ...call, now });
+      return { taken: true, takenAt: Date.now(), now };
     },
     async endImageCall(callId: string, end: ImageCallEnd) {
       const { settleMonthlyAiBudget, startOfUtcMonth } = await import('@/lib/ai-budget');

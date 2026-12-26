@@ -95,17 +95,16 @@ export async function runImageAiCall<T>(
     throw error;
   }
 
-  const now = new Date();
   const callId = personal?.callId ?? randomUUID();
   const taking = await takeImageCall({
     callId,
     user,
-    now,
     reservedMicroUsd: pricing.ceilingMicroUsd,
     requestDigest: personal?.requestDigest,
   });
   if (!taking.taken) return refusalResponse(taking, locale);
 
+  const { takenAt, now } = taking;
   // The refusal stands whatever happens to the account: a failure is logged and the place expires.
   const cancel = () =>
     endImageCall(callId, { state: 'cancelled' }, { unitOf: { userId: user.id, now } }).catch(
@@ -124,7 +123,7 @@ export async function runImageAiCall<T>(
       return refusal;
     }
   }
-  if (Date.now() - taking.takenAt > MAX_WAIT_BEFORE_SENDING_MS) {
+  if (Date.now() - takenAt > MAX_WAIT_BEFORE_SENDING_MS) {
     await cancel();
     return aiBusyResponse(locale);
   }
@@ -151,7 +150,8 @@ export async function runImageAiCall<T>(
           },
           abortSignal: controller.signal,
         },
-        operation
+        // An error that the operation throws at once must end the call as well.
+        async () => operation()
       ).promise
   );
   const ending: Promise<Ended<T>> = promise.then(

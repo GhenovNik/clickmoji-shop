@@ -708,7 +708,9 @@ the block `# paid AI commands`, then the block below. They take the owner URL. `
 
 - `paid_ai_rights` reads whether the role of the site may use the five tables and functions of the account. It names what is missing. It
   changes nothing.
-- `paid_ai_grant` gives exactly these rights. Only when `paid_ai_rights` has named something, and only by the curator.
+- `paid_ai_grant` gives these rights, except EXECUTE on `pg_control_system()`: every role has that one from PUBLIC, and when somebody has revoked
+  it, only a superuser of the server can give it back. Only when `paid_ai_rights` has named something, and only by the curator. Run
+  `paid_ai_rights` again after it: that decides.
 - `paid_ai_open` raises the fence for good and accepts pictures 15 minutes later, in one statement: older versions of the site do not
   record their calls, so the database refuses all their paid AI from then on, and their running picture calls end within the 15 minutes.
   It proves this first: as the role of the site, without the mark of the new version, it tries a new row of a month and a change of the
@@ -756,7 +758,8 @@ SELECT 'paid AI: the role ' || :'role' || ' can use the account of picture calls
 SQL
 }
 
-# paid_ai_grant OWNER_URL: gives the role of the site the rights that paid_ai_rights asks for.
+# paid_ai_grant OWNER_URL: gives the role of the site the rights that paid_ai_rights asks for, except EXECUTE on pg_control_system(), which only a
+# superuser can give. Run paid_ai_rights again after it: that decides.
 paid_ai_grant() {
   load_libpq_env "$1" || return 1
   pg_run -i -e RUNTIME_ROLE "$IMAGE" sh -c "$PAID_AI_PSQL" <<'SQL'

@@ -914,9 +914,11 @@ function googleImageCost(attempt: RecordedImageAttempt): bigint | undefined {
   if (!tokensPerImage) return undefined;
   if (candidates < images * tokensPerImage || (texts > 0 && candidates === 0)) return undefined;
 
+  // Here an answer with a text has only texts. Every other one is charged at the rate of pictures.
+  const candidatesRate = texts > 0 ? spec.textOutputUsdPerMillion : spec.imageOutputUsdPerMillion;
   return (
     usdPerMillionToMicroUsd(prompt + tool, spec.inputUsdPerMillion) +
-    usdPerMillionToMicroUsd(candidates, spec.imageOutputUsdPerMillion) +
+    usdPerMillionToMicroUsd(candidates, candidatesRate) +
     usdPerMillionToMicroUsd(thoughts, spec.textOutputUsdPerMillion)
   );
 }
