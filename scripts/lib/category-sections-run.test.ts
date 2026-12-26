@@ -31,6 +31,7 @@ const CATALOG: CategoryRow[] = Array.from({ length: 19 }, (_, i) => ({
   id: `c${i + 1}`,
   name: `Раздел ${i + 1}`,
   nameEn: `Section ${i + 1}`,
+  nameEs: null,
   emoji: '📦',
   order: i + 1,
   isCustom: false,

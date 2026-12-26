@@ -35,6 +35,8 @@ export type ManifestCell = {
   category: string;
   name: string;
   nameEn: string;
+  /** Optional for older sheets. Only a newly created product gets this name. */
+  nameEs?: string;
   hint?: string;
   text?: boolean;
   // Enclosed white regions were checked to be gaps between parts of the object.
@@ -246,7 +248,8 @@ export async function readBatchImages(
   files: BatchFiles,
   read: (path: string) => Buffer
 ) {
-  const count = batch.cells.length;
+  // An excluded cell leaves a hole, not a renumbered sheet (AGE-2039: positions 2–9).
+  const count = Math.max(0, ...batch.cells.map(({ cell }) => cell));
   // A text-free batch has one picture for every language: an English file is ignored.
   const english = batch.kind === 'text';
   const sheet = files.sheet ? await sliceSheet(read(files.sheet), count) : [];
@@ -1292,6 +1295,8 @@ export async function applyCell(
       data: {
         name: cell.name,
         nameEn: cell.nameEn,
+        nameEs: cell.nameEs?.trim() || null,
+        imageTextLocale: textBatch ? 'ru' : 'none',
         emoji: plan.product.categoryEmoji,
         categoryId: plan.product.categoryId,
         isGlobal: true,

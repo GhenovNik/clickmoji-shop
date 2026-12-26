@@ -4,8 +4,7 @@ import type { PrismaClient } from '@prisma/client';
 /**
  * Catalog sections added by an operator run (AGE-2039).
  *
- * `nameEs` is for the import kit manifest. The `categories` table has a Spanish column since AGE-2095,
- * but this run never writes it: the shop takes these names from `src/i18n/catalog-es.json`.
+ * Since AGE-2095 the approved Spanish name can be stored and checked on readback too.
  * Orders are not fixed: a plan places the sections, in definition order, right after the highest
  * order of every other category (max + 1 … max + n).
  */
@@ -20,6 +19,7 @@ export interface CategoryRow {
   id: string;
   name: string;
   nameEn: string;
+  nameEs: string | null;
   emoji: string;
   order: number;
   isCustom: boolean;
@@ -92,6 +92,7 @@ function sameSection(row: CategoryRow, definition: CategorySectionDefinition, or
   return (
     row.name === definition.name &&
     row.nameEn === definition.nameEn &&
+    row.nameEs === definition.nameEs &&
     row.emoji === definition.emoji &&
     row.order === order &&
     row.isCustom === false &&
@@ -179,6 +180,7 @@ export async function readCategories(db: CategoryReader): Promise<CategoryRow[]>
       id: true,
       name: true,
       nameEn: true,
+      nameEs: true,
       emoji: true,
       order: true,
       isCustom: true,
@@ -234,6 +236,7 @@ export async function applySections(
         data: {
           name: definition.name,
           nameEn: definition.nameEn,
+          nameEs: definition.nameEs,
           emoji: definition.emoji,
           order,
           isCustom: false,

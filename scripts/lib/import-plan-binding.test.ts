@@ -166,6 +166,8 @@ describe('bound apply: each cell is decided again under the lock by the same cre
     expect(action.payload.product).toEqual({
       name: 'Товар 1',
       nameEn: 'Item 1',
+      nameEs: null,
+      imageTextLocale: 'none',
       emoji: '🚗',
       categoryId: SECTION.id,
       isGlobal: true,
@@ -182,6 +184,17 @@ describe('bound apply: each cell is decided again under the lock by the same cre
         source: 'batch',
       }),
     ]);
+  });
+
+  it('binds the Spanish name to the approved create', () => {
+    const plan = cellPlan();
+    plan.cell.nameEs = 'Artículo';
+    const approved = approvedPlan([plan]);
+    expect(approved.cells[0].action).toMatchObject({
+      payload: { product: { nameEs: 'Artículo' } },
+    });
+    plan.cell.nameEs = 'Otro';
+    expect(() => assertSamePlan(approved, approvedPlan([plan]))).toThrow(/action changed/);
   });
 
   it('the unchanged plan is executed: every cell written with exactly its payload', async () => {
@@ -274,6 +287,7 @@ describe('approved create rule', () => {
     expect(decision.kind).toBe('create');
     if (decision.kind !== 'create') return;
     expect(decision.payload.product).toMatchObject({
+      imageTextLocale: 'ru',
       imageUrlEn: '@upload:en',
       localizedImages: { en: '@upload:en' },
     });

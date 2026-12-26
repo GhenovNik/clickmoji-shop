@@ -159,6 +159,22 @@ describe('readBatchImages gap clearing', { timeout: 30_000 }, () => {
 });
 
 describe('sliceSheet', () => {
+  it('keeps the last position on both sheets when earlier cells were excluded', async () => {
+    const sheet = await sharp({
+      create: { width: 90, height: 90, channels: 3, background: '#438043' },
+    })
+      .png()
+      .toBuffer();
+    const images = await readBatchImages(
+      { batch: 'text-710', kind: 'text', file: 'ru.png', cells: [{ ...KEFIR, cell: 9 }] },
+      { sheet: 'ru.png', sheetEn: 'en.png', cells: new Map() },
+      () => sheet
+    );
+    expect([...images.keys()]).toEqual([9]);
+    expect(images.get(9)?.ru.length).toBeGreaterThan(0);
+    expect(images.get(9)?.en?.length).toBeGreaterThan(0);
+  });
+
   it('takes a short batch from the top row of a square sheet and ignores extra rows', async () => {
     // Three icons on top and an extra row at the bottom, as in a downloaded file that carried a row
     // of another batch although Gemini itself showed only the three icons.
@@ -597,6 +613,7 @@ describe('applyCell', () => {
     expect(prisma.product.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         name: 'Кефир',
+        imageTextLocale: 'ru',
         emoji: '🥛',
         isGlobal: true,
         isCustom: true,

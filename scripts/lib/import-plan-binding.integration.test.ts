@@ -31,6 +31,7 @@ const CELLS = [1, 2, 3].map((cell) => ({
   cell,
   name: `Автотовар ${cell}`,
   nameEn: `Car item ${cell}`,
+  nameEs: `Artículo ${cell}`,
   category: SECTION.name,
   action: 'create' as const,
 }));
@@ -148,6 +149,8 @@ describe.skipIf(!url)('AGE-2039 approved emoji import plan on disposable Postgre
         {
           name: c.name,
           nameEn: c.nameEn,
+          nameEs: c.nameEs,
+          imageTextLocale: 'none',
           emoji: SECTION.emoji,
           categoryId: SECTION.id,
           isGlobal: true,
@@ -270,7 +273,10 @@ describe.skipIf(!url)('AGE-2039 approved emoji import plan on disposable Postgre
     it('readback: a stored field that differs from the approved payload is a deviation', async () => {
       const expected = await approve();
       await applyBoundCells({ prisma: db, plans: plans(), expected, upload: uploader() });
-      await db.product.updateMany({ where: { name: 'Автотовар 2' }, data: { emoji: '🚙' } });
+      await db.product.updateMany({
+        where: { name: 'Автотовар 2' },
+        data: { emoji: '🚙', nameEs: null },
+      });
       await db.productVariant.create({
         data: {
           name: 'Car item 3',
@@ -285,6 +291,7 @@ describe.skipIf(!url)('AGE-2039 approved emoji import plan on disposable Postgre
       });
       expect(await createdDeviations(db, 'batch-721#1', payloadOf(expected, 0))).toEqual([]);
       expect(await createdDeviations(db, 'batch-721#2', payloadOf(expected, 1))).toEqual([
+        'batch-721#2: product nameEs differs',
         'batch-721#2: product emoji differs',
       ]);
       expect(await createdDeviations(db, 'batch-721#3', payloadOf(expected, 2))).toEqual([

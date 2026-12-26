@@ -90,6 +90,8 @@ export type CreatePayload = {
   product: {
     name: string;
     nameEn: string;
+    nameEs: string | null;
+    imageTextLocale: 'ru' | 'none';
     emoji: string;
     categoryId: string;
     isGlobal: true;
@@ -201,6 +203,8 @@ export function approvedCreate(
       product: {
         name: cell.name,
         nameEn: cell.nameEn,
+        nameEs: cell.nameEs?.trim() || null,
+        imageTextLocale: batchKind === 'text' ? 'ru' : 'none',
         emoji: sections[0].emoji,
         categoryId: sections[0].id,
         isGlobal: true,
@@ -273,6 +277,10 @@ export async function createdDeviations(
       select: {
         name: true,
         nameEn: true,
+        nameEs: true,
+        imageTextLocale: true,
+        createdById: true,
+        familyId: true,
         emoji: true,
         categoryId: true,
         isGlobal: true,
@@ -318,8 +326,20 @@ export async function createdDeviations(
   const [row] = named;
   if (row) {
     const resolved = (value: UploadRef | null) => (value === null ? null : urls.get(value));
-    const flat = ['name', 'nameEn', 'emoji', 'categoryId', 'isGlobal', 'isCustom'] as const;
+    const flat = [
+      'name',
+      'nameEn',
+      'nameEs',
+      'imageTextLocale',
+      'emoji',
+      'categoryId',
+      'isGlobal',
+      'isCustom',
+    ] as const;
     for (const f of flat) if (row[f] !== product[f]) out.push(`${ref}: product ${f} differs`);
+    if (row.createdById !== null || row.familyId !== null) {
+      out.push(`${ref}: product has a private or family owner`);
+    }
     if (row.imageUrl !== resolved(product.imageUrl)) out.push(`${ref}: product imageUrl differs`);
     if (row.imageUrlEn !== resolved(product.imageUrlEn)) {
       out.push(`${ref}: product imageUrlEn differs`);

@@ -38,6 +38,7 @@ const CATALOG: CategoryRow[] = [
   id: `c${index + 1}`,
   name,
   nameEn,
+  nameEs: null,
   emoji,
   order: index + 1,
   isCustom: false,
@@ -49,6 +50,7 @@ const created = (start = 20): CategoryRow[] =>
     id: `new${index}`,
     name: definition.name,
     nameEn: definition.nameEn,
+    nameEs: definition.nameEs,
     emoji: definition.emoji,
     order: start + index,
     isCustom: false,
@@ -188,6 +190,9 @@ describe('applySections with a substitute database', () => {
     expect(result).toMatchObject({ created: 4, readback: true });
     expect(state.statements[1]).toBe('LOCK TABLE categories IN SHARE ROW EXCLUSIVE MODE');
     expect(state.rows.slice(19).map((row) => row.order)).toEqual([20, 21, 22, 23]);
+    expect(state.rows.slice(19).map((row) => row.nameEs)).toEqual(
+      AGE_2039_CATEGORIES.map((section) => section.nameEs)
+    );
   });
 
   it('refuses without an approved hash and with a hash of another plan', async () => {
