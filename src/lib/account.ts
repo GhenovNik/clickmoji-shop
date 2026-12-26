@@ -4,6 +4,8 @@ import { replaceImage } from '@/lib/avatar-photo';
 import { avatarPath, imageWithoutPhoto, type AvatarKey } from '@/lib/avatars';
 import { prisma } from '@/lib/prisma';
 import { localizedImagesOf } from '@/lib/product-image';
+import { forgetPersonalPictures } from '@/lib/personal-picture-rows';
+import { withoutPersonalPicture } from '@/lib/personal-picture-path';
 import { legacyEnglishOf } from '@/lib/picture-storage';
 import type { Locale } from '@/i18n/config';
 import { normalizeEmail } from '@/lib/auth-security';
@@ -203,6 +205,8 @@ const exportVariantSelect = {
   localizedImages: true,
 } as const;
 
+// A personal picture (AGE-2098) has an address that only a session of its owner opens, and a file can go
+// to anybody, so the download has null instead.
 type ExportPictureRow = { imageTextLocale: string | null; localizedImages: unknown };
 
 // The download contract keeps its legacy English key (`imageUrlEn` on products and variants,
@@ -218,14 +222,18 @@ function exportPictures(row: ExportPictureRow) {
   };
 }
 
-function exportPictureFields<T extends ExportPictureRow>(row: T) {
+function exportPictureFields<T extends ExportPictureRow & { imageUrl: string | null }>(row: T) {
   const { legacyEnglish, ...pictures } = exportPictures(row);
-  return { ...row, ...pictures, imageUrlEn: legacyEnglish };
+  const imageUrl = withoutPersonalPicture(row.imageUrl);
+  return { ...row, ...pictures, imageUrl, imageUrlEn: legacyEnglish };
 }
 
-function exportHistoryPictureFields<T extends ExportPictureRow>(row: T) {
+function exportHistoryPictureFields<
+  T extends ExportPictureRow & { productImageUrl: string | null },
+>(row: T) {
   const { legacyEnglish, ...pictures } = exportPictures(row);
-  return { ...row, ...pictures, productImageUrlEn: legacyEnglish };
+  const productImageUrl = withoutPersonalPicture(row.productImageUrl);
+  return { ...row, ...pictures, productImageUrl, productImageUrlEn: legacyEnglish };
 }
 
 // The variant of a list item as it is exported; null when the person may not see it.
@@ -748,6 +756,7 @@ async function deleteAccountOnce(params: {
         // isGlobal nor a creator for it, so nobody else can read it, and the other users' rows that
         // point at it survive the account deletion.
         if (keptProductIds.length > 0) {
+          await forgetPersonalPictures(tx, [userId]);
           const released = await tx.product.updateMany({
             where: {
               id: { in: keptProductIds },

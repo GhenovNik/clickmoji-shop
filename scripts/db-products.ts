@@ -1,6 +1,7 @@
-import { PrismaClient } from '@prisma/client';
+import { type Prisma, PrismaClient } from '@prisma/client';
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import { personalPicturePath } from '../src/lib/personal-picture-path';
 import { createPrismaPgAdapter } from '../src/lib/prisma-adapter';
 import { runMonthlyBudgetedTextAiCall } from '../src/lib/text-ai-call';
 import { generateGoogleText } from '../src/lib/services/google-text-generation';
@@ -104,8 +105,12 @@ async function reassignProducts() {
 async function removeDuplicateProducts() {
   console.log('🔍 Searching for duplicate products...\n');
 
+  // A product with a personal picture (AGE-2098) belongs to one person and may have the name of a card.
+  const noPersonalPicture = {
+    OR: [{ imageUrl: null }, { NOT: { imageUrl: { contains: personalPicturePath('') } } }],
+  } satisfies Prisma.ProductWhereInput;
   const allProducts = await prisma.product.findMany({
-    where: { familyId: null },
+    where: { familyId: null, ...noPersonalPicture },
     orderBy: { createdAt: 'asc' },
   });
 
@@ -154,7 +159,7 @@ async function removeDuplicateProducts() {
   console.log('🗑️  Deleting duplicates...\n');
 
   const deleteResult = await prisma.product.deleteMany({
-    where: { id: { in: toDelete }, familyId: null },
+    where: { id: { in: toDelete }, familyId: null, ...noPersonalPicture },
   });
 
   console.log(`✅ Deleted ${deleteResult.count} duplicate products\n`);

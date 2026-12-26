@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { guestMilestoneLockKey, SHARED_MILESTONE_TYPES } from '@/lib/funnel';
+import { forgetPersonalPictures } from '@/lib/personal-picture-rows';
 import { prisma } from '@/lib/prisma';
 
 export const GUEST_CLEANUP_INACTIVE_DAYS_ENV = 'GUEST_CLEANUP_INACTIVE_DAYS';
@@ -291,6 +292,8 @@ export async function cleanupInactiveGuests({
       if (donorIds.length === 0) return 0;
 
       await handOff({ donorIds, cutoff }, tx);
+      // A guest cannot make one, but whatever deletes a user leaves no address of a picture behind.
+      await forgetPersonalPictures(tx, donorIds);
       const deleted = await tx.user.deleteMany({
         where: {
           id: { in: donorIds },

@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import Image from 'next/image';
 import { ProductPlaceholder } from '@/components/ui/ProductPlaceholder';
+import { isPersonalPicturePath } from '@/lib/personal-picture-path';
 import { cn } from '@/lib/utils';
 
 export type ProductImageProps = {
@@ -64,7 +65,8 @@ function ProductImageLoader({
         alt={replaced ? '' : alt}
         width={size}
         height={size}
-        unoptimized={unoptimized}
+        // The optimizer keeps what it has shown, and it has no session to read a personal picture with.
+        unoptimized={unoptimized || isPersonalPicturePath(src)}
         onLoad={() => {
           setLoaded(true);
           onSettled?.();

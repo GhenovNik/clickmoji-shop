@@ -9,6 +9,7 @@ import { auth } from '@/lib/auth';
 import { markVariants, visibleProductsWhere, visibleVariantsWhere } from '@/lib/product-visibility';
 import { getRequestLocale } from '@/lib/auth-security';
 import { sortByDisplayedName } from '@/lib/catalog-sort';
+import { namesPersonalPicture } from '@/lib/personal-picture-path';
 import {
   legacyEnglishOf,
   localizedImagesForStorage,
@@ -120,6 +121,13 @@ export async function POST(request: Request) {
             max: AI_INPUT_LIMITS.MAX_PRODUCT_NAME_LENGTH,
           }),
         },
+        { status: 400 }
+      );
+    }
+
+    if (namesPersonalPicture(imageUrl, localizedImages)) {
+      return NextResponse.json(
+        { error: await apiText(request, 'invalidImageUrl') },
         { status: 400 }
       );
     }
