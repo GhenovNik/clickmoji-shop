@@ -5,6 +5,7 @@ import { ImageConfigContext } from 'next/dist/shared/lib/image-config-context.sh
 import nextConfig from '../../../next.config';
 import { Star } from 'lucide-react';
 import manifest from '../../../docs/emoji-batches/age-1919/manifest.json';
+import sections from '../../../docs/emoji-batches/age-2039-sections/manifest.json';
 import { CategoryIcon } from '@/components/catalog/CategoryIcon';
 
 function renderWithImageConfig(ui: React.ReactElement) {
@@ -42,9 +43,9 @@ describe('CategoryIcon fallback', () => {
     vi.unstubAllGlobals();
   });
 
-  it('renders all 19 catalogue illustrations independently of display language or order', () => {
+  it('renders all 23 catalogue illustrations independently of display language or order', () => {
     const seen = new Set<string>();
-    for (const batch of manifest) {
+    for (const batch of [...manifest, ...sections]) {
       for (const cell of batch.cells) {
         const { unmount } = renderWithImageConfig(
           <CategoryIcon
@@ -59,7 +60,7 @@ describe('CategoryIcon fallback', () => {
         unmount();
       }
     }
-    expect(seen.size).toBe(19);
+    expect(seen.size).toBe(23);
   });
 
   it('skips a retired object but prefers a new custom image over the bundled one', () => {

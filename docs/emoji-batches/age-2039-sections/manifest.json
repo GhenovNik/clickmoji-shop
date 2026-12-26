@@ -1,0 +1,41 @@
+[
+  {
+    "batch": "batch-age-2039-sections-001",
+    "kind": "universal",
+    "file": "batch-age-2039-sections-001.jpg",
+    "cells": [
+      {
+        "cell": 1,
+        "target": "category",
+        "category": "Автотовары",
+        "name": "Автотовары",
+        "nameEn": "Automotive",
+        "action": "update-image"
+      },
+      {
+        "cell": 2,
+        "target": "category",
+        "category": "Сад и двор",
+        "name": "Сад и двор",
+        "nameEn": "Garden & Yard",
+        "action": "update-image"
+      },
+      {
+        "cell": 3,
+        "target": "category",
+        "category": "Праздники",
+        "name": "Праздники",
+        "nameEn": "Holidays & Parties",
+        "action": "update-image"
+      },
+      {
+        "cell": 4,
+        "target": "category",
+        "category": "Спорт и фитнес",
+        "name": "Спорт и фитнес",
+        "nameEn": "Sports & Fitness",
+        "action": "update-image"
+      }
+    ]
+  }
+]
