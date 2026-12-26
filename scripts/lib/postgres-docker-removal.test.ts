@@ -1,10 +1,18 @@
 // @vitest-environment node
+import { execFileSync } from 'node:child_process';
 import { globSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import ts from 'typescript';
 import { expect, it } from 'vitest';
-import { DockerRunner, listNamedArgs } from '../backup/docker.mjs';
+import { DockerRunner } from '../backup/docker.mjs';
+import {
+  listNamedArgs,
+  listOwnedArgs,
+  ownerArgs,
+  ownerNumber,
+  readOwnerArgs,
+} from '../backup/ownership.mjs';
 
 // --rm on run/create does not cover an explicit removal, including recovery by the next run.
 function missingVolumes(argv: string[]) {
@@ -35,11 +43,16 @@ function violations(file: string, text: string) {
 
   // Inspect argv literals (including the backup builder) and variadic docker calls. Comments,
   // unrelated flags in another call and dynamic argument expressions cannot supply the flag.
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   function visit(node: ts.Node) {
     const line = () => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+    // A command membership check in a dispatcher is not an argv passed to Docker.
+    const membership =
+      ts.isArrayLiteralExpression(node) &&
+      ts.isPropertyAccessExpression(node.parent) &&
+      node.parent.name.text === 'includes';
     if (
-      ts.isArrayLiteralExpression(node) ||
+      (ts.isArrayLiteralExpression(node) && !membership) ||
       (ts.isCallExpression(node) && /docker$/i.test(node.expression.getText(source)))
     ) {
       const args = ts.isArrayLiteralExpression(node) ? node.elements : node.arguments;
@@ -67,6 +80,7 @@ it('checks each removal independently of comments, auto-removal and other comman
     `docker('rm', '--force', '--volumes', name);`,
     `docker(['container', 'rm', '-fv', id]);`,
     `execFileSync('rm', ['-f', file]);`,
+    `['rm', 'start', 'inspect'].includes(command);`,
   ];
   expect(violations('case.ts', code.join('\n'))).toEqual([
     'case.ts:2',
@@ -78,7 +92,7 @@ it('checks each removal independently of comments, auto-removal and other comman
 
 it('checks Docker removals in scripts and src', { timeout: 30_000 }, () => {
   const files = globSync('{scripts,src}/**/*.{ts,tsx,js,jsx,mjs,cjs,sh}');
-  expect(files).toContain('scripts/backup/docker.mjs');
+  expect(files).toContain('scripts/backup/ownership.mjs');
   expect(files).toContain('scripts/test-account-delete-postgres.ts');
   expect(files.some((file) => file.startsWith('src/'))).toBe(true);
   const failures = files.flatMap((file) => {
@@ -92,24 +106,30 @@ it('removes a pending container with its volume on the next run and checks again
   const state = mkdtempSync(join(tmpdir(), 'docker-recovery-'));
   const log = join(state, 'argv.jsonl');
   const name = 'clickmoji-backup-dump-interrupted';
-  const config = {
-    bin: resolve('scripts/backup/test/fake-docker.mjs'),
-    containerEnv: {},
-    env: { PATH: process.env.PATH, FAKE_DOCKER_STATE: state, FAKE_DOCKER_LOG: log },
+  const number = ownerNumber();
+  const bin = resolve('scripts/backup/test/fake-docker.mjs');
+  const env: NodeJS.ProcessEnv = {
+    NODE_ENV: 'test',
+    PATH: process.env.PATH,
+    FAKE_DOCKER_STATE: state,
+    FAKE_DOCKER_LOG: log,
   };
   try {
-    const create = ['create', '--rm', '--name', name, 'postgres'];
-    expect((await new DockerRunner(config).manage(create)).code).toBe(0);
-    const next = new DockerRunner(config);
-    expect(await next.reconcileRecorded(name, 'pending')).toBe(true);
+    const create = ['create', ...ownerArgs(number), '--rm', '--name', name, 'postgres'];
+    const id = execFileSync(bin, create, { env, encoding: 'utf8' }).trim();
+    expect(id).toMatch(/^[0-9a-f]{64}$/);
+    const next = new DockerRunner({ bin, env, containerEnv: {} });
+    expect(await next.reconcileRecorded({ name, state: 'pending', number })).toBe(true);
     const calls = readFileSync(log, 'utf8')
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line).argv);
     expect(calls).toEqual([
       create,
-      listNamedArgs(name),
-      ['rm', '-f', '-v', name],
+      listOwnedArgs(number),
+      readOwnerArgs(id),
+      ['rm', '-f', '-v', id],
+      listOwnedArgs(number),
       listNamedArgs(name),
     ]);
   } finally {
