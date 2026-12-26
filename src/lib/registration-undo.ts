@@ -1,3 +1,4 @@
+import { forgetPersonalPictures } from '@/lib/personal-picture-rows';
 import { familyTransaction, lockPeople, membershipOf } from '@/lib/family/access';
 
 /**
@@ -16,6 +17,7 @@ export async function undoRegistration(userId: string): Promise<'removed' | 'kep
     });
     if (!user || user.emailVerified || (await membershipOf(tx, userId))) return 'kept';
     await tx.emailVerificationToken.deleteMany({ where: { email: user.email } });
+    await forgetPersonalPictures(tx, [userId]);
     await tx.user.delete({ where: { id: userId } });
     return 'removed';
   });

@@ -1,5 +1,5 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { sanitizeDatabaseErrorMessage } from '../../src/lib/services/emoji-legacy-ru-locales';
+import { OperatorError } from '../../src/lib/operator-error';
 
 // Standalone tooling, deliberately outside `src` (AGE-1667 Ya3): it is the one reader of the legacy
 // English columns (imageUrlEn, productImageUrlEn) and no runtime code imports it. Ya6 deletes it with
@@ -194,7 +194,9 @@ function isPlainObject(value: unknown): value is JsonObject {
 export function dictionaryOf(row: Pick<PictureRow, 'id' | 'localized'>): JsonObject {
   if (row.localized === null || row.localized === undefined) return {};
   if (!isPlainObject(row.localized)) {
-    throw new Error(`localizedImages of row ${row.id} is not a JSON object; refusing to guess`);
+    throw new OperatorError(
+      `localizedImages of row ${row.id} is not a JSON object; refusing to guess`
+    );
   }
   return row.localized;
 }
@@ -384,10 +386,12 @@ export async function applyBackfill(
         const counts = countRows(rows);
         const residual = planModel(model.model, rows, library);
         if (JSON.stringify(counts) !== JSON.stringify(model.projectedAfter)) {
-          throw new Error(`${model.model}: state after apply differs from the projection`);
+          throw new OperatorError(`${model.model}: state after apply differs from the projection`);
         }
         if (residual.writes.length !== 0) {
-          throw new Error(`${model.model}: ${residual.writes.length} row(s) still need a write`);
+          throw new OperatorError(
+            `${model.model}: ${residual.writes.length} row(s) still need a write`
+          );
         }
         actualAfter.push(counts);
       }
@@ -407,9 +411,4 @@ export function formatCounts(counts: PictureCounts): string {
     `text none ${counts.textNone}`,
     `text with locale ${counts.textLocale}`,
   ].join(', ');
-}
-
-export function sanitizeBackfillError(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  return sanitizeDatabaseErrorMessage(message);
 }

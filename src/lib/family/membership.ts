@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { Prisma } from '@prisma/client';
+import { forgetPersonalPictures } from '@/lib/personal-picture-rows';
 import { prisma } from '@/lib/prisma';
 import {
   familyTransaction,
@@ -306,6 +307,8 @@ export async function deleteUserAsAdministrator({
     });
     if (actor?.role !== 'ADMIN' || actor.isGuest) return false;
     await departForAccountDeletion(tx, { userId, actorId, action: 'delete_user', consent });
+    // Its private products stay without an owner, for the rows of others.
+    await forgetPersonalPictures(tx, [userId]);
     await tx.user.delete({ where: { id: userId } });
     return true;
   });

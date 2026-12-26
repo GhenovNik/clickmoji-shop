@@ -4,6 +4,7 @@ import { auth } from '@/lib/auth';
 import { getRequestLocale } from '@/lib/auth-security';
 import { isLocale } from '@/i18n/config';
 import { searchProducts } from '@/lib/services/product-search';
+import { logFailure } from '@/lib/log-failure';
 
 export async function GET(request: Request) {
   try {
@@ -26,7 +27,7 @@ export async function GET(request: Request) {
     });
     return NextResponse.json(products);
   } catch (error) {
-    console.error('Error searching products:', error);
+    logFailure('Error searching products:', error);
     return NextResponse.json(
       { error: await apiText(request, 'searchProductsFailed') },
       { status: 500 }

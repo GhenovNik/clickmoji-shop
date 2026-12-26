@@ -22,7 +22,7 @@ import {
   isSessionIssuedAtClaim,
   isSessionTokenFreshForUser,
 } from './guest';
-import { safeErrorName } from './log-failure';
+import { hiddenFailure, hideFailure, safeErrorCode, safeErrorName } from './log-failure';
 import { GOOGLE_PROVIDER_ID } from './guest-upgrade-intent';
 import { googleOAuthCookies, guestUpgradeOAuthCookies } from './guest-upgrade-oauth';
 import {
@@ -52,15 +52,18 @@ const providers: NextAuthOptions['providers'] = [
         return null;
       }
 
-      const users = await prisma.$queryRaw<
-        Pick<
-          User,
-          'id' | 'email' | 'name' | 'image' | 'role' | 'isGuest' | 'password' | 'emailVerified'
-        >[]
-      >`
-        SELECT id, email, name, image, role, "isGuest", password, "emailVerified"
-        FROM users WHERE lower(email) = ${email} LIMIT 2
-      `;
+      const users = await hideFailure(
+        'Sign-in failed',
+        () => prisma.$queryRaw<
+          Pick<
+            User,
+            'id' | 'email' | 'name' | 'image' | 'role' | 'isGuest' | 'password' | 'emailVerified'
+          >[]
+        >`
+          SELECT id, email, name, image, role, "isGuest", password, "emailVerified"
+          FROM users WHERE lower(email) = ${email} LIMIT 2
+        `
+      );
       const [user] = users;
       if (users.length !== 1 || user.isGuest || !user.password) {
         return null;
@@ -190,7 +193,9 @@ export function guestUpgradeAuthOptions(secure: boolean): NextAuthOptions | null
       ...authOptions.callbacks,
       async signIn({ user, account, profile }) {
         if (account?.provider !== GOOGLE_PROVIDER_ID) return false;
-        return completeGoogleUpgrade(user, account.providerAccountId, profile);
+        return hideFailure('The upgrade of a guest failed', () =>
+          completeGoogleUpgrade(user, account.providerAccountId, profile)
+        );
       },
     },
   };
@@ -222,8 +227,26 @@ export function googleLinkAuthOptions(
   };
 }
 
+/**
+ * The logger of NextAuth prints the text and the stack of what a callback or the provider throws. This
+ * one keeps its code, the class and the code of the error. `metadata` is the error itself or holds it,
+ * and a browser can send any object and any code to /api/auth/_log.
+ */
+const logger: NextAuthOptions['logger'] = {
+  error(code, metadata) {
+    const error =
+      metadata && !(metadata instanceof Error) && metadata.error ? metadata.error : metadata;
+    console.error('NextAuth error:', {
+      nextAuthCode: safeErrorCode({ code }),
+      errorName: safeErrorName(error),
+      code: safeErrorCode(error),
+    });
+  },
+};
+
 export const authOptions: NextAuthOptions = {
   ...authConfig,
+  logger,
   callbacks: {
     async signIn({ user, account, profile }) {
       if (account?.provider !== GOOGLE_PROVIDER_ID) {
@@ -242,15 +265,19 @@ export const authOptions: NextAuthOptions = {
       const identity = verifiedGoogleIdentity(account.providerAccountId, profile);
       if (!identity) return false;
 
-      let dbUser = await prisma.user.findUnique({
-        where: { googleSubject: identity.subject },
-        select: { id: true, role: true, isGuest: true },
-      });
+      let dbUser = await hideFailure('Sign-in failed', () =>
+        prisma.user.findUnique({
+          where: { googleSubject: identity.subject },
+          select: { id: true, role: true, isGuest: true },
+        })
+      );
       if (dbUser?.isGuest) return false;
 
       let isNewUser = false;
       if (!dbUser) {
-        const emailAccount = await findGoogleEmailAccount(identity.email);
+        const emailAccount = await hideFailure('Sign-in failed', () =>
+          findGoogleEmailAccount(identity.email)
+        );
         if (emailAccount) {
           return emailAccount.isGuest ? false : '/login?error=GoogleLinkRequired';
         }
@@ -268,7 +295,7 @@ export const authOptions: NextAuthOptions = {
           isNewUser = true;
         } catch (error) {
           if (isUniqueConstraintViolation(error)) return '/login?error=GoogleLinkRequired';
-          throw error;
+          throw hiddenFailure('Sign-in failed', error);
         }
       }
 
@@ -297,10 +324,12 @@ export const authOptions: NextAuthOptions = {
           // The signIn callback already resolved or created the row and set user.id to its
           // User.id. Identify it by that id; never look the account up by email again here.
           const dbUser = user.id
-            ? await prisma.user.findUnique({
-                where: { id: user.id },
-                select: { id: true, role: true, email: true, isGuest: true },
-              })
+            ? await hideFailure('The account was not read', () =>
+                prisma.user.findUnique({
+                  where: { id: user.id },
+                  select: { id: true, role: true, email: true, isGuest: true },
+                })
+              )
             : null;
           if (!dbUser || dbUser.isGuest) {
             throw new Error('Invalid OAuth user');
@@ -332,10 +361,13 @@ export const authOptions: NextAuthOptions = {
         throw new Error('Session token incomplete');
       }
 
-      const dbUser = await prisma.user.findUnique({
-        where: { id: token.id },
-        select: { id: true, role: true, email: true, name: true, isGuest: true, createdAt: true },
-      });
+      const { id } = token;
+      const dbUser = await hideFailure('The account was not read', () =>
+        prisma.user.findUnique({
+          where: { id },
+          select: { id: true, role: true, email: true, name: true, isGuest: true, createdAt: true },
+        })
+      );
 
       if (!dbUser || !isSessionTokenFreshForUser(token.sessionIssuedAt, dbUser.createdAt)) {
         throw new Error('Session user no longer valid');

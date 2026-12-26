@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import sharp from 'sharp';
+import { OperatorError } from '@/lib/operator-error';
 import {
   NORMALIZED_EMOJI_SIZE,
   normalizeEmojiImage,
@@ -95,7 +96,7 @@ export function isDetailAboveThreshold(score: number, threshold: number): boolea
 // Measures detail directly from an already-normalized WebP buffer produced by normalizeEmojiImage.
 export function detailScoreFromNormalized(normalizedWebp: Buffer): number {
   if (normalizedWebp.byteLength === 0) {
-    throw new Error('Cannot measure detail of an empty normalized buffer');
+    throw new OperatorError('Cannot measure detail of an empty normalized buffer');
   }
   return normalizedWebp.byteLength;
 }
@@ -106,7 +107,7 @@ export async function measureEmojiDetail(
   options: NormalizeEmojiOptions = {}
 ): Promise<{ bytes: number; normalized: Buffer }> {
   if (input.byteLength === 0) {
-    throw new Error('Cannot measure detail of an empty image buffer');
+    throw new OperatorError('Cannot measure detail of an empty image buffer');
   }
   const normalized = await normalizeEmojiImage(input, options);
   return {

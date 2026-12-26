@@ -13,6 +13,7 @@ import {
 } from '@/lib/product-visibility';
 import { lockOwnedList } from '@/lib/list-lock';
 import { historyPictureFields } from '@/lib/picture-storage';
+import { logFailure } from '@/lib/log-failure';
 import {
   readVisibleSnapshotPictures,
   type SnapshotPictures,
@@ -115,7 +116,7 @@ export async function GET(request?: Request) {
       }))
     );
   } catch (error) {
-    console.error('Error fetching history:', error);
+    logFailure('Error fetching history:', error);
     return NextResponse.json(
       { error: await apiText(request, 'fetchHistoryFailed') },
       { status: 500 }
@@ -255,7 +256,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json(result.history);
   } catch (error) {
-    console.error('Error completing list:', error);
+    logFailure('Error completing list:', error);
     return NextResponse.json(
       { error: await apiText(request, 'completeListFailed') },
       { status: 500 }

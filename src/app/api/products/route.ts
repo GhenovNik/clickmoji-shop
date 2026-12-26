@@ -9,11 +9,13 @@ import { auth } from '@/lib/auth';
 import { markVariants, visibleProductsWhere, visibleVariantsWhere } from '@/lib/product-visibility';
 import { getRequestLocale } from '@/lib/auth-security';
 import { sortByDisplayedName } from '@/lib/catalog-sort';
+import { namesPersonalPicture } from '@/lib/personal-picture-path';
 import {
   legacyEnglishOf,
   localizedImagesForStorage,
   mergeLocalizedImages,
 } from '@/lib/picture-storage';
+import { logFailure } from '@/lib/log-failure';
 
 export async function GET(request: Request) {
   try {
@@ -81,7 +83,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json(marked(sortByDisplayedName(products, locale)));
   } catch (error) {
-    console.error('Error fetching products:', error);
+    logFailure('Error fetching products:', error);
     return NextResponse.json(
       { error: await apiText(request, 'fetchProductsFailed') },
       { status: 500 }
@@ -120,6 +122,13 @@ export async function POST(request: Request) {
             max: AI_INPUT_LIMITS.MAX_PRODUCT_NAME_LENGTH,
           }),
         },
+        { status: 400 }
+      );
+    }
+
+    if (namesPersonalPicture(imageUrl, localizedImages)) {
+      return NextResponse.json(
+        { error: await apiText(request, 'invalidImageUrl') },
         { status: 400 }
       );
     }
@@ -163,7 +172,7 @@ export async function POST(request: Request) {
       variants: markVariants(product.variants, guard.session.user.id),
     });
   } catch (error) {
-    console.error('Error creating product:', error);
+    logFailure('Error creating product:', error);
     return NextResponse.json(
       { error: await apiText(request, 'createProductFailed') },
       { status: 500 }

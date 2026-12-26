@@ -150,8 +150,8 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 - Body: `email?`, `name?`, `password?`, `role?`, `image?`
 - Notes: hashes password when provided. Without `image` the picture and the own photo of that user stay as they are
 - The one exception to «only the owner changes the own photo»: an `image`, also `null`, replaces the picture of that user and
-  deletes the own photo. The administrator does not see the token: in the answers a photo is `null`, the path of a photo is
-  refused with `400`, and being an administrator opens no photo of somebody else (`GET /api/account/photo/:token`)
+  deletes the own photo. The administrator does not see the token: in the answers a photo is `null`, the path of a photo and the
+  address of a personal picture are refused with `400`, and being an administrator opens no photo of somebody else (`GET /api/account/photo/:token`)
 
 ### `DELETE /api/users/:userId`
 
@@ -172,13 +172,13 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 
 - Auth: admin
 - Body: `name`, `nameEn`, `emoji?`, `order`, `isCustom?`, `imageUrl?`
-- Notes: requires either `emoji` or `imageUrl`; a taken `order` shifts that category and every later one up by one
+- Notes: requires either `emoji` or `imageUrl`; a taken `order` shifts that category and every later one up by one; an address of a personal picture is refused with `400`
 
 ### `PUT /api/categories/:categoryId`
 
 - Auth: admin
 - Body: `name?`, `nameEn?`, `emoji?`, `order?`, `isCustom?`, `imageUrl?`
-- Notes: a taken `order` is swapped with its holder, in one transaction with the other fields: a failed save changes nothing; a replaced image stays in UploadThing; leftovers are removed by `npm run db:files`, which must run with the app stopped (with writers running it can delete a file attached during the run; a safe protocol is AGE-1472)
+- Notes: an address of a personal picture is refused with `400`, and the category keeps its picture; a taken `order` is swapped with its holder, in one transaction with the other fields: a failed save changes nothing; a replaced image stays in UploadThing; leftovers are removed by `npm run db:files`, which must run with the app stopped (with writers running it can delete a file attached during the run; a safe protocol is AGE-1472)
 
 ### `DELETE /api/categories/:categoryId`
 
@@ -626,6 +626,57 @@ email.
 - Body: `productName` (<= 120 chars), `description?` (<= 500 chars); payload <= 16 KiB (`400`/`413`)
 - Response: `{ base64, message, provider, model, promptVersion, cacheKey }`
 - Notes: provider selected by `AI_PROVIDER`; rate limited to 20 requests/hour per admin user and goes through [the one door of picture calls](ai.md#the-one-door-of-picture-calls): one unit of the admin daily AI budget and a monthly reservation (`403` off, `429` daily used up, `503` `ai_busy` with `Retry-After: 30` while another picture call runs, `503` `ai_month_used_up`, `503` without a code when the budget cannot be read; no provider call then)
+
+### `GET /api/personal-emoji`
+
+The personal pictures (AGE-2098) are for signed-in people, not for guests (`403`, `GUEST_ACCOUNT`). No screen calls these routes yet.
+Every answer of theirs is `Cache-Control: private, no-store`, and a refusal
+has `code` and `error` in the language of the request; `401`, the hourly `429` and a malformed JSON body have `error` only.
+
+- Response: `{ enabled, draft, attempts, usedUp }`. `enabled`: a new picture may be made, by the switch
+  ([ops.md](ops.md#personal-pictures-the-switch-and-the-rollback-age-2098)) and the settings; `draft`: `null` or
+  `{ token, imageUrl, name, source, expiresAt }`, also while it is off (`name` is empty after a photo); `attempts`: `null` or `{ limit, left }` of the UTC month;
+  `usedUp`: `null` or `{ code, message, until }` with the reason of [Busy and used up](ai.md#busy-and-used-up)
+
+### `POST /api/personal-emoji`
+
+- One press of «Create». `multipart/form-data`, at most 1 MB in all, each field once and no other field: `id` (a new lowercase UUID for each
+  press), `form`, `categoryId` and
+  - `form=text`: `name` (<= 120 chars);
+  - `form=photo`: `photo` (JPEG, PNG or WebP), `hint?` (<= 120 chars)
+- `401` without a session, then `404` `personal_pictures_off` for everybody whom the switch does not let in; both before the body is read
+- Response: an outcome. `200` `{ outcome: 'stored', picture }`, where `picture.state` is `draft` (with `draft`), `saved` (with `token`,
+  `productId`, `imageUrl`), `replaced`, `expired` or `gone` (it was saved, and the product or its picture is not there any more);
+  `202` `{ outcome: 'running' }`; `200` `{ outcome: 'failed', counted }` for a repeated press of a failed call. All but a draft have `message`
+- **The same `id` with the same request never pays twice**: it gets the outcome of the first press. The same `id` of another account or
+  with any other field gets `409` `personal_press_invalid`, which tells nothing else
+- Before any payment, in this order: the fields (`400` `personal_request_invalid`, `personal_name_invalid`; `413` `PHOTO_TOO_LARGE`), a known
+  `id`, the photo (`415` `PHOTO_TYPE`, `PHOTO_ANIMATED`; `422` `PHOTO_DIMENSIONS`, `PHOTO_UNREADABLE`), the category (`400`
+  `personal_category_invalid`), 20 presses an hour (`429`), the key of Google (`503` `personal_google_unavailable`), an equal card by name (`409`
+  `personal_exact_card` with `cards` and `canReject: false`; `503` `PRODUCT_SEARCH_FAILED`), then [the one door](ai.md#the-one-door-of-picture-calls):
+  `ai_off` (`403`), `ai_day_used_up` (`429`), `ai_busy`, `ai_month_used_up`, `personal_share_used_up`, `personal_attempts_used_up`,
+  `ai_unavailable` (`503`)
+- After a call: `422` `personal_refused_by_rules`, `502` `personal_no_picture`, `503` `personal_google_unavailable`, each with `counted` when it
+  is known. The text says that the attempt was counted only when it was
+
+### `POST /api/personal-emoji/outcome`
+
+- The same body as the press whose answer was lost; works while the switch is off. **It never starts a call**
+- Response: as above. An `id` that no call has is refused exactly like a foreign one, `409` `personal_press_invalid`
+
+### `POST /api/personal-emoji/save`
+
+- Body: `{ token, name, categoryId, confirmation?: { name, rejected: string[] } }`; payload <= 8 KiB; works while the switch is off
+- Response: `{ product, alreadySaved, message }`: the private product of the caller, also for an administrator. A repeated save gives the
+  product that the first one made. It takes no attempt and no money
+- `409`: `personal_draft_expired`, `personal_draft_replaced`, `personal_saved_gone`, `personal_press_invalid` (no draft of the caller),
+  `personal_exact_card`, and `PRODUCT_CHOICE_REQUIRED` with `canReject: true`: the same request with all `cards` in
+  `confirmation.rejected` saves it
+
+### `GET /api/personal-emoji/:token`
+
+- The WebP for its owner: an unexpired draft, or the picture that a product of theirs shows now. `private, no-store` and `nosniff`
+- Everybody else, an administrator included, and every unknown, replaced or expired token get the same empty `404`
 
 ### `GET|POST|PUT /api/admin/products/pending-emoji`
 

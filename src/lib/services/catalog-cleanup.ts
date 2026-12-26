@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client';
+import { OperatorError } from '../operator-error';
 import { legacyEnglishOf, localizedImagesForStorage } from '../picture-storage';
 import { type LocalizedImages } from '../product-image';
 import { SHARED_VARIANTS } from '../product-visibility';
@@ -75,7 +76,8 @@ async function findProduct(tx: Tx, ref: ProductRef) {
     where: { name: ref.name, nameEn: ref.nameEn, isGlobal: true },
     include: { variants: { select: { createdById: true } } },
   });
-  if (found.length > 1) throw new Error(`Ambiguous product ${label(ref)}: ${found.length} matches`);
+  if (found.length > 1)
+    throw new OperatorError(`Ambiguous product ${label(ref)}: ${found.length} matches`);
   return found[0] ?? null;
 }
 
@@ -128,7 +130,7 @@ export async function applyCatalogCleanup(
       AND ((conname = 'list_history_items_productId_fkey' AND confrelid = 'products'::regclass)
         OR (conname = 'list_history_items_variantId_fkey' AND confrelid = 'product_variants'::regclass))`;
   if (Number(constraints.count) !== 2) {
-    throw new Error('History reference migration must be deployed before catalog cleanup');
+    throw new OperatorError('History reference migration must be deployed before catalog cleanup');
   }
 
   for (const { keep: keepRef, drop: dropRef } of plan.merges) {
@@ -137,7 +139,7 @@ export async function applyCatalogCleanup(
       log(`merge ${label(dropRef)} → ${label(keepRef)}: already done`);
       continue;
     }
-    if (!keep) throw new Error(`Merge target ${label(keepRef)} not found`);
+    if (!keep) throw new OperatorError(`Merge target ${label(keepRef)} not found`);
 
     // The duplicate is deleted below, so nothing it holds may be lost silently. Its main address
     // and each of its picture languages are decided apart (an English address is read through
@@ -153,7 +155,9 @@ export async function applyCatalogCleanup(
     const dropLanguages: LocalizedImages = drop.isCustom ? withLegacyEnglish(drop) : {};
     const conflict = conflictingLanguage(keepLanguages, dropLanguages);
     if (conflict) {
-      throw new Error(`Conflicting merge ${label(dropRef)} → ${label(keepRef)}: ${conflict}`);
+      throw new OperatorError(
+        `Conflicting merge ${label(dropRef)} → ${label(keepRef)}: ${conflict}`
+      );
     }
     const keepsMain = keep.isCustom && Boolean(keep.imageUrl);
     const takesMain = dropMain !== null && !keepsMain;
@@ -206,10 +210,10 @@ export async function applyCatalogCleanup(
       log(`variant ${label(step.child)} → ${label(step.parent)}: already done`);
       continue;
     }
-    if (!parent) throw new Error(`Variant parent ${label(step.parent)} not found`);
+    if (!parent) throw new OperatorError(`Variant parent ${label(step.parent)} not found`);
     // Own variants count as well: a variant cannot carry the variants of people.
     if (child.variants.length > 0) {
-      throw new Error(`${label(step.child)} has variants of its own and cannot become one`);
+      throw new OperatorError(`${label(step.child)} has variants of its own and cannot become one`);
     }
 
     // A collision in either language is not permission to reuse an arbitrary row. Even multiple
@@ -230,7 +234,7 @@ export async function applyCatalogCleanup(
           existing.name !== step.name ||
           existing.nameEn !== step.nameEn))
     ) {
-      throw new Error(`Ambiguous or conflicting variant ${step.name} / ${step.nameEn}`);
+      throw new OperatorError(`Ambiguous or conflicting variant ${step.name} / ${step.nameEn}`);
     }
     // Every dictionary entry moves, including the languages the picture list does not cover, and
     // an English address held only by the legacy column of the child (deleted below) or of an
@@ -244,11 +248,11 @@ export async function applyCatalogCleanup(
     const existingLocalized: LocalizedImages = existing ? withLegacyEnglish(existing) : {};
     // Never silently overwrite a different existing picture, or lose the child's picture.
     if (existing?.imageUrl && pictures.imageUrl && existing.imageUrl !== pictures.imageUrl) {
-      throw new Error(`Conflicting variant ${step.name}: imageUrl`);
+      throw new OperatorError(`Conflicting variant ${step.name}: imageUrl`);
     }
     // The main address and each language are decided apart: a language only one side has moves.
     const conflict = conflictingLanguage(existingLocalized, pictures.localized);
-    if (conflict) throw new Error(`Conflicting variant ${step.name}: ${conflict}`);
+    if (conflict) throw new OperatorError(`Conflicting variant ${step.name}: ${conflict}`);
     const mergedLocalized = { ...existingLocalized, ...pictures.localized };
     const variant = existing
       ? await tx.productVariant.update({
@@ -299,8 +303,8 @@ export async function applyCatalogCleanup(
   for (const { product: ref, categoryEn } of plan.moves) {
     const product = await findProduct(tx, ref);
     const category = await tx.category.findFirst({ where: { nameEn: categoryEn } });
-    if (!product) throw new Error(`Product to move ${label(ref)} not found`);
-    if (!category) throw new Error(`Category ${categoryEn} not found`);
+    if (!product) throw new OperatorError(`Product to move ${label(ref)} not found`);
+    if (!category) throw new OperatorError(`Category ${categoryEn} not found`);
     if (product.categoryId === category.id) {
       log(`move ${label(ref)} → ${categoryEn}: already done`);
       continue;

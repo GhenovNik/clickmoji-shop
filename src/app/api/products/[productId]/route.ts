@@ -10,6 +10,12 @@ import { OWNED_VARIANT_OMIT, PRODUCT_OMIT } from '@/lib/catalog-omit';
 import { markVariants, SHARED_VARIANTS } from '@/lib/product-visibility';
 import { getRequestLocale } from '@/lib/auth-security';
 import { isMainImage, isMainImageVersion } from '@/lib/product-main-image-version';
+import { lockOwnerOfPersonalPicture } from '@/lib/personal-picture-rows';
+import {
+  isPersonalPicturePath,
+  namesPersonalPicture,
+  withoutPersonalPicture,
+} from '@/lib/personal-picture-path';
 import {
   editsEnglish,
   legacyEnglishOf,
@@ -17,11 +23,15 @@ import {
   mergeLocalizedImages,
   pictureEditOf,
 } from '@/lib/picture-storage';
+import { logFailure } from '@/lib/log-failure';
 
 // Replaced or deleted pictures are not removed from UploadThing here. Between checking that
 // nothing shows a file and deleting it, another request could attach the same URL again, leaving
 // a live product with a broken picture. A leftover file is cheap. `npm run db:files` removes
 // leftovers, only with the app stopped; a protocol safe with writers running is AGE-1472.
+
+const refusedAddress = async (request: Request) =>
+  NextResponse.json({ error: await apiText(request, 'invalidImageUrl') }, { status: 400 });
 
 export async function PUT(
   request: Request,
@@ -75,12 +85,16 @@ export async function PUT(
     const pictureEdit = pictureEditOf(localizedImages);
     const editsDictionary = pictureEdit !== null && Object.keys(pictureEdit).length > 0;
 
+    if (namesPersonalPicture(null, localizedImages)) return await refusedAddress(request);
+    const adminId = guard.session.user.id;
+
     // One transaction: the picture languages, the mirror and the variants are saved together or
     // not at all. Check the main image version under the same row lock as the dictionary.
     const product = await prisma.$transaction(async (tx) => {
       let pictureData: Prisma.ProductUpdateInput = {};
       let mainImageData: Prisma.ProductUpdateInput = {};
       if (versionedImage || legacyImage || editsDictionary || Array.isArray(variants)) {
+        await lockOwnerOfPersonalPicture(tx, productId);
         await tx.$queryRaw`SELECT id FROM products WHERE id = ${productId} FOR UPDATE`;
         const stored = await tx.product.findUnique({
           where: { id: productId, familyId: null },
@@ -90,28 +104,37 @@ export async function PUT(
             imageUrl: true,
             imageTextLocale: true,
             isCustom: true,
+            createdById: true,
           },
         });
+        // Only its owner sees the address of a personal picture (AGE-2098). For another administrator
+        // the product has none, so an empty one sent back is what they saw and no wish to remove it.
+        const personal = isPersonalPicturePath(stored?.imageUrl) ? stored.imageUrl : null;
+        const isOwner = stored?.createdById === adminId;
+        const shownUrl = (personal && !isOwner ? null : stored?.imageUrl) || null;
+        const sentUrl = imageUrl === '' ? null : imageUrl;
+        // Such an address is never written by hand, only sent back unchanged by the one who sees it.
+        if (isPersonalPicturePath(imageUrl) && imageUrl !== shownUrl) return 'refused-address';
+        const keepsPersonal = !!personal && sentUrl === shownUrl;
         if (versionedImage) {
           if (
             !stored ||
             stored.updatedAt.getTime() !== Date.parse(baseline.updatedAt) ||
-            (stored.imageUrl || null) !== baseline.imageUrl ||
+            shownUrl !== baseline.imageUrl ||
             (stored.imageTextLocale || null) !== baseline.imageTextLocale ||
             stored.isCustom !== baseline.isCustom
           )
             return null;
           mainImageData = {
             isCustom,
-            imageUrl,
+            imageUrl: keepsPersonal ? personal : imageUrl,
             imageTextLocale: imageUrl ? imageTextLocale || null : null,
             // A second editor with the same version must lose even in the same millisecond.
             updatedAt: new Date(Math.max(Date.now(), stored.updatedAt.getTime() + 1)),
           };
         } else if (legacyImage) {
           const changesImage =
-            (imageUrl !== undefined &&
-              (imageUrl === '' ? null : imageUrl) !== (stored?.imageUrl || null)) ||
+            (imageUrl !== undefined && sentUrl !== shownUrl) ||
             (isCustom !== undefined && isCustom !== stored?.isCustom);
           // A changed full snapshot is an image edit and needs a version. Address-only
           // clients can still change an unlabelled picture.
@@ -119,9 +142,16 @@ export async function PUT(
           if (changesImage) {
             mainImageData = {
               ...(isCustom !== undefined && { isCustom }),
-              ...(imageUrl !== undefined && { imageUrl }),
+              ...(imageUrl !== undefined && !keepsPersonal && { imageUrl }),
             };
           }
+        }
+        if (
+          personal &&
+          mainImageData.imageUrl !== undefined &&
+          mainImageData.imageUrl !== personal
+        ) {
+          await tx.personalEmoji.deleteMany({ where: { productId } });
         }
         if (editsDictionary) {
           const pictures = mergeLocalizedImages(stored?.localizedImages, pictureEdit);
@@ -233,12 +263,16 @@ export async function PUT(
       return updatedWithRelations
         ? {
             ...updatedWithRelations,
+            ...(updatedWithRelations.createdById !== adminId && {
+              imageUrl: withoutPersonalPicture(updatedWithRelations.imageUrl),
+            }),
             // Shared ones only, so none is the own one of the administrator either.
             variants: markVariants(updatedWithRelations.variants, null),
           }
-        : updatedProduct;
+        : { ...updatedProduct, imageUrl: withoutPersonalPicture(updatedProduct.imageUrl) };
     });
 
+    if (product === 'refused-address') return await refusedAddress(request);
     if (product === null) {
       return NextResponse.json(
         {
@@ -252,7 +286,7 @@ export async function PUT(
     }
     return NextResponse.json(product);
   } catch (error) {
-    console.error('Error updating product:', error);
+    logFailure('Error updating product:', error);
     return NextResponse.json(
       { error: await apiText(request, 'updateProductFailed') },
       { status: 500 }
@@ -270,13 +304,15 @@ export async function DELETE(
 
     const { productId } = await params;
 
-    await prisma.product.delete({
-      where: { id: productId, familyId: null },
+    await prisma.$transaction(async (tx) => {
+      // A personal picture goes with its product by the key.
+      await lockOwnerOfPersonalPicture(tx, productId);
+      await tx.product.delete({ where: { id: productId, familyId: null } });
     });
 
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error('Error deleting product:', error);
+    logFailure('Error deleting product:', error);
     return NextResponse.json(
       { error: await apiText(request, 'deleteProductFailed') },
       { status: 500 }

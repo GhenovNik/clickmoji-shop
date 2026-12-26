@@ -14,7 +14,7 @@
     "unavailable": "AI is temporarily unavailable. Please try again later.",
     "busy": "The AI is busy with another request. Please try again a little later.",
     "monthlyUsedUp": "This month’s AI budget is used up. New requests will be possible from {date}.",
-    "shareUsedUp": "This month’s budget for your own pictures is used up. New pictures will be possible from {date}.",
+    "shareUsedUp": "This month’s budget for your own pictures is used up. New pictures will be possible from {date}. You can still save your draft, and products and lists work as before.",
     "attemptsUsedUp": "You have used all your picture attempts for this month. New attempts start on {date}.",
     "disabled": "AI features are turned off for this role.",
     "guestDisabled": "AI features require an account. Sign up or log in to use AI.",
@@ -209,5 +209,25 @@
     "busy": "That did not work just now, please try again.",
     "saveFailed": "Failed to save the variant",
     "deleteFailed": "Failed to delete the variant"
+  },
+  "personalEmoji": {
+    "off": "Creating your own pictures is not available right now. Saved pictures, products and lists work as before.",
+    "invalidRequest": "The request could not be read. Reload the page and try again.",
+    "invalidName": "Enter a name or a hint of up to {max} characters with at least one letter or digit.",
+    "pressInvalid": "This press is no longer valid. Press “Create” again.",
+    "running": "The picture is still being drawn. Check again in a moment.",
+    "googleUnavailable": "Google is not answering right now. Please try again later.",
+    "refusedByRules": "Google’s rules do not allow this picture. Change the name, the hint or the photo.",
+    "noPicture": "No picture came out. Try again or describe the product differently.",
+    "failed": "This attempt did not work. Press “Create” again.",
+    "counted": "The attempt was counted.",
+    "exactCard": "This card already exists. Take it or change the name.",
+    "draftExpired": "A draft is kept for 24 hours, and that time has passed. Create the picture again.",
+    "draftReplaced": "A newer picture has replaced this one. Reload the window to see it.",
+    "savedGone": "This picture was saved, but its product or picture is no longer there. Create a new one.",
+    "saved": "The product is saved.",
+    "alreadySaved": "This product is already saved.",
+    "saveFailed": "The product could not be saved. Your draft is still here, please try again.",
+    "requestFailed": "Something went wrong. Please try again a little later."
   }
 }

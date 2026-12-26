@@ -25,7 +25,7 @@ export const PERSONAL_EMOJI_ATTEMPTS_PER_MONTH_ENV = 'PERSONAL_EMOJI_ATTEMPTS_PE
 export const PERSONAL_EMOJI_MONTHLY_BUDGET_USD_ENV = 'PERSONAL_EMOJI_MONTHLY_BUDGET_USD';
 const DEFAULT_PERSONAL_ATTEMPTS = 10;
 const DEFAULT_PERSONAL_SHARE_MICRO_USD = BigInt(6) * MICRO_USD_PER_USD;
-const DRAFT_LIFE_MS = 24 * 60 * 60 * 1000;
+export const DRAFT_LIFE_MS = 24 * 60 * 60 * 1000;
 /** The CHECK of the tables. */
 export const MAX_PERSONAL_EMOJI_BYTES = 307_200;
 
@@ -182,6 +182,40 @@ async function lockForTaking(tx: Prisma.TransactionClient, userId: string) {
   return { free: place.accepted && place.empty };
 }
 
+/**
+ * What the forms of personal pictures tell before a press; it takes and changes nothing. Null: there
+ * are none for this account now, or a setting cannot be read.
+ */
+export async function personalAllowance(
+  user: ImageCall['user'],
+  reservedMicroUsd: bigint
+): Promise<{
+  attempts: { limit: number; left: number };
+  usedUp: { reason: AiUsedUpCode; resetAt: number } | null;
+} | null> {
+  const budget = parseMonthlyBudgetMicroUsd();
+  const personal = personalLimits();
+  if (!budget.ok || !personal || !personal.attempts || personal.shareMicroUsd === ZERO_MICRO_USD) {
+    return null;
+  }
+  if (aiDailyLimit(user.role, user.isGuest) === 0) return null;
+  const now = new Date();
+  const call = { callId: '', user, reservedMicroUsd };
+  let usedUp = await findUsedUp(prisma, call, now, budget.limitMicroUsd, personal);
+  const used = await countedAttempts(prisma, user.id, startOfUtcMonth(now));
+  const resetAt = nextUtcMonthStart(now).getTime();
+  if (used >= personal.attempts) usedUp ??= { reason: 'personal_attempts_used_up', resetAt };
+  return {
+    attempts: { limit: personal.attempts, left: Math.max(personal.attempts - used, 0) },
+    usedUp,
+  };
+}
+
+const countedAttempts = (tx: Prisma.TransactionClient, userId: string, monthStart: Date) =>
+  tx.personalEmojiAttempt.count({
+    where: { userId, monthStart, outcome: { in: ['stored', 'failed'] } },
+  });
+
 /** What waiting cannot change before the new month. An open call is not counted: it may cost less. */
 async function findUsedUp(
   tx: Prisma.TransactionClient,
@@ -189,7 +223,7 @@ async function findUsedUp(
   now: Date,
   limitMicroUsd: bigint,
   personal: { attempts: number; shareMicroUsd: bigint } | undefined
-): Promise<Refusal | null> {
+): Promise<{ reason: AiUsedUpCode; resetAt: number } | null> {
   const monthStart = startOfUtcMonth(now);
   const resetAt = nextUtcMonthStart(now).getTime();
   if (personal) {
@@ -201,9 +235,7 @@ async function findUsedUp(
     if (recorded + reservedMicroUsd > personal.shareMicroUsd) {
       return { reason: 'personal_share_used_up', resetAt };
     }
-    const attempts = await tx.personalEmojiAttempt.count({
-      where: { userId: user.id, monthStart, outcome: { in: ['stored', 'failed'] } },
-    });
+    const attempts = await countedAttempts(tx, user.id, monthStart);
     if (attempts >= personal.attempts) return { reason: 'personal_attempts_used_up', resetAt };
   }
   const month = await monthlyBudgetRefusal(tx, {
@@ -264,7 +296,7 @@ async function takeMoneyAndUnit(
 }
 
 /** Records the call whose two minutes are over as unknown, in full, and frees the place. */
-async function recordExpiredCall(): Promise<void> {
+export async function recordExpiredCall(): Promise<void> {
   const [expired] = await prisma.$queryRaw<Array<{ callId: string }>>`
     SELECT "callId" FROM image_ai_call_place
     WHERE id = 1 AND "expiresAt" <= clock_timestamp() AT TIME ZONE 'UTC'`;

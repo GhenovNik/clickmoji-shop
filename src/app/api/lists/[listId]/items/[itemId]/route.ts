@@ -6,6 +6,7 @@ import { requireUser } from '@/lib/auth-guards';
 import { variantOfItemProduct, visibleItemsWhere } from '@/lib/product-visibility';
 import { lockOwnedList } from '@/lib/list-lock';
 import { getGuestIdFromRequest, recordFunnelEvent } from '@/lib/funnel';
+import { logFailure } from '@/lib/log-failure';
 
 // PUT /api/lists/[listId]/items/[itemId] - update a list item.
 // Runs under the list lock shared by every change to the list's items (see lockOwnedList), so an
@@ -87,7 +88,7 @@ export async function PUT(
 
     return NextResponse.json(result.item);
   } catch (error) {
-    console.error('Error updating item:', error);
+    logFailure('Error updating item:', error);
     return NextResponse.json(
       { error: await apiText(request, 'updateItemFailed') },
       { status: 500 }
@@ -126,7 +127,7 @@ export async function DELETE(
 
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error('Error deleting item:', error);
+    logFailure('Error deleting item:', error);
     return NextResponse.json(
       { error: await apiText(request, 'deleteItemFailed') },
       { status: 500 }

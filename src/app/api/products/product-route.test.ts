@@ -41,9 +41,6 @@ vi.mock('uploadthing/server', () => ({
 
 vi.mock('@/lib/prisma', () => ({
   prisma: {
-    product: {
-      delete: async ({ where }: { where: { id: string } }) => state.products.delete(where.id),
-    },
     // A transaction that really rolls back: what the work wrote is undone when it throws.
     $transaction: async (work: (tx: unknown) => Promise<unknown>) => {
       const before = new Map([...state.products].map(([id, row]) => [id, { ...row }]));
@@ -53,6 +50,7 @@ vi.mock('@/lib/prisma', () => ({
           return [];
         },
         product: {
+          delete: async ({ where }: { where: { id: string } }) => state.products.delete(where.id),
           update: async (args: { where: { id: string }; data: Partial<Pictures> }) => {
             const { where, data } = args;
             state.queries.push({ op: 'update', args });

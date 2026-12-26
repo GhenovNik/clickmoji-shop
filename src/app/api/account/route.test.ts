@@ -758,6 +758,8 @@ vi.mock('@/lib/prisma', () => {
           return row ? pickSelected(row, select) : null;
         },
       },
+      // The addresses of personal pictures; the database tests prove that statement.
+      $executeRaw: async () => 0,
       $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
         const sql = strings.join('?');
         // Every active administrator row, locked in id order before the deleting account's row.

@@ -1,4 +1,5 @@
 import type { UTApi } from 'uploadthing/server';
+import { OperatorError } from '../../src/lib/operator-error';
 import { isClaimableStoredFileKey } from '../../src/lib/services/stored-image-references';
 
 // Listing and selection for the UploadThing cleanup (AGE-1472). Kept free of the database so the
@@ -16,7 +17,7 @@ const DEFAULT_LIST_PAGE_TIMEOUT_MS = 60_000;
 
 // The listing did not finish: a page failed, timed out, or said there are more files and sent none.
 // A partial list must never decide a deletion, so the caller only retries the pending keys.
-export class StoredFileListingIncomplete extends Error {
+export class StoredFileListingIncomplete extends OperatorError {
   constructor(message: string, options?: { cause?: unknown }) {
     super(message, options);
     this.name = 'StoredFileListingIncomplete';

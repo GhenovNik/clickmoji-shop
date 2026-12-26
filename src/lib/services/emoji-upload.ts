@@ -1,4 +1,5 @@
 import { UTApi } from 'uploadthing/server';
+import { OperatorError } from '@/lib/operator-error';
 import { NORMALIZED_EMOJI_MIME } from '@/lib/services/emoji-image-normalize';
 
 // The batch CLI uploads accepted WebPs without loading generation providers or the web UI.
@@ -24,12 +25,12 @@ export async function uploadNormalizedEmojiImage({
   const uploadResult = await utapi.uploadFiles(file);
 
   if (!uploadResult || uploadResult.error) {
-    throw new Error('Failed to upload image to storage');
+    throw new OperatorError('Failed to upload image to storage');
   }
 
   const imageUrl = uploadResult.data?.url;
   if (!imageUrl) {
-    throw new Error('Upload succeeded but no URL returned');
+    throw new OperatorError('Upload succeeded but no URL returned');
   }
 
   return {

@@ -1,3 +1,5 @@
+import type { PersonalPromptVersion } from './personal-emoji';
+
 /**
  * Shared prompt template for generating custom product emoji images
  *
@@ -43,7 +45,7 @@ function normalizeCachePart(value: string): string {
 export function getEmojiGenerationCacheKey(
   productName: string,
   description?: string,
-  version: EmojiGenerationPromptVersion = EMOJI_GENERATION_PROMPT_VERSION
+  version: EmojiGenerationPromptVersion | PersonalPromptVersion = EMOJI_GENERATION_PROMPT_VERSION
 ): string {
   return [version, normalizeCachePart(productName), normalizeCachePart(description || '')].join(
     ':'

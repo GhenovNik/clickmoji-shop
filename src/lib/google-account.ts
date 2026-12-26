@@ -3,7 +3,7 @@ import { getToken } from 'next-auth/jwt';
 import type { NextRequest } from 'next/server';
 import { isValidEmail, normalizeEmail } from './auth-security';
 import { isGuestEmail, isSessionTokenFreshForUser } from './guest';
-import { logFailure } from './log-failure';
+import { hiddenFailure, hideFailure } from './log-failure';
 import { prisma } from './prisma';
 
 const LINK_PURPOSE = 'google-account-link';
@@ -110,10 +110,9 @@ export async function linkGoogleAccount(
   const identity = verifiedGoogleIdentity(subject, profile);
   if (!identity) return 'unverified';
 
-  const user = await prisma.user.findUnique({
-    where: { id: session.userId },
-    select: { email: true },
-  });
+  const user = await hideFailure('The account was not read', () =>
+    prisma.user.findUnique({ where: { id: session.userId }, select: { email: true } })
+  );
   if (!user || normalizeEmail(user.email) !== identity.email) return 'email-mismatch';
 
   try {
@@ -131,7 +130,6 @@ export async function linkGoogleAccount(
   } catch (error) {
     if (isUniqueConstraintViolation(error)) return 'conflict';
     // next-auth puts the message of what is thrown here into the address of its error page.
-    logFailure('Error linking a Google account:', error);
-    throw new Error('The Google account was not linked');
+    throw hiddenFailure('The Google account was not linked', error);
   }
 }

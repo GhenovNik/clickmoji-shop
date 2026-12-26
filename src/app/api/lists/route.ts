@@ -6,6 +6,7 @@ import { requireUser } from '@/lib/auth-guards';
 import { guestRefusal } from '@/lib/guest-refusal';
 import { visibleItemsWhere } from '@/lib/product-visibility';
 import { getGuestIdFromRequest, recordFunnelEvent } from '@/lib/funnel';
+import { logFailure } from '@/lib/log-failure';
 
 // GET /api/lists - list the current user's shopping lists.
 export async function GET(request?: Request) {
@@ -32,7 +33,7 @@ export async function GET(request?: Request) {
 
     return NextResponse.json(lists);
   } catch (error) {
-    console.error('Error fetching lists:', error);
+    logFailure('Error fetching lists:', error);
     return NextResponse.json(
       { error: await apiText(request, 'fetchListsFailed') },
       { status: 500 }
@@ -96,7 +97,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json(list);
   } catch (error) {
-    console.error('Error creating list:', error);
+    logFailure('Error creating list:', error);
     return NextResponse.json(
       { error: await apiText(request, 'createListFailed') },
       { status: 500 }
