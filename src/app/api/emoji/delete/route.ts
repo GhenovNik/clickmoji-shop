@@ -8,6 +8,7 @@ import {
   canonicalStoredImageKey,
   isClaimableStoredFileKey,
 } from '@/lib/services/stored-image-references';
+import { logFailure } from '@/lib/log-failure';
 
 const utapi = new UTApi();
 
@@ -49,7 +50,7 @@ export async function DELETE(request: Request) {
 
     return NextResponse.json({ message: await apiText(request, 'imageDeleted') });
   } catch (error) {
-    console.error('Error deleting emoji:', error);
+    logFailure('Error deleting emoji:', error);
     return NextResponse.json(
       { error: await apiText(request, 'deleteImageFailed') },
       { status: 500 }

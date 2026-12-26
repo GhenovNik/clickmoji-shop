@@ -211,8 +211,8 @@ are only in the migration.
   of the id of the account; `accountDeleted`. It has no key to a user, so deleting an account never frees money that was spent
 - `image_ai_call_place`: one row for the whole site. `callId` and `expiresAt`: the call that runs and its term; `acceptFrom`: from when
   picture calls are accepted, null is never; `fenced`: a writer must name itself; `openedFor`: the one database in which paid AI is allowed
-- `personal_emoji_attempts`: one press of a person; `id` is the `callId`; `requestDigest` is a lowercase hexadecimal SHA-256; `outcome` is
-  `running`, `stored`, `failed` or `not_billed`
+- `personal_emoji_attempts`: one press of a person; `id` is the `callId`; `requestDigest` is a lowercase hexadecimal SHA-256 of
+  everything that was sent, the id included; `outcome` is `running`, `stored`, `failed` or `not_billed`
 - `personal_emoji_drafts`: at most one draft per person; `personal_emojis`: the saved picture, one per product. `bytes`: 1 to 307200 (300 KB)
 
 What the database enforces for every writer:
@@ -256,6 +256,10 @@ one own private product in `personal_emojis`. The product has the address in `im
 ### Every reader and writer of `products.imageUrl`
 
 Made from `master` 8459be10 before the first line of code. A new reader or writer gets a line here.
+
+A route or a service of this list, or one that deletes a user, writes a failure down with `logFailure` (`lib/log-failure.ts`) or another
+summary of class and code, never with the error itself: the text of a database error can quote the row, and so the address.
+`src/app/api/personal-address-logs.test.ts` holds the rule and the few places that may write an error as it is, each with its reason.
 
 Shows a personal address to its owner only, because it reads products in the scope of the person (`visibleProductsWhere`):
 

@@ -6,6 +6,7 @@ import { isSessionTokenValidForRow } from '@/lib/guest';
 import { getRequestLocale, getServerTranslator } from '@/lib/auth-security';
 import { starterListData } from '@/lib/starter-lists';
 import { getGuestIdFromRequest, recordFunnelEvent } from '@/lib/funnel';
+import { logFailure } from '@/lib/log-failure';
 
 // POST /api/lists/init - when the caller has no list, create the starter lists of an account or the
 // one list of a guest, named in the language of the request.
@@ -76,7 +77,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json(lists);
   } catch (error) {
-    console.error('Error initializing lists:', error);
+    logFailure('Error initializing lists:', error);
     return NextResponse.json({ error: await apiText(request, 'initListsFailed') }, { status: 500 });
   }
 }

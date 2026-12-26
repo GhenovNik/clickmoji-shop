@@ -28,6 +28,7 @@ import {
   normalizeEmail,
   rateLimitResponse,
 } from '@/lib/auth-security';
+import { logFailure } from '@/lib/log-failure';
 
 type Translator = ReturnType<typeof getServerTranslator>;
 
@@ -177,7 +178,7 @@ export async function POST(request: Request) {
       { status: 201 }
     );
   } catch (error) {
-    console.error('Registration error:', error);
+    logFailure('Registration error:', error);
     return NextResponse.json({ error: t('api.auth.registrationFailed') }, { status: 500 });
   }
 }

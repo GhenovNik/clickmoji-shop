@@ -7,6 +7,7 @@ import { requireUser } from '@/lib/auth-guards';
 import { guestRefusal } from '@/lib/guest-refusal';
 import { visibleProductsWhere, visibleVariantsWhere } from '@/lib/product-visibility';
 import { getGuestIdFromRequest, recordFunnelEvent } from '@/lib/funnel';
+import { logFailure } from '@/lib/log-failure';
 
 export async function POST(
   request: Request,
@@ -123,7 +124,7 @@ export async function POST(
       skippedCount: history.items.length - itemsToCreate.length,
     });
   } catch (error) {
-    console.error('Error restoring history:', error);
+    logFailure('Error restoring history:', error);
     return NextResponse.json(
       { error: await apiText(request, 'restoreHistoryFailed') },
       { status: 500 }

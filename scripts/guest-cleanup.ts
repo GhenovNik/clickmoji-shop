@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { PrismaClient } from '@prisma/client';
 import { createPrismaPgAdapter } from '../src/lib/prisma-adapter';
 import { cleanupInactiveGuests, resolveGuestInactiveDays } from '../src/lib/guest-cleanup';
+import { logFailure } from '../src/lib/log-failure';
 
 // Deletes server-backed guest accounts inactive for at least `--inactive-days` (or
 // GUEST_CLEANUP_INACTIVE_DAYS, default 30). Callable on demand or by an external scheduler.
@@ -61,6 +62,10 @@ async function main() {
         refusedCount: result.refusedCount ?? 0,
       })
     );
+  } catch (error) {
+    // The error of a query can quote a row, and so the address of a personal picture (AGE-2098).
+    logFailure('Guest cleanup failed:', error);
+    process.exitCode = 1;
   } finally {
     await prisma.$disconnect();
   }

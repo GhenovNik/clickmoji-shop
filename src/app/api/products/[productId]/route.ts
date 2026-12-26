@@ -23,6 +23,7 @@ import {
   mergeLocalizedImages,
   pictureEditOf,
 } from '@/lib/picture-storage';
+import { logFailure } from '@/lib/log-failure';
 
 // Replaced or deleted pictures are not removed from UploadThing here. Between checking that
 // nothing shows a file and deleting it, another request could attach the same URL again, leaving
@@ -285,7 +286,7 @@ export async function PUT(
     }
     return NextResponse.json(product);
   } catch (error) {
-    console.error('Error updating product:', error);
+    logFailure('Error updating product:', error);
     return NextResponse.json(
       { error: await apiText(request, 'updateProductFailed') },
       { status: 500 }
@@ -311,7 +312,7 @@ export async function DELETE(
 
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error('Error deleting product:', error);
+    logFailure('Error deleting product:', error);
     return NextResponse.json(
       { error: await apiText(request, 'deleteProductFailed') },
       { status: 500 }
