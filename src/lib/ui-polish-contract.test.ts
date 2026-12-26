@@ -111,6 +111,7 @@ describe('UI polish contract', () => {
       'src/app/history/page.tsx',
       'src/components/FavoritesSection.tsx',
       'src/components/favorites/FavoriteCard.tsx',
+      'src/components/products/OwnVariantForm.tsx',
       'src/components/products/PendingEmojiActions.tsx',
       'src/components/products/ProductCard.tsx',
       'src/components/products/ProductCardList.tsx',

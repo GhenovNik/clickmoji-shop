@@ -2,6 +2,7 @@ import { useLocale } from 'next-intl';
 import { ProductImage } from '@/components/ui/ProductImage';
 import { LocalizedName, VariantSuffix } from '@/components/ui/LocalizedName';
 import { namesOf } from '@/lib/catalog-name';
+import { cn } from '@/lib/utils';
 import { cardId, cardImageUrl, type ProductCard } from '@/lib/product-card';
 
 /** Existing products and variants to choose from; a tap takes the card. */
@@ -10,16 +11,18 @@ export function ProductCardList({
   label,
   disabled,
   onPick,
+  className,
 }: {
   cards: ProductCard[];
   label: string;
   disabled?: boolean;
   onPick: (card: ProductCard) => void;
+  className?: string;
 }) {
   const locale = useLocale();
   if (cards.length === 0) return null;
   return (
-    <ul aria-label={label} className="space-y-2">
+    <ul aria-label={label} className={cn('space-y-2', className)}>
       {cards.map((card) => {
         const imageUrl = cardImageUrl(card, locale);
         return (

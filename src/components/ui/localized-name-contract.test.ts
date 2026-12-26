@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 const DISPLAY_SITES = [
   'src/components/products/ProductCard.tsx',
   'src/components/products/VariantMenu.tsx',
+  'src/components/products/OwnVariantForm.tsx',
   'src/components/favorites/FavoriteCard.tsx',
   'src/components/shopping/ShoppingListItem.tsx',
   'src/components/shopping/ShoppingCategoryGroup.tsx',

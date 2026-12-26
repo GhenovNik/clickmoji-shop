@@ -7,6 +7,9 @@ const modals = [
   'products/AddProductModal',
   'lists/CreateListModal',
   'products/VariantMenu',
+  'products/ProductActionsMenu',
+  'products/OwnVariantForm',
+  'products/DeleteOwnVariantDialog',
   'admin/products/BulkImportModal',
   'admin/categories/ProductMoveModal',
 ];

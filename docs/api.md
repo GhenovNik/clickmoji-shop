@@ -412,6 +412,7 @@ email.
   or another request holds the rows; nothing is written, and the same request may be sent again
 - Limited to 20 attempts to save an hour per user (`429`), counted with the renames; a refusal by the search is not an attempt.
   No AI is called
+- On the screen: the page of a category, from the form of an own product, a long press on a card or its button "⋯"
 
 ### `PATCH /api/products/:productId/variants/:variantId`
 
