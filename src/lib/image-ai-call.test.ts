@@ -1373,6 +1373,78 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
   });
 
   const UNKNOWN_FIELD = { aFieldOfTomorrow: { marker: 'secret-4711' }, anotherOne: 5 };
+  /** A report with an entry in each breakdown; `more` adds to these entries. Known fields alone cost FIVE_MORE. */
+  const entriesWith = (more: Record<string, object>, rest: object = {}) => ({
+    candidatesTokenCount: 1125,
+    totalTokenCount: 1210,
+    toolUsePromptTokenCount: 5,
+    cachedContentTokenCount: 5,
+    ...Object.fromEntries(
+      ALL_BREAKDOWNS.map((name) => [name, [{ modality: 'TEXT', tokenCount: 5, ...more[name] }]])
+    ),
+    ...rest,
+  });
+  const inEvery = (more: object) =>
+    Object.fromEntries(ALL_BREAKDOWNS.map((breakdown) => [breakdown, more]));
+  const CODE = [['image_usage_unknown_field']];
+  it.each<[string, object, Proven, string[][]]>([
+    ['known fields only', entriesWith({}), FIVE_MORE, []],
+    ['a null field', entriesWith(inEvery({ aFieldOfTomorrow: null })), FIVE_MORE, []],
+    ...ALL_BREAKDOWNS.map((breakdown): [string, object, Proven, string[][]] => [
+      `an unknown field in ${breakdown}`,
+      entriesWith({ [breakdown]: UNKNOWN_FIELD }),
+      FIVE_MORE,
+      CODE,
+    ]),
+    [
+      'an unknown field only in the second entry',
+      entriesWith(
+        {},
+        { promptTokensDetails: [{ tokenCount: 1 }, { tokenCount: 1, ...UNKNOWN_FIELD }] }
+      ),
+      FIVE_MORE,
+      CODE,
+    ],
+    [
+      'an unknown field in each breakdown and in the report',
+      entriesWith(inEvery(UNKNOWN_FIELD), UNKNOWN_FIELD),
+      FIVE_MORE,
+      CODE,
+    ],
+    [
+      'an unknown field beside a contradiction',
+      entriesWith({ promptTokensDetails: UNKNOWN_FIELD }, { cachedContentTokenCount: 81 }),
+      null,
+      CODE,
+    ],
+    [
+      'an unknown field beside a wrong modality in its entry',
+      entriesWith({ cacheTokensDetails: { ...UNKNOWN_FIELD, modality: 42 } }),
+      null,
+      CODE,
+    ],
+    ...ALL_BREAKDOWNS.flatMap((breakdown) =>
+      [null, 5, 'x', {}, UNKNOWN_FIELD, [null], [5], ['x'], [[5]], [undefined]].map(
+        (malformed): [string, object, Proven, string[][]] => [
+          `${breakdown} malformed as ${JSON.stringify(malformed)}`,
+          entriesWith({}, { [breakdown]: malformed }),
+          null,
+          [],
+        ]
+      )
+    ),
+  ])('FR-6 the entries of the breakdowns: %s', async (_name, usageOfPicture, proven, codes) => {
+    const [warned, ...others] = (['warn', 'log', 'info'] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(() => {})
+    );
+    fake.google.mockResolvedValue(pictureWith(usageOfPicture));
+    expect(await press('gemini-nano-banana-2.1')).toHaveProperty('imageBuffer');
+    expect(ends()).toMatchObject([endOf('gemini-nano-banana-2.1', proven)]);
+    expect(warned.mock.calls).toEqual(codes);
+    const rest = [vi.mocked(console.error), ...others].flatMap(({ mock }) => mock.calls);
+    expect(JSON.stringify(rest)).not.toMatch(/aFieldOfTomorrow|anotherOne|secret-4711/);
+  });
+
   it.each<[string, object, string[][]]>([
     ['an unknown field', pictureWith(UNKNOWN_FIELD), [['image_usage_unknown_field']]],
     [
@@ -1427,6 +1499,12 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
             'an unknown field and a contradiction',
             { ...UNKNOWN_FIELD, cachedContentTokenCount: 81 },
             false,
+            1,
+          ],
+          [
+            'an unknown field in an entry',
+            { promptTokensDetails: [{ modality: 'TEXT', tokenCount: 80, ...UNKNOWN_FIELD }] },
+            true,
             1,
           ],
           ['an unknown tier, which is no unknown field', { serviceTier: 'x' }, false, 0],
