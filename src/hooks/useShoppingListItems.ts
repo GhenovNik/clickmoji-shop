@@ -239,10 +239,31 @@ export function useShoppingListItems(
     () => EMPTY_LOCK_SNAPSHOT
   );
   // Removing the last item empties the list and reads it again while its row is still locked.
-  const listView = useQueryView(query, queryKey, {
+  const rowsView = useQueryView(query, queryKey, {
     empty: items.length === 0,
     ownWrite: busyIds.size > 0 || (stayAfterComplete && isCompleting),
   });
+
+  // The page can open with rows that a write elsewhere has marked as outdated (products added on a
+  // category page). They are not shown as the present list until the first answer; if that fails or
+  // there is no network, they are better than nothing. This ends once per opening, so later no
+  // refresh and no write takes visible rows away. A locked row means that the mark comes from a
+  // write of this page that is still running, and its rows stay.
+  const openingNow = () => ({
+    listId,
+    outdated:
+      busyIds.size === 0 &&
+      !isCompleting &&
+      Boolean(queryClient.getQueryState(queryKey)?.isInvalidated),
+  });
+  const [opening, setOpening] = useState(openingNow);
+  if (opening.listId !== listId) setOpening(openingNow());
+  // Before the session is known the request has not started, so there is nothing to conclude yet.
+  const answerPending = !enabled || (query.fetchStatus === 'fetching' && query.failureCount === 0);
+  if (opening.listId === listId && opening.outdated && !answerPending) {
+    setOpening({ listId, outdated: false });
+  }
+  const listView = opening.outdated && answerPending ? 'loading' : rowsView;
 
   const updateCachedItems = (updater: (prev: Item[]) => Item[]) => {
     queryClient.setQueryData<ListData>(queryKey, (old) =>
