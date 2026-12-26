@@ -27,9 +27,12 @@ import {
   MESSAGES,
   POSTGRES_BASE_IMAGE,
   TOOLS_IMAGE,
-  VERIFY_FAMILIES,
+  VERIFY_PICTURES,
 } from '../constants.mjs';
+import { PICTURE_TABLES } from '../picture-calls.mjs';
 import { RETENTION_TABLES } from '../retention-tables.mjs';
+import { ownerArgs, ownerNumber } from '../ownership.mjs';
+import { removeByNumber, startContainer } from './containers.mjs';
 import { HERE, listCopies, lockIsFree, makeSandbox, readStatus, seedBackups } from './helpers.mjs';
 
 const enabled = process.env.CLICKMOJI_BACKUP_INTEGRATION === '1';
@@ -38,7 +41,7 @@ const dockerUp =
 
 const docker = (args, options = {}) => spawnSync('docker', args, { encoding: 'utf8', ...options });
 
-// The real migrations of the families, over the few columns of older tables that they build on.
+// The real migrations of the families and of the picture budget, over the few columns of older tables that they build on.
 const migration = (name) =>
   readFileSync(
     new URL(`../../../prisma/migrations/${name}/migration.sql`, import.meta.url),
@@ -46,10 +49,12 @@ const migration = (name) =>
   );
 const FAMILY_SQL = `
 CREATE TABLE IF NOT EXISTS users (id text PRIMARY KEY, image text);
-CREATE TABLE products (id text PRIMARY KEY, "isGlobal" boolean NOT NULL DEFAULT false, "createdById" text);
+CREATE TABLE products (id text PRIMARY KEY, "isGlobal" boolean NOT NULL DEFAULT false, "createdById" text, "imageUrl" text);
 CREATE TABLE product_variants (id text PRIMARY KEY, "productId" text NOT NULL REFERENCES products ON DELETE CASCADE);
 ${migration('20261224200000_add_family_tables')}
-${migration('20261224220000_add_family_removals')}`;
+${migration('20261224220000_add_family_removals')}
+${migration('20261124000000_add_ai_monthly_budgets')}
+${migration('20261225230000_add_picture_budget')}`;
 
 const SCHEMA_SQL = `
 ${FAMILY_SQL}
@@ -74,12 +79,14 @@ INSERT INTO "Bulk" (payload) SELECT repeat(md5(g::text), 8) FROM generate_series
 `;
 
 // Containers this tool starts are named clickmoji-backup-<step>-<hex>. The source container of
-// this test is clickmoji-backup-itest-<hex> and is deliberately not matched.
+// this test is clickmoji-backup-itest-<hex> and is deliberately not matched. Full ids are returned.
 const TOOL_STEPS = '(dump|verify|encrypt|cleanup)';
-const namedToolContainers = (step = TOOL_STEPS) =>
-  docker(['ps', '-a', '--filter', `name=^clickmoji-backup-${step}-`, '--format', '{{.Names}}'])
-    .stdout.split('\n')
-    .filter(Boolean);
+const namedToolContainers = (step = TOOL_STEPS) => {
+  const filter = `name=^clickmoji-backup-${step}-`;
+  const listed = docker(['ps', '-a', '--no-trunc', '--filter', filter, '--format', '{{.ID}}']);
+  assert.equal(listed.status, 0, 'a failed question is not «no containers»');
+  return listed.stdout.split('\n').filter(Boolean);
+};
 
 // Resolves with `fallback` when `promise` has not settled after `ms`; the timer never keeps a settled wait alive.
 function withTimeout(promise, ms, fallback) {
@@ -115,7 +122,7 @@ describe(
   { skip: !dockerUp && 'set CLICKMOJI_BACKUP_INTEGRATION=1 and start Docker' },
   () => {
     const sandbox = makeSandbox();
-    // Scope observation and emergency cleanup to this suite's bind mounts.
+    // Scope observation to this suite's bind mounts. Nothing is removed because of them.
     const sandboxComponent = '/' + path.basename(sandbox.root) + '/';
     const toolContainers = (step) =>
       namedToolContainers(step).filter((name) => {
@@ -130,33 +137,25 @@ describe(
 
     // Whatever a test did, the source container and the sandbox are gone when the suite ends.
     after(() => {
-      docker(['rm', '-f', container]);
-      sandbox.cleanup();
+      try {
+        source?.remove();
+      } finally {
+        sandbox.cleanup();
+      }
     });
-    const container = `clickmoji-backup-itest-${crypto.randomBytes(4).toString('hex')}`;
+    let source; // only what `docker run` proved to have made
+    let container; // its id
     const password = crypto.randomBytes(16).toString('hex');
     const state = { url: null, host: '127.0.0.1', identity: null };
 
     it('builds the tools image and starts a source container with synthetic fixtures', () => {
       assert.equal(docker(buildImageArgs()).status, 0, 'tools image built from the pinned base');
-      const run = docker(
-        [
-          'run',
-          '-d',
-          '--rm',
-          '--name',
-          container,
-          '-e',
-          'POSTGRES_PASSWORD',
-          '-p',
-          '127.0.0.1::5432',
-          POSTGRES_BASE_IMAGE,
-        ],
-        {
-          env: { ...process.env, POSTGRES_PASSWORD: password },
-        }
+      source = startContainer(
+        `clickmoji-backup-itest-${crypto.randomBytes(4).toString('hex')}`,
+        ['-e', 'POSTGRES_PASSWORD', '-p', '127.0.0.1::5432', POSTGRES_BASE_IMAGE],
+        { env: { ...process.env, POSTGRES_PASSWORD: password } }
       );
-      assert.equal(run.status, 0, 'source container started');
+      container = source.id;
       const port = docker(['port', container, '5432/tcp']).stdout.trim().split(':').pop();
       assert.match(port, /^\d+$/);
       state.url = `postgresql://postgres:${password}@127.0.0.1:${port}/postgres?sslmode=disable`;
@@ -261,7 +260,7 @@ describe(
       const meta = JSON.parse(
         readFileSync(path.join(sandbox.backupDir, 'meta', `${copy}.json`), 'utf8')
       );
-      assert.equal(meta.verify, VERIFY_FAMILIES);
+      assert.equal(meta.verify, VERIFY_PICTURES);
       assert.equal(meta.migration, '20261124000000_add_ai_monthly_budgets');
       assert.equal(meta.counts['public."User"'], 50);
       assert.equal(meta.counts['public."Product"'], 7);
@@ -692,7 +691,7 @@ describe(
           'families'
         );
         accepted(run('families')); // the first protected copy
-        assert.equal(newestRecord().verify, VERIFY_FAMILIES);
+        assert.equal(newestRecord().verify, VERIFY_PICTURES);
         // One stays, with a mark; one ended before; one is to go.
         psql(
           `${['stays', 'ended', 'goes'].map(family).join('')}
@@ -772,6 +771,7 @@ describe(
       try {
         mkdirSync(work, { recursive: true });
         writeFileSync(path.join(work, 'dump.custom'), 'PGDMP-truncated');
+        writeFileSync(path.join(work, 'picture-tables.txt'), PICTURE_TABLES.join(','));
         const result = docker(
           [
             'run',
@@ -822,6 +822,7 @@ describe(
       // session is rolled back only after the run has ended.
       let holder = null;
       let child = null;
+      const failures = [];
       try {
         holder = spawn(
           'docker',
@@ -902,6 +903,8 @@ describe(
         );
         assert.doesNotMatch(`${output}${readStatus(sandbox)}`, new RegExp(password));
         assert.match(readStatus(sandbox), /\tfailed\tсбой: прервано\n$/);
+      } catch (error) {
+        failures.push(error);
       } finally {
         // Runs on success, assertion failure and timeout alike: nothing started here may outlive it.
         if (child && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
@@ -912,8 +915,16 @@ describe(
             holder.kill('SIGKILL');
           }
         }
-        for (const name of toolContainers()) docker(['rm', '-f', name]);
+        // Only a container whose number the stopped run has left in its ledger.
+        try {
+          for (const entry of new Ledger(sandbox.backupDir).entries()) removeByNumber(entry);
+        } catch (error) {
+          failures.push(error);
+        }
       }
+      if (failures.length > 1)
+        throw new AggregateError(failures, failures.map(({ message }) => message).join('; '));
+      if (failures.length === 1) throw failures[0];
     });
 
     it('the cleanup fallback removes a tree the host cannot delete, with its container proven gone', async () => {
@@ -927,6 +938,7 @@ describe(
       const made = docker([
         'run',
         '--rm',
+        ...ownerArgs(ownerNumber()),
         '--entrypoint',
         '/bin/sh',
         '--mount',
@@ -966,7 +978,7 @@ describe(
     });
 
     it('removes the source container and the sandbox', () => {
-      docker(['rm', '-f', container]);
+      source.remove();
       assert.notEqual(docker(['inspect', container]).status, 0);
       sandbox.cleanup();
     });

@@ -317,6 +317,7 @@ describe('retention', () => {
       encrypted,
       referencesChecked: true,
       families: [],
+      pictureCalls: [],
     };
   };
 
@@ -490,7 +491,7 @@ describe('retention', () => {
     assert.deepEqual(withOldEnc.remove, [eOld.name]);
 
     // A copy that cannot be confirmed does not hold the place of the first one.
-    const unchecked = { ...e1, families: null };
+    const unchecked = { ...e1, pictureCalls: null };
     const afterUnchecked = selectTransitionRetention({
       entries: [p2, p1, unchecked, e2, e3],
       keepCount: 2,
@@ -888,6 +889,9 @@ describe('list of tables with a retention period (AGE-1979)', () => {
   it('AGE-2111: the list in use holds the own photos, which people remove themselves', () => {
     assert.deepEqual([...retentionTableNames(RETENTION_TABLES)].sort(), [
       'public.import_requests',
+      'public.personal_emoji_attempts',
+      'public.personal_emoji_drafts',
+      'public.personal_emojis',
       'public.user_avatar_photos',
     ]);
     const photos = RETENTION_TABLES.find((e) => e.table === 'public.user_avatar_photos');
@@ -1109,26 +1113,34 @@ describe('the ledger reads an older name-only file as pending (round 6)', () => 
     try {
       const name = 'clickmoji-backup-dump-0123456789ab';
       writeFileSync(path.join(dir, '.backup.ledger'), JSON.stringify({ containers: [name] }));
-      assert.deepEqual(new Ledger(dir).entries(), [{ name, state: 'pending' }]);
+      assert.deepEqual(new Ledger(dir).entries(), [{ name, state: 'pending', number: null }]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it('states are written with the names, and an unknown state fails closed', () => {
+  it('states and numbers are written with the names, and an unknown state fails closed', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'clickmoji-ledger-'));
     try {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       const ledger = new Ledger(dir);
       const name = 'clickmoji-backup-dump-0123456789ab';
-      ledger.add(name);
+      const number = '0f'.repeat(16);
+      ledger.add(name, number);
       ledger.setState(name, 'exists');
-      assert.deepEqual(ledger.entries(), [{ name, state: 'exists' }]);
+      assert.deepEqual(ledger.entries(), [{ name, state: 'exists', number }]);
       writeFileSync(
         path.join(dir, '.backup.ledger'),
         JSON.stringify({ containers: [name], states: { [name]: 'gone' } })
       );
       assert.throws(() => ledger.entries(), LedgerError);
+      for (const numbers of [[], { [name]: 'x' }, { [name]: 7 }]) {
+        writeFileSync(
+          path.join(dir, '.backup.ledger'),
+          JSON.stringify({ containers: [name], numbers })
+        );
+        assert.throws(() => ledger.entries(), LedgerError);
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

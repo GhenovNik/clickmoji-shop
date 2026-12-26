@@ -24,10 +24,11 @@ import {
   LOCK_NAME,
   META_DIR,
   PROJECT_NAME,
-  VERIFY_FAMILIES,
+  VERIFY_PICTURES,
 } from '../constants.mjs';
 import { FAMILY_TABLES, familyPart, REMOVALS_TABLE } from '../families.mjs';
 import { loadConfig, readRecipient } from '../config.mjs';
+import { PICTURE_TABLES, picturePart, PLACE_TABLE } from '../picture-calls.mjs';
 import { LAUNCH_BARRIER, LAUNCH_BUSY, LAUNCH_FAILED, launchLocked } from '../lock.mjs';
 import { reportBusy, reportFailure } from '../pipeline.mjs';
 
@@ -178,6 +179,12 @@ export function envFor(sandbox, db, extra = {}) {
 // Containers the fake daemon still knows about (killed clients leave theirs behind).
 export function containersLeft(sandbox) {
   const dir = path.join(sandbox.dockerState, 'containers');
+  return existsSync(dir) ? readdirSync(dir) : [];
+}
+
+// Anonymous volumes that a removal left behind in the fake daemon.
+export function volumesLeft(sandbox) {
+  const dir = path.join(sandbox.dockerState, 'volumes');
   return existsSync(dir) ? readdirSync(dir) : [];
 }
 
@@ -354,10 +361,15 @@ export const NO_FAMILIES = Object.fromEntries(
   [...FAMILY_TABLES, REMOVALS_TABLE].map((table) => [table, 0])
 );
 
+// The same for the tables of the picture budget: the place has its one row.
+export const NO_PICTURES = Object.fromEntries(
+  PICTURE_TABLES.map((table) => [table, table === PLACE_TABLE ? 1 : 0])
+);
+
 // Old copies, going back from NOW, with committed acceptance metadata.
 // When `legacy` is true, writes the prior-version metadata shape (without `encrypted`).
 // `verify` is that of the code before the check of the photo references, unless `checked` is set: then
-// it is the present mark, with the part of a database without families.
+// it is the present mark, with the parts of a database without families and without picture calls.
 export function seedBackups(
   backupDir,
   count,
@@ -387,7 +399,7 @@ export function seedBackups(
     writeFileSync(path.join(backupDir, name), body, { mode: 0o600 });
     names.push(name);
     const rowCounts = {
-      ...(checked ? NO_FAMILIES : {}),
+      ...(checked ? { ...NO_FAMILIES, ...NO_PICTURES } : {}),
       ...(i === 0 && counts ? counts : {}),
     };
     const sizeBytes = Buffer.byteLength(body);
@@ -408,9 +420,9 @@ export function seedBackups(
           encrypted,
           sizeBytes,
           sha256: hash,
-          verify: checked ? VERIFY_FAMILIES : 'ok',
+          verify: checked ? VERIFY_PICTURES : 'ok',
           counts: rowCounts,
-          ...(checked ? { families: familyPart([]) } : {}),
+          ...(checked ? { families: familyPart([]), pictureCalls: picturePart([]) } : {}),
           ...(recipientSha256 ? { recipientSha256 } : {}),
         };
     writeFileSync(path.join(backupDir, 'meta', `${name}.json`), JSON.stringify(meta), {
@@ -443,6 +455,7 @@ export const LOCK = (backupDir) => path.join(backupDir, LOCK_NAME);
 // Where earlier versions take their lock. The name is part of what they do, so it is spelled out.
 export const BARRIER = (backupDir) => path.join(backupDir, '.backup.lock');
 export const SECOND_BARRIER = (backupDir) => path.join(backupDir, '.backup.writer.lock');
+export const THIRD_BARRIER = (backupDir) => path.join(backupDir, '.backup.families.lock');
 
 // The launcher of every version from the first one (#156) up to the barrier, byte for byte.
 // Do not update it with lock.mjs: it stands for code that cannot change.

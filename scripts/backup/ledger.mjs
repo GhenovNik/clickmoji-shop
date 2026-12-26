@@ -6,8 +6,10 @@
 // is not empty, no run starts a container or publishes. A ledger that cannot be read is treated the
 // same way (fail closed).
 //
-// On disk: { "containers": [name, ...], "states": { name: state } }. A name without a state is
-// `pending`: the conservative reading, which is also what an older ledger (names only) gives.
+// On disk: { "containers": [name, ...], "states": { name: state }, "numbers": { name: number } }. A name
+// without a state is `pending`: the conservative reading, which is also what an older ledger (names only)
+// gives. The number is the one in the label of the container (ownership.mjs). An entry of an older ledger
+// has none: nothing can prove its container ours, so no run removes it.
 import {
   closeSync,
   fsyncSync,
@@ -19,9 +21,11 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { LEDGER_NAME } from './constants.mjs';
+import { OWNER_NUMBER } from './ownership.mjs';
 
 const CONTAINER_NAME = /^clickmoji-backup-[a-z]+-[0-9a-f]{12}$/;
 const STATES = new Set(['pending', 'exists']);
+const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 export class LedgerError extends Error {}
 
@@ -32,7 +36,8 @@ export class Ledger {
     this.#file = path.join(backupDir, LEDGER_NAME);
   }
 
-  // Entries recorded and not yet cleared: [{ name, state }]. Throws LedgerError when unreadable.
+  // Entries recorded and not yet cleared: [{ name, state, number }], the number null when
+  // there is none. Throws LedgerError when unreadable.
   entries() {
     let text;
     try {
@@ -49,17 +54,18 @@ export class Ledger {
     }
     const names = parsed?.containers;
     const states = parsed?.states ?? {};
+    const numbers = parsed?.numbers ?? {};
     if (!Array.isArray(names) || !names.every((name) => CONTAINER_NAME.test(name))) {
       throw new LedgerError('ledger unreadable');
     }
-    if (typeof states !== 'object' || states === null || Array.isArray(states)) {
-      throw new LedgerError('ledger unreadable');
-    }
+    if (!isRecord(states) || !isRecord(numbers)) throw new LedgerError('ledger unreadable');
     return names.map((name) => {
       const recorded = states[name];
       const state = recorded === 'settled' ? 'pending' : (recorded ?? 'pending');
       if (!STATES.has(state)) throw new LedgerError('ledger unreadable');
-      return { name, state };
+      const number = numbers[name] ?? null;
+      if (number !== null && !OWNER_NUMBER.test(number)) throw new LedgerError('ledger unreadable');
+      return { name, state, number };
     });
   }
 
@@ -68,19 +74,20 @@ export class Ledger {
     return this.entries().map((entry) => entry.name);
   }
 
-  // Records a name as pending, unless it is already recorded.
-  add(name) {
+  // Records a new name as pending, with the number of its container.
+  add(name, number) {
     if (!CONTAINER_NAME.test(name)) throw new LedgerError('container name not recordable');
+    if (!OWNER_NUMBER.test(number)) throw new LedgerError('container number not recordable');
     const entries = this.entries();
-    if (entries.some((entry) => entry.name === name)) return;
-    this.#write([...entries, { name, state: 'pending' }]);
+    if (entries.some((entry) => entry.name === name)) throw new LedgerError('name in use');
+    this.#write([...entries, { name, state: 'pending', number }]);
   }
 
   setState(name, state) {
     if (!STATES.has(state)) throw new LedgerError('state not recordable');
     const entries = this.entries();
     if (!entries.some((entry) => entry.name === name)) throw new LedgerError('name not recorded');
-    this.#write(entries.map((entry) => (entry.name === name ? { name, state } : entry)));
+    this.#write(entries.map((entry) => (entry.name === name ? { ...entry, state } : entry)));
   }
 
   remove(name) {
@@ -97,6 +104,9 @@ export class Ledger {
     const body = {
       containers: entries.map((entry) => entry.name),
       states: Object.fromEntries(entries.map((entry) => [entry.name, entry.state])),
+      numbers: Object.fromEntries(
+        entries.filter((entry) => entry.number).map((entry) => [entry.name, entry.number])
+      ),
     };
     const temp = `${this.#file}.tmp`;
     writeFileSync(temp, JSON.stringify(body), { mode: 0o600 });

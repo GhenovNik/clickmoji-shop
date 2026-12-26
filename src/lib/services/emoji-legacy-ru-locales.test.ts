@@ -797,13 +797,26 @@ exit 0
 
     // 3. Container starts, primary failure occurs at port check, and rm --force also fails ->
     // primary diagnostic is preserved and not masked by cleanup failure
+    const containerId = 'a1'.repeat(32);
     const cleanupFail = setupFakeDocker(`#!/bin/sh
 printf '%s\\n' "$*" >> "$DOCKER_LOG_FILE"
 if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then
   echo "sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b"
   exit 0
 fi
-if [ "$1" = "run" ] || [ "$1" = "exec" ]; then
+if [ "$1" = "run" ]; then
+  echo "${containerId}"
+  exit 0
+fi
+if [ "$1" = "exec" ]; then
+  exit 0
+fi
+if [ "$1" = "inspect" ]; then
+  echo "${containerId} $(sed -n 's/^run .*--label clickmoji.owner=\\([0-9a-f]*\\) .*/\\1/p' "$DOCKER_LOG_FILE")"
+  exit 0
+fi
+if [ "$1" = "ps" ]; then
+  echo "${containerId}"
   exit 0
 fi
 if [ "$1" = "port" ]; then
@@ -820,5 +833,9 @@ exit 0
     expect(cleanupFailRes.status).toBe(1);
     expect(cleanupFailRes.stderr).toContain('Expected a loopback-only Docker port');
     expect(cleanupFailRes.stderr).toContain('simulated cleanup failure');
+    const cleanupFailCalls = readFileSync(cleanupFail.logFile, 'utf8').trim().split('\n');
+    expect(cleanupFailCalls.filter((call) => call.startsWith('rm '))).toEqual([
+      `rm -f -v ${containerId}`,
+    ]);
   });
 });

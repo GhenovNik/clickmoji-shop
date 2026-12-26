@@ -21,7 +21,7 @@ import {
   FAMILY_STATE_NAME,
   LOCK_NAME,
   MESSAGES,
-  VERIFY_FAMILIES,
+  VERIFY_PICTURES,
 } from '../constants.mjs';
 import {
   compareFamilies,
@@ -350,7 +350,7 @@ describe('AC-3: a lawful end, and rows that are gone (step 2)', () => {
   it('a: a family that ended lawfully is published without a confirmation', async () => {
     const old = listCopies(sandbox.backupDir);
     const record = await assertPublished(endA(), { products: 98 });
-    assert.equal(record.verify, VERIFY_FAMILIES);
+    assert.equal(record.verify, VERIFY_PICTURES);
     assert.equal('confirmedRowDrops' in record, false);
     assert.deepEqual(
       record.families.entries.map(({ id, state, marks }) => [id, state, marks]),
@@ -760,7 +760,7 @@ describe('AC-4: the start of the check, and that it is never left', () => {
 
     each('a database without families starts it', async () => {
       const record = await assertPublished(NOTHING);
-      assert.equal(record.verify, VERIFY_FAMILIES);
+      assert.equal(record.verify, VERIFY_PICTURES);
       assert.deepEqual(record.families, familyPart([]));
       assert.equal(readFileSync(stateFile(), 'utf8'), '{"version":1}');
       assert.equal(statSync(stateFile()).mode & 0o777, 0o600);
@@ -941,7 +941,7 @@ describe('AC-4: the start of the check, and that it is never left', () => {
       assert.notEqual((await runCli(env, [], { cli: sandbox.cli })).code, EXIT.ok);
       writeFileSync(file, source);
       const [first] = listCopies(sandbox.backupDir);
-      assert.equal(readRecord(first).verify, VERIFY_FAMILIES);
+      assert.equal(readRecord(first).verify, VERIFY_PICTURES);
       assert.equal(existsSync(stateFile()), false);
       const mark = { familyId: A.id, number: 2, reason: 'left', members: 1 };
       const state = { families: [A], marks: [mark] };

@@ -6,14 +6,19 @@
 // cleanup-fail leaves a directory the host cannot remove and makes the in-image cleanup a no-op.
 // interrupt starts a dump that never ends; when its client is killed the container survives,
 // as it does in the daemon, until `docker rm -f` removes it.
-// FAKE_DOCKER_RM=fail makes `docker rm -f` fail, so a container can outlive the run.
+// Without `-v` the anonymous volume of the container stays, as a file in `volumes/`.
+// FAKE_DOCKER_RM=fail makes `docker rm -f` fail, so a container can outlive the run. FAKE_DOCKER_RM=lost
+// removes it and fails: the answer was lost.
 // cleanup-hang is cleanup-fail with the in-image cleanup container kept running until something
 // removes it (`docker rm -f`), as a daemon keeps it when its client was killed.
 // FAKE_DOCKER_PS=fail makes `docker ps` fail: the daemon cannot be asked, so no absence is proven.
+// FAKE_DOCKER_PS=garbled makes it answer with something that is no listing.
 // FAKE_DOCKER_PS=fail-cleanup makes it fail only for cleanup containers: the fallback is unproven.
-// FAKE_DOCKER_HANG=<cmd,...> makes the named subcommands (version, image, build, ps, rm, create,
+// FAKE_DOCKER_HANG=<cmd,...> makes the named subcommands (version, image, build, ps, inspect, rm, create,
 // start) never answer: the client stays alive until the caller kills it.
 // FAKE_DOCKER_CREATE=disconnect simulates a client error after sending a delayed create.
+// FAKE_DOCKER_CREATE=lost makes the container and fails; =garbled makes it and answers with no id;
+// =taken makes none, because the name belongs to a container without our label, which is there from then on.
 // FAKE_DOCKER_LATE_CREATE=<gate file> makes `docker create` hang, as a client whose request the daemon
 // has not answered. The daemon still creates the container once the gate file exists, even after the
 // client has been killed: the create lands at a time the test chooses. `<gate file>.ready` appears once
@@ -27,11 +32,15 @@
 // restored copy has of the families; none by default. A database whose identities name no family table
 // gets all of them, so a test about something else is about a sound database.
 // FAKE_FAMILY_REPORT=<text> is the whole report of the families instead; missing writes none.
+// FAKE_PICTURES=<JSON { calls, months, orphans, saved, broken }> is what it has of the picture budget, in
+// the words of container/picture-report.sql; nothing by default, and a database whose identities name no
+// table of it gets them all. FAKE_PICTURE_REPORT=<text> is the whole report instead; missing writes none.
 // Each `docker create` with --name is logged with ledgerHas: whether FAKE_WATCH_LEDGER (the ledger
-// file) already named that container at the moment it started.
+// file) already held that name and the number of its label at the moment it started. A command about a
+// container is logged with its name as `target`, whether it was given by its name or by its id.
 //
-// Containers live in FAKE_DOCKER_STATE/containers (one file per name, holding the create argv). `create`
-// registers the container; `start -a` runs it with the arguments it was created with; --rm removes it when
+// Containers live in FAKE_DOCKER_STATE/containers (one file per name, holding { id, argv }, and `label` when
+// the label that is read back is another one than the label it is found by). `create` registers the container; `start -a` runs it with the arguments it was created with; --rm removes it when
 // it exits normally. Container output goes to FAKE_DAEMON_LOG unless the container was created with
 // `--log-driver none`, which is how the daemon's own log is emulated.
 // Every removal is recorded in FAKE_DOCKER_STATE/events.jsonl with whether the work directory
@@ -47,6 +56,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import path from 'node:path';
 
 // Source variables the host forwards by name. Values are compared in memory.
@@ -76,6 +86,19 @@ const STATE = process.env.FAKE_DOCKER_STATE;
 const REGISTRY = STATE ? path.join(STATE, 'containers') : null;
 const HANG = new Set((process.env.FAKE_DOCKER_HANG ?? '').split(',').filter(Boolean));
 
+const OWNER = 'clickmoji.owner=';
+// The number in the label of the given create.
+const numberIn = (list) => {
+  const label = list.find((arg, i) => list[i - 1] === '--label' && arg.startsWith(OWNER));
+  return label ? label.slice(OWNER.length) : '';
+};
+const stored = (name) => JSON.parse(readFileSync(path.join(REGISTRY, name), 'utf8'));
+// The name of a container that is given by its name or its id, or null.
+function nameFor(given) {
+  if (!REGISTRY || !existsSync(REGISTRY)) return null;
+  return readdirSync(REGISTRY).find((name) => name === given || stored(name).id === given) ?? null;
+}
+
 if (process.env.FAKE_DOCKER_LOG) {
   const nameArg = argv.includes('--name') ? argv[argv.indexOf('--name') + 1] : null;
   const ledgerFile = process.env.FAKE_WATCH_LEDGER;
@@ -92,8 +115,12 @@ if (process.env.FAKE_DOCKER_LOG) {
       ),
       ledgerHas:
         nameArg && ledgerFile
-          ? existsSync(ledgerFile) && readFileSync(ledgerFile, 'utf8').includes(nameArg)
+          ? existsSync(ledgerFile) &&
+            [nameArg, numberIn(argv)].every((part) =>
+              readFileSync(ledgerFile, 'utf8').includes(part)
+            )
           : null,
+      target: ['rm', 'start', 'inspect'].includes(command) ? nameFor(argv.at(-1)) : null,
       recipientUsed:
         recipientMount && existsSync(recipientMount)
           ? readFileSync(recipientMount, 'utf8').trim()
@@ -117,10 +144,6 @@ const optionValue = (flag) => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1
 
 function containerFile(name) {
   return path.join(REGISTRY, name);
-}
-
-function containerExists(name) {
-  return REGISTRY !== null && existsSync(containerFile(name));
 }
 
 function recordEvent(event) {
@@ -162,21 +185,80 @@ function familyData() {
   return { counts, report: lines.map((line) => `${JSON.stringify(line)}\n`).join('') };
 }
 
+// The tables of the picture budget, their counts and the report of container/picture-report.sql.
+// `place` is the number of rows of the place; `lacks` names a table that the database does not have.
+function pictureData() {
+  const {
+    calls = [],
+    months = [],
+    orphans = 0,
+    saved = 0,
+    broken = 0,
+    place = 1,
+    lacks = null,
+  } = JSON.parse(process.env.FAKE_PICTURES ?? '{}');
+  const attempts = calls.filter((call) => call.attempt !== 'none').length + orphans;
+  const lines = [
+    ...calls.map((call) => [
+      'call',
+      call.number,
+      call.callId,
+      call.month,
+      call.kind,
+      call.reserved,
+      call.recorded,
+      call.state,
+      call.ownerHash,
+      call.accountDeleted,
+      call.accountExists,
+      call.attempt,
+    ]),
+    ...months.map((month) => ['month', ...month]),
+    ['end', calls.length, months.length, attempts, orphans, saved, broken],
+  ];
+  const counts = {
+    'public.image_ai_calls': calls.length,
+    'public.image_ai_call_place': place,
+    'public.ai_monthly_budgets': months.length,
+    'public.personal_emoji_attempts': attempts,
+    'public.personal_emojis': saved,
+    'public.personal_emoji_drafts': 0,
+  };
+  const tables = Object.keys(counts);
+  if (lacks) delete counts[lacks];
+  return { counts, tables, report: lines.map((line) => `${JSON.stringify(line)}\n`).join('') };
+}
+
 function writeReports(workDir) {
   const out = path.join(workDir, 'out');
   mkdirSync(path.join(out, 'source'), { recursive: true });
   mkdirSync(path.join(out, 'restored'), { recursive: true });
   const family = familyData();
-  const withFamilies = (text) =>
-    /^public\.famil/m.test(text)
+  const picture = pictureData();
+  const withTables = (text, named, { counts }) =>
+    named.test(text)
       ? text
-      : [text, ...Object.keys(family.counts).map((table) => `${table}\tid text NO`)].join('\n');
+      : [
+          text,
+          ...Object.keys(counts)
+            .filter((table) => !text.includes(`${table}\t`))
+            .map((table) => `${table}\tid text NO`),
+        ].join('\n');
+  const withFamilies = (text) =>
+    withTables(withTables(text, /^public\.famil/m, family), /^public\.image_ai/m, picture);
   const givenIdentities = process.env.FAKE_IDENTITIES ?? 'a\tid int4 NO\nb\tid int4 NO';
   const identities = withFamilies(givenIdentities);
   const restoredIdentities = withFamilies(process.env.FAKE_RESTORED_IDENTITIES ?? givenIdentities);
   const counts = JSON.parse(process.env.FAKE_COUNTS ?? '{"a":10,"b":20}');
   const hasRemovals = restoredIdentities.includes(`${REMOVALS}\t`);
-  const countLines = Object.entries(hasRemovals ? { ...family.counts, ...counts } : counts)
+  const hasPictures = picture.tables.every((table) => restoredIdentities.includes(`${table}\t`));
+  const countLines = Object.entries({
+    ...(hasRemovals ? family.counts : {}),
+    ...Object.fromEntries(
+      Object.entries(picture.counts).filter(([table]) => restoredIdentities.includes(`${table}\t`))
+    ),
+    ...counts,
+  })
     .map(([table, n]) => `${table}\t${n}`)
     .join('\n');
   writeFileSync(path.join(out, 'source', 'identities.tsv'), `${identities}\n`);
@@ -202,6 +284,10 @@ function writeReports(workDir) {
     process.env.FAKE_FAMILY_REPORT ?? (hasRemovals ? family.report : 'no-table\n');
   if (familyReport !== 'missing')
     writeFileSync(path.join(out, 'restored', 'families.jsonl'), familyReport);
+  const pictureReport =
+    process.env.FAKE_PICTURE_REPORT ?? (hasPictures ? picture.report : 'no-table\n');
+  if (pictureReport !== 'missing')
+    writeFileSync(path.join(out, 'restored', 'pictures.jsonl'), pictureReport);
   if (mode === 'cleanup-fail' || mode === 'cleanup-hang') {
     // A read-only directory with a file in it: the host cannot delete it without privilege.
     chmodSync(path.join(out, 'restored'), 0o555);
@@ -253,22 +339,38 @@ function main() {
 
   if (command === 'ps') {
     if (process.env.FAKE_DOCKER_PS === 'fail') process.exit(1);
-    const filter = optionValue('--filter') ?? '';
-    const match = /^name=\^(.*)\$$/.exec(filter);
-    if (process.env.FAKE_DOCKER_PS === 'fail-cleanup' && match?.[1].includes('-cleanup-'))
+    if (process.env.FAKE_DOCKER_PS === 'garbled') {
+      process.stdout.write('WARNING: something else\n');
+      process.exit(0);
+    }
+    const [, by, value] = /^(name|label|id)=\^?(.*?)\$?$/.exec(optionValue('--filter') ?? '') ?? [];
+    const number = by === 'label' ? value.slice(OWNER.length) : '';
+    // A container that is gone is still known by its number here.
+    const made = number && path.join(STATE, 'numbers', number);
+    const about = made && existsSync(made) ? readFileSync(made, 'utf8') : value;
+    if (process.env.FAKE_DOCKER_PS === 'fail-cleanup' && about?.includes('-cleanup-'))
       process.exit(1);
-    if (!match || !REGISTRY || !existsSync(REGISTRY)) process.exit(0);
-    for (const entry of readdirSync(REGISTRY)) {
-      if (entry === match[1]) process.stdout.write(`${entry}\n`);
+    if (!by || !REGISTRY || !existsSync(REGISTRY)) process.exit(0);
+    for (const name of readdirSync(REGISTRY)) {
+      const { id, argv: its } = stored(name);
+      if ({ name: name === value, id: id === value, label: numberIn(its) === number }[by])
+        process.stdout.write(`${optionValue('--format') === '{{.ID}}' ? id : name}\n`);
     }
     process.exit(0);
   }
 
+  if (command === 'inspect') {
+    const name = nameFor(argv.at(-1));
+    if (!name) process.exit(1);
+    const { id, argv: its, label } = stored(name);
+    process.stdout.write(`${id} ${label ?? numberIn(its)}\n`);
+    process.exit(0);
+  }
+
   if (command === 'rm') {
-    const name = argv[argv.length - 1];
-    if (process.env.FAKE_DOCKER_RM === 'fail' || !containerExists(name)) process.exit(1);
-    const stored = JSON.parse(readFileSync(containerFile(name), 'utf8'));
-    const work = mountFrom(stored.argv, '/work');
+    const name = nameFor(argv.at(-1));
+    if (process.env.FAKE_DOCKER_RM === 'fail' || !name) process.exit(1);
+    const work = mountFrom(stored(name).argv, '/work');
     const lock = process.env.FAKE_WATCH_LOCK ?? null;
     recordEvent({
       op: 'rm',
@@ -277,12 +379,22 @@ function main() {
       lockHeld: lock ? lockHeldBy(lock) : null,
     });
     rmSync(containerFile(name), { force: true });
-    process.exit(0);
+    if (!argv.includes('-v')) {
+      mkdirSync(path.join(STATE, 'volumes'), { recursive: true });
+      writeFileSync(path.join(STATE, 'volumes', name), '');
+    }
+    process.exit(process.env.FAKE_DOCKER_RM === 'lost' ? 1 : 0);
   }
 
   if (command === 'create') {
     const name = optionValue('--name');
-    const body = JSON.stringify({ argv });
+    const lost = process.env.FAKE_DOCKER_CREATE;
+    const id = crypto.createHash('sha256').update(argv.join('\n')).digest('hex');
+    const body = JSON.stringify({ id, argv: lost === 'taken' ? [] : argv });
+    if (numberIn(argv)) {
+      mkdirSync(path.join(STATE, 'numbers'), { recursive: true });
+      writeFileSync(path.join(STATE, 'numbers', numberIn(argv)), name);
+    }
     if (process.env.FAKE_DOCKER_LATE_CREATE) {
       // The daemon takes the request, but the client never hears back in time: the create lands only
       // when the test releases the gate, and this client is the one the caller kills.
@@ -301,14 +413,16 @@ function main() {
     }
     mkdirSync(REGISTRY, { recursive: true });
     writeFileSync(containerFile(name), body);
+    if (lost === 'lost' || lost === 'taken') process.exit(1);
+    process.stdout.write(`${lost === 'garbled' ? id.slice(0, 12) : id}\n`);
     process.exit(0);
   }
 
   if (command === 'start') {
-    const name = argv[argv.length - 1];
-    if (!containerExists(name)) process.exit(1);
+    const name = nameFor(argv.at(-1));
+    if (!name) process.exit(1);
     // The container runs with the arguments it was created with.
-    argv = JSON.parse(readFileSync(containerFile(name), 'utf8')).argv;
+    ({ argv } = stored(name));
     const quiet = optionValue('--log-driver') === 'none';
     const code = runContainer(quiet);
     if (code === undefined) {
