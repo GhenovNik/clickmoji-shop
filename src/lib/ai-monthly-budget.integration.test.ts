@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 
@@ -22,16 +23,16 @@ describe.skipIf(!url)('monthly AI budget on PostgreSQL', () => {
   let reserveMonthlyAiBudget: typeof import('./ai-budget').reserveMonthlyAiBudget;
   let reconcileMonthlyAiBudget: typeof import('./ai-budget').reconcileMonthlyAiBudget;
 
+  const createDatabase = useDisposableDatabase();
   beforeAll(async () => {
+    vi.stubEnv('INTEGRATION_DATABASE_URL', await createDatabase(url));
     ({ prisma: db } = (await import('@/lib/prisma')) as unknown as { prisma: PrismaClient });
     ({ reserveMonthlyAiBudget, reconcileMonthlyAiBudget } = await import('./ai-budget'));
   });
 
   afterAll(async () => {
     delete process.env.AI_MONTHLY_BUDGET_USD;
-    if (!db) return;
-    await db.$executeRaw`DELETE FROM ai_monthly_budgets WHERE "monthStart" >= '2090-01-01T00:00:00Z'`;
-    await db.$disconnect();
+    await db?.$disconnect();
   });
 
   it('never over-reserves under concurrent PostgreSQL requests and frees unused reserve on reconciliation', async () => {

@@ -1,6 +1,7 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 /**
  * Real-PostgreSQL check of an ordinary registration that happens in the same browser as a guest
@@ -20,7 +21,6 @@ const url = process.env.INTEGRATION_DATABASE_URL;
 const isLocal = url ? ['localhost', '127.0.0.1'].includes(new URL(url).hostname) : false;
 
 if (url && isLocal) {
-  process.env.DATABASE_URL = url;
   process.env.AUTH_SECRET = `integration-${randomUUID()}`;
 }
 
@@ -56,7 +56,6 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 describe.skipIf(!url || !isLocal)('ordinary registration then guest start on PostgreSQL', () => {
   const guestId = `guest_pg17ord_${randomUUID()}`;
   const email = `ordinary-${randomUUID()}@example.test`;
-  const createdUserIds: string[] = [];
 
   let prisma: typeof import('@/lib/prisma').prisma;
   let REGISTER: typeof import('@/app/api/auth/register/route').POST;
@@ -95,20 +94,15 @@ describe.skipIf(!url || !isLocal)('ordinary registration then guest start on Pos
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
 
+  const createDatabase = useDisposableDatabase();
   beforeAll(async () => {
+    await createDatabase(url);
     ({ prisma } = await import('@/lib/prisma'));
     ({ POST: REGISTER } = await import('@/app/api/auth/register/route'));
     ({ POST: GUEST_START } = await import('@/app/api/auth/guest/route'));
     ({ signGuestId, FUNNEL_GUEST_COOKIE, recordFunnelEvent } = await import('./funnel'));
     ({ FUNNEL_EVENT_REPORT_SELECT, toFunnelEventRecords, aggregateFunnelWindow } =
       await import('./funnel-analytics'));
-  });
-
-  afterAll(async () => {
-    if (!prisma) return;
-    await prisma.funnelEvent.deleteMany({ where: { guestId } });
-    await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
-    await prisma.$disconnect();
   });
 
   it('aggregates the ordinary chain and the guest chain as [2,2,2,1,1] with the same signed cookie', async () => {
@@ -121,7 +115,6 @@ describe.skipIf(!url || !isLocal)('ordinary registration then guest start on Pos
     const registered = await REGISTER(registerRequest());
     expect(registered.status).toBe(201);
     const ordinaryUserId = ((await registered.json()) as { user: { id: string } }).user.id;
-    createdUserIds.push(ordinaryUserId);
     await pause(5);
 
     // Session lost: the browser loads an entry page anonymously (the proxy's VISIT, no User), so the
@@ -133,7 +126,6 @@ describe.skipIf(!url || !isLocal)('ordinary registration then guest start on Pos
     const started = await GUEST_START(guestStartRequest());
     expect(started.status).toBe(201);
     const guestUserId = ((await started.json()) as { user: { id: string } }).user.id;
-    createdUserIds.push(guestUserId);
     await pause(5);
 
     // The guest's later actions, each strictly after the milestones, from the guest User.
@@ -146,7 +138,6 @@ describe.skipIf(!url || !isLocal)('ordinary registration then guest start on Pos
     // the guest chain already has its REGISTER and LIST_CREATE.
     const repeated = await GUEST_START(guestStartRequest());
     expect(repeated.status).toBe(201);
-    createdUserIds.push(((await repeated.json()) as { user: { id: string } }).user.id);
 
     const rows = await chainRows();
     const registers = rows.filter((row) => row.type === 'REGISTER');

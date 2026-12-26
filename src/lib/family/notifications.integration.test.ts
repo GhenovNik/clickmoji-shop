@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   as,
@@ -28,8 +29,9 @@ describe.skipIf(!url)('the notifications of a family', () => {
   const admin = familyApi('admin');
   const api: Record<string, Api> = { anna, boris, carl };
 
-  beforeAll(() => {
-    h = openFamilyDatabase();
+  const createDatabase = useDisposableDatabase();
+  beforeAll(async () => {
+    h = openFamilyDatabase(await createDatabase(url));
   });
   afterAll(async () => {
     vi.unstubAllEnvs();
@@ -290,7 +292,7 @@ describe.skipIf(!url)('the notifications of a family', () => {
       await makeFamily('anna', 'boris');
       const listId = await draft();
       await ok(anna.publish(listId));
-      await h.db.familyNotification.deleteMany();
+      await h.db.familyNotification.deleteMany({ where: { listId } });
       await ok(anna.publish(listId));
       await shownTo(boris);
       expect(await told()).toEqual([]);
@@ -475,7 +477,9 @@ describe.skipIf(!url)('the notifications of a family', () => {
       await makeFamily('carl');
       const [own, other] = [await draft(), await makeList('carl', 'Чужой', ['apple'])];
       const ofBoris = await makeList('boris', 'Бориса', ['apple']);
-      await h.db.familyNotification.deleteMany();
+      await h.db.familyNotification.deleteMany({
+        where: { listId: { in: [own, other, ofBoris] } },
+      });
       await h.db.familyNotification.createMany({
         data: [
           { recipientId: 'boris', listId: own, event: 'list_published' }, // a draft of anna

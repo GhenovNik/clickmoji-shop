@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { cleanUp } from '@/test/disposable-cleanup';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { newImportRequestId } from '@/lib/import-request';
@@ -155,11 +156,12 @@ describe.skipIf(!url)('Spanish names in the search on PostgreSQL', () => {
   });
 
   afterAll(async () => {
-    vi.unstubAllEnvs();
-    if (!db) return;
-    await db.category.deleteMany({ where: { id: categoryId } });
-    await db.user.deleteMany({ where: { id: { in: [owner, stranger] } } });
-    await db.$disconnect();
+    await cleanUp({
+      environment: () => vi.unstubAllEnvs(),
+      category: () => db?.category.deleteMany({ where: { id: categoryId } }),
+      user: () => db?.user.deleteMany({ where: { id: { in: [owner, stranger].filter(Boolean) } } }),
+      db: () => db?.$disconnect(),
+    });
   });
 
   describe.each(['ru', 'en', 'es'] as const)('in the %s interface', (locale) => {

@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { withCleanup } from '@/test/disposable-cleanup';
+import { useDisposableDatabase } from '@/test/own-database';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -22,7 +24,7 @@ vi.mock('@/lib/prisma', () => ({
   },
 }));
 
-const databaseUrl = process.env.STORED_IMAGE_TEST_DATABASE_URL;
+let databaseUrl = process.env.STORED_IMAGE_TEST_DATABASE_URL;
 let db: PrismaClient;
 
 function requestDelete(imageUrl: string) {
@@ -84,10 +86,12 @@ describe('emoji delete request checks', () => {
 });
 
 describe.skipIf(!databaseUrl)('stored image deletion on disposable PostgreSQL', () => {
-  beforeAll(() => {
+  const createDatabase = useDisposableDatabase();
+  beforeAll(async () => {
     const parsed = new URL(databaseUrl!);
     expect(parsed.hostname).toBe('127.0.0.1');
     expect(parsed.pathname).toBe('/stored_image_delete_test');
+    databaseUrl = await createDatabase(databaseUrl);
     db = new PrismaClient({ adapter: createPrismaPgAdapter(databaseUrl) });
   });
 
@@ -116,13 +120,14 @@ describe.skipIf(!databaseUrl)('stored image deletion on disposable PostgreSQL', 
       return remove(keys);
     });
 
-    try {
+    const scenario = async () => {
       const response = await requestDelete(imageUrl);
       expect(response.status).toBe(200);
       expect(attached && !files.has(key)).toBe(false);
-    } finally {
-      await db.emojiLibraryItem.deleteMany({ where: { imageUrl } });
-    }
+    };
+    await withCleanup(scenario, {
+      emojiLibraryItem: () => db.emojiLibraryItem.deleteMany({ where: { imageUrl } }),
+    });
   });
 
   it('refuses a canonical alias of the file, written while the file is being deleted', async () => {
@@ -140,14 +145,15 @@ describe.skipIf(!databaseUrl)('stored image deletion on disposable PostgreSQL', 
       return remove(keys);
     });
 
-    try {
+    const scenario = async () => {
       expect((await requestDelete(imageUrl)).status).toBe(200);
       expect(files.has(key)).toBe(false);
       expect(refused).toBe(true);
       expect(await db.emojiLibraryItem.count({ where: { imageUrl: alias } })).toBe(0);
-    } finally {
-      await db.emojiLibraryItem.deleteMany({ where: { imageUrl: alias } });
-    }
+    };
+    await withCleanup(scenario, {
+      emojiLibraryItem: () => db.emojiLibraryItem.deleteMany({ where: { imageUrl: alias } }),
+    });
   });
 
   it('keeps the SQL and TypeScript URL text identical for the aliases the claim must match', async () => {
@@ -207,16 +213,17 @@ describe.skipIf(!databaseUrl)('stored image deletion on disposable PostgreSQL', 
       return listFiles();
     });
 
-    try {
+    const scenario = async () => {
       await cleanupStoredImages(db, storage);
       expect(files.has(key)).toBe(false);
       expect(deleteFiles).toHaveBeenCalledExactlyOnceWith([key]);
       expect((await requestDelete(imageUrl)).status).toBe(200);
       expect(deleteFiles).toHaveBeenCalledExactlyOnceWith([key]);
-    } finally {
-      await db.product.deleteMany({ where: { categoryId: category.id } });
-      await db.category.delete({ where: { id: category.id } });
-    }
+    };
+    await withCleanup(scenario, {
+      product: () => db.product.deleteMany({ where: { categoryId: category.id } }),
+      category: () => db.category.delete({ where: { id: category.id } }),
+    });
   });
 
   it('deletes a file that no stored URL names, while an opaque URL that names no file stays stored', async () => {
@@ -235,16 +242,17 @@ describe.skipIf(!databaseUrl)('stored image deletion on disposable PostgreSQL', 
       },
     });
 
-    try {
+    const scenario = async () => {
       const response = await requestDelete(imageUrl);
       expect(response.status).toBe(200);
       expect(deleteFiles).toHaveBeenCalledExactlyOnceWith([key]);
       expect(files.has(key)).toBe(false);
       expect(await db.product.count({ where: { categoryId: category.id } })).toBe(1);
-    } finally {
-      await db.product.deleteMany({ where: { categoryId: category.id } });
-      await db.category.delete({ where: { id: category.id } });
-    }
+    };
+    await withCleanup(scenario, {
+      product: () => db.product.deleteMany({ where: { categoryId: category.id } }),
+      category: () => db.category.delete({ where: { id: category.id } }),
+    });
   });
 
   it('previews without claiming and sends one storage request across concurrent API and cleanup calls', async () => {
@@ -280,7 +288,7 @@ describe.skipIf(!databaseUrl)('stored image deletion on disposable PostgreSQL', 
     const signed = `${imageUrl}?x-ut-signature=fixture&expires=1#image`;
     await db.emojiLibraryItem.create({ data: { imageUrl: signed, name: key, source: 'upload' } });
 
-    try {
+    const scenario = async () => {
       // The live signed reference names the file, so the plain-URL request is answered 409 with no storage call.
       expect((await requestDelete(imageUrl)).status).toBe(409);
       expect(deleteFiles).not.toHaveBeenCalled();
@@ -296,9 +304,10 @@ describe.skipIf(!databaseUrl)('stored image deletion on disposable PostgreSQL', 
           data: { imageUrl: signed, name: key, source: 'upload' },
         })
       ).rejects.toThrow('stored image is unavailable');
-    } finally {
-      await db.emojiLibraryItem.deleteMany({ where: { imageUrl: signed } });
-    }
+    };
+    await withCleanup(scenario, {
+      emojiLibraryItem: () => db.emojiLibraryItem.deleteMany({ where: { imageUrl: signed } }),
+    });
   });
 
   it('rejects a stale writer with a snapshot from before the deletion claim', async () => {

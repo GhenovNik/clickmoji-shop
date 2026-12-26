@@ -1,6 +1,7 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 /**
  * Real-PostgreSQL check of one guest funnel chain under concurrent and repeated starts.
@@ -19,7 +20,6 @@ const url = process.env.INTEGRATION_DATABASE_URL;
 const isLocal = url ? ['localhost', '127.0.0.1'].includes(new URL(url).hostname) : false;
 
 if (url && isLocal) {
-  process.env.DATABASE_URL = url;
   process.env.AUTH_SECRET = `integration-${randomUUID()}`;
 }
 
@@ -49,7 +49,6 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 describe.skipIf(!url || !isLocal)('guest funnel chain on PostgreSQL', () => {
   const guestId = `guest_pg17chain_${randomUUID()}`;
   const otherGuestId = `guest_pg17other_${randomUUID()}`;
-  const createdUserIds: string[] = [];
 
   let prisma: typeof import('@/lib/prisma').prisma;
   let POST: typeof import('@/app/api/auth/guest/route').POST;
@@ -72,7 +71,6 @@ describe.skipIf(!url || !isLocal)('guest funnel chain on PostgreSQL', () => {
   async function start(cookieGuestId: string): Promise<{ status: number; userId: string }> {
     const response = await POST(startRequest(cookieGuestId));
     const body = (await response.json()) as { user: { id: string } };
-    createdUserIds.push(body.user.id);
     return { status: response.status, userId: body.user.id };
   }
 
@@ -83,19 +81,14 @@ describe.skipIf(!url || !isLocal)('guest funnel chain on PostgreSQL', () => {
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
 
+  const createDatabase = useDisposableDatabase();
   beforeAll(async () => {
+    await createDatabase(url);
     ({ prisma } = await import('@/lib/prisma'));
     ({ POST } = await import('@/app/api/auth/guest/route'));
     ({ signGuestId, FUNNEL_GUEST_COOKIE, recordFunnelEvent } = await import('./funnel'));
     ({ FUNNEL_EVENT_REPORT_SELECT, toFunnelEventRecords, aggregateFunnelWindow } =
       await import('./funnel-analytics'));
-  });
-
-  afterAll(async () => {
-    if (!prisma) return;
-    await prisma.funnelEvent.deleteMany({ where: { guestId: { in: [guestId, otherGuestId] } } });
-    await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
-    await prisma.$disconnect();
   });
 
   it('aggregates the full chain as [1,1,1,1,1] across concurrent, repeated and restarted guest Users', async () => {

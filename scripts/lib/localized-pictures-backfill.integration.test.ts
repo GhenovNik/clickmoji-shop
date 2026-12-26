@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { PrismaClient } from '@prisma/client';
@@ -7,7 +8,7 @@ import { createPrismaPgAdapter } from '../../src/lib/prisma-adapter';
 import { applyBackfill, planBackfill, TEXT_LOCALE_NONE } from './localized-pictures-backfill';
 
 // Run only through npm run test:localized-pictures-postgres: it creates and removes its own Docker DB.
-const url = process.env.INTEGRATION_DATABASE_URL;
+let url = process.env.INTEGRATION_DATABASE_URL;
 const REPO_ROOT = process.cwd();
 const CLI_PATH = resolve(REPO_ROOT, 'scripts/localized-pictures-backfill.ts');
 const TSX_CLI = resolve(REPO_ROOT, 'node_modules/tsx/dist/cli.mjs');
@@ -31,11 +32,13 @@ function runCli(args: string[], databaseUrl?: string) {
 describe.skipIf(!url)('localized picture backfill on disposable PostgreSQL', () => {
   let db: PrismaClient;
 
-  beforeAll(() => {
+  const createDatabase = useDisposableDatabase();
+  beforeAll(async () => {
     const parsed = new URL(url!);
     if (parsed.hostname !== '127.0.0.1' || parsed.pathname !== '/localized_pictures_test') {
       throw new Error('This destructive fixture requires the Docker test runner database');
     }
+    url = await createDatabase(url);
     db = new PrismaClient({ adapter: createPrismaPgAdapter(url) });
   });
 

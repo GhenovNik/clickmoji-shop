@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { cleanUp } from '@/test/disposable-cleanup';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -64,10 +65,11 @@ describe.skipIf(!url)('missing pictures report on PostgreSQL', () => {
   });
 
   afterAll(async () => {
-    if (!db) return;
-    await db.category.deleteMany({ where: { id: categoryId } });
-    await db.user.deleteMany({ where: { id: userId } });
-    await db.$disconnect();
+    await cleanUp({
+      category: () => db?.category.deleteMany({ where: { id: categoryId } }),
+      user: () => db?.user.deleteMany({ where: { id: userId } }),
+      db: () => db?.$disconnect(),
+    });
   });
 
   it('counts shared products and variants without an own picture, by category', async () => {

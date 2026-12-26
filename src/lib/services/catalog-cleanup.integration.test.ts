@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Prisma, PrismaClient } from '@prisma/client';
@@ -6,7 +7,7 @@ import { createPrismaPgAdapter } from '../prisma-adapter';
 import { applyCatalogCleanup, type CatalogCleanupPlan } from './catalog-cleanup';
 
 // Run only through npm run test:catalog-postgres: it creates and removes its own Docker DB.
-const url = process.env.INTEGRATION_DATABASE_URL;
+let url = process.env.INTEGRATION_DATABASE_URL;
 const plan: CatalogCleanupPlan = {
   merges: [
     { keep: { name: 'Яблоко', nameEn: 'Apple' }, drop: { name: 'Яблоки', nameEn: 'Apples' } },
@@ -42,11 +43,13 @@ describe.skipIf(!url)('catalog cleanup on disposable PostgreSQL', () => {
   let observer: PrismaClient;
   const options = { timeout: 20_000, maxWait: 10_000, isolationLevel: 'ReadCommitted' as const };
 
-  beforeAll(() => {
+  const createDatabase = useDisposableDatabase();
+  beforeAll(async () => {
     const parsed = new URL(url!);
     if (parsed.hostname !== '127.0.0.1' || parsed.pathname !== '/catalog_cleanup_test') {
       throw new Error('This destructive fixture requires the Docker test runner database');
     }
+    url = await createDatabase(url);
     db = new PrismaClient({ adapter: createPrismaPgAdapter(url) });
     writer = new PrismaClient({ adapter: createPrismaPgAdapter(url) });
     observer = new PrismaClient({ adapter: createPrismaPgAdapter(url) });

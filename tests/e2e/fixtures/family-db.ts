@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import type { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '../../../src/test/playwright-prisma';
 import bcrypt from 'bcryptjs';
 
 export const FAMILY_DB_ENV = 'FAMILY_E2E_DATABASE_URL';

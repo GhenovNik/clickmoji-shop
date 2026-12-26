@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { cleanUp } from '@/test/disposable-cleanup';
+import { useDisposableDatabase } from '@/test/own-database';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,7 +14,7 @@ import { canonicalStoredImageKey } from '@/lib/services/stored-image-references'
 
 // Runs the guard migration and the claim against a disposable PostgreSQL. The database must be a fresh
 // `stored_image_delete_r2_test` on 127.0.0.1, migrated with `prisma migrate deploy`.
-const databaseUrl = process.env.STORED_IMAGE_GUARD_TEST_DATABASE_URL;
+let databaseUrl = process.env.STORED_IMAGE_GUARD_TEST_DATABASE_URL;
 
 const UNAVAILABLE = 'stored image is unavailable';
 const GUARD_MISSING = 'stored image guard is missing';
@@ -153,15 +155,18 @@ async function stateOf(key: string) {
 
 // Each test starts from the migrated state: the guard row only, and no picture of this suite.
 async function resetSuite() {
-  await db.product.deleteMany({ where: { name: { startsWith: 'r2-' } } });
-  await db.productVariant.deleteMany({ where: { name: { startsWith: 'r2-' } } });
-  await db.listHistory.deleteMany({ where: { listName: { startsWith: 'r2-' } } });
-  await db.user.deleteMany({ where: { email: { startsWith: 'r2-' } } });
-  await db.emojiLibraryItem.deleteMany({ where: { name: { startsWith: 'r2-' } } });
-  await db.$executeRaw`DELETE FROM stored_image_files WHERE key <> ''`;
-  await db.$executeRaw`
+  await cleanUp({
+    product: () => db.product.deleteMany({ where: { name: { startsWith: 'r2-' } } }),
+    productVariant: () => db.productVariant.deleteMany({ where: { name: { startsWith: 'r2-' } } }),
+    listHistory: () => db.listHistory.deleteMany({ where: { listName: { startsWith: 'r2-' } } }),
+    user: () => db.user.deleteMany({ where: { email: { startsWith: 'r2-' } } }),
+    emojiLibraryItem: () =>
+      db.emojiLibraryItem.deleteMany({ where: { name: { startsWith: 'r2-' } } }),
+    files: () => db.$executeRaw`DELETE FROM stored_image_files WHERE key <> ''`,
+    guard: () => db.$executeRaw`
     INSERT INTO stored_image_files (key, state) VALUES ('', 'active') ON CONFLICT (key) DO NOTHING
-  `;
+  `,
+  });
 }
 
 describe('canonical picture URL policy', () => {
@@ -171,10 +176,12 @@ describe('canonical picture URL policy', () => {
 });
 
 describe.skipIf(!databaseUrl)('stored image guard on disposable PostgreSQL', () => {
-  beforeAll(() => {
+  const createDatabase = useDisposableDatabase();
+  beforeAll(async () => {
     const parsed = new URL(databaseUrl!);
     expect(parsed.hostname).toBe('127.0.0.1');
     expect(parsed.pathname).toBe('/stored_image_delete_r2_test');
+    databaseUrl = await createDatabase(databaseUrl);
     db = new PrismaClient({ adapter: createPrismaPgAdapter(databaseUrl) });
   });
 
@@ -419,27 +426,19 @@ describe.skipIf(!databaseUrl)('stored image guard on disposable PostgreSQL', () 
       const key = newKey();
       await db.$executeRaw`DELETE FROM stored_image_files WHERE key = ''`;
       const s = storage();
-      try {
-        await expect(deleteUnreferencedStoredImages(db, s, [key])).rejects.toBeInstanceOf(
-          StoredImageDeletionRefused
-        );
-        await expect(deleteUnreferencedStoredImages(db, s, [key])).rejects.toMatchObject({
-          reason: 'guard-missing',
-        });
-        expect(s.deleteFiles).not.toHaveBeenCalled();
-        expect(await stateOf(key)).toBeNull();
-      } finally {
-        await resetSuite();
-      }
+      await expect(deleteUnreferencedStoredImages(db, s, [key])).rejects.toBeInstanceOf(
+        StoredImageDeletionRefused
+      );
+      await expect(deleteUnreferencedStoredImages(db, s, [key])).rejects.toMatchObject({
+        reason: 'guard-missing',
+      });
+      expect(s.deleteFiles).not.toHaveBeenCalled();
+      expect(await stateOf(key)).toBeNull();
     });
 
     it('a writer that adds a URL is refused while the guard row is missing', async () => {
       await db.$executeRaw`DELETE FROM stored_image_files WHERE key = ''`;
-      try {
-        await expect(product(canonicalUrl(newKey()))).rejects.toThrow(GUARD_MISSING);
-      } finally {
-        await resetSuite();
-      }
+      await expect(product(canonicalUrl(newKey()))).rejects.toThrow(GUARD_MISSING);
     });
   });
 

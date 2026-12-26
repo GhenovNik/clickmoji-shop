@@ -506,7 +506,8 @@ describe('sharing the application (AC-6)', () => {
       fireEvent.click(button('copy')!);
       const address = await screen.findByTestId('share-address');
       expect(address.textContent).toBe(ORIGIN);
-      expect(window.getSelection()?.toString()).toBe(ORIGIN);
+      // An effect selects the address after it appears.
+      await waitFor(() => expect(window.getSelection()?.toString()).toBe(ORIGIN));
       expect(screen.queryByText('Link copied.')).toBeNull();
     }
   );

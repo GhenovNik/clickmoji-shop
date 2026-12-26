@@ -1,5 +1,6 @@
+import { cleanUp } from '../../src/test/disposable-cleanup';
 import { randomUUID } from 'node:crypto';
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient } from '../../src/test/playwright-prisma';
 import bcrypt from 'bcryptjs';
 import { expect, test, type Page } from '@playwright/test';
 import { createPrismaPgAdapter } from '../../src/lib/prisma-adapter';
@@ -38,14 +39,14 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => {
   if (!db) return;
-  try {
-    if (userId) {
+  await cleanUp({
+    user: async () => {
+      if (!userId) return;
       await db.user.deleteMany({ where: { id: userId } });
       expect(await db.user.count({ where: { id: userId } })).toBe(0);
-    }
-  } finally {
-    await db.$disconnect();
-  }
+    },
+    client: () => db.$disconnect(),
+  });
 });
 
 test.beforeEach(async ({ context }) => {

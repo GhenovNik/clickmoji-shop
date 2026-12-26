@@ -1,5 +1,6 @@
 // @vitest-environment node
 // Set INTEGRATION_DATABASE_URL to a disposable, migrated PostgreSQL database.
+import { cleanUp } from '@/test/disposable-cleanup';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
@@ -57,13 +58,15 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)(
     });
 
     afterAll(async () => {
-      if (!db) return;
-      if (productId) await db.product.deleteMany({ where: { id: productId } });
-      if (categoryId) await db.category.deleteMany({ where: { id: categoryId } });
-      await db.user.deleteMany({
-        where: { id: { in: [ownerId, otherId, adminId].filter(Boolean) } },
+      await cleanUp({
+        product: () => productId && db?.product.deleteMany({ where: { id: productId } }),
+        category: () => categoryId && db?.category.deleteMany({ where: { id: categoryId } }),
+        user: () =>
+          db?.user.deleteMany({
+            where: { id: { in: [ownerId, otherId, adminId].filter(Boolean) } },
+          }),
+        db: () => db?.$disconnect(),
       });
-      await db.$disconnect();
     });
 
     it.each(['demoted', 'deleted'] as const)('rejects a %s administrator', async (change) => {

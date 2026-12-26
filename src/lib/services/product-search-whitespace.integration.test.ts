@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { cleanUp } from '@/test/disposable-cleanup';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { localizedName } from '@/lib/catalog-name';
@@ -72,9 +73,10 @@ describe.skipIf(!url)('whitespace around stored names on PostgreSQL', () => {
   });
 
   afterAll(async () => {
-    if (!db) return;
-    await db.category.deleteMany({ where: { id: categoryId } });
-    await db.$disconnect();
+    await cleanUp({
+      category: () => db?.category.deleteMany({ where: { id: categoryId } }),
+      db: () => db?.$disconnect(),
+    });
   });
 
   describe.each(RARE)('%s', (_label, space) => {

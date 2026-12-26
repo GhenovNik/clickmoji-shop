@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import { randomBytes } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
@@ -169,7 +170,9 @@ describe.skipIf(!url)('POST /api/lists/import-text on PostgreSQL', () => {
     };
   };
 
+  const createDatabase = useDisposableDatabase();
   beforeAll(async () => {
+    vi.stubEnv('INTEGRATION_DATABASE_URL', await createDatabase(url));
     vi.stubEnv('GOOGLE_GENAI_API_KEY', 'synthetic-google-genai-key-for-tests');
     // The monthly budget is one for the whole database: earlier runs must not exhaust it.
     vi.stubEnv('AI_MONTHLY_BUDGET_USD', '1000000');
@@ -206,24 +209,24 @@ describe.skipIf(!url)('POST /api/lists/import-text on PostgreSQL', () => {
 
   afterAll(async () => {
     vi.unstubAllEnvs();
-    if (!db) return;
-    await db.user.deleteMany({ where: { email: { endsWith: `-${tag}@example.test` } } });
-    await db.category.deleteMany({ where: { id: categoryId } });
     await Promise.all(clients.map((client) => client.$disconnect()));
   });
 
   // A user for every test, so the hourly and the daily limits start anew.
-  beforeEach(async () => {
+  beforeEach(async ({ onTestFinished }) => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     provider.prompts = [];
     reply([proposal]);
     const email = `import-${randomBytes(6).toString('hex')}-${tag}@example.test`;
-    provider.userId = (await db.user.create({ data: { email } })).id;
+    const { id } = await db.user.create({ data: { email } });
+    provider.userId = id;
+    onTestFinished(async () => {
+      await db.product.deleteMany({ where: { createdById: id } });
+    });
     listId = (await db.list.create({ data: { userId: provider.userId, name: 'Покупки' } })).id;
   });
-  afterEach(async () => {
+  afterEach(() => {
     vi.useRealTimers();
-    await db.product.deleteMany({ where: { createdById: provider.userId } });
   });
 
   it('adds existing cards, a variant included, with their notes and without an AI call', async () => {

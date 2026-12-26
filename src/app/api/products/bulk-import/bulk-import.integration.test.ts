@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { cleanUp } from '@/test/disposable-cleanup';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 
@@ -63,11 +64,12 @@ describe.skipIf(!url)('bulk import next to private products on PostgreSQL', () =
     categoryId = (await db.category.create({ data })).id;
   });
   afterAll(async () => {
-    vi.unstubAllEnvs();
-    if (!db) return;
-    await db.user.deleteMany({ where: { id: admin.user.id } });
-    await db.category.deleteMany({ where: { id: categoryId } });
-    await db.$disconnect();
+    await cleanUp({
+      environment: () => vi.unstubAllEnvs(),
+      user: () => db?.user.deleteMany({ where: { id: admin.user.id } }),
+      category: () => db?.category.deleteMany({ where: { id: categoryId } }),
+      db: () => db?.$disconnect(),
+    });
   });
 
   it('creates a shared product once and leaves the private one alone', async () => {

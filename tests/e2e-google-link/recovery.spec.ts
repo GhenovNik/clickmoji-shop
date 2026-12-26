@@ -1,6 +1,7 @@
+import { withCleanup } from '../../src/test/disposable-cleanup';
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { createServer } from 'node:http';
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient } from '../../src/test/playwright-prisma';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { expect, test, type BrowserContext } from '@playwright/test';
 import bcrypt from 'bcryptjs';
@@ -127,8 +128,10 @@ test('recovers a mixed-case passwordless account, links Google and signs in agai
   const database = process.env.GOOGLE_LINK_FIXTURE_DATABASE_URL!;
   const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: database }) });
   const { captured, server } = localProvider(email, subject);
-  const fixture = await prisma.user.create({ data: { email, emailVerified: new Date() } });
-  try {
+  const users: string[] = [];
+  const run = async () => {
+    const fixture = await prisma.user.create({ data: { email, emailVerified: new Date() } });
+    users.push(fixture.id);
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject).listen(4139, '127.0.0.1', resolve);
     });
@@ -194,11 +197,12 @@ test('recovers a mixed-case passwordless account, links Google and signs in agai
     } finally {
       await fresh.close();
     }
-  } finally {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    await prisma.user.delete({ where: { id: fixture.id } });
-    await prisma.$disconnect();
-  }
+  };
+  await withCleanup(run, {
+    server: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    users: () => prisma.user.deleteMany({ where: { id: { in: users } } }),
+    client: () => prisma.$disconnect(),
+  });
 });
 
 test('resends and confirms verification for a mixed-case account', async ({ page }) => {
@@ -207,10 +211,12 @@ test('resends and confirms verification for a mixed-case account', async ({ page
   const database = process.env.GOOGLE_LINK_FIXTURE_DATABASE_URL!;
   const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: database }) });
   const { captured, server } = localProvider(email, 'unused-fixture-subject');
-  const fixture = await prisma.user.create({
-    data: { email, password: await bcrypt.hash(password, 12) },
-  });
-  try {
+  const users: string[] = [];
+  const run = async () => {
+    const fixture = await prisma.user.create({
+      data: { email, password: await bcrypt.hash(password, 12) },
+    });
+    users.push(fixture.id);
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject).listen(4139, '127.0.0.1', resolve);
     });
@@ -236,9 +242,10 @@ test('resends and confirms verification for a mixed-case account', async ({ page
     await page.getByRole('button', { name: 'Войти', exact: true }).click();
     await expect(page).not.toHaveURL(/\/login/);
     expect((await (await page.request.get('/api/account')).json()).user.id).toBe(fixture.id);
-  } finally {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    await prisma.user.delete({ where: { id: fixture.id } });
-    await prisma.$disconnect();
-  }
+  };
+  await withCleanup(run, {
+    server: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    users: () => prisma.user.deleteMany({ where: { id: { in: users } } }),
+    client: () => prisma.$disconnect(),
+  });
 });

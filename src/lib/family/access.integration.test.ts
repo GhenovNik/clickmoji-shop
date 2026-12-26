@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import pg from 'pg';
@@ -42,8 +43,9 @@ const routes = readdirSync(API, { recursive: true, encoding: 'utf8' })
 // AC-2, INV-1 and AC-12 on real PostgreSQL, through the real routes.
 describe.skipIf(!url)('what one person of a family sees of the other', () => {
   let h: ReturnType<typeof openFamilyDatabase>;
-  beforeAll(() => {
-    h = openFamilyDatabase();
+  const createDatabase = useDisposableDatabase();
+  beforeAll(async () => {
+    h = openFamilyDatabase(await createDatabase(url));
     for (const name of ['GOOGLE_GENAI_API_KEY', 'GEMINI_API_KEY']) vi.stubEnv(name, '');
   });
   afterAll(async () => {
@@ -138,7 +140,7 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
     }
     shared = await makeList('anna', 'Общий', ['pear']);
     // One notification for each; the text of its data stands for what only the reader may know.
-    await h.db.familyNotification.deleteMany();
+    await h.db.familyNotification.deleteMany({ where: { listId: shared } });
     await h.db.familyNotification.createMany({
       data: ['anna', 'boris'].map((id) => ({
         id: `${id}-notification`,

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { cleanUp } from '@/test/disposable-cleanup';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -60,8 +61,9 @@ describe.skipIf(!url)('the own photo on PostgreSQL', () => {
   let accounts: typeof import('@/lib/account');
   let hash: string;
 
-  const add = (data: object = {}) =>
-    db.user.create({
+  const created: string[] = [];
+  const add = async (data: object = {}) => {
+    const user = await db.user.create({
       data: {
         email: `${randomUUID()}-${run}@example.test`,
         name: 'Old',
@@ -70,6 +72,9 @@ describe.skipIf(!url)('the own photo on PostgreSQL', () => {
         ...data,
       },
     });
+    created.push(user.id);
+    return user;
+  };
   async function hold(user: { id: string; email: string; role?: string; isGuest?: boolean }) {
     const { id, email, role = 'USER', isGuest = false } = user;
     const { encode } = await import('next-auth/jwt');
@@ -150,11 +155,13 @@ describe.skipIf(!url)('the own photo on PostgreSQL', () => {
   });
   beforeEach(() => jar.clear());
   afterAll(async () => {
-    replaceForNextAuth({ cookies: original.cookies, headers: original.headers });
-    await db?.user.deleteMany({ where: { email: { endsWith: `-${run}@example.test` } } });
-    await db?.$disconnect();
-    await other?.$disconnect();
-    vi.unstubAllEnvs();
+    await cleanUp({
+      headers: () => replaceForNextAuth({ cookies: original.cookies, headers: original.headers }),
+      user: () => db?.user.deleteMany({ where: { id: { in: created } } }),
+      db: () => db?.$disconnect(),
+      other: () => other?.$disconnect(),
+      environment: () => vi.unstubAllEnvs(),
+    });
   });
 
   describe('an upload', () => {

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { cleanUp } from '@/test/disposable-cleanup';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { newImportRequestId } from '@/lib/import-request';
@@ -36,6 +37,7 @@ const MAX = 120;
 describe.skipIf(!url)('stored Spanish names on PostgreSQL', () => {
   let db: PrismaClient;
   let categoryId: string;
+  const createdCategories: string[] = [];
   let userId: string;
   let otherId: string;
   let productId: string;
@@ -72,6 +74,7 @@ describe.skipIf(!url)('stored Spanish names on PostgreSQL', () => {
         data: { name: `Полка ${tag}`, nameEn: `Shelf ${tag}`, emoji: '🧪', order },
       })
     ).id;
+    createdCategories.push(categoryId);
     userId = (await db.user.create({ data: { email: `me-${tag}@example.test` } })).id;
     otherId = (await db.user.create({ data: { email: `other-${tag}@example.test` } })).id;
     doubles.session.user.id = userId;
@@ -86,11 +89,12 @@ describe.skipIf(!url)('stored Spanish names on PostgreSQL', () => {
   });
   afterEach(() => db.product.deleteMany({ where: { categoryId } }));
   afterAll(async () => {
-    vi.unstubAllEnvs();
-    if (!db) return;
-    await db.category.deleteMany({ where: { OR: [{ id: categoryId }, { nameEn: tag }] } });
-    await db.user.deleteMany({ where: { id: { in: [userId, otherId] } } });
-    await db.$disconnect();
+    await cleanUp({
+      environment: () => vi.unstubAllEnvs(),
+      category: () => db?.category.deleteMany({ where: { id: { in: createdCategories } } }),
+      user: () => db?.user.deleteMany({ where: { id: { in: [userId, otherId].filter(Boolean) } } }),
+      db: () => db?.$disconnect(),
+    });
   });
 
   describe("the owner's forms", () => {
@@ -185,6 +189,7 @@ describe.skipIf(!url)('stored Spanish names on PostgreSQL', () => {
           request({ name, nameEn: tag, nameEs: 'Estante', emoji: '🧪', order: 700000 })
         )
       ).json();
+      createdCategories.push(category.id);
       expect(await spanishOf('categories', category.id)).toBe('Estante');
     });
   });

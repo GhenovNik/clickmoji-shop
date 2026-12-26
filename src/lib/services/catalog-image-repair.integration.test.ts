@@ -1,3 +1,5 @@
+import { cleanUp } from '@/test/disposable-cleanup';
+import { useDisposableDatabase } from '@/test/own-database';
 import { execFile } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
@@ -34,17 +36,20 @@ async function runCli(args: string[], databaseUrl: string) {
 }
 
 // Requires INTEGRATION_DATABASE_URL (run via `npm run test:repair-catalog-postgres`).
-const integrationDbUrl = process.env.INTEGRATION_DATABASE_URL;
-const describeWithDb = integrationDbUrl ? describe : describe.skip;
+const source = process.env.INTEGRATION_DATABASE_URL;
+const describeWithDb = source ? describe : describe.skip;
 
 describeWithDb('catalog image audit & repair (disposable PostgreSQL)', () => {
+  let integrationDbUrl: string;
   let prisma: PrismaClient;
   let server: http.Server;
   let baseUrl: string;
   let tempDir: string;
 
+  const createDatabase = useDisposableDatabase();
   beforeAll(async () => {
-    prisma = new PrismaClient({ adapter: createPrismaPgAdapter() });
+    integrationDbUrl = await createDatabase(source);
+    prisma = new PrismaClient({ adapter: createPrismaPgAdapter(integrationDbUrl) });
     tempDir = mkdtempSync(join(tmpdir(), 'clickmoji-repair-it-'));
     server = http.createServer((req, res) => {
       if (req.url === '/ok.webp' || req.url === '/new-1.webp' || req.url === '/new-2.webp') {
@@ -96,22 +101,15 @@ describeWithDb('catalog image audit & repair (disposable PostgreSQL)', () => {
   });
 
   afterAll(async () => {
-    await prisma?.$disconnect();
-    await new Promise<void>((resolve) => server?.close(() => resolve()));
-    if (tempDir) rmSync(tempDir, { recursive: true, force: true });
+    await cleanUp({
+      client: () => prisma?.$disconnect(),
+      server: () => server && new Promise<void>((resolve) => server.close(() => resolve())),
+      folder: () => tempDir && rmSync(tempDir, { recursive: true, force: true }),
+    });
   });
 
   beforeEach(async () => {
-    await prisma.item.deleteMany();
-    await prisma.listHistoryItem.deleteMany();
-    await prisma.listHistory.deleteMany();
-    await prisma.list.deleteMany();
-    await prisma.favorite.deleteMany();
-    await prisma.variantFavorite.deleteMany();
-    await prisma.productVariant.deleteMany();
-    await prisma.product.deleteMany();
-    await prisma.category.deleteMany();
-    await prisma.user.deleteMany();
+    await prisma.$executeRaw`TRUNCATE TABLE users, categories CASCADE`;
   });
 
   async function seedFixture() {
@@ -204,7 +202,7 @@ describeWithDb('catalog image audit & repair (disposable PostgreSQL)', () => {
 
     const res = await runCli(
       ['node_modules/.bin/tsx', 'scripts/audit-catalog-images.ts'],
-      integrationDbUrl!
+      integrationDbUrl
     );
     expect(res.status).toBe(1);
     expect(res.stdout).toContain('Сметана: HTTP 404');
@@ -311,7 +309,7 @@ describeWithDb('catalog image audit & repair (disposable PostgreSQL)', () => {
     );
     const badRouteCli = await runCli(
       ['node_modules/.bin/tsx', 'scripts/repair-catalog-images.ts', '--plan', badRoutePlanPath],
-      integrationDbUrl!
+      integrationDbUrl
     );
     expect(badRouteCli.status).toBe(1);
     expect(badRouteCli.stderr).toContain('INVALID_PLAN');
@@ -364,7 +362,7 @@ describeWithDb('catalog image audit & repair (disposable PostgreSQL)', () => {
     );
     const cliFail = await runCli(
       ['node_modules/.bin/tsx', 'scripts/repair-catalog-images.ts', '--plan', planPath],
-      integrationDbUrl!
+      integrationDbUrl
     );
     expect(cliFail.status).toBe(1);
 
@@ -388,7 +386,7 @@ describeWithDb('catalog image audit & repair (disposable PostgreSQL)', () => {
     // 4. Audit after repair now passes with exit code 0.
     const okRes = await runCli(
       ['node_modules/.bin/tsx', 'scripts/audit-catalog-images.ts'],
-      integrationDbUrl!
+      integrationDbUrl
     );
     expect(okRes.status).toBe(0);
     expect(okRes.stdout).toContain('failed=0');
