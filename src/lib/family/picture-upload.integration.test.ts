@@ -10,6 +10,7 @@ import {
   request,
   url,
 } from '@/test/family-harness';
+import { acceptPictures, emptyPictureAccount } from '@/test/picture-account';
 
 // AGE-2097, KB#3589 N1: the real steps of a picture between the answer of the AI and the answer to
 // the person, with a storage that is a fake. The normalization and the upload are both waits, and
@@ -80,7 +81,9 @@ describe.skipIf(!url)('the upload of a family picture', () => {
       return Response.json({ result: command === 'GET' ? (store.get(key) ?? null) : 'OK' });
     });
     await h.seedPeople();
-    await h.db.$executeRaw`TRUNCATE TABLE family_removals, ai_monthly_budgets`;
+    await h.db.$executeRaw`TRUNCATE TABLE family_removals`;
+    await emptyPictureAccount(h.db);
+    await acceptPictures(h.db);
     family = await makeFamily('anna', 'boris');
     supper = await makeList('anna', 'Ужин', ['apple']);
   });
