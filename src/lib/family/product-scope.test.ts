@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest';
 
 /** What makes a query safe by itself. `products_family_scope_check` keeps `isGlobal` and family apart. */
 const SCOPE =
-  /familyId: null|isGlobal: true|"isGlobal" = true|visibleProducts(Where|Sql)|pendingEmojiWhere|identityWhere|familyProductsSql|accessFilter/;
+  /familyId: null|isGlobal: true|"isGlobal" = true|visibleProducts(Where|Sql)|variantsOfVisibleProductsWhere|pendingEmojiWhere|identityWhere|familyProductsSql|accessFilter/;
 
 type Reasons = Record<string, [count: number, reason: string]>;
 const BY_ID = 'the ids come from a scoped query of the same operation';
@@ -20,6 +20,7 @@ const CREATES = 'creates a product without familyId';
 
 const ALLOWED: Record<string, Reasons> = {
   'prisma/seed.ts': { 'relation products': [1, CREATES] },
+  'scripts/check-own-variants.ts': { 'productVariant.count': [1, 'only a number of all rows'] },
   'scripts/db-categories.ts': { 'relation products': [1, CREATES] },
   'scripts/db-products.ts': { 'product.create': [1, CREATES] },
   'scripts/db-transfer.ts': {
@@ -34,7 +35,6 @@ const ALLOWED: Record<string, Reasons> = {
     'product.findMany': [1, 'the caller passes visibleProductsWhere'],
   },
   'scripts/lib/localized-pictures-backfill.ts': { 'productVariant.update': [1, VARIANTS] },
-  'src/app/api/history/route.ts': { 'productVariant.findMany': [1, BY_ID] },
   'src/app/api/history/[historyId]/restore/route.ts': {
     'productVariant.findMany': [1, 'used only for the visible products of the same request'],
   },
@@ -54,6 +54,7 @@ const ALLOWED: Record<string, Reasons> = {
     'sql products': [1, '"createdById" is the person; a family product has none'],
     'sql product_variants': [1, BY_ID],
     'product.findMany': [1, '`createdById` is the person; a family product has none'],
+    'productVariant.findMany': [1, '`createdById` is the person; the product is asked for apart'],
     'product.deleteMany': [1, '`createdById` is the person; a family product has none'],
     'product.updateMany': [1, '`createdById` is the person; a family product has none'],
     'product.count': [1, '`createdById` is the person; a family product has none'],
@@ -100,8 +101,14 @@ const ALLOWED: Record<string, Reasons> = {
     'product.count': [1, '`shared` names isGlobal true'],
     'productVariant.count': [1, '`shared` names isGlobal true'],
   },
+  'src/lib/services/own-variants.ts': {
+    'sql products': [1, 'locks the row; the next statements ask for the visible product'],
+    'productVariant.update': [1, 'the own variant that the same transaction has found'],
+    'productVariant.delete': [1, 'the own variant that the same transaction has found'],
+    'productVariant.create': [1, VARIANTS],
+  },
   'src/lib/services/product-creation.ts': { 'product.create': [1, CREATES] },
-  'src/lib/services/product-search.ts': { 'product.findMany': [2, BY_ID] },
+  'src/lib/services/product-search.ts': { 'product.findMany': [1, BY_ID] },
 };
 
 const CLIENT_CALL = /^(product|productVariant)$/;

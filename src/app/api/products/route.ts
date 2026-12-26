@@ -4,9 +4,9 @@ import { prisma } from '@/lib/prisma';
 import { AI_INPUT_LIMITS } from '@/lib/ai-input-validation';
 import { spanishEdit, validSpanishEdits } from '@/lib/spanish-edit';
 import { requireAdmin } from '@/lib/auth-guards';
-import { PRODUCT_OMIT, VARIANT_OMIT } from '@/lib/catalog-omit';
+import { OWNED_VARIANT_OMIT, PRODUCT_OMIT } from '@/lib/catalog-omit';
 import { auth } from '@/lib/auth';
-import { visibleProductsWhere } from '@/lib/product-visibility';
+import { markVariants, visibleProductsWhere, visibleVariantsWhere } from '@/lib/product-visibility';
 import { getRequestLocale } from '@/lib/auth-security';
 import { sortByDisplayedName } from '@/lib/catalog-sort';
 import {
@@ -21,7 +21,11 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const categoryId = searchParams.get('categoryId');
 
+    const userId = session?.user?.id;
     const accessFilter = visibleProductsWhere({ userId: session?.user?.id });
+    const variants = { where: visibleVariantsWhere({ userId }), omit: OWNED_VARIANT_OMIT };
+    const marked = <T extends { variants: Parameters<typeof markVariants>[0] }>(products: T[]) =>
+      products.map((product) => ({ ...product, variants: markVariants(product.variants, userId) }));
     const locale = getRequestLocale(request);
 
     if (!categoryId) {
@@ -30,7 +34,7 @@ export async function GET(request: Request) {
         where: accessFilter,
         omit: PRODUCT_OMIT,
         include: {
-          variants: { omit: VARIANT_OMIT },
+          variants,
           category: {
             select: {
               id: true,
@@ -47,7 +51,7 @@ export async function GET(request: Request) {
           name: 'asc',
         },
       });
-      return NextResponse.json(sortByDisplayedName(products, locale));
+      return NextResponse.json(marked(sortByDisplayedName(products, locale)));
     }
 
     const products = await prisma.product.findMany({
@@ -57,7 +61,7 @@ export async function GET(request: Request) {
       },
       omit: PRODUCT_OMIT,
       include: {
-        variants: { omit: VARIANT_OMIT },
+        variants,
         category: {
           select: {
             id: true,
@@ -75,7 +79,7 @@ export async function GET(request: Request) {
       },
     });
 
-    return NextResponse.json(sortByDisplayedName(products, locale));
+    return NextResponse.json(marked(sortByDisplayedName(products, locale)));
   } catch (error) {
     console.error('Error fetching products:', error);
     return NextResponse.json(
@@ -149,12 +153,15 @@ export async function POST(request: Request) {
       },
       omit: PRODUCT_OMIT,
       include: {
-        variants: { omit: VARIANT_OMIT },
+        variants: { omit: OWNED_VARIANT_OMIT },
         category: true,
       },
     });
 
-    return NextResponse.json(product);
+    return NextResponse.json({
+      ...product,
+      variants: markVariants(product.variants, guard.session.user.id),
+    });
   } catch (error) {
     console.error('Error creating product:', error);
     return NextResponse.json(

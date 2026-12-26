@@ -26,6 +26,7 @@ model User {
   variantFavorites VariantFavorite[]
   histories        ListHistory[]
   createdProducts  Product[]         @relation("UserCreatedProducts")
+  createdVariants  ProductVariant[]  @relation("UserCreatedVariants")
   aiUsage          AiUsageCounter[]
   funnelEvents     FunnelEvent[]
   importRequests   ImportRequest[]
@@ -244,6 +245,12 @@ model ProductVariant {
   productId String
   product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
 
+  // The person whose own variant this is (AGE-1980); null: a shared one. It is never set to null, because
+  // that would publish a private name: the variant goes with its owner. Read through
+  // src/lib/product-visibility.ts only, and shown to nobody (src/lib/catalog-omit.ts).
+  createdById String?
+  createdBy   User?   @relation("UserCreatedVariants", fields: [createdById], references: [id], onDelete: Cascade)
+
   items        Item[]
   favorites    VariantFavorite[]
   historyItems ListHistoryItem[]
@@ -253,6 +260,7 @@ model ProductVariant {
   updatedAt DateTime @updatedAt
 
   @@index([productId])
+  @@index([createdById])
   @@map("product_variants")
 }
 

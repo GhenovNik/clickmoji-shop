@@ -3,6 +3,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { localizedImagesForStorage } from '../../src/lib/picture-storage';
+import { SHARED_VARIANTS } from '../../src/lib/product-visibility';
 import { localizedImagesOf } from '../../src/lib/product-image';
 import {
   applyCell,
@@ -128,7 +129,7 @@ export async function loadCreateState(db: PrismaClient, refs: string[]): Promise
   const [products, variants, categories, library] = await Promise.all([
     db.product.findMany({ where: { isGlobal: true }, select: { name: true, nameEn: true } }),
     db.productVariant.findMany({
-      where: { product: { isGlobal: true } },
+      where: { product: { isGlobal: true }, ...SHARED_VARIANTS },
       select: { name: true, nameEn: true },
     }),
     db.category.findMany({ select: { id: true, name: true, emoji: true } }),
@@ -282,7 +283,7 @@ export async function createdDeviations(
       },
     }),
     db.productVariant.findMany({
-      where: { product: { isGlobal: true } },
+      where: { product: { isGlobal: true }, ...SHARED_VARIANTS },
       select: { name: true, nameEn: true },
     }),
     db.emojiLibraryItem.findMany({

@@ -4,6 +4,7 @@ import { Prisma, type EmojiLibraryItem, type PrismaClient } from '@prisma/client
 import sharp from 'sharp';
 import { localizedImagesForStorage } from '@/lib/picture-storage';
 import { localizedImagesOf } from '@/lib/product-image';
+import { SHARED_VARIANTS } from '@/lib/product-visibility';
 import { normalizeEmojiImage } from '@/lib/services/emoji-image-normalize';
 import { LEGACY_ENGLISH_UNSET } from '../../../scripts/lib/legacy-picture-transition';
 
@@ -388,7 +389,7 @@ export async function loadCatalogIndex(
       },
     }),
     prisma.productVariant.findMany({
-      where: { product: { isGlobal: true } },
+      where: { product: { isGlobal: true }, ...SHARED_VARIANTS },
       select: { id: true, name: true, productId: true },
     }),
     prisma.category.findMany({ select: { id: true, name: true, emoji: true } }),
@@ -1302,11 +1303,17 @@ export async function applyCell(
   }
   if (kind === 'variant') {
     const { variantId, productName, variantName } = plan.product;
-    const readVariant = () =>
-      prisma.productVariant.findUnique({
+    const readVariant = async () => {
+      const row = await prisma.productVariant.findUnique({
         where: { id: variantId },
-        select: { imageUrl: true, localizedImages: true },
+        select: { imageUrl: true, localizedImages: true, createdById: true },
       });
+      // An index never names an own variant of a person, so a plan with its id is a wrong one. An
+      // owner never changes: a row that passes here is still shared when it is written.
+      if (row?.createdById)
+        throw new Error('The variant of the plan is not in the shared catalogue');
+      return row;
+    };
     const current = await readVariant();
     const name = `${productName} / ${variantName}`;
     const record: CatalogRecord = {

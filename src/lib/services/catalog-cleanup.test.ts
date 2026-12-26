@@ -12,7 +12,8 @@ function matches(row: Row, where: Record<string, unknown> = {}): boolean {
   return Object.entries(where).every(([key, value]) =>
     key === 'OR'
       ? (value as Record<string, unknown>[]).some((clause) => matches(row, clause))
-      : row[key] === value
+      : // A column that a fixture leaves out is NULL, as in the database.
+        row[key] === value || (value === null && row[key] === undefined)
   );
 }
 

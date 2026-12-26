@@ -48,13 +48,14 @@ export const FAMILY_TABLES = [
 ];
 const ANSWER_TIMEOUT_MS = 15_000;
 
-export function openFamilyDatabase() {
-  const parsed = new URL(url!);
+/** `target`: the database of a file that makes its own; without it the one of the environment. */
+export function openFamilyDatabase(target = url!) {
+  const parsed = new URL(target);
   if (parsed.hostname !== '127.0.0.1' || !/^\/[a-z0-9_]+_test$/.test(parsed.pathname)) {
     throw new Error('This destructive fixture requires a disposable *_test database on 127.0.0.1');
   }
-  if (process.env.DATABASE_URL !== url) {
-    throw new Error('DATABASE_URL must equal INTEGRATION_DATABASE_URL for this fixture');
+  if (process.env.DATABASE_URL !== target) {
+    throw new Error('DATABASE_URL must name the database of this fixture');
   }
   // Neither a shared Redis nor a provider may be reached from here.
   for (const name of ['UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN', 'RESEND_API_KEY']) {
@@ -62,7 +63,7 @@ export function openFamilyDatabase() {
   }
   vi.stubEnv('ADMIN_OWNER_ID', 'admin');
   vi.stubEnv('FAMILY_LISTS_ENABLED', '1');
-  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url!, max: 8 }) });
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: target, max: 8 }) });
 
   /** Four people without a family, one administrator, a small shared catalogue. */
   async function seedPeople() {

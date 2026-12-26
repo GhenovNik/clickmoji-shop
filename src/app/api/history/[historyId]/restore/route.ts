@@ -5,7 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { HISTORY_ITEM_OMIT } from '@/lib/catalog-omit';
 import { requireUser } from '@/lib/auth-guards';
 import { guestRefusal } from '@/lib/guest-refusal';
-import { visibleProductsWhere } from '@/lib/product-visibility';
+import { visibleProductsWhere, visibleVariantsWhere } from '@/lib/product-visibility';
 import { getGuestIdFromRequest, recordFunnelEvent } from '@/lib/funnel';
 
 export async function POST(
@@ -60,7 +60,7 @@ export async function POST(
         select: { id: true },
       }),
       prisma.productVariant.findMany({
-        where: { id: { in: variantIds } },
+        where: { id: { in: variantIds }, ...visibleVariantsWhere({ userId: session.user.id }) },
         select: { id: true, productId: true },
       }),
     ]);

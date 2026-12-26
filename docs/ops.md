@@ -52,6 +52,9 @@ OPENAI_API_KEY="your-openai-api-key"
 
 # Family lists: only "1" turns them on. See "Family lists: the switch and the rollback".
 FAMILY_LISTS_ENABLED="0"
+
+# Own variants: only "1" turns them on. See "Own variants: the switch and the rollback".
+OWN_VARIANTS_ENABLED="0"
 ```
 
 ### Text AI overload and quota accounting (AGE-1540)
@@ -2653,6 +2656,235 @@ or delete the rows of a family.
   an account that is in a family, and it does not keep the products of a family out of the catalogue.
 - A backup and a restore contain every family table. `scripts/db-transfer.ts` copies the shared catalogue only: it neither
   takes the products of a family nor removes them from the target.
+
+## Own variants: the switch and the rollback (AGE-1980)
+
+A signed-in person can have own variants of a product they see. Only they see them, and never in a family list.
+`OWN_VARIANTS_ENABLED` turns the making of them on. Only the value `1` is on; an absent or any other value is off. While it is
+off, `POST` and `PATCH` of `/api/products/:productId/variants` answer `404` as for an unknown product, before anything is read.
+Reading, buying and deleting the own variants that are there work in both states.
+
+Only the curator sets the value for Production. An older version of the site shows own variants to everybody and its product
+editor deletes them, so the conditions below are about older versions and not about the new one.
+
+### Before switching own variants on
+
+In this order; the rollback below begins with the same steps:
+
+1. **Close everything old.** The version with own variants serves the site. Every other address of the project is protected by
+   Vercel Authentication or its deployment is removed, and every catalogue tool of an older checkout is stopped (condition 3).
+2. **Write down the time of the last closing or stop.** The change of the site to a new deployment is a closing too. Nothing in
+   Vercel tells this time later. When an address was opened again, or another one was closed later, the count starts anew: the
+   time is that of the last closing after it.
+3. **Wait 30 minutes** from that time. A function of Vercel runs for 30 minutes at the longest, whatever its settings are, so a
+   request that an old address had accepted is over then.
+4. **Run the four commands**, one after another, and record the output. After a no, begin again with step 1.
+
+From then on no old address is opened again and no tool is started from an older checkout.
+
+The commands only read and print no secret. No answer, an error or any other output than the one named here counts as no.
+Conditions 1 and 2 need a signed in `vercel`, conditions 1 and 3 a signed in `gh`.
+
+**Condition 1: the deployed site contains the rules of own variants, and the requests of the version before it are over.**
+
+```sh
+# own variants condition 1
+(
+  PR=282
+  REPOSITORY=GhenovNik/clickmoji-shop
+  SITE=clickmoji-shop.vercel.app
+  no() { echo "NO: $1"; exit 1; }
+  sha() { printf '%s' "$1" | grep -qxE '[0-9a-f]{40}'; }
+  merge=$(gh pr view "$PR" --repo "$REPOSITORY" --json mergeCommit -q .mergeCommit.oid) && sha "$merge" || no "the merge of PR #$PR is unknown"
+  deployment=$(vercel api "/v13/deployments/$SITE" --raw) || no "the deployment is unknown"
+  alias=$(vercel api "/v4/aliases/$SITE" --raw) || no "the time of the change is unknown"
+  answer=$(DEPLOYMENT=$deployment ALIAS=$alias node -e '
+    const d = JSON.parse(process.env.DEPLOYMENT);
+    const a = JSON.parse(process.env.ALIAS);
+    if (d.readyState !== "READY" || d.target !== "production" || !d.id || a.deploymentId !== d.id) process.exit(1);
+    const since = Math.max(d.ready, a.createdAt, a.updatedAt ?? 0);
+    const over = since + 30 * 60 * 1000;
+    if (!Number.isFinite(over)) process.exit(1);
+    process.stdout.write([d.meta.githubCommitSha, over < Date.now() ? "over" : "wait", new Date(over).toISOString()].join(" "));
+  ' 2>/dev/null) || no "the deployed commit or its time is unknown"
+  deployed=${answer%% *}
+  over=${answer##* }
+  sha "$deployed" || no "the deployed commit is unknown"
+  relation=$(gh api "repos/$REPOSITORY/compare/$merge...$deployed" -q .status) || no "the two commits cannot be compared"
+  case "$relation" in
+    ahead | identical) ;;
+    *) no "the site runs $deployed, which does not contain $merge" ;;
+  esac
+  case "$answer" in
+    *" over "*) echo "YES: the site runs $deployed, which contains $merge; older requests are over since $over" ;;
+    *) no "requests of the version before may run until $over" ;;
+  esac
+)
+```
+
+**Condition 2: no other deployment can be opened, and the last closing was at least 30 minutes ago.** Put the time of step 2
+between the quotes of the first line, with its zone, for example `2026-12-25T18:30:00Z`; without it the answer is no. The command
+cannot check that this is the time of the last closing: the curator answers for it.
+
+The command does not ask which database a deployment uses: every address that is not known to be closed is named. Closed is only
+what Vercel itself says: its [login redirect](https://vercel.com/docs/deployment-protection/methods-to-protect-deployments/vercel-authentication),
+its [error](https://vercel.com/docs/errors) `DEPLOYMENT_NOT_FOUND` or `DEPLOYMENT_DELETED`, or an answer 401 from an address that
+the protection of the project covers by its own settings. A 401 alone may come from the application and is no sign. A password, an
+allowed network or any other protection is not recognised and counts as no.
+
+```sh
+# own variants condition 2
+CLOSED_AT='' node - <<'JS'
+const { execFileSync } = require('node:child_process');
+const SITE = 'clickmoji-shop.vercel.app';
+const no = (reason) => {
+  console.log(`NO: ${reason}`);
+  process.exit(1);
+};
+const run = (command, args) =>
+  execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 28 });
+const api = (path) => JSON.parse(run('vercel', ['api', path, '--raw']));
+function all(path, key) {
+  const rows = [];
+  for (let until = ''; ; ) {
+    const page = api(`${path}&limit=100${until}`);
+    if (!Array.isArray(page[key]) || !page.pagination) throw new Error('not a list');
+    rows.push(...page[key]);
+    if (!page.pagination.next) return rows;
+    until = `&until=${page.pagination.next}`;
+  }
+}
+const closedAt = Date.parse(process.env.CLOSED_AT);
+const day = /^(\d{4}-\d\d-\d\d)T\d\d:\d\d(:\d\d)?(Z|[+-]\d\d:\d\d)$/.exec(process.env.CLOSED_AT)?.[1];
+const isDay = !Number.isNaN(Date.parse(day)) && new Date(day).toISOString().startsWith(day);
+if (!isDay || !(closedAt <= Date.now())) no('the time of the last closing is missing, wrong or still to come');
+const over = closedAt + 30 * 60 * 1000;
+const isOpen = (host, isCovered) => {
+  // The protection of Vercel stands before the site, so this public file tells whether it is there.
+  const [code, target, error] = run('curl', [
+    '-s', '-o', '/dev/null', '--max-time', '20',
+    '-w', '%{http_code}|%{redirect_url}|%header{x-vercel-error}', `https://${host}/robots.txt`,
+  ]).trim().split('|');
+  if (code === '401') return !isCovered;
+  if (/^30[1278]$/.test(code)) return !/^https:\/\/vercel\.com\/sso-api(\?|$)/.test(target);
+  return !(/^(404|410)$/.test(code) && /^DEPLOYMENT_(NOT_FOUND|DELETED)$/.test(error));
+};
+try {
+  const current = api(`/v13/deployments/${SITE}`);
+  if (current.readyState !== 'READY' || !current.id || !current.projectId) throw new Error('unknown');
+  const project = `projectId=${encodeURIComponent(current.projectId)}`;
+  const others = all(`/v7/deployments?${project}`, 'deployments').filter(({ uid }) => uid !== current.id);
+  const state = (one) => one.readyState ?? one.state;
+  const building = others.filter((one) => /^(BUILDING|INITIALIZING|QUEUED|BLOCKED)$/.test(state(one)));
+  if (building.length > 0) no(`a deployment is not finished: ${building.map(({ url }) => url).join(' ')}`);
+  const aliases = all(`/v4/aliases?${project}`, 'aliases').filter(
+    (one) => one.deploymentId !== current.id && !one.redirect
+  );
+  const hosts = [
+    ...others.filter((one) => !/^(ERROR|CANCELED|DELETED)$/.test(state(one))).map(({ url }) => url),
+    ...aliases.map(({ alias }) => alias),
+  ];
+  if (hosts.some((host) => !/^[a-z0-9.-]+$/i.test(host ?? ''))) throw new Error('not a host');
+  // Vercel Authentication of a project covers every address, or every one but the domains of the project.
+  const { ssoProtection } = api(`/v9/projects/${encodeURIComponent(current.projectId)}`);
+  const domains = all(`/v9/projects/${encodeURIComponent(current.projectId)}/domains?order=DESC`, 'domains').map(({ name }) => name);
+  const isCovered = (host) =>
+    ssoProtection?.deploymentType === 'all' ||
+    (/^(all_except_custom_domains|prod_deployment_urls_and_all_previews)$/.test(ssoProtection?.deploymentType) &&
+      !domains.includes(host));
+  const open = hosts.filter((host) => isOpen(host, isCovered(host)));
+  if (open.length > 0) no(`not known to be closed: ${open.join(' ')}`);
+  if (over > Date.now()) no(`requests of the last closed address may run until ${new Date(over).toISOString()}`);
+  console.log(`YES: all ${hosts.length} other addresses are closed; their requests are over since ${new Date(over).toISOString()}`);
+} catch {
+  no('the deployments are unknown');
+}
+JS
+```
+
+**Condition 3: the catalogue tools run from checkouts with the rules, and none of them is running.** The curator stops the tools
+and confirms it in the record, for every computer and account from which one was ever run: no terminal, schedule or agent session
+runs a tool, and no older checkout or copy is used again. Time alone does not end a tool: one that waits for an answer can write
+hours later.
+
+The command only helps to find what was forgotten. Before it, add to the line with `for` every other checkout from which tools are
+run, and run it on every such computer. It sees one computer at one moment and knows a tool by the name of its file. It does not
+prove that no tool runs elsewhere, under another name, or from a checkout that is not in the line.
+
+```sh
+# own variants condition 3
+(
+  PR=282
+  REPOSITORY=GhenovNik/clickmoji-shop
+  no() { echo "NO: $1"; exit 1; }
+  merge=$(gh pr view "$PR" --repo "$REPOSITORY" --json mergeCommit -q .mergeCommit.oid) &&
+    printf '%s' "$merge" | grep -qxE '[0-9a-f]{40}' || no "the merge of PR #$PR is unknown"
+  for checkout in ~/Projects/clickmoji-shop; do
+    git -C "$checkout" merge-base --is-ancestor "$merge" HEAD 2>/dev/null || no "$checkout does not contain $merge"
+    changes=$(git -C "$checkout" --no-optional-locks status --porcelain --untracked-files=all -- scripts src prisma package.json) || no "git status failed in $checkout"
+    [ -z "$changes" ] || no "$checkout has local changes"
+  done
+  running=$(ps -axww -o command=) && [ -n "$running" ] || no "the running programs are unknown"
+  if printf '%s\n' "$running" | grep -qE '(scripts/(age-|audit-|catalog-|db-|emoji-|image-locale-|localized-|repair-|report-)[^ ]*|prisma/seed)\.(ts|sh)'; then
+    no "a catalogue tool is running"
+  fi
+  echo "YES: on this computer the named checkouts contain $merge and no known catalogue tool was seen"
+)
+```
+
+**Condition 4: there is no own variant yet.** From a clean checkout without `.env*` files and without an exported `DATABASE_URL`,
+because local values override the Production ones; the time is the later one of those that conditions 1 and 2 print:
+
+```sh
+vercel env run -e production -- npm run --silent check:own-variants -- --drained-at <time>
+```
+
+Yes is `Own variants: 0` and exit code 0. Another number is yes only when the record of an earlier switching on is there, with
+its deployment and the output of these conditions.
+
+### Turning own variants on or off
+
+1. Set `OWN_VARIANTS_ENABLED` for the environment in Vercel and make a new deployment: a deployment keeps the values it was
+   built with.
+2. Check the effect on the address that serves shoppers. No session is needed, and nothing is written:
+
+   ```bash
+   curl -s -X POST -H 'accept-language: en' -w '\n%{http_code}\n' 'https://clickmoji-shop.vercel.app/api/products/none/variants'
+   # off: {"error":"Product not found"} and 404
+   # on:  {"error":"Unauthorized"} and 401
+   ```
+
+   Any other answer, a timeout or an HTML page included, means that the state is unknown, not that it is off.
+
+3. After switching on write down the time, the deployment, its commit and the output of the four conditions.
+
+**Stopping** is the same with the value `0`. Nothing is deleted or made shared: people keep, buy and can delete what they have. A
+request that was accepted before may still write until the drain below is over. This is the first answer to a failure; do not
+roll the application back for it.
+
+### Rollback below own variants
+
+Only in this order. When the answer to a step is not known, the site is only fixed forward.
+
+1. **The switch is off** in the deployed Production version: the check above says off.
+2. **The drain is over.** Steps 1 to 4 of "Before switching own variants on" are done for this version, with conditions 1 and 2:
+   every deployment with the switch on is closed, and 30 minutes have passed since the last closing. The same rule holds: when an
+   address was opened again or closed later, the count starts anew. The time of the drain is the later one of those that the two
+   conditions print.
+3. **No own variant is left.** From a checkout as in condition 4:
+
+   ```sh
+   vercel env run -e production -- npm run --silent check:own-variants -- --drained-at <time of step 2>
+   ```
+
+   It prints the number and never a name, and ends with 0 only for no own variant and a successful query. Without the time, or
+   with one that is still to come, it refuses, because a count before the drain proves nothing. It does not prove steps 1 and 2
+   itself. Any other result means that there is no rollback: the rows belong to people and are not deleted for it.
+
+4. **The switch stays off**, and no deployment with the switch on is opened again, until the rollback is finished and as long as
+   the older version runs.
+
+The migration of the column is not rolled back.
 
 ## Branching and release flow
 

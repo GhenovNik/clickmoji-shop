@@ -2,9 +2,9 @@ import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
 import { checkListName, LIST_NAME_MAX_LENGTH } from '@/lib/list-name';
 import { prisma } from '@/lib/prisma';
-import { PRODUCT_OMIT, VARIANT_OMIT } from '@/lib/catalog-omit';
+import { OWNED_VARIANT_OMIT, PRODUCT_OMIT } from '@/lib/catalog-omit';
 import { requireUser } from '@/lib/auth-guards';
-import { variantOfItemProduct, visibleItemsWhere } from '@/lib/product-visibility';
+import { markVariant, variantOfItemProduct, visibleItemsWhere } from '@/lib/product-visibility';
 
 // GET /api/lists/[listId] - fetch a shopping list.
 export async function GET(request: Request, { params }: { params: Promise<{ listId: string }> }) {
@@ -30,7 +30,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ list
                 category: true,
               },
             },
-            variant: { omit: VARIANT_OMIT },
+            variant: { omit: OWNED_VARIANT_OMIT },
           },
         },
         _count: {
@@ -46,10 +46,15 @@ export async function GET(request: Request, { params }: { params: Promise<{ list
     }
 
     // The item's product is visible, but a legacy variant may belong to another product (possibly
-    // another user's private one). Such a variant is neither serialized nor identified.
+    // another user's private one) or to another person. Such a variant is neither serialized nor
+    // identified.
     const items = list.items.map((item) => {
-      const variant = variantOfItemProduct(item.variant, item.productId);
-      return { ...item, variantId: variant?.id ?? null, variant };
+      const variant = variantOfItemProduct(item.variant, item.productId, session.user.id);
+      return {
+        ...item,
+        variantId: variant?.id ?? null,
+        variant: variant && markVariant(variant, session.user.id),
+      };
     });
 
     return NextResponse.json({ ...list, items });

@@ -63,7 +63,8 @@ vi.mock('@/lib/prisma', () => ({
           },
           findUnique: async (args: { where: { id: string } }) => {
             state.queries.push({ op: 'findUnique', args });
-            return state.products.get(args.where.id);
+            const row = state.products.get(args.where.id);
+            return row && { ...row, variants: [] };
           },
         },
         productVariant: {
