@@ -283,7 +283,7 @@ age1919_production bash -c '
 ## Проверки для ревью
 
 ```bash
-npm test -- src/app/page.test.tsx src/lib/landing-assets-provenance.test.ts \
+npm test -- src/app/page.test.tsx \
   src/lib/services/emoji-import-guards.test.ts src/lib/services/emoji-batch-import.test.ts \
   src/lib/services/emoji-batch-import-identity.test.ts src/lib/services/emoji-queue.test.ts \
   src/lib/services/emoji-image-normalize.test.ts

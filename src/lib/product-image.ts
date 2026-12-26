@@ -97,3 +97,17 @@ export function productImageUrl(
   if (!isAvailable) return candidates[0] ?? null;
   return candidates.find(isAvailable) ?? productPictureUrls(picture).find(isAvailable) ?? null;
 }
+
+/**
+ * The picture of a product with a chosen variant: the variant's own by the rule above, else the
+ * product's, else null for the placeholder. Without a variant it is the product's.
+ */
+export function variantImageUrl(
+  product: ProductPicture,
+  variant: Partial<ProductPicture> | null | undefined,
+  locale: string
+): string | null {
+  const own =
+    variant && productImageUrl({ ...variant, imageUrl: variant.imageUrl ?? null }, locale);
+  return own || productImageUrl(product, locale);
+}

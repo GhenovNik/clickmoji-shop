@@ -83,3 +83,27 @@ describe('POST /api/auth/register', () => {
     expect(doubles.createManyLists).toHaveBeenCalledWith({ data: EXPECTED_RU_STARTERS });
   });
 });
+
+describe('POST /api/auth/register with an address that is too long', () => {
+  it.each([
+    ['255 characters', `${'a'.repeat(243)}@example.com`],
+    ['a very long hostile string', `!@!.${'!.'.repeat(20_000)}@`],
+  ])('refuses %s as any invalid address, at once', async (_name, email) => {
+    doubles.createUser.mockClear();
+    const send = (address: string) =>
+      POST(
+        new Request('http://localhost/api/auth/register', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', cookie: 'NEXT_LOCALE=en' },
+          body: JSON.stringify({ email: address, password: 'password1', name: 'New' }),
+        })
+      );
+    const known = await send('not-an-address');
+    const started = performance.now();
+    const response = await send(email);
+    expect(performance.now() - started).toBeLessThan(200);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual(await known.json());
+    expect(doubles.createUser).not.toHaveBeenCalled();
+  });
+});

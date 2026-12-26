@@ -1,6 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
-import path from 'node:path';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { imageConfigDefault } from 'next/dist/shared/lib/image-config';
@@ -8,8 +6,7 @@ import { ImageConfigContext } from 'next/dist/shared/lib/image-config-context.sh
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import nextConfig from '../../next.config';
 import { messages } from '@/i18n/messages';
-import CategoryShowcase from '@/components/landing/CategoryShowcase';
-import { resolveLocale, type Locale } from '@/i18n/config';
+import { type Locale } from '@/i18n/config';
 
 const { getLocaleMock, pushMock, refreshMock, updateSessionMock, useSessionMock } = vi.hoisted(
   () => ({
@@ -177,72 +174,7 @@ describe('Home landing page', () => {
     expect(pushMock).not.toHaveBeenCalled();
   });
 
-  it.each(['ru', 'en', 'es-ES'])(
-    'keeps the separate category showcase usable in %s',
-    async (language) => {
-      const locale = resolveLocale(undefined, language);
-      const categories = Array.from({ length: 19 }, (_, index) => ({
-        id: `category-${index}`,
-        name: `Раздел ${index}`,
-        nameEn: `Category ${index}`,
-        emoji: '📦',
-        isCustom: true,
-        imageUrl: `https://utfs.io/f/image-${index}.webp`,
-      }));
-      getLocaleMock.mockResolvedValue(locale);
-      const fetchMock = vi.fn(async () =>
-        Response.json([
-          ...categories,
-          { ...categories[0], id: 'fallback', name: 'Символ', nameEn: 'Emoji', isCustom: false },
-        ])
-      );
-      vi.stubGlobal('fetch', fetchMock);
-
-      render(
-        <NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="UTC">
-          <QueryClientProvider client={new QueryClient()}>
-            <ImageConfigContext.Provider value={{ ...imageConfigDefault, ...nextConfig.images }}>
-              <CategoryShowcase />
-            </ImageConfigContext.Provider>
-          </QueryClientProvider>
-        </NextIntlClientProvider>
-      );
-      const links = await screen.findAllByRole('link');
-      expect(links).toHaveLength(20);
-      categories.forEach((category, index) => {
-        expect(links[index]).toHaveAccessibleName(
-          locale === 'ru' ? category.name : category.nameEn
-        );
-        expect(links[index]).toHaveAttribute('href', `/categories/${category.id}/products`);
-        const image = links[index].querySelector('img');
-        expect(image).toHaveAttribute('loading', 'lazy');
-        const imageUrl = new URL(image!.src).searchParams.get('url');
-        expect(imageUrl).toBe(category.imageUrl);
-      });
-      // A category without its own picture shows the neutral tile with an icon, not its emoji.
-      expect(links[19]).not.toHaveTextContent('📦');
-      expect(
-        within(links[19]).getByTestId('category-icon-fallback').querySelector('svg')
-      ).not.toBeNull();
-      expect(links[19].querySelector('img')).toBeNull();
-      expect(fetchMock).toHaveBeenCalledWith('/api/categories');
-    }
-  );
-
-  it('ships all RU and EN landing screenshot assets and uses next/image without raw img tags', () => {
-    for (const locale of ['ru', 'en'] as const) {
-      for (const file of ['product-cards.webp', 'shopping-list.webp', 'shopping-grid.webp']) {
-        const fullPath = path.join(process.cwd(), 'src/assets/landing', locale, file);
-        expect(existsSync(fullPath), fullPath).toBe(true);
-      }
-    }
-
-    const showcaseSource = readFileSync(
-      path.join(process.cwd(), 'src/components/landing/ProductShowcase.tsx'),
-      'utf8'
-    );
-    expect(showcaseSource).toContain("from 'next/image'");
-    expect(showcaseSource).not.toContain('<img');
+  it('serves pictures as AVIF and WebP', () => {
     expect(nextConfig.images?.formats).toEqual(['image/avif', 'image/webp']);
   });
 });

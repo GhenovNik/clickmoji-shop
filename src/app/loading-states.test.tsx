@@ -340,6 +340,126 @@ describe('the list after products were added', () => {
   });
 });
 
+describe('the list with rows after products were added elsewhere', () => {
+  const url = '/api/lists/list-1';
+  const bread = { ...milk, id: 'bread', name: 'Хлеб', nameEn: 'Bread' };
+  const row = (id: string, product = milk) => ({
+    id,
+    isPurchased: false,
+    note: null,
+    variant: null,
+    product,
+  });
+  const before = { id: 'list-1', name: 'Ужин', items: [row('i')] };
+  const after = { ...before, items: [row('i'), row('j', bread)] };
+  const LEFT_BEFORE = 'Осталось: 1';
+  const LEFT_AFTER = 'Осталось: 2';
+
+  /** Opens the list, adds bread on the category page and returns; `next` answers the return. */
+  async function addAndReturn(
+    next: () => Response | Promise<Response>,
+    { onLeave, queryClient }: { onLeave?: () => void; queryClient?: QueryClient } = {}
+  ) {
+    router.push.mockClear();
+    answers[url] = () => Response.json(before);
+    const view = show(<ListPage params={params} />, queryClient);
+    expect(await screen.findByText('Молоко')).toBeVisible();
+    expect(screen.getByText(LEFT_BEFORE)).toBeVisible();
+
+    answers['/api/products?categoryId=dairy'] = () => Response.json([bread]);
+    answers['POST /api/lists/list-1/items'] = () => Response.json({ createdItems: [] });
+    view.again(<ProductsPage />);
+    fireEvent.click(await screen.findByTestId('product-card'));
+    answers[url] = next;
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить' }));
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/lists/list-1'));
+    onLeave?.();
+    view.again(<ListPage params={params} />);
+    return view;
+  }
+
+  const expectOldRows = () => {
+    expect(screen.getByText('Молоко')).toBeVisible();
+    expect(screen.getByText(LEFT_BEFORE)).toBeVisible();
+    expect(screen.queryByText(LOADING)).toBeNull();
+  };
+
+  it('opens with loading and not with the old rows and the old counter', async () => {
+    let answer!: (response: Response) => void;
+    await addAndReturn(() => new Promise((resolve) => (answer = resolve)));
+    expect(screen.queryByText('Молоко')).toBeNull();
+    expect(screen.queryByText(LEFT_BEFORE)).toBeNull();
+    expect(screen.getByText(LOADING)).toBeVisible();
+
+    await waitFor(() => expect(answer).toBeDefined());
+    expect(screen.getByText(LOADING)).toBeVisible();
+    await act(async () => answer(Response.json(after)));
+    expect(await screen.findByText('Хлеб')).toBeVisible();
+    expect(screen.getByText(LEFT_AFTER)).toBeVisible();
+  });
+
+  it('shows the old rows again when the answer fails, and keeps them while it is read anew', async () => {
+    const { queryClient } = await addAndReturn(failed);
+    expect(await screen.findByText('Молоко')).toBeVisible();
+    expectOldRows();
+
+    answers[url] = never;
+    const count = asked.filter((one) => one === url).length;
+    act(() => void queryClient.refetchQueries({ queryKey: queryKeys.list('list-1') }));
+    await waitFor(() => expect(asked.filter((one) => one === url)).toHaveLength(count + 1));
+    expectOldRows();
+  });
+
+  it('does not keep a person waiting for the repeated request after a failed answer', async () => {
+    const queryClient = client();
+    queryClient.setDefaultOptions({ queries: { staleTime: 5 * 60 * 1000, retry: 1 } });
+    await addAndReturn(failed, { queryClient });
+    // The repeat comes a second later; the rows are there before it.
+    await waitFor(expectOldRows, { timeout: 500 });
+    expect(queryClient.isFetching({ queryKey: queryKeys.list('list-1') })).toBe(1);
+  });
+
+  it('shows the old rows without a network', async () => {
+    await addAndReturn(() => Response.json(after), {
+      onLeave: () => onlineManager.setOnline(false),
+    });
+    expectOldRows();
+
+    await act(async () => onlineManager.setOnline(true));
+    expect(await screen.findByText('Хлеб')).toBeVisible();
+  });
+
+  it('keeps the rows during an add on the page itself and an ordinary refresh', async () => {
+    answers[url] = () => Response.json(before);
+    const { queryClient } = show(<ListPage params={params} />);
+    await screen.findByText('Молоко');
+
+    let answer!: (response: Response) => void;
+    answers[url] = () => new Promise((resolve) => (answer = resolve));
+    // What useAddCardToList of the search on this page does after a confirmed write.
+    act(() => refreshQueryCache(queryClient, [queryKeys.list('list-1')]));
+    await waitFor(() => expect(asked.filter((one) => one === url)).toHaveLength(2));
+    expectOldRows();
+    await act(async () => answer(Response.json(after)));
+    expect(await screen.findByText('Хлеб')).toBeVisible();
+
+    answers[url] = never;
+    act(() => void queryClient.refetchQueries({ queryKey: queryKeys.list('list-1') }));
+    await waitFor(() => expect(asked.filter((one) => one === url)).toHaveLength(3));
+    expect(screen.getByText('Хлеб')).toBeVisible();
+    expect(screen.queryByText(LOADING)).toBeNull();
+  });
+
+  it('opens at once with rows that nobody has changed', async () => {
+    const queryClient = client();
+    queryClient.setQueryData(queryKeys.list('list-1'), before, { updatedAt: 1 });
+    answers[url] = never;
+    show(<ListPage params={params} />, queryClient);
+    await waitFor(() => expect(asked).toContain(url));
+    expectOldRows();
+  });
+});
+
 // The real mutation of the import window, which refreshes the cache by itself.
 function ImportButton() {
   const { mutate } = useImportListText();

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getRequestLocale, rateLimitResponse } from './auth-security';
+import { getRequestLocale, isValidEmail, rateLimitResponse } from './auth-security';
 
 const withHeaders = (headers: Record<string, string>) =>
   new Request('http://localhost/api/x', { headers });
@@ -135,5 +135,32 @@ describe('checkRateLimit with an HTTP 200 answer from Upstash', () => {
       remaining: Math.max(2 - count, 0),
     });
     expect(log).not.toHaveBeenCalled();
+  });
+});
+
+describe('isValidEmail', () => {
+  const ofLength = (length: number) => `${'a'.repeat(length - '@example.com'.length)}@example.com`;
+
+  it.each(['a@b.c', 'user.name+tag@mail.example.com', 'имя@пример.рф', 'a@b..c', 'a@.b.c'])(
+    'accepts %s, as before',
+    (email) => expect(isValidEmail(email)).toBe(true)
+  );
+
+  it.each(['', 'a', 'a@b', '@b.c', 'a@.c', 'a@b.', 'a@b@c.d', 'a b@c.d', 'a@b.c '])(
+    'refuses "%s", as before',
+    (email) => expect(isValidEmail(email)).toBe(false)
+  );
+
+  it('accepts at most 254 characters', () => {
+    expect(ofLength(254)).toHaveLength(254);
+    expect(isValidEmail(ofLength(254))).toBe(true);
+    expect(isValidEmail(ofLength(255))).toBe(false);
+  });
+
+  it('refuses a very long hostile string at once', () => {
+    const hostile = `!@!.${'!.'.repeat(100_000)}@`;
+    const started = performance.now();
+    expect(isValidEmail(hostile)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(100);
   });
 });

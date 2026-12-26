@@ -80,6 +80,16 @@ describe('public showcase contract', () => {
     expect(readme).toContain('- Node.js 24');
   });
 
+  it('uploads the pictures of the landing page in CI', () => {
+    const ci = read('.github/workflows/ci.yml');
+
+    expect(ci).toContain('Upload landing screenshot evidence');
+    expect(ci).toContain(
+      'name: landing-evidence-${{ github.event.pull_request.head.sha || github.sha }}'
+    );
+    expect(ci).toContain('path: test-results/**/landing-*.png');
+  });
+
   it('removes unused upload surfaces and raw provider errors from public APIs', () => {
     const uploadRouter = read('src/app/api/uploadthing/core.ts');
     const uploadRoute = read('src/app/api/uploadthing/route.ts');
