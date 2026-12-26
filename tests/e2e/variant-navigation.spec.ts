@@ -127,3 +127,66 @@ test('mobile variant selection adds to the list without visiting history @smoke'
     }
   }
 });
+
+test('a card changes to the picture of the picked variant without a gap or a jump @smoke', async ({
+  page,
+}) => {
+  await mockAuthenticatedShopping(page);
+  const picture = (name: string) => `https://utfs.io/f/${name}.webp`;
+  const variant = {
+    id: 'e2e-green',
+    name: 'Зелёное',
+    nameEn: 'Green',
+    imageUrl: picture('green'),
+  };
+  const apple = { ...e2eMilkProduct, name: 'Яблоко', imageUrl: picture('red') };
+  await page.route('**/api/products?**', (route) =>
+    route.fulfill({ json: [{ ...apple, variants: [variant] }] })
+  );
+  // The card asks for a larger picture than the menu, so its own request is the one to hold back.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let holding = false;
+  await page.route('**/_next/image?*', async (route) => {
+    const url = new URL(route.request().url()).searchParams.get('url') ?? '';
+    if (holding && url === picture('green')) await held;
+    const fill = url === picture('green') ? '#0a0' : '#c00';
+    await route.fulfill({
+      contentType: 'image/svg+xml',
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="${fill}"/></svg>`,
+    });
+  });
+  await page.goto(`/categories/${e2eCategory.id}/products?listId=${E2E_LIST_ID}`);
+
+  const card = page.getByTestId('product-card');
+  const seen = () =>
+    card.locator('img').evaluateAll((images) =>
+      (images as HTMLImageElement[])
+        .filter((image) => getComputedStyle(image).opacity !== '0' && image.naturalWidth > 0)
+        .map((image) => ({
+          url: new URL(image.src).searchParams.get('url'),
+          // Relative to the card, which grows and shrinks with the selection.
+          left: image.offsetLeft,
+          top: image.offsetTop,
+          width: image.offsetWidth,
+          height: image.offsetHeight,
+        }))
+    );
+  await expect.poll(async () => (await seen()).map(({ url }) => url)).toEqual([picture('red')]);
+  const [red] = await seen();
+
+  await page.getByRole('button', { name: 'Варианты · 1' }).click();
+  await expect(page.getByTestId('variant-card')).toBeVisible();
+  holding = true;
+  await page.getByTestId('variant-card').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(card.locator('img')).toHaveCount(2);
+  expect(await seen()).toEqual([red]);
+
+  release();
+  await expect.poll(seen).toEqual([{ ...red, url: picture('green') }]);
+  await expect(card.locator('img')).toHaveCount(1);
+
+  await card.click();
+  await expect.poll(seen).toEqual([red]);
+});

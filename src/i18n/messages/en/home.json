@@ -7,24 +7,6 @@
     "start": "Start",
     "startFailed": "Could not start shopping right now. Please try again."
   },
-  "showcase": {
-    "heading": "ClickMoji product screens",
-    "cards": {
-      "title": "Product cards",
-      "caption": "Pick items and variants in the catalog with a single tap",
-      "alt": "ClickMoji catalog screen showing product cards, variants, and the add-to-list bar"
-    },
-    "list": {
-      "title": "Categorized list",
-      "caption": "Aisle groups, item notes, and one-tap checkoff",
-      "alt": "ClickMoji active shopping list screen grouped by category with notes"
-    },
-    "grid": {
-      "title": "Compact tile view",
-      "caption": "Fit more items on one screen while walking the aisles",
-      "alt": "ClickMoji compact shopping list tile view showing checked-off items"
-    }
-  },
   "cart": {
     "clear": "Empty the cart",
     "addToCart": "Add to cart!"

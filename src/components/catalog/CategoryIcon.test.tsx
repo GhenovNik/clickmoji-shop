@@ -1,14 +1,11 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { imageConfigDefault } from 'next/dist/shared/lib/image-config';
 import { ImageConfigContext } from 'next/dist/shared/lib/image-config-context.shared-runtime';
 import nextConfig from '../../../next.config';
 import { Star } from 'lucide-react';
 import manifest from '../../../docs/emoji-batches/age-1919/manifest.json';
 import { CategoryIcon } from '@/components/catalog/CategoryIcon';
-import CategoryShowcase from '@/components/landing/CategoryShowcase';
-import { renderWithIntl } from '@/test/intl';
 
 function renderWithImageConfig(ui: React.ReactElement) {
   return render(
@@ -161,47 +158,29 @@ describe('CategoryIcon fallback', () => {
     expect(document.querySelector('img')).toHaveAttribute('alt', 'Beverages');
   });
 
-  it('keeps category names readable in CategoryShowcase when an image errors', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () =>
-        Response.json([
-          {
-            id: 'cat-drinks',
-            name: 'Напитки',
-            nameEn: 'Beverages',
-            emoji: '📦',
-            isCustom: true,
-            imageUrl: 'https://utfs.io/f/missing-drinks.webp',
-            order: 1,
-          },
-        ])
-      )
+  it('tries the bundled illustration after a broken image, and only then the tile', () => {
+    renderWithImageConfig(
+      <CategoryIcon
+        {...props}
+        category={{
+          nameEn: 'Beverages',
+          isCustom: true,
+          imageUrl: 'https://utfs.io/f/missing-drinks.webp',
+        }}
+        label="Beverages"
+      />
     );
 
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    renderWithIntl(
-      <QueryClientProvider client={queryClient}>
-        <ImageConfigContext.Provider value={{ ...imageConfigDefault, ...nextConfig.images }}>
-          <CategoryShowcase />
-        </ImageConfigContext.Provider>
-      </QueryClientProvider>,
-      { locale: 'en' }
+    const remote = screen.getByRole('img', { name: 'Beverages' });
+    expect(remote).toHaveAttribute('loading', 'lazy');
+    expect(new URL((remote as HTMLImageElement).src).searchParams.get('url')).toBe(
+      'https://utfs.io/f/missing-drinks.webp'
     );
-
-    const link = await screen.findByRole('link', { name: 'Beverages' });
-    const img = link.querySelector('img');
-    expect(img).not.toBeNull();
-
-    expect(img!.src).toContain('missing-drinks');
-    fireEvent.error(img!);
-    const local = link.querySelector('img');
-    expect(local?.src).toContain('batch-age-1919-categories-002-6.webp');
-    fireEvent.error(local!);
-    expect(link.querySelector('img')).toBeNull();
-    const fallback = screen.getByTestId('category-icon-fallback');
-    expect(fallback.querySelector('svg')).not.toBeNull();
-    expect(fallback.textContent).toBe('');
-    expect(screen.getByRole('link', { name: 'Beverages' })).toBeVisible();
+    fireEvent.error(remote);
+    const local = document.querySelector('img')!;
+    expect(local.src).toContain('batch-age-1919-categories-002-6.webp');
+    fireEvent.error(local);
+    expect(document.querySelector('img')).toBeNull();
+    expectGlyphFreeTile();
   });
 });

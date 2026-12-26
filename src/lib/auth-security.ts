@@ -15,6 +15,8 @@ type RateLimitOptions = {
 };
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** The longest address that SMTP can deliver to (RFC 5321, 4.5.3.1.3). */
+const MAX_EMAIL_LENGTH = 254;
 const rateLimitStore = new Map<string, RateLimitEntry>();
 let lastCleanup = Date.now();
 const upstashUrl = process.env.UPSTASH_REDIS_REST_URL?.trim();
@@ -73,7 +75,8 @@ export function normalizeEmail(email: string): string {
 }
 
 export function isValidEmail(email: string): boolean {
-  return EMAIL_REGEX.test(email);
+  // The length first: the time of the expression grows with the square of the length.
+  return email.length <= MAX_EMAIL_LENGTH && EMAIL_REGEX.test(email);
 }
 
 export function getClientIp(request: Request): string {
