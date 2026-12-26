@@ -1046,7 +1046,11 @@ describe.skipIf(!url)('the tables of the picture budget', { timeout: 60_000 }, (
     };
 
     beforeAll(async () => {
-      const { database } = await opened();
+      const { database, client } = await opened();
+      // As some time after the command `open`.
+      await client.query(
+        `UPDATE image_ai_call_place SET fenced = true, "acceptFrom" = now() AT TIME ZONE 'UTC' - interval '1 minute'`
+      );
       vi.stubEnv('DATABASE_URL', urlOf(database));
       for (const name of [
         'AI_MONTHLY_BUDGET_USD',
@@ -1133,9 +1137,13 @@ describe.skipIf(!url)('the tables of the picture budget', { timeout: 60_000 }, (
     });
 
     it.each([
-      ['in a restored copy', `"openedFor" = 'another/database/'`],
-      ['behind the fence', 'fenced = true'],
-    ])('sends nothing %s and still records a running call', async (_name, set) => {
+      [
+        'in a restored copy',
+        `"openedFor" = 'another/database/'`,
+        `"openedFor" = ai_database_identity()`,
+      ],
+      ['after `close`', `"acceptFrom" = NULL`, `"acceptFrom" = now() AT TIME ZONE 'UTC'`],
+    ])('sends no picture %s and still records a running call', async (name, set, back) => {
       const log = vi.spyOn(console, 'error').mockImplementation(() => {});
       const calling = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
@@ -1149,19 +1157,22 @@ describe.skipIf(!url)('the tables of the picture budget', { timeout: 60_000 }, (
       await db.query(`UPDATE image_ai_call_place SET ${set}`);
 
       const { sent, picture, text, cli } = await doors();
-      for (const call of [picture, text]) expect(((await call()) as Response).status).toBe(503);
-      await expect(cli()).rejects.toMatchObject({ code: 'MONTHLY_BUDGET_UNAVAILABLE' });
+      expect(((await picture()) as Response).status).toBe(503);
       expect(sent).not.toHaveBeenCalled();
+      if (name === 'in a restored copy') {
+        expect(((await text()) as Response).status).toBe(503);
+        await expect(cli()).rejects.toMatchObject({ code: 'MONTHLY_BUDGET_UNAVAILABLE' });
+        expect(sent).not.toHaveBeenCalled();
+      } else {
+        expect([await text(), await cli()]).toEqual(['answer', 'answer']);
+      }
 
       release.resolve();
       expect(await answer).toBe('answer');
       const end = await budget();
       expect(end.reserved).toBe(start.reserved);
       expect(end.spent).toBeGreaterThan(start.spent);
-      // Only the owner of the database can take the fence away, for the next case.
-      await db.query(`ALTER TABLE image_ai_call_place DISABLE TRIGGER USER;
-        UPDATE image_ai_call_place SET fenced = false, "openedFor" = ai_database_identity();
-        ALTER TABLE image_ai_call_place ENABLE TRIGGER USER`);
+      await db.query(`UPDATE image_ai_call_place SET ${back}`);
       log.mockRestore();
     });
 

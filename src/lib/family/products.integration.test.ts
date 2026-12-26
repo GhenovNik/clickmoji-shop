@@ -10,6 +10,7 @@ import {
   request,
   url,
 } from '@/test/family-harness';
+import { acceptPictures, emptyPictureAccount } from '@/test/picture-account';
 
 const fake = vi.hoisted(() => ({ analyze: vi.fn(), generate: vi.fn(), upload: vi.fn() }));
 vi.mock('@/lib/auth', async () => (await import('@/test/family-harness')).authMock);
@@ -87,7 +88,9 @@ describe.skipIf(!url)('the products of a family', () => {
     fake.upload.mockReset().mockImplementation(async () => ({ imageUrl: PICTURE }));
     await h.seedPeople();
     // The monthly budget is shared by all tests of one database.
-    await h.db.$executeRaw`TRUNCATE TABLE family_removals, ai_monthly_budgets`;
+    await h.db.$executeRaw`TRUNCATE TABLE family_removals`;
+    await emptyPictureAccount(h.db);
+    await acceptPictures(h.db);
     // anna and boris are one family, carl another one; anna has a private product too.
     family = await makeFamily('anna', 'boris');
     await makeFamily('carl');
@@ -449,9 +452,12 @@ describe.skipIf(!url)('the products of a family', () => {
     });
     const BEFORE = { units: [['boris', 3]], budget: [{ reserved: 0, spent: 1000 }] };
 
-    /** Holds the row the reservation needs, and lets it go after `change`. */
+    // A picture call takes all it needs in one transaction, which begins with a lock of this table and
+    // then holds the row of the person: a change of the membership comes before it or after it.
+    const PICTURE_TAKING = 'the taking of a picture call';
+    /** Holds what the reservation needs, and lets it go after `change`. */
     const whileReserving = async <T>(
-      table: 'ai_monthly_budgets' | 'ai_usage_counters',
+      table: 'ai_monthly_budgets' | 'ai_usage_counters' | typeof PICTURE_TAKING,
       start: () => Promise<T>,
       change: () => Promise<unknown>
     ) => {
@@ -459,7 +465,11 @@ describe.skipIf(!url)('the products of a family', () => {
       const release = Promise.withResolvers<void>();
       const holder = h.db.$transaction(
         async (tx) => {
-          await tx.$queryRawUnsafe(`SELECT 1 FROM ${table} FOR UPDATE`);
+          if (table === PICTURE_TAKING) {
+            await tx.$executeRaw`LOCK TABLE ai_monthly_budgets IN SHARE ROW EXCLUSIVE MODE`;
+          } else {
+            await tx.$queryRawUnsafe(`SELECT 1 FROM ${table} FOR UPDATE`);
+          }
           held.resolve();
           await release.promise;
         },
@@ -521,33 +531,39 @@ describe.skipIf(!url)('the products of a family', () => {
           expect(await spending()).toEqual(BEFORE);
           expect(await products()).toEqual([]);
         });
-
-        it.each(ENDS)('a picture: the creator %s', async (_name, change) => {
-          const { product, step } = await painting();
-          const answer = await whileReserving(table, () => boris.picture('POST', step), change);
-          expect([answer.status, answer.body.code]).toEqual([404, 'FAMILY_NOT_FOUND']);
-          expect(fake.generate).not.toHaveBeenCalled();
-          expect(await spending()).toEqual(BEFORE);
-          // The product still waits, and its one attempt was not used.
-          expect(store.has(attemptOf(product.id))).toBe(false);
-        });
-
-        it.each(['deleted', 'given a picture in another tab'])(
-          'a picture: the product is %s',
-          async (how) => {
-            const { product, step } = await painting();
-            const answer = await whileReserving(
-              table,
-              () => boris.picture('POST', step),
-              () => (how === 'deleted' ? remove(product.id) : saveElsewhere(step))
-            );
-            expect(answer).toEqual({ status: 404, body: { error: expect.any(String) } });
-            expect(fake.generate).not.toHaveBeenCalled();
-            expect(await spending()).toEqual(BEFORE);
-          }
-        );
       }
     );
+
+    describe('while a picture call waits to be taken', () => {
+      it.each(ENDS)('a picture: the creator %s', async (_name, change) => {
+        const { product, step } = await painting();
+        const answer = await whileReserving(
+          PICTURE_TAKING,
+          () => boris.picture('POST', step),
+          change
+        );
+        expect([answer.status, answer.body.code]).toEqual([404, 'FAMILY_NOT_FOUND']);
+        expect(fake.generate).not.toHaveBeenCalled();
+        expect(await spending()).toEqual(BEFORE);
+        // The product still waits, and its one attempt was not used.
+        expect(store.has(attemptOf(product.id))).toBe(false);
+      });
+
+      it.each(['deleted', 'given a picture in another tab'])(
+        'a picture: the product is %s',
+        async (how) => {
+          const { product, step } = await painting();
+          const answer = await whileReserving(
+            PICTURE_TAKING,
+            () => boris.picture('POST', step),
+            () => (how === 'deleted' ? remove(product.id) : saveElsewhere(step))
+          );
+          expect(answer).toEqual({ status: 404, body: { error: expect.any(String) } });
+          expect(fake.generate).not.toHaveBeenCalled();
+          expect(await spending()).toEqual(BEFORE);
+        }
+      );
+    });
 
     it('makes no call either when the accounting of the refusal fails', async () => {
       const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
