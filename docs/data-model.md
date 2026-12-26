@@ -225,7 +225,10 @@ What the database enforces for every writer:
 - The row of the place is never deleted. `TRUNCATE` is refused for the record and the place, and for the attempts and the months while a
   row of the record needs them
 
-The database does not notice a new account with the id of a deleted one: that would need a trigger on `users`. The ids are random.
+The database does not notice a new account with the id of a deleted one: that would need a trigger on `users`. The ids are random, and the
+backup refuses such a copy. It checks all of these rules on every copy and against the copy before it
+([ops.md](ops.md#the-check-of-the-picture-budget-in-the-backup-age-2098)). `stop` and `allow` of paid AI are in
+[ops.md](ops.md#paid-ai-on-a-restored-database) too.
 
 ## Indexes and constraints
 
