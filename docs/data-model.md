@@ -257,9 +257,11 @@ one own private product in `personal_emojis`. The product has the address in `im
 
 Made from `master` 8459be10 before the first line of code. A new reader or writer gets a line here.
 
-A route or a service of this list, or one that deletes a user, writes a failure down with `logFailure` (`lib/log-failure.ts`) or another
-summary of class and code, never with the error itself: the text of a database error can quote the row, and so the address.
-`src/app/api/personal-address-logs.test.ts` holds the rule and the few places that may write an error as it is, each with its reason.
+The text of an error of Prisma, its adapter or `pg` goes into no log, wherever it comes from: it can quote the row, and so the
+address. `logFailure` (`src/lib/log-failure.ts`) writes the class and the code. An error that leaves our code, for Next or NextAuth to
+print, goes through `hideFailure` first. A script opens and ends through `scripts/lib/database-script.ts`; only an `OperatorError`
+(`src/lib/operator-error.ts`), or an error from before the database is opened, is printed in words. `src/test/raw-errors.test.ts`
+holds the rule for the site and for every script that works with a database, with the reason of each place that prints a text.
 
 Shows a personal address to its owner only, because it reads products in the scope of the person (`visibleProductsWhere`):
 
