@@ -618,6 +618,9 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
       { ...pictureWith({}), automaticFunctionCallingHistory: [{ role: 'model' }] },
       null,
     ],
+    'a blocked prompt with a report that is a string': [blocked('80' as unknown as object), null],
+    'a picture and feedback that is a string': [{ ...pictureWith({}), promptFeedback: 'x' }, null],
+    'a candidate of one token more than the report has': [pictureOf({ tokenCount: 1121 }), null],
     'an answer with an unknown field': [{ ...pictureWith({}), more: 'content' }, null],
     'a picture with a field of the report that we do not know': [
       pictureWith({ aFieldOfTomorrow: { tokens: 5000 }, billedTokens: 1 }),
@@ -703,6 +706,8 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
     serviceTier: 'priority',
     trafficType: 'PROVISIONED_THROUGHPUT',
   };
+  /** What a report or a feedback can be instead of an object. */
+  const NO_OBJECTS = ['', 'x', 0, 80, false, true, [], [{ totalTokenCount: 0 }]];
   /** The other cases of the same rules; the ordinary end is enough for them. */
   const MORE: typeof CASES = Object.fromEntries<[object, Proven]>([
     ...Object.keys(MODALITIES).flatMap((modality): [string, [object, Proven]][] => {
@@ -851,6 +856,88 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
         null,
       ],
     ],
+    ...NO_OBJECTS.flatMap((value): [string, [object, Proven]][] => {
+      const name = JSON.stringify(value);
+      return [
+        [`a picture and the report ${name}`, [parts(image)(value as object), null]],
+        [`a blocked prompt and the report ${name}`, [blocked(value as object), null]],
+        [
+          `a picture and the feedback ${name}`,
+          [{ ...pictureWith({}), promptFeedback: value }, null],
+        ],
+        [
+          `a prompt without candidates, its report and the feedback ${name}`,
+          [{ promptFeedback: value, usageMetadata: report(80, undefined, 80) }, null],
+        ],
+      ];
+    }),
+    ['a blocked prompt and the report null', [blocked(null as unknown as object), [0, 0, 0]]],
+    ['a picture and the report null', [parts(image)(null as unknown as object), null]],
+    ['a picture and the feedback null', [{ ...pictureWith({}), promptFeedback: null }, PICTURE]],
+    ...(
+      [
+        [0, true],
+        [1119, true],
+        [1120, true],
+        [1121, true],
+        [1553, true],
+        [1554, false],
+        [null, true],
+        ...['1120', -1, 0.5, Number.NaN, 2 ** 53, {}, [1120]].map((wrong) => [wrong, false]),
+      ] as [unknown, boolean][]
+    ).map(([tokenCount, proven]): [string, [object, Proven]] => [
+      `a candidate of ${JSON.stringify(tokenCount)} tokens (${typeof tokenCount}) beside 1120 and 433 thoughts`,
+      [
+        {
+          ...pictureOf({ tokenCount }),
+          usageMetadata: report(80, 1120, 1633, { thoughtsTokenCount: 433 }),
+        },
+        proven ? [80, 1120, 433] : null,
+      ],
+    ]),
+    ...(
+      [
+        [[1120, 1120], true],
+        [[2240, undefined], true],
+        [[1200, 1140], true],
+        [[1200, 1141], false],
+        [[undefined, 2341], false],
+        [[1120, '0'], false],
+      ] as [unknown[], boolean][]
+    ).map(([tokens, proven]): [string, [object, Proven]] => [
+      `two candidates of ${JSON.stringify(tokens)} tokens beside 2240 and 100 thoughts`,
+      [
+        {
+          candidates: tokens.map((tokenCount) => ({ content: { parts: [image] }, tokenCount })),
+          usageMetadata: report(80, 2240, 2420, { thoughtsTokenCount: 100 }),
+        },
+        proven ? [80, 2240, 100] : null,
+      ],
+    ]),
+    ...[100, 101].map((tokenCount): [string, [object, Proven]] => [
+      `a text of ${tokenCount} tokens beside 100`,
+      [
+        {
+          candidates: [{ content: { parts: [text] }, tokenCount }],
+          usageMetadata: report(80, 100, 180),
+        },
+        tokenCount === 100 ? [80, 0, 0, 100] : null,
+      ],
+    ]),
+    ...[0, 1].map((tokenCount): [string, [object, Proven]] => [
+      `a refusal of ${tokenCount} tokens beside 0`,
+      [
+        {
+          candidates: [{ finishReason: 'IMAGE_SAFETY', tokenCount }],
+          usageMetadata: report(80, 0, 80),
+        },
+        tokenCount === 0 ? [80, 0, 0] : null,
+      ],
+    ]),
+    [
+      'a picture of 1120 tokens without a report',
+      [{ ...pictureOf({ tokenCount: 1120 }), usageMetadata: undefined }, null],
+    ],
     ['a role that is null', [pictureOf({}, { role: null }), PICTURE]],
     ['a role that is a number', [pictureOf({}, { role: 5 }), null]],
     [
@@ -943,6 +1030,7 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
     ['an unknown field that is null', pictureWith({ aFieldOfTomorrow: null }), []],
     ['an ordinary report', parts(image)(built.usageMetadata), []],
     ['a report that is no object', parts(image)('80' as unknown as object), []],
+    ['a report that is a list', parts(image)([80]), []],
     ['every known field', pictureWith({ ...WRONG }), []],
   ])('FR-6 the log has one code and nothing else for %s', async (_name, answer, codes) => {
     const [warned, ...others] = (['warn', 'log', 'info'] as const).map((level) =>
