@@ -45,15 +45,16 @@ export default function VariantMenu({
       sheet
       className="sm:max-w-md"
     >
-      <div className="modal-header flex items-center justify-between gap-3">
-        <h2 className="text-lg font-bold text-gray-900">
+      <div className="modal-header flex items-center justify-between">
+        <h2 className="min-w-0 break-words text-lg font-bold text-gray-900">
           {t('variantsTitle', { name: productName })}
         </h2>
         <button
           type="button"
           onClick={onClose}
           aria-label={tCommon('close')}
-          className="text-2xl leading-none text-gray-400 hover:text-gray-600"
+          // The area of a finger; the margins give back the room, so the sign and the header stay.
+          className="-my-2 -mr-[15px] flex h-11 w-11 shrink-0 items-center justify-center text-gray-400 hover:text-gray-600 text-2xl leading-none"
         >
           ×
         </button>
