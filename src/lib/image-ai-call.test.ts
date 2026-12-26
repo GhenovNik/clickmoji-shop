@@ -1,5 +1,10 @@
 // @vitest-environment node
-import type { Part } from '@google/genai';
+import type {
+  Candidate,
+  GenerateContentResponseUsageMetadata,
+  MediaModality,
+  Part,
+} from '@google/genai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   markImageRequestSent,
@@ -565,8 +570,228 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
     'a blocked prompt with a wrong total': [blocked(report(80, undefined, 81)), null],
     'a blocked prompt with a malformed count': [blocked(report(Number.NaN)), null],
   };
+  const PICTURE: Proven = [80, 1120, 0];
+  const named = (entries: Record<string, number>) =>
+    Object.entries(entries).map(([modality, tokenCount]) => ({ modality, tokenCount }));
+  const pictureWith = (rest: object) => parts(image)(report(80, 1120, 1200, rest));
+  const textWith = (rest: object) => parts(text)(report(80, 100, 180, rest));
+  const built1303 = (candidatesTokensDetails: object[]) =>
+    parts(image)(report(80, 1303, 1816, { thoughtsTokenCount: 433, candidatesTokensDetails }));
+  const pictureOf = (candidate: object, content: object = {}, part: object = {}) => ({
+    candidates: [
+      { content: { parts: [{ ...image, ...part }], role: 'model', ...content }, ...candidate },
+    ],
+    usageMetadata: report(80, 1120, 1200),
+  });
+  /** One case of each rule of a contradiction; these run at all three ends. */
+  const CONTRADICTIONS: typeof CASES = {
+    'a picture whose tokens are all named as text': [
+      pictureWith({ candidatesTokensDetails: named({ TEXT: 1120 }) }),
+      null,
+    ],
+    'a text whose tokens are all named as a picture': [
+      textWith({ candidatesTokensDetails: named({ IMAGE: 100 }) }),
+      null,
+    ],
+    'a cache of 81 in a prompt of 80': [pictureWith({ cachedContentTokenCount: 81 }), null],
+    'a breakdown of 11 of a cache of 10': [
+      pictureWith({ cachedContentTokenCount: 10, cacheTokensDetails: named({ TEXT: 11 }) }),
+      null,
+    ],
+    'an initial prompt of 81 in a prompt of 80': [
+      pictureWith({ initialPromptTokenCount: 81 }),
+      null,
+    ],
+    'the tier flex': [pictureWith({ serviceTier: 'flex' }), null],
+    'the traffic of priority': [pictureWith({ trafficType: 'ON_DEMAND_PRIORITY' }), null],
+    'a candidate with an unknown field': [pictureOf({ more: 'content' }), null],
+    'a role that is an object': [pictureOf({}, { role: {} }), null],
+    'a signature that is an object': [pictureOf({}, {}, { thoughtSignature: {} }), null],
+    'a picture with a field of the report that we do not know': [
+      pictureWith({ aFieldOfTomorrow: { tokens: 5000 }, billedTokens: 1 }),
+      PICTURE,
+    ],
+  };
+  Object.assign(CASES, CONTRADICTIONS);
+
+  const MODALITIES: Record<`${MediaModality}` | 'a modality of tomorrow', true> = {
+    MODALITY_UNSPECIFIED: true,
+    TEXT: true,
+    IMAGE: true,
+    VIDEO: true,
+    AUDIO: true,
+    DOCUMENT: true,
+    'a modality of tomorrow': true,
+  };
+  /** Known metadata of a candidate, complete by its type: it says nothing about the cost. */
+  const METADATA: Record<Exclude<keyof Candidate, 'content'>, unknown> = {
+    citationMetadata: { citations: [] },
+    finishMessage: 'Done.',
+    tokenCount: 1120,
+    finishReason: 'STOP',
+    groundingMetadata: {},
+    avgLogprobs: -0.1,
+    index: 0,
+    logprobsResult: {},
+    safetyRatings: [],
+    urlContextMetadata: {},
+    continuationToken: 'c2ln',
+  };
+  /**
+   * Every field of a report with a wrong value beside an ordinary picture. The type makes the list
+   * complete: a field that a new version of the package adds fails the typecheck until it is decided.
+   */
+  const WRONG: Record<keyof GenerateContentResponseUsageMetadata, unknown> = {
+    promptTokenCount: '80',
+    candidatesTokenCount: '1120',
+    totalTokenCount: '1200',
+    thoughtsTokenCount: -1,
+    toolUsePromptTokenCount: 0.5,
+    cachedContentTokenCount: '1',
+    initialPromptTokenCount: Number.NaN,
+    promptTokensDetails: {},
+    candidatesTokensDetails: {},
+    toolUsePromptTokensDetails: {},
+    cacheTokensDetails: {},
+    serviceTier: 'priority',
+    trafficType: 'PROVISIONED_THROUGHPUT',
+  };
+  /** The other cases of the same rules; the ordinary end is enough for them. */
+  const MORE: typeof CASES = Object.fromEntries<[object, Proven]>([
+    ...Object.keys(MODALITIES).flatMap((modality): [string, [object, Proven]][] => {
+      const candidatesTokensDetails = named({ [modality]: 1 });
+      const isImage = modality === 'IMAGE';
+      return [
+        [
+          `a picture without a rest and a token of ${modality}`,
+          [pictureWith({ candidatesTokensDetails }), isImage ? PICTURE : null],
+        ],
+        [
+          `a text and a token of ${modality}`,
+          [textWith({ candidatesTokensDetails }), modality === 'TEXT' ? [80, 0, 0, 100] : null],
+        ],
+        [
+          `a refusal and a token of ${modality}`,
+          [refused(report(80, 100, 180, { candidatesTokensDetails })), [80, 100, 0]],
+        ],
+      ];
+    }),
+    [
+      'a picture and a token without a modality',
+      [pictureWith({ candidatesTokensDetails: [{ tokenCount: 1 }] }), null],
+    ],
+    [
+      'a text and a token without a modality',
+      [textWith({ candidatesTokensDetails: [{ tokenCount: 1 }] }), null],
+    ],
+    [
+      'a text and no token of a picture',
+      [textWith({ candidatesTokensDetails: named({ TEXT: 100, IMAGE: 0 }) }), [80, 0, 0, 100]],
+    ],
+    ['the built example with IMAGE 1120', [built1303(named({ IMAGE: 1120 })), [80, 1303, 433]]],
+    [
+      'the built example with TEXT 183 beside',
+      [built1303(named({ IMAGE: 1120, TEXT: 183 })), [80, 1303, 433]],
+    ],
+    ['the built example with TEXT 184', [built1303(named({ TEXT: 184 })), null]],
+    [
+      'the built example with TEXT 100 and AUDIO 84',
+      [built1303(named({ TEXT: 100, AUDIO: 84 })), null],
+    ],
+    [
+      'two pictures and a token of a text',
+      [
+        parts(
+          image,
+          image
+        )(report(80, 2240, 2320, { candidatesTokensDetails: named({ IMAGE: 1120, TEXT: 1 }) })),
+        null,
+      ],
+    ],
+    [
+      'a cache below the prompt, at the full rate',
+      [
+        pictureWith({ cachedContentTokenCount: 10, cacheTokensDetails: named({ TEXT: 9 }) }),
+        PICTURE,
+      ],
+    ],
+    [
+      'a cache equal to the prompt, at the full rate',
+      [
+        pictureWith({ cachedContentTokenCount: 80, cacheTokensDetails: named({ TEXT: 80 }) }),
+        PICTURE,
+      ],
+    ],
+    [
+      'a breakdown of a cache that is left out',
+      [pictureWith({ cacheTokensDetails: named({ TEXT: 1 }) }), null],
+    ],
+    [
+      'an initial prompt equal to the prompt',
+      [pictureWith({ initialPromptTokenCount: 80 }), PICTURE],
+    ],
+    ...[
+      'unspecified',
+      'standard',
+      'STANDARD',
+      'SERVICE_TIER_STANDARD',
+      'a tier of tomorrow',
+      null,
+    ].map((serviceTier): [string, [object, Proven]] => [
+      `the tier ${serviceTier}`,
+      [pictureWith({ serviceTier }), PICTURE],
+    ]),
+    ...['priority', 'FLEX', 'Priority'].map((serviceTier): [string, [object, Proven]] => [
+      `the tier ${serviceTier}`,
+      [pictureWith({ serviceTier }), null],
+    ]),
+    ...['TRAFFIC_TYPE_UNSPECIFIED', 'ON_DEMAND', 'a traffic of tomorrow'].map(
+      (trafficType): [string, [object, Proven]] => [
+        `the traffic ${trafficType}`,
+        [pictureWith({ trafficType }), PICTURE],
+      ]
+    ),
+    ...['ON_DEMAND_FLEX', 'ON_DEMAND_OFFPEAK', 'PROVISIONED_THROUGHPUT'].map(
+      (trafficType): [string, [object, Proven]] => [
+        `the traffic ${trafficType}`,
+        [pictureWith({ trafficType }), null],
+      ]
+    ),
+    ...Object.entries(WRONG).map(([field, value]): [string, [object, Proven]] => [
+      `a wrong ${field}`,
+      [pictureWith({ [field]: value }), null],
+    ]),
+    ...Object.entries(METADATA).map(([field, value]): [string, [object, Proven]] => [
+      `a candidate with ${field}`,
+      [pictureOf({ [field]: value }), PICTURE],
+    ]),
+    [
+      'a refusal with an unknown field of its candidate',
+      [
+        {
+          candidates: [{ finishReason: 'IMAGE_SAFETY', more: 1 }],
+          usageMetadata: report(80, 0, 80),
+        },
+        null,
+      ],
+    ],
+    ['a role that is null', [pictureOf({}, { role: null }), PICTURE]],
+    ['a role that is a number', [pictureOf({}, { role: 5 }), null]],
+    [
+      'a refusal with a role that is an object',
+      [{ candidates: [{ content: { role: {} } }], usageMetadata: report(80, 0, 80) }, null],
+    ],
+    [
+      'a text with a signature that is a number',
+      [parts({ ...text, thoughtSignature: 5 })(report(80, 100, 180)), null],
+    ],
+  ]);
+
   const all = (Object.keys(MODELS) as Model[]).flatMap((model) =>
     Object.keys(CASES).map((name) => [model, name] as const)
+  );
+  const more = (Object.keys(MODELS) as Model[]).flatMap((model) =>
+    Object.keys(MORE).map((name) => [model, name] as const)
   );
   const endOf = (model: Model, proven: Proven) => {
     if (!proven) return { state: 'unknown' };
@@ -584,6 +809,13 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
     fake.google.mockResolvedValue(answer);
     await press(model).catch(() => {});
     expect(fake.google.mock.calls[0][0].model).toBe(model);
+    expect(ends()).toMatchObject([endOf(model, proven)]);
+  });
+
+  it.each(more)('AC-3 %s agrees with what came: %s', async (model, name) => {
+    const [answer, proven] = MORE[name];
+    fake.google.mockResolvedValue(answer);
+    await press(model).catch(() => {});
     expect(ends()).toMatchObject([endOf(model, proven)]);
   });
 

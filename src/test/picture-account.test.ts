@@ -1,16 +1,16 @@
 // @vitest-environment node
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { ownDatabase } from './own-database';
 import { acceptPictures, emptyPictureAccount } from './picture-account';
 
 // Raw SQL is not seen by the guard of the Prisma client, so these helpers ask for themselves.
 // The server here is a fake; own-database.test.ts does the same on PostgreSQL.
-const server = vi.hoisted(() => ({ query: vi.fn() }));
+const server = vi.hoisted(() => ({ query: vi.fn(), connect: vi.fn(async () => {}) }));
 vi.mock('pg', () => ({
   default: {
     Client: class {
-      connect = async () => {};
+      connect = server.connect;
       end = async () => {};
       query = server.query;
     },
@@ -112,6 +112,119 @@ it.each(CHANGES)('AC-3 %s refuses from the beginning of the removal', async (_na
   await refuses(change, name, OURS);
   // The server gives the name once more: another database.
   await refuses(change, name, '7001/16501');
+});
+
+describe('AC-3 one fixture has one database', () => {
+  const OTHER = '7001/16777';
+  it.each(
+    CHANGES.flatMap(([name, change]) => [
+      [name, 'also when it would succeed', OTHER, change] as const,
+      [name, 'also when it would fail', null, change] as const,
+    ])
+  )('AC-3 %s: a second creation is refused, %s', async (_name, _case, second, change) => {
+    const name = await create();
+    answer(() => [{ identity: second }]);
+    const asked = [server.connect.mock.calls.length, server.query.mock.calls.length];
+    await expect(create()).rejects.toThrow('makes one database');
+    expect([server.connect.mock.calls.length, server.query.mock.calls.length]).toEqual(asked);
+    // The first one stays ours until the removal.
+    const { db, change: changed } = client(name, OURS);
+    await change(db);
+    expect(changed).toHaveBeenCalled();
+    await database.remove({});
+    await refuses(change, name, OURS);
+    await refuses(change, name, OTHER);
+  });
+
+  it.each(CHANGES)('AC-3 %s: a creation after a failed one is refused', async (_name, change) => {
+    answer(() => [{ identity: null }]);
+    await expect(create()).rejects.toThrow('identity');
+    answer(() => [{ identity: OURS }]);
+    const asked = server.query.mock.calls.length;
+    await expect(create()).rejects.toThrow('makes one database');
+    expect(server.query.mock.calls).toHaveLength(asked);
+    await refuses(change, madeName(), OURS);
+  });
+
+  it('AC-3 a creation after the removal asks nothing of the server', async () => {
+    await database.remove({});
+    const asked = server.connect.mock.calls.length;
+    await expect(create()).rejects.toThrow('makes one database');
+    expect(server.connect.mock.calls).toHaveLength(asked);
+  });
+});
+
+describe('AC-3 the removal and a change', () => {
+  const dropped = () => server.query.mock.calls.some(([sql]) => /^DROP/.test(sql));
+  const turn = () => new Promise((resolve) => setImmediate(resolve));
+
+  it.each(
+    CHANGES.flatMap(([name, change]) =>
+      (['ends', 'fails'] as const).map((end) => [name, end, change] as const)
+    )
+  )('AC-3 the removal waits until %s, which runs, %s', async (_name, end, change) => {
+    const { db, change: changed, transaction } = client(await create(), OURS);
+    const written = Promise.withResolvers<number>();
+    const committed = Promise.withResolvers<void>();
+    const real = transaction.getMockImplementation()!;
+    transaction.mockImplementation(async (work) => {
+      await real(work);
+      await committed.promise;
+    });
+    changed.mockReturnValueOnce(written.promise);
+    const running = change(db).then(
+      () => 'ends',
+      () => 'fails'
+    );
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+    const step = vi.fn();
+    const removal = database.remove({ step });
+    await turn();
+    expect([step.mock.calls.length, dropped()]).toEqual([0, false]);
+    if (end === 'fails') written.reject(new Error('refused'));
+    else {
+      written.resolve(0);
+      await turn();
+      // Its statements are done, and its transaction is not.
+      expect([step.mock.calls.length, dropped()]).toEqual([0, false]);
+      committed.resolve();
+    }
+    expect(await running).toBe(end);
+    await removal;
+    expect([step.mock.calls.length, dropped()]).toEqual([1, true]);
+  });
+
+  it.each(CHANGES)('AC-3 no change of %s begins after the removal', async (_name, change) => {
+    const name = await create();
+    const orders: string[][] = [];
+    // The removal begins this many steps of the queue after the identity has been read.
+    for (let steps = 0; steps <= 12; steps += 1) {
+      const fixture = ownDatabase();
+      await fixture.create('postgresql://postgres@127.0.0.1:1/any_test');
+      const order: string[] = [];
+      const { db, read, change: changed } = client(name, OURS);
+      changed.mockImplementation(async () => {
+        if (!order.includes('change')) order.push('change');
+        return 0;
+      });
+      let removal: Promise<void> | undefined;
+      read.mockImplementation(async () => {
+        void (async () => {
+          for (let i = 0; i < steps; i += 1) await null;
+          order.push('removal');
+          removal = fixture.remove({});
+        })();
+        return [{ name, identity: OURS }];
+      });
+      await change(db).catch(() => {});
+      await vi.waitFor(() => expect(removal).toBeDefined());
+      await removal;
+      orders.push(order);
+    }
+    expect(orders).not.toContainEqual(['removal', 'change']);
+    expect(orders).toContainEqual(['removal']);
+    expect(orders).toContainEqual(['change', 'removal']);
+  });
 });
 
 const madeName = () =>

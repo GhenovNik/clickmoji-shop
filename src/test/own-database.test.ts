@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { openFamilyDatabase, url } from './family-harness';
 import { ownDatabase } from './own-database';
 import { acceptPictures, emptyPictureAccount } from './picture-account';
@@ -88,6 +88,39 @@ describe.skipIf(!url)('a database of one test file', () => {
     const message = 'This fixture changes only a database that this test file has made';
     expect(refused).toEqual([message, message]);
     expect(after).toEqual(before);
+  });
+
+  it('AC-3 goes only after a transaction that changes it, and the change is kept', async () => {
+    const database = ownDatabase();
+    const h = openFamilyDatabase(await database.create());
+    const events: string[] = [];
+    const started = Promise.withResolvers<void>();
+    const written = Promise.withResolvers<void>();
+    // The last statement of the helper waits for the row that this other connection holds.
+    await acceptPictures(h.db);
+    const holder = h.db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM image_ai_call_place FOR UPDATE`;
+      started.resolve();
+      await written.promise;
+    });
+    await started.promise;
+    const change = acceptPictures(h.db).then(() => events.push('changed'));
+    await vi.waitFor(async () => {
+      const { rows } = await maintenance.query(
+        `SELECT 1 FROM pg_stat_activity WHERE datname = $1 AND wait_event_type = 'Lock'`,
+        [new URL(process.env.DATABASE_URL!).pathname.slice(1)]
+      );
+      expect(rows).toHaveLength(1);
+    });
+    const removal = database.remove({
+      'the step': () => events.push('step'),
+      'the client': () => h.db.$disconnect(),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(events).toEqual([]);
+    written.resolve();
+    await Promise.all([holder, change, removal]);
+    expect(events).toEqual(['changed', 'step']);
   });
 
   it('goes too when the setup breaks after its creation, or a step of the cleanup fails', async () => {
