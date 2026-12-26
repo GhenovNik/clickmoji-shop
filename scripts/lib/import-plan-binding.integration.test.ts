@@ -78,7 +78,7 @@ describe.skipIf(!url)('AGE-2039 approved emoji import plan on disposable Postgre
 
   beforeEach(async () => {
     work = mkdtempSync(join(tmpdir(), 'age-2039-import-'));
-    mkdirSync(join(work, 'docs/emoji-batches'), { recursive: true });
+    mkdirSync(join(work, 'docs/emoji-batches/age-1919'), { recursive: true });
     mkdirSync(join(work, 'sheets'));
     writeFileSync(
       join(work, 'docs/emoji-batches/manifest.json'),
@@ -87,6 +87,7 @@ describe.skipIf(!url)('AGE-2039 approved emoji import plan on disposable Postgre
       ])
     );
     writeFileSync(join(work, 'docs/emoji-batches/queue-manifest.json'), '[]');
+    writeFileSync(join(work, 'docs/emoji-batches/age-1919/manifest.json'), '[]');
     writeFileSync(join(work, 'sheets/batch-721.png'), await sheet(0));
     await db.$executeRawUnsafe(
       'TRUNCATE TABLE list_history_items, list_histories, lists, product_variants, products, categories, users, emoji_library_items RESTART IDENTITY CASCADE'
