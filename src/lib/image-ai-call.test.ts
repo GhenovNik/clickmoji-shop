@@ -1390,6 +1390,19 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
   it.each<[string, object, Proven, string[][]]>([
     ['known fields only', entriesWith({}), FIVE_MORE, []],
     ['a null field', entriesWith(inEvery({ aFieldOfTomorrow: null })), FIVE_MORE, []],
+    ['an undefined field', entriesWith(inEvery({ aFieldOfTomorrow: undefined })), FIVE_MORE, []],
+    [
+      'an unknown field in several entries of one breakdown',
+      entriesWith({}, { promptTokensDetails: Array(3).fill({ tokenCount: 1, ...UNKNOWN_FIELD }) }),
+      FIVE_MORE,
+      CODE,
+    ],
+    [
+      'an unknown field in two breakdowns',
+      entriesWith({ promptTokensDetails: UNKNOWN_FIELD, cacheTokensDetails: UNKNOWN_FIELD }),
+      FIVE_MORE,
+      CODE,
+    ],
     ...ALL_BREAKDOWNS.map((breakdown): [string, object, Proven, string[][]] => [
       `an unknown field in ${breakdown}`,
       entriesWith({ [breakdown]: UNKNOWN_FIELD }),

@@ -699,8 +699,10 @@ provider: there only a refusal for access or quota is free, and every other end 
   Null is not taken for absent in a count, a breakdown or the `tokenCount` of an entry, and an entry must have its `tokenCount`. The matrix in
   `src/lib/image-ai-call.test.ts` holds every field against every form of a value, and is complete by the types.
 
-  A field that we do not know, in the report or in an entry of a breakdown, is **no** objection: the SDK passes the report through, so a new field of Google would else make every
-  picture cost its full reservation. It writes `image_usage_unknown_field` to the log, once for a call.
+  A field that we do not know, in the report or in an entry of a breakdown, is **no** objection: the SDK passes the report through, so a new
+  field of Google would else make every picture cost its full reservation. It writes `image_usage_unknown_field` to the log, once for a call.
+  Such a field in the answer, a candidate, a content, a part, `inlineData` or `promptFeedback` may be content, so it makes the call `unknown`,
+  without this code: the code is about the report. Inside the objects that the price does not read, such as `groundingMetadata`, nothing is looked at.
 
   Then every part is charged at its own rate, also above the reservation: the candidates at the rate of text when only texts came, else at the
   rate of pictures. Anything else is `unknown`; nothing is estimated from a part of a
