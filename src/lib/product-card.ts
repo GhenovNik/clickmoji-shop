@@ -38,13 +38,19 @@ export type ProductCard = Omit<CardVariant, 'isOwn'> & {
   ofFamily?: true;
 };
 
+/** A product, or one variant of it: enough to name it and to put it into a list. */
+export type NamedCard = LocalizedName & {
+  id: string;
+  matchedVariant: (LocalizedName & { id: string }) | null;
+};
+
 /** The id a person accepts or rejects: the variant's when the card is a variant. */
 export function cardId(card: Pick<ProductCard, 'id' | 'matchedVariant'>): string {
   return card.matchedVariant?.id ?? card.id;
 }
 
 /** "Product" or "Product (Variant)" in the interface language. */
-export function cardName(card: ProductCard, locale: CatalogLocale): string {
+export function cardName(card: NamedCard, locale: CatalogLocale): string {
   const product = localizedName(card, locale);
   return card.matchedVariant
     ? `${product} (${localizedName(card.matchedVariant, locale)})`

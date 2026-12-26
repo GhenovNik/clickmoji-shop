@@ -309,18 +309,24 @@ describe('the menu of a card (FR-11)', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('is not for a mouse that is held, and leaves nothing behind when the card goes', async () => {
-    const { unmount } = await show();
+  it('is not for a mouse that is held', async () => {
+    await show();
     vi.useFakeTimers();
     hold(card(), 'mouse');
     await wait(1000);
     expect(screen.queryByRole('dialog')).toBeNull();
-    const [set, clear] = [vi.spyOn(globalThis, 'setTimeout'), vi.spyOn(globalThis, 'clearTimeout')];
+  });
+
+  it('leaves no timer behind when the card goes', async () => {
+    const { unmount } = await show();
+    const set = vi.spyOn(globalThis, 'setTimeout');
+    const clear = vi.spyOn(globalThis, 'clearTimeout');
     hold(card());
-    const timers = set.mock.results.map(({ value }) => value);
-    expect(timers).toHaveLength(1);
+    const at = set.mock.calls.findIndex(([, delay]) => delay === 500);
+    const timer = set.mock.results[at].value;
+    expect(clear).not.toHaveBeenCalledWith(timer);
     unmount();
-    expect(clear).toHaveBeenCalledWith(timers[0]);
+    expect(clear).toHaveBeenCalledWith(timer);
   });
 
   it('stops the menu of the browser under a finger only', async () => {
@@ -364,7 +370,7 @@ describe('from «Добавить товар» (FR-11)', () => {
     expect(screen.getByLabelText(addProduct.nameLabel)).toBeVisible();
 
     fireEvent.click(within(kinds).getByRole('button', { name: t.kindVariant }));
-    expect(screen.queryByLabelText(addProduct.nameLabel)).toBeNull();
+    expect(screen.getByLabelText(addProduct.nameLabel)).not.toBeVisible();
     fireEvent.change(screen.getByLabelText(t.parentLabel), { target: { value: 'вин' } });
     const found = await screen.findByRole('list', { name: t.parentChoose });
     // A found variant stands for its product, once.
@@ -584,7 +590,8 @@ describe('the form (FR-10)', () => {
     press(new RegExp(page.addOwn));
     press(t.kindVariant);
     fireEvent.change(screen.getByLabelText(t.parentLabel), { target: { value: 'ябл' } });
-    fireEvent.click(await screen.findByRole('button', { name: /^Яблоко/ }));
+    const picker = within(screen.getByRole('dialog'));
+    fireEvent.click(await picker.findByRole('button', { name: /^Яблоко/ }));
     expect(screen.getByText(t.forEveryoneIfShared)).toBeVisible();
   });
 });

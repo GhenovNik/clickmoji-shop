@@ -2,6 +2,7 @@
 
 import { Sparkles, Loader2 } from 'lucide-react';
 import { useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
@@ -11,6 +12,7 @@ import { useCardSearch } from '@/hooks/useCardSearch';
 import { useCatalogCategories } from '@/hooks/useCatalogCategories';
 import { useActiveList } from '@/hooks/useListsQuery';
 import { localizedName } from '@/lib/catalog-name';
+import { cn } from '@/lib/utils';
 import type { PendingEmojiOffer } from '@/lib/pending-emoji-offer';
 import { cardName, type ProductCard } from '@/lib/product-card';
 import type { ProductDraft } from '@/lib/product-choice';
@@ -24,6 +26,7 @@ import {
 import { PendingEmojiActions } from './PendingEmojiActions';
 import { ProductCardList } from './ProductCardList';
 import { ProductCreateDraftForm } from './ProductCreateDraftForm';
+import VariantParentPicker from './VariantParentPicker';
 import Modal, { ModalBody, ModalFooter } from '@/components/ui/Modal';
 
 interface AddProductModalProps {
@@ -32,6 +35,8 @@ interface AddProductModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess?: (product: CreatedProduct) => void;
+  /** Given where this person may make own variants: the window then offers both kinds. */
+  onPickParent?: (parent: ProductCard) => void;
 }
 
 const primaryButton =
@@ -43,7 +48,9 @@ export default function AddProductModal({
   isOpen,
   onClose,
   onSuccess,
+  onPickParent,
 }: AddProductModalProps) {
+  const [kind, setKind] = useState<'product' | 'variant'>('product');
   const [productName, setProductName] = useState('');
   const [busy, setBusy] = useState<'draft' | 'create' | 'add' | null>(null);
   const [error, setError] = useState('');
@@ -245,7 +252,13 @@ export default function AddProductModal({
     setAddedToList(null);
     setAnswer(null);
     setEmojiTarget(null);
+    setKind('product');
     onClose();
+  };
+
+  const handlePickParent = (parent: ProductCard) => {
+    flushSync(handleClose);
+    onPickParent?.(parent);
   };
 
   return (
@@ -253,7 +266,7 @@ export default function AddProductModal({
       label={t('addProduct.title')}
       onClose={handleClose}
       closeDisabled={!!busy}
-      className="max-w-md"
+      className={cn('max-w-md', onPickParent && 'modal-panel-large-text')}
     >
       <div className="modal-header flex justify-between items-center">
         <h2 className="text-2xl font-bold text-gray-900">{t('addProduct.title')}</h2>
@@ -268,7 +281,37 @@ export default function AddProductModal({
         </button>
       </div>
 
-      <form onSubmit={handleSubmit} className="modal-form">
+      {onPickParent && (
+        <div className="modal-body shrink-0 pt-0">
+          <div
+            role="group"
+            aria-label={t('ownVariants.kindLabel')}
+            className="flex flex-wrap rounded-xl border border-slate-200/80 bg-white/90 p-1 shadow-sm"
+          >
+            {(['product', 'variant'] as const).map((one) => (
+              <button
+                key={one}
+                type="button"
+                aria-pressed={kind === one}
+                disabled={!!busy}
+                onClick={() => setKind(one)}
+                className={cn(
+                  'flex min-h-11 flex-[1_1_8.5rem] items-center justify-center rounded-lg px-2 text-center font-semibold leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+                  kind === one ? 'bg-primary/10 text-primary' : 'text-slate-600 hover:bg-slate-50'
+                )}
+              >
+                {t(one === 'product' ? 'ownVariants.kindProduct' : 'ownVariants.kindVariant')}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {kind === 'variant' && (
+        <VariantParentPicker onPick={handlePickParent} onCancel={handleClose} />
+      )}
+
+      <form onSubmit={handleSubmit} hidden={kind === 'variant'} className="modal-form">
         <ModalBody>
           <p className="text-gray-600 mb-4">
             {t.rich('addProduct.category', {

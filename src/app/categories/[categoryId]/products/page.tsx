@@ -1,9 +1,10 @@
 ﻿'use client';
 
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/query-keys';
-import { useParams, useSearchParams } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { CategoryIcon } from '@/components/catalog/CategoryIcon';
 import { useLocale, useTranslations } from 'next-intl';
@@ -12,16 +13,25 @@ import { LocalizedName } from '@/components/ui/LocalizedName';
 import { useLists } from '@/store/lists';
 import { AccountOfferSheet } from '@/components/account/AccountOffer';
 import { useShopperState } from '@/hooks/useShopperState';
-import { useProductSelection } from '@/hooks/useProductSelection';
+import type { ProductVariant } from '@/hooks/useOwnVariantWrites';
+import { useProductSelection, type Product } from '@/hooks/useProductSelection';
 import FamilyNotice from '@/components/family/FamilyNotice';
 import { useFamilyTarget } from '@/hooks/family/useFamilyTarget';
 import ProductCard from '@/components/products/ProductCard';
 import ProductSelectionBar from '@/components/products/ProductSelectionBar';
 import AddProductModal from '@/components/products/AddProductModal';
+import DeleteOwnVariantDialog from '@/components/products/DeleteOwnVariantDialog';
+import OwnVariantForm, { type VariantParent } from '@/components/products/OwnVariantForm';
 import { openModalFromTrigger } from '@/components/ui/Modal';
 import LoadFailed from '@/components/ui/LoadFailed';
 import { useCatalogCategories } from '@/hooks/useCatalogCategories';
 import { ProductCardSkeleton } from '@/components/ui/Skeleton';
+import { useOwnVariantsSwitch } from '@/providers/OwnVariantsSwitch';
+
+/** The window of an own variant that is open: the form, or the question before a deletion. */
+type OwnVariantWindow =
+  | { kind: 'form'; parent: VariantParent; variant?: ProductVariant }
+  | { kind: 'delete'; parent: Product; variant: ProductVariant };
 
 function ProductsPageContent() {
   const params = useParams();
@@ -59,6 +69,7 @@ function ProductsPageContent() {
     addError,
     toggleProduct,
     selectVariant,
+    forgetVariant,
     toggleFavorite,
     toggleVariantFavorite,
     addToList,
@@ -76,6 +87,32 @@ function ProductsPageContent() {
   const isAuthenticated = shopper === 'guest' || shopper === 'account';
   // Favourites and own products are personal: a family list takes neither.
   const canCreate = shopper === 'account' && !familyTarget;
+  const canCreateVariant = useOwnVariantsSwitch() && canCreate;
+
+  const router = useRouter();
+  const addOwnButton = useRef<HTMLButtonElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const [ownVariant, setOwnVariant] = useState<OwnVariantWindow | null>(null);
+  const [variantGone, setVariantGone] = useState(false);
+  const openVariantForm = (parent: VariantParent, variant?: ProductVariant) =>
+    setOwnVariant({ kind: 'form', parent, variant });
+
+  const closeOwnVariant = () => {
+    const productId = ownVariant?.parent.id;
+    // The window gives the focus back to what opened it. That may have gone meanwhile.
+    flushSync(() => setOwnVariant(null));
+    if (!document.activeElement || document.activeElement === document.body) {
+      const cards = grid.current?.querySelectorAll<HTMLElement>('[data-product-id]') ?? [];
+      const card = [...cards].find((one) => one.dataset.productId === productId);
+      (card ?? addOwnButton.current)?.focus({ preventScroll: true });
+    }
+    if (variantGone) {
+      // The page brings the switch as it is now. Not while the form is open: a page of a newer
+      // deployment is loaded anew, and the typed name would be lost.
+      setVariantGone(false);
+      router.refresh();
+    }
+  };
   // Nothing to mark when nothing can be added; a signed-out person marks first and then signs in.
   const closed =
     familyTarget?.canAdd === false && (isAuthenticated || familyTarget.refusal !== 'guest');
@@ -117,6 +154,7 @@ function ProductsPageContent() {
           )}
           {canCreate && (
             <button
+              ref={addOwnButton}
               onClick={openModalFromTrigger(() => setIsModalOpen(true))}
               className="mt-4 bg-gradient-to-r from-purple-500 to-indigo-600 hover:from-purple-600 hover:to-indigo-700 text-white px-6 py-2 rounded-lg font-semibold transition-all flex items-center gap-2 mx-auto"
             >
@@ -138,6 +176,7 @@ function ProductsPageContent() {
           </p>
         )}
         <div
+          ref={grid}
           data-testid="products-grid"
           className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 md:gap-4"
         >
@@ -158,6 +197,13 @@ function ProductsPageContent() {
                   onSelectVariant={selectVariant}
                   onToggleFavorite={toggleFavorite}
                   onToggleVariantFavorite={toggleVariantFavorite}
+                  onAddVariant={canCreateVariant ? openVariantForm : undefined}
+                  onRenameVariant={canCreateVariant ? openVariantForm : undefined}
+                  onDeleteVariant={
+                    canCreate
+                      ? (parent, variant) => setOwnVariant({ kind: 'delete', parent, variant })
+                      : undefined
+                  }
                 />
               ))}
         </div>
@@ -197,6 +243,29 @@ function ProductsPageContent() {
           onClose={() => setIsModalOpen(false)}
           onSuccess={() => {
             queryClient.invalidateQueries({ queryKey: queryKeys.categoryProducts(categoryId) });
+          }}
+          onPickParent={canCreateVariant ? openVariantForm : undefined}
+        />
+      )}
+
+      {canCreate && ownVariant?.kind === 'form' && (
+        <OwnVariantForm
+          parent={ownVariant.parent}
+          variant={ownVariant.variant}
+          onGone={() => {
+            setVariantGone(true);
+            if (ownVariant.variant) forgetVariant(ownVariant.variant.id);
+          }}
+          onClose={closeOwnVariant}
+        />
+      )}
+      {canCreate && ownVariant?.kind === 'delete' && (
+        <DeleteOwnVariantDialog
+          product={ownVariant.parent}
+          variant={ownVariant.variant}
+          onClose={(deleted) => {
+            if (deleted) forgetVariant(ownVariant.variant.id);
+            closeOwnVariant();
           }}
         />
       )}

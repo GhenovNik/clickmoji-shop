@@ -59,6 +59,14 @@ export const changedBy = {
     queryKeys.lists(),
     queryKeys.history(),
   ],
+  // Its name stands in the menu of its product, in the search, among the favorites and in the lists.
+  // The history keeps the name it stored.
+  ownVariant: (): QueryKey[] => [
+    queryKeys.products(),
+    queryKeys.search(),
+    queryKeys.favorites(),
+    queryKeys.listPrefix(),
+  ],
   // A new list exists; the history entry itself is unchanged.
   restoreHistory: (): QueryKey[] => [queryKeys.lists()],
 };

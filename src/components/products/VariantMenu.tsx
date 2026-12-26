@@ -2,6 +2,7 @@
 
 import { Star } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
+import type { ProductVariant } from '@/hooks/useOwnVariantWrites';
 import type { Product } from '@/hooks/useProductSelection';
 import { localizedName, namePair, namesOf } from '@/lib/catalog-name';
 import { variantImageUrl } from '@/lib/product-image';
@@ -18,7 +19,13 @@ interface VariantMenuProps {
   onPick: (variantId: string) => void;
   onToggleFavorite?: (variantId: string) => void;
   onClose: () => void;
+  /** Given while an own variant may be renamed. */
+  onRename?: (variant: ProductVariant) => void;
+  onDelete?: (variant: ProductVariant) => void;
 }
+
+const ownButton =
+  'min-h-[44px] rounded-xl px-3 py-2 font-medium transition-colors focus-visible:outline-2';
 
 // The variants of one product (Honeycrisp for an apple). A bottom sheet on a phone, a dialog on
 // a wider screen. Picking a variant adds the product with it; a starred variant becomes a card
@@ -31,11 +38,15 @@ export default function VariantMenu({
   onPick,
   onToggleFavorite,
   onClose,
+  onRename,
+  onDelete,
 }: VariantMenuProps) {
   const t = useTranslations('catalog.shared');
   const tCommon = useTranslations('common');
   const locale = useLocale();
+  const tOwn = useTranslations('catalog.ownVariants');
   const productName = localizedName(product, locale);
+  const ownVariants = onDelete ? (product.variants ?? []).filter(({ isOwn }) => isOwn) : [];
 
   return (
     <Modal
@@ -115,6 +126,46 @@ export default function VariantMenu({
             );
           })}
         </div>
+        {ownVariants.length > 0 && (
+          <section aria-labelledby="own-variants" className="mt-5">
+            <h3 id="own-variants" className="text-sm font-medium text-gray-700">
+              {tOwn('mine')}
+            </h3>
+            <ul className="divide-y">
+              {ownVariants.map((variant) => {
+                const name = localizedName(variant, locale);
+                return (
+                  <li key={variant.id} className="flex flex-wrap items-center gap-x-1 py-2">
+                    <LocalizedName
+                      names={namesOf(variant)}
+                      locale={locale}
+                      className="flex-[1_1_7rem]"
+                      primaryClassName="block wrap-long-words font-medium text-gray-900"
+                    />
+                    {onRename && (
+                      <button
+                        type="button"
+                        aria-label={tOwn('renameNamed', { name })}
+                        onClick={() => onRename(variant)}
+                        className={`${ownButton} text-gray-700 hover:bg-gray-50`}
+                      >
+                        {tOwn('rename')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      aria-label={tOwn('deleteNamed', { name })}
+                      onClick={() => onDelete?.(variant)}
+                      className={`${ownButton} text-red-700 hover:bg-red-50`}
+                    >
+                      {tCommon('delete')}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
       </ModalBody>
       <ModalFooter>
         <button
