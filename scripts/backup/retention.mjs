@@ -3,7 +3,8 @@
 //
 // The newest copy is always kept, with every limit and in every mode: it is the one the run has just
 // published (a run whose name would not be the newest stops, see verifyPreRunState), and the next run
-// compares the families, the picture calls and the row counts with it. An older copy in its place would hide a loss.
+// compares the families, the picture calls and the row counts with it. An older copy in its place
+// would hide a loss.
 import { DEFAULT_RETENTION_COUNT } from './constants.mjs';
 
 const compareOldest = (a, b) => a.time - b.time || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);

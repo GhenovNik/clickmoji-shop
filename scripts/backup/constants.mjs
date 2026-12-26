@@ -46,8 +46,9 @@ export const BACKUP_NAME_PATTERN = /^clickmoji-(\d{8}T\d{6}Z)\.dump(\.age)?$/;
 export const META_DIR = 'meta';
 export const LOCK_NAME = '.backup.pictures.lock';
 // Where the earlier versions take their lock: the first one until #265, the second one from #265 until
-// the check of families, the third one from there (#272) until the check of the picture budget. Directories stand there now, so those versions stop before they do anything
-// (lock.mjs). Never use these names for a file again, and never remove them.
+// the check of families, the third one from there (#272) until the check of the picture budget.
+// Directories stand there now, so those versions stop before they do anything (lock.mjs). Never use
+// these names for a file again, and never remove them.
 export const BARRIER_NAMES = Object.freeze([
   '.backup.lock',
   '.backup.writer.lock',

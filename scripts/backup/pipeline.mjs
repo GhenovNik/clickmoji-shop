@@ -174,8 +174,9 @@ function latestCounts(entries) {
 }
 
 // Verifies existing backup integrity, durable confirmed-recipient policy, transition/first-identity
-// retention bounds, that the newest copy is there, the state of the checks of the families and
-// of the picture budget and that a copy of `startedAt` will be the newest, before taking a dump, publishing, or pruning any existing copy.
+// retention bounds, that the newest copy is there, the state of the checks of the families and of the
+// picture budget and that a copy of `startedAt` will be the newest, before taking a dump, publishing,
+// or pruning any existing copy.
 function verifyPreRunState({ config, snapshotRecipientSha256, startedAt }) {
   readConfirmationState(config.backupDir);
   const recipientPolicy = readRecipientPolicy(config.backupDir);
