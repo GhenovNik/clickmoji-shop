@@ -162,16 +162,18 @@ export default function OwnVariantForm({
       </div>
       <form onSubmit={handleSubmit} className="modal-form">
         <ModalBody>
-          <div className="mb-4 flex items-center gap-3">
+          {/* With large text the name goes under the picture, to have room for its words. */}
+          <div className="mb-4 flex flex-wrap items-center gap-3">
             <ProductImage
               src={productImageUrl(parent, locale)}
               alt=""
               size={48}
-              className="h-12 w-12 shrink-0"
+              className="size-[48px] shrink-0"
             />
             <LocalizedName
               names={namesOf(parent)}
               locale={locale}
+              className="grow basis-32"
               primaryClassName="block font-medium text-gray-900"
             />
           </div>
@@ -262,6 +264,8 @@ export default function OwnVariantForm({
                 label={t('ownVariants.similar')}
                 disabled={!!busy}
                 onPick={addToList}
+                // Safari puts the hyphen of a broken word outside a narrow line.
+                className="hyphens-manual"
               />
             </div>
           )}

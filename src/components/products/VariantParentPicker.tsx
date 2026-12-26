@@ -55,7 +55,13 @@ export default function VariantParentPicker({
               {t(products.length > 0 ? 'ownVariants.parentChoose' : 'ownVariants.parentNone')}
             </p>
           )}
-          <ProductCardList cards={products} label={t('ownVariants.parentChoose')} onPick={onPick} />
+          <ProductCardList
+            cards={products}
+            label={t('ownVariants.parentChoose')}
+            onPick={onPick}
+            // As in the form that comes next.
+            className="hyphens-manual"
+          />
         </div>
       </ModalBody>
       <ModalFooter className="flex flex-col-reverse gap-3 sm:flex-row">

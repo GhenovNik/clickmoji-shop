@@ -957,11 +957,89 @@ const windowProblems = (page: Page) =>
     return problems;
   });
 
+/** The words broken into scraps: more than once, or with fewer than four letters on one side. */
+const scraps = (target: Locator) =>
+  target.evaluate((element) => {
+    const found: string[] = [];
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode as Text;
+      for (const { 0: word, index } of node.data.matchAll(/\p{L}+/gu)) {
+        const pieces: string[] = [];
+        let line = NaN;
+        for (let at = 0; at < word.length; at++) {
+          const range = document.createRange();
+          range.setStart(node, index + at);
+          range.setEnd(node, index + at + 1);
+          const { top } = range.getBoundingClientRect();
+          if (Math.abs(top - line) < 2) pieces[pieces.length - 1] += word[at];
+          else pieces.push(word[at]);
+          line = top;
+        }
+        if (pieces.length > 2 || (pieces.length > 1 && pieces.some(({ length }) => length < 4)))
+          found.push(pieces.join('|'));
+      }
+    }
+    return found;
+  });
+
 const TYPED = {
   ru: 'Долгие сверхдлительногополоскания',
   en: 'Slow extraordinarilylonglasting',
   es: 'Lentas extraordinariamentelargas',
 };
+
+test('«⋯» with the focus of the keyboard is seen on a phone', async ({
+  page,
+  db,
+  shopper,
+  shop,
+}) => {
+  test.skip(!isPhone(), 'Phone widths');
+  // A star that is pressed is a tenth larger.
+  await db.favorite.create({ data: { userId: shopper.id, productId: shop.grapes } });
+  await page.goto(shopper.address);
+  for (const [width, scale] of [320, 375].flatMap((width) =>
+    [100, 125, 150, 200].map((scale) => [width, scale])
+  )) {
+    await page.setViewportSize({ width, height: 740 });
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = size;
+    }, `${scale}%`);
+    for (const [id, name, star] of [
+      [shop.grapes, 'Виноград', ru.catalog.shared.removeFavorite],
+      [shop.long, LONG.name, ru.catalog.shared.addFavorite],
+    ]) {
+      const inside = tile(page, id);
+      await inside.evaluate((one) => one.scrollIntoView({ block: 'center' }));
+      await dots(page, name).focus();
+      await page.waitForTimeout(300);
+      const where = `${name}, ${width} px, ${scale} %`;
+      const area = await boxOf(dots(page, name));
+      const sign = dots(page, name).locator('span');
+      const signBox = await boxOf(sign);
+      expect.soft(area.right - area.left, where).toBeGreaterThanOrEqual(44);
+      expect.soft(area.bottom - area.top, where).toBeGreaterThanOrEqual(44);
+      for (const [what, box] of Object.entries({
+        'the star': await boxOf(inside.getByTitle(star)),
+        'the chip': await boxOf(chip(page, id)),
+        'the name': await textBox(card(page, id).locator('div > span').first()),
+      })) {
+        expect.soft(overlap(signBox, box), `the sign over ${what}: ${where}`).toBe(false);
+        // Between those two sizes star and name leave less than 44 px: only the empty lower part of
+        // the area reaches the name there.
+        if (what !== 'the name' || scale === 100 || scale === 200)
+          expect.soft(overlap(area, box), `«⋯» over ${what}: ${where}`).toBe(false);
+      }
+      const onTop = await sign.evaluate((one) => {
+        const { left, top, width, height } = one.getBoundingClientRect();
+        return one.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+      });
+      expect.soft(onTop, `the sign is on top: ${where}`).toBe(true);
+    }
+    await shoot(page, `ru-${width}-text${scale}-dots`);
+  }
+});
 
 test('«⋯» keeps its own place with large text', async ({ page, shopper, shop }) => {
   await page.goto(shopper.address);
@@ -971,8 +1049,7 @@ test('«⋯» keeps its own place with large text', async ({ page, shopper, shop
   await page.waitForTimeout(300);
   await shoot(page, 'ru-text200-cards');
   const star = tile(page, shop.long).getByTitle(ru.catalog.shared.addFavorite);
-  // On a phone the present star is then as wide as the card. It stays whole, and the menu opens by a
-  // long press.
+  // On a phone the present star is then as wide as the card. It stays whole.
   expect(
     await star.evaluate((one) => {
       const { left, top, width, height } = one.getBoundingClientRect();
@@ -982,6 +1059,8 @@ test('«⋯» keeps its own place with large text', async ({ page, shopper, shop
     })
   ).toEqual([true, true, true]);
   if (isPhone()) {
+    // With the focus the button takes the middle of so narrow a card.
+    await dots(page, LONG.name).blur();
     await longPress(page, card(page, shop.long));
     return;
   }
@@ -1028,6 +1107,20 @@ for (const locale of ['ru', 'en', 'es'] as const) {
       }
       await page.evaluate(() => (document.documentElement.style.fontSize = ''));
     };
+    /** The picture keeps its size, so the name of the product has room for its words. */
+    const readableParent = async () => {
+      const body = form(page, t).locator('.modal-body');
+      await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+      for (const width of [375, 320]) {
+        await page.setViewportSize({ width, height: 740 });
+        const name = body.locator('span[lang]').first();
+        await expect(name).toHaveText(parent);
+        expect.soft(await scraps(name), `the name, ${width} px, 200 %`).toEqual([]);
+        const picture = await boxOf(body.locator('img, svg').first());
+        expect.soft(picture.right - picture.left, `the picture, ${width} px, 200 %`).toBe(48);
+      }
+      await page.evaluate(() => (document.documentElement.style.fontSize = ''));
+    };
     const closeWindow = async () => {
       await page.keyboard.press('Escape');
       await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -1067,6 +1160,7 @@ for (const locale of ['ru', 'en', 'es'] as const) {
     await nameField(page, t).fill(TYPED[locale]);
     await expect(form(page, t).getByText(texts.taken)).toBeVisible();
     await sizes('2-taken');
+    await readableParent();
     await nameField(page, t).fill(TYPED[locale].split(' ')[1]);
     const submit = form(page, t).locator('button[type="submit"]');
     await expect(submit).toHaveText(texts.notThis);

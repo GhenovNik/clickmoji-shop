@@ -4,6 +4,7 @@ import { act, createEvent, fireEvent, screen, waitFor, within } from '@testing-l
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { messages } from '@/i18n/messages';
 import type { ProductCard } from '@/lib/product-card';
+import { ProductCardList } from '@/components/products/ProductCardList';
 import { queryKeys } from '@/lib/query-keys';
 import { FamilySwitchProvider } from '@/providers/FamilySwitch';
 import { OwnVariantsSwitchProvider } from '@/providers/OwnVariantsSwitch';
@@ -388,6 +389,25 @@ describe('from «Добавить товар» (FR-11)', () => {
     expect(calls(SAVE)[0].call).toBe('POST /api/products/grape/variants');
     press(t.done);
     expect(opener).toHaveFocus();
+  });
+
+  it('breaks the found names without a hyphen only in the windows of the own variants', async () => {
+    const cards = [productCard('grape', 'Виноград', 'Grapes')];
+    // Every other window: the import, the search, a new product.
+    renderWithIntl(<ProductCardList cards={cards} label="Другое окно" onPick={vi.fn()} />);
+    expect(screen.getByRole('list', { name: 'Другое окно' })).not.toHaveClass('hyphens-manual');
+
+    server.search = () => Response.json(cards);
+    await show();
+    press(new RegExp(page.addOwn));
+    press(t.kindVariant);
+    fireEvent.change(screen.getByLabelText(t.parentLabel), { target: { value: 'вин' } });
+    const parents = await screen.findByRole('list', { name: t.parentChoose });
+    expect(parents).toHaveClass('hyphens-manual');
+    fireEvent.click(within(parents).getByRole('button'));
+    server.search = () => Response.json([productCard('white', 'Белый виноград', 'White grapes')]);
+    type('Белый');
+    expect(await screen.findByRole('list', { name: t.similar })).toHaveClass('hyphens-manual');
   });
 
   it('tells a failed search from an empty one', async () => {
