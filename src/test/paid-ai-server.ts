@@ -147,8 +147,18 @@ export async function startServer() {
       Number((await docker(['port', id, `${port}/tcp`])).split(':').pop());
     const ports = { main: await published(5432), other: await published(5433) };
 
-    const address = (at: string, port: number, { name }: Database, user: string, tlsMode: string) =>
-      `postgresql://${user}:${password}@${at}:${port}/${name}?sslmode=${tlsMode}`;
+    const address = (
+      at: string,
+      port: number,
+      { name }: Database,
+      user: string,
+      tlsMode: string
+    ) => {
+      const url = new URL(`postgresql://${at}:${port}/${name}?sslmode=${tlsMode}`);
+      url.username = user;
+      url.password = password;
+      return url.href;
+    };
     /** From this computer, as the site and the tests connect. */
     const urlOf = (database: Database, user = 'owner') =>
       address('127.0.0.1', ports[database.cluster], database, user, 'disable');
