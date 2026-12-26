@@ -14,7 +14,9 @@ vi.mock('@/lib/prisma', () => ({
     return state.db!;
   },
 }));
-vi.mock('@/lib/auth-guards', () => ({ requireAdmin: async () => null }));
+vi.mock('@/lib/auth-guards', () => ({
+  requireAdmin: async () => ({ session: { user: { id: 'admin', role: 'ADMIN' } } }),
+}));
 
 let fixtureUrl = modalFooterDatabaseUrl(process.env.IMAGE_LOCALE_TEST_DATABASE_URL);
 const id = 'age1908-main-image-api';
