@@ -185,10 +185,10 @@ export type RecordedImageAttempt = {
   imageSize?: string;
   aspectRatio?: string;
   outputCount?: number;
+  /** What came in all candidates: final pictures, final texts, and everything else, also thoughts. */
   finalImagePartsCount?: number;
-  /** Whether the answer has other content than final pictures, and whether it shows a thought. */
-  hasOtherContent?: boolean;
-  hasThought?: boolean;
+  finalTextPartsCount?: number;
+  otherPartsCount?: number;
   outcome: AttemptOutcome;
   /** The 4xx or 5xx that the provider answered with. Without it a failure proves nothing. */
   httpStatus?: number;
@@ -249,8 +249,12 @@ function safeNonNegativeInt(value: unknown): number | undefined {
 export function usdPerMillionToMicroUsd(tokens: number, usdPerMillion: number): bigint {
   if (tokens <= 0 || usdPerMillion <= 0) return ZERO_MICRO_USD;
   // Since 1 USD = 1_000_000 micro-USD, usdPerMillion equals micro-USD per single token.
-  // Round up so positive usage never rounds down to 0 micro-USD.
-  return BigInt(Math.ceil(tokens * usdPerMillion));
+  // The decimal rate is taken as an exact fraction: a product of floats loses the last digits of a
+  // large count. Round up so positive usage never rounds down to 0 micro-USD.
+  const [whole, decimals = ''] = String(usdPerMillion).split('.');
+  const denominator = BigInt(`1${'0'.repeat(decimals.length)}`);
+  const product = BigInt(tokens) * BigInt(whole + decimals);
+  return (product + denominator - BigInt(1)) / denominator;
 }
 
 /**
@@ -803,6 +807,9 @@ export function estimateImageCallCeilingMicroUsd(options?: {
   return resolveImagePricingConfig(options).ceilingMicroUsd;
 }
 
+/** The largest number of the bigint column that holds a cost. */
+const MAX_RECORDED_MICRO_USD = BigInt('9223372036854775807');
+
 export type ImageCallCost =
   /** Nothing was sent. */
   | { state: 'cancelled' }
@@ -837,6 +844,7 @@ export function proveImageCallCost({
     if (cost === undefined) return { state: 'unknown' };
     costMicroUsd += cost;
   }
+  if (costMicroUsd > MAX_RECORDED_MICRO_USD) return { state: 'unknown' };
   return { state: 'settled', costMicroUsd, billed };
 }
 
@@ -870,10 +878,12 @@ function googleImageCost(attempt: RecordedImageAttempt): bigint | undefined {
   const spec = SUPPORTED_IMAGE_MODEL_SPECS[attempt.model];
   const tokensPerImage = spec?.imageSizeTokens[attempt.imageSize ?? spec.defaultImageSize];
   if (!tokensPerImage) return undefined;
-  // What came must be in the counts. AI Studio leaves pictures out when it shows a draft.
-  if (candidates < (attempt.finalImagePartsCount ?? 0) * tokensPerImage) return undefined;
-  if (attempt.hasOtherContent && candidates === 0) return undefined;
-  if (attempt.hasThought && candidates + thoughts === 0) return undefined;
+  // Every part that came must be in the counts, and only pictures alone or texts alone can be matched
+  // to them. AI Studio is reported to leave a draft picture out of the candidates and of the total
+  // (https://github.com/BerriAI/litellm/pull/52702).
+  const { finalImagePartsCount: images = 0, finalTextPartsCount: texts = 0 } = attempt;
+  if (attempt.otherPartsCount || (images > 0 && texts > 0)) return undefined;
+  if (candidates < images * tokensPerImage || (texts > 0 && candidates === 0)) return undefined;
 
   return (
     usdPerMillionToMicroUsd(prompt + tool, spec.inputUsdPerMillion) +

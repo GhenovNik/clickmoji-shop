@@ -658,7 +658,10 @@ provider: there only a refusal for access or quota is free, and every other end 
   the cost only when all of this holds:
   - every count that is present is a safe non-negative integer; the total and a positive prompt count are present;
   - the total equals that sum. Only then a count that is left out is 0. A lower or a higher total proves nothing;
-  - what came fits: the candidates have at least the tokens of the returned pictures (1,120 for one of `1K`), and no content has 0 tokens.
+  - every part that came is covered. Only final pictures: the candidates have at least their tokens (1,120 for one of `1K`). Only final texts:
+    the candidates are more than 0. A thought or a draft (`thought: true`), a picture together with anything else, an empty part, data that is
+    no picture, or a second candidate without content cannot be matched to the counts and prove nothing;
+  - the bigint column can hold the sum. Counts and rates are multiplied as integers and rounded up, without floats.
 
   Then every part is charged at its own rate, also above the reservation. Anything else is `unknown`; nothing is estimated from a part of a
   report. The rule is the same for all Google picture models, for an error after the answer and for a late answer. Texts keep their own rule.
@@ -666,8 +669,10 @@ provider: there only a refusal for access or quota is free, and every other end 
   An ordinary answer with one picture of `1K`: prompt 80, candidates 1,303, thoughts 433, total 1,816. This example
   ([google-picture-usage.json](../src/test/google-picture-usage.json)) is **built by us from the documentation, not a recorded answer**. A real
   `usageMetadata` of a picture of `gemini-nano-banana-2.1`, published by Google or recorded here, is UNKNOWN: the first live picture will show it.
-  A known exception, [measured by others](https://github.com/BerriAI/litellm/pull/52702): AI Studio reports one picture too few when the answer shows a
-  draft picture (a part with `thought: true`). We do not ask for thoughts; such an answer would be `unknown`, at the full reservation.
+  We ask for `responseModalities: ['IMAGE']` and not for `includeThoughts`, which decides
+  [whether thoughts are returned or remain hidden](https://ai.google.dev/gemini-api/docs/generate-content/image-generation#thinking-levels) (read on
+  2026-12-26), so an ordinary answer has only a picture. With a draft in the answer AI Studio is
+  [reported](https://github.com/BerriAI/litellm/pull/52702) to count one picture too few.
 
 - **A dead function.** After its two minutes the next taking first records the dead call in full (`image_call_expired`), in a
   transaction of its own, and then takes the place.
@@ -676,7 +681,9 @@ provider: there only a refusal for access or quota is free, and every other end 
   back and does not touch the place of another call.
 - **A lost answer of the database.** The step is repeated once and sees in the row whether the first try was committed. When the taking is
   in doubt, nothing is sent and the call is cancelled. When a cost cannot be written twice, the picture is not given out, and the place expires:
-  the full reservation is recorded then. After a timeout the late answer is still awaited and does the same earlier.
+  the full reservation is recorded then. After a timeout the late answer is still awaited and does the same earlier. There are no more tries than
+  these two for each step, so a proven cost above the reservation can miss the account; `image_call_above_reservation` is logged once before
+  the recording and does not need the database.
 - **A personal picture** (`options.personal`) has besides a share of the month and a number of attempts per UTC month, both read on the
   server: `PERSONAL_EMOJI_MONTHLY_BUDGET_USD` (6 when not set) and `PERSONAL_EMOJI_ATTEMPTS_PER_MONTH` (10 when not set). The number of attempts
   is a plain integer up to 9007199254740991, the largest that is held exactly. A malformed value refuses

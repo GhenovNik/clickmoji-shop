@@ -1,5 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
-import type { GenerateContentParameters, GenerateContentResponse } from '@google/genai';
+import type { Candidate, GenerateContentParameters, GenerateContentResponse } from '@google/genai';
 import OpenAI from 'openai';
 import { AI_INPUT_LIMITS, AiInputTooLargeError } from '@/lib/ai-input-validation';
 import {
@@ -205,8 +205,8 @@ async function callProviderSdk<T>(
     openaiUsage?: OpenAI.Images.ImagesResponse['usage'];
     outputCount?: number;
     finalImagePartsCount?: number;
-    hasOtherContent?: boolean;
-    hasThought?: boolean;
+    finalTextPartsCount?: number;
+    otherPartsCount?: number;
     blockedPrompt?: boolean;
   }
 ): Promise<T> {
@@ -260,6 +260,24 @@ function classifyFinishReason(finishReason: string | undefined) {
     'incomplete',
     `Emoji image generation incomplete (finishReason=${finishReason})`
   );
+}
+
+/** What came in an answer. A part that is not surely a final picture or a final text is another one. */
+function countParts(candidates: Candidate[]) {
+  const counts = { finalImagePartsCount: 0, finalTextPartsCount: 0, otherPartsCount: 0 };
+  for (const candidate of candidates) {
+    const parts = candidate?.content?.parts ?? [];
+    // One refused candidate has no parts. Beside another one nobody can say what it cost.
+    if (parts.length === 0 && candidates.length > 1) counts.otherPartsCount += 1;
+    for (const part of parts) {
+      const { data, mimeType } = part?.inlineData ?? {};
+      if (part?.thought) counts.otherPartsCount += 1;
+      else if (data && mimeType?.startsWith('image/')) counts.finalImagePartsCount += 1;
+      else if (typeof part?.text === 'string') counts.finalTextPartsCount += 1;
+      else counts.otherPartsCount += 1;
+    }
+  }
+  return counts;
 }
 
 function readBlockedPromptReason(response: GenerateContentResponse) {
@@ -360,14 +378,9 @@ async function generateWithGoogleGenerateContent({
         },
       }),
     (res) => {
-      const parts = (res?.candidates ?? []).flatMap((candidate) => candidate?.content?.parts ?? []);
-      const answer = parts.filter((part) => part?.thought !== true);
-      const images = answer.filter((part) => part?.inlineData);
       return {
         googleUsageMetadata: res?.usageMetadata,
-        finalImagePartsCount: images.length,
-        hasOtherContent: answer.length > images.length,
-        hasThought: parts.length > answer.length,
+        ...countParts(res?.candidates ?? []),
         blockedPrompt: !res?.candidates?.length && !!res?.promptFeedback?.blockReason,
       };
     }

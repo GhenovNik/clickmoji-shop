@@ -6,7 +6,6 @@ import type { BeforeAiOperation } from '@/lib/ai-quota';
 import { runWithAiQuotaContext } from '@/lib/ai-quota-context';
 import {
   activeImageModelSelection,
-  type ImageCallCost,
   PERSONAL_IMAGE_PROMPT_TOKEN_BOUND,
   proveImageCallCost,
   resolveImagePricingConfig,
@@ -174,21 +173,28 @@ export async function runImageAiCall<T>(
     }
   }
 
-  const cost = proveImageCallCost({ recorder, finished: ended.finished });
-  warnAboveReservation(cost, pricing.ceilingMicroUsd);
+  let named = false;
+  /** The proven cost. Its excess is named here, once, so that the code needs no database. */
+  const prove = (finished: Ended<T>['finished']) => {
+    const proven = proveImageCallCost({ recorder, finished });
+    if (!named && proven.state === 'settled' && proven.costMicroUsd > pricing.ceilingMicroUsd) {
+      named = true;
+      console.warn('image_call_above_reservation');
+    }
+    return proven;
+  };
+  const cost = prove(ended.finished);
   let recorded: Awaited<ReturnType<typeof endImageCall>>;
   try {
     recorded = await endImageCall(callId, cost.state === 'cancelled' ? cost : { ...cost, draft });
   } catch {
-    if (ended.finished === 'timeout') {
-      recordLateAnswer(callId, ending, recorder, pricing.ceilingMicroUsd);
-    }
+    if (ended.finished === 'timeout') recordLateAnswer(callId, ending, prove);
     // The step has logged its code. A picture whose cost is not written down is not given out.
     throw new MonthlyBudgetAccountingError('reconciliation_db_error');
   }
 
   if (ended.finished === 'timeout') {
-    recordLateAnswer(callId, ending, recorder, pricing.ceilingMicroUsd);
+    recordLateAnswer(callId, ending, prove);
     throw new EmojiImageGenerationError('timeout', 'The picture call was ended after its time');
   }
   if (ended.finished === 'error') throw ended.error;
@@ -216,31 +222,24 @@ async function endWithinTime<T>(
 }
 
 /**
- * An answer that comes although the call was ended. First the call is ended as unknown, if that could
- * not be written before: so a lower cost lowers nothing and gives no attempt back. Then only a proven
- * higher cost adds its difference.
+ * An answer that comes although the call was ended. Its cost is proven, and an excess named, before
+ * anything is written. Then the call is ended as unknown, if that could not be written before: so a
+ * lower cost lowers nothing and gives no attempt back. Last, only a proven higher cost adds its
+ * difference.
  */
 function recordLateAnswer(
   callId: string,
   ending: Promise<unknown>,
-  recorder: Parameters<typeof proveImageCallCost>[0]['recorder'],
-  ceilingMicroUsd: bigint
+  prove: (finished: 'timeout') => ReturnType<typeof proveImageCallCost>
 ) {
   void ending
     .then(async () => {
+      const cost = prove('timeout');
       await endImageCall(callId, { state: 'unknown' });
-      const cost = proveImageCallCost({ recorder, finished: 'timeout' });
-      warnAboveReservation(cost, ceilingMicroUsd);
       if (cost.state === 'settled') await endImageCall(callId, cost);
     })
     // The step has logged its code.
     .catch(() => {});
-}
-
-function warnAboveReservation(cost: ImageCallCost, ceilingMicroUsd: bigint) {
-  if (cost.state === 'settled' && cost.costMicroUsd > ceilingMicroUsd) {
-    console.warn('image_call_above_reservation');
-  }
 }
 
 function refusalResponse(refusal: Extract<Taking, { taken: false }>, locale: Locale): Response {
