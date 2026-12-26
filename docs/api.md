@@ -150,8 +150,8 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 - Body: `email?`, `name?`, `password?`, `role?`, `image?`
 - Notes: hashes password when provided. Without `image` the picture and the own photo of that user stay as they are
 - The one exception to «only the owner changes the own photo»: an `image`, also `null`, replaces the picture of that user and
-  deletes the own photo. The administrator does not see the token: in the answers a photo is `null`, the path of a photo is
-  refused with `400`, and being an administrator opens no photo of somebody else (`GET /api/account/photo/:token`)
+  deletes the own photo. The administrator does not see the token: in the answers a photo is `null`, the path of a photo and the
+  address of a personal picture are refused with `400`, and being an administrator opens no photo of somebody else (`GET /api/account/photo/:token`)
 
 ### `DELETE /api/users/:userId`
 

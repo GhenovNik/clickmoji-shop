@@ -530,6 +530,33 @@ describe.skipIf(!url)('a kept personal picture', { timeout: 30_000 }, () => {
       expect((await call(null, 'categories GET')).text).not.toContain('personal-emoji');
     });
 
+    it('AC-10 FR-15 the picture of a user takes no such address, and the own photo stays', async () => {
+      const { imageUrl } = await makeProduct('anna');
+      const photo = await h.givePhoto('boris');
+      const put = (image: string) =>
+        call('admin', 'users/[userId] PUT', {
+          params: { userId: 'boris' },
+          body: { name: 'New name', image },
+        });
+      const before = await h.stateOf();
+      // The answer is that of the path of a photo, which was refused before.
+      const refused = await put(photo);
+      expect(refused.status).toBe(400);
+      for (const address of [
+        imageUrl,
+        imageUrl.toUpperCase(),
+        `https://clickmoji.example${imageUrl}`,
+      ]) {
+        const { status, body } = await put(address);
+        expect([status, body]).toEqual([400, refused.body]);
+      }
+      expect(await h.stateOf()).toEqual(before);
+      expect((await h.db.user.findUnique({ where: { id: 'boris' } }))!.image).toBe(photo);
+      expect(await h.db.userAvatarPhoto.count({ where: { userId: 'boris' } })).toBe(1);
+      // Any other picture still takes its place.
+      expect((await put('/avatars/milk.webp')).body.image).toBe('/avatars/milk.webp');
+    });
+
     it('AC-10 an address sent with a variant is written nowhere', async () => {
       const { imageUrl } = await makeProduct('anna');
       const pictures = { imageUrl, imageUrlEn: imageUrl, localizedImages: { es: imageUrl } };
