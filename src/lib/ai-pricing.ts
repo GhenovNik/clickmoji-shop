@@ -30,9 +30,11 @@ export const DEFAULT_IMAGE_PROMPT_TOKEN_BOUND =
 export const DEFAULT_GOOGLE_IMAGE_MODEL = 'gemini-3.1-flash-lite-image';
 export const BRANDED_GOOGLE_IMAGE_MODEL = 'gemini-nano-banana-3';
 export const PERSONAL_GOOGLE_IMAGE_MODEL = 'gemini-nano-banana-2.1';
-// The longest prompt plus one photo of up to 1024 x 1024 pixels (at most 1,120 tokens for Google,
-// doubled for framing). Every personal picture, by text or by photo, reserves this input.
-export const PERSONAL_IMAGE_PROMPT_TOKEN_BOUND = DEFAULT_IMAGE_PROMPT_TOKEN_BOUND + 2_240;
+// One photo of up to 1024 x 1024 pixels: at most 1,120 tokens for Google, doubled for framing.
+export const REFERENCE_TOKEN_BOUND = 2_240;
+// The longest prompt plus one photo. Every personal picture, by text or by photo, reserves this input.
+export const PERSONAL_IMAGE_PROMPT_TOKEN_BOUND =
+  DEFAULT_IMAGE_PROMPT_TOKEN_BOUND + REFERENCE_TOKEN_BOUND;
 const DEFAULT_OPENAI_IMAGE_MODEL = 'gpt-image-2.5-flare';
 const DEFAULT_GOOGLE_ASPECT_RATIO = '1:1';
 const DEFAULT_OUTPUT_COUNT = 1;
@@ -390,8 +392,6 @@ export function estimateShoppingListPromptTokens({
   return promptTokenUpperBoundFromBytes(inputBytes, TEXT_PROMPT_FRAMING_TOKEN_OVERHEAD);
 }
 
-// A single JPEG of at most 384 x 384 pixels, with headroom for framing.
-export const REFERENCE_TOKEN_BOUND = 1024;
 export function estimateEmojiPromptTokens(
   productName: string,
   description?: string,
@@ -807,6 +807,13 @@ export function resolveImagePricingConfig(options?: {
     ceilingMicroUsd,
   };
 }
+
+/** What every personal picture reserves, by text or by photo; no setting changes it. */
+export const resolvePersonalImagePricing = () =>
+  resolveImagePricingConfig({
+    ...activeImageModelSelection(undefined, false, true),
+    maxPromptTokens: PERSONAL_IMAGE_PROMPT_TOKEN_BOUND,
+  });
 
 export function estimateImageCallCeilingMicroUsd(options?: {
   provider?: EmojiProvider;

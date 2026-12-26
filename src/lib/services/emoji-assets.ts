@@ -15,7 +15,10 @@ type GenerateEmojiImageOptions = {
   productName: string;
   description?: string;
   branded?: boolean;
-  /** Always Google and always the model of personal pictures, whatever the settings say. */
+  /**
+   * Always Google, always the model of personal pictures and its own prompt, whatever the settings say.
+   * `productName` is then what the person wrote: a name, or the hint of a photo, which may be empty.
+   */
   personal?: boolean;
   referenceJpeg?: string;
   provider?: string;

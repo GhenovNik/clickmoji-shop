@@ -7,9 +7,9 @@ import { runWithAiQuotaContext } from '@/lib/ai-quota-context';
 import {
   activeImageModelSelection,
   hasUnknownImageUsage,
-  PERSONAL_IMAGE_PROMPT_TOKEN_BOUND,
   proveImageCallCost,
   resolveImagePricingConfig,
+  resolvePersonalImagePricing,
   type ResolvedImagePricingConfig,
   runWithAiUsageRecorder,
 } from '@/lib/ai-pricing';
@@ -77,12 +77,13 @@ export async function runImageAiCall<T>(
   const personal = options?.personal;
   let pricing: ResolvedImagePricingConfig;
   try {
-    pricing = resolveImagePricingConfig({
-      ...activeImageModelSelection(options?.provider, options?.branded, !!personal),
-      ...(personal
-        ? { maxPromptTokens: PERSONAL_IMAGE_PROMPT_TOKEN_BOUND }
-        : { prompt: options?.prompt, maxPromptTokens: options?.maxPromptTokens }),
-    });
+    pricing = personal
+      ? resolvePersonalImagePricing()
+      : resolveImagePricingConfig({
+          ...activeImageModelSelection(options?.provider, options?.branded),
+          prompt: options?.prompt,
+          maxPromptTokens: options?.maxPromptTokens,
+        });
   } catch (error) {
     if (error instanceof AiCostUnboundedError) {
       // Never log raw configured model values or keys; surface localized 503 AI unavailability.

@@ -40,6 +40,8 @@ import {
   EMOJI_GENERATION_PROMPT_VERSION,
   EMOJI_GENERATION_TRANSPARENT_PROMPT_VERSION,
   getEmojiGenerationPrompt,
+  PERSONAL_PHOTO_PROMPT_VERSION,
+  PERSONAL_TEXT_PROMPT_VERSION,
   type EmojiGenerationPromptVersion,
 } from '@/lib/prompts/emoji-generation';
 
@@ -70,7 +72,7 @@ const BLOCKED_FINISH_REASONS = new Set([
 
 type GenerateImageInput = {
   branded?: boolean;
-  /** A personal picture of a person: its model is fixed. */
+  /** A personal picture of a person: its model and its prompts are its own. */
   personal?: boolean;
   referenceJpeg?: string;
   productName: string;
@@ -496,6 +498,7 @@ function callGoogleImageSdk(client: GoogleImageClient, request: GenerateContentP
 async function generateWithGoogleGenerateContent({
   productName,
   branded,
+  personal,
   referenceJpeg,
   description,
   apiKey,
@@ -504,8 +507,9 @@ async function generateWithGoogleGenerateContent({
   clients,
 }: GenerateImageWithModelInput & { clients: ResolvedClientFactory }): Promise<GeneratedImage> {
   requireProviderApiKey({ apiKey, provider: 'gemini', model });
-  const promptVersion =
-    branded || referenceJpeg ? BRAND_PROMPT_VERSION : EMOJI_GENERATION_PROMPT_VERSION;
+  const present = branded || referenceJpeg ? BRAND_PROMPT_VERSION : EMOJI_GENERATION_PROMPT_VERSION;
+  const own = referenceJpeg ? PERSONAL_PHOTO_PROMPT_VERSION : PERSONAL_TEXT_PROMPT_VERSION;
+  const promptVersion = personal ? own : present;
   const prompt = getEmojiGenerationPrompt(productName, description, promptVersion);
   const referenceTokens = referenceJpeg ? REFERENCE_TOKEN_BOUND : 0;
   const abortSignal = getActiveAiQuotaContext()?.abortSignal;
