@@ -189,7 +189,7 @@ export const answerOutcome = (request: Request) =>
 
 /**
  * Everything between the id of a press and the money, in the order of FR-12: the refusal, or what the
- * call needs. `answerPress` asks for the id again after every end of this function.
+ * call needs. Its caller asks for the id again after every end of this function.
  */
 async function preparePress(
   press: PersonalEmojiPress,
