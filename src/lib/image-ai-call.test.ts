@@ -345,6 +345,14 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
         ],
       ])
     ),
+    'a picture and a draft, both counted': [
+      parts({ ...image, thought: true }, image)(report(80, 2240, 2320)),
+      null,
+    ],
+    'only a thought, counted as an answer': [
+      parts({ ...text, thought: true })(report(80, 20, 100)),
+      null,
+    ],
     'two pictures and a text': [parts(image, text, image)(report(80, 2300, 2380)), null],
     'only data that is no image': [parts(sound)(report(80, 1120, 1200)), null],
     'only image data without bytes': [
