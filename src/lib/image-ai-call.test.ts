@@ -1346,12 +1346,17 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
     await vi.waitFor(() => expect(ends().slice(1)).toMatchObject(expected), { interval: 1 });
   });
 
-  it('AC-3 a malformed part beside a picture makes the cost unknown and keeps the picture', async () => {
-    const malformedPart = { inlineData: { mimeType: 5, data: TINY_PNG_BASE64 } };
-    fake.google.mockResolvedValue(parts(image, malformedPart)(report(80, 1120, 1200)));
-    expect(await press('gemini-nano-banana-2.1')).toHaveProperty('imageBuffer');
-    expect(ends()).toMatchObject([{ state: 'unknown' }]);
-  });
+  it.each([
+    ['malformed', { inlineData: { mimeType: 5, data: TINY_PNG_BASE64 } }],
+    ['null', null],
+  ])(
+    'AC-3 a part that is %s keeps the picture beside it, at no proven cost',
+    async (_name, malformedPart) => {
+      fake.google.mockResolvedValue(parts(image, malformedPart)(report(80, 1120, 1200)));
+      expect(await press('gemini-nano-banana-2.1')).toHaveProperty('imageBuffer');
+      expect(ends()).toMatchObject([{ state: 'unknown' }]);
+    }
+  );
 
   it('AC-3 candidates that are no list end the call as an answer without a picture', async () => {
     fake.google.mockResolvedValue(malformed({}));

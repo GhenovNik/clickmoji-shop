@@ -673,15 +673,31 @@ provider: there only a refusal for access or quota is free, and every other end 
     that is not empty. Beside them only `thoughtSignature`, `thought: false` and fields that are null may be there. Everything else, also a field
     that we do not know, a second kind of content in the same part, or a candidate of another shape, proves nothing. One candidate without
     content, or whose content has no `parts` and no other field than `role`, is a refusal: no part came.
-    A field of the answer or of a candidate that is not in the types of the SDK, a block reason beside a candidate, a `role` or a signature that
-    is no string prove nothing either;
+    A field of the answer or of a candidate that is not in the types of the SDK, or a block reason beside a candidate, proves nothing either;
   - only final pictures came, and the candidates have at least their tokens (1,120 for one of `1K`), or only final texts, and the candidates are
     more than 0, or nothing came. A mixture, or a second candidate without parts, cannot be matched to the counts;
   - the bigint column can hold the sum. Counts and rates are multiplied as integers and rounded up, without floats;
-  - the report and `promptFeedback` are objects when they are present. A report that is a string, a number or a list is malformed, not absent, so
-    also a blocked prompt costs the full reservation then;
+  - **every known field has the type, or a value of the list, that the installed SDK names.** Absent and null are no objection for an optional
+    field. `false`, `0` and `''` are there, so where they are not lawful they are wrong values and not absent ones. The table is below;
   - the `tokenCount` of a candidate, when it is present, is a safe non-negative integer, and the sum of all candidates is not above candidates +
     thoughts. Google does not say whether it holds the thoughts, so it may. A lower sum is no contradiction.
+
+  | Known fields                                                                                                                       | Lawful when present                                                                                                                      |
+  | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+  | answer, candidate, content, part, `inlineData`, `promptFeedback`, `usageMetadata`, an entry of a breakdown                         | an object                                                                                                                                |
+  | `candidates`, `parts`, `safetyRatings`, each breakdown                                                                             | a list                                                                                                                                   |
+  | `automaticFunctionCallingHistory`                                                                                                  | an empty list: more requests than one have more than one report                                                                          |
+  | every count of the report, `tokenCount` of a candidate and of an entry                                                             | a safe non-negative integer                                                                                                              |
+  | `finishReason`, `blockReason`, `modality`                                                                                          | a value of the list in the SDK, also `…_UNSPECIFIED`                                                                                     |
+  | `serviceTier`, `trafficType`                                                                                                       | the values above                                                                                                                         |
+  | `index`; `avgLogprobs`                                                                                                             | a number; also `"NaN"`, `"Infinity"` and `"-Infinity"`, as [JSON of protobuf](https://protobuf.dev/programming-guides/json/) writes them |
+  | `role`, `thoughtSignature`, `finishMessage`, `continuationToken`, `createTime`, `modelVersion`, `responseId`, `blockReasonMessage` | a string, also an empty one                                                                                                              |
+  | `text`, `data`, `mimeType`                                                                                                         | a string that is not empty; `mimeType` begins with `image/`                                                                              |
+  | `thought`                                                                                                                          | `false`                                                                                                                                  |
+  | `citationMetadata`, `groundingMetadata`, `logprobsResult`, `urlContextMetadata`, `sdkHttpResponse`, `modelStatus`                  | an object; the price does not read what is in it                                                                                         |
+
+  Null is not taken for absent in a count, a breakdown or the `tokenCount` of an entry, and an entry must have its `tokenCount`. The matrix in
+  `src/lib/image-ai-call.test.ts` holds every field against every form of a value, and is complete by the types.
 
   A field of the report that we do not know is **no** objection: the SDK passes the report through, so a new field of Google would else make every
   picture cost its full reservation. It writes `image_usage_unknown_field` to the log, once for a call.

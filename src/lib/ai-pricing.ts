@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type { MediaModality } from '@google/genai';
 import { AI_INPUT_LIMITS } from '@/lib/ai-input-validation';
 import {
   AiCostUnboundedError,
@@ -886,8 +887,20 @@ const OUR_TRAFFIC = /^(TRAFFIC_TYPE_UNSPECIFIED|ON_DEMAND)$/i;
 const isAbsentOr = (listed: RegExp, value: unknown) =>
   value == null || (typeof value === 'string' && listed.test(value));
 
-const isObject = (value: unknown): value is object =>
+export const isObject = (value: unknown): value is object =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+/** Whether a value is one of the names of a list that is complete by a type of the SDK. */
+export const isListed = (list: object, value: unknown) =>
+  typeof value === 'string' && Object.hasOwn(list, value);
+
+const MODALITIES: Record<`${MediaModality}`, true> = {
+  MODALITY_UNSPECIFIED: true,
+  TEXT: true,
+  IMAGE: true,
+  VIDEO: true,
+  AUDIO: true,
+  DOCUMENT: true,
+};
 
 const USAGE_FIELDS: Record<keyof GoogleUsageMetadataLike, true> = {
   promptTokenCount: true,
@@ -923,6 +936,7 @@ function namedTokens(breakdown: unknown, except?: 'IMAGE' | 'TEXT'): number | un
   for (const entry of breakdown) {
     const tokens = safeNonNegativeInt(entry?.tokenCount);
     if (tokens === undefined) return undefined;
+    if (entry.modality != null && !isListed(MODALITIES, entry.modality)) return undefined;
     if (except === undefined || entry.modality !== except) sum += tokens;
   }
   return sum;
@@ -936,7 +950,6 @@ function namedTokens(breakdown: unknown, except?: 'IMAGE' | 'TEXT'): number | un
  */
 function agreesWithItself(report: GoogleUsageMetadataLike | undefined): boolean {
   const countOf = (name: keyof GoogleUsageMetadataLike) => safeNonNegativeInt(report?.[name]) ?? 0;
-  if (report != null && !isObject(report)) return false;
   if (!isAbsentOr(OUR_TIER, report?.serviceTier)) return false;
   if (!isAbsentOr(OUR_TRAFFIC, report?.trafficType)) return false;
   for (const name of PARTS_OF_PROMPT) {
