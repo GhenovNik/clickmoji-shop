@@ -650,7 +650,8 @@ Expired drafts, a deleted account with all its rows, a raised cost and new calls
    `сбой: прежняя копия без отметки показывает вызовы…`, also when the database is empty now: a loss would look like a clean start.
    A copy from before the migration does not hinder.
 7. **Condition 3** answers `PROTECTED` with the name of this copy.
-8. Only then the accounting of picture calls (PR C of AGE-2098) is merged.
+8. Only then the accounting of picture calls (PR C of AGE-2098) is merged, in the order of
+   [Opening and closing of picture calls](#opening-and-closing-of-picture-calls-age-2098).
 
 **The boundary.** From the first run of these scripts that takes the lock, even when it fails later, **no earlier version of
 `scripts/backup` works in that directory**, that of #272 included: it stops before the dump and changes no file, also after a revert of the
@@ -689,6 +690,259 @@ record, a state file or a barrier, and do not change or delete a row of `image_a
 - A call that was made after the previous copy and lost with its attempt before the next one, when no later call exists, was in no copy.
 - The content of a picture, and the outcome of an attempt, are not compared with the previous copy.
 - When the newest copy disappears together with its record, the next run compares with an older one.
+
+### Opening and closing of picture calls (AGE-2098)
+
+Every paid picture call of the site goes through one door (`docs/ai.md`, "The one door of picture calls"). It accepts calls only when
+`acceptFrom` of `image_ai_call_place` has passed. The migration leaves that empty, so **from the release of PR C until `paid_ai_open` every
+picture route answers «busy» (503, `ai_busy`)** and nothing is sent. Texts go on. That is intended.
+
+The commands stand on [the commands for paid AI](#paid-ai-on-a-restored-database): load the functions of _Shell and prerequisites_, then
+the block `# paid AI commands`, then the block below. They take the owner URL. `export RUNTIME_ROLE='<role>'` names the role in the
+`DATABASE_URL` of the site, also when that is the owner itself, as in Production now.
+
+- `paid_ai_rights` reads whether the role of the site may use the five tables and functions of the account. It names what is missing. It
+  changes nothing.
+- `paid_ai_grant` gives exactly these rights. Only when `paid_ai_rights` has named something, and only by the curator.
+- `paid_ai_open` raises the fence for good and accepts pictures 15 minutes later, in one statement: older versions of the site do not
+  record their calls, so the database refuses all their paid AI from then on, and their running picture calls end within the 15 minutes.
+  It proves this first: as the role of the site, without the mark of the new version, it tries a new row of a month and a change of the
+  present one. Both tries are undone, and unless both are refused nothing is changed. It works only when pictures are closed and only in
+  the database that is named in `openedFor`; elsewhere `paid_ai_allow` is needed first.
+- `paid_ai_close` stops new picture calls at once. A running call is recorded, texts go on, and the fence stays.
+- `paid_ai_state` shows the present month, see [below](#what-the-owner-can-see).
+- `paid_ai_open` first locks `ai_monthly_budgets` against writers, so it waits for every reservation that has begun. When a lock is not
+  given in ten seconds, nothing is changed.
+- **A command counts as done only when its line `paid AI: …` is printed.** Every refusal changes nothing. When the connection is lost the
+  state is unknown: read it with `paid_ai_state`, and run `paid_ai_close` when in doubt.
+
+```sh
+# picture call commands
+# paid_ai_rights OWNER_URL: reads whether the role of the site can use the account of picture calls. Changes nothing.
+paid_ai_rights() {
+  load_libpq_env "$1" || return 1
+  pg_run -i -e RUNTIME_ROLE "$IMAGE" sh -c "$PAID_AI_PSQL" <<'SQL'
+BEGIN READ ONLY;
+SELECT set_config('clickmoji.site_role', :'role', true) \g /dev/null
+DO $rights$
+DECLARE
+  site text := current_setting('clickmoji.site_role');
+  missing text;
+BEGIN
+  SELECT string_agg(what, ', ' ORDER BY what) INTO missing FROM (
+    SELECT r || ' on ' || t AS what
+    FROM unnest(ARRAY['ai_monthly_budgets', 'image_ai_call_place', 'image_ai_calls', 'personal_emoji_attempts',
+        'personal_emoji_drafts', 'personal_emojis']) t, unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) r
+    WHERE NOT has_table_privilege(site, 'public.' || t, r)
+    UNION ALL
+    SELECT 'EXECUTE on ' || f
+    FROM unnest(ARRAY['public.ai_database_identity()', 'public.image_ai_owner_hash(text)', 'pg_catalog.pg_control_system()']) f
+    WHERE NOT has_function_privilege(site, f, 'EXECUTE')
+    UNION ALL
+    SELECT 'USAGE on the schema public' WHERE NOT has_schema_privilege(site, 'public', 'USAGE')
+  ) rights;
+  IF missing IS NOT NULL THEN
+    RAISE EXCEPTION 'the role % of the site has no right: %', site, missing;
+  END IF;
+END
+$rights$;
+COMMIT;
+SELECT 'paid AI: the role ' || :'role' || ' can use the account of picture calls';
+SQL
+}
+
+# paid_ai_grant OWNER_URL: gives the role of the site the rights that paid_ai_rights asks for.
+paid_ai_grant() {
+  load_libpq_env "$1" || return 1
+  pg_run -i -e RUNTIME_ROLE "$IMAGE" sh -c "$PAID_AI_PSQL" <<'SQL'
+BEGIN;
+SET LOCAL lock_timeout = '10s';
+GRANT USAGE ON SCHEMA public TO :"role";
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.ai_monthly_budgets, public.image_ai_call_place, public.image_ai_calls,
+  public.personal_emoji_attempts, public.personal_emoji_drafts, public.personal_emojis TO :"role";
+GRANT EXECUTE ON FUNCTION public.ai_database_identity(), public.image_ai_owner_hash(text) TO :"role";
+COMMIT;
+SELECT 'paid AI: rights given to ' || :'role';
+SQL
+}
+
+# paid_ai_open OWNER_URL [MINUTES]: raises the fence and accepts pictures MINUTES later, 15 when not given and never less.
+paid_ai_open() {
+  load_libpq_env "$1" || return 1
+  PICTURES_AFTER="${2:-15}" pg_run -i -e RUNTIME_ROLE -e PICTURES_AFTER "$IMAGE" \
+    sh -c "$PAID_AI_PSQL"' -v minutes="${PICTURES_AFTER:-}"' <<'SQL'
+BEGIN;
+SET LOCAL lock_timeout = '10s';
+SELECT set_config('clickmoji.site_role', :'role', true), set_config('clickmoji.minutes', :'minutes', true) \g /dev/null
+DO $open$
+DECLARE
+  site text := current_setting('clickmoji.site_role');
+  minutes text := current_setting('clickmoji.minutes');
+  present timestamp := date_trunc('month', timezone('UTC', now()));
+  absent timestamp;
+  place public.image_ai_call_place%ROWTYPE;
+  way text;
+  refusals integer := 0;
+BEGIN
+  IF minutes !~ '^[0-9]{2,4}$' OR minutes::integer < 15 THEN
+    RAISE EXCEPTION 'open needs 15 minutes or more; nothing was changed';
+  END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = site) THEN
+    RAISE EXCEPTION 'open needs RUNTIME_ROLE, the role of the site; nothing was changed';
+  END IF;
+  LOCK TABLE public.ai_monthly_budgets IN SHARE ROW EXCLUSIVE MODE;
+  SELECT * INTO place FROM public.image_ai_call_place WHERE id = 1 FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'the row of the place is missing; nothing was changed';
+  END IF;
+  IF (place."openedFor" = public.ai_database_identity()) IS NOT TRUE THEN
+    RAISE EXCEPTION 'paid AI is not allowed in this database, paid_ai_allow is needed; nothing was changed';
+  END IF;
+  IF place."acceptFrom" IS NOT NULL THEN
+    RAISE EXCEPTION 'pictures are opened already; nothing was changed';
+  END IF;
+  UPDATE public.image_ai_call_place
+  SET "fenced" = true,
+      "acceptFrom" = timezone('UTC', clock_timestamp()) + make_interval(mins => minutes::integer),
+      "updatedAt" = timezone('UTC', clock_timestamp())
+  WHERE id = 1;
+
+  -- The proof. Everything in this inner block is undone: the row of the present month, the membership and the role.
+  BEGIN
+    INSERT INTO public.ai_monthly_budgets ("monthStart") VALUES (present) ON CONFLICT ("monthStart") DO NOTHING;
+    SELECT min(m) INTO absent FROM generate_series(timestamp '2999-01-01', timestamp '2999-12-01', interval '1 month') m
+    WHERE NOT EXISTS (SELECT FROM public.ai_monthly_budgets WHERE "monthStart" = m);
+    -- The site may connect as this very role: a role cannot be granted to itself.
+    IF site <> CURRENT_USER THEN
+      EXECUTE format('GRANT %I TO CURRENT_USER WITH SET TRUE', site);
+      EXECUTE format('SET LOCAL ROLE %I', site);
+    END IF;
+    FOREACH way IN ARRAY ARRAY['a new month', 'the present month'] LOOP
+      BEGIN
+        IF way = 'a new month' THEN
+          INSERT INTO public.ai_monthly_budgets ("monthStart", "reservedMicroUsd") VALUES (absent, 1);
+        ELSE
+          UPDATE public.ai_monthly_budgets SET "reservedMicroUsd" = "reservedMicroUsd" + 1 WHERE "monthStart" = present;
+        END IF;
+        RAISE EXCEPTION 'an older version is NOT refused in %; nothing was changed', way;
+      EXCEPTION WHEN check_violation THEN
+        IF SQLERRM <> 'paid AI is closed for a writer that does not record its calls' THEN RAISE; END IF;
+        refusals := refusals + 1;
+      END;
+    END LOOP;
+    RAISE EXCEPTION USING ERRCODE = 'CMOJI', MESSAGE = 'the proof is undone';
+  EXCEPTION WHEN SQLSTATE 'CMOJI' THEN
+    IF refusals <> 2 THEN
+      RAISE EXCEPTION 'the refusal of older versions is not proven, % of 2; nothing was changed', refusals;
+    END IF;
+  END;
+END
+$open$;
+COMMIT;
+SELECT format('paid AI: older versions are refused; pictures: from %sZ', to_char("acceptFrom", 'YYYY-MM-DD"T"HH24:MI:SS'))
+FROM public.image_ai_call_place
+WHERE "fenced" AND "acceptFrom" IS NOT NULL AND "openedFor" = public.ai_database_identity();
+SQL
+}
+
+# paid_ai_close OWNER_URL: no new picture call begins. Texts, a running call and the fence stay as they are.
+paid_ai_close() {
+  load_libpq_env "$1" || return 1
+  pg_run -i "$IMAGE" sh -c "$PAID_AI_PSQL" <<'SQL'
+BEGIN;
+SET LOCAL lock_timeout = '10s';
+-- As in paid_ai_stop: an owner behind its own closed write barrier.
+SELECT NOT has_table_privilege('public.image_ai_call_place', 'UPDATE') AS barred \gset
+\if :barred
+GRANT UPDATE ON public.image_ai_call_place TO CURRENT_USER;
+\endif
+UPDATE public.image_ai_call_place SET "acceptFrom" = NULL, "updatedAt" = timezone('UTC', clock_timestamp()) WHERE id = 1;
+\if :barred
+REVOKE UPDATE ON public.image_ai_call_place FROM CURRENT_USER;
+\endif
+COMMIT;
+SELECT 'paid AI: pictures closed' WHERE NOT EXISTS (SELECT FROM public.image_ai_call_place WHERE "acceptFrom" IS NOT NULL);
+SQL
+}
+
+# paid_ai_state OWNER_URL: the picture calls of the present UTC month, without a name, a text or an id. Changes nothing.
+paid_ai_state() {
+  load_libpq_env "$1" || return 1
+  pg_run -i "$IMAGE" sh -c "$PAID_AI_PSQL" <<'SQL'
+WITH calls AS (
+  SELECT * FROM public.image_ai_calls WHERE "monthStart" = date_trunc('month', timezone('UTC', now()))
+), sums AS (
+  SELECT what, COALESCE(sum("recordedMicroUsd"), 0) AS recorded,
+    COALESCE(sum("reservedMicroUsd") FILTER (WHERE state = 'open'), 0) AS still_open
+  FROM (VALUES ('personal pictures', 'personal'), ('all pictures', NULL)) AS w (what, only_kind)
+  LEFT JOIN calls ON only_kind IS NULL OR kind = only_kind
+  GROUP BY what
+), lines AS (
+  SELECT 1 AS n, format('%s: recorded $%s, still open $%s', what, round(recorded / 1000000.0, 6), round(still_open / 1000000.0, 6)) AS line
+  FROM sums
+  UNION ALL
+  SELECT 2, format('calls %s: %s', s, (SELECT count(*) FROM calls WHERE state = s))
+  FROM unnest(ARRAY['open', 'settled', 'unknown', 'cancelled']) s
+  UNION ALL
+  SELECT 3, 'pictures: ' || CASE
+      WHEN ("openedFor" = public.ai_database_identity()) IS NOT TRUE THEN 'refused, paid AI is not allowed in this database'
+      WHEN "acceptFrom" IS NULL THEN 'closed'
+      WHEN "acceptFrom" > timezone('UTC', now()) THEN 'accepted from ' || to_char("acceptFrom", 'YYYY-MM-DD"T"HH24:MI:SS') || 'Z'
+      ELSE 'accepted' END
+    || CASE WHEN "fenced" THEN '; older versions are refused' ELSE '; there was no open yet' END
+  FROM public.image_ai_call_place
+  UNION ALL
+  SELECT 4, 'place: ' || CASE WHEN "callId" IS NULL THEN 'free'
+      ELSE 'taken until ' || to_char("expiresAt", 'YYYY-MM-DD"T"HH24:MI:SS') || 'Z' END
+  FROM public.image_ai_call_place
+)
+SELECT line FROM lines ORDER BY n, line;
+SQL
+}
+```
+
+#### The order for the curator around PR C
+
+1. Steps 1 to 7 of [the check of the picture budget](#the-order-for-the-curator) are done: the migration is applied, the live scripts are
+   updated, one copy has passed and condition 3 answers `PROTECTED`.
+2. **The rights, before the merge**: `paid_ai_rights "$OWNER_URL"` prints `paid AI: the role <role> can use the account of picture calls`. When it
+   names a missing right, run `paid_ai_grant "$OWNER_URL"` and then `paid_ai_rights` again. Without the line there is no merge: every picture
+   call would answer «temporarily unavailable». Both work whether the site connects as the owner or as a role of its own.
+3. **The merge of PR C** and its deployment.
+4. **The site is checked while pictures are not accepted.** [Condition 1](#before-switching-the-family-lists-on) with `PR=` the number of PR C answers
+   `YES`: the production address serves the new version. An older one would lose all its paid AI in the next step. A text function works, and
+   «Generate» of a pending product answers «busy» and stays there.
+5. **The longest time of a function** is read: Vercel, the project, Settings, Functions, the maximal duration, and the `maxDuration` of the
+   routes (`git grep -n 'maxDuration ='`). It must be shorter than the wait of step 6. For more than 14 minutes give a higher number, for
+   example `paid_ai_open "$OWNER_URL" 30`. When the setting cannot be read, do not open.
+6. `paid_ai_open "$OWNER_URL"` prints `paid AI: older versions are refused; pictures: from <time>`. **Write down this time, the
+   deployment and its commit**: they are the boundary below.
+7. After that time `paid_ai_state` says `pictures: accepted`.
+
+#### The boundary of the site and the rollback
+
+- **The rollback is `paid_ai_close`, then a correction forward.** It stops only pictures. No row is changed or deleted by hand, and the
+  migration is not rolled back.
+- **The boundary is the first `paid_ai_open` in Production**, or when it is not known whether there was one. Before it no picture call of the
+  new version exists, and PR C may be reverted freely. After it **the lowest version of the site is the merge of PR C**, also for the
+  instant rollback of Vercel: the fence leaves an older site without any paid AI, texts included. The rest of such a site works.
+- The fence is never taken away, not by `paid_ai_close` either. So an older version that comes back by mistake cannot pay, and
+  `paid_ai_open` after `paid_ai_close` proves the refusal anew.
+- The lowest version of the family lists (#272) is older than PR C and stays as it is.
+
+#### What the owner can see
+
+`paid_ai_state "$OWNER_URL"` prints the recorded and the still open cost of the personal pictures and of all pictures in the present UTC month,
+the number of calls by state, whether pictures are accepted, and whether the place is taken and until when. `unknown` means that the cost
+could not be proven, so the full reservation was recorded. The server log has fixed codes, without a text or an id:
+
+| Code                           | When                                                                                                             |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `personal_share_used_up`       | a personal picture was refused, because the share of the month is used up                                        |
+| `image_call_above_reservation` | a call cost more than its reservation; the cost is recorded in full                                              |
+| `image_call_expired`           | a call did not end within its two minutes; its full reservation was recorded                                     |
+| `image_call_not_taken`         | the database failed while a call was taken; nothing was sent                                                     |
+| `image_call_not_recorded`      | the database failed twice while a cost was recorded; the place expires and the full reservation is recorded then |
 
 ### Включение копий на Mac mini
 
