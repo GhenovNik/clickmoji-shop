@@ -36,23 +36,30 @@ export type SaveRequest = {
 type Refusal =
   /** The person, the product or the variant to change is not there, whatever the reason. */
   { status: 'not-found' } | { status: 'choice'; canReject: boolean; cards: ProductCard[] };
+const NOT_FOUND = { status: 'not-found' } as const;
 
-/** Who is asking and what the save may be about; read again after the locks. */
-async function decide(
-  db: Tx,
-  { userId, productId, variantId, name, confirmation, locale }: SaveRequest
-): Promise<Refusal | { status: 'free'; shared: boolean }> {
+/** Who may write own variants: a person who exists and is no guest. */
+async function findPerson(db: Tx, userId: string) {
   const person = await db.user.findUnique({
     where: { id: userId },
     select: { role: true, isGuest: true },
   });
-  if (!person || person.isGuest) return { status: 'not-found' };
+  return person && !person.isGuest ? person : null;
+}
+type Person = NonNullable<Awaited<ReturnType<typeof findPerson>>>;
+
+/** What the save may be about; read again after the locks. */
+async function decide(
+  db: Tx,
+  person: Person,
+  { userId, productId, variantId, name, confirmation, locale }: SaveRequest
+): Promise<Refusal | { status: 'free'; shared: boolean }> {
   const parent = await db.product.findFirst({
     where: { id: productId, ...visibleProductsWhere({ userId }) },
     select: { id: true, name: true, nameEn: true, nameEs: true, isGlobal: true },
   });
   if (!parent || (variantId && !(await ownVariant(db, { userId, productId, variantId })))) {
-    return { status: 'not-found' };
+    return NOT_FOUND;
   }
 
   const shared = !variantId && parent.isGlobal && person.role === 'ADMIN';
@@ -93,13 +100,16 @@ const ownVariant = (
   });
 
 /** The decision before the transaction: what it refuses is no attempt to save. */
-export const decideVariant = (save: SaveRequest) => decide(prisma, save);
+export async function decideVariant(save: SaveRequest) {
+  const person = await findPerson(prisma, save.userId);
+  return person ? decide(prisma, person, save) : NOT_FOUND;
+}
 
 /** Decides once more under the locks and writes. */
-export function saveVariant(save: SaveRequest) {
+export async function saveVariant(save: SaveRequest) {
   const { userId, productId, variantId, name, locale } = save;
-  return variantTransaction(save, async (tx) => {
-    const decision = await decide(tx, save);
+  const saved = await variantTransaction(save, async (tx, person) => {
+    const decision = await decide(tx, person, save);
     if (decision.status !== 'free') return decision;
     // One name in every language, so it is shown and found the same in each (FR-3).
     const names = { name, nameEn: name, nameEs: locale === 'es' ? name : null };
@@ -112,19 +122,21 @@ export function saveVariant(save: SaveRequest) {
         });
     return { status: 'saved' as const, variant: markVariant(variant, userId) };
   });
+  return saved ?? NOT_FOUND;
 }
 
 /** Whether the variant was there and own. Its items stay as the plain product. */
-export function deleteOwnVariant(target: {
+export async function deleteOwnVariant(target: {
   userId: string;
   productId: string;
   variantId: string;
 }): Promise<boolean> {
-  return variantTransaction(target, async (tx) => {
+  const deleted = await variantTransaction(target, async (tx) => {
     if (!(await ownVariant(tx, target))) return false;
     await tx.productVariant.delete({ where: { id: target.variantId } });
     return true;
   });
+  return deleted ?? false;
 }
 
 /**
@@ -132,22 +144,24 @@ export function deleteOwnVariant(target: {
  * ROW EXCLUSIVE is the mode of any ordinary write, so it stops nobody but meets the lock of a
  * catalogue tool here, before this transaction holds a row. Then the person as in an account
  * deletion, the creations of the same names, and the parent, which the product editor locks too.
- * `run` reads everything again, in statements that began after the last lock was given.
+ * Everything is read again in statements that began after the last lock was given: the person here,
+ * for all three writes, and the rest in `run`. Without a person nothing is written: null.
  */
 function variantTransaction<T>(
   { userId, productId }: { userId: string; productId: string },
-  run: (tx: Tx) => Promise<T>
-): Promise<T> {
+  run: (tx: Tx, person: Person) => Promise<T>
+): Promise<T | null> {
   return prisma.$transaction(
     async (tx) => {
       await tx.$executeRaw`SET LOCAL lock_timeout = '4s'`;
       await tx.$executeRaw`LOCK TABLE products, product_variants, items, variant_favorites,
         list_history_items, family_items IN ROW EXCLUSIVE MODE NOWAIT`;
-      const [person] = await tx.$queryRaw<{ role: string }[]>`
+      const [row] = await tx.$queryRaw<{ role: string }[]>`
         SELECT role FROM users WHERE id = ${userId} FOR KEY SHARE`;
-      if (person) await lockProductCreation(tx, { id: userId, role: person.role });
+      if (row) await lockProductCreation(tx, { id: userId, role: row.role });
       await tx.$queryRaw`SELECT id FROM products WHERE id = ${productId} FOR NO KEY UPDATE`;
-      return run(tx);
+      const person = await findPerson(tx, userId);
+      return person && run(tx, person);
     },
     // Longer than the three waits of the locks together. Every check needs a new snapshot.
     { isolationLevel: 'ReadCommitted', maxWait: 5_000, timeout: 20_000 }
