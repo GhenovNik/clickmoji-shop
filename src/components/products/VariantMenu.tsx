@@ -7,6 +7,7 @@ import type { Product } from '@/hooks/useProductSelection';
 import { localizedName, namePair, namesOf } from '@/lib/catalog-name';
 import { variantImageUrl } from '@/lib/product-image';
 import { productNameClassName } from './product-name';
+import { cn } from '@/lib/utils';
 import Modal, { ModalBody, ModalFooter } from '@/components/ui/Modal';
 import { ProductImage } from '@/components/ui/ProductImage';
 import { LocalizedName } from '@/components/ui/LocalizedName';
@@ -25,7 +26,7 @@ interface VariantMenuProps {
 }
 
 const ownButton =
-  'min-h-[44px] rounded-xl px-3 py-2 font-medium transition-colors focus-visible:outline-2';
+  'min-h-[44px] min-w-[44px] rounded-xl py-2 pr-6 text-left font-medium transition-colors focus-visible:outline-2';
 
 // The variants of one product (Honeycrisp for an apple). A bottom sheet on a phone, a dialog on
 // a wider screen. Picking a variant adds the product with it; a starred variant becomes a card
@@ -53,7 +54,7 @@ export default function VariantMenu({
       label={t('variantsTitle', { name: productName })}
       onClose={onClose}
       sheet
-      className="sm:max-w-md"
+      className={cn('sm:max-w-md', ownVariants.length > 0 && 'modal-panel-large-text')}
     >
       <div className="modal-header flex items-center justify-between">
         <h2 className="min-w-0 break-words text-lg font-bold text-gray-900">
@@ -91,7 +92,12 @@ export default function VariantMenu({
                     ${picked ? 'ring-4 ring-green-500' : 'ring-1 ring-gray-100 hover:shadow-lg'}
                   `}
                 >
-                  <div className="mx-auto mb-1 flex h-12 w-12 items-center justify-center overflow-hidden">
+                  <div
+                    className={cn(
+                      'mx-auto mb-1 flex h-12 w-12 items-center justify-center overflow-hidden',
+                      ownVariants.length > 0 && 'max-w-full'
+                    )}
+                  >
                     <ProductImage src={image} alt={name} size={48} className="h-12 w-12" />
                   </div>
                   <div className="flex h-[44px] items-center justify-center">
@@ -111,7 +117,7 @@ export default function VariantMenu({
                     onClick={() => onToggleFavorite(variant.id)}
                     title={starred ? t('removeFavorite') : t('addFavorite')}
                     className={`
-                      absolute -right-2 -top-2 flex h-7 w-7 items-center justify-center rounded-full
+                      absolute -right-2 -top-2 flex h-7 min-h-0! w-7 min-w-0! items-center justify-center rounded-full
                       shadow-lg transition-all
                       ${starred ? 'bg-yellow-400 hover:bg-yellow-500' : 'bg-white hover:bg-yellow-100'}
                     `}
@@ -135,11 +141,11 @@ export default function VariantMenu({
               {ownVariants.map((variant) => {
                 const name = localizedName(variant, locale);
                 return (
-                  <li key={variant.id} className="flex flex-wrap items-center gap-x-1 py-2">
+                  <li key={variant.id} className="flex flex-wrap py-2">
                     <LocalizedName
                       names={namesOf(variant)}
                       locale={locale}
-                      className="flex-[1_1_7rem]"
+                      className="basis-full"
                       primaryClassName="block wrap-long-words font-medium text-gray-900"
                     />
                     {onRename && (
@@ -147,7 +153,7 @@ export default function VariantMenu({
                         type="button"
                         aria-label={tOwn('renameNamed', { name })}
                         onClick={() => onRename(variant)}
-                        className={`${ownButton} text-gray-700 hover:bg-gray-50`}
+                        className={`${ownButton} text-gray-700 hover:text-gray-900`}
                       >
                         {tOwn('rename')}
                       </button>
@@ -156,7 +162,7 @@ export default function VariantMenu({
                       type="button"
                       aria-label={tOwn('deleteNamed', { name })}
                       onClick={() => onDelete?.(variant)}
-                      className={`${ownButton} text-red-700 hover:bg-red-50`}
+                      className={`${ownButton} text-red-700 hover:text-red-800`}
                     >
                       {tCommon('delete')}
                     </button>

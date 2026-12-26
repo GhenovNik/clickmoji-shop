@@ -19,7 +19,7 @@ export function ProductCardList({
   const locale = useLocale();
   if (cards.length === 0) return null;
   return (
-    <ul aria-label={label} className="space-y-2">
+    <ul aria-label={label} className="space-y-2 hyphens-manual">
       {cards.map((card) => {
         const imageUrl = cardImageUrl(card, locale);
         return (

@@ -99,6 +99,20 @@ GUEST_E2E_DATABASE_URL=postgresql://postgres@127.0.0.1:55432/clickmoji_guest_tes
 purpose. `GUEST_E2E_REUSE_SERVER=1` keeps servers that already run. The ordinary run and CI skip `tests/e2e/guest.spec.ts`. The
 database tests are `src/app/api/guest-one-list.integration.test.ts` (`INTEGRATION_DATABASE_URL`).
 
+The screens of the own variants have one more run of this kind: a production build served with the switch on (port 3217)
+and off (port 3218), a real database, Chromium and WebKit, a phone and a wide screen:
+
+```bash
+OWN_VARIANTS_E2E_DATABASE_URL=postgresql://postgres@127.0.0.1:55432/clickmoji_own_variants_test \
+  npx playwright test --config playwright.own-variants.config.ts
+```
+
+Give it a migrated database without a catalogue: it adds its own small one. `--project phone-webkit` runs one of the four
+projects. `OWN_VARIANTS_E2E_SHOTS` and `OWN_VARIANTS_E2E_VIDEO` name folders for the pictures and the recordings; record with
+`-g "recorded:"`. `OWN_VARIANTS_E2E_REUSE_SERVER=1` keeps servers that already run. A long press and a scroll are real touches
+in Chromium; WebKit has none for tests, so there the test sends the events of a finger, and the menu of Safari itself needs
+a real iPhone. The ordinary run and CI skip `tests/e2e/own-variants.spec.ts`.
+
 When bundled Chromium is unavailable locally, use an installed Chrome binary:
 
 ```bash
@@ -317,6 +331,8 @@ so the user needs `CREATEDB`, and nobody may be connected to the copied database
 - `src/lib/own-variants-second-read.integration.test.ts`: what changes its visibility between two reads of one answer;
 - `src/lib/own-variants-account.integration.test.ts`: the deletion of the owner, who is in a family;
 - `src/lib/own-variants-switch.integration.test.ts`: the switch and `npm run check:own-variants`.
+
+The screens without a server and a browser: `src/app/own-variant-screens.test.tsx`.
 
 Without a database: `src/lib/own-variants-source.test.ts` refuses every place that reads or writes variants until it is
 entered in one of its two lists, `src/test/own-database.test.ts` keeps the suites above on databases of their own, and

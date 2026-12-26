@@ -282,7 +282,7 @@ export default function AddProductModal({
       </div>
 
       {onPickParent && (
-        <div className="modal-body shrink-0 pt-0">
+        <div className="modal-body min-h-0! shrink-0 pt-0">
           <div
             role="group"
             aria-label={t('ownVariants.kindLabel')}
