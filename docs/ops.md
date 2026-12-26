@@ -627,7 +627,7 @@ Expired drafts, a deleted account with all its rows, a raised cost and new calls
    - Branch A from Production. Apply the migration to it from the merged commit, with the owner URL of A:
      `DATABASE_URL="$A_URL" npx prisma migrate deploy`. `paid_ai_here "$A_URL"` prints `paid AI: opened for this database`. That is right:
      the migration opens the database in which it runs, and here this is A.
-   - Branch B from A. Its identity must be another one, and it must refuse:
+   - Branch B from A. Its identity must be another one, and it must refuse the role of the site (`RUNTIME_ROLE`):
 
      ```sh
      # trial of the migration
@@ -1454,6 +1454,9 @@ it prints any row, the barrier is not independent and the cutover is held. Reope
 before closing, and the effective grants must then equal the snapshot taken before closing. The barrier does not stop the
 other writers (see _Fence production_).
 
+**When the site connects as the owner, as in Production now, this is no barrier**, even if `closed` is printed: an owner can always give
+itself the rights back. The checks of _Runtime role on the target_ then stop the recovery, and the curator decides before any switch.
+
 ```sh
 export RUNTIME_ROLE='<runtime-role>'
 BARRIER_PSQL='psql -X -q -A -t -v ON_ERROR_STOP=1 -v role="$RUNTIME_ROLE" -f -'
@@ -1681,7 +1684,8 @@ asks: `image_ai_call_place` names in `openedFor` the one database in which it is
 **Never restore over the live database**: it would keep its identity, so nothing would be closed, and calls that were paid since the copy
 would be forgotten.
 
-The commands need the functions of _Shell and prerequisites_ and the owner URL; the two checks need `RUNTIME_ROLE` too.
+The commands need the functions of _Shell and prerequisites_ and the owner URL; the two checks need `RUNTIME_ROLE` too:
+`export RUNTIME_ROLE='<role>'` with the role in the `DATABASE_URL` of the site, also when that is the owner itself.
 
 - `paid_ai_stop` closes paid AI in a database: after a restore that is in doubt, and for any other doubt, Production included.
 - `paid_ai_allow` opens it. **Only the curator runs it, only after the operator said yes to this very restore**, with the link to that
@@ -1699,7 +1703,9 @@ The commands need the functions of _Shell and prerequisites_ and the owner URL; 
 - `paid_ai_refused` proves the refusal as the role of the site, without a call of a provider, for each way to write a reservation apart: a new
   row for a month that is proven absent, a change of a row that is proven present, and the statement of the site, which does either. It gives
   itself the rights, and a row of the present month with zero amounts when there is none, inside a transaction that is always undone. So the
-  write barrier stays closed and nothing is left. Anything else than the refusal of the place in each of the three is not a proof.
+  write barrier stays closed and nothing is left. When the site connects as the owner that runs the check, only the membership is left out,
+  and the proof is the same. The last line names the role that was checked. Anything else than the refusal of the place in each of the
+  three is not a proof.
 
 ```sh
 # paid AI commands
@@ -1712,7 +1718,15 @@ paid_ai_stop() {
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 LOCK TABLE public.ai_monthly_budgets IN SHARE ROW EXCLUSIVE MODE;
+-- An owner behind its own closed write barrier gives itself the one right for this change and takes it back.
+SELECT NOT has_table_privilege('public.image_ai_call_place', 'UPDATE') AS barred \gset
+\if :barred
+GRANT UPDATE ON public.image_ai_call_place TO CURRENT_USER;
+\endif
 UPDATE public.image_ai_call_place SET "openedFor" = NULL, "updatedAt" = timezone('UTC', clock_timestamp()) WHERE id = 1;
+\if :barred
+REVOKE UPDATE ON public.image_ai_call_place FROM CURRENT_USER;
+\endif
 COMMIT;
 SELECT 'paid AI: stopped' WHERE NOT EXISTS (SELECT FROM public.image_ai_call_place WHERE "openedFor" IS NOT NULL);
 SQL
@@ -1763,12 +1777,18 @@ paid_ai_refused() {
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 LOCK TABLE public.ai_monthly_budgets IN SHARE ROW EXCLUSIVE MODE;
+-- The site may connect as this very role: a role cannot be granted to itself, and needs no membership.
+SELECT :'role' <> CURRENT_USER AS another_role \gset
+\if :another_role
+GRANT :"role" TO CURRENT_USER WITH SET TRUE;
+\endif
+-- Before the first INSERT: behind a closed write barrier an owner has no right to write either.
+GRANT SELECT, INSERT, UPDATE ON public.ai_monthly_budgets TO :"role";
 -- The present month is there now, also in an old or an empty copy. Zero amounts reserve nothing.
 INSERT INTO public.ai_monthly_budgets ("monthStart") VALUES (date_trunc('month', timezone('UTC', now())))
 ON CONFLICT ("monthStart") DO NOTHING;
-GRANT :"role" TO CURRENT_USER WITH SET TRUE;
-GRANT SELECT, INSERT, UPDATE ON public.ai_monthly_budgets TO :"role";
 SET LOCAL ROLE :"role";
+SELECT CURRENT_USER AS checked_role \gset
 DO $refused$
 DECLARE
   present timestamp := date_trunc('month', timezone('UTC', now()));
@@ -1805,7 +1825,7 @@ BEGIN
 END
 $refused$;
 ROLLBACK;
-SELECT 'paid AI: refused to ' || :'role';
+SELECT 'paid AI: refused to ' || :'checked_role';
 SQL
 }
 
@@ -2044,7 +2064,8 @@ Without one of these decisions, the switch does not happen. This is a question f
 
 The site must reach the target as the runtime role, never as the owner role. The runtime role is created on the target
 by the operator with the provider's own method, and its password is set without echo. Its privileges must match
-production's, across all user schemas (not only `public`), and it must own nothing.
+production's, across all user schemas (not only `public`), and it must own nothing. While the site of Production connects as
+the owner, `ownership: none` is not printed and the attributes below are not all `f`: stop here, the curator decides before a switch.
 
 ```sh
 # The same GRANTS_SQL and OWNERSHIP_SQL run on production and on the target (owner role): the outputs must be identical,
