@@ -22,6 +22,7 @@ import {
   type StoredPicture,
   type Uploader,
 } from '../../src/lib/services/emoji-batch-import';
+import { OperatorError } from '../../src/lib/operator-error';
 
 /**
  * An approved emoji import plan (AGE-2039). The preview of `scripts/emoji-import.ts --check-catalog
@@ -35,7 +36,7 @@ import {
  */
 export const IMPORT_PLAN_KIND = 'emoji-import-expected-plan';
 
-export class ImportPlanError extends Error {
+export class ImportPlanError extends OperatorError {
   constructor(message: string) {
     super(message);
     this.name = 'ImportPlanError';

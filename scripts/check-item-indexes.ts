@@ -1,11 +1,12 @@
 import 'dotenv/config';
-import { PrismaClient } from '@prisma/client';
-import { createPrismaPgAdapter } from '../src/lib/prisma-adapter';
+import type { PrismaClient } from '@prisma/client';
 import { itemIndexDrift, type ItemIndex } from '../src/lib/item-indexes';
+import { closeDatabase, openDatabase } from './lib/database-script';
 
 // Read-only on purpose: detecting drift must never silently repair a database.
-const db = new PrismaClient({ adapter: createPrismaPgAdapter() });
+let db: PrismaClient | undefined;
 try {
+  db = await openDatabase();
   const indexes = await db.$transaction(async (tx) => {
     await tx.$executeRaw`SET TRANSACTION READ ONLY`;
     return tx.$queryRaw<ItemIndex[]>`
@@ -35,5 +36,5 @@ try {
   console.error('Could not inspect Item indexes; check database access and schema.');
   process.exitCode = 1;
 } finally {
-  await db.$disconnect();
+  await closeDatabase('Item indexes:', db);
 }

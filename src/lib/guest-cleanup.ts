@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { guestMilestoneLockKey, SHARED_MILESTONE_TYPES } from '@/lib/funnel';
+import { OperatorError } from '@/lib/operator-error';
 import { forgetPersonalPictures } from '@/lib/personal-picture-rows';
 import { prisma } from '@/lib/prisma';
 
@@ -47,19 +48,19 @@ export function resolveGuestInactiveDays(raw?: string | number | null): number {
 
   if (typeof raw === 'number') {
     if (!Number.isInteger(raw) || raw < 1) {
-      throw new Error(`Invalid guest inactive days threshold: ${raw}`);
+      throw new OperatorError(`Invalid guest inactive days threshold: ${raw}`);
     }
     return raw;
   }
 
   const trimmed = raw.trim();
   if (!/^[1-9]\d*$/.test(trimmed)) {
-    throw new Error(`Invalid guest inactive days threshold: "${trimmed}"`);
+    throw new OperatorError(`Invalid guest inactive days threshold: "${trimmed}"`);
   }
 
   const parsed = Number(trimmed);
   if (!Number.isSafeInteger(parsed) || parsed < 1) {
-    throw new Error(`Invalid guest inactive days threshold: "${trimmed}"`);
+    throw new OperatorError(`Invalid guest inactive days threshold: "${trimmed}"`);
   }
 
   return parsed;
@@ -262,10 +263,10 @@ export async function cleanupInactiveGuests({
 } = {}): Promise<GuestCleanupResult> {
   const days = resolveGuestInactiveDays(inactiveDays);
   if (!Number.isInteger(batchSize) || batchSize < 1) {
-    throw new Error(`Invalid guest cleanup batch size: ${batchSize}`);
+    throw new OperatorError(`Invalid guest cleanup batch size: ${batchSize}`);
   }
   if (!(now instanceof Date) || Number.isNaN(now.getTime())) {
-    throw new Error('Invalid reference timestamp for guest cleanup');
+    throw new OperatorError('Invalid reference timestamp for guest cleanup');
   }
 
   const cutoff = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
@@ -302,7 +303,7 @@ export async function cleanupInactiveGuests({
       });
       // Every locked donor must go, or milestones would be moved to a guest that stays.
       if (deleted.count !== donorIds.length) {
-        throw new Error(
+        throw new OperatorError(
           `Guest cleanup batch changed under its lock: ${deleted.count} of ${donorIds.length} deleted; batch rolled back`
         );
       }

@@ -5,7 +5,9 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { PrismaClient } from '@prisma/client';
+import { OperatorError } from '../src/lib/operator-error';
 import { createPrismaPgAdapter } from '../src/lib/prisma-adapter';
+import { closeDatabase } from './lib/database-script';
 import {
   applySections,
   describePlan,
@@ -458,7 +460,11 @@ async function main() {
 // Anything else is reduced to its class name: a driver message can echo connection settings.
 function failureMessage(error: unknown): string {
   if (error instanceof OperatorGuardError || error instanceof CliUsageError) return error.message;
-  if (error instanceof SectionConflictError || error instanceof PlanChangedError) {
+  if (
+    error instanceof SectionConflictError ||
+    error instanceof PlanChangedError ||
+    error instanceof OperatorError
+  ) {
     return error.message;
   }
   return `unexpected ${error instanceof Error ? error.name : 'non-error'} (details withheld)`;
@@ -471,7 +477,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       process.exitCode =
         error instanceof OperatorGuardError || error instanceof CliUsageError ? 2 : 1;
     })
-    .finally(async () => {
-      await client?.$disconnect();
-    });
+    .finally(() => closeDatabase('DB categories error:', client));
 }

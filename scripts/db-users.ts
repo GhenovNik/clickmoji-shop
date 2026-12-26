@@ -1,10 +1,8 @@
-import { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
-import { createPrismaPgAdapter } from '../src/lib/prisma-adapter';
+import { openDatabase, runDatabaseScript } from './lib/database-script';
 
-const prisma = new PrismaClient({
-  adapter: createPrismaPgAdapter(),
-});
+let prisma: PrismaClient;
 
 type Command = 'verify-users' | 'create-admin' | 'create-test-user' | 'check-db';
 
@@ -146,6 +144,7 @@ async function main() {
     usage();
     process.exit(command ? 1 : 0);
   }
+  prisma = await openDatabase();
 
   if (command === 'verify-users') {
     await verifyUsers();
@@ -158,11 +157,4 @@ async function main() {
   }
 }
 
-main()
-  .catch((error) => {
-    console.error('DB users error:', error);
-    process.exit(1);
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+void runDatabaseScript('DB users error:', main);

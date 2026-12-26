@@ -1,7 +1,6 @@
 import 'dotenv/config';
-import { PrismaClient } from '@prisma/client';
-import { createPrismaPgAdapter } from '../src/lib/prisma-adapter';
 import { applyCatalogCleanup, CATALOG_CLEANUP_PLAN } from '../src/lib/services/catalog-cleanup';
+import { openDatabase, runDatabaseScript } from './lib/database-script';
 
 // Merges duplicate products, turns a few products into variants, moves misfiled products and
 // fixes English typos (src/lib/services/catalog-cleanup.ts). Without --apply everything runs in a
@@ -11,13 +10,13 @@ import { applyCatalogCleanup, CATALOG_CLEANUP_PLAN } from '../src/lib/services/c
 // (dry runs too); normal reads continue, writes wait or fail their lock timeout. Stale post-cleanup
 // references fail their FK, including history, whose snapshot fields are never deleted.
 
-const prisma = new PrismaClient({ adapter: createPrismaPgAdapter() });
 const apply = process.argv.includes('--apply');
 
 class DryRun extends Error {}
 
 async function main() {
   console.log(apply ? 'Applying catalogue cleanup\n' : 'Dry run (rolled back), use --apply\n');
+  const prisma = await openDatabase();
   try {
     await prisma.$transaction(
       async (tx) => {
@@ -33,9 +32,4 @@ async function main() {
   }
 }
 
-main()
-  .catch((error) => {
-    console.error(error);
-    process.exitCode = 1;
-  })
-  .finally(() => prisma.$disconnect());
+void runDatabaseScript('Catalogue cleanup failed:', main);

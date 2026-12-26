@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { PrismaClient } from '@prisma/client';
+import { closeDatabase, openDatabase, runDatabaseScript } from './lib/database-script';
 import { applyAge1919 } from './lib/age-1919-apply';
 import { AGE1919_BATCHES, AGE1919_DIR, stopAge1919 } from './lib/age-1919-categories';
 import { SafeOperationalError, safeErrorTag } from '../src/lib/services/catalog-image-http';
@@ -15,6 +15,7 @@ import {
   parseDetailThreshold,
   type StyleRefSample,
 } from '../src/lib/services/emoji-detail';
+import { OperatorError } from '../src/lib/operator-error';
 import { assertOutputsSeparate, canonicalPath, isPathInside } from '../src/lib/services/safe-paths';
 import {
   applyBoundCells,
@@ -331,12 +332,7 @@ function plannedOutputNames(batches: ManifestBatch[]) {
   return names;
 }
 
-// Opens the catalogue only when the operator asked for it (C6 reconciliation or --apply).
-async function openCatalog(dsn?: string): Promise<PrismaClient> {
-  const prismaModule = await import('@prisma/client');
-  const { createPrismaPgAdapter } = await import('../src/lib/prisma-adapter');
-  return new prismaModule.PrismaClient({ adapter: createPrismaPgAdapter(dsn) });
-}
+const FAILED = 'Emoji import failed:';
 
 export async function main() {
   const options = parseImportArgs(process.argv.slice(2));
@@ -424,7 +420,7 @@ export async function main() {
         authPath: expandHome(authPath),
         files: batchFilesById,
         replay: options.has('--age-1919-replay'),
-        openCatalog,
+        openCatalog: openDatabase,
       });
     } catch (error) {
       if (error instanceof SafeOperationalError) throw error;
@@ -482,7 +478,8 @@ export async function main() {
     );
   }
   const styleRefs = await loadStyleRefs(styleRefsDir);
-  const prisma = checkCatalog ? await openCatalog() : null;
+  // Only when the operator asked for it (C6 reconciliation or --apply).
+  const prisma = checkCatalog ? await openDatabase() : null;
   try {
     if (!checkCatalog && process.env.DATABASE_URL) {
       console.log(
@@ -622,7 +619,7 @@ export async function main() {
     // the first upload or database write.
     if (bindPlan && ledger) {
       if (missing.length > 0 || planned.length !== targets.length) {
-        throw new Error(
+        throw new OperatorError(
           'The plan is incomplete (missing pictures or cells without a catalogue plan); nothing was uploaded or written.'
         );
       }
@@ -647,7 +644,7 @@ export async function main() {
       ({ cell, product }) => requiresLink(cell) && !boundToId(cell, product)
     );
     if (apply && staleIds.length > 0) {
-      throw new Error(
+      throw new OperatorError(
         `--apply остановлен до загрузок: ${staleIds.length} цел(ь/и) с productId или обновлением без id не совпадают с каталогом (см. «Не найдено» выше): ${staleIds.map(({ cell }) => cell.name).join(', ')}`
       );
     }
@@ -709,13 +706,10 @@ export async function main() {
       console.log('Nothing applied.');
     }
   } finally {
-    await prisma?.$disconnect();
+    await closeDatabase(FAILED, prisma);
   }
 }
 
 if (process.argv[1]?.endsWith('emoji-import.ts')) {
-  main().catch((error) => {
-    console.error(error);
-    process.exit(1);
-  });
+  void runDatabaseScript(FAILED, main);
 }

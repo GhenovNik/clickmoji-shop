@@ -16,11 +16,11 @@ import {
   loadLegacyRussianTargets,
   parseCliArgs,
   planLegacyRussianLocales,
-  sanitizeDatabaseErrorMessage,
   type LibraryDbReader,
   type LibraryRow,
   type LibraryTxClient,
 } from './emoji-legacy-ru-locales';
+import { withoutDatabaseUrl } from '../operator-error';
 
 const REPO_ROOT = process.cwd();
 const TSX_CLI = resolve(REPO_ROOT, 'node_modules/tsx/dist/cli.mjs');
@@ -694,9 +694,7 @@ describe('CLI entrypoint safety & offline postgres runner', () => {
 
   it('redacts connection strings in sanitized error messages', () => {
     expect(
-      sanitizeDatabaseErrorMessage(
-        'Failed connecting to postgresql://user:secret@127.0.0.1:5432/db'
-      )
+      withoutDatabaseUrl('Failed connecting to postgresql://user:secret@127.0.0.1:5432/db')
     ).toBe('Failed connecting to [redacted-database-url]');
   });
 

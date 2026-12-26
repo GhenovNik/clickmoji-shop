@@ -1,6 +1,7 @@
 import { UTApi } from 'uploadthing/server';
 import type { Locale } from '@/i18n/config';
 import { AI_INPUT_LIMITS, AiInputTooLargeError } from '@/lib/ai-input-validation';
+import { OperatorError } from '@/lib/operator-error';
 import {
   generateWithGoogleImage,
   generateWithOpenAI,
@@ -97,12 +98,12 @@ export async function uploadNormalizedEmojiImage({
   const uploadResult = await utapi.uploadFiles(file);
 
   if (!uploadResult || uploadResult.error) {
-    throw new Error('Failed to upload image to storage');
+    throw new OperatorError('Failed to upload image to storage');
   }
 
   const imageUrl = uploadResult.data?.url;
   if (!imageUrl) {
-    throw new Error('Upload succeeded but no URL returned');
+    throw new OperatorError('Upload succeeded but no URL returned');
   }
 
   return {

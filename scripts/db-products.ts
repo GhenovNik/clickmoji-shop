@@ -1,15 +1,14 @@
-import { type Prisma, PrismaClient } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { personalPicturePath } from '../src/lib/personal-picture-path';
-import { createPrismaPgAdapter } from '../src/lib/prisma-adapter';
+import { logFailure } from '../src/lib/log-failure';
 import { runMonthlyBudgetedTextAiCall } from '../src/lib/text-ai-call';
 import { generateGoogleText } from '../src/lib/services/google-text-generation';
 import { textAiErrorCode } from '../src/lib/services/text-ai-errors';
+import { openDatabase, runDatabaseScript } from './lib/database-script';
 
-const prisma = new PrismaClient({
-  adapter: createPrismaPgAdapter(),
-});
+let prisma: PrismaClient;
 
 type Command = 'reassign' | 'remove-duplicate-products' | 'import';
 
@@ -306,7 +305,7 @@ Respond ONLY with valid JSON array in this exact format:
       console.log(`  ✅ ${emojiDisplay} ${product.nameRu} (${product.nameEn}) → ${category.name}`);
       successCount++;
     } catch (error) {
-      console.error(`  ❌ Failed to create "${product.nameRu}":`, error);
+      logFailure(`  ❌ Failed to create "${product.nameRu}":`, error);
       skipCount++;
     }
   }
@@ -325,6 +324,7 @@ async function main() {
     usage();
     process.exit(command ? 1 : 0);
   }
+  prisma = await openDatabase();
 
   if (command === 'reassign') {
     await reassignProducts();
@@ -335,11 +335,9 @@ async function main() {
   }
 }
 
-main()
-  .catch((error) => {
-    console.error('DB products error:', textAiErrorCode(error));
-    process.exit(1);
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+void runDatabaseScript('DB products error:', main, (what, error) => {
+  // `import` also calls Google, whose failures have codes of ours.
+  const code = textAiErrorCode(error);
+  if (code === 'UNKNOWN') logFailure(what, error);
+  else console.error(what, code);
+});

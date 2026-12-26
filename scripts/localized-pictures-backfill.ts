@@ -1,10 +1,8 @@
-import { PrismaClient } from '@prisma/client';
-import { createPrismaPgAdapter } from '../src/lib/prisma-adapter';
+import { openDatabase, runDatabaseScript } from './lib/database-script';
 import {
   applyBackfill,
   formatCounts,
   planBackfill,
-  sanitizeBackfillError,
   totalsOf,
   type BackfillPlan,
 } from './lib/localized-pictures-backfill';
@@ -78,21 +76,14 @@ async function main() {
     throw new Error('DATABASE_URL is not set in the environment');
   }
 
-  const prisma = new PrismaClient({ adapter: createPrismaPgAdapter() });
-  try {
-    if (apply) {
-      const result = await applyBackfill(prisma);
-      printPlan(result.plan, 'APPLY', result.appliedWrites);
-    } else {
-      const plan = await planBackfill(prisma);
-      printPlan(plan, 'DRY-RUN');
-    }
-  } finally {
-    await prisma.$disconnect();
+  const prisma = await openDatabase();
+  if (apply) {
+    const result = await applyBackfill(prisma);
+    printPlan(result.plan, 'APPLY', result.appliedWrites);
+  } else {
+    const plan = await planBackfill(prisma);
+    printPlan(plan, 'DRY-RUN');
   }
 }
 
-main().catch((error: unknown) => {
-  console.error(`localized-pictures-backfill failed: ${sanitizeBackfillError(error)}`);
-  process.exitCode = 1;
-});
+void runDatabaseScript('localized-pictures-backfill failed:', main);

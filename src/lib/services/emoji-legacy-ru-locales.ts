@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { PrismaClient } from '@prisma/client';
+import { OperatorError } from '../operator-error';
 import type { BatchKind, ManifestBatch } from './emoji-batch-import';
 
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
@@ -438,7 +439,7 @@ export async function planLegacyRussianLocales(
   targets: LegacyRussianTarget[]
 ): Promise<LegacyRussianPlan> {
   if (targets.length === 0) {
-    throw new Error('Targets list must not be empty');
+    throw new OperatorError('Targets list must not be empty');
   }
 
   assertApprovedLegacyRussianTargets(targets);
@@ -463,7 +464,7 @@ export async function planLegacyRussianLocales(
 
   const missingRefs = refs.filter((ref) => !bySourceRef.has(ref));
   if (missingRefs.length > 0) {
-    throw new Error(`Missing library item(s) for sourceRef: ${missingRefs.join(', ')}`);
+    throw new OperatorError(`Missing library item(s) for sourceRef: ${missingRefs.join(', ')}`);
   }
 
   const candidateGroupKeys = [
@@ -505,7 +506,7 @@ export async function planLegacyRussianLocales(
   for (const target of targets) {
     const ruRow = bySourceRef.get(target.ref)!;
     if (ruRow.locale !== null && ruRow.locale !== 'ru') {
-      throw new Error(
+      throw new OperatorError(
         `Unexpected locale "${ruRow.locale}" for ${target.ref} (${ruRow.id}); expected null or "ru"`
       );
     }
@@ -514,12 +515,12 @@ export async function planLegacyRussianLocales(
     const refTwin = bySourceRef.get(enRef) ?? null;
     if (refTwin) {
       if (refTwin.id === ruRow.id) {
-        throw new Error(
+        throw new OperatorError(
           `Invalid library state: ${enRef} resolves to the same row as ${target.ref}`
         );
       }
       if (refTwin.locale !== 'en') {
-        throw new Error(
+        throw new OperatorError(
           `Unexpected locale "${refTwin.locale}" for English twin ${enRef} (${refTwin.id}); expected "en"`
         );
       }
@@ -532,19 +533,19 @@ export async function planLegacyRussianLocales(
 
     const nonEnglishSibling = groupSiblings.find((row) => row.locale !== 'en');
     if (nonEnglishSibling) {
-      throw new Error(
+      throw new OperatorError(
         `Unexpected non-English sibling (${nonEnglishSibling.id}, locale=${nonEnglishSibling.locale}) sharing groupKey "${ruGroupKey}" with ${target.ref}`
       );
     }
     if (groupSiblings.length > 1) {
-      throw new Error(
+      throw new OperatorError(
         `Ambiguous English versions (${groupSiblings.length}) sharing groupKey "${ruGroupKey}" for ${target.ref}`
       );
     }
 
     const groupTwin = groupSiblings[0] ?? null;
     if (refTwin && groupTwin && refTwin.id !== groupTwin.id) {
-      throw new Error(
+      throw new OperatorError(
         `Ambiguous English versions for ${target.ref}: ${enRef} (${refTwin.id}) conflicts with groupKey "${ruGroupKey}" sibling (${groupTwin.id})`
       );
     }
@@ -578,7 +579,7 @@ export async function planLegacyRussianLocales(
 
     const priorTarget = claimedEnIds.get(enRow.id);
     if (priorTarget) {
-      throw new Error(
+      throw new OperatorError(
         `English library item ${enRow.id} matched multiple legacy targets (${priorTarget} and ${target.ref})`
       );
     }
@@ -590,7 +591,7 @@ export async function planLegacyRussianLocales(
 
     const priorGroupOwner = claimedGroupKeys.get(targetGroupKey);
     if (priorGroupOwner) {
-      throw new Error(
+      throw new OperatorError(
         `Group key "${targetGroupKey}" collides across legacy targets (${priorGroupOwner} and ${target.ref})`
       );
     }
@@ -600,7 +601,7 @@ export async function planLegacyRussianLocales(
       (row) => row.id !== ruRow.id && row.id !== enRow.id
     );
     if (conflictingRow) {
-      throw new Error(
+      throw new OperatorError(
         `Group key "${targetGroupKey}" for ${target.ref} is already used by another library item (${conflictingRow.id})`
       );
     }
@@ -657,7 +658,7 @@ export async function applyLegacyRussianLocalesInTx(
   }
   const totalLibraryCountAfter = await tx.emojiLibraryItem.count();
   if (totalLibraryCountAfter !== plan.totalLibraryCount) {
-    throw new Error(
+    throw new OperatorError(
       `Library row count changed unexpectedly (${plan.totalLibraryCount} -> ${totalLibraryCountAfter})`
     );
   }
@@ -705,8 +706,4 @@ export function parseCliArgs(argv: string[]): CliOptions {
   }
 
   return { apply, help, manifestPath, candidatesPath };
-}
-
-export function sanitizeDatabaseErrorMessage(message: string): string {
-  return message.replace(/postgres(?:ql)?:\/\/\S+/gi, '[redacted-database-url]');
 }

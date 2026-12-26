@@ -3,6 +3,7 @@ export { parseSafeHttpUrl } from '../http-url';
 import sharp from 'sharp';
 import { matchRemotePattern } from 'next/dist/shared/lib/match-remote-pattern';
 import nextConfig from '../../../next.config';
+import { OperatorError } from '../operator-error';
 
 export const DEFAULT_HTTP_TIMEOUT_MS = 15_000;
 export const DEFAULT_HTTP_CONCURRENCY = 12;
@@ -554,7 +555,7 @@ export function safeErrorTag(error: unknown): string {
 /**
  * Operational error whose code and safe summary never embed credentials, URLs, or row data.
  */
-export class SafeOperationalError extends Error {
+export class SafeOperationalError extends OperatorError {
   readonly code: string;
 
   constructor(code: string, safeMessage: string) {
