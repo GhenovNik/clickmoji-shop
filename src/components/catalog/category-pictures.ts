@@ -18,6 +18,10 @@ import GrainsPasta from '../../../docs/emoji-batches/age-1919/normalized/batch-a
 import NutsDriedFruits from '../../../docs/emoji-batches/age-1919/normalized/batch-age-1919-categories-002-8.webp';
 import OilsSauces from '../../../docs/emoji-batches/age-1919/normalized/batch-age-1919-categories-002-9.webp';
 import FishSeafood from '../../../docs/emoji-batches/age-1919/normalized/batch-age-1919-categories-003-1.webp';
+import Automotive from '../../../docs/emoji-batches/age-2039-sections/normalized/batch-age-2039-sections-001-1.webp';
+import GardenYard from '../../../docs/emoji-batches/age-2039-sections/normalized/batch-age-2039-sections-001-2.webp';
+import HolidaysParties from '../../../docs/emoji-batches/age-2039-sections/normalized/batch-age-2039-sections-001-3.webp';
+import SportsFitness from '../../../docs/emoji-batches/age-2039-sections/normalized/batch-age-2039-sections-001-4.webp';
 
 // Use the catalogue field, independent of display language, order and database IDs.
 const pictures = new Map([
@@ -40,6 +44,10 @@ const pictures = new Map([
   ['Nuts & Dried Fruits', NutsDriedFruits],
   ['Oils & Sauces', OilsSauces],
   ['Fish & Seafood', FishSeafood],
+  ['Automotive', Automotive],
+  ['Garden & Yard', GardenYard],
+  ['Holidays & Parties', HolidaysParties],
+  ['Sports & Fitness', SportsFitness],
 ]);
 
 export function categoryPicture(nameEn?: string | null) {
