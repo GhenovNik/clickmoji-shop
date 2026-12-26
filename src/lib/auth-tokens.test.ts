@@ -142,4 +142,14 @@ describe('email verification recovery contract', () => {
       where: { email, token: { in: expect.arrayContaining([legacyDigest]) } },
     });
   });
+
+  it('refuses an address that is too long before any database work', async () => {
+    db.tx.$queryRaw.mockClear();
+    const long = `${'a'.repeat(243)}@example.com`;
+    expect(await consumeEmailVerificationToken(long, fixtureToken)).toEqual({
+      success: false,
+      reason: 'invalid',
+    });
+    expect(db.tx.$queryRaw).not.toHaveBeenCalled();
+  });
 });

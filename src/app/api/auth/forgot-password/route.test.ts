@@ -154,4 +154,18 @@ describe('POST /api/auth/forgot-password', () => {
     expect(await response.json()).toEqual({ error: 'Could not send the email' });
     expect(doubles.resendSend).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['255 characters', `${'a'.repeat(243)}@example.com`],
+    ['a very long hostile string', `!@!.${'!.'.repeat(20_000)}@`],
+  ])('answers an address of %s as any invalid one, at once', async (_name, email) => {
+    const known = await forgot('not-an-address', { cookie: 'NEXT_LOCALE=en' });
+    const started = performance.now();
+    const response = await forgot(email, { cookie: 'NEXT_LOCALE=en' });
+    expect(performance.now() - started).toBeLessThan(200);
+    expect(response.status).toBe(known.status);
+    expect(await response.json()).toEqual(await known.json());
+    expect(doubles.createPasswordResetToken).not.toHaveBeenCalled();
+    expect(doubles.resendSend).not.toHaveBeenCalled();
+  });
 });
