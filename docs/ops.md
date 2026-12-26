@@ -2477,7 +2477,7 @@ function of Vercel runs for 30 minutes at the longest, whatever its settings are
 ```sh
 # own variants condition 1
 (
-  PR=280
+  PR=282
   REPOSITORY=GhenovNik/clickmoji-shop
   SITE=clickmoji-shop.vercel.app
   no() { echo "NO: $1"; exit 1; }
@@ -2574,7 +2574,7 @@ the line with `for` every other checkout from which tools are run, and run it on
 ```sh
 # own variants condition 3
 (
-  PR=280
+  PR=282
   REPOSITORY=GhenovNik/clickmoji-shop
   no() { echo "NO: $1"; exit 1; }
   merge=$(gh pr view "$PR" --repo "$REPOSITORY" --json mergeCommit -q .mergeCommit.oid) &&
