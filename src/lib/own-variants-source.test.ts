@@ -183,11 +183,13 @@ export function variantUses(file: string, text: string): { use: string; ruled: b
 type Uses = Record<string, number>;
 type Register = Record<string, Uses>;
 
+type FileUses = [file: string, uses: ReturnType<typeof variantUses>];
+
 /** The places of these files as a register writes them: file, use, number. */
-function placesOf(files: [file: string, text: string][], ruled: boolean): Register {
+function placesOf(files: FileUses[], ruled: boolean): Register {
   const places: Register = {};
-  for (const [file, text] of files) {
-    for (const one of variantUses(file, text)) {
+  for (const [file, found] of files) {
+    for (const one of found) {
       if (one.ruled !== ruled) continue;
       const uses = (places[file] ??= {});
       uses[one.use] = (uses[one.use] ?? 0) + 1;
@@ -207,7 +209,10 @@ const sources = execFileSync(
   .filter((file) => !/\.test\.tsx?$|^src\/test\//.test(file));
 
 describe('every query of the variants names whose variants it means (AC-10)', () => {
-  const files = sources.map((file): [string, string] => [file, readFileSync(file, 'utf8')]);
+  const files = sources.map((file): FileUses => [
+    file,
+    variantUses(file, readFileSync(file, 'utf8')),
+  ]);
 
   it('finds no query without the rule outside the list of reasons', () => {
     const allowed = Object.entries(ALLOWED).map(([file, reasons]) => [
@@ -223,10 +228,11 @@ describe('every query of the variants names whose variants it means (AC-10)', ()
 
   it('fails for a new file that follows the rule until the file is entered', () => {
     const text = 'db.productVariant.findMany({ where: { id, ...SHARED_VARIANTS } })';
-    const more: typeof files = [...files, ['src/lib/new-reader.ts', text]];
+    const file = 'src/lib/new-reader.ts';
+    const more: FileUses[] = [...files, [file, variantUses(file, text)]];
     expect(placesOf(more, false)).toEqual(placesOf(files, false));
     expect(placesOf(more, true)).not.toEqual(RULED);
-    expect(placesOf(more, true)).toEqual({ ...RULED, 'src/lib/new-reader.ts': { findMany: 1 } });
+    expect(placesOf(more, true)).toEqual({ ...RULED, [file]: { findMany: 1 } });
   });
 
   it.each([
