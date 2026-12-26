@@ -14,6 +14,6 @@ it.each([
     $transaction: (work: (tx: unknown) => Promise<unknown>) => work(db),
   };
   const changed = Promise.resolve(change(db as unknown as PrismaClient));
-  await expect(changed).rejects.toThrow('only a database that this test file has made');
+  await expect(changed).rejects.toThrow('changes only a database that this test file has made');
   expect(db.$executeRaw).not.toHaveBeenCalled();
 });

@@ -10,6 +10,7 @@ import {
   request,
   url,
 } from '@/test/family-harness';
+import { useDisposableDatabase } from '@/test/own-database';
 import { acceptPictures, emptyPictureAccount } from '@/test/picture-account';
 
 const fake = vi.hoisted(() => ({ analyze: vi.fn(), generate: vi.fn(), upload: vi.fn() }));
@@ -47,8 +48,9 @@ describe.skipIf(!url)('the products of a family', () => {
   const boris = familyApi('boris');
   const carl = familyApi('carl');
 
-  beforeAll(() => {
-    h = openFamilyDatabase();
+  const createDatabase = useDisposableDatabase();
+  beforeAll(async () => {
+    h = openFamilyDatabase(await createDatabase(url));
     vi.stubEnv('GOOGLE_GENAI_API_KEY', 'synthetic-key');
     vi.stubEnv('UPSTASH_REDIS_REST_URL', 'http://redis.invalid');
     vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'x');
@@ -56,7 +58,6 @@ describe.skipIf(!url)('the products of a family', () => {
   afterAll(async () => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
-    if (h) await h.db.$executeRaw`TRUNCATE TABLE family_removals`;
     await h?.db.$disconnect();
   });
   beforeEach(async () => {

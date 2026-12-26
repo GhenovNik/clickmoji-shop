@@ -1,10 +1,23 @@
 import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { PrismaClient } from '@prisma/client';
 import pg from 'pg';
 import { afterAll, vi } from 'vitest';
 import { cleanUp, withCleanup } from './disposable-cleanup';
 import { disposableDatabases } from './disposable-databases';
+
+/** The databases that this test file has made. A name alone does not prove whose a database is. */
+const made = new Set<string>();
+/** For helpers that change whole tables by raw SQL, which the guard of the Prisma client does not see. */
+export async function requireOwnDatabase(db: Pick<PrismaClient, '$queryRaw'>) {
+  const [{ name }] = await db.$queryRaw<
+    { name: string }[]
+  >`SELECT current_database()::text AS name`;
+  if (!made.has(name)) {
+    throw new Error('This fixture changes only a database that this test file has made');
+  }
+}
 
 /**
  * A database for one test file. The default copies a migrated template with no open connections;
@@ -35,7 +48,9 @@ export function ownDatabase(mode: 'copy' | 'fresh' = 'copy') {
       const client = new pg.Client({ connectionString: address.href });
       await client.connect();
       server = client;
-      address.pathname = `/${await databases.create(mode === 'fresh' ? 'template0' : template)}`;
+      const name = await databases.create(mode === 'fresh' ? 'template0' : template);
+      made.add(name);
+      address.pathname = `/${name}`;
       if (mode === 'fresh') await migrateEmptyDatabase(address.href);
       vi.stubEnv('DATABASE_URL', address.href);
       return address.href;

@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
+import { requireOwnDatabase } from './own-database';
 
-// Support for database tests that make picture calls (AGE-2098). The database is disposable.
+// Support for database tests that make picture calls (AGE-2098), in a database that the file has made.
 
 type Db = Pick<PrismaClient, '$transaction'>;
 
@@ -10,6 +11,7 @@ type Db = Pick<PrismaClient, '$transaction'>;
  */
 export const emptyPictureAccount = (db: Db) =>
   db.$transaction(async (tx) => {
+    await requireOwnDatabase(tx);
     await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
     await tx.$executeRaw`TRUNCATE image_ai_calls, personal_emoji_attempts, personal_emoji_drafts,
       personal_emojis, ai_monthly_budgets`;
@@ -17,8 +19,11 @@ export const emptyPictureAccount = (db: Db) =>
   });
 
 /** Paid AI is allowed in this database and pictures are accepted, as some time after `open`. */
-export const acceptPictures = (db: Pick<PrismaClient, '$executeRaw'>) => db.$executeRaw`
-  INSERT INTO image_ai_call_place (id, fenced, "acceptFrom", "openedFor")
-  VALUES (1, true, now() AT TIME ZONE 'UTC' - interval '1 minute', ai_database_identity())
-  ON CONFLICT (id) DO UPDATE SET fenced = true, "acceptFrom" = EXCLUDED."acceptFrom",
-    "openedFor" = EXCLUDED."openedFor"`;
+export async function acceptPictures(db: Pick<PrismaClient, '$executeRaw' | '$queryRaw'>) {
+  await requireOwnDatabase(db);
+  await db.$executeRaw`
+    INSERT INTO image_ai_call_place (id, fenced, "acceptFrom", "openedFor")
+    VALUES (1, true, now() AT TIME ZONE 'UTC' - interval '1 minute', ai_database_identity())
+    ON CONFLICT (id) DO UPDATE SET fenced = true, "acceptFrom" = EXCLUDED."acceptFrom",
+      "openedFor" = EXCLUDED."openedFor"`;
+}
