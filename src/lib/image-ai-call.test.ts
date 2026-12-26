@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { proveImageCallCost } from '@/lib/ai-pricing';
 import { TINY_PNG_BASE64 } from '@/test/emoji-image-fixtures';
 import type { ImageCall, ImageCallEnd, Taking } from '@/lib/image-ai-account';
 
@@ -113,6 +114,13 @@ describe('AC-3 the end of a call', () => {
     await personal().catch(() => {});
     expect(ends()).toMatchObject([end]);
     expect(fake.google).toHaveBeenCalledTimes(1);
+  });
+
+  it('AC-3 a request that left without any report of its end is unknown', () => {
+    for (const finished of ['error', 'timeout', 'result'] as const) {
+      const recorder = { imageAttempts: [], imageRequestSent: true };
+      expect(proveImageCallCost({ recorder, finished })).toEqual({ state: 'unknown' });
+    }
   });
 
   it('AC-3 a missing key: nothing was sent', async () => {

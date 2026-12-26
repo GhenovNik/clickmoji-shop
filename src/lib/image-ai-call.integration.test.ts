@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { createHash, randomUUID } from 'node:crypto';
+import type { Prisma } from '@prisma/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { recordImageProviderAttempt, recordTextProviderAttempt } from '@/lib/ai-pricing';
 import { TINY_PNG_BASE64 } from '@/test/emoji-image-fixtures';
@@ -361,10 +362,11 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('paid picture calls', () 
   const usd = (micro: number) =>
     `${Math.floor(micro / 1_000_000)}.${String(micro % 1_000_000).padStart(6, '0')}`;
 
+  type Work = (tx: Prisma.TransactionClient) => Promise<unknown>;
   /** The client of the application; `run` gets the transaction with this number, from now on. */
   async function interceptTransaction(
     number: number,
-    run: (real: () => Promise<unknown>) => Promise<unknown>
+    run: (real: () => Promise<unknown>, work: Work) => Promise<unknown>
   ) {
     const { prisma } = await import('@/lib/prisma');
     await prisma.$queryRaw`SELECT 1`;
@@ -374,7 +376,7 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('paid picture calls', () 
     client.$transaction = function (this: unknown, ...args: unknown[]) {
       seen += 1;
       const start = () => real.apply(client, args);
-      return seen === number ? run(start) : start();
+      return seen === number ? run(start, args[0] as Work) : start();
     };
     return {
       seen: () => seen,
@@ -579,6 +581,74 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('paid picture calls', () 
     });
   });
 
+  describe('AC-2 (a) what counts', () => {
+    it('AC-2 (a) an attempt that was billed counts, also without a picture; a free one does not', async () => {
+      setting('PERSONAL_EMOJI_ATTEMPTS_PER_MONTH', '1');
+      fake.google.mockRejectedValueOnce(http(500));
+      expect((await personalCall('carl')).status).toBe(500);
+      expect(await attempts('carl')).toEqual(['not_billed']);
+      fake.google.mockRejectedValueOnce(new TypeError('fetch failed'));
+      expect((await personalCall('carl')).status).toBe(500);
+      expect(await attempts('carl')).toEqual(['not_billed', 'failed']);
+      expect(await personalCall('carl')).toEqual(usedUp('personal_attempts_used_up'));
+      expect((await personalCall('dora')).status).toBe(200);
+    });
+
+    it('AC-2 (a) the share holds only personal pictures', async () => {
+      setting('PERSONAL_EMOJI_MONTHLY_BUDGET_USD', usd(RESERVED));
+      expect((await (await ready('emoji/generate'))()).status).toBe(200);
+      expect((await personalCall('carl')).status).toBe(200);
+      expect(await personalCall('dora')).toEqual(usedUp('personal_share_used_up'));
+    });
+
+    it.each([
+      ['PERSONAL_EMOJI_ATTEMPTS_PER_MONTH', '1', 'personal_attempts_used_up'],
+      ['PERSONAL_EMOJI_MONTHLY_BUDGET_USD', usd(RESERVED), 'personal_share_used_up'],
+    ])('AC-2 (a) %s begins anew with the month', async (name, value, code) => {
+      setting(name, value);
+      at('2026-12-31T12:00:00Z');
+      expect((await personalCall('carl')).status).toBe(200);
+      expect(await personalCall('carl')).toEqual(usedUp(code));
+      vi.setSystemTime(new Date('2027-01-01T00:00:00Z'));
+      expect((await personalCall('carl')).status).toBe(200);
+    });
+
+    it.each(KINDS)('AC-2 (a) %s: a used up day refuses and takes nothing', async (kind) => {
+      setting('AI_DAILY_CALLS_PER_USER', '1');
+      setting('AI_DAILY_CALLS_PER_ADMIN', '1');
+      const press = await ready(kind);
+      await h.db.aiUsageCounter.create({
+        data: {
+          userId: OWNER[kind],
+          windowStart: new Date(new Date().setUTCHours(0, 0, 0, 0)),
+          count: 1,
+        },
+      });
+      const before = await h.stateOf();
+      expect((await press()).status).toBe(429);
+      expect(await h.stateOf()).toEqual(before);
+      expect(fake.google).not.toHaveBeenCalled();
+    });
+
+    it('AC-2 (a) a taking that waits for the commands of the owner does not hold the place', async () => {
+      const press = await h.db.$transaction(async (owner) => {
+        await owner.$executeRaw`LOCK TABLE ai_monthly_budgets IN SHARE ROW EXCLUSIVE MODE`;
+        const pressed = personalCall('carl');
+        await vi.waitFor(async () => {
+          const [{ waiting }] = await h.db.$queryRaw<Array<{ waiting: number }>>`
+            SELECT count(*)::int AS waiting FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+          expect(waiting).toBe(1);
+        });
+        const free = await owner.$queryRaw<unknown[]>`
+          SELECT id FROM image_ai_call_place WHERE id = 1 FOR UPDATE SKIP LOCKED`;
+        expect(free).toHaveLength(1);
+        return { pressed };
+      });
+      expect((await press.pressed).status).toBe(200);
+    });
+  });
+
   describe('AC-2 (b) the holder dies', () => {
     it.each(FOUR)('AC-2 (b) %s: busy before the term, one full record after it', async (kind) => {
       at('2026-12-31T23:00:00Z');
@@ -589,7 +659,8 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('paid picture calls', () 
       await expirePlace();
       const google = waitingGoogle();
       const two = [personalCall('dora'), personalCall('dora')];
-      await google.asked;
+      await Promise.race([google.asked, Promise.all(two)]);
+      expect(fake.google, 'the expired place was not freed').toHaveBeenCalledTimes(2);
       expect(await Promise.race(two)).toEqual(BUSY);
       google.answer.resolve(picture(usage()));
       await Promise.all(two);
@@ -681,15 +752,38 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('paid picture calls', () 
       // The same end again changes nothing.
       const { endImageCall } = await import('@/lib/image-ai-account');
       const costMicroUsd = BigInt(late === 'a 5xx' ? 0 : adds ? record.recorded! : 35_220);
-      expect(await endImageCall(callId, { state: 'settled', costMicroUsd, billed: true })).toBe(
-        'late'
-      );
+      const again = endImageCall(callId, { state: 'settled', costMicroUsd, billed: true });
+      expect(await again.catch(() => 'the database refused')).toBe('late');
       expect(await h.stateOf()).toEqual(after);
       if (situation === 'a new holder') {
         next.finish(picture(usage()));
         expect((await next.answer).status).toBe(200);
       }
     });
+  });
+
+  it('AC-2 (b) the step of the expired place does not end a call within its term', async () => {
+    const { endImageCall } = await import('@/lib/image-ai-account');
+    const call = await running(() => personalCall('carl'));
+    const { callId } = await h.db.imageAiCall.findFirstOrThrow();
+    const before = await h.stateOf();
+    expect(await endImageCall(callId, { state: 'unknown' }, { onlyExpired: true })).toBe('nothing');
+    expect(await h.stateOf()).toEqual(before);
+    call.finish(picture(usage()));
+    expect((await call.answer).status).toBe(200);
+  });
+
+  it('AC-2 (c) a call that was given back never gets a cost', async () => {
+    const { runImageAiCall } = await import('@/lib/image-ai-call');
+    const { endImageCall } = await import('@/lib/image-ai-account');
+    await runImageAiCall({ id: 'dora', role: 'USER' }, 'en', fake.google, {
+      beforeOperation: async () => new Response(null, { status: 418 }),
+    });
+    const { callId } = await h.db.imageAiCall.findFirstOrThrow();
+    const before = await h.stateOf();
+    const late = endImageCall(callId, { state: 'settled', costMicroUsd: BigInt(1), billed: true });
+    expect(await late.catch(() => 'the database refused')).toBe('late');
+    expect(await h.stateOf()).toEqual(before);
   });
 
   describe('AC-2 (d) the answer to a commit is lost', () => {
@@ -731,6 +825,28 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('paid picture calls', () 
       first.finish(picture(usage()));
       expect((await first.answer).status).toBe(200);
       expect(await money()).toEqual(clean.sums);
+    });
+
+    it('AC-2 (d) a taking that was rolled back does not cancel a second press with its id', async () => {
+      const callId = randomUUID();
+      let second: Awaited<ReturnType<typeof running>> | undefined;
+      const broken = await interceptTransaction(1, async (_real, work) => {
+        const { prisma } = await import('@/lib/prisma');
+        const rollback = prisma.$transaction(async (tx) => {
+          await work(tx);
+          throw new Error('rolled back');
+        });
+        await expect(rollback).rejects.toThrow('rolled back');
+        second = await running(() => personalCall('carl', { callId }));
+        throw new Error('no connection');
+      });
+      expect((await personalCall('carl', { callId })).status).toBe(503);
+      broken.restore();
+      expect(await calls()).toMatchObject([{ state: 'open' }]);
+      second!.finish(picture(usage()));
+      expect((await second!.answer).status).toBe(200);
+      expect(await money()).toEqual({ reserved: 0, spent: 35_220 });
+      expect(await units('carl')).toBe(1);
     });
 
     it.each(KINDS)(
@@ -836,7 +952,9 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('paid picture calls', () 
         expect(fake.google).toHaveBeenCalledTimes(1);
         return;
       }
-      expect(await answerOf((await calling) as Response)).toEqual(BUSY);
+      const answer = await calling;
+      expect(answer).toBeInstanceOf(Response);
+      expect(await answerOf(answer as Response)).toEqual(BUSY);
       await nothingWasSent('dora');
     });
 
@@ -1145,6 +1263,10 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('paid picture calls', () 
       expect(await personalCall('carl')).toEqual(usedUp('personal_share_used_up'));
       setting('PERSONAL_EMOJI_MONTHLY_BUDGET_USD', usd(RESERVED + 35_220));
       expect(await personalCall('carl')).toEqual(BUSY);
+      setting('AI_MONTHLY_BUDGET_USD', usd(RESERVED + 35_219));
+      expect(await personalCall('carl')).toEqual(usedUp('ai_month_used_up'));
+      setting('AI_MONTHLY_BUDGET_USD', usd(RESERVED + 35_220));
+      expect(await personalCall('carl')).toEqual(BUSY);
       first.finish(picture(usage()));
       await first.answer;
     });
@@ -1202,6 +1324,16 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('paid picture calls', () 
         expect((await press()).status).toBe(200);
       }
     );
+
+    it('AC-16 (a) a place that belongs to another database: unavailable, and not an error', async () => {
+      await h.db.$executeRaw`UPDATE image_ai_call_place SET "openedFor" = 'another/database/'`;
+      const answer = await personalCall('carl');
+      expect(answer.status).toBe(503);
+      expect(answer.body.code).toBeUndefined();
+      expect(await calls()).toEqual([]);
+      expect(logged.join('\n')).not.toContain('image_call_not_taken');
+      expect(fake.google).not.toHaveBeenCalled();
+    });
 
     it('AC-16 (a) a closing during a call: it is recorded and the next one is not accepted', async () => {
       const call = await running(() => personalCall('carl'));
