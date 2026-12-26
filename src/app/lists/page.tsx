@@ -2,9 +2,9 @@
 
 import { ShoppingCart } from 'lucide-react';
 import { useState } from 'react';
-import { useSession } from 'next-auth/react';
-import Link from 'next/link';
 import { useTranslations } from 'next-intl';
+import { AccountOfferSheet } from '@/components/account/AccountOffer';
+import { useShopperState } from '@/hooks/useShopperState';
 import { useListsManagement } from '@/hooks/useListsManagement';
 import ListCard from '@/components/lists/ListCard';
 import CreateListModal from '@/components/lists/CreateListModal';
@@ -13,13 +13,14 @@ import LoadFailed from '@/components/ui/LoadFailed';
 import { openModalFromTrigger } from '@/components/ui/Modal';
 
 export default function ListsPage() {
-  const { data: session } = useSession();
+  const shopper = useShopperState();
   const { lists, view, retry, createList, deleteList } = useListsManagement();
-  const [showCreateModal, setShowCreateModal] = useState(false);
+  // The window of the tile: the form of an account, the offer of one for a guest.
+  const [tileOpen, setTileOpen] = useState(false);
   const t = useTranslations('lists');
   const tCommon = useTranslations('common');
 
-  if (view === 'loading' || !session?.user) {
+  if (view === 'loading' || (shopper !== 'guest' && shopper !== 'account')) {
     return (
       <div role="status" className="min-h-screen flex items-center justify-center">
         <ShoppingCart className="size-10 animate-bounce text-gray-500" aria-hidden="true" />
@@ -50,7 +51,7 @@ export default function ListsPage() {
             ))}
 
             <button
-              onClick={openModalFromTrigger(() => setShowCreateModal(true))}
+              onClick={openModalFromTrigger(() => setTileOpen(true))}
               className="rounded-2xl border border-dashed border-slate-300 p-6 flex flex-col items-center justify-center gap-3 min-h-[160px] bg-white/90 hover:border-primary hover:bg-white shadow-sm hover:shadow-md group transition-all"
             >
               <div className="w-12 h-12 rounded-full bg-primary/10 flex items-center justify-center group-hover:bg-primary group-hover:text-white transition-colors">
@@ -64,8 +65,11 @@ export default function ListsPage() {
         </div>
       )}
 
-      {showCreateModal && (
-        <CreateListModal onClose={() => setShowCreateModal(false)} onCreate={createList} />
+      {tileOpen && shopper === 'account' && (
+        <CreateListModal onClose={() => setTileOpen(false)} onCreate={createList} />
+      )}
+      {tileOpen && shopper === 'guest' && (
+        <AccountOfferSheet reason="newList" onClose={() => setTileOpen(false)} />
       )}
     </div>
   );

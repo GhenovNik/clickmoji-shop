@@ -1,0 +1,32 @@
+{
+  "offer": {
+    "title": "Guarda tu lista",
+    "benefits": "Ábrela en otros dispositivos y añade tus propios productos.",
+    "benefitsWithFamily": "Ábrela en otros dispositivos, añade tus propios productos y comparte las compras con tu familia.",
+    "create": "Crear cuenta",
+    "reasons": {
+      "newList": "Podrás crear más listas cuando te registres.",
+      "favorites": "Los favoritos están disponibles cuando te registras.",
+      "history": "El historial de compras se abre cuando te registras. Las compras terminadas ya se guardan.",
+      "ownProducts": "Podrás añadir tus propios productos cuando te registres."
+    }
+  },
+  "account": {
+    "subtitle": "Tu lista está disponible en este navegador"
+  },
+  "nav": {
+    "myList": "Mi lista"
+  },
+  "search": {
+    "ownProducts": "Podrás añadir tus propios productos cuando te registres.",
+    "createAccount": "Crear cuenta"
+  },
+  "finished": {
+    "title": "Compra terminada",
+    "subtitle": "La lista «{listName}» está vacía. Úsala para tu próxima compra."
+  },
+  "login": {
+    "notice": "Tu lista de invitado no pasará a otra cuenta y no podrás abrirla después de iniciar sesión. Para conservarla, crea una cuenta.",
+    "createAccount": "Crear una cuenta y conservar la lista"
+  }
+}

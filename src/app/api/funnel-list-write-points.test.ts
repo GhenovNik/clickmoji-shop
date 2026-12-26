@@ -53,7 +53,10 @@ const makeItem = (id: string, isPurchased = false): FakeItem => ({
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   holder.requireUser.mockReset().mockResolvedValue({
-    session: { user: { id: 'user-1', role: 'USER' } },
+    session: {
+      sessionIssuedAt: Date.UTC(2026, 9, 1) / 1000,
+      user: { id: 'user-1', role: 'USER', isGuest: false },
+    },
   });
   holder.funnelCreate.mockReset().mockResolvedValue({ id: 'evt-1' });
   holder.funnelUpdateMany.mockReset().mockResolvedValue({ count: 0 });

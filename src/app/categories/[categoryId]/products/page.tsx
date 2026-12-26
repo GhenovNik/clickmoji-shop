@@ -6,11 +6,12 @@ import { queryKeys } from '@/lib/query-keys';
 import { useParams, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { CategoryIcon } from '@/components/catalog/CategoryIcon';
-import { useSession } from 'next-auth/react';
 import { useLocale, useTranslations } from 'next-intl';
 import { localizedName, namesOf } from '@/lib/catalog-name';
 import { LocalizedName } from '@/components/ui/LocalizedName';
 import { useLists } from '@/store/lists';
+import { AccountOfferSheet } from '@/components/account/AccountOffer';
+import { useShopperState } from '@/hooks/useShopperState';
 import { useProductSelection } from '@/hooks/useProductSelection';
 import FamilyNotice from '@/components/family/FamilyNotice';
 import { useFamilyTarget } from '@/hooks/family/useFamilyTarget';
@@ -26,9 +27,10 @@ function ProductsPageContent() {
   const params = useParams();
   const searchParams = useSearchParams();
   const categoryId = params.categoryId as string;
-  const { data: session } = useSession();
+  const shopper = useShopperState();
   const { setActiveList } = useLists();
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [offerOpen, setOfferOpen] = useState(false);
   const t = useTranslations('catalog');
   const tCommon = useTranslations('common');
   const locale = useLocale();
@@ -71,9 +73,9 @@ function ProductsPageContent() {
     products[0]?.category ??
     (needsCategory ? categoriesQuery.data?.find(({ id }) => id === categoryId) : undefined);
   const categoryName = category ? localizedName(category, locale) : '';
-  const isAuthenticated = Boolean(session?.user);
+  const isAuthenticated = shopper === 'guest' || shopper === 'account';
   // Favourites and own products are personal: a family list takes neither.
-  const personal = isAuthenticated && !familyTarget;
+  const canCreate = shopper === 'account' && !familyTarget;
   // Nothing to mark when nothing can be added; a signed-out person marks first and then signs in.
   const closed =
     familyTarget?.canAdd === false && (isAuthenticated || familyTarget.refusal !== 'guest');
@@ -113,7 +115,7 @@ function ProductsPageContent() {
           {familyTarget && !familyTarget.refusal && (
             <p className="text-sm text-gray-700">{tFamily('list.addingTo')}</p>
           )}
-          {personal && (
+          {canCreate && (
             <button
               onClick={openModalFromTrigger(() => setIsModalOpen(true))}
               className="mt-4 bg-gradient-to-r from-purple-500 to-indigo-600 hover:from-purple-600 hover:to-indigo-700 text-white px-6 py-2 rounded-lg font-semibold transition-all flex items-center gap-2 mx-auto"
@@ -150,7 +152,8 @@ function ProductsPageContent() {
                   selectedVariantId={selectedVariants[product.id]}
                   isFavorite={favoriteProducts.has(product.id)}
                   favoriteVariantIds={favoriteVariants}
-                  showFavorite={personal}
+                  showFavorite={isAuthenticated && !familyTarget}
+                  onFavoriteRefused={shopper === 'guest' ? () => setOfferOpen(true) : undefined}
                   onToggle={toggleProduct}
                   onSelectVariant={selectVariant}
                   onToggleFavorite={toggleFavorite}
@@ -178,7 +181,15 @@ function ProductsPageContent() {
         onBeforeLogin={saveSelectionForLogin}
       />
 
-      {category && !familyTarget && (
+      {offerOpen && shopper === 'guest' && (
+        <AccountOfferSheet
+          reason="favorites"
+          onBeforeLeave={saveSelectionForLogin}
+          onClose={() => setOfferOpen(false)}
+        />
+      )}
+
+      {category && canCreate && (
         <AddProductModal
           categoryId={categoryId}
           categoryName={categoryName}

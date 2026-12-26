@@ -36,6 +36,9 @@ function init(locale = 'en') {
   );
 }
 
+const sessionIssuedAt = Date.UTC(2026, 0, 1) / 1000;
+const accountSession = { sessionIssuedAt, user: { id: 'user-1', role: 'USER', isGuest: false } };
+const guestSession = { sessionIssuedAt, user: { ...accountSession.user, isGuest: true } };
 const listNames = () => holder.db.state.lists.map((list) => list.name);
 const activeNames = () =>
   holder.db.state.lists.filter((list) => list.isActive).map((list) => list.name);
@@ -43,7 +46,7 @@ const activeNames = () =>
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   holder.requireUser.mockReset().mockResolvedValue({
-    session: { user: { id: 'user-1', role: 'USER' } },
+    session: accountSession,
   });
   holder.db = createFakeInitDb();
 });
@@ -121,6 +124,28 @@ describe('POST /api/lists/init', () => {
     expect(createdLists).toHaveLength(1);
     expect(createdLists[0]).toHaveLength(5);
     expect(bodies.filter((body) => body.message === 'Lists already exist')).toHaveLength(1);
+  });
+
+  it('creates one active list for a guest', async () => {
+    holder.requireUser.mockResolvedValue({ session: guestSession });
+    holder.db.state.user!.isGuest = true;
+
+    expect((await init()).status).toBe(200);
+    expect(listNames()).toEqual(['Main']);
+    expect(activeNames()).toEqual(['Main']);
+  });
+
+  it.each([
+    ['became an account', { isGuest: false, createdAt: new Date('2026-01-01T00:00:00Z') }],
+    ['is younger than the session', { isGuest: true, createdAt: new Date('2026-01-02T00:00:00Z') }],
+    ['is gone', null],
+  ])('answers 401 and persists nothing when the locked row %s', async (_name, row) => {
+    holder.requireUser.mockResolvedValue({ session: guestSession });
+    holder.db.state.user = row;
+
+    expect((await init()).status).toBe(401);
+    expect(holder.db.calls).not.toContain('list.createMany');
+    expect(listNames()).toEqual([]);
   });
 
   it('answers 500 and persists nothing when creating the lists fails', async () => {

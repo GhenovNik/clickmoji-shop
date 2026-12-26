@@ -3,6 +3,7 @@ import { apiText } from '@/lib/api-messages';
 import { prisma } from '@/lib/prisma';
 import { HISTORY_ITEM_OMIT, PRODUCT_OMIT, VARIANT_OMIT } from '@/lib/catalog-omit';
 import { requireUser } from '@/lib/auth-guards';
+import { guestRefusal } from '@/lib/guest-refusal';
 import {
   keepSnapshotVariant,
   variantOfItemProduct,
@@ -21,6 +22,8 @@ export async function GET(request?: Request) {
     const guard = await requireUser();
     if (guard instanceof Response) return guard;
     const { session } = guard;
+    const refusal = await guestRefusal(session, request);
+    if (refusal) return refusal;
 
     const history = await prisma.listHistory.findMany({
       where: { userId: session.user.id },

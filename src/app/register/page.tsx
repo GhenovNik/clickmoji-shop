@@ -13,6 +13,8 @@ import Link from 'next/link';
 import { Eye, EyeOff, ShoppingCart } from 'lucide-react';
 import LegalLinks from '@/components/LegalLinks';
 import { afterSignInPath } from '@/lib/family/pending-invitation';
+import { returnPathInQuery, withReturnPath } from '@/lib/return-path';
+import { useRequestSessionRefresh } from '@/components/Providers';
 import { useFamilySwitch } from '@/providers/FamilySwitch';
 import {
   GOOGLE_PROVIDER_ID,
@@ -50,9 +52,13 @@ export default function RegisterPage() {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [googleEnabled, setGoogleEnabled] = useState(false);
   const [upgradeReason, setUpgradeReason] = useState<string | null>(null);
+  // Where the person came from. The state is for the link; the actions read the address itself.
+  const [returnTo, setReturnTo] = useState<string | null>(null);
+  const requestSessionRefresh = useRequestSessionRefresh();
 
   useEffect(() => {
     setUpgradeReason(new URLSearchParams(window.location.search).get('upgrade'));
+    setReturnTo(returnPathInQuery());
 
     let active = true;
     getProviders()
@@ -68,7 +74,7 @@ export default function RegisterPage() {
   }, []);
 
   useEffect(() => {
-    if (hasAccount) router.replace(afterSignInPath(familyEnabled));
+    if (hasAccount) router.replace(returnPathInQuery() ?? afterSignInPath(familyEnabled));
   }, [familyEnabled, hasAccount, router]);
 
   const upgradeNoticeKey = upgradeNoticeKeyFor(upgradeReason);
@@ -88,7 +94,7 @@ export default function RegisterPage() {
       }
       // The option is sent as a form field of the POST, which is what makes the start explicit.
       void signIn(GOOGLE_PROVIDER_ID, {
-        callbackUrl: afterSignInPath(familyEnabled),
+        callbackUrl: returnPathInQuery() ?? afterSignInPath(familyEnabled),
         [GUEST_UPGRADE_START_FIELD]: GUEST_UPGRADE_START_VALUE,
       });
     } catch {
@@ -121,11 +127,12 @@ export default function RegisterPage() {
       return;
     }
 
+    const callbackUrl = returnPathInQuery();
     try {
       const res = await fetch('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password, name }),
+        body: JSON.stringify({ email, password, name, callbackUrl }),
       });
 
       const data = await res.json();
@@ -137,20 +144,22 @@ export default function RegisterPage() {
       }
 
       if (data.requiresEmailVerification) {
-        router.push('/login?registered=verify');
+        router.push(withReturnPath('/login?registered=verify', callbackUrl));
+        // The guest session ended with the promotion; the sign-in page must not speak to a guest.
+        if (isGuest) requestSessionRefresh();
         return;
       }
 
       try {
         const result = await signIn('credentials', { email, password, redirect: false });
         if (result?.error) {
-          router.push('/login?registered=auto');
+          router.push(withReturnPath('/login?registered=auto', callbackUrl));
           return;
         }
-        router.push(afterSignInPath(familyEnabled));
+        router.push(callbackUrl ?? afterSignInPath(familyEnabled));
         router.refresh();
       } catch {
-        router.push('/login?registered=auto');
+        router.push(withReturnPath('/login?registered=auto', callbackUrl));
       }
     } catch {
       setError(t('register.networkError'));
@@ -305,7 +314,10 @@ export default function RegisterPage() {
 
           <p className="text-center text-gray-600 mt-6">
             {t('register.haveAccount')}{' '}
-            <Link href="/login" className="text-blue-600 hover:text-blue-700 font-medium">
+            <Link
+              href={withReturnPath('/login', returnTo)}
+              className="text-blue-600 hover:text-blue-700 font-medium"
+            >
               {t('register.login')}
             </Link>
           </p>

@@ -7,7 +7,8 @@ import Link from 'next/link';
 import { Eye, EyeOff, ShoppingCart } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { afterSignInPath } from '@/lib/family/pending-invitation';
-import { safeCallbackUrl } from '@/lib/safe-callback-url';
+import { useShopperState } from '@/hooks/useShopperState';
+import { RETURN_PATH_PARAM, returnPath, withReturnPath } from '@/lib/return-path';
 import { useFamilySwitch } from '@/providers/FamilySwitch';
 
 function LoginForm() {
@@ -26,11 +27,14 @@ function LoginForm() {
   const verified = searchParams.get('verified');
   const resetStatus = searchParams.get('reset');
   const deleted = searchParams.get('deleted');
-  const requestedUrl = searchParams.get('callbackUrl');
+  const returnTo = returnPath(searchParams.get(RETURN_PATH_PARAM));
+  const tGuest = useTranslations('guest.login');
+  // Until it is known, nobody can say whether a guest list would be left behind.
+  const shopper = useShopperState();
+  const sessionLoading = shopper === 'loading';
   const { enabled: familyEnabled } = useFamilySwitch();
-  // Read at the moment of the sign-in: the registration comes here without an address.
-  const returnUrl = () =>
-    requestedUrl ? safeCallbackUrl(requestedUrl) : afterSignInPath(familyEnabled);
+  // Read at the moment of the sign-in: an invitation may be open in this tab.
+  const returnUrl = () => returnTo ?? afterSignInPath(familyEnabled);
 
   useEffect(() => {
     if (verified === 'expired') {
@@ -61,6 +65,7 @@ function LoginForm() {
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (sessionLoading) return;
     setError('');
     setNeedsVerification(false);
     setResendStatus('idle');
@@ -97,6 +102,7 @@ function LoginForm() {
   }
 
   async function handleGoogleSignIn() {
+    if (sessionLoading) return;
     if (!googleEnabled) {
       setError(t('login.googleUnavailable'));
       return;
@@ -118,7 +124,7 @@ function LoginForm() {
       const res = await fetch('/api/auth/resend', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email, callbackUrl: returnTo }),
       });
 
       if (!res.ok) {
@@ -236,6 +242,18 @@ function LoginForm() {
             </div>
           )}
 
+          {shopper === 'guest' && (
+            <div className="mb-4 rounded-lg bg-blue-50 px-4 py-3 text-sm text-blue-900">
+              <p>{tGuest('notice')}</p>
+              <Link
+                href={withReturnPath('/register', returnTo)}
+                className="mt-2 inline-block font-medium text-blue-600 underline hover:text-blue-700"
+              >
+                {tGuest('createAccount')}
+              </Link>
+            </div>
+          )}
+
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label htmlFor="email" className="block text-sm font-medium text-gray-700 mb-1">
@@ -304,7 +322,7 @@ function LoginForm() {
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || sessionLoading}
               className="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white py-3 rounded-lg font-semibold transition-colors shadow-lg hover:shadow-xl"
             >
               {loading ? t('login.submitting') : t('login.submit')}
@@ -321,7 +339,8 @@ function LoginForm() {
               <button
                 type="button"
                 onClick={handleGoogleSignIn}
-                className="mt-4 w-full border border-gray-300 text-gray-900 py-3 rounded-lg font-semibold transition-colors hover:bg-gray-50"
+                disabled={sessionLoading}
+                className="mt-4 disabled:opacity-60 w-full border border-gray-300 text-gray-900 py-3 rounded-lg font-semibold transition-colors hover:bg-gray-50"
               >
                 {t('login.google')}
               </button>
@@ -330,7 +349,10 @@ function LoginForm() {
 
           <p className="text-center text-gray-600 mt-6">
             {t('login.noAccount')}{' '}
-            <Link href="/register" className="text-blue-600 hover:text-blue-700 font-medium">
+            <Link
+              href={withReturnPath('/register', returnTo)}
+              className="text-blue-600 hover:text-blue-700 font-medium"
+            >
               {t('login.register')}
             </Link>
           </p>

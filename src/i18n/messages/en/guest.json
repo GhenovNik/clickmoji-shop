@@ -1,0 +1,32 @@
+{
+  "offer": {
+    "title": "Save your list",
+    "benefits": "Open it on other devices and add your own items.",
+    "benefitsWithFamily": "Open it on other devices, add your own items and share shopping with your family.",
+    "create": "Create account",
+    "reasons": {
+      "newList": "New lists are available after you sign up.",
+      "favorites": "Favorites are available after you sign up.",
+      "history": "Your purchase history opens after you sign up. Finished purchases are already being saved.",
+      "ownProducts": "You can add your own items after you sign up."
+    }
+  },
+  "account": {
+    "subtitle": "Your list is available in this browser"
+  },
+  "nav": {
+    "myList": "My list"
+  },
+  "search": {
+    "ownProducts": "You can add your own items after you sign up.",
+    "createAccount": "Create account"
+  },
+  "finished": {
+    "title": "Purchase finished",
+    "subtitle": "The list “{listName}” is empty. Use it for your next purchase."
+  },
+  "login": {
+    "notice": "Your guest list will not move to another account, and you will not be able to open it after you sign in. To keep the list, create an account.",
+    "createAccount": "Create an account and keep the list"
+  }
+}

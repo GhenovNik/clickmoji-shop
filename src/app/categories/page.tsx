@@ -3,7 +3,6 @@
 import { Suspense, useEffect } from 'react';
 import Link from 'next/link';
 import { Grid, Star } from 'lucide-react';
-import { useSession } from 'next-auth/react';
 import { useSearchParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useLists } from '@/store/lists';
@@ -13,6 +12,7 @@ import FamilyNotice from '@/components/family/FamilyNotice';
 import { useFamilyTarget } from '@/hooks/family/useFamilyTarget';
 import { CategoryCardSkeleton } from '@/components/ui/Skeleton';
 import { CategoryIcon } from '@/components/catalog/CategoryIcon';
+import { useShopperState } from '@/hooks/useShopperState';
 import { useCatalogCategories, type CatalogCategory } from '@/hooks/useCatalogCategories';
 import { useQueryView } from '@/hooks/useQueryView';
 import { queryKeys } from '@/lib/query-keys';
@@ -21,7 +21,7 @@ import { localizedName, namesOf } from '@/lib/catalog-name';
 import { LocalizedName } from '@/components/ui/LocalizedName';
 
 function CategoriesPageContent() {
-  const { data: session } = useSession();
+  const shopper = useShopperState();
   const searchParams = useSearchParams();
   const { setActiveList } = useLists();
   const t = useTranslations('catalog');
@@ -42,9 +42,9 @@ function CategoriesPageContent() {
   const categories = query.data ?? [];
   const view = useQueryView(query, queryKeys.categories(), { empty: categories.length === 0 });
 
-  // Prepare categories list with Favorites as first item (if user is logged in)
+  // Prepare categories list with Favorites as first item (a guest finds the offer of an account there)
   const displayCategories: CatalogCategory[] =
-    session?.user && !familyTarget
+    (shopper === 'guest' || shopper === 'account') && !familyTarget
       ? [
           {
             id: 'favorites',

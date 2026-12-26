@@ -79,7 +79,7 @@ beforeEach(() => {
       isGuest: data.isGuest ?? true,
     }));
   doubles.updateManyUser.mockReset().mockResolvedValue({ count: 1 });
-  doubles.createManyLists.mockReset().mockResolvedValue({ count: 5 });
+  doubles.createManyLists.mockReset().mockResolvedValue({ count: 1 });
   doubles.funnelCreate.mockReset().mockResolvedValue({ id: 'evt-1' });
   doubles.funnelUpdateMany.mockReset().mockResolvedValue({ count: 1 });
   doubles.funnelFindFirst.mockReset().mockResolvedValue(null);
@@ -90,7 +90,7 @@ beforeEach(() => {
 });
 
 describe('POST /api/auth/guest', () => {
-  it('creates a User-backed guest account, starter lists, funnel events, and NextAuth session cookie', async () => {
+  it('creates a User-backed guest account, one active list, funnel events, and NextAuth session cookie', async () => {
     const visitGuestId = 'guest_visit_1234567890';
     const signedVisitCookie = signGuestId(visitGuestId);
 
@@ -127,13 +127,7 @@ describe('POST /api/auth/guest', () => {
     expect(createData.guestLastActiveAt).toEqual(createData.createdAt);
 
     expect(doubles.createManyLists).toHaveBeenCalledWith({
-      data: [
-        { name: 'Основной', isActive: true, userId: 'guest-user-1' },
-        { name: 'На выходные', isActive: false, userId: 'guest-user-1' },
-        { name: 'Праздники', isActive: false, userId: 'guest-user-1' },
-        { name: 'Для вечеринки', isActive: false, userId: 'guest-user-1' },
-        { name: 'Срочное', isActive: false, userId: 'guest-user-1' },
-      ],
+      data: [{ name: 'Основной', isActive: true, userId: 'guest-user-1' }],
     });
 
     expect(
@@ -171,7 +165,7 @@ describe('POST /api/auth/guest', () => {
     );
   });
 
-  it('creates English starter lists when NEXT_LOCALE=en and ignores forged funnel cookies', async () => {
+  it('creates the list with its English name when NEXT_LOCALE=en and ignores forged funnel cookies', async () => {
     const response = await POST(
       new Request('http://localhost:3000/api/auth/guest', {
         method: 'POST',
@@ -183,13 +177,7 @@ describe('POST /api/auth/guest', () => {
 
     expect(response.status).toBe(201);
     expect(doubles.createManyLists).toHaveBeenCalledWith({
-      data: [
-        { name: 'Main', isActive: true, userId: 'guest-user-1' },
-        { name: 'Weekend', isActive: false, userId: 'guest-user-1' },
-        { name: 'Holidays', isActive: false, userId: 'guest-user-1' },
-        { name: 'Party', isActive: false, userId: 'guest-user-1' },
-        { name: 'Urgent', isActive: false, userId: 'guest-user-1' },
-      ],
+      data: [{ name: 'Main', isActive: true, userId: 'guest-user-1' }],
     });
     expect(doubles.funnelCreate.mock.calls.map(([arg]) => arg.data)).toEqual([
       { type: 'REGISTER', userId: 'guest-user-1', guestId: null },

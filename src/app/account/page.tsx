@@ -7,6 +7,7 @@ import { getProviders, signOut, useSession } from 'next-auth/react';
 import { useTranslations } from 'next-intl';
 import { Camera, KeyRound, PencilLine, Share2, Trash2 } from 'lucide-react';
 import AccountRow, { CLEAR_OF_BARS } from '@/components/account/AccountRow';
+import { AccountOfferCard } from '@/components/account/AccountOffer';
 import AccessSheet from '@/components/account/AccessSheet';
 import AvatarSheet from '@/components/account/AvatarSheet';
 import DeleteAccountSheet from '@/components/account/DeleteAccountSheet';
@@ -60,6 +61,7 @@ export default function AccountPage() {
   const { status } = useSession();
   const refreshSession = useRefreshSession();
   const t = useTranslations('account');
+  const tGuest = useTranslations('guest.account');
   const { enabled: hasFamily } = useFamilySwitch();
   const tCommon = useTranslations('common');
   const errorText = useAccountErrorText();
@@ -254,7 +256,7 @@ export default function AccountPage() {
               !profile.isGuest && 'hyphens-none'
             )}
           >
-            {profile.isGuest ? t('page.guestSubtitle') : profile.email}
+            {profile.isGuest ? tGuest('subtitle') : profile.email}
           </p>
         </div>
       </div>
@@ -283,21 +285,7 @@ export default function AccountPage() {
 
       <div className="space-y-4">
         {profile.isGuest ? (
-          <section className="rounded-[22px] border border-border bg-card p-[17px]">
-            <h2 className="font-heading text-[1.375rem] font-bold leading-tight text-foreground">
-              {t('menu.guestCardTitle')}
-            </h2>
-            <p className="mb-4 mt-3 text-muted-foreground">{t('page.guestSaveHint')}</p>
-            <Link
-              href="/register"
-              className={cn(
-                CLEAR_OF_BARS,
-                'flex min-h-12 w-full items-center justify-center rounded-2xl bg-primary px-3 py-3 text-center text-[1.0625rem] font-bold leading-tight text-primary-foreground transition-colors hover:bg-primary/90'
-              )}
-            >
-              {t('menu.createAccount')}
-            </Link>
-          </section>
+          <AccountOfferCard />
         ) : (
           <RowGroup>
             <AccountRow

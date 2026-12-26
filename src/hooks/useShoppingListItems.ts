@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import {
   notifyManager,
   QueryObserver,
@@ -185,7 +185,12 @@ function unlockRows(state: ListLockState, itemIds: readonly string[]) {
   publishListLock(state);
 }
 
-export function useShoppingListItems(listId: string, enabled = true) {
+/** `stayAfterComplete`: a completed purchase leaves the person on the emptied list. */
+export function useShoppingListItems(
+  listId: string,
+  enabled = true,
+  { stayAfterComplete = false } = {}
+) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const t = useTranslations('lists');
@@ -214,6 +219,8 @@ export function useShoppingListItems(listId: string, enabled = true) {
   const fetchListItems = query.refetch;
   const items = list?.items || [];
   const completeMutation = useCompleteList();
+  // The list whose purchase was completed here, until it gets items again.
+  const [finishedListId, setFinishedListId] = useState<string | null>(null);
 
   const lockState = getListLockState(queryClient, listId);
   const subscribeLock = useCallback(
@@ -234,7 +241,7 @@ export function useShoppingListItems(listId: string, enabled = true) {
   // Removing the last item empties the list and reads it again while its row is still locked.
   const listView = useQueryView(query, queryKey, {
     empty: items.length === 0,
-    ownWrite: busyIds.size > 0,
+    ownWrite: busyIds.size > 0 || (stayAfterComplete && isCompleting),
   });
 
   const updateCachedItems = (updater: (prev: Item[]) => Item[]) => {
@@ -242,6 +249,15 @@ export function useShoppingListItems(listId: string, enabled = true) {
       old ? { ...old, items: updater(old.items) } : old
     );
   };
+
+  useEffect(() => {
+    // The cache and not the rendered rows: it is emptied before the purchase is marked as finished.
+    if (
+      items.length > 0 &&
+      queryClient.getQueryData<ListData>(queryKeys.list(listId))?.items.length
+    )
+      setFinishedListId(null);
+  }, [items.length, listId, queryClient]);
 
   // Settle any live list read (fetching or paused) without cancelling it, then patch any
   // server-ACKed changes onto the current cache before the follow-up GET runs — even if an older
@@ -460,7 +476,18 @@ export function useShoppingListItems(listId: string, enabled = true) {
 
     try {
       await completeMutation.mutateAsync(listId);
-      router.push('/history');
+      if (!stayAfterComplete) {
+        router.push('/history');
+        return;
+      }
+      // The answer confirms that the list is empty. The lock stays until the server has said it too.
+      const applyCompletion = () => updateCachedItems(() => []);
+      applyCompletion();
+      setFinishedListId(listId);
+      // A failed read is on the screen with its own retry; the purchase itself is completed.
+      await refreshAfterWrite(applyCompletion).catch((error) =>
+        console.error('Error reading the completed list:', error)
+      );
     } catch (error) {
       console.error('Error completing list:', error);
       alert(t('listItems.completeFailed'));
@@ -484,6 +511,7 @@ export function useShoppingListItems(listId: string, enabled = true) {
     isPurchaseDisabled: (itemId: string) =>
       isCompleting || (busyIds.has(itemId) && !purchaseIds.has(itemId)),
     isListBusy: isCompleting || busyIds.size > 0,
+    purchaseFinished: finishedListId === listId && items.length === 0,
     isCompleteDisabled:
       isCompleting || busyIds.size > 0 || intentStore.hasUnacknowledgedIntents(listId),
   };

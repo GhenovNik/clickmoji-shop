@@ -3,6 +3,7 @@ import { apiText } from '@/lib/api-messages';
 import { prisma } from '@/lib/prisma';
 import { PRODUCT_OMIT } from '@/lib/catalog-omit';
 import { requireUser } from '@/lib/auth-guards';
+import { guestRefusal } from '@/lib/guest-refusal';
 import { visibleProductsWhere } from '@/lib/product-visibility';
 
 // The product of a favorite: its pictures come from the dictionary (the legacy column is omitted).
@@ -39,6 +40,8 @@ export async function GET(request?: Request) {
     const guard = await requireUser();
     if (guard instanceof Response) return guard;
     const { session } = guard;
+    const refusal = await guestRefusal(session, request);
+    if (refusal) return refusal;
 
     const [products, variants] = await Promise.all([
       prisma.favorite.findMany({
@@ -87,6 +90,8 @@ export async function POST(request: Request) {
     const guard = await requireUser();
     if (guard instanceof Response) return guard;
     const { session } = guard;
+    const refusal = await guestRefusal(session, request);
+    if (refusal) return refusal;
 
     const { productId, variantId } = await request.json();
 
@@ -169,6 +174,8 @@ export async function DELETE(request: Request) {
     const guard = await requireUser();
     if (guard instanceof Response) return guard;
     const { session } = guard;
+    const refusal = await guestRefusal(session, request);
+    if (refusal) return refusal;
 
     const { searchParams } = new URL(request.url);
     const productId = searchParams.get('productId');
