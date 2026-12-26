@@ -1,10 +1,15 @@
 // @vitest-environment node
 import type {
+  Blob,
   BlockedReason,
   Candidate,
+  Content,
+  FinishReason,
   GenerateContentResponse,
+  GenerateContentResponsePromptFeedback,
   GenerateContentResponseUsageMetadata,
   MediaModality,
+  ModalityTokenCount,
   Part,
 } from '@google/genai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -621,6 +626,17 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
     'a blocked prompt with a report that is a string': [blocked('80' as unknown as object), null],
     'a picture and feedback that is a string': [{ ...pictureWith({}), promptFeedback: 'x' }, null],
     'a candidate of one token more than the report has': [pictureOf({ tokenCount: 1121 }), null],
+    'a block reason that is false beside a picture': [
+      { ...pictureWith({}), promptFeedback: { blockReason: false } },
+      null,
+    ],
+    'a prompt token of a modality that we do not know': [
+      pictureWith({ promptTokensDetails: [{ modality: 'a modality of tomorrow', tokenCount: 1 }] }),
+      null,
+    ],
+    'a finish reason that we do not know': [pictureOf({ finishReason: 'x' }), null],
+    'an index that is a string': [pictureOf({ index: '0' }), null],
+    'a version of the model that is a number': [{ ...pictureWith({}), modelVersion: 5 }, null],
     'an answer with an unknown field': [{ ...pictureWith({}), more: 'content' }, null],
     'a picture with a field of the report that we do not know': [
       pictureWith({ aFieldOfTomorrow: { tokens: 5000 }, billedTokens: 1 }),
@@ -629,14 +645,14 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
   };
   Object.assign(CASES, CONTRADICTIONS);
 
-  const MODALITIES: Record<`${MediaModality}` | 'a modality of tomorrow', true> = {
+  const MODALITIES: Record<`${MediaModality}` | 'a modality of tomorrow', boolean> = {
     MODALITY_UNSPECIFIED: true,
     TEXT: true,
     IMAGE: true,
     VIDEO: true,
     AUDIO: true,
     DOCUMENT: true,
-    'a modality of tomorrow': true,
+    'a modality of tomorrow': false,
   };
   /** Whether the reason proves that the prompt was blocked, so that an answer without a report is free. */
   const BLOCK_REASONS: Record<`${BlockedReason}` | 'a reason of tomorrow', boolean> = {
@@ -710,7 +726,7 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
   const NO_OBJECTS = ['', 'x', 0, 80, false, true, [], [{ totalTokenCount: 0 }]];
   /** The other cases of the same rules; the ordinary end is enough for them. */
   const MORE: typeof CASES = Object.fromEntries<[object, Proven]>([
-    ...Object.keys(MODALITIES).flatMap((modality): [string, [object, Proven]][] => {
+    ...Object.entries(MODALITIES).flatMap(([modality, listed]): [string, [object, Proven]][] => {
       const candidatesTokensDetails = named({ [modality]: 1 });
       const isImage = modality === 'IMAGE';
       return [
@@ -724,7 +740,10 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
         ],
         [
           `a refusal and a token of ${modality}`,
-          [refused(report(80, 100, 180, { candidatesTokensDetails })), [80, 100, 0]],
+          [
+            refused(report(80, 100, 180, { candidatesTokensDetails })),
+            listed ? [80, 100, 0] : null,
+          ],
         ],
       ];
     }),
@@ -950,6 +969,239 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
     ],
   ]);
 
+  /**
+   * Every known field against every form of a value. A row puts the value at its place and names each
+   * form that is lawful there with what it proves; every form that is not named proves nothing. What an
+   * absent field and null mean is always said. The types make the matrix complete: a field that a new
+   * version of the package adds has no row and fails the typecheck.
+   */
+  const FORMS = {
+    absent: undefined,
+    null: null,
+    false: false,
+    true: true,
+    zero: 0,
+    five: 5,
+    empty: '',
+    text: 'x',
+    object: {},
+    list: [],
+  };
+  type Form = keyof typeof FORMS;
+  type Row = [
+    put: (value: unknown) => unknown,
+    lawful: Record<'absent' | 'null', Proven> & Partial<Record<Form, Proven>>,
+  ];
+  const REFUSAL: Proven = [80, 0, 0];
+  const TEXT: Proven = [80, 0, 0, 100];
+  /** The answer without the value, the same for an absent field, for null, and for the other lawful forms. */
+  const same = (proven: Proven, ...forms: Form[]) =>
+    ({
+      absent: proven,
+      null: proven,
+      ...Object.fromEntries(forms.map((form) => [form, proven])),
+    }) as Row[1];
+  const never = same(null);
+  const numeric = (value: unknown) => (typeof value === 'number' ? value : 0);
+  const refusalOf = (candidate: unknown) => ({
+    candidates: [candidate],
+    usageMetadata: report(80, 0, 80),
+  });
+  const inPart = (part: unknown) => parts(part)(report(80, 1120, 1200));
+  const inText = (part: object) => parts({ ...text, ...part })(report(80, 100, 180));
+  const inBlob = (field: string) => (value: unknown) =>
+    inPart({ inlineData: { ...image.inlineData, [field]: value } });
+  const inAnswer = (field: string) => (value: unknown) => ({ ...pictureWith({}), [field]: value });
+  const inCandidate = (field: string) => (value: unknown) => pictureOf({ [field]: value });
+  const inReport = (field: string) => (value: unknown) => pictureWith({ [field]: value });
+
+  const REPORT_ROWS: Record<keyof GenerateContentResponseUsageMetadata, Row> = {
+    // A count that is null proves nothing: only a count that is left out can be 0.
+    promptTokenCount: [
+      (value) => refused(report(value, 0, numeric(value))),
+      { ...never, five: [5, 0, 0] },
+    ],
+    candidatesTokenCount: [
+      (value) => refused(report(80, value, 80 + numeric(value))),
+      { absent: REFUSAL, null: null, zero: REFUSAL, five: [80, 5, 0] },
+    ],
+    totalTokenCount: [(value) => refused(report(5, 0, value)), { ...never, five: [5, 0, 0] }],
+    thoughtsTokenCount: [
+      (value) =>
+        parts(image)(report(80, 1120, 1200 + numeric(value), { thoughtsTokenCount: value })),
+      { absent: PICTURE, null: null, zero: PICTURE, five: [80, 1120, 5] },
+    ],
+    toolUsePromptTokenCount: [
+      (value) =>
+        parts(image)(report(80, 1120, 1200 + numeric(value), { toolUsePromptTokenCount: value })),
+      { absent: PICTURE, null: null, zero: PICTURE, five: [85, 1120, 0] },
+    ],
+    cachedContentTokenCount: [
+      inReport('cachedContentTokenCount'),
+      { absent: PICTURE, null: null, zero: PICTURE, five: PICTURE },
+    ],
+    initialPromptTokenCount: [
+      inReport('initialPromptTokenCount'),
+      { absent: PICTURE, null: null, zero: PICTURE, five: PICTURE },
+    ],
+    promptTokensDetails: [
+      inReport('promptTokensDetails'),
+      { absent: PICTURE, null: null, list: PICTURE },
+    ],
+    toolUsePromptTokensDetails: [
+      inReport('toolUsePromptTokensDetails'),
+      { absent: PICTURE, null: null, list: PICTURE },
+    ],
+    candidatesTokensDetails: [
+      inReport('candidatesTokensDetails'),
+      { absent: PICTURE, null: null, list: PICTURE },
+    ],
+    cacheTokensDetails: [
+      inReport('cacheTokensDetails'),
+      { absent: PICTURE, null: null, list: PICTURE },
+    ],
+    serviceTier: [inReport('serviceTier'), same(PICTURE)],
+    trafficType: [inReport('trafficType'), same(PICTURE)],
+  };
+  /** A picture whose report has five more tokens of each kind, and one entry in a breakdown of them. */
+  const withEntry = (breakdown: string) => (entry: unknown) =>
+    parts(image)(
+      report(80, 1125, 1210, {
+        toolUsePromptTokenCount: 5,
+        cachedContentTokenCount: 5,
+        [breakdown]: [entry],
+      })
+    );
+  const FIVE_MORE: Proven = [85, 1125, 0];
+  const ENTRY_ROWS: Record<keyof ModalityTokenCount, (breakdown: string) => Row> = {
+    modality: (breakdown) => [
+      (modality) => withEntry(breakdown)({ modality, tokenCount: 5 }),
+      same(FIVE_MORE),
+    ],
+    tokenCount: (breakdown) => [
+      (tokenCount) => withEntry(breakdown)({ modality: 'TEXT', tokenCount }),
+      { ...never, zero: FIVE_MORE, five: FIVE_MORE },
+    ],
+  };
+  const ANSWER_ROWS: Record<keyof typeof ANSWER | 'candidates' | 'usageMetadata', Row> = {
+    candidates: [
+      (value) => ({ ...blocked(report(80, undefined, 80)), candidates: value }),
+      same(REFUSAL, 'list'),
+    ],
+    usageMetadata: [(value) => blocked(value as object), same([0, 0, 0], 'object')],
+    promptFeedback: [inAnswer('promptFeedback'), same(PICTURE, 'object')],
+    automaticFunctionCallingHistory: [
+      inAnswer('automaticFunctionCallingHistory'),
+      same(PICTURE, 'list'),
+    ],
+    sdkHttpResponse: [inAnswer('sdkHttpResponse'), same(PICTURE, 'object')],
+    modelStatus: [inAnswer('modelStatus'), same(PICTURE, 'object')],
+    createTime: [inAnswer('createTime'), same(PICTURE, 'empty', 'text')],
+    modelVersion: [inAnswer('modelVersion'), same(PICTURE, 'empty', 'text')],
+    responseId: [inAnswer('responseId'), same(PICTURE, 'empty', 'text')],
+  };
+  const inFeedback = (field: string) => (value: unknown) => ({
+    ...pictureWith({}),
+    promptFeedback: { [field]: value },
+  });
+  const FEEDBACK_ROWS: Record<keyof GenerateContentResponsePromptFeedback, Row> = {
+    blockReason: [inFeedback('blockReason'), same(PICTURE)],
+    blockReasonMessage: [inFeedback('blockReasonMessage'), same(PICTURE, 'empty', 'text')],
+    safetyRatings: [inFeedback('safetyRatings'), same(PICTURE, 'list')],
+  };
+  const CANDIDATE_ROWS: Record<keyof Candidate, Row> = {
+    content: [(content) => refusalOf({ content }), same(REFUSAL, 'object')],
+    tokenCount: [inCandidate('tokenCount'), same(PICTURE, 'zero', 'five')],
+    finishReason: [inCandidate('finishReason'), same(PICTURE)],
+    index: [inCandidate('index'), same(PICTURE, 'zero', 'five')],
+    avgLogprobs: [inCandidate('avgLogprobs'), same(PICTURE, 'zero', 'five')],
+    finishMessage: [inCandidate('finishMessage'), same(PICTURE, 'empty', 'text')],
+    continuationToken: [inCandidate('continuationToken'), same(PICTURE, 'empty', 'text')],
+    safetyRatings: [inCandidate('safetyRatings'), same(PICTURE, 'list')],
+    citationMetadata: [inCandidate('citationMetadata'), same(PICTURE, 'object')],
+    groundingMetadata: [inCandidate('groundingMetadata'), same(PICTURE, 'object')],
+    logprobsResult: [inCandidate('logprobsResult'), same(PICTURE, 'object')],
+    urlContextMetadata: [inCandidate('urlContextMetadata'), same(PICTURE, 'object')],
+  };
+  const CONTENT_ROWS: Record<keyof Content, Row> = {
+    parts: [(value) => refusalOf({ content: { parts: value } }), same(REFUSAL, 'list')],
+    role: [(role) => pictureOf({}, { role }), same(PICTURE, 'empty', 'text')],
+  };
+  const PART_ROWS: Record<keyof Part, Row> = {
+    ...(Object.fromEntries(
+      Object.keys(OTHER_FIELDS).map((field) => [
+        field,
+        [(value: unknown) => inPart({ ...image, [field]: value }), same(PICTURE)],
+      ])
+    ) as Record<keyof typeof OTHER_FIELDS, Row>),
+    inlineData: [(inlineData) => inText({ inlineData }), same(TEXT)],
+    text: [(value) => inText({ text: value }), { ...never, text: TEXT }],
+    thought: [(thought) => inPart({ ...image, thought }), same(PICTURE, 'false')],
+    thoughtSignature: [
+      (thoughtSignature) => inPart({ ...image, thoughtSignature }),
+      same(PICTURE, 'empty', 'text'),
+    ],
+  };
+  const BLOB_ROWS: Record<keyof Blob, Row> = {
+    // The picture cannot be read then, but it came and has its price.
+    data: [inBlob('data'), { ...never, text: PICTURE }],
+    mimeType: [inBlob('mimeType'), never],
+    displayName: [inBlob('displayName'), same(PICTURE)],
+  };
+  const ALL_BREAKDOWNS = [...Object.keys(BREAKDOWNS), 'cacheTokensDetails'];
+  type Entry = [field: string, row: Row];
+  const rowsOf = (place: string, rows: Record<string, Row>): Entry[] =>
+    Object.entries(rows).map(([field, row]) => [`${place}.${field}`, row]);
+  const MATRIX: Entry[] = [
+    ['answer', [(value) => value, never]],
+    ...rowsOf('answer', ANSWER_ROWS),
+    ...rowsOf('promptFeedback', FEEDBACK_ROWS),
+    [
+      'promptFeedback.blockReason without a candidate',
+      [
+        (blockReason) => ({
+          promptFeedback: { blockReason },
+          usageMetadata: report(80, undefined, 80),
+        }),
+        same(REFUSAL),
+      ],
+    ],
+    [
+      'promptFeedback.blockReason without a report',
+      [(blockReason) => ({ promptFeedback: { blockReason } }), never],
+    ],
+    [
+      'promptFeedback.blockReason beside a refusal',
+      [
+        (blockReason) => ({
+          ...refusalOf({ finishReason: 'IMAGE_SAFETY' }),
+          promptFeedback: { blockReason },
+        }),
+        same(REFUSAL),
+      ],
+    ],
+    [
+      'promptFeedback.blockReason beside a picture without a report',
+      [(blockReason) => ({ ...parts(image)(), promptFeedback: { blockReason } }), never],
+    ],
+    ['candidates[]', [refusalOf, { ...never, object: REFUSAL }]],
+    ...rowsOf('candidate', CANDIDATE_ROWS),
+    ...rowsOf('content', CONTENT_ROWS),
+    ['parts[]', [inPart, never]],
+    ...rowsOf('part', PART_ROWS),
+    ['part.inlineData alone', [(inlineData) => inPart({ inlineData }), never]],
+    ['part.text beside a picture', [(value) => inPart({ ...image, text: value }), same(PICTURE)]],
+    ...rowsOf('inlineData', BLOB_ROWS),
+    ...rowsOf('usageMetadata', REPORT_ROWS),
+    ...ALL_BREAKDOWNS.flatMap((breakdown): Entry[] => [
+      [`${breakdown}[]`, [withEntry(breakdown), never]],
+      ...Object.entries(ENTRY_ROWS).map(([field, row]): Entry => [
+        `${breakdown}[].${field}`,
+        row(breakdown),
+      ]),
+    ]),
+  ];
+
   const all = (Object.keys(MODELS) as Model[]).flatMap((model) =>
     Object.keys(CASES).map((name) => [model, name] as const)
   );
@@ -980,6 +1232,95 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
     fake.google.mockResolvedValue(answer);
     await press(model).catch(() => {});
     expect(ends()).toMatchObject([endOf(model, proven)]);
+  });
+
+  it.each(
+    MATRIX.flatMap(([field, [put, lawful]]) =>
+      (Object.keys(FORMS) as Form[]).map((form) => {
+        const proven = (lawful as Row[1])[form] ?? null;
+        return [field, form, proven ? 'proves' : 'does not prove', put, proven] as const;
+      })
+    )
+  )('AC-3 matrix: %s that is %s %s the cost', async (_field, form, _word, put, proven) => {
+    const answer = put(FORMS[form]);
+    // As it comes over the wire: a field that is undefined is not there.
+    fake.google.mockResolvedValue(answer && JSON.parse(JSON.stringify(answer)));
+    await press('gemini-nano-banana-2.1').catch(() => {});
+    expect(ends()).toMatchObject([endOf('gemini-nano-banana-2.1', proven)]);
+  });
+
+  const WRONG_MODALITIES = [false, true, 0, 42, '', 'NOT_A_MODALITY', 'text', {}, [], ['TEXT']];
+  const CAME: Record<string, [answer: (usage: object) => object, candidates: number]> = {
+    'a picture': [parts(image), 1120],
+    'a text': [parts(text), 100],
+    'a refusal': [refused, 100],
+  };
+  it.each(
+    ALL_BREAKDOWNS.flatMap((breakdown) =>
+      Object.entries(CAME).flatMap(([name, came]) =>
+        [0, 5].map((rest) => [breakdown, name, rest, came] as const)
+      )
+    )
+  )(
+    'AC-3 a wrong modality in %s of %s with a rest of %s proves nothing',
+    async (breakdown, name, rest, [answer, least]) => {
+      const candidates = least + rest;
+      const pressed = async (modality: unknown) => {
+        fake.end.mockClear();
+        fake.google.mockResolvedValue(
+          answer(
+            report(80, candidates, 85 + candidates, {
+              toolUsePromptTokenCount: 5,
+              cachedContentTokenCount: 5,
+              [breakdown]: [{ modality, tokenCount: 5 }],
+            })
+          )
+        );
+        await press('gemini-nano-banana-2.1').catch(() => {});
+        return ends()[0].state;
+      };
+      expect(await pressed(name === 'a text' ? 'TEXT' : 'IMAGE')).toBe('settled');
+      for (const modality of WRONG_MODALITIES) {
+        expect([modality, await pressed(modality)]).toEqual([modality, 'unknown']);
+      }
+    }
+  );
+
+  /** Complete by the type. Each of them is lawful, also those after which no picture is given out. */
+  const FINISH_REASONS: Record<`${FinishReason}`, true> = {
+    FINISH_REASON_UNSPECIFIED: true,
+    STOP: true,
+    MAX_TOKENS: true,
+    SAFETY: true,
+    RECITATION: true,
+    LANGUAGE: true,
+    OTHER: true,
+    BLOCKLIST: true,
+    PROHIBITED_CONTENT: true,
+    SPII: true,
+    MALFORMED_FUNCTION_CALL: true,
+    IMAGE_SAFETY: true,
+    IMAGE_PROHIBITED_CONTENT: true,
+    IMAGE_OTHER: true,
+    NO_IMAGE: true,
+    IMAGE_RECITATION: true,
+    UNEXPECTED_TOOL_CALL: true,
+    TOO_MANY_TOOL_CALLS: true,
+    MISSING_THOUGHT_SIGNATURE: true,
+    MALFORMED_RESPONSE: true,
+    ESCALATION: true,
+    PUP_LIMITED_DISABLED: true,
+    CONTINUATION: true,
+    MODEL_ARMOR: true,
+  };
+  it.each([
+    ...Object.keys(FINISH_REASONS).map((finishReason) => ({ finishReason })),
+    // JSON of protobuf has these doubles as strings.
+    ...['NaN', 'Infinity', '-Infinity'].map((avgLogprobs) => ({ avgLogprobs })),
+  ])('AC-3 a picture with the lawful %o has its price', async (field) => {
+    fake.google.mockResolvedValue(pictureOf(field));
+    await press('gemini-nano-banana-2.1').catch(() => {});
+    expect(ends()).toMatchObject([endOf('gemini-nano-banana-2.1', PICTURE)]);
   });
 
   it.each(all)('AC-3 %s, an error after the answer: %s', async (model, name) => {
