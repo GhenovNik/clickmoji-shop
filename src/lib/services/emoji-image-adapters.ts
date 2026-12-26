@@ -11,6 +11,7 @@ import type {
   Part,
 } from '@google/genai';
 import OpenAI from 'openai';
+import { defaultLocale, type Locale } from '@/i18n/config';
 import { AI_INPUT_LIMITS, AiInputTooLargeError } from '@/lib/ai-input-validation';
 import {
   activeImageModelSelection,
@@ -40,10 +41,15 @@ import {
   EMOJI_GENERATION_PROMPT_VERSION,
   EMOJI_GENERATION_TRANSPARENT_PROMPT_VERSION,
   getEmojiGenerationPrompt,
-  PERSONAL_PHOTO_PROMPT_VERSION,
-  PERSONAL_TEXT_PROMPT_VERSION,
   type EmojiGenerationPromptVersion,
 } from '@/lib/prompts/emoji-generation';
+import {
+  getPersonalPhotoPrompt,
+  getPersonalTextPrompt,
+  PERSONAL_PHOTO_PROMPT_VERSION,
+  PERSONAL_TEXT_PROMPT_VERSION,
+  type PersonalPromptVersion,
+} from '@/lib/prompts/personal-emoji';
 
 export const GOOGLE_IMAGE_MODEL_ENV = 'GOOGLE_IMAGE_MODEL';
 export const IMAGEN_MODEL_ENV = 'IMAGEN_MODEL';
@@ -74,6 +80,8 @@ type GenerateImageInput = {
   branded?: boolean;
   /** A personal picture of a person: its model and its prompts are its own. */
   personal?: boolean;
+  /** The language of the prompt of a personal picture by name. */
+  locale?: Locale;
   referenceJpeg?: string;
   productName: string;
   description?: string;
@@ -89,7 +97,7 @@ type GeneratedImage = {
   imageBuffer: Buffer;
   model: string;
   prompt: string;
-  promptVersion: EmojiGenerationPromptVersion;
+  promptVersion: EmojiGenerationPromptVersion | PersonalPromptVersion;
 };
 
 export type GoogleImageClient = Pick<GoogleGenAI, 'models'>;
@@ -499,6 +507,7 @@ async function generateWithGoogleGenerateContent({
   productName,
   branded,
   personal,
+  locale = defaultLocale,
   referenceJpeg,
   description,
   apiKey,
@@ -510,7 +519,13 @@ async function generateWithGoogleGenerateContent({
   const present = branded || referenceJpeg ? BRAND_PROMPT_VERSION : EMOJI_GENERATION_PROMPT_VERSION;
   const own = referenceJpeg ? PERSONAL_PHOTO_PROMPT_VERSION : PERSONAL_TEXT_PROMPT_VERSION;
   const promptVersion = personal ? own : present;
-  const prompt = getEmojiGenerationPrompt(productName, description, promptVersion);
+  const personalPrompt = () =>
+    referenceJpeg
+      ? getPersonalPhotoPrompt(productName)
+      : getPersonalTextPrompt(productName, locale);
+  const prompt = personal
+    ? personalPrompt()
+    : getEmojiGenerationPrompt(productName, description, present);
   const referenceTokens = referenceJpeg ? REFERENCE_TOKEN_BOUND : 0;
   const abortSignal = getActiveAiQuotaContext()?.abortSignal;
   const promptBytes = assertPromptAndContextBounds({

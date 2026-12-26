@@ -80,8 +80,12 @@ are $0.25 and $1.50 for Lite, $1.50 and $7.50 for Nano Banana 3 and for Nano Ban
 A personal picture always reserves 1,975,536 micro-USD: 6,304 input tokens and 65,536 output tokens at the price of images.
 The photo allowance is one constant (`REFERENCE_TOKEN_BOUND`) for the packaging photo and for the photo of a person.
 
-A personal picture has prompts of its own, `emoji-personal-text-v1` and `emoji-personal-photo-v1`. The name or the hint of the person
-stands in them as one JSON string that is called data. A photo is checked as an own photo of an account is, turned upright and
+A personal picture has prompts of its own, `emoji-personal-text-v1` and `emoji-personal-photo-v1`. They are
+in `src/lib/prompts/personal-emoji.ts` and were chosen in trials against the catalogue. The prompt for a name is in the language of the
+request (RU, EN, ES), asks for a short name on a package and for none on loose goods; the prompt for a photo is one, in English. The language
+is no part of a press: the same `id` in another language gets the same outcome. The name or the hint stands on one line as one JSON string that is
+called data, with control characters as spaces. The longest prompt is 1,992 tokens of our bound (RU; EN 1,576, ES 1,723, photo 1,882) of the
+4,064 that are reserved, and below the 2,000 characters that may be sent. A photo is checked as an own photo of an account is, turned upright and
 re-encoded without metadata as a JPEG inside 1024 px; only these bytes go to Google and neither they nor the hint are kept. The
 answer goes through the present removal of the background and becomes a WebP of 512 px and at most 300 KB. An equal card of the
 catalogue refuses a press by name before any payment; a photo is not compared with anything.

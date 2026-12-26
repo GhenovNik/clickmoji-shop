@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getPersonalPhotoPrompt, getPersonalTextPrompt } from '@/lib/prompts/personal-emoji';
 import { openFamilyDatabase, url, type State } from '@/test/family-harness';
 import { ownDatabase } from '@/test/own-database';
 import {
@@ -214,6 +215,18 @@ describe.skipIf(!url)('a press for a personal picture', { timeout: 30_000 }, () 
       expect(model).toBe('gemini-nano-banana-2.1');
     });
 
+    it('AC-7 the prompt of a name is in the language of the request, that of a photo is one', async () => {
+      const photo = await photoFile({ width: 300, height: 200 });
+      for (const locale of ['ru', 'en', 'es'] as const) {
+        google.mockClear();
+        expect((await press('anna', textPress(), locale)).status).toBe(200);
+        expect((await press('anna', photoPress(photo, { hint: 'jar' }), locale)).status).toBe(200);
+        const [byName, byPhoto] = google.mock.calls.map(([{ contents }]) => contents);
+        expect(byName).toBe(getPersonalTextPrompt('Quince jelly', locale));
+        expect(byPhoto[0].text).toBe(getPersonalPhotoPrompt('jar'));
+      }
+    });
+
     it('AC-7 INV-2 the text of an error of Google and the name are in no log', async () => {
       const secret = 'https://secret.example/photo';
       for (const error of [
@@ -318,6 +331,19 @@ describe.skipIf(!url)('a press for a personal picture', { timeout: 30_000 }, () 
       expect(await h.db.imageAiCall.count()).toBe(1);
       // A repeated press takes nothing of the hour.
       expect(limit.keys).toHaveLength(1);
+    });
+
+    it('AC-8 the language is no part of a press: another one gets the same outcome, unpaid', async () => {
+      const fields = textPress();
+      const made = await press('anna', fields, 'ru');
+      expect([made.status, made.body.picture.state]).toEqual([200, 'draft']);
+      for (const locale of ['ru', 'en', 'es']) {
+        for (const send of [press, ask]) {
+          const again = await unchanged(() => send('anna', fields, locale));
+          expect([again.status, again.body]).toEqual([200, made.body]);
+        }
+      }
+      expect(google).toHaveBeenCalledTimes(1);
     });
 
     it('AC-8 many presses with one id at the same moment pay once', async () => {

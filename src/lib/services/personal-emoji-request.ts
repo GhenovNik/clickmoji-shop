@@ -241,7 +241,7 @@ export const answerPress = (request: Request) =>
       const made = await runImageAiCall(
         user,
         locale,
-        () => generateEmojiImage({ productName: words, personal: true, referenceJpeg }),
+        () => generateEmojiImage({ productName: words, personal: true, locale, referenceJpeg }),
         {
           personal: {
             callId: press.callId,
