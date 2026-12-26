@@ -58,7 +58,10 @@ export const listNamedArgs = (name) => [
   '--format',
   '{{.Names}}',
 ];
-export const removeArgs = (name) => ['rm', '-f', name];
+// `-v` takes the anonymous volume of the PostgreSQL image too. `--rm` does so by itself only for a
+// container that has run to its end, not when it was only created or this command comes first.
+// Docker removes no named volume with it.
+export const removeArgs = (name) => ['rm', '-f', '-v', name];
 // The container is created first (`create`, bounded) and only then started (`start -a`, which
 // runs for as long as the step takes). Splitting the two gives a point at which the daemon is
 // known to hold the container: once `create` has exited 0.

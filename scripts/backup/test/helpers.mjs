@@ -182,6 +182,12 @@ export function containersLeft(sandbox) {
   return existsSync(dir) ? readdirSync(dir) : [];
 }
 
+// Anonymous volumes that a removal left behind in the fake daemon.
+export function volumesLeft(sandbox) {
+  const dir = path.join(sandbox.dockerState, 'volumes');
+  return existsSync(dir) ? readdirSync(dir) : [];
+}
+
 // Removals the fake daemon performed, in order.
 export function removalEvents(sandbox) {
   const file = path.join(sandbox.dockerState, 'events.jsonl');

@@ -57,6 +57,7 @@ import {
   seedBackups,
   seedConfirmedRecipient,
   syntheticDatabase,
+  volumesLeft,
 } from './helpers.mjs';
 import { EXIT, MESSAGES } from '../constants.mjs';
 
@@ -79,7 +80,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  const volumes = volumesLeft(sandbox);
   sandbox.cleanup();
+  assert.deepEqual(volumes, [], 'no removal of a container leaves its anonymous volume');
 });
 
 const tempLeft = () =>
@@ -599,9 +602,10 @@ describe('the tables of the families (AGE-2097)', () => {
     'family_events',
     'family_notifications',
   ].map((table) => `public.${table}`);
-  const others = Object.fromEntries(
-    RETENTION_TABLES.map(({ table }) => [table, table in NO_PICTURES ? 0 : 5])
-  );
+  const others = {
+    ...Object.fromEntries(RETENTION_TABLES.map(({ table }) => [table, 5])),
+    ...NO_PICTURES,
+  };
   const rows = (count) => Object.fromEntries(tables.map((table) => [table, count]));
 
   it('a loss above the threshold in any of them publishes nothing and removes no copy', async () => {

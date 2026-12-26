@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 
 const FULL_ID = /^[0-9a-f]{64}$/;
 
+// The removal takes the anonymous volume with the data of the server too, never a named one.
 // `args` are the options, the image and its command. Returns { id, remove }. remove() works once, and
 // throws when the container may still be there.
 export function startContainer(name, args, { bin = 'docker', env = process.env } = {}) {
@@ -19,7 +20,7 @@ export function startContainer(name, args, { bin = 'docker', env = process.env }
   let removed = false;
   const remove = () => {
     if (removed) return;
-    const result = docker(['rm', '-f', id]);
+    const result = docker(['rm', '-f', '-v', id]);
     if (result.status !== 0) {
       throw new Error(`the container ${id} named ${name} was not removed: ${result.stderr}`);
     }

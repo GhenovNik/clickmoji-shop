@@ -49,5 +49,5 @@ try {
     { env, stdio: 'inherit' }
   );
 } finally {
-  docker('rm', '--force', container);
+  docker('rm', '--force', '--volumes', container);
 }

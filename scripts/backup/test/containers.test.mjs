@@ -80,7 +80,7 @@ describe('the container of a test', () => {
   it('a failure after the start removes it once, by its id', async () => {
     docker({ port: `echo 'no port' >&2; exit 1` });
     await assert.rejects(startPostgres({ bin }), /docker port: no port/);
-    assert.deepEqual(removals(), [`rm -f ${ID}`]);
+    assert.deepEqual(removals(), [`rm -f -v ${ID}`]);
   });
 
   it('is used and removed by its id, once', async () => {
@@ -90,7 +90,7 @@ describe('the container of a test', () => {
     assert.deepEqual(removals(), []);
     server.remove();
     server.remove();
-    assert.deepEqual(removals(), [`rm -f ${ID}`]);
+    assert.deepEqual(removals(), [`rm -f -v ${ID}`]);
     const calls = readFileSync(log, 'utf8').split('\n');
     assert.ok(calls.some((call) => call.startsWith(`exec -i ${ID} psql`)));
     assert.equal(calls.filter((call) => /clickmoji-backup-itest-/.test(call)).length, 1, 'the run');

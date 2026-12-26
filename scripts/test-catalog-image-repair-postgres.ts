@@ -73,7 +73,7 @@ async function main() {
     );
   } finally {
     if (started) {
-      docker('rm', '--force', container);
+      docker('rm', '--force', '--volumes', container);
     }
   }
 }

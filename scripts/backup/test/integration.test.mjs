@@ -911,7 +911,7 @@ describe(
             holder.kill('SIGKILL');
           }
         }
-        for (const name of toolContainers()) docker(['rm', '-f', name]);
+        for (const name of toolContainers()) docker(['rm', '-f', '-v', name]);
       }
     });
 

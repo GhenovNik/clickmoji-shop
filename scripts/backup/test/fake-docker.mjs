@@ -6,6 +6,7 @@
 // cleanup-fail leaves a directory the host cannot remove and makes the in-image cleanup a no-op.
 // interrupt starts a dump that never ends; when its client is killed the container survives,
 // as it does in the daemon, until `docker rm -f` removes it.
+// Without `-v` the anonymous volume of the container stays, as a file in `volumes/`.
 // FAKE_DOCKER_RM=fail makes `docker rm -f` fail, so a container can outlive the run.
 // cleanup-hang is cleanup-fail with the in-image cleanup container kept running until something
 // removes it (`docker rm -f`), as a daemon keeps it when its client was killed.
@@ -343,6 +344,10 @@ function main() {
       lockHeld: lock ? lockHeldBy(lock) : null,
     });
     rmSync(containerFile(name), { force: true });
+    if (!argv.includes('-v')) {
+      mkdirSync(path.join(STATE, 'volumes'), { recursive: true });
+      writeFileSync(path.join(STATE, 'volumes', name), '');
+    }
     process.exit(0);
   }
 

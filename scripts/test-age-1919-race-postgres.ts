@@ -99,7 +99,7 @@ async function main() {
   } finally {
     if (started) {
       try {
-        docker('rm', '--force', container);
+        docker('rm', '--force', '--volumes', container);
       } catch (cleanupError) {
         const message = formatCommandError(cleanupError);
         if (primaryError !== undefined) {
