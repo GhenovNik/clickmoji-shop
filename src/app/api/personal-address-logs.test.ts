@@ -369,14 +369,14 @@ const CASES: Case[] = [
     what: 'Error creating category:',
     at: '$executeRaw',
     error: failed('createCategoryFailed'),
-    body: { name: 'Home', nameEn: 'Home', order: 1, imageUrl: ADDRESS },
+    body: { name: 'Home', nameEn: 'Home', order: 1, imageUrl: 'https://utfs.io/f/home.webp' },
   },
   {
     route: 'PUT categories/[categoryId]',
     what: 'Error updating category:',
     at: 'category.update',
     error: failed('updateCategoryFailed'),
-    body: { imageUrl: ADDRESS },
+    body: { imageUrl: 'https://utfs.io/f/home.webp' },
   },
   {
     route: 'GET emoji/library',
