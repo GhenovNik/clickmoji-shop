@@ -32,6 +32,8 @@ export type AiQuotaContext = {
   ceilingMicroUsd?: bigint;
   textBounds?: TextReservationBounds;
   imageBounds?: ImageReservationBounds;
+  /** Ends the request to the provider of a picture. */
+  abortSignal?: AbortSignal;
   monthlyReservation: MonthlyReservationHandle | null;
 };
 
@@ -43,6 +45,7 @@ export function runWithAiQuotaContext<T>(
     ceilingMicroUsd?: bigint;
     textBounds?: TextReservationBounds;
     imageBounds?: ImageReservationBounds;
+    abortSignal?: AbortSignal;
   },
   fn: () => Promise<T>
 ): { context: AiQuotaContext; promise: Promise<T> } {
@@ -51,6 +54,7 @@ export function runWithAiQuotaContext<T>(
     ceilingMicroUsd: options.ceilingMicroUsd,
     textBounds: options.textBounds,
     imageBounds: options.imageBounds,
+    abortSignal: options.abortSignal,
     monthlyReservation: null,
   };
   const promise = quotaContextStorage.run(context, fn);

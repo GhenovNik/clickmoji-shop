@@ -7,6 +7,7 @@ import {
   REFERENCE_TOKEN_BOUND,
   DEFAULT_GOOGLE_IMAGE_MODEL,
   IMAGE_PROMPT_FRAMING_TOKEN_OVERHEAD,
+  markImageRequestSent,
   promptTokenUpperBound,
   recordImageProviderAttempt,
   resolveImagePricingConfig,
@@ -16,6 +17,7 @@ import { getActiveAiQuotaContext } from '@/lib/ai-quota-context';
 import { decodeGeneratedImage } from './emoji-image-format';
 import {
   classifyProviderFailure,
+  providerHttpStatus,
   EmojiImageGenerationError,
   EmojiProviderUnavailableError,
   type EmojiProvider,
@@ -55,6 +57,8 @@ const BLOCKED_FINISH_REASONS = new Set([
 
 type GenerateImageInput = {
   branded?: boolean;
+  /** A personal picture of a person: its model is fixed. */
+  personal?: boolean;
   referenceJpeg?: string;
   productName: string;
   description?: string;
@@ -201,9 +205,11 @@ async function callProviderSdk<T>(
     openaiUsage?: OpenAI.Images.ImagesResponse['usage'];
     outputCount?: number;
     finalImagePartsCount?: number;
+    blockedPrompt?: boolean;
   }
 ): Promise<T> {
   try {
+    markImageRequestSent();
     const result = await operation();
     recordImageProviderAttempt({
       ...attemptMeta,
@@ -216,6 +222,7 @@ async function callProviderSdk<T>(
     recordImageProviderAttempt({
       ...attemptMeta,
       outcome: reason ? 'rejected' : 'error',
+      httpStatus: providerHttpStatus(error),
     });
     if (reason) {
       throw new EmojiProviderUnavailableError({
@@ -310,6 +317,7 @@ async function generateWithGoogleGenerateContent({
     branded || referenceJpeg ? BRAND_PROMPT_VERSION : EMOJI_GENERATION_PROMPT_VERSION;
   const prompt = getEmojiGenerationPrompt(productName, description, promptVersion);
   const referenceTokens = referenceJpeg ? REFERENCE_TOKEN_BOUND : 0;
+  const abortSignal = getActiveAiQuotaContext()?.abortSignal;
   const promptBytes = assertPromptAndContextBounds({
     prompt,
     referenceTokens,
@@ -346,6 +354,7 @@ async function generateWithGoogleGenerateContent({
             aspectRatio: GOOGLE_IMAGE_ASPECT_RATIO,
             ...(pricing.spec.explicitImageSize && { imageSize: pricing.imageSize }),
           },
+          ...(abortSignal && { abortSignal }),
         },
       }),
     (res) => {
@@ -356,6 +365,7 @@ async function generateWithGoogleGenerateContent({
       return {
         googleUsageMetadata: res?.usageMetadata,
         finalImagePartsCount,
+        blockedPrompt: !res?.candidates?.length && !!res?.promptFeedback?.blockReason,
       };
     }
   );
@@ -375,7 +385,8 @@ export async function generateWithGoogleImage(
   const clients = resolveClientFactory(clientFactory);
   const { env, model } = activeImageModelSelection(
     'gemini',
-    input.branded || !!input.referenceJpeg
+    input.branded || !!input.referenceJpeg,
+    input.personal
   );
 
   // Model and request bounds are validated against verified pricing before any client or request.

@@ -14,6 +14,7 @@ import {
 } from '@/lib/ai-pricing';
 import { getActiveAiQuotaContext, type MonthlyReservationHandle } from '@/lib/ai-quota-context';
 import { AiCostUnboundedError } from '@/lib/services/emoji-errors';
+import { aiBusyResponse, aiDayUsedUpResponse, aiUsedUpResponse } from '@/lib/ai-refusal';
 import { textAiErrorCode } from '@/lib/services/text-ai-errors';
 
 // Daily budget of paid AI calls per user, kept in PostgreSQL so that every server instance
@@ -69,11 +70,13 @@ export async function reserveAiCall({
   role,
   isGuest = false,
   now = new Date(),
+  db = prisma,
 }: {
   userId: string;
   role: Role;
   isGuest?: boolean;
   now?: Date;
+  db?: Pick<typeof prisma, '$queryRaw'>;
 }): Promise<AiQuotaDecision> {
   const limit = aiDailyLimit(role, isGuest);
   const windowStart = startOfUtcDay(now);
@@ -81,7 +84,7 @@ export async function reserveAiCall({
 
   if (limit === 0) return { allowed: false, limit, resetAt };
 
-  const rows = await prisma.$queryRaw<Array<{ count: number }>>`
+  const rows = await db.$queryRaw<Array<{ count: number }>>`
     INSERT INTO ai_usage_counters ("userId", "windowStart", "count", "updatedAt")
     VALUES (${userId}, ${windowStart}, 1, NOW())
     ON CONFLICT ("userId", "windowStart") DO UPDATE
@@ -93,11 +96,23 @@ export async function reserveAiCall({
   return { allowed: true, used: Number(rows[0].count), limit };
 }
 
+/** Gives back one unit of the day of `now`. */
+export async function returnAiCall(
+  { userId, now }: { userId: string; now: Date },
+  db: Pick<typeof prisma, '$executeRaw'> = prisma
+): Promise<void> {
+  await db.$executeRaw`
+    UPDATE ai_usage_counters
+    SET "count" = "count" - 1, "updatedAt" = NOW()
+    WHERE "userId" = ${userId} AND "windowStart" = ${startOfUtcDay(now)} AND "count" > 0`;
+}
+
 /**
  * Route helper: null when the paid call may proceed, otherwise the response to return instead of
  * making it: 403 when paid AI is off for the role, 429 when today's call budget is used up,
- * 503 when the shared monthly monetary cap is exhausted, misconfigured, or cannot be checked
- * (database error, migration not applied). A route that has already made a paid call may treat a
+ * 503 when the shared monthly monetary cap is used up (with the date of the new month), held by
+ * other calls (code `ai_busy`), misconfigured, or cannot be checked (database error, migration not
+ * applied). Pictures do not come here: src/lib/image-ai-account.ts takes everything of theirs at once. A route that has already made a paid call may treat a
  * non-null result as "skip the optional next call" instead (smart-create's image), see docs/ai.md.
  */
 export async function enforceAiQuota(
@@ -160,11 +175,9 @@ export async function enforceAiQuota(
     if (monthlyDecision.reason === 'invalid_config') {
       return NextResponse.json({ error: t('api.aiQuota.unavailable') }, { status: 503 });
     }
-    const retryAfter = Math.max(Math.ceil((monthlyDecision.resetAt - Date.now()) / 1000), 1);
-    return NextResponse.json(
-      { error: t('api.aiQuota.monthlyUnavailable') },
-      { status: 503, headers: { 'Retry-After': String(retryAfter) } }
-    );
+    return monthlyDecision.reason === 'busy'
+      ? aiBusyResponse(locale)
+      : aiUsedUpResponse(locale, 'ai_month_used_up', monthlyDecision.resetAt);
   }
 
   let decision: AiQuotaDecision;
@@ -205,11 +218,7 @@ export async function enforceAiQuota(
     if (decision.limit === 0) {
       return NextResponse.json({ error: t('api.aiQuota.disabled') }, { status: 403 });
     }
-    const retryAfter = Math.max(Math.ceil((decision.resetAt - Date.now()) / 1000), 1);
-    return NextResponse.json(
-      { error: t('api.aiQuota.exhausted') },
-      { status: 429, headers: { 'Retry-After': String(retryAfter) } }
-    );
+    return aiDayUsedUpResponse(locale, decision.resetAt);
   }
 
   if (ctx) {
@@ -230,7 +239,7 @@ export type BeforeAiOperation = () => Promise<Response | void>;
 
 /**
  * Asks it after both reservations. After a refusal the provider was not called, so the daily unit
- * goes back once and the month is settled with 0, for a picture too. The refusal stands whatever
+ * goes back once and the month is settled with 0. The refusal stands whatever
  * happens to that accounting: a failure retains the unit or the ceiling, is logged as a code and
  * is not repeated.
  */
@@ -246,10 +255,7 @@ export async function confirmReservedAiCall(
   } finally {
     if (refused) {
       try {
-        await prisma.$executeRaw`
-          UPDATE ai_usage_counters
-          SET "count" = "count" - 1, "updatedAt" = NOW()
-          WHERE "userId" = ${userId} AND "windowStart" = ${startOfUtcDay(now)} AND "count" > 0`;
+        await returnAiCall({ userId, now });
       } catch (error) {
         console.error('Unused AI call: the daily unit was not returned:', textAiErrorCode(error));
       }

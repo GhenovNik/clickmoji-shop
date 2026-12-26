@@ -2,6 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const query = vi.hoisted(() => vi.fn());
+// The account of a picture call is covered by src/lib/image-ai-call.integration.test.ts.
+vi.mock('@/lib/image-ai-account', async () =>
+  (await import('@/test/fake-image-account')).ledgerImageAccount()
+);
 vi.mock('@/lib/prisma', () => ({ prisma: { $queryRaw: query } }));
 
 const login = { key: 'auth:login:ip:client', limit: 1, windowMs: 60_000 };

@@ -24,6 +24,10 @@ export const DEFAULT_IMAGE_PROMPT_TOKEN_BOUND =
 
 export const DEFAULT_GOOGLE_IMAGE_MODEL = 'gemini-3.1-flash-lite-image';
 export const BRANDED_GOOGLE_IMAGE_MODEL = 'gemini-nano-banana-3';
+export const PERSONAL_GOOGLE_IMAGE_MODEL = 'gemini-nano-banana-2.1';
+// The longest prompt plus one photo of up to 1024 x 1024 pixels (at most 1,120 tokens for Google,
+// doubled for framing). Every personal picture, by text or by photo, reserves this input.
+export const PERSONAL_IMAGE_PROMPT_TOKEN_BOUND = DEFAULT_IMAGE_PROMPT_TOKEN_BOUND + 2_240;
 const DEFAULT_OPENAI_IMAGE_MODEL = 'gpt-image-2.5-flare';
 const DEFAULT_GOOGLE_ASPECT_RATIO = '1:1';
 const DEFAULT_OUTPUT_COUNT = 1;
@@ -71,6 +75,7 @@ export type SupportedImageModelSpec = GoogleGenerateContentImageSpec;
  * Official image model pricing and the per-call reservation registry.
  * Sources:
  * - https://aistudio.google.com/docs/models/gemini-nano-banana-3
+ * - https://aistudio.google.com/docs/models/gemini-nano-banana-2.1
  * - https://aistudio.google.com/docs/models/gemini-3.1-flash-lite-image
  * - https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-image
  * - https://aistudio.google.com/docs/thinking#token-limits
@@ -96,6 +101,12 @@ const SUPPORTED_IMAGE_MODEL_SPECS: Record<string, SupportedImageModelSpec> = {
     ...squareImage,
     inputUsdPerMillion: 0.25,
     textOutputUsdPerMillion: 1.5,
+  },
+  // Its page says 32,768 output tokens and models.list says 65,536 (2026-12-24): the higher one counts.
+  [PERSONAL_GOOGLE_IMAGE_MODEL]: {
+    ...squareImage,
+    inputUsdPerMillion: 1.5,
+    textOutputUsdPerMillion: 7.5,
   },
   [BRANDED_GOOGLE_IMAGE_MODEL]: {
     ...squareImage,
@@ -176,6 +187,10 @@ export type RecordedImageAttempt = {
   outputCount?: number;
   finalImagePartsCount?: number;
   outcome: AttemptOutcome;
+  /** The 4xx or 5xx that the provider answered with. Without it a failure proves nothing. */
+  httpStatus?: number;
+  /** An answer without candidates that names the reason of a blocked prompt. */
+  blockedPrompt?: boolean;
   googleUsageMetadata?: GoogleUsageMetadataLike;
   openaiUsage?: OpenAIImageUsageLike;
 };
@@ -183,6 +198,8 @@ export type RecordedImageAttempt = {
 export type AiUsageRecorder = {
   textAttempts: RecordedTextAttempt[];
   imageAttempts: RecordedImageAttempt[];
+  /** Set right before a picture request leaves; until then nothing can be billed. */
+  imageRequestSent: boolean;
 };
 
 const usageRecorderStorage = new AsyncLocalStorage<AiUsageRecorder>();
@@ -191,7 +208,11 @@ export function runWithAiUsageRecorder<T>(fn: () => Promise<T>): {
   recorder: AiUsageRecorder;
   promise: Promise<T>;
 } {
-  const recorder: AiUsageRecorder = { textAttempts: [], imageAttempts: [] };
+  const recorder: AiUsageRecorder = {
+    textAttempts: [],
+    imageAttempts: [],
+    imageRequestSent: false,
+  };
   const promise = usageRecorderStorage.run(recorder, fn);
   return { recorder, promise };
 }
@@ -201,6 +222,11 @@ export function recordTextProviderAttempt(attempt: RecordedTextAttempt): void {
   if (recorder) {
     recorder.textAttempts.push(attempt);
   }
+}
+
+export function markImageRequestSent(): void {
+  const recorder = usageRecorderStorage.getStore();
+  if (recorder) recorder.imageRequestSent = true;
 }
 
 export function recordImageProviderAttempt(attempt: RecordedImageAttempt): void {
@@ -617,12 +643,17 @@ function readTrimmedEnv(name: string): string | undefined {
 
 export function activeImageModelSelection(
   providerOverride?: EmojiProvider,
-  branded = false
+  branded = false,
+  personal = false
 ): {
   provider: EmojiProvider;
   model: string;
   env: string;
 } {
+  // The server alone chooses the model of a personal picture; no setting and no request changes it.
+  if (personal) {
+    return { provider: 'gemini', model: PERSONAL_GOOGLE_IMAGE_MODEL, env: 'personal' };
+  }
   const provider =
     providerOverride ?? (process.env.AI_PROVIDER === 'gpt-image' ? 'gpt-image' : 'gemini');
   if (provider === 'gpt-image') {
@@ -813,23 +844,68 @@ export function calculateImageAttemptCostMicroUsd(attempt: RecordedImageAttempt)
   );
 }
 
-export function calculateImageOperationCostMicroUsd({
-  attempts,
-  succeeded,
-  ceilingMicroUsd,
+export type ImageCallCost =
+  /** Nothing was sent. */
+  | { state: 'cancelled' }
+  /** What the provider reported, or 0 for an answer that it does not bill. */
+  | { state: 'settled'; costMicroUsd: bigint; billed: boolean }
+  /** Sent, and nobody can say what it cost: the full reservation is recorded. */
+  | { state: 'unknown' };
+
+/**
+ * What the end of a picture call proves about its cost, by Google's own table
+ * (https://ai.google.dev/gemini-api/docs/billing#am-i-charged-for-failed-requests). The table says
+ * nothing about another provider: there only a refusal for quota or access is free, and every other
+ * end costs the full reservation.
+ */
+export function proveImageCallCost({
+  recorder: { imageAttempts, imageRequestSent },
+  finished,
 }: {
-  attempts: RecordedImageAttempt[];
-  succeeded: boolean;
-  ceilingMicroUsd?: bigint;
-}): bigint {
-  if (attempts.length > 0) {
-    return attempts.reduce(
-      (sum, attempt) => sum + calculateImageAttemptCostMicroUsd(attempt),
-      ZERO_MICRO_USD
-    );
+  recorder: Pick<AiUsageRecorder, 'imageAttempts' | 'imageRequestSent'>;
+  finished: 'result' | 'error' | 'timeout';
+}): ImageCallCost {
+  if (imageAttempts.length === 0) {
+    return finished === 'error' && !imageRequestSent
+      ? { state: 'cancelled' }
+      : { state: 'unknown' };
   }
-  if (succeeded) {
-    return ceilingMicroUsd ?? estimateImageCallCeilingMicroUsd();
+  let costMicroUsd = ZERO_MICRO_USD;
+  let billed = false;
+  for (const attempt of imageAttempts) {
+    if (attempt.outcome === 'ok') billed = true;
+    const cost = attempt.provider === 'gemini' ? googleImageCost(attempt) : otherImageCost(attempt);
+    if (cost === undefined) return { state: 'unknown' };
+    costMicroUsd += cost;
   }
-  return ZERO_MICRO_USD;
+  return { state: 'settled', costMicroUsd, billed };
+}
+
+const otherImageCost = ({ outcome }: RecordedImageAttempt) =>
+  outcome === 'rejected' ? ZERO_MICRO_USD : undefined;
+
+function googleImageCost(attempt: RecordedImageAttempt): bigint | undefined {
+  if (attempt.outcome !== 'ok') {
+    return attempt.httpStatus === undefined ? undefined : ZERO_MICRO_USD;
+  }
+  const { promptTokens, candidatesTokens, totalTokens, anyPositive } = parseUsageMetadataCounters(
+    attempt.googleUsageMetadata
+  );
+  if (!anyPositive) return attempt.blockedPrompt ? ZERO_MICRO_USD : undefined;
+  if (attempt.blockedPrompt) {
+    // No output exists, so a part that the report leaves out is nothing.
+    return calculateImageAttemptCostMicroUsd({
+      ...attempt,
+      googleUsageMetadata: {
+        candidatesTokenCount: 0,
+        thoughtsTokenCount: 0,
+        ...attempt.googleUsageMetadata,
+      },
+    });
+  }
+  // A report must bound the output: its total, or the two parts that are always there.
+  if (totalTokens === undefined && (promptTokens === undefined || candidatesTokens === undefined)) {
+    return undefined;
+  }
+  return calculateImageAttemptCostMicroUsd(attempt);
 }

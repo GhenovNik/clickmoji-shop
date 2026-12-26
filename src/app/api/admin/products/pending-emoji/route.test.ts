@@ -12,7 +12,8 @@ const state = vi.hoisted(() => ({
   failSave: false,
   failItem: false,
   generate: vi.fn(),
-  reserve: vi.fn(),
+  take: vi.fn(),
+  end: vi.fn(),
   upload: vi.fn(),
   rateLimit: vi.fn(),
   generateText: vi.fn(),
@@ -44,7 +45,16 @@ vi.mock('@/lib/auth-guards', () => ({
       : new Response(null, { status: 401 }),
 }));
 
-vi.mock('@/lib/ai-quota', () => ({ enforceAiQuota: state.reserve }));
+// The account of the call is covered by src/lib/image-ai-call.integration.test.ts.
+vi.mock('@/lib/ai-quota', async (load) => ({
+  ...(await load<typeof import('@/lib/ai-quota')>()),
+  enforceAiQuota: async () => null,
+}));
+vi.mock('@/lib/image-ai-account', async () => ({
+  ...(await import('@/test/fake-image-account')).openImageAccount,
+  takeImageCall: state.take,
+  endImageCall: state.end,
+}));
 
 vi.mock('@/lib/auth-security', async (load) => ({
   ...(await load<typeof import('@/lib/auth-security')>()),
@@ -148,7 +158,8 @@ vi.mock('@/lib/prisma', async () => {
 const { POST: importText } = await import('@/app/api/lists/import-text/route');
 const { POST: smartCreate } = await import('@/app/api/products/smart-create/route');
 const { prisma } = await import('@/lib/prisma');
-const { getActiveAiQuotaContext } = await import('@/lib/ai-quota-context');
+const { ledgerImageAccount, openImageAccount } = await import('@/test/fake-image-account');
+const { estimateEmojiPromptTokens, resolveImagePricingConfig } = await import('@/lib/ai-pricing');
 const route = await import('./route');
 
 const api = 'http://localhost/api/admin/products/pending-emoji';
@@ -198,8 +209,13 @@ const generate = (scope: string, productId: string) =>
   route.POST(json(api, 'POST', { scope, productId }));
 const save = (scope: string, productId: string) =>
   route.PUT(json(api, 'PUT', { scope, productId }));
-const imageReservations = () =>
-  state.reserve.mock.results.filter(({ value }) => value?.kind === 'image');
+const imageReservations = () => state.take.mock.calls.map(([call]) => call);
+const reservationOf = (model: string) =>
+  resolveImagePricingConfig({
+    provider: 'gemini',
+    model,
+    maxPromptTokens: estimateEmojiPromptTokens('Сливки'),
+  }).ceilingMicroUsd;
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -238,14 +254,8 @@ beforeEach(() => {
   ];
   state.redis.clear();
   state.rateLimit.mockResolvedValue({ allowed: true });
-  // Retain the budget context at the guard boundary while letting the real adapter enforce its bounds.
-  state.reserve.mockImplementation(() => {
-    const context = getActiveAiQuotaContext();
-    return Object.assign(Promise.resolve(null), {
-      kind: context?.kind,
-      bounds: context?.imageBounds,
-    });
-  });
+  state.take.mockImplementation(openImageAccount.takeImageCall);
+  state.end.mockImplementation(openImageAccount.endImageCall);
   state.generate.mockResolvedValue({
     candidates: [
       {
@@ -331,7 +341,7 @@ describe('pending emoji route through import and smart-create', () => {
       contents: expect.stringContaining('Сливки'),
     });
     expect(imageReservations()).toHaveLength(1);
-    expect(imageReservations()[0].value.bounds).toMatchObject({ model, provider: 'gemini' });
+    expect(imageReservations()[0].reservedMicroUsd).toBe(reservationOf(model));
     expect((await (await getScope(scope)).json()).previews).toEqual({ [id]: { imageUrl } });
     expect(state.products.at(-1)).toMatchObject({ emojiPending: true, imageUrl: null });
   });
@@ -345,7 +355,7 @@ describe('pending emoji route through import and smart-create', () => {
     expect(response.status).toBe(200);
     expect(state.generate).toHaveBeenCalledTimes(1);
     expect(state.generate.mock.calls[0][0].model).toBe('gemini-nano-banana-3');
-    expect(imageReservations()[0].value.bounds.model).toBe('gemini-nano-banana-3');
+    expect(imageReservations()[0].reservedMicroUsd).toBe(reservationOf('gemini-nano-banana-3'));
     expect(state.products.at(-1)).toMatchObject({ emojiPending: true, imageUrl: null });
   });
 
@@ -410,7 +420,7 @@ describe('pending emoji route through import and smart-create', () => {
   it('leaves the attempt available after a budget refusal and does not dispatch on the refusal', async () => {
     const result = await (await createSmart()).json();
     const { scope } = result.emojiOffer;
-    state.reserve.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    state.take.mockResolvedValueOnce({ taken: false, reason: 'busy' });
     expect((await generate(scope, result.product.id)).status).toBe(503);
     expect(state.generate).not.toHaveBeenCalled();
     expect((await generate(scope, result.product.id)).status).toBe(200);
@@ -434,9 +444,10 @@ describe('pending emoji route through import and smart-create', () => {
     const result = await (await createSmart()).json();
     const { scope } = result.emojiOffer;
     const { id } = result.product;
-    // The real quota and budget code runs here against a minimal ledger.
-    const quota = await vi.importActual<typeof import('@/lib/ai-quota')>('@/lib/ai-quota');
-    state.reserve.mockImplementation(quota.enforceAiQuota);
+    // The month and the daily unit are counted here in a minimal ledger.
+    const account = ledgerImageAccount();
+    state.take.mockImplementation(account.takeImageCall);
+    state.end.mockImplementation(account.endImageCall);
     const ledger = { daily: 0, reserved: 0, spent: 0 };
     const refund = vi.spyOn(prisma, '$executeRaw');
     vi.spyOn(prisma, '$queryRaw').mockImplementation(((

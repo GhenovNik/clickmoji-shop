@@ -12,7 +12,10 @@
   },
   "aiQuota": {
     "unavailable": "La IA no está disponible en este momento. Inténtalo más tarde.",
-    "monthlyUnavailable": "Las funciones de IA no están disponibles en este momento. Inténtalo más tarde.",
+    "busy": "La IA está ocupada con otra solicitud. Inténtalo un poco más tarde.",
+    "monthlyUsedUp": "El presupuesto de IA de este mes se ha agotado. Podrás hacer nuevas solicitudes a partir del {date}.",
+    "shareUsedUp": "El presupuesto de este mes para imágenes propias se ha agotado. Podrás crear nuevas imágenes a partir del {date}.",
+    "attemptsUsedUp": "Has usado todos los intentos de crear imágenes de este mes. Tendrás nuevos intentos a partir del {date}.",
     "disabled": "Las funciones de IA están desactivadas para este rol.",
     "guestDisabled": "Necesitas una cuenta para usar la IA. Regístrate o inicia sesión.",
     "exhausted": "Has alcanzado el límite diario de solicitudes de IA. Inténtalo mañana."

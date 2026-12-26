@@ -2,7 +2,11 @@
 import { inspect } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// The shared daily AI budget is covered by src/app/api/ai-daily-quota.test.ts.
+// The account of the call is covered by src/lib/image-ai-call.integration.test.ts.
+vi.mock(
+  '@/lib/image-ai-account',
+  async () => (await import('@/test/fake-image-account')).openImageAccount
+);
 vi.mock('@/lib/ai-quota', () => ({ enforceAiQuota: async () => null }));
 import { restoreEnv, snapshotEnv } from '@/test/emoji-image-fixtures';
 

@@ -10,6 +10,7 @@ import { estimateEmojiPromptTokens } from '@/lib/ai-pricing';
 import { requireAdmin } from '@/lib/auth-guards';
 import { checkRateLimit, getRequestLocale, rateLimitResponse } from '@/lib/auth-security';
 import { runImageAiCall } from '@/lib/image-ai-call';
+import { logFailure } from '@/lib/log-failure';
 import { generateEmojiImage, uploadEmojiImage } from '@/lib/services/emoji-assets';
 import { recordEmojiLibraryItem } from '@/lib/services/emoji-library';
 import {
@@ -17,6 +18,9 @@ import {
   IMAGE_PROVIDER_UNAVAILABLE_CODE,
   summarizeEmojiGenerationFailure,
 } from '@/lib/services/emoji-errors';
+
+// The call to Google is ended after 50 seconds, and its cost must still be recorded.
+export const maxDuration = 60;
 
 export async function POST(request: Request) {
   try {
@@ -197,10 +201,9 @@ export async function POST(request: Request) {
       cacheKey: generated.cacheKey,
     });
   } catch (error) {
-    // No provider work happens outside the generation block, so this is a failure of the request
-    // itself — a guard, a rate limit or an unparsable body — and it is logged with its class and
-    // message: nothing of an image provider can reach this log.
-    console.error('Error generating AI emoji:', error);
+    // A guard, the rate limit, the body or the storage of the finished picture. The text of a
+    // database error can quote a row, so only the class and the code are written.
+    logFailure('Error generating AI emoji:', error);
     return NextResponse.json(
       { error: await apiText(request, 'generateEmojiFailed') },
       { status: 500 }

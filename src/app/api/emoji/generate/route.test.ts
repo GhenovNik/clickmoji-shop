@@ -1,8 +1,11 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// The shared daily AI budget is covered by src/app/api/ai-daily-quota.test.ts.
-vi.mock('@/lib/ai-quota', () => ({ enforceAiQuota: async () => null }));
+// The account of the call is covered by src/lib/image-ai-call.integration.test.ts.
+vi.mock(
+  '@/lib/image-ai-account',
+  async () => (await import('@/test/fake-image-account')).openImageAccount
+);
 import { NextResponse } from 'next/server';
 
 const marker = 'synthetic-provider-marker-347';

@@ -64,6 +64,9 @@ vi.mock('@/lib/services/import-request-store', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/services/import-request-store')>()),
   deleteExpiredImportSteps: async () => undefined,
 }));
+vi.mock('@/lib/image-ai-account', async () =>
+  (await import('@/test/fake-image-account')).ledgerImageAccount()
+);
 vi.mock('@/lib/prisma', async () => ({
   prisma: {
     importRequest: (await import('@/test/fake-import-requests')).createFakeImportRequests()
@@ -75,6 +78,19 @@ vi.mock('@/lib/prisma', async () => ({
       if (sql.includes('ai_monthly_budgets')) {
         if (doubles.budget.fail) {
           throw new Error('relation "ai_monthly_budgets" does not exist');
+        }
+        if (/^\s*SELECT/.test(sql)) {
+          // Why the month has no room: monthlyBudgetRefusal.
+          const [ceiling, limit] = [BigInt(values[0] as bigint), BigInt(values[1] as bigint)];
+          const { reservedMicroUsd: reserved, spentMicroUsd: spent } = {
+            reservedMicroUsd: doubles.budget.monthlyReserved,
+            spentMicroUsd: doubles.budget.monthlySpent,
+          };
+          const [spentOut, reservedOut] = [
+            spent + ceiling > limit,
+            spent + reserved + ceiling > limit,
+          ];
+          return [{ spentOut, reservedOut, stale: false }];
         }
         if (sql.includes('INSERT INTO ai_monthly_budgets')) {
           if (doubles.budget.fail || doubles.budget.used >= doubles.budget.failAfter) {
