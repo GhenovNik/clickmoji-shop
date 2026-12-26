@@ -1,0 +1,18 @@
+{
+  "origin": "Built from the documentation of Google. It is NOT a recorded answer.",
+  "read": "2026-12-26",
+  "sources": [
+    "https://ai.google.dev/api/generate-content#UsageMetadata",
+    "https://ai.google.dev/gemini-api/docs/pricing"
+  ],
+  "real": "UNKNOWN: Google publishes no usageMetadata of a picture of gemini-nano-banana-2.1 that we found, and this repository has recorded none.",
+  "model": "gemini-nano-banana-2.1",
+  "usageMetadata": {
+    "promptTokenCount": 80,
+    "candidatesTokenCount": 1303,
+    "thoughtsTokenCount": 433,
+    "totalTokenCount": 1816,
+    "promptTokensDetails": [{ "modality": "TEXT", "tokenCount": 80 }],
+    "candidatesTokensDetails": [{ "modality": "IMAGE", "tokenCount": 1120 }]
+  }
+}

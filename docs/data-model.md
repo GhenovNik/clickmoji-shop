@@ -199,8 +199,10 @@ How the application works with them:
 
 ## The account of picture calls
 
-Added by the migration `20261225230000_add_picture_budget` (AGE-2098). **No code reads or writes these five tables yet**, and they
-are not in `schema.prisma`; both come with the accounting of picture calls. The site works as before on a database that has them.
+Added by the migration `20261225230000_add_picture_budget` (AGE-2098). Only `src/lib/image-ai-account.ts` writes these five tables, through the one
+door of all picture calls ([ai.md](ai.md#the-one-door-of-picture-calls)). `personal_emojis` has no writer yet, and attempts and drafts are
+written only for calls of the kind `personal`, which no route makes yet. The tables are in `schema.prisma`; its triggers, checks and functions
+are only in the migration.
 
 - `image_ai_calls`: the lasting record, one row per paid picture call of any route. `callId`; `number`, 1, 2, 3 without a gap;
   `monthStart`, the UTC month in which the call was taken; `kind`, `personal` or `other`; `reservedMicroUsd`; `recordedMicroUsd`, null only
@@ -234,7 +236,8 @@ What the database enforces for every writer:
 The database does not notice a new account with the id of a deleted one: that would need a trigger on `users`. The ids are random, and the
 backup refuses such a copy. It checks all of these rules on every copy and against the copy before it
 ([ops.md](ops.md#the-check-of-the-picture-budget-in-the-backup-age-2098)). `stop` and `allow` of paid AI are in
-[ops.md](ops.md#paid-ai-on-a-restored-database) too.
+[ops.md](ops.md#paid-ai-on-a-restored-database) too, and `open`, `close` and the query of the owner in
+[Opening and closing of picture calls](ops.md#opening-and-closing-of-picture-calls-age-2098).
 
 ## Indexes and constraints
 

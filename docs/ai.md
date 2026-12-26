@@ -52,6 +52,10 @@ Both generation routes accept an optional boolean `branded` (default false).
 | Ordinary product or category                   | [Nano Banana 2 Lite](https://aistudio.google.com/docs/models/gemini-3.1-flash-lite-image) | 4,096                          |
 | Branded product by name or packaging photo     | [Nano Banana 3](https://aistudio.google.com/docs/models/gemini-nano-banana-3)             | omit the unsupported parameter |
 | Explicit legacy override for ordinary requests | `gemini-3.1-flash-image`                                                                  | 32,768                         |
+| Personal picture, by text and by photo         | [Nano Banana 2.1](https://aistudio.google.com/docs/models/gemini-nano-banana-2.1)         | omit the unsupported parameter |
+
+No route makes a personal picture yet; the row is here because the door below already prices one. No setting and no request
+changes its model or its provider.
 
 For ordinary requests the first nonempty trimmed value of `GOOGLE_IMAGE_MODEL` or its deprecated
 alias `IMAGEN_MODEL` overrides Lite. Unlisted models fail before reservation. No paid fallback.
@@ -68,12 +72,12 @@ photo allowance. This uses the higher of the model page and models.list output l
 The reservation is an estimate, not a proven maximum: Google image models have no parameter that
 caps the billable output, and the earlier confirmation for `gemini-3.1-flash-image` was withdrawn on
 2026-12-14. No `maxOutputTokens` is sent. A call that costs more than its reservation is recorded in
-full, returns an error and counts against the month, so the calls already in flight can exceed the
-monthly cap. The next call is refused only when the month's spending, the reservations of other
-calls that are still open and its own reservation together exceed the cap (exactly equal still
+full, keeps its picture and writes `image_call_above_reservation`. The next call is refused only when the month's spending, the
+reservations of other calls that are still open and its own reservation together exceed the cap (exactly equal still
 passes); one call over its reservation does not stop later calls by itself.
 [Standard rates](https://aistudio.google.com/docs/pricing) per million input and thinking tokens
-are $0.25 and $1.50 for Lite, $1.50 and $7.50 for Nano Banana 3. Reconcile against reported usage.
+are $0.25 and $1.50 for Lite, $1.50 and $7.50 for Nano Banana 3 and for Nano Banana 2.1. Reconcile against reported usage.
+A personal picture always reserves 1,975,536 micro-USD: 6,304 input tokens and 65,536 output tokens at the price of images.
 
 `AI_PROVIDER=gpt-image` (with `OPENAI_IMAGE_MODEL` unset/`gpt-image-2.5-flare`,
 `gpt-image-2.5-sunburst`, `gpt-image-2`, `gpt-image-1.5`, or any OpenAI `images.generate` model)
@@ -232,8 +236,8 @@ do not pay for server-side API calls.
   enables billing, the Google branch cannot generate: the generate route answers the 503
   `image_provider_unavailable` body and products without a picture show the neutral placeholder.
   The live response of the Lite branch was therefore never observed in that probe.
-- **Cost and time ceiling.** One adapter call per generation, with the SDK's own internal retries and
-  timeouts unchanged; an explicit time/cost limit is a follow-up.
+- **Time.** One HTTP request per generation, without a retry, ended after 50 seconds
+  ([the one door](#the-one-door-of-picture-calls)).
 
 ## Switching, rollback and the paid probe
 
@@ -530,9 +534,9 @@ Text operations and image attempts share a daily budget per user, stored in Post
 A text unit is one **successful logical operation**, including all service retries, fallback and AI
 response parsing. `src/lib/text-ai-call.ts` reserves once before calling the service and compensates
 once if that operation throws, including parse failures. A successful AI result stays charged if
-subsequent persistence or route validation fails. Images retain one unit per attempted generation:
-no new image refunds or retry behavior are introduced here. A call that was refused by the last check
-below was no attempt.
+subsequent persistence or route validation fails. A picture costs one unit from its taking, whatever its end. The
+unit goes back only when the last check below ends the call, or the wait before the sending was too long; an operation that fails before the
+sending, as without a key, costs no money and keeps the unit.
 
 The text service's total retry/fallback budget is 30 seconds; all three text routes export
 `maxDuration = 60`. Exhausted temporary availability is HTTP 503 with `Retry-After: 60` and a
@@ -565,7 +569,8 @@ When it refuses, by an error or by an answer, the provider is not called:
 - the attempt of the product is free again (`pending-emoji-request.ts`);
 - the refusal is the answer: a `FamilyError` as it is, and `404` for a product that does not wait.
   A failure of this accounting is logged as a code and keeps the unit or the ceiling; it never turns
-  the refusal into a call, and it is not repeated.
+  the refusal into a call. For a picture the step is repeated once and recognises what it has done; for a text it is not
+  repeated.
 
 An import into a family list asks once more after `claimParse`, because the claim is a wait too. When
 the right ended in it, the provider is not called and the state is:
@@ -587,7 +592,7 @@ there ends a started call: the unit goes back as for any failed text, and the re
 are estimated as ever. After a call the result is checked again before it is stored or shown; for a
 picture also right before its upload and again after it. An upload that has begun is not undone.
 
-Without these options, so for every personal and administrator route, the order, the accounting and
+Without these options, so for every other route, the order, the accounting and
 the number of queries are those described above.
 
 Units by route:
@@ -606,7 +611,7 @@ Units by route:
 Limit per role, read on every request (`AI_DAILY_CALLS_PER_USER` for users,
 `AI_DAILY_CALLS_PER_ADMIN` for administrators):
 
-- unset, empty or anything other than a plain non-negative integer (`abc`, `-1`, `1.5`): the default,
+- unset, empty or anything other than a plain non-negative integer up to 9007199254740991 (`abc`, `-1`, `1.5`): the default,
   30 for users and 300 for administrators. These defaults are conservative placeholders, not a
   product decision
 - `0`: paid AI is off for that role; the route answers `403` and makes no provider call
@@ -615,12 +620,131 @@ Limit per role, read on every request (`AI_DAILY_CALLS_PER_USER` for users,
 
 Outcome of a reservation, by stage:
 
-1. Before the first (or only) paid call of a request: `403` (off), `429` (used up) or `503` (the
-   budget cannot be read: database error, migration not applied). No provider call is made and
+1. Before the first (or only) paid call of a request: `403` (off), `429` (the day is used up) or `503`: busy or the month is
+   used up, with a code ([below](#busy-and-used-up)), or the budget cannot be read (database error, migration not applied). No provider call is made and
    nothing is written by the AI step. In import-text the lines that already have an exact card are
    committed before that step, so they stay added and only the remaining lines report the refusal.
 2. After a paid text analysis there is no second paid stage: a picture is made only when a person
    presses its button (`pending-emoji`), as a separate request with its own reservation.
+
+## The one door of picture calls
+
+Every paid picture call of every route goes through `runImageAiCall` (`src/lib/image-ai-call.ts`), and only that uses the account in
+`src/lib/image-ai-account.ts` (AGE-2098, tables in [data-model.md](data-model.md#the-account-of-picture-calls)). **At most one picture call
+runs on the whole site.**
+
+1. **Taking**, one transaction in `READ COMMITTED`, all or nothing: the place for two minutes by the clock of the database, the next row of the
+   record, the reservation of the month, one daily unit and, for a personal picture, one attempt. Locks are taken in one order:
+   `users` row, place, record, attempt, month, daily counter. The UTC month and day are those of the moment after the lock of the place.
+2. **The last question** (`beforeOperation`). A refusal, or more than 60 seconds since the taking, cancels the call: nothing was sent, 0 is
+   recorded, the unit and the place go back.
+3. **One request of at most 50 seconds**, then it is aborted. `maxDuration` of the three routes is 60, so a call cannot outlive its place.
+4. **Recording**, one transaction by `callId`: the reservation leaves the month in which the call was taken, the cost is added, the row, the
+   attempt and the draft are written, the place becomes free if this call still holds it.
+
+| End of a call to Google                                                       | Recorded cost                   | Attempt of a personal picture |
+| ----------------------------------------------------------------------------- | ------------------------------- | ----------------------------- |
+| nothing was sent: no key, a refusal of the last question                      | 0, `cancelled`                  | given back                    |
+| an HTTP answer 4xx or 5xx                                                     | 0, `settled`                    | given back                    |
+| HTTP 200 whose report proves the whole cost, with or without a usable picture | the reported usage, `settled`   | counted                       |
+| HTTP 200 without any reported count, for a blocked prompt without candidates* | 0, `settled`                    | counted                       |
+| HTTP 200 otherwise, a broken connection, 50 seconds passed, the function died | the full reservation, `unknown` | counted                       |
+
+\* Its `blockReason` must be one that the SDK lists, and not `BLOCKED_REASON_UNSPECIFIED`.
+
+This is [Google's own table](https://ai.google.dev/gemini-api/docs/billing#am-i-charged-for-failed-requests) and holds for no other
+provider: there only a refusal for access or quota is free, and every other end costs the full reservation. Nothing is ever released by time.
+
+- **What proves a cost.** [Google's reference](https://ai.google.dev/api/generate-content#UsageMetadata), read on 2026-12-26, says of
+  `totalTokenCount`: "Total token count for the generation request (prompt + tool-use prompt + thoughts + response candidates)". It does not say
+  when a count is left out; in the types of `@google/genai` every count is optional, so each may be missing. A report of a picture model proves
+  the cost only when all of this holds:
+  - every count that is present is a safe non-negative integer; the total and a positive prompt count are present;
+  - the total equals that sum. Only then a count that is left out is 0. A lower or a higher total proves nothing;
+  - a breakdown (`promptTokensDetails`, `toolUsePromptTokensDetails`, `candidatesTokensDetails`, `cacheTokensDetails`) that is present is a list of
+    such integers, and its sum is not above its count. It may leave tokens out;
+  - `cachedContentTokenCount` and `initialPromptTokenCount` are not above the prompt. A cache lowers no cost: the whole prompt has the full rate;
+  - `serviceTier` is absent, null, unspecified or standard, in any case of letters and also with the prefix `SERVICE_TIER_`; `trafficType` is
+    absent, null, unspecified or `ON_DEMAND`. Ours are the rates of the standard tier on demand, so any other value, also an unknown one, proves
+    nothing;
+  - the breakdown of the candidates agrees with what came. Beside pictures it names for anything but `IMAGE` no more than the tokens that the
+    pictures leave; beside texts it names nothing but `TEXT`;
+  - every part that came has a **listed shape**. A final picture: only `inlineData` with an `image/` type and data. A final text: only a `text`
+    that is not empty. Beside them only `thoughtSignature`, `thought: false` and fields that are null may be there. Everything else, also a field
+    that we do not know, a second kind of content in the same part, or a candidate of another shape, proves nothing. One candidate without
+    content, or whose content has no `parts` and no other field than `role`, is a refusal: no part came.
+    A field of the answer or of a candidate that is not in the types of the SDK, or a block reason beside a candidate, proves nothing either;
+  - only final pictures came, and the candidates have at least their tokens (1,120 for one of `1K`), or only final texts, and the candidates are
+    more than 0, or nothing came. A mixture, or a second candidate without parts, cannot be matched to the counts;
+  - the bigint column can hold the sum. Counts and rates are multiplied as integers and rounded up, without floats;
+  - **every known field has the type, or a value of the list, that the installed SDK names.** Absent and null are no objection for an optional
+    field. `false`, `0` and `''` are there, so where they are not lawful they are wrong values and not absent ones. The table is below;
+  - the `tokenCount` of a candidate, when it is present, is a safe non-negative integer, and the sum of all candidates is not above candidates +
+    thoughts. Google does not say whether it holds the thoughts, so it may. A lower sum is no contradiction.
+
+  | Known fields                                                                                                                       | Lawful when present                                                                                                                      |
+  | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+  | answer, candidate, content, part, `inlineData`, `promptFeedback`, `usageMetadata`, an entry of a breakdown                         | an object                                                                                                                                |
+  | `candidates`, `parts`, `safetyRatings`, each breakdown                                                                             | a list                                                                                                                                   |
+  | `automaticFunctionCallingHistory`                                                                                                  | an empty list: more requests than one have more than one report                                                                          |
+  | every count of the report, `tokenCount` of a candidate and of an entry                                                             | a safe non-negative integer                                                                                                              |
+  | `finishReason`, `blockReason`, `modality`                                                                                          | a value of the list in the SDK, also `…_UNSPECIFIED`                                                                                     |
+  | `serviceTier`, `trafficType`                                                                                                       | the values above                                                                                                                         |
+  | `index`; `avgLogprobs`                                                                                                             | a number; also `"NaN"`, `"Infinity"` and `"-Infinity"`, as [JSON of protobuf](https://protobuf.dev/programming-guides/json/) writes them |
+  | `role`, `thoughtSignature`, `finishMessage`, `continuationToken`, `createTime`, `modelVersion`, `responseId`, `blockReasonMessage` | a string, also an empty one                                                                                                              |
+  | `text`, `data`, `mimeType`                                                                                                         | a string that is not empty; `mimeType` begins with `image/`                                                                              |
+  | `thought`                                                                                                                          | `false`                                                                                                                                  |
+  | `citationMetadata`, `groundingMetadata`, `logprobsResult`, `urlContextMetadata`, `sdkHttpResponse`, `modelStatus`                  | an object; the price does not read what is in it                                                                                         |
+
+  Null is not taken for absent in a count, a breakdown or the `tokenCount` of an entry, and an entry must have its `tokenCount`. The matrix in
+  `src/lib/image-ai-call.test.ts` holds every field against every form of a value, and is complete by the types.
+
+  A field that we do not know, in the report or in an entry of a breakdown, is **no** objection: the SDK passes the report through, so a new
+  field of Google would else make every picture cost its full reservation. It writes `image_usage_unknown_field` to the log, once for a call.
+  Such a field in the answer, a candidate, a content, a part, `inlineData` or `promptFeedback` may be content, so it makes the call `unknown`,
+  without this code: the code is about the report. Inside the objects that the price does not read, such as `groundingMetadata`, nothing is looked at.
+
+  Then every part is charged at its own rate, also above the reservation: the candidates at the rate of text when only texts came, else at the
+  rate of pictures. Anything else is `unknown`; nothing is estimated from a part of a
+  report. The rule is the same for all Google picture models, for an error after the answer and for a late answer. Texts keep their own rule.
+
+  An ordinary answer with one picture of `1K`: prompt 80, candidates 1,303, thoughts 433, total 1,816. This example
+  ([google-picture-usage.json](../src/test/google-picture-usage.json)) is **built by us from the documentation, not a recorded answer**. A real
+  `usageMetadata` of a picture of `gemini-nano-banana-2.1`, published by Google or recorded here, is UNKNOWN: the first live picture will show it.
+  We ask for `responseModalities: ['IMAGE']` and not for `includeThoughts`, which decides
+  [whether thoughts are returned or remain hidden](https://ai.google.dev/gemini-api/docs/generate-content/image-generation#thinking-levels) (read on
+  2026-12-26), so an ordinary answer has only a picture. With a draft in the answer AI Studio is
+  [reported](https://github.com/BerriAI/litellm/pull/52702) to count one picture too few.
+
+- **A dead function.** After its two minutes the next taking first records the dead call in full (`image_call_expired`), in a
+  transaction of its own, and then takes the place.
+- **A late answer** is recorded by its own `callId`. It first ends its call as `unknown`, if that could not be written at the timeout, and only
+  then a higher proven cost adds the difference: a late 4xx, 5xx or lower cost changes nothing. It gives out no picture, gives no attempt
+  back and does not touch the place of another call.
+- **A lost answer of the database.** The step is repeated once and sees in the row whether the first try was committed. When the taking is
+  in doubt, nothing is sent and the call is cancelled. When a cost cannot be written twice, the picture is not given out, and the place expires:
+  the full reservation is recorded then. After a timeout the late answer is still awaited and does the same earlier. There are no more tries than
+  these two for each step, so a proven cost above the reservation can miss the account; `image_call_above_reservation` is logged once before
+  the recording and does not need the database.
+- **A personal picture** (`options.personal`) has besides a share of the month and a number of attempts per UTC month, both read on the
+  server: `PERSONAL_EMOJI_MONTHLY_BUDGET_USD` (6 when not set) and `PERSONAL_EMOJI_ATTEMPTS_PER_MONTH` (10 when not set). The number of attempts
+  is a plain integer up to 9007199254740991, the largest that is held exactly. A malformed value refuses
+  every personal picture, 0 switches them off. The picture is stored as the one draft of the person for 24 hours, in the transaction that
+  records its cost. An id that is known already gets `409` `ai_call_known` and pays nothing. **No route offers one yet.**
+- **Before `open`** (`acceptFrom` is empty) every picture call is answered «busy»: [ops.md](ops.md#opening-and-closing-of-picture-calls-age-2098).
+
+### Busy and used up
+
+| Answer                                                         | When                                                                                                                             | What helps                                      |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `503`, `ai_busy`, `Retry-After: 30`                            | another picture call runs; pictures are not accepted yet; only open reservations of other AI calls stand in the way of the month | trying again a little later                     |
+| `503`, `ai_month_used_up`                                      | the recorded spending of the month and this reservation pass the cap                                                             | the new UTC month; the text names its first day |
+| `503`, `personal_share_used_up` or `personal_attempts_used_up` | the same for the share of personal pictures, or the attempts of the person                                                       | the new UTC month                               |
+| `503` without a code                                           | the account cannot be read, or paid AI is not allowed in this database                                                           | nothing that the person can do                  |
+
+Used up is said also while the place is taken. Reservations in a month that did not change for two minutes were left by dead processes and
+count as spent. The rule for the month is common to texts and pictures. A busy answer uses nothing: no unit, no money, no attempt, and
+not the one «Generate» of a pending product, own or of a family.
 
 ## Monthly monetary cap and input limits
 
@@ -655,9 +779,13 @@ In addition to the per-user daily call counters, all paid HTTP AI routes and the
   rejections (`400`/`401`/`403`/`404`/`422`/`429`/`RESOURCE_EXHAUSTED`) record `$0`, while
   ambiguous upstream failures (`408`/`500`/`502`/`503`/`504`/`UNAVAILABLE`/`TIMEOUT`) are treated as
   potentially billed.
+  The last two sentences are about texts; for pictures the table of [the one door](#the-one-door-of-picture-calls) holds.
+- **The mark of the writer.** `reserveMonthlyAiBudget` sets `clickmoji.ai_writer` for its transaction, in the statement that raises the
+  reservation. Pictures, texts and the CLI all use this function. After `open` the database refuses a rise without the mark, so an
+  earlier version of the site cannot pay.
 - **Fail-closed accounting**: if `ai_monthly_budgets` cannot be read or updated at reservation time,
   the request fails closed with HTTP `503` and a localized AI-only unavailability message; non-AI
-  routes remain unaffected. Reconciliation requires a matching row with `"reservedMicroUsd" >=
+  routes remain unaffected. For a text, reconciliation requires a matching row with `"reservedMicroUsd" >=
 ceilingMicroUsd` (no `GREATEST` clamping), records full `actualMicroUsd` on overspend, and
   propagates `MonthlyBudgetAccountingError` on zero matched rows, DB failure, or actual spend
   exceeding the reserved ceiling (`overspend_above_ceiling`).

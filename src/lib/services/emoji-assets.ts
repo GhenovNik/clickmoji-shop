@@ -15,6 +15,8 @@ type GenerateEmojiImageOptions = {
   productName: string;
   description?: string;
   branded?: boolean;
+  /** Always Google and always the model of personal pictures, whatever the settings say. */
+  personal?: boolean;
   referenceJpeg?: string;
   provider?: string;
   clients?: EmojiImageClientFactory;
@@ -41,6 +43,7 @@ export async function generateEmojiImage({
   productName,
   description,
   branded,
+  personal,
   referenceJpeg,
   provider: providerInput = process.env.AI_PROVIDER,
   clients,
@@ -51,7 +54,7 @@ export async function generateEmojiImage({
   if (description && description.trim().length > AI_INPUT_LIMITS.MAX_EMOJI_DESCRIPTION_LENGTH) {
     throw new AiInputTooLargeError('Emoji generation description exceeds maximum length');
   }
-  const provider = getProvider(providerInput);
+  const provider = personal ? 'gemini' : getProvider(providerInput);
 
   // FR-9: a missing key is reported by the adapter, before any SDK client is created.
   if (provider === 'gpt-image') {
@@ -66,7 +69,7 @@ export async function generateEmojiImage({
 
   const apiKey = process.env.GOOGLE_GENAI_API_KEY ?? '';
   const generated = await generateWithGoogleImage(
-    { productName, description, branded, referenceJpeg, apiKey },
+    { productName, description, branded, personal, referenceJpeg, apiKey },
     clients
   );
   return {

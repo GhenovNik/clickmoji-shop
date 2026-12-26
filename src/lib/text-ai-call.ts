@@ -25,11 +25,17 @@ export type TextAiCallOptions = {
 };
 
 export class MonthlyBudgetBlockedError extends Error {
-  readonly code: 'MONTHLY_BUDGET_EXHAUSTED' | 'MONTHLY_BUDGET_UNAVAILABLE';
-  readonly reason: 'exhausted' | 'invalid_config' | 'db_error';
+  readonly code: 'MONTHLY_BUDGET_EXHAUSTED' | 'MONTHLY_BUDGET_BUSY' | 'MONTHLY_BUDGET_UNAVAILABLE';
+  /** `busy`: open reservations of other calls hold the money, so a later run can pass. */
+  readonly reason: 'exhausted' | 'busy' | 'invalid_config' | 'db_error';
 
-  constructor(reason: 'exhausted' | 'invalid_config' | 'db_error') {
-    const code = reason === 'exhausted' ? 'MONTHLY_BUDGET_EXHAUSTED' : 'MONTHLY_BUDGET_UNAVAILABLE';
+  constructor(reason: 'exhausted' | 'busy' | 'invalid_config' | 'db_error') {
+    const code =
+      reason === 'exhausted'
+        ? 'MONTHLY_BUDGET_EXHAUSTED'
+        : reason === 'busy'
+          ? 'MONTHLY_BUDGET_BUSY'
+          : 'MONTHLY_BUDGET_UNAVAILABLE';
     super(`Paid AI blocked by shared monthly budget (${reason})`);
     this.name = 'MonthlyBudgetBlockedError';
     this.code = code;

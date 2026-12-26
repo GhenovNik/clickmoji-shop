@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi, afterEach } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { renderWithIntl } from '@/test/intl';
 import { messages } from '@/i18n/messages';
+import { aiBusyResponse, aiUsedUpResponse } from '@/lib/ai-refusal';
 import ProductForm, {
   type FormData as ProductFormData,
 } from '@/components/admin/products/ProductForm';
@@ -757,6 +758,24 @@ describe('AC-9 late AI responses are ignored', () => {
     await waitFor(() => expect(window.alert).toHaveBeenCalled());
     expect(screen.getByRole('button', { name: /AI/ })).toBeTruthy();
   });
+
+  it.each(['ru', 'en', 'es'] as const)(
+    'AGE-2098: «busy» and «used up» are shown as the server says them (%s)',
+    async (locale) => {
+      for (const refusal of [
+        aiBusyResponse(locale),
+        aiUsedUpResponse(locale, 'ai_month_used_up', Date.UTC(2027, 0, 1)),
+      ]) {
+        const body = await refusal.json();
+        mockFetch([{ url: '/api/emoji/generate', method: 'POST', body, status: refusal.status }]);
+        const { unmount } = renderProductForm(savedProduct);
+        fireEvent.click(screen.getByRole('button', { name: /AI/ }));
+        await waitFor(() => expect(window.alert).toHaveBeenLastCalledWith(body.error));
+        await waitFor(() => expect(screen.getByRole('button', { name: /AI/ })).toBeEnabled());
+        unmount();
+      }
+    }
+  );
 });
 
 describe('AC-6 EmojiPicker button explanations', () => {

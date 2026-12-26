@@ -47,7 +47,8 @@ export type MonthlyBudgetReservation =
     }
   | {
       allowed: false;
-      reason: 'invalid_config' | 'exhausted';
+      /** `busy`: only open reservations of other calls stand in the way, so waiting helps. */
+      reason: 'invalid_config' | 'exhausted' | 'busy';
       resetAt: number;
       limitMicroUsd?: bigint;
     };
@@ -61,20 +62,19 @@ export function nextUtcMonthStart(now: Date): Date {
 }
 
 /**
- * Parses AI_MONTHLY_BUDGET_USD into integer micro-USD (1 USD = 1_000_000 micro-USD).
- * - Unset, empty or whitespace-only uses DEFAULT_AI_MONTHLY_BUDGET_MICRO_USD ($10.00).
- * - "0" disables paid AI under the monthly cap.
+ * Parses AI_MONTHLY_BUDGET_USD, or another setting of the same form, into integer micro-USD
+ * (1 USD = 1_000_000 micro-USD).
+ * - Unset, empty or whitespace-only uses the default ($10.00 for the month).
+ * - "0" disables paid AI under the cap.
  * - Any malformed or out-of-range value fails closed without logging the raw value.
  */
-export function parseMonthlyBudgetMicroUsd(): ParsedMonthlyBudget {
-  const raw = process.env[AI_MONTHLY_BUDGET_USD_ENV];
-  if (raw === undefined) {
-    return { ok: true, limitMicroUsd: DEFAULT_AI_MONTHLY_BUDGET_MICRO_USD };
-  }
-
-  const trimmed = raw.trim();
+export function parseMonthlyBudgetMicroUsd(
+  env = AI_MONTHLY_BUDGET_USD_ENV,
+  defaultMicroUsd = DEFAULT_AI_MONTHLY_BUDGET_MICRO_USD
+): ParsedMonthlyBudget {
+  const trimmed = process.env[env]?.trim() ?? '';
   if (trimmed.length === 0) {
-    return { ok: true, limitMicroUsd: DEFAULT_AI_MONTHLY_BUDGET_MICRO_USD };
+    return { ok: true, limitMicroUsd: defaultMicroUsd };
   }
 
   const match = DECIMAL_USD_PATTERN.exec(trimmed);
@@ -104,9 +104,39 @@ function toBigInt(value: bigint | number | string): bigint {
 }
 
 /**
+ * Why a month has no room for `ceilingMicroUsd`. Used up when the recorded spending alone leaves no
+ * room, or when the open reservations have not changed for two minutes: dead processes left them, so
+ * waiting does not help. Otherwise other calls hold the money and give a part of it back.
+ */
+export async function monthlyBudgetRefusal(
+  db: MonthlyBudgetDbClient,
+  {
+    monthStart,
+    ceilingMicroUsd,
+    limitMicroUsd,
+  }: { monthStart: Date; ceilingMicroUsd: bigint; limitMicroUsd: bigint }
+): Promise<'exhausted' | 'busy' | null> {
+  if (ceilingMicroUsd > limitMicroUsd) return 'exhausted';
+  const [month] = await db.$queryRaw<
+    Array<{ spentOut: boolean; reservedOut: boolean; stale: boolean }>
+  >`
+    SELECT "spentMicroUsd" + ${ceilingMicroUsd} > ${limitMicroUsd} AS "spentOut",
+           "spentMicroUsd" + "reservedMicroUsd" + ${ceilingMicroUsd} > ${limitMicroUsd} AS "reservedOut",
+           "updatedAt" <= clock_timestamp() - interval '2 minutes' AS "stale"
+    FROM ai_monthly_budgets
+    WHERE "monthStart" = ${monthStart}`;
+  if (!month?.reservedOut) return null;
+  return month.spentOut || month.stale ? 'exhausted' : 'busy';
+}
+
+/**
  * Atomically reserves `ceilingMicroUsd` against the shared UTC-month budget.
  * Uses PostgreSQL row-level serialization in `ON CONFLICT DO UPDATE ... WHERE ...` so concurrent
  * requests can never push `spentMicroUsd + reservedMicroUsd` past `limitMicroUsd`.
+ *
+ * This is the only place that raises a reservation. The same statement sets `clickmoji.ai_writer`
+ * for its transaction: after `open` (docs/ops.md) the database refuses a rise without that mark, so
+ * a version of the site that does not record its picture calls cannot pay.
  */
 export async function reserveMonthlyAiBudget({
   ceilingMicroUsd,
@@ -140,8 +170,9 @@ export async function reserveMonthlyAiBudget({
   const rows = await db.$queryRaw<
     Array<{ reservedMicroUsd: bigint | number | string; spentMicroUsd: bigint | number | string }>
   >`
+    WITH writer AS MATERIALIZED (SELECT set_config('clickmoji.ai_writer', 'site', true) AS mark)
     INSERT INTO ai_monthly_budgets ("monthStart", "reservedMicroUsd", "spentMicroUsd", "updatedAt")
-    VALUES (${monthStart}, ${ceilingMicroUsd}, 0, NOW())
+    SELECT ${monthStart}, ${ceilingMicroUsd}, 0, NOW() FROM writer WHERE mark <> ''
     ON CONFLICT ("monthStart") DO UPDATE
       SET "reservedMicroUsd" = ai_monthly_budgets."reservedMicroUsd" + ${ceilingMicroUsd},
           "updatedAt" = NOW()
@@ -149,7 +180,10 @@ export async function reserveMonthlyAiBudget({
     RETURNING "reservedMicroUsd", "spentMicroUsd"`;
 
   if (rows.length === 0) {
-    return { allowed: false, reason: 'exhausted', limitMicroUsd, resetAt };
+    // Room that appeared since the refusal means that waiting helped.
+    const reason =
+      (await monthlyBudgetRefusal(db, { monthStart, ceilingMicroUsd, limitMicroUsd })) ?? 'busy';
+    return { allowed: false, reason, limitMicroUsd, resetAt };
   }
 
   return {
@@ -169,7 +203,23 @@ export async function reserveMonthlyAiBudget({
  * Never retries an ambiguous DB error: retaining the conservative ceiling in `reservedMicroUsd`
  * prevents undercounting spend if a write outcome is uncertain.
  */
-export async function reconcileMonthlyAiBudget({
+export async function reconcileMonthlyAiBudget(settlement: {
+  monthStart: Date;
+  ceilingMicroUsd: bigint;
+  actualMicroUsd: bigint;
+  db?: MonthlyBudgetDbClient;
+}): Promise<{ reservedMicroUsd: bigint; spentMicroUsd: bigint }> {
+  const month = await settleMonthlyAiBudget(settlement);
+  // Record full actual spend in PostgreSQL first, then fail closed if actual exceeded the reserve.
+  if (settlement.actualMicroUsd > settlement.ceilingMicroUsd) {
+    console.error('Monthly AI budget reconciliation failed:', 'overspend_above_ceiling');
+    throw new MonthlyBudgetAccountingError('overspend_above_ceiling');
+  }
+  return month;
+}
+
+/** The same settlement for a caller that keeps the result of a call above its reservation. */
+export async function settleMonthlyAiBudget({
   monthStart,
   ceilingMicroUsd,
   actualMicroUsd,
@@ -210,12 +260,6 @@ export async function reconcileMonthlyAiBudget({
   if (rows.length !== 1) {
     console.error('Monthly AI budget reconciliation failed:', 'settlement_mismatch');
     throw new MonthlyBudgetAccountingError('settlement_mismatch');
-  }
-
-  // Record full actual spend in PostgreSQL first, then fail closed if actual exceeded the reserve.
-  if (actualMicroUsd > ceilingMicroUsd) {
-    console.error('Monthly AI budget reconciliation failed:', 'overspend_above_ceiling');
-    throw new MonthlyBudgetAccountingError('overspend_above_ceiling');
   }
 
   return {

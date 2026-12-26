@@ -77,6 +77,12 @@ function readMessage(value: unknown): string {
   return readStringField(value, 'message') ?? '';
 }
 
+/** The 4xx or 5xx with which the provider answered; a timeout or a broken connection has none. */
+export function providerHttpStatus(error: unknown): number | undefined {
+  const status = readNumberField(error, 'status');
+  return status !== undefined && status >= 400 && status <= 599 ? status : undefined;
+}
+
 /**
  * FR-9 classification, by the fields the installed SDKs expose: `status` (`openai` core/error.d.ts:6,
  * `@google/genai` genai.d.ts:337) and `code` (openai core/error.d.ts:11). The message text is only a
@@ -139,7 +145,13 @@ const EMOJI_IMAGE_ERROR_CLASSES = [
 
 export type EmojiImageErrorClass = (typeof EMOJI_IMAGE_ERROR_CLASSES)[number];
 
-export type EmojiImageErrorKind = EmojiImageErrorClass | 'configuration';
+/**
+ * `timeout`: the call was ended after its time. `late`: its answer came after its place had been
+ * given to another call. No picture is kept.
+ */
+type ImageCallErrorKind = 'timeout' | 'late';
+
+export type EmojiImageErrorKind = EmojiImageErrorClass | 'configuration' | ImageCallErrorKind;
 
 /**
  * An image failure the service itself classified: an FR-3 class of the Gemini `generateContent`

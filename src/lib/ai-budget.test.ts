@@ -16,11 +16,26 @@ const dbState = vi.hoisted(() => ({
   sdkImageBehavior: vi.fn(),
 }));
 
+vi.mock('@/lib/image-ai-account', async () =>
+  (await import('@/test/fake-image-account')).ledgerImageAccount()
+);
 vi.mock('@/lib/prisma', () => ({
   prisma: {
     $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join('?');
       if (sql.includes('ai_monthly_budgets')) {
+        if (/^\s*SELECT/.test(sql)) {
+          // Why the month has no room: monthlyBudgetRefusal.
+          const [ceiling, limit] = [BigInt(values[0] as bigint), BigInt(values[1] as bigint)];
+          const { reservedMicroUsd: reserved, spentMicroUsd: spent } = dbState.rows.get(
+            (values[4] as Date).toISOString()
+          ) ?? { reservedMicroUsd: ZERO, spentMicroUsd: ZERO };
+          const [spentOut, reservedOut] = [
+            spent + ceiling > limit,
+            spent + reserved + ceiling > limit,
+          ];
+          return [{ spentOut, reservedOut, stale: false }];
+        }
         if (sql.includes('INSERT INTO ai_monthly_budgets')) {
           if (dbState.failReserve) {
             throw new Error('private pg connection error');
@@ -135,7 +150,6 @@ const {
   MAX_TEXT_OUTPUT_TOKENS,
   TEXT_PROMPT_FRAMING_TOKEN_OVERHEAD,
   UNBOUNDED_OPENAI_IMAGE_MODELS,
-  calculateImageAttemptCostMicroUsd,
   calculateTextAttemptCostMicroUsd,
   calculateTextOperationCostMicroUsd,
   estimateBulkProductsPromptTokens,
@@ -554,130 +568,12 @@ describe('cost calculation & provider reconciliation', () => {
     // input = 75; baseOutput = 4096; accounted = 4171; residual = 829 -> output = 4925
     expect(partialWithResidual).toBe(BigInt(Math.ceil(75 * 1.5) + Math.ceil(4925 * 7.5)));
 
-    // Gemini image generateContent reserves all maxOutputTokens at imageOutputUsdPerMillion, so
-    // missing candidatesTokenCount with known thoughtsTokenCount bills remaining tokens (32768 - 500 = 32268)
-    // as potential image outputs and stays within the reserved ceiling.
-    const imageMissingCandidatesWithThoughts = calculateImageAttemptCostMicroUsd({
-      provider: 'gemini',
-      model: 'gemini-3.1-flash-image',
-      promptChars: prompt.length,
-      promptBytes,
-      imageSize: '1K',
-      aspectRatio: '1:1',
-      outputCount: 1,
-      outcome: 'ok',
-      googleUsageMetadata: {
-        promptTokenCount: 60,
-        thoughtsTokenCount: 500,
-      },
-    });
-    expect(imageMissingCandidatesWithThoughts).toBe(
-      BigInt(Math.ceil(60 * 0.5) + Math.ceil((32_768 - 500) * 60) + Math.ceil(500 * 3.0))
-    );
-    expect(imageMissingCandidatesWithThoughts).toBeLessThanOrEqual(
-      estimateImageCallCeilingMicroUsd({
-        provider: 'gemini',
-        model: 'gemini-3.1-flash-image',
-        imageSize: '1K',
-        aspectRatio: '1:1',
-        outputCount: 1,
-        maxPromptTokens: promptBytes + IMAGE_PROMPT_FRAMING_TOKEN_OVERHEAD,
-      })
-    );
-
-    // Partial usage with candidatesTokenCount present but thoughtsTokenCount and totalTokenCount
-    // omitted conservatively bills remaining (maxOutputTokens - candidatesTokenCount) at textOutputUsdPerMillion.
-    const imageMissingThoughtsWithoutTotal = calculateImageAttemptCostMicroUsd({
-      provider: 'gemini',
-      model: 'gemini-3.1-flash-image',
-      promptChars: prompt.length,
-      promptBytes,
-      imageSize: '1K',
-      aspectRatio: '1:1',
-      outputCount: 1,
-      outcome: 'ok',
-      googleUsageMetadata: {
-        promptTokenCount: 60,
-        candidatesTokenCount: 1_120,
-      },
-    });
-    expect(imageMissingThoughtsWithoutTotal).toBe(
-      BigInt(Math.ceil(60 * 0.5) + Math.ceil(1_120 * 60) + Math.ceil((32_768 - 1_120) * 3.0))
-    );
-    expect(imageMissingThoughtsWithoutTotal).toBeLessThanOrEqual(
-      estimateImageCallCeilingMicroUsd({
-        provider: 'gemini',
-        model: 'gemini-3.1-flash-image',
-        maxPromptTokens: promptBytes + IMAGE_PROMPT_FRAMING_TOKEN_OVERHEAD,
-      })
-    );
-
-    // Completely missing usageMetadata on Gemini generateContent image accounts full maxOutputTokens
-    // at imageOutputUsdPerMillion plus UTF-8 byte input bound.
-    const imageMissingAllUsage = calculateImageAttemptCostMicroUsd({
-      provider: 'gemini',
-      model: 'gemini-3.1-flash-image',
-      promptChars: prompt.length,
-      promptBytes,
-      imageSize: '1K',
-      aspectRatio: '1:1',
-      outputCount: 1,
-      outcome: 'ok',
-    });
-    expect(imageMissingAllUsage).toBe(
-      estimateImageCallCeilingMicroUsd({
-        provider: 'gemini',
-        model: 'gemini-3.1-flash-image',
-        maxPromptTokens: promptBytes + IMAGE_PROMPT_FRAMING_TOKEN_OVERHEAD,
-      })
-    );
-
-    // AC-2 regression: missing promptTokenCount and thoughtsTokenCount with known candidatesTokenCount
-    // and totalTokenCount must never subtract an unmeasured prompt upper bound from totalTokenCount
-    // (which would mask missing thoughts under cheaper input rates).
+    // A missing prompt count must never subtract an unmeasured upper bound from the total: that would
+    // hide missing thoughts under the cheaper input rate.
     const longPrompt = 'Молоко '.repeat(200);
     const longPromptBytes = Buffer.byteLength(longPrompt, 'utf8');
-    const imageMaxPromptTokens = longPromptBytes + IMAGE_PROMPT_FRAMING_TOKEN_OVERHEAD;
-    const imageFullConsistentCost = calculateImageAttemptCostMicroUsd({
-      provider: 'gemini',
-      model: 'gemini-3.1-flash-image',
-      promptChars: longPrompt.length,
-      promptBytes: longPromptBytes,
-      imageSize: '1K',
-      aspectRatio: '1:1',
-      outputCount: 1,
-      outcome: 'ok',
-      googleUsageMetadata: {
-        promptTokenCount: 200,
-        candidatesTokenCount: 1_120,
-        thoughtsTokenCount: 1_000,
-        totalTokenCount: 2_320,
-      },
-    });
-    const imagePartialMissingPromptAndThoughts = calculateImageAttemptCostMicroUsd({
-      provider: 'gemini',
-      model: 'gemini-3.1-flash-image',
-      promptChars: longPrompt.length,
-      promptBytes: longPromptBytes,
-      imageSize: '1K',
-      aspectRatio: '1:1',
-      outputCount: 1,
-      outcome: 'ok',
-      googleUsageMetadata: {
-        candidatesTokenCount: 1_120,
-        totalTokenCount: 2_320,
-      },
-    });
-    expect(imagePartialMissingPromptAndThoughts).toBeGreaterThanOrEqual(imageFullConsistentCost);
-    expect(imagePartialMissingPromptAndThoughts).toBeLessThanOrEqual(
-      estimateImageCallCeilingMicroUsd({
-        provider: 'gemini',
-        model: 'gemini-3.1-flash-image',
-        maxPromptTokens: imageMaxPromptTokens,
-      })
-    );
 
-    // Analogous text estimator regressions:
+    // Text estimator regressions:
     // (a) missing promptTokenCount & thoughtsTokenCount with known candidatesTokenCount & totalTokenCount
     const textFullConsistentCost = calculateTextAttemptCostMicroUsd({
       model: 'gemini-helium',
@@ -925,12 +821,16 @@ describe('cost calculation & provider reconciliation', () => {
     );
   });
 
-  it('reconciles full actual spend and fails closed with MonthlyBudgetAccountingError when mocked Gemini image provider emits missing, partial, multi-image, or overspend usage', async () => {
+  it('settles a Gemini picture by its usage, or at the full reservation without a usage report, and keeps the picture', async () => {
     vi.stubEnv('GOOGLE_IMAGE_MODEL', 'gemini-3.1-flash-image');
     const validPng = TINY_PNG_BASE64;
     const monthKey = startOfUtcMonth(new Date()).toISOString();
     vi.stubEnv(AI_MONTHLY_BUDGET_USD_ENV, '10.00');
 
+    const reservation = estimateImageCallCeilingMicroUsd({
+      provider: 'gemini',
+      model: 'gemini-3.1-flash-image',
+    });
     // 1. Multi-image response (3 images = 3360 tokens + 200 thoughts) stays within 32768 * $60/1M ceiling.
     dbState.sdkImageBehavior.mockResolvedValueOnce({
       candidates: [
@@ -963,7 +863,7 @@ describe('cost calculation & provider reconciliation', () => {
       spentMicroUsd: expectedMultiImageCost,
     });
 
-    // 2. Completely missing usageMetadata on ok response records full maxOutputTokens ceiling (not 1 image).
+    // 2. Without a usage report the outcome is unknown: the full reservation (not 1 image).
     dbState.rows.clear();
     dbState.sdkImageBehavior.mockResolvedValueOnce({
       candidates: [
@@ -979,9 +879,9 @@ describe('cost calculation & provider reconciliation', () => {
     expect(outMissing).toMatchObject({ model: 'gemini-3.1-flash-image' });
     const rowAfterMissing = dbState.rows.get(monthKey)!;
     expect(rowAfterMissing.reservedMicroUsd).toBe(ZERO);
-    expect(rowAfterMissing.spentMicroUsd).toBeGreaterThan(BigInt(32_768 * 60));
+    expect(rowAfterMissing.spentMicroUsd).toBe(reservation);
 
-    // 3. Overspend reported by mocked usageMetadata: records full actual spend, releases reserve, then fails closed.
+    // 3. Overspend reported by mocked usageMetadata: records full actual spend, releases reserve, keeps the picture.
     dbState.rows.clear();
     dbState.sdkImageBehavior.mockResolvedValueOnce({
       candidates: [
@@ -997,14 +897,11 @@ describe('cost calculation & provider reconciliation', () => {
         totalTokenCount: 35_300,
       },
     });
-    await expect(
-      runImageAiCall({ id: 'admin-1', role: 'ADMIN' }, 'en', () =>
+    expect(
+      await runImageAiCall({ id: 'admin-1', role: 'ADMIN' }, 'en', () =>
         generateEmojiImage({ productName: 'Milk' })
       )
-    ).rejects.toMatchObject({
-      name: 'MonthlyBudgetAccountingError',
-      reason: 'overspend_above_ceiling',
-    });
+    ).toMatchObject({ model: 'gemini-3.1-flash-image' });
     const expectedOverspend = BigInt(
       Math.ceil(100 * 0.5) + Math.ceil(35_000 * 60) + Math.ceil(200 * 3.0)
     );
@@ -1013,8 +910,7 @@ describe('cost calculation & provider reconciliation', () => {
       spentMicroUsd: expectedOverspend,
     });
 
-    // 4. Overspend without usageMetadata (e.g. 30 final image parts emitted -> 30 * 1120 = 33600 > 32768)
-    // accounts full 33600 * $60/1M and fails closed.
+    // 4. The number of pictures in an answer without a usage report proves nothing either.
     dbState.rows.clear();
     dbState.sdkImageBehavior.mockResolvedValueOnce({
       candidates: [
@@ -1028,17 +924,14 @@ describe('cost calculation & provider reconciliation', () => {
         },
       ],
     });
-    await expect(
-      runImageAiCall({ id: 'admin-1', role: 'ADMIN' }, 'en', () =>
+    expect(
+      await runImageAiCall({ id: 'admin-1', role: 'ADMIN' }, 'en', () =>
         generateEmojiImage({ productName: 'Milk' })
       )
-    ).rejects.toMatchObject({
-      name: 'MonthlyBudgetAccountingError',
-      reason: 'overspend_above_ceiling',
-    });
+    ).toMatchObject({ model: 'gemini-3.1-flash-image' });
     const rowAfterMultiPartOverspend = dbState.rows.get(monthKey)!;
     expect(rowAfterMultiPartOverspend.reservedMicroUsd).toBe(ZERO);
-    expect(rowAfterMultiPartOverspend.spentMicroUsd).toBeGreaterThan(BigInt(33_600 * 60));
+    expect(rowAfterMultiPartOverspend.spentMicroUsd).toBe(reservation);
   });
 
   it('rejects unproven/unknown image bounds (model, size, quality, imageSize, outputCount) before DB reservation or SDK call', async () => {

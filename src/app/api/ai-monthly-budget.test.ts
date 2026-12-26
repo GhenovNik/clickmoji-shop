@@ -106,6 +106,9 @@ vi.mock('@/lib/services/product-search', () => ({
   visibleProductCards: async () => new Map(),
 }));
 
+vi.mock('@/lib/image-ai-account', async () =>
+  (await import('@/test/fake-image-account')).ledgerImageAccount()
+);
 vi.mock('@/lib/prisma', async () => ({
   prisma: {
     importRequest: (await import('@/test/fake-import-requests')).createFakeImportRequests()
@@ -116,6 +119,18 @@ vi.mock('@/lib/prisma', async () => ({
       if (sql.includes('ai_monthly_budgets')) {
         if (doubles.failBudgetDb) {
           throw new Error('relation "ai_monthly_budgets" does not exist');
+        }
+        if (/^\s*SELECT/.test(sql)) {
+          // Why the month has no room: monthlyBudgetRefusal.
+          const [ceiling, limit] = [BigInt(values[0] as bigint), BigInt(values[1] as bigint)];
+          const { reservedMicroUsd: reserved, spentMicroUsd: spent } = doubles.monthlyRows.get(
+            (values[4] as Date).toISOString()
+          ) ?? { reservedMicroUsd: BigInt(0), spentMicroUsd: BigInt(0) };
+          const [spentOut, reservedOut] = [
+            spent + ceiling > limit,
+            spent + reserved + ceiling > limit,
+          ];
+          return [{ spentOut, reservedOut, stale: false }];
         }
         if (sql.includes('INSERT INTO ai_monthly_budgets')) {
           if (
@@ -374,6 +389,7 @@ describe('monthly AI budget across all HTTP AI entry points', () => {
       const call = doubles.googleImageCalls[0];
       expect(call.model).toBe('gemini-nano-banana-3');
       expect(call.config).toEqual({
+        abortSignal: expect.any(AbortSignal),
         candidateCount: 1,
         responseModalities: ['IMAGE'],
         imageConfig: { aspectRatio: '1:1', imageSize: '1K' },
@@ -630,7 +646,10 @@ describe('monthly AI budget across all HTTP AI entry points', () => {
     expect(ruRes.status).toBe(503);
     expect(ruRes.headers.get('Retry-After')).toMatch(/^\d+$/);
     expect(await ruRes.json()).toEqual({
-      error: 'AI-функции временно недоступны. Попробуйте позже.',
+      code: 'ai_month_used_up',
+      error: expect.stringMatching(
+        /^Месячный бюджет AI исчерпан\. Новые запросы станут доступны 1 [а-я]+\.$/
+      ),
     });
 
     const enRes = await bulkImportRoute.POST(
@@ -638,7 +657,10 @@ describe('monthly AI budget across all HTTP AI entry points', () => {
     );
     expect(enRes.status).toBe(503);
     expect(await enRes.json()).toEqual({
-      error: 'AI features are temporarily unavailable. Please try again later.',
+      code: 'ai_month_used_up',
+      error: expect.stringMatching(
+        /^This month’s AI budget is used up\. New requests will be possible from [A-Z][a-z]+ 1\.$/
+      ),
     });
 
     // Smart-create needs only the text reservation.
@@ -1067,7 +1089,7 @@ describe('server-side input bounds before providers (400/413)', () => {
     expect(doubles.textCalls).toHaveLength(0);
   });
 
-  it('records full actual overspend and fails closed with HTTP 500 across image and text routes when provider usage exceeds reserved ceiling', async () => {
+  it('records full actual overspend, keeps the paid picture and fails closed for a text when provider usage exceeds reserved ceiling', async () => {
     doubles.googleImageBehavior.mockResolvedValueOnce({
       candidates: [
         {
@@ -1084,8 +1106,8 @@ describe('server-side input bounds before providers (400/413)', () => {
     const imgRes = await emojiGenerateRoute.POST(
       jsonReq('/api/emoji/generate', { productName: 'Milk' }, 'en')
     );
-    expect(imgRes.status).toBe(500);
-    expect(doubles.uploadCalls).toBe(0);
+    expect(imgRes.status).toBe(200);
+    expect(doubles.uploadCalls).toBe(1);
     const [monthRow] = [...doubles.monthlyRows.values()];
     expect(monthRow.reservedMicroUsd).toBe(BigInt(0));
     expect(monthRow.spentMicroUsd).toBe(BigInt(Math.ceil(100 * 0.25) + Math.ceil(70_000 * 30)));

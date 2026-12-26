@@ -12,7 +12,10 @@
   },
   "aiQuota": {
     "unavailable": "AI is temporarily unavailable. Please try again later.",
-    "monthlyUnavailable": "AI features are temporarily unavailable. Please try again later.",
+    "busy": "The AI is busy with another request. Please try again a little later.",
+    "monthlyUsedUp": "This month’s AI budget is used up. New requests will be possible from {date}.",
+    "shareUsedUp": "This month’s budget for your own pictures is used up. New pictures will be possible from {date}.",
+    "attemptsUsedUp": "You have used all your picture attempts for this month. New attempts start on {date}.",
     "disabled": "AI features are turned off for this role.",
     "guestDisabled": "AI features require an account. Sign up or log in to use AI.",
     "exhausted": "The daily AI request limit is used up. Please try again tomorrow."

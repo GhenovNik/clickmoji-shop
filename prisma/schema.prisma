@@ -32,6 +32,11 @@ model User {
   importRequests   ImportRequest[]
   avatarPhoto      UserAvatarPhoto?
 
+  // Personal pictures of products (AGE-2098).
+  personalEmojis        PersonalEmoji[]
+  personalEmojiDraft    PersonalEmojiDraft?
+  personalEmojiAttempts PersonalEmojiAttempt[]
+
   // Family lists (AGE-2097). A member cannot be deleted before the membership is (RESTRICT).
   familyMembership        FamilyMember?
   authoredFamilyLists     FamilyList[]         @relation("FamilyListAuthor")
@@ -131,6 +136,90 @@ model AiMonthlyBudget {
   @@map("ai_monthly_budgets")
 }
 
+// The account of paid picture calls and the personal pictures (AGE-2098). The CHECKs, the triggers and
+// the functions of the migration add_picture_budget are not visible here: docs/data-model.md names them.
+// Only src/lib/image-ai-account.ts writes ImageAiCall, ImageAiCallPlace, PersonalEmojiAttempt and the draft.
+
+// A saved picture, one per product.
+model PersonalEmoji {
+  token     String   @id
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId String   @unique
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  bytes     Bytes
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("personal_emojis")
+}
+
+// The last picture of a person that is not saved yet.
+model PersonalEmojiDraft {
+  userId    String   @id
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token     String   @unique
+  name      String
+  source    String // text, photo
+  bytes     Bytes
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  @@index([expiresAt])
+  @@map("personal_emoji_drafts")
+}
+
+// One press of a person; the id is the callId of its picture call.
+model PersonalEmojiAttempt {
+  id            String    @id
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // SHA-256 of everything that the press sent.
+  requestDigest String
+  monthStart    DateTime
+  outcome       String // running, stored, failed, not_billed
+  createdAt     DateTime  @default(now())
+  finishedAt    DateTime?
+  token         String?
+  savedAt       DateTime?
+
+  @@index([userId, monthStart])
+  @@map("personal_emoji_attempts")
+}
+
+// The lasting record: one row per paid picture call of any route, never deleted. It has no key to a user.
+model ImageAiCall {
+  callId           String    @id
+  number           Int       @unique
+  monthStart       DateTime
+  kind             String // personal, other
+  reservedMicroUsd BigInt
+  recordedMicroUsd BigInt?
+  state            String // open, settled, unknown, cancelled
+  // SHA-256 of the id of the account; only for personal.
+  ownerHash        String?
+  accountDeleted   Boolean   @default(false)
+  createdAt        DateTime  @default(now())
+  finishedAt       DateTime?
+
+  @@index([monthStart, kind])
+  @@map("image_ai_calls")
+}
+
+// One row for the whole site: which picture call runs and until when, from when calls are accepted
+// (docs/ops.md, open and close), and the one database in which paid AI is allowed.
+model ImageAiCallPlace {
+  id         Int       @id
+  callId     String?
+  expiresAt  DateTime?
+  acceptFrom DateTime?
+  fenced     Boolean   @default(false)
+  openedFor  String?
+  updatedAt  DateTime  @default(now())
+
+  @@map("image_ai_call_place")
+}
+
 enum UserRole {
   USER
   ADMIN
@@ -158,15 +247,15 @@ model Category {
 
 // Продукт (товар)
 model Product {
-  id         String  @id @default(cuid())
-  name       String
-  nameEn     String // английское название для поиска
-  nameEs     String? // Same meaning as on Category.
-  emoji      String // unicode emoji или URL кастомной картинки
-  isCustom   Boolean @default(false)
-  imageUrl   String? // для кастомных emoji
+  id              String  @id @default(cuid())
+  name            String
+  nameEn          String // английское название для поиска
+  nameEs          String? // Same meaning as on Category.
+  emoji           String // unicode emoji или URL кастомной картинки
+  isCustom        Boolean @default(false)
+  imageUrl        String? // для кастомных emoji
   // English variant of a picture with text on it; the app shows it when the UI is English.
-  imageUrlEn String?
+  imageUrlEn      String?
   // Language of the text on imageUrl: null = not yet marked, "none" = no text, otherwise a locale.
   imageTextLocale String?
   // Localized pictures by locale, e.g. {"en": "https://…"}; filled from imageUrlEn by the backfill.
@@ -185,6 +274,9 @@ model Product {
   items        Item[]
   favorites    Favorite[]
   historyItems ListHistoryItem[]
+
+  // The personal picture that imageUrl leads to (AGE-2098).
+  personalEmoji PersonalEmoji?
 
   // A product of a family (AGE-2097): not global, without a personal owner and without variants.
   // The database refuses a write to it outside a transaction that names its family.
@@ -229,14 +321,14 @@ model EmojiLibraryItem {
 
 // Разновидность продукта (например: белый хлеб, багет)
 model ProductVariant {
-  id         String  @id @default(cuid())
-  name       String
-  nameEn     String
-  nameEs     String? // Same meaning as on Category.
-  emoji      String
+  id              String  @id @default(cuid())
+  name            String
+  nameEn          String
+  nameEs          String? // Same meaning as on Category.
+  emoji           String
   // A variant may have its own picture (Honeycrisp apple); English twin like Product.imageUrlEn.
-  imageUrl   String?
-  imageUrlEn String?
+  imageUrl        String?
+  imageUrlEn      String?
   // Same meaning as on Product: language of the text on imageUrl (null | "none" | locale).
   imageTextLocale String?
   // Same meaning as on Product: {"<locale>": "<url>"}; the backfill copies imageUrlEn to "en".
@@ -323,8 +415,8 @@ model ListHistoryItem {
   productImageUrl   String?
   productImageUrlEn String?
   // Snapshot of the Product picture metadata taken with the history row (same prefix as productImageUrl).
-  imageTextLocale String?
-  localizedImages Json?
+  imageTextLocale   String?
+  localizedImages   Json?
   categoryName      String
   categoryNameEn    String?
   categoryNameEs    String?

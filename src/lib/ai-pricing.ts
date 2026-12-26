@@ -1,4 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type {
+  GenerateContentResponseUsageMetadata,
+  MediaModality,
+  ModalityTokenCount,
+} from '@google/genai';
 import { AI_INPUT_LIMITS } from '@/lib/ai-input-validation';
 import {
   AiCostUnboundedError,
@@ -24,6 +29,10 @@ export const DEFAULT_IMAGE_PROMPT_TOKEN_BOUND =
 
 export const DEFAULT_GOOGLE_IMAGE_MODEL = 'gemini-3.1-flash-lite-image';
 export const BRANDED_GOOGLE_IMAGE_MODEL = 'gemini-nano-banana-3';
+export const PERSONAL_GOOGLE_IMAGE_MODEL = 'gemini-nano-banana-2.1';
+// The longest prompt plus one photo of up to 1024 x 1024 pixels (at most 1,120 tokens for Google,
+// doubled for framing). Every personal picture, by text or by photo, reserves this input.
+export const PERSONAL_IMAGE_PROMPT_TOKEN_BOUND = DEFAULT_IMAGE_PROMPT_TOKEN_BOUND + 2_240;
 const DEFAULT_OPENAI_IMAGE_MODEL = 'gpt-image-2.5-flare';
 const DEFAULT_GOOGLE_ASPECT_RATIO = '1:1';
 const DEFAULT_OUTPUT_COUNT = 1;
@@ -38,7 +47,7 @@ type TokenRatesPerMillionUsd = {
  * aligned with https://ai.google.dev/gemini-api/docs/pricing.
  * Helium Standard: https://aistudio.google.com/docs/pricing#gemini-helium
  */
-const TEXT_MODEL_RATES: Record<string, TokenRatesPerMillionUsd> = {
+export const TEXT_MODEL_RATES: Record<string, TokenRatesPerMillionUsd> = {
   'gemini-helium': { inputUsdPerMillion: 1.5, outputUsdPerMillion: 7.5 },
   'gemini-3.5-flash-lite': { inputUsdPerMillion: 0.3, outputUsdPerMillion: 2.5 },
   'gemini-2.5-flash': { inputUsdPerMillion: 0.3, outputUsdPerMillion: 2.5 },
@@ -71,6 +80,7 @@ export type SupportedImageModelSpec = GoogleGenerateContentImageSpec;
  * Official image model pricing and the per-call reservation registry.
  * Sources:
  * - https://aistudio.google.com/docs/models/gemini-nano-banana-3
+ * - https://aistudio.google.com/docs/models/gemini-nano-banana-2.1
  * - https://aistudio.google.com/docs/models/gemini-3.1-flash-lite-image
  * - https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-image
  * - https://aistudio.google.com/docs/thinking#token-limits
@@ -96,6 +106,12 @@ const SUPPORTED_IMAGE_MODEL_SPECS: Record<string, SupportedImageModelSpec> = {
     ...squareImage,
     inputUsdPerMillion: 0.25,
     textOutputUsdPerMillion: 1.5,
+  },
+  // Its page says 32,768 output tokens and models.list says 65,536 (2026-12-24): the higher one counts.
+  [PERSONAL_GOOGLE_IMAGE_MODEL]: {
+    ...squareImage,
+    inputUsdPerMillion: 1.5,
+    textOutputUsdPerMillion: 7.5,
   },
   [BRANDED_GOOGLE_IMAGE_MODEL]: {
     ...squareImage,
@@ -138,6 +154,14 @@ export type GoogleUsageMetadataLike = {
   thoughtsTokenCount?: unknown;
   toolUsePromptTokenCount?: unknown;
   totalTokenCount?: unknown;
+  promptTokensDetails?: unknown;
+  toolUsePromptTokensDetails?: unknown;
+  candidatesTokensDetails?: unknown;
+  cachedContentTokenCount?: unknown;
+  cacheTokensDetails?: unknown;
+  initialPromptTokenCount?: unknown;
+  serviceTier?: unknown;
+  trafficType?: unknown;
 };
 
 export type OpenAIImageUsageLike = {
@@ -174,8 +198,17 @@ export type RecordedImageAttempt = {
   imageSize?: string;
   aspectRatio?: string;
   outputCount?: number;
+  /** What came in all candidates: final pictures, final texts, and everything else, also thoughts. */
   finalImagePartsCount?: number;
+  finalTextPartsCount?: number;
+  otherPartsCount?: number;
+  /** The sum of the tokens that the candidates name themselves. */
+  candidateTokensSum?: number;
   outcome: AttemptOutcome;
+  /** The 4xx or 5xx that the provider answered with. Without it a failure proves nothing. */
+  httpStatus?: number;
+  /** An answer without candidates that names the reason of a blocked prompt. */
+  blockedPrompt?: boolean;
   googleUsageMetadata?: GoogleUsageMetadataLike;
   openaiUsage?: OpenAIImageUsageLike;
 };
@@ -183,6 +216,8 @@ export type RecordedImageAttempt = {
 export type AiUsageRecorder = {
   textAttempts: RecordedTextAttempt[];
   imageAttempts: RecordedImageAttempt[];
+  /** Set right before a picture request leaves; until then nothing can be billed. */
+  imageRequestSent: boolean;
 };
 
 const usageRecorderStorage = new AsyncLocalStorage<AiUsageRecorder>();
@@ -191,7 +226,11 @@ export function runWithAiUsageRecorder<T>(fn: () => Promise<T>): {
   recorder: AiUsageRecorder;
   promise: Promise<T>;
 } {
-  const recorder: AiUsageRecorder = { textAttempts: [], imageAttempts: [] };
+  const recorder: AiUsageRecorder = {
+    textAttempts: [],
+    imageAttempts: [],
+    imageRequestSent: false,
+  };
   const promise = usageRecorderStorage.run(recorder, fn);
   return { recorder, promise };
 }
@@ -203,6 +242,11 @@ export function recordTextProviderAttempt(attempt: RecordedTextAttempt): void {
   }
 }
 
+export function markImageRequestSent(): void {
+  const recorder = usageRecorderStorage.getStore();
+  if (recorder) recorder.imageRequestSent = true;
+}
+
 export function recordImageProviderAttempt(attempt: RecordedImageAttempt): void {
   const recorder = usageRecorderStorage.getStore();
   if (recorder) {
@@ -210,18 +254,22 @@ export function recordImageProviderAttempt(attempt: RecordedImageAttempt): void 
   }
 }
 
-function safeNonNegativeInt(value: unknown): number | undefined {
+export function safeNonNegativeInt(value: unknown): number | undefined {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
     return undefined;
   }
   return value;
 }
 
-function usdPerMillionToMicroUsd(tokens: number, usdPerMillion: number): bigint {
+export function usdPerMillionToMicroUsd(tokens: number, usdPerMillion: number): bigint {
   if (tokens <= 0 || usdPerMillion <= 0) return ZERO_MICRO_USD;
   // Since 1 USD = 1_000_000 micro-USD, usdPerMillion equals micro-USD per single token.
-  // Round up so positive usage never rounds down to 0 micro-USD.
-  return BigInt(Math.ceil(tokens * usdPerMillion));
+  // The decimal rate is taken as an exact fraction: a product of floats loses the last digits of a
+  // large count. Round up so positive usage never rounds down to 0 micro-USD.
+  const [whole, decimals = ''] = String(usdPerMillion).split('.');
+  const denominator = BigInt(`1${'0'.repeat(decimals.length)}`);
+  const product = BigInt(tokens) * BigInt(whole + decimals);
+  return (product + denominator - BigInt(1)) / denominator;
 }
 
 /**
@@ -478,12 +526,10 @@ function resolveGenerateContentUsageBounds({
   counters,
   promptUpperBound,
   maxOutputTokens,
-  minCandidatesTokens = 0,
 }: {
   counters: ReturnType<typeof parseUsageMetadataCounters>;
   promptUpperBound: number;
   maxOutputTokens: number;
-  minCandidatesTokens?: number;
 }): {
   inputTokens: number;
   candidatesTokens: number;
@@ -503,15 +549,12 @@ function resolveGenerateContentUsageBounds({
       effectiveThoughts = thoughtsTokens;
     } else if (candidatesTokens === undefined && thoughtsTokens !== undefined) {
       effectiveThoughts = thoughtsTokens;
-      effectiveCandidates = Math.max(
-        minCandidatesTokens,
-        Math.max(0, maxOutputTokens - thoughtsTokens)
-      );
+      effectiveCandidates = Math.max(0, maxOutputTokens - thoughtsTokens);
     } else if (candidatesTokens !== undefined && thoughtsTokens === undefined) {
       effectiveCandidates = candidatesTokens;
       effectiveThoughts = Math.max(0, maxOutputTokens - candidatesTokens);
     } else {
-      effectiveCandidates = Math.max(minCandidatesTokens, maxOutputTokens);
+      effectiveCandidates = maxOutputTokens;
       effectiveThoughts = 0;
     }
 
@@ -524,7 +567,7 @@ function resolveGenerateContentUsageBounds({
   }
 
   let effectivePrompt = promptTokens ?? 0;
-  let effectiveCandidates = candidatesTokens ?? minCandidatesTokens;
+  let effectiveCandidates = candidatesTokens ?? 0;
   let effectiveThoughts = thoughtsTokens ?? 0;
   let remaining = Math.max(
     0,
@@ -617,12 +660,17 @@ function readTrimmedEnv(name: string): string | undefined {
 
 export function activeImageModelSelection(
   providerOverride?: EmojiProvider,
-  branded = false
+  branded = false,
+  personal = false
 ): {
   provider: EmojiProvider;
   model: string;
   env: string;
 } {
+  // The server alone chooses the model of a personal picture; no setting and no request changes it.
+  if (personal) {
+    return { provider: 'gemini', model: PERSONAL_GOOGLE_IMAGE_MODEL, env: 'personal' };
+  }
   const provider =
     providerOverride ?? (process.env.AI_PROVIDER === 'gpt-image' ? 'gpt-image' : 'gemini');
   if (provider === 'gpt-image') {
@@ -774,62 +822,207 @@ export function estimateImageCallCeilingMicroUsd(options?: {
   return resolveImagePricingConfig(options).ceilingMicroUsd;
 }
 
-export function calculateImageAttemptCostMicroUsd(attempt: RecordedImageAttempt): bigint {
-  const config = resolveImagePricingConfig({
-    provider: attempt.provider,
-    model: attempt.model,
-    size: attempt.size,
-    quality: attempt.quality,
-    imageSize: attempt.imageSize,
-    aspectRatio: attempt.aspectRatio,
-    outputCount: attempt.outputCount,
-    maxPromptTokens: attemptInputTokenUpperBound(attempt, IMAGE_PROMPT_FRAMING_TOKEN_OVERHEAD),
-  });
+/** The largest number of the bigint column that holds a cost. */
+const MAX_RECORDED_MICRO_USD = BigInt('9223372036854775807');
 
-  const spec = config.spec;
-  const counters = parseUsageMetadataCounters(attempt.googleUsageMetadata);
+export type ImageCallCost =
+  /** Nothing was sent. */
+  | { state: 'cancelled' }
+  /** What the provider reported, or 0 for an answer that it does not bill. */
+  | { state: 'settled'; costMicroUsd: bigint; billed: boolean }
+  /** Sent, and nobody can say what it cost: the full reservation is recorded. */
+  | { state: 'unknown' };
 
-  if (attempt.outcome === 'rejected' && !counters.anyPositive) {
-    return ZERO_MICRO_USD;
+/**
+ * What the end of a picture call proves about its cost, by Google's own table
+ * (https://ai.google.dev/gemini-api/docs/billing#am-i-charged-for-failed-requests). The table says
+ * nothing about another provider: there only a refusal for quota or access is free, and every other
+ * end costs the full reservation.
+ */
+export function proveImageCallCost({
+  recorder: { imageAttempts, imageRequestSent },
+  finished,
+}: {
+  recorder: Pick<AiUsageRecorder, 'imageAttempts' | 'imageRequestSent'>;
+  finished: 'result' | 'error' | 'timeout';
+}): ImageCallCost {
+  if (imageAttempts.length === 0) {
+    return finished === 'error' && !imageRequestSent
+      ? { state: 'cancelled' }
+      : { state: 'unknown' };
   }
-
-  const tokensPerImage =
-    spec.imageSizeTokens[config.imageSize ?? spec.defaultImageSize] ??
-    spec.imageSizeTokens[spec.defaultImageSize];
-  const bounds = resolveGenerateContentUsageBounds({
-    counters,
-    promptUpperBound: attemptInputTokenUpperBound(attempt, IMAGE_PROMPT_FRAMING_TOKEN_OVERHEAD),
-    maxOutputTokens: spec.maxOutputTokens,
-    minCandidatesTokens: (attempt.finalImagePartsCount ?? 0) * tokensPerImage,
-  });
-
-  return (
-    usdPerMillionToMicroUsd(bounds.inputTokens, spec.inputUsdPerMillion) +
-    usdPerMillionToMicroUsd(
-      bounds.candidatesTokens + bounds.residualTokens,
-      spec.imageOutputUsdPerMillion
-    ) +
-    usdPerMillionToMicroUsd(bounds.thoughtsTokens, spec.textOutputUsdPerMillion)
-  );
+  let costMicroUsd = ZERO_MICRO_USD;
+  let billed = false;
+  for (const attempt of imageAttempts) {
+    if (attempt.outcome === 'ok') billed = true;
+    const cost = attempt.provider === 'gemini' ? googleImageCost(attempt) : otherImageCost(attempt);
+    if (cost === undefined) return { state: 'unknown' };
+    costMicroUsd += cost;
+  }
+  if (costMicroUsd > MAX_RECORDED_MICRO_USD) return { state: 'unknown' };
+  return { state: 'settled', costMicroUsd, billed };
 }
 
-export function calculateImageOperationCostMicroUsd({
-  attempts,
-  succeeded,
-  ceilingMicroUsd,
-}: {
-  attempts: RecordedImageAttempt[];
-  succeeded: boolean;
-  ceilingMicroUsd?: bigint;
-}): bigint {
-  if (attempts.length > 0) {
-    return attempts.reduce(
-      (sum, attempt) => sum + calculateImageAttemptCostMicroUsd(attempt),
-      ZERO_MICRO_USD
+const otherImageCost = ({ outcome }: RecordedImageAttempt) =>
+  outcome === 'rejected' ? ZERO_MICRO_USD : undefined;
+
+const USAGE_COUNTS = [
+  'promptTokenCount',
+  'toolUsePromptTokenCount',
+  'candidatesTokenCount',
+  'thoughtsTokenCount',
+  'totalTokenCount',
+] as const satisfies readonly (keyof GoogleUsageMetadataLike)[];
+
+/** The breakdowns of a report by modality, each with the count that it breaks down. */
+const USAGE_BREAKDOWNS = {
+  promptTokensDetails: 'promptTokenCount',
+  toolUsePromptTokensDetails: 'toolUsePromptTokenCount',
+  candidatesTokensDetails: 'candidatesTokenCount',
+  cacheTokensDetails: 'cachedContentTokenCount',
+} as const satisfies Partial<Record<keyof GoogleUsageMetadataLike, keyof GoogleUsageMetadataLike>>;
+
+/** Counts that are a part of the prompt. They change no price: the whole prompt has the full rate. */
+const PARTS_OF_PROMPT = ['cachedContentTokenCount', 'initialPromptTokenCount'] as const;
+
+/** Our rates are those of the standard tier on demand. Any other value, also an unknown one, has none. */
+const OUR_TIER = /^(SERVICE_TIER_)?(UNSPECIFIED|STANDARD)$/i;
+const OUR_TRAFFIC = /^(TRAFFIC_TYPE_UNSPECIFIED|ON_DEMAND)$/i;
+const isAbsentOr = (listed: RegExp, value: unknown) =>
+  value == null || (typeof value === 'string' && listed.test(value));
+
+export const isObject = (value: unknown): value is object =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+/** Whether a value is one of the names of a list that is complete by a type of the SDK. */
+export const isListed = (list: object, value: unknown) =>
+  typeof value === 'string' && Object.hasOwn(list, value);
+
+const MODALITIES: Record<`${MediaModality}`, true> = {
+  MODALITY_UNSPECIFIED: true,
+  TEXT: true,
+  IMAGE: true,
+  VIDEO: true,
+  AUDIO: true,
+  DOCUMENT: true,
+};
+
+const ENTRY_FIELDS: Record<keyof ModalityTokenCount, true> = { modality: true, tokenCount: true };
+/** The known fields of a report, and of the entries of its breakdowns; complete by the types of the SDK. */
+const USAGE_FIELDS: Record<keyof GenerateContentResponseUsageMetadata, true | typeof ENTRY_FIELDS> &
+  Record<keyof typeof USAGE_BREAKDOWNS, typeof ENTRY_FIELDS> = {
+  promptTokenCount: true,
+  candidatesTokenCount: true,
+  thoughtsTokenCount: true,
+  toolUsePromptTokenCount: true,
+  totalTokenCount: true,
+  promptTokensDetails: ENTRY_FIELDS,
+  toolUsePromptTokensDetails: ENTRY_FIELDS,
+  candidatesTokensDetails: ENTRY_FIELDS,
+  cachedContentTokenCount: true,
+  cacheTokensDetails: ENTRY_FIELDS,
+  initialPromptTokenCount: true,
+  serviceTier: true,
+  trafficType: true,
+};
+
+type KnownFields = { [name: string]: true | KnownFields };
+/** Whether a field that is there is not known, also in an entry of a list. What is malformed has none. */
+const hasUnknownField = (value: unknown, known: KnownFields): boolean =>
+  isObject(value) &&
+  Object.entries(value).some(([name, field]) => {
+    if (field == null) return false;
+    if (!Object.hasOwn(known, name)) return true;
+    const inEntry = known[name];
+    return (
+      inEntry !== true &&
+      Array.isArray(field) &&
+      field.some((entry) => hasUnknownField(entry, inEntry))
     );
+  });
+
+/** Google has reported something about a picture that the proof of its cost does not read. */
+export const hasUnknownImageUsage = ({ imageAttempts }: Pick<AiUsageRecorder, 'imageAttempts'>) =>
+  imageAttempts.some(({ googleUsageMetadata }) =>
+    hasUnknownField(googleUsageMetadata, USAGE_FIELDS)
+  );
+
+/** The tokens that a breakdown names, without those of `except`; undefined when it is malformed. */
+function namedTokens(breakdown: unknown, except?: 'IMAGE' | 'TEXT'): number | undefined {
+  if (breakdown === undefined) return 0;
+  if (!Array.isArray(breakdown)) return undefined;
+  let sum = 0;
+  for (const entry of breakdown) {
+    const tokens = safeNonNegativeInt(entry?.tokenCount);
+    if (tokens === undefined) return undefined;
+    if (entry.modality != null && !isListed(MODALITIES, entry.modality)) return undefined;
+    if (except === undefined || entry.modality !== except) sum += tokens;
   }
-  if (succeeded) {
-    return ceilingMicroUsd ?? estimateImageCallCeilingMicroUsd();
+  return sum;
+}
+
+/**
+ * Whether the known fields of a report agree with each other; an absent report does. A field that we
+ * do not know is no objection, only a code in the log (`hasUnknownImageUsage`): the SDK passes the
+ * report through as it came, so a new field of Google would else make every picture cost its full
+ * reservation.
+ */
+function agreesWithItself(report: GoogleUsageMetadataLike | undefined): boolean {
+  const countOf = (name: keyof GoogleUsageMetadataLike) => safeNonNegativeInt(report?.[name]) ?? 0;
+  if (!isAbsentOr(OUR_TIER, report?.serviceTier)) return false;
+  if (!isAbsentOr(OUR_TRAFFIC, report?.trafficType)) return false;
+  for (const name of PARTS_OF_PROMPT) {
+    if (report?.[name] === undefined) continue;
+    const tokens = safeNonNegativeInt(report[name]);
+    if (tokens === undefined || tokens > countOf('promptTokenCount')) return false;
   }
-  return ZERO_MICRO_USD;
+  // A breakdown may leave tokens out, but it may not name more than its count.
+  return Object.entries(USAGE_BREAKDOWNS).every(([breakdown, count]) => {
+    const tokens = namedTokens(report?.[breakdown as keyof typeof USAGE_BREAKDOWNS]);
+    return tokens !== undefined && tokens <= countOf(count);
+  });
+}
+
+function googleImageCost(attempt: RecordedImageAttempt): bigint | undefined {
+  if (attempt.outcome !== 'ok') {
+    return attempt.httpStatus === undefined ? undefined : ZERO_MICRO_USD;
+  }
+  // Every part that came must be in the counts, and only pictures alone or texts alone can be matched
+  // to them. AI Studio is reported to leave a draft picture out of the candidates and of the total
+  // (https://github.com/BerriAI/litellm/pull/52702).
+  const { finalImagePartsCount: images = 0, finalTextPartsCount: texts = 0 } = attempt;
+  if (attempt.otherPartsCount || (images > 0 && texts > 0)) return undefined;
+
+  const report = attempt.googleUsageMetadata;
+  if (!agreesWithItself(report)) return undefined;
+  const present = USAGE_COUNTS.filter((name) => report?.[name] !== undefined);
+  if (present.length === 0) return attempt.blockedPrompt ? ZERO_MICRO_USD : undefined;
+  if (present.some((name) => safeNonNegativeInt(report?.[name]) === undefined)) return undefined;
+
+  // Google defines the total as the sum of the other four. Only when it is, a part that the report
+  // leaves out is nothing; a total that differs proves no part.
+  const [prompt, tool, candidates, thoughts, total] = USAGE_COUNTS.map(
+    (name) => safeNonNegativeInt(report?.[name]) ?? 0
+  );
+  if (prompt === 0 || total !== prompt + tool + candidates + thoughts) return undefined;
+
+  // Google does not say whether the tokens of a candidate hold its thoughts, so they may.
+  if ((attempt.candidateTokensSum ?? 0) > candidates + thoughts) return undefined;
+
+  const spec = SUPPORTED_IMAGE_MODEL_SPECS[attempt.model];
+  const tokensPerImage = spec?.imageSizeTokens[attempt.imageSize ?? spec.defaultImageSize];
+  if (!tokensPerImage) return undefined;
+  if (candidates < images * tokensPerImage || (texts > 0 && candidates === 0)) return undefined;
+  // What is named as something else must not need the tokens of what came. Beside pictures there may be
+  // a rest that is no part; beside texts there is none.
+  const others = namedTokens(report?.candidatesTokensDetails, texts > 0 ? 'TEXT' : 'IMAGE') ?? 0;
+  const rest = texts > 0 ? 0 : candidates - images * tokensPerImage;
+  if (others > rest) return undefined;
+
+  // Here an answer with a text has only texts. Every other one is charged at the rate of pictures.
+  const candidatesRate = texts > 0 ? spec.textOutputUsdPerMillion : spec.imageOutputUsdPerMillion;
+  return (
+    usdPerMillionToMicroUsd(prompt + tool, spec.inputUsdPerMillion) +
+    usdPerMillionToMicroUsd(candidates, candidatesRate) +
+    usdPerMillionToMicroUsd(thoughts, spec.textOutputUsdPerMillion)
+  );
 }

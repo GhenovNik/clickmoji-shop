@@ -1,5 +1,15 @@
 import { GoogleGenAI } from '@google/genai';
-import type { GenerateContentParameters, GenerateContentResponse } from '@google/genai';
+import type {
+  Blob,
+  BlockedReason,
+  Candidate,
+  Content,
+  FinishReason,
+  GenerateContentParameters,
+  GenerateContentResponse,
+  GenerateContentResponsePromptFeedback,
+  Part,
+} from '@google/genai';
 import OpenAI from 'openai';
 import { AI_INPUT_LIMITS, AiInputTooLargeError } from '@/lib/ai-input-validation';
 import {
@@ -7,15 +17,20 @@ import {
   REFERENCE_TOKEN_BOUND,
   DEFAULT_GOOGLE_IMAGE_MODEL,
   IMAGE_PROMPT_FRAMING_TOKEN_OVERHEAD,
+  isListed,
+  isObject,
+  markImageRequestSent,
   promptTokenUpperBound,
   recordImageProviderAttempt,
   resolveImagePricingConfig,
+  safeNonNegativeInt,
   type ResolvedImagePricingConfig,
 } from '@/lib/ai-pricing';
 import { getActiveAiQuotaContext } from '@/lib/ai-quota-context';
 import { decodeGeneratedImage } from './emoji-image-format';
 import {
   classifyProviderFailure,
+  providerHttpStatus,
   EmojiImageGenerationError,
   EmojiProviderUnavailableError,
   type EmojiProvider,
@@ -55,6 +70,8 @@ const BLOCKED_FINISH_REASONS = new Set([
 
 type GenerateImageInput = {
   branded?: boolean;
+  /** A personal picture of a person: its model is fixed. */
+  personal?: boolean;
   referenceJpeg?: string;
   productName: string;
   description?: string;
@@ -201,9 +218,14 @@ async function callProviderSdk<T>(
     openaiUsage?: OpenAI.Images.ImagesResponse['usage'];
     outputCount?: number;
     finalImagePartsCount?: number;
+    finalTextPartsCount?: number;
+    otherPartsCount?: number;
+    candidateTokensSum?: number;
+    blockedPrompt?: boolean;
   }
 ): Promise<T> {
   try {
+    markImageRequestSent();
     const result = await operation();
     recordImageProviderAttempt({
       ...attemptMeta,
@@ -216,6 +238,7 @@ async function callProviderSdk<T>(
     recordImageProviderAttempt({
       ...attemptMeta,
       outcome: reason ? 'rejected' : 'error',
+      httpStatus: providerHttpStatus(error),
     });
     if (reason) {
       throw new EmojiProviderUnavailableError({
@@ -252,6 +275,181 @@ function classifyFinishReason(finishReason: string | undefined) {
     `Emoji image generation incomplete (finishReason=${finishReason})`
   );
 }
+
+type Check = (value: unknown) => boolean;
+const isString: Check = (value) => typeof value === 'string';
+const isNumber: Check = (value) => typeof value === 'number';
+const isEmptyList: Check = (value) => Array.isArray(value) && value.length === 0;
+
+/** The names of the fields that are there; an optional field that is null is absent. */
+const fieldsOf = (value: object) =>
+  Object.entries(value).flatMap(([name, field]) => (field == null ? [] : [name]));
+
+/**
+ * An object whose fields are all known and have the type, or a value of the list, that the SDK names.
+ * Also false, 0 and an empty string are there, so they are not taken for an absent field.
+ */
+const hasShape = (value: unknown, fields: Record<string, Check>) =>
+  isObject(value) &&
+  Object.entries(value).every(
+    ([name, field]) => field == null || (Object.hasOwn(fields, name) && fields[name](field))
+  );
+
+const isFilledString = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0;
+
+/** `displayName` comes only with prompts and tools, so it is not one of a picture that was made. */
+const PICTURE_FIELDS: Record<Exclude<keyof Blob, 'displayName'>, Check> = {
+  data: isFilledString,
+  mimeType: (value) => isFilledString(value) && value.startsWith('image/'),
+};
+
+/**
+ * Only a listed shape is a final picture or a final text; also a field that we do not know makes it
+ * something else. By the types of `@google/genai` a signature is no content when it is a string, and
+ * neither is `thought` when it is false.
+ */
+function kindOfPart(part: Part) {
+  const content = fieldsOf(part ?? {}).filter(
+    (name) =>
+      !(name === 'thoughtSignature' && typeof part.thoughtSignature === 'string') &&
+      !(name === 'thought' && part.thought === false)
+  );
+  if (content.length !== 1) return 'otherPartsCount';
+  if (content[0] === 'text' && isFilledString(part.text)) return 'finalTextPartsCount';
+  const { inlineData } = part;
+  const isPicture =
+    content[0] === 'inlineData' &&
+    hasShape(inlineData, PICTURE_FIELDS) &&
+    inlineData?.data != null &&
+    inlineData.mimeType != null;
+  return isPicture ? 'finalImagePartsCount' : 'otherPartsCount';
+}
+
+// The tables below are complete by the types of the SDK: a new field or value of it fails the
+// typecheck. What the price does not read is checked only at its top.
+
+const FINISH_REASONS: Record<`${FinishReason}`, true> = {
+  FINISH_REASON_UNSPECIFIED: true,
+  STOP: true,
+  MAX_TOKENS: true,
+  SAFETY: true,
+  RECITATION: true,
+  LANGUAGE: true,
+  OTHER: true,
+  BLOCKLIST: true,
+  PROHIBITED_CONTENT: true,
+  SPII: true,
+  MALFORMED_FUNCTION_CALL: true,
+  IMAGE_SAFETY: true,
+  IMAGE_PROHIBITED_CONTENT: true,
+  IMAGE_OTHER: true,
+  NO_IMAGE: true,
+  IMAGE_RECITATION: true,
+  UNEXPECTED_TOOL_CALL: true,
+  TOO_MANY_TOOL_CALLS: true,
+  MISSING_THOUGHT_SIGNATURE: true,
+  MALFORMED_RESPONSE: true,
+  ESCALATION: true,
+  PUP_LIMITED_DISABLED: true,
+  CONTINUATION: true,
+  MODEL_ARMOR: true,
+};
+/** Protobuf writes a double that is no finite number as a string. */
+const DOUBLES_AS_STRINGS = { NaN: true, Infinity: true, '-Infinity': true };
+
+const CANDIDATE_FIELDS: Record<keyof Candidate, Check> = {
+  content: (value) => hasShape(value, CONTENT_FIELDS),
+  citationMetadata: isObject,
+  finishMessage: isString,
+  tokenCount: (value) => safeNonNegativeInt(value) !== undefined,
+  finishReason: (value) => isListed(FINISH_REASONS, value),
+  groundingMetadata: isObject,
+  avgLogprobs: (value) => isNumber(value) || isListed(DOUBLES_AS_STRINGS, value),
+  index: isNumber,
+  logprobsResult: isObject,
+  safetyRatings: Array.isArray,
+  urlContextMetadata: isObject,
+  continuationToken: isString,
+};
+const CONTENT_FIELDS: Record<keyof Content, Check> = { parts: Array.isArray, role: isString };
+
+/** Only a reason that is true makes an answer without a report free: the prompt was blocked. */
+const BLOCKED_REASONS: Record<`${BlockedReason}`, boolean> = {
+  BLOCKED_REASON_UNSPECIFIED: false,
+  SAFETY: true,
+  OTHER: true,
+  BLOCKLIST: true,
+  PROHIBITED_CONTENT: true,
+  IMAGE_SAFETY: true,
+  MODEL_ARMOR: true,
+  JAILBREAK: true,
+};
+const FEEDBACK_FIELDS: Record<keyof GenerateContentResponsePromptFeedback, Check> = {
+  blockReason: (value) => isListed(BLOCKED_REASONS, value),
+  blockReasonMessage: isString,
+  safetyRatings: Array.isArray,
+};
+
+/** Without the getters of the answer. */
+const ANSWER_FIELDS: Record<
+  Exclude<
+    keyof GenerateContentResponse,
+    | 'text'
+    | 'data'
+    | 'functionCalls'
+    | 'executableCode'
+    | 'codeExecutionResult'
+    | 'initialPromptTokenCount'
+  >,
+  Check
+> = {
+  sdkHttpResponse: isObject,
+  candidates: Array.isArray,
+  createTime: isString,
+  // A history means more requests than one, and the report is only of the last one.
+  automaticFunctionCallingHistory: isEmptyList,
+  modelVersion: isString,
+  promptFeedback: (value) => hasShape(value, FEEDBACK_FIELDS),
+  responseId: isString,
+  // Its fields are read with the price; one that we do not know is no objection there.
+  usageMetadata: isObject,
+  modelStatus: isObject,
+};
+
+/** What came in an answer: final pictures, final texts, and all that is not surely one of them. */
+function countParts(response: GenerateContentResponse) {
+  const counts = {
+    finalImagePartsCount: 0,
+    finalTextPartsCount: 0,
+    otherPartsCount: 0,
+    candidateTokensSum: 0,
+  };
+  if (response == null) return counts;
+  const candidates = Array.isArray(response.candidates) ? response.candidates : [];
+  // By the types a prompt is blocked only when no candidate came.
+  const isBlockedBeside = candidates.length > 0 && response.promptFeedback?.blockReason != null;
+  if (!hasShape(response, ANSWER_FIELDS) || isBlockedBeside) counts.otherPartsCount += 1;
+  for (const candidate of candidates) {
+    if (!hasShape(candidate, CANDIDATE_FIELDS)) {
+      counts.otherPartsCount += 1;
+      continue;
+    }
+    // A picture that Google refuses comes without content, or with a content without parts.
+    const parts = candidate.content?.parts ?? [];
+    // One refused candidate has no parts. Beside another one nobody can say what it cost.
+    if (parts.length === 0 && candidates.length > 1) counts.otherPartsCount += 1;
+    counts.candidateTokensSum += candidate.tokenCount ?? 0;
+    for (const part of parts) counts[kindOfPart(part)] += 1;
+  }
+  return counts;
+}
+
+/** A candidate beside the reason makes the answer one that proves nothing (`countParts`). */
+const isBlockedPrompt = (response: GenerateContentResponse) =>
+  Object.entries(BLOCKED_REASONS).some(
+    ([reason, blocked]) => blocked && reason === response?.promptFeedback?.blockReason
+  );
 
 function readBlockedPromptReason(response: GenerateContentResponse) {
   const blockReason = response?.promptFeedback?.blockReason;
@@ -310,6 +508,7 @@ async function generateWithGoogleGenerateContent({
     branded || referenceJpeg ? BRAND_PROMPT_VERSION : EMOJI_GENERATION_PROMPT_VERSION;
   const prompt = getEmojiGenerationPrompt(productName, description, promptVersion);
   const referenceTokens = referenceJpeg ? REFERENCE_TOKEN_BOUND : 0;
+  const abortSignal = getActiveAiQuotaContext()?.abortSignal;
   const promptBytes = assertPromptAndContextBounds({
     prompt,
     referenceTokens,
@@ -346,16 +545,14 @@ async function generateWithGoogleGenerateContent({
             aspectRatio: GOOGLE_IMAGE_ASPECT_RATIO,
             ...(pricing.spec.explicitImageSize && { imageSize: pricing.imageSize }),
           },
+          ...(abortSignal && { abortSignal }),
         },
       }),
     (res) => {
-      const parts = res?.candidates?.[0]?.content?.parts ?? [];
-      const finalImagePartsCount = parts.filter(
-        (part) => part?.inlineData && part.thought !== true
-      ).length;
       return {
         googleUsageMetadata: res?.usageMetadata,
-        finalImagePartsCount,
+        ...countParts(res),
+        blockedPrompt: isBlockedPrompt(res),
       };
     }
   );
@@ -375,7 +572,8 @@ export async function generateWithGoogleImage(
   const clients = resolveClientFactory(clientFactory);
   const { env, model } = activeImageModelSelection(
     'gemini',
-    input.branded || !!input.referenceJpeg
+    input.branded || !!input.referenceJpeg,
+    input.personal
   );
 
   // Model and request bounds are validated against verified pricing before any client or request.
