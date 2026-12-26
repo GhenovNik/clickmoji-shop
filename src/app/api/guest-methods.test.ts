@@ -85,6 +85,8 @@ const METHODS_OF_GUEST: Record<string, Row> = {
   'GET /api/account': 'open',
   'GET /api/account/photo/[token]': 'open',
   'POST /api/account/password': 'open',
+  // A guest has no picture, so every address is an unknown one (404).
+  'GET /api/personal-emoji/[token]': 'open',
 
   // A guest has no own variant, so every id is an unknown one (404).
   'PATCH /api/products/[productId]/variants/[variantId]': 'open',
@@ -98,6 +100,10 @@ const METHODS_OF_GUEST: Record<string, Row> = {
   'POST /api/favorites': 'closed',
   'DELETE /api/favorites': 'closed',
   'GET /api/account/export': 'closed',
+  'GET /api/personal-emoji': 'closed',
+  'POST /api/personal-emoji': 'closed',
+  'POST /api/personal-emoji/outcome': 'closed',
+  'POST /api/personal-emoji/save': 'closed',
 
   'POST /api/lists/import-text': 'refused before',
   'POST /api/products/smart-create': 'refused before',
@@ -207,6 +213,8 @@ beforeEach(() => {
   vi.stubEnv('ADMIN_OWNER_ID', 'guest-1');
   // While it is off nobody gets past it, whoever asks: own-variants-switch.integration.test.ts.
   vi.stubEnv('OWN_VARIANTS_ENABLED', '1');
+  // While it is off nobody makes a picture: personal-emoji.integration.test.ts.
+  vi.stubEnv('PERSONAL_EMOJI_ENABLED', '1');
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 
@@ -274,8 +282,9 @@ describe('the methods of a guest (AGE-2113)', () => {
   );
 
   describe.each(['visitor', 'promoted', 'gone'] as const)('without a valid session: %s', (role) => {
-    // The address of a photo tells nobody whether it exists: an empty 404 for everyone without it.
-    const status = (key: string) => (key === 'GET /api/account/photo/[token]' ? 404 : 401);
+    // The address of a photo or of a personal picture tells nobody whether it exists: an empty 404
+    // for everyone without it.
+    const status = (key: string) => (/^GET .*\/\[token\]$/.test(key) ? 404 : 401);
 
     it.each(withSession)('refuses %s and touches nothing', async (key) => {
       who.role = role;
@@ -318,7 +327,11 @@ describe('the methods of a guest (AGE-2113)', () => {
     // The recording database breaks a method at its first own query: the guard is behind it. Some
     // answer before a query, about the person (200) or the body (400), which a refusal never reads.
     const reached = world.touched.length + world.limits.length > 0;
-    if (METHODS_OF_GUEST[key] === 'closed') expect(world.touched).not.toEqual([]);
+    // An address that no picture can have is refused without a query.
+    if (key === 'GET /api/personal-emoji/[token]') expect(status).toBe(404);
+    // A body that is not a form or names no picture is refused without a query as well.
+    else if (METHODS_OF_GUEST[key] === 'closed' && !/personal-emoji/.test(key))
+      expect(world.touched).not.toEqual([]);
     // Refuses a guest before it reads the body; its 404 is about the scope, which the body lacks.
     else if (/^(POST|PUT) .*\/pending-emoji$/.test(key)) expect(status).toBe(404);
     // The row of the person is read first and tells that a guest has nothing to rename.

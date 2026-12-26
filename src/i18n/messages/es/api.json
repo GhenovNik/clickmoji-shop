@@ -14,7 +14,7 @@
     "unavailable": "La IA no está disponible en este momento. Inténtalo más tarde.",
     "busy": "La IA está ocupada con otra solicitud. Inténtalo un poco más tarde.",
     "monthlyUsedUp": "El presupuesto de IA de este mes se ha agotado. Podrás hacer nuevas solicitudes a partir del {date}.",
-    "shareUsedUp": "El presupuesto de este mes para imágenes propias se ha agotado. Podrás crear nuevas imágenes a partir del {date}.",
+    "shareUsedUp": "El presupuesto de este mes para imágenes propias se ha agotado. Podrás crear nuevas imágenes a partir del {date}. Aún puedes guardar tu borrador, y los productos y las listas funcionan como antes.",
     "attemptsUsedUp": "Has usado todos los intentos de crear imágenes de este mes. Tendrás nuevos intentos a partir del {date}.",
     "disabled": "Las funciones de IA están desactivadas para este rol.",
     "guestDisabled": "Necesitas una cuenta para usar la IA. Regístrate o inicia sesión.",
@@ -209,5 +209,25 @@
     "busy": "No se ha podido hacer ahora, inténtalo de nuevo.",
     "saveFailed": "No se pudo guardar la variante",
     "deleteFailed": "No se pudo eliminar la variante"
+  },
+  "personalEmoji": {
+    "off": "Ahora no se pueden crear imágenes propias. Las imágenes guardadas, los productos y las listas funcionan como antes.",
+    "invalidRequest": "No se pudo leer la solicitud. Recarga la página e inténtalo de nuevo.",
+    "invalidName": "Escribe un nombre o una pista de hasta {max} caracteres con al menos una letra o un número.",
+    "pressInvalid": "Esta pulsación ya no es válida. Pulsa «Crear» otra vez.",
+    "running": "La imagen todavía se está dibujando. Compruébalo en un momento.",
+    "googleUnavailable": "Google no responde en este momento. Inténtalo más tarde.",
+    "refusedByRules": "Las normas de Google no permiten esta imagen. Cambia el nombre, la pista o la foto.",
+    "noPicture": "No se obtuvo ninguna imagen. Inténtalo de nuevo o describe el producto de otra forma.",
+    "failed": "Este intento no funcionó. Pulsa «Crear» otra vez.",
+    "counted": "El intento se ha contado.",
+    "exactCard": "Esta tarjeta ya existe. Úsala o cambia el nombre.",
+    "draftExpired": "Un borrador se guarda 24 horas y ese plazo ha pasado. Crea la imagen de nuevo.",
+    "draftReplaced": "Una imagen más reciente ha sustituido a esta. Recarga la ventana para verla.",
+    "savedGone": "Esta imagen se guardó, pero su producto o su imagen ya no está. Crea una nueva.",
+    "saved": "El producto se ha guardado.",
+    "alreadySaved": "Este producto ya está guardado.",
+    "saveFailed": "No se pudo guardar el producto. Tu borrador sigue aquí, inténtalo de nuevo.",
+    "requestFailed": "Algo ha salido mal. Inténtalo de nuevo un poco más tarde."
   }
 }

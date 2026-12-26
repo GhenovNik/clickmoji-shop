@@ -48,6 +48,7 @@ describe('next.config images', () => {
 
     it('no route', () => {
       expect(routes).toContain('/api/account/photo/token');
+      expect(routes).toContain('/api/personal-emoji/token');
       expect(routes.length).toBeGreaterThan(40);
       expect(routes.filter(allowed)).toEqual([]);
       expect(routes.map((route) => `${route}.webp`).filter(allowed)).toEqual([]);
