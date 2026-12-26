@@ -1,5 +1,10 @@
 import { GoogleGenAI } from '@google/genai';
-import type { Candidate, GenerateContentParameters, GenerateContentResponse } from '@google/genai';
+import type {
+  Candidate,
+  GenerateContentParameters,
+  GenerateContentResponse,
+  Part,
+} from '@google/genai';
 import OpenAI from 'openai';
 import { AI_INPUT_LIMITS, AiInputTooLargeError } from '@/lib/ai-input-validation';
 import {
@@ -262,20 +267,55 @@ function classifyFinishReason(finishReason: string | undefined) {
   );
 }
 
-/** What came in an answer. A part that is not surely a final picture or a final text is another one. */
-function countParts(candidates: Candidate[]) {
+/** The names of the fields that say something; null for what is no object. */
+function fieldsOf(value: unknown): string[] | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  return Object.entries(value).flatMap(([name, field]) => (field == null ? [] : [name]));
+}
+
+const isFilledString = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0;
+
+/**
+ * Only a listed shape is a final picture or a final text; also a field that we do not know makes it
+ * something else. By the types of `@google/genai` a signature is no content, and neither is `thought`
+ * when it is false.
+ */
+function kindOfPart(part: Part) {
+  const content = fieldsOf(part)?.filter(
+    (name) => name !== 'thoughtSignature' && !(name === 'thought' && part.thought === false)
+  );
+  if (content?.length !== 1) return 'otherPartsCount';
+  if (content[0] === 'text' && isFilledString(part.text)) return 'finalTextPartsCount';
+  const { inlineData } = part;
+  const isPicture =
+    content[0] === 'inlineData' &&
+    fieldsOf(inlineData)?.every((name) => name === 'data' || name === 'mimeType') &&
+    isFilledString(inlineData?.data) &&
+    isFilledString(inlineData.mimeType) &&
+    inlineData.mimeType.startsWith('image/');
+  return isPicture ? 'finalImagePartsCount' : 'otherPartsCount';
+}
+
+/** The parts of a candidate, none for a refused one, or null when it has not the shape of an answer. */
+function partsOf(candidate: Candidate): Part[] | null {
+  if (!fieldsOf(candidate)) return null;
+  const { content } = candidate;
+  if (content == null) return [];
+  const known = fieldsOf(content)?.every((name) => name === 'parts' || name === 'role');
+  return known && Array.isArray(content.parts) ? content.parts : null;
+}
+
+/** What came in an answer: final pictures, final texts, and all that is not surely one of them. */
+function countParts(candidates: Candidate[] | null | undefined) {
   const counts = { finalImagePartsCount: 0, finalTextPartsCount: 0, otherPartsCount: 0 };
+  if (candidates == null) return counts;
+  if (!Array.isArray(candidates)) return { ...counts, otherPartsCount: 1 };
   for (const candidate of candidates) {
-    const parts = candidate?.content?.parts ?? [];
+    const parts = partsOf(candidate);
     // One refused candidate has no parts. Beside another one nobody can say what it cost.
-    if (parts.length === 0 && candidates.length > 1) counts.otherPartsCount += 1;
-    for (const part of parts) {
-      const { data, mimeType } = part?.inlineData ?? {};
-      if (part?.thought) counts.otherPartsCount += 1;
-      else if (data && mimeType?.startsWith('image/')) counts.finalImagePartsCount += 1;
-      else if (typeof part?.text === 'string') counts.finalTextPartsCount += 1;
-      else counts.otherPartsCount += 1;
-    }
+    if (!parts || (parts.length === 0 && candidates.length > 1)) counts.otherPartsCount += 1;
+    for (const part of parts ?? []) counts[kindOfPart(part)] += 1;
   }
   return counts;
 }
@@ -380,7 +420,7 @@ async function generateWithGoogleGenerateContent({
     (res) => {
       return {
         googleUsageMetadata: res?.usageMetadata,
-        ...countParts(res?.candidates ?? []),
+        ...countParts(res?.candidates),
         blockedPrompt: !res?.candidates?.length && !!res?.promptFeedback?.blockReason,
       };
     }

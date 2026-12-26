@@ -19,11 +19,12 @@ export const emptyPictureAccount = (db: Db) =>
   });
 
 /** Paid AI is allowed in this database and pictures are accepted, as some time after `open`. */
-export async function acceptPictures(db: Pick<PrismaClient, '$executeRaw' | '$queryRaw'>) {
-  await requireOwnDatabase(db);
-  await db.$executeRaw`
+export const acceptPictures = (db: Db) =>
+  db.$transaction(async (tx) => {
+    await requireOwnDatabase(tx);
+    await tx.$executeRaw`
     INSERT INTO image_ai_call_place (id, fenced, "acceptFrom", "openedFor")
     VALUES (1, true, now() AT TIME ZONE 'UTC' - interval '1 minute', ai_database_identity())
     ON CONFLICT (id) DO UPDATE SET fenced = true, "acceptFrom" = EXCLUDED."acceptFrom",
       "openedFor" = EXCLUDED."openedFor"`;
-}
+  });

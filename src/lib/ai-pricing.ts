@@ -149,6 +149,9 @@ export type GoogleUsageMetadataLike = {
   thoughtsTokenCount?: unknown;
   toolUsePromptTokenCount?: unknown;
   totalTokenCount?: unknown;
+  promptTokensDetails?: unknown;
+  toolUsePromptTokensDetails?: unknown;
+  candidatesTokensDetails?: unknown;
 };
 
 export type OpenAIImageUsageLike = {
@@ -859,11 +862,42 @@ const USAGE_COUNTS = [
   'totalTokenCount',
 ] as const satisfies readonly (keyof GoogleUsageMetadataLike)[];
 
+/** The breakdowns of a report by modality, each with the count that it breaks down. */
+const USAGE_BREAKDOWNS = {
+  promptTokensDetails: 'promptTokenCount',
+  toolUsePromptTokensDetails: 'toolUsePromptTokenCount',
+  candidatesTokensDetails: 'candidatesTokenCount',
+} as const satisfies Partial<Record<keyof GoogleUsageMetadataLike, keyof GoogleUsageMetadataLike>>;
+
+/** A breakdown may leave tokens out, but it may not name more than its count. */
+function fitsItsCount(breakdown: unknown, count: number): boolean {
+  if (breakdown === undefined) return true;
+  if (!Array.isArray(breakdown)) return false;
+  let sum = 0;
+  for (const entry of breakdown) {
+    const tokens = safeNonNegativeInt(entry?.tokenCount);
+    if (tokens === undefined) return false;
+    sum += tokens;
+  }
+  return sum <= count;
+}
+
 function googleImageCost(attempt: RecordedImageAttempt): bigint | undefined {
   if (attempt.outcome !== 'ok') {
     return attempt.httpStatus === undefined ? undefined : ZERO_MICRO_USD;
   }
+  // Every part that came must be in the counts, and only pictures alone or texts alone can be matched
+  // to them. AI Studio is reported to leave a draft picture out of the candidates and of the total
+  // (https://github.com/BerriAI/litellm/pull/52702).
+  const { finalImagePartsCount: images = 0, finalTextPartsCount: texts = 0 } = attempt;
+  if (attempt.otherPartsCount || (images > 0 && texts > 0)) return undefined;
+
   const report = attempt.googleUsageMetadata;
+  for (const [breakdown, count] of Object.entries(USAGE_BREAKDOWNS)) {
+    const tokens = safeNonNegativeInt(report?.[count]) ?? 0;
+    if (!fitsItsCount(report?.[breakdown as keyof typeof USAGE_BREAKDOWNS], tokens))
+      return undefined;
+  }
   const present = USAGE_COUNTS.filter((name) => report?.[name] !== undefined);
   if (present.length === 0) return attempt.blockedPrompt ? ZERO_MICRO_USD : undefined;
   if (present.some((name) => safeNonNegativeInt(report?.[name]) === undefined)) return undefined;
@@ -878,11 +912,6 @@ function googleImageCost(attempt: RecordedImageAttempt): bigint | undefined {
   const spec = SUPPORTED_IMAGE_MODEL_SPECS[attempt.model];
   const tokensPerImage = spec?.imageSizeTokens[attempt.imageSize ?? spec.defaultImageSize];
   if (!tokensPerImage) return undefined;
-  // Every part that came must be in the counts, and only pictures alone or texts alone can be matched
-  // to them. AI Studio is reported to leave a draft picture out of the candidates and of the total
-  // (https://github.com/BerriAI/litellm/pull/52702).
-  const { finalImagePartsCount: images = 0, finalTextPartsCount: texts = 0 } = attempt;
-  if (attempt.otherPartsCount || (images > 0 && texts > 0)) return undefined;
   if (candidates < images * tokensPerImage || (texts > 0 && candidates === 0)) return undefined;
 
   return (
