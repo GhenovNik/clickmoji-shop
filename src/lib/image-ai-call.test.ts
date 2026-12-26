@@ -1,6 +1,7 @@
 // @vitest-environment node
 import type {
   Candidate,
+  GenerateContentResponse,
   GenerateContentResponseUsageMetadata,
   MediaModality,
   Part,
@@ -607,6 +608,15 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
     'a candidate with an unknown field': [pictureOf({ more: 'content' }), null],
     'a role that is an object': [pictureOf({}, { role: {} }), null],
     'a signature that is an object': [pictureOf({}, {}, { thoughtSignature: {} }), null],
+    'a block reason beside a picture': [
+      { ...pictureWith({}), promptFeedback: { blockReason: 'SAFETY' } },
+      null,
+    ],
+    'a history of calls': [
+      { ...pictureWith({}), automaticFunctionCallingHistory: [{ role: 'model' }] },
+      null,
+    ],
+    'an answer with an unknown field': [{ ...pictureWith({}), more: 'content' }, null],
     'a picture with a field of the report that we do not know': [
       pictureWith({ aFieldOfTomorrow: { tokens: 5000 }, billedTokens: 1 }),
       PICTURE,
@@ -636,6 +646,29 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
     safetyRatings: [],
     urlContextMetadata: {},
     continuationToken: 'c2ln',
+  };
+  /** The other fields of an answer, complete by the type but for its getters, with an ordinary value. */
+  const ANSWER: Record<
+    Exclude<
+      keyof GenerateContentResponse,
+      | 'candidates'
+      | 'usageMetadata'
+      | 'text'
+      | 'data'
+      | 'functionCalls'
+      | 'executableCode'
+      | 'codeExecutionResult'
+      | 'initialPromptTokenCount'
+    >,
+    unknown
+  > = {
+    sdkHttpResponse: { headers: {} },
+    createTime: '2026-12-26T00:00:00Z',
+    automaticFunctionCallingHistory: [],
+    modelVersion: 'a name of a version',
+    promptFeedback: { safetyRatings: [], blockReasonMessage: '' },
+    responseId: 'x',
+    modelStatus: {},
   };
   /**
    * Every field of a report with a wrong value beside an ordinary picture. The type makes the list
@@ -761,6 +794,23 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
       `a wrong ${field}`,
       [pictureWith({ [field]: value }), null],
     ]),
+    ...Object.entries(ANSWER).map(([field, value]): [string, [object, Proven]] => [
+      `an answer with ${field}`,
+      [{ ...pictureWith({}), [field]: value }, PICTURE],
+    ]),
+    [
+      'a history that is no list',
+      [{ ...pictureWith({}), automaticFunctionCallingHistory: {} }, null],
+    ],
+    ['a block reason that is no string', [{ promptFeedback: { blockReason: {} } }, null]],
+    [
+      'a block reason beside a refusal',
+      [{ ...refused(report(80, 0, 80)), promptFeedback: { blockReason: 'SAFETY' } }, null],
+    ],
+    [
+      'a blocked prompt with an empty list of candidates',
+      [{ ...blocked(), candidates: [] }, [0, 0, 0]],
+    ],
     ...Object.entries(METADATA).map(([field, value]): [string, [object, Proven]] => [
       `a candidate with ${field}`,
       [pictureOf({ [field]: value }), PICTURE],
@@ -854,6 +904,66 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
     const failed = press('gemini-nano-banana-2.1');
     await expect(failed).rejects.toMatchObject({ kind: 'blocked-prompt' });
     expect(ends()).toMatchObject([{ state: 'unknown' }]);
+  });
+
+  const UNKNOWN_FIELD = { aFieldOfTomorrow: { marker: 'secret-4711' }, anotherOne: 5 };
+  it.each<[string, object, string[][]]>([
+    ['an unknown field', pictureWith(UNKNOWN_FIELD), [['image_usage_unknown_field']]],
+    [
+      'an unknown field of an answer that proves nothing',
+      parts(sound)(report(80, 1120, 1200, UNKNOWN_FIELD)),
+      [['image_usage_unknown_field']],
+    ],
+    ['an unknown field that is null', pictureWith({ aFieldOfTomorrow: null }), []],
+    ['an ordinary report', parts(image)(built.usageMetadata), []],
+    ['a report that is no object', parts(image)('80' as unknown as object), []],
+    ['every known field', pictureWith({ ...WRONG }), []],
+  ])('FR-6 the log has one code and nothing else for %s', async (_name, answer, codes) => {
+    const [warned, ...others] = (['warn', 'log', 'info'] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(() => {})
+    );
+    fake.end.mockRejectedValue(new Error('no database'));
+    fake.google.mockResolvedValue(answer);
+    await press('gemini-nano-banana-2.1').catch(() => {});
+    expect(warned.mock.calls).toEqual(codes);
+    const rest = [vi.mocked(console.error), ...others].flatMap(({ mock }) => mock.calls);
+    expect(JSON.stringify(rest)).not.toMatch(/aFieldOfTomorrow|anotherOne|secret-4711/);
+  });
+
+  it('FR-6 a late answer with an unknown field of its report has the code once', async () => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const late = Promise.withResolvers<object>();
+    fake.google.mockReturnValue(late.promise);
+    const result = press('gemini-nano-banana-2.1').catch((error: { kind: string }) => error.kind);
+    await vi.waitFor(() => expect(fake.google).toHaveBeenCalled(), { interval: 1 });
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(await result).toBe('timeout');
+    expect(warned).not.toHaveBeenCalled();
+    vi.useRealTimers();
+    late.resolve(pictureWith(UNKNOWN_FIELD));
+    await vi.waitFor(() => expect(ends()).toHaveLength(3));
+    expect(ends()[2]).toMatchObject({ state: 'settled', costMicroUsd: BigInt(33_720) });
+    expect(warned.mock.calls).toEqual([['image_usage_unknown_field']]);
+  });
+
+  it('FR-6 an answer that is proven before the time is over has the code once', async () => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    fake.google.mockResolvedValue(pictureWith(UNKNOWN_FIELD));
+    const answered = Promise.withResolvers<void>();
+    const work = Promise.withResolvers<void>();
+    const result = press('gemini-3.1-flash-image', () => {
+      answered.resolve();
+      return work.promise;
+    }).catch((error: { kind: string }) => error.kind);
+    await answered.promise;
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(await result).toBe('timeout');
+    vi.useRealTimers();
+    work.resolve();
+    await vi.waitFor(() => expect(ends()).toHaveLength(3));
+    expect(warned.mock.calls).toEqual([['image_usage_unknown_field']]);
   });
 
   it('AC-3 the numbers of 2.1 are 120 for a refusal without parts', async () => {
