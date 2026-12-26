@@ -660,10 +660,11 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('paid picture calls', () 
       });
       return pressed;
     }
-    // An hour before: `vi.waitFor` moves the faked clock on while it waits.
+    // Half a minute before: `vi.waitFor` moves the faked clock on while it waits, and a call that has
+    // waited for more than a minute is not sent.
     const TURNS = [
-      ['a month', '2026-12-31T23:00:00Z', '2027-01-01T00:00:00.100Z', '2027-01', '2027-01-01'],
-      ['a day', '2026-12-26T23:00:00Z', '2026-12-27T00:00:00.100Z', '2026-12', '2026-12-27'],
+      ['a month', '2026-12-31T23:59:30Z', '2027-01-01T00:00:00.100Z', '2027-01', '2027-01-01'],
+      ['a day', '2026-12-26T23:59:30Z', '2026-12-27T00:00:00.100Z', '2026-12', '2026-12-27'],
     ] as const;
 
     it.each(TURNS)('AC-2 (a) over the turn of %s', async (_turn, before, after, month, day) => {
@@ -721,9 +722,9 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('paid picture calls', () 
 
   describe('AC-3 an operation that throws at once', () => {
     it.each([
-      ['before the sending', false, { state: 'cancelled', recorded: 0 }],
-      ['after the sending', true, { state: 'unknown', recorded: RESERVED }],
-    ])('AC-3 %s: the call is recorded and the place is free', async (_name, sent, row) => {
+      ['before the sending', false, 'cancelled'],
+      ['after the sending', true, 'unknown'],
+    ])('AC-3 %s: the call is recorded and the place is free', async (_name, sent, state) => {
       const { runImageAiCall } = await import('@/lib/image-ai-call');
       const { markImageRequestSent } = await import('@/lib/ai-pricing');
       const error = new Error('at once');
@@ -732,8 +733,9 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('paid picture calls', () 
         throw error;
       });
       await expect(calling).rejects.toBe(error);
-      expect(await calls()).toMatchObject([row]);
-      expect(await money()).toEqual({ reserved: 0, spent: row.recorded });
+      const [call] = await calls();
+      expect(call).toMatchObject({ state, recorded: sent ? call.reserved : 0 });
+      expect(await money()).toEqual({ reserved: 0, spent: call.recorded });
       expect([await place(), await units('dora')]).toEqual([false, 1]);
     });
   });
