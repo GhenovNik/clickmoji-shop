@@ -53,8 +53,6 @@ export type ImageAiCallOptions<T = unknown> = {
     requestDigest: string;
     /** Makes the draft out of the result; it is stored together with the cost. */
     draft: (result: T) => Promise<PersonalDraft>;
-    /** Told before a refusal whose own call may have stayed open (`Taking`). Nothing is sent then. */
-    inDoubt?: (insertedBy: string) => void;
   };
 };
 
@@ -106,10 +104,7 @@ export async function runImageAiCall<T>(
     reservedMicroUsd: pricing.ceilingMicroUsd,
     requestDigest: personal?.requestDigest,
   });
-  if (!taking.taken) {
-    if (taking.inDoubt !== undefined) personal?.inDoubt?.(taking.inDoubt);
-    return refusalResponse(taking, locale);
-  }
+  if (!taking.taken) return refusalResponse(taking, locale);
 
   const { takenAt, now } = taking;
   // The refusal stands whatever happens to the account: a failure is logged and the place expires.

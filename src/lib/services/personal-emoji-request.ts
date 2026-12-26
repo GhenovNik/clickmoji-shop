@@ -19,7 +19,7 @@ import {
 import { PHOTO_ISSUE_STATUS, type PhotoIssue } from '@/lib/avatar-photo-format';
 import { photoForModel } from '@/lib/avatar-photo-image';
 import { guestRefusal } from '@/lib/guest-refusal';
-import { isOpenCallOf, type PersonalDraft, personalAllowance } from '@/lib/image-ai-account';
+import { type PersonalDraft, personalAllowance } from '@/lib/image-ai-account';
 import { runImageAiCall } from '@/lib/image-ai-call';
 import { logFailure } from '@/lib/log-failure';
 import {
@@ -273,7 +273,6 @@ export const answerPress = (request: Request) =>
 
     let refused: Response | undefined;
     let taken = false;
-    let inDoubt: string | undefined;
     try {
       const words = press.form === 'text' ? press.name : press.hint;
       const made = await runImageAiCall(
@@ -290,9 +289,6 @@ export const answerPress = (request: Request) =>
               source: press.form,
               bytes: await personalDraftImage(imageBuffer),
             }),
-            inDoubt: (insertedBy) => {
-              inDoubt = insertedBy;
-            },
           },
           beforeOperation: async () => {
             taken = true;
@@ -307,8 +303,7 @@ export const answerPress = (request: Request) =>
     }
     if (refused) refused = await withCode(refused);
     if (refused && taken) return refused;
-    // An open call that this press could not take back is not one that runs: nothing was sent for it.
-    if (refused && inDoubt && (await isOpenCallOf(press.callId, inDoubt))) return refused;
+    // Without a call of its own, this press may be the second one with its id: then the first counts.
     return (await known()) ?? refused ?? say.invalidPress();
   });
 

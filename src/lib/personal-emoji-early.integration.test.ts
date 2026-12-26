@@ -395,14 +395,15 @@ describe.skipIf(!url)('an id accepted after it was read as unknown', { timeout: 
       expect(await attempts()).toEqual([['anna', 'not_billed']]);
     });
 
-    it('AC-8 it cannot be taken back: the refusal, not «running» of a press that nobody makes', async () => {
+    it('AC-8 it cannot be taken back: running until its place expires, then failed and counted', async () => {
       const fields = textPress();
       transactions(answerLost, refused, refused);
-      const { status, body } = await press('anna', fields);
-      expect([status, body.code]).toEqual([503, 'ai_unavailable']);
+      // Nothing was sent. It is recorded like the call of a dead function: in full, after two minutes.
+      for (const send of [press, ask]) {
+        const { status, body } = await send('anna', fields);
+        expect([status, body.outcome]).toEqual([202, 'running']);
+      }
       expect(await attempts()).toEqual([['anna', 'running']]);
-      // It keeps its place for two minutes and then is recorded in full, like the call of a dead function.
-      expect((await ask('anna', fields)).status).toBe(202);
       await h.db.$executeRaw`
         UPDATE image_ai_call_place SET "expiresAt" = now() AT TIME ZONE 'UTC' - interval '1 second'`;
       expect((await press('anna', fields)).body).toMatchObject({

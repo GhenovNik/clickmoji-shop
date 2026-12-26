@@ -51,13 +51,7 @@ type Refusal =
  * `takenAt`: the call holds its place at most since then, by the clock of this process.
  * `now`: the call got its place; the UTC month and day of this moment pay for it.
  */
-export type Taking =
-  | { taken: true; takenAt: number; now: Date }
-  /**
-   * `inDoubt`: the transaction that has inserted the call. Neither its commit nor the taking back was
-   * confirmed, so the call may stay open until its place expires. `isOpenCallOf` tells.
-   */
-  | ({ taken: false; inDoubt?: string } & Refusal);
+export type Taking = { taken: true; takenAt: number; now: Date } | ({ taken: false } & Refusal);
 
 export type ImageCallEnd =
   | { state: 'cancelled' }
@@ -164,25 +158,14 @@ export async function takeImageCall(call: ImageCall): Promise<Taking> {
     logStep('image_call_not_taken', error);
     // Perhaps only the answer to the commit was lost. Nothing is sent, so the call is taken back; the
     // transaction that inserted it is compared, because a second press may have come with the same id.
-    let inDoubt: string | undefined;
     if (insertedBy !== undefined) {
       const unitOf = { userId: call.user.id, now };
-      try {
-        await endImageCall(call.callId, { state: 'cancelled' }, { insertedBy, unitOf });
-      } catch {
-        inDoubt = insertedBy;
-      }
+      await endImageCall(call.callId, { state: 'cancelled' }, { insertedBy, unitOf }).catch(
+        () => {}
+      );
     }
-    return { ...refuse({ reason: 'unavailable' }), ...(inDoubt !== undefined && { inDoubt }) };
+    return refuse({ reason: 'unavailable' });
   }
-}
-
-/** Whether the open call with this id is the one that this transaction has inserted. */
-export async function isOpenCallOf(callId: string, insertedBy: string): Promise<boolean> {
-  const rows = await prisma.$queryRaw<unknown[]>`
-    SELECT 1 FROM image_ai_calls
-    WHERE "callId" = ${callId} AND state = 'open' AND xmin::text = ${insertedBy}`;
-  return rows.length > 0;
 }
 
 async function lockForTaking(tx: Prisma.TransactionClient, userId: string) {
