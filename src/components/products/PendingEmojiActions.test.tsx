@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { renderWithIntl } from '@/test/intl';
+import { aiBusyResponse, aiUsedUpResponse } from '@/lib/ai-refusal';
 import { PendingEmojiActions } from './PendingEmojiActions';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -54,5 +55,39 @@ it.each([
     expect(screen.getByText(reason)).toBeInTheDocument();
     fireEvent.click(button);
     expect(network).not.toHaveBeenCalled();
+  }
+);
+
+it.each([
+  ['ru', 'Сгенерировать', 'busy'],
+  ['en', 'Generate', 'busy'],
+  ['es', 'Generar', 'busy'],
+  ['ru', 'Сгенерировать', 'used up'],
+  ['en', 'Generate', 'used up'],
+  ['es', 'Generar', 'used up'],
+] as const)(
+  'AC-2 AC-4 shows the answer of the server in %s, and «%s» stays usable: %s',
+  async (locale, label, answer) => {
+    const refusal =
+      answer === 'busy'
+        ? aiBusyResponse(locale)
+        : aiUsedUpResponse(locale, 'ai_month_used_up', Date.UTC(2027, 0, 1));
+    const { error } = await refusal.clone().json();
+    const network = vi.fn(async () => refusal.clone());
+    vi.stubGlobal('fetch', network);
+    renderWithIntl(
+      <PendingEmojiActions
+        productId="cream"
+        name="Cream"
+        offer={{ available: true, scope: 'scope', reason: null }}
+      />,
+      { locale }
+    );
+    const button = screen.getByRole('button', { name: label });
+    fireEvent.click(button);
+    expect(await screen.findByRole('alert')).toHaveTextContent(error);
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    await waitFor(() => expect(network).toHaveBeenCalledTimes(2));
   }
 );

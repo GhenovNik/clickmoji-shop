@@ -50,6 +50,11 @@ OPENAI_API_KEY="your-openai-api-key"
 # Unset/empty/whitespace = $10.00 default. "0" or malformed = fail closed (503, AI only).
 # AI_MONTHLY_BUDGET_USD="10"
 
+# Personal pictures: attempts of one person per UTC month and their share of the cap in USD. Unset or
+# empty = 10 and $6.00; "0" = none; malformed = refused. No route makes one yet. See docs/ai.md.
+# PERSONAL_EMOJI_ATTEMPTS_PER_MONTH="10"
+# PERSONAL_EMOJI_MONTHLY_BUDGET_USD="6"
+
 # Family lists: only "1" turns them on. See "Family lists: the switch and the rollback".
 FAMILY_LISTS_ENABLED="0"
 
@@ -90,7 +95,7 @@ Daily text accounting is **one unit per successful logical text operation**, inc
 retries, fallback and AI response parsing, not one unit per provider attempt. The shared PostgreSQL
 budget is reserved immediately before the operation; failed generation or AI parsing compensates
 one unit before the route returns an error. A successful AI result remains charged even if product
-persistence, category matching or later list writes fail. Image reservations keep their previous attempt-based behavior and are not compensated here.
+persistence, category matching or later list writes fail. A picture costs one unit from the moment it is sent; its accounting is in [ai.md](ai.md#the-one-door-of-picture-calls).
 A call of a family list or picture that the last check refuses before the provider is asked returns
 its unit and its monthly reservation (`docs/ai.md`, "The last check before a paid call").
 
@@ -903,8 +908,8 @@ SQL
 
 #### The order for the curator around PR C
 
-1. Steps 1 to 7 of [the check of the picture budget](#the-order-for-the-curator) are done: the migration is applied, the live scripts are
-   updated, one copy has passed and condition 3 answers `PROTECTED`.
+1. Steps 1 to 7 of [the check of the picture budget](#the-order-for-the-curator) are done: the migration is applied (since 2026-12-26 00:20 PT, and
+   the trial on Neon has passed), the live scripts are updated, one copy has passed and condition 3 answers `PROTECTED`.
 2. **The rights, before the merge**: `paid_ai_rights "$OWNER_URL"` prints `paid AI: the role <role> can use the account of picture calls`. When it
    names a missing right, run `paid_ai_grant "$OWNER_URL"` and then `paid_ai_rights` again. Without the line there is no merge: every picture
    call would answer «temporarily unavailable». Both work whether the site connects as the owner or as a role of its own.
@@ -912,12 +917,46 @@ SQL
 4. **The site is checked while pictures are not accepted.** [Condition 1](#before-switching-the-family-lists-on) with `PR=` the number of PR C answers
    `YES`: the production address serves the new version. An older one would lose all its paid AI in the next step. A text function works, and
    «Generate» of a pending product answers «busy» and stays there.
-5. **The longest time of a function** is read: Vercel, the project, Settings, Functions, the maximal duration, and the `maxDuration` of the
-   routes (`git grep -n 'maxDuration ='`). It must be shorter than the wait of step 6. For more than 14 minutes give a higher number, for
-   example `paid_ai_open "$OWNER_URL" 30`. When the setting cannot be read, do not open.
+5. **The longest time of a function is read again, right before `open`**, with [the command below](#the-longest-time-of-a-function-right-before-open).
+   Go on only after `YES`. `NO`, an error or no answer means: do not open. At 15 minutes or more a picture call of an older version could still
+   run when the first new one is accepted.
 6. `paid_ai_open "$OWNER_URL"` prints `paid AI: older versions are refused; pictures: from <time>`. **Write down this time, the
    deployment and its commit**: they are the boundary below.
 7. After that time `paid_ai_state` says `pictures: accepted`.
+
+#### The longest time of a function, right before open
+
+`paid_ai_open` waits 15 minutes, so that every call an older version has begun is over before the new version pays. That holds only while no
+function can run for 15 minutes. The command needs a signed in `vercel`, only reads, and prints no secret. It asks for the deployment that
+serves the site, for the limit of its project, and for each function of that deployment with a limit of its own.
+
+```sh
+# picture call function limit
+(
+  SITE=clickmoji-shop.vercel.app
+  no() { echo "NO: $1; do not open"; exit 1; }
+  deployment=$(vercel api "/v13/deployments/$SITE" --raw) || no "the deployment is unknown"
+  id=$(DEPLOYMENT=$deployment node -e '
+    const d = JSON.parse(process.env.DEPLOYMENT);
+    if (d.readyState !== "READY" || d.target !== "production" || !/^[A-Za-z0-9_]+$/.test(d.projectId)) process.exit(1);
+    process.stdout.write(d.projectId);
+  ' 2>/dev/null) || no "the project is unknown"
+  project=$(vercel api "/v9/projects/$id" --raw) || no "the settings of the project are unknown"
+  seconds=$(DEPLOYMENT=$deployment PROJECT=$project node -e '
+    const limit = JSON.parse(process.env.PROJECT).defaultResourceConfig.functionDefaultTimeout;
+    const own = Object.values(JSON.parse(process.env.DEPLOYMENT).functions ?? {}).map((f) => f.maxDuration ?? 0);
+    const all = [limit, ...own];
+    if (!(limit > 0) || !all.every((n) => Number.isInteger(n) && n >= 0)) process.exit(1);
+    process.stdout.write(String(Math.max(...all)));
+  ' 2>/dev/null) || no "the longest time of a function is unknown"
+  [ "$seconds" -lt 900 ] || no "a function may run for $seconds seconds, 15 minutes or more"
+  echo "YES: a function runs for at most $seconds seconds, less than 15 minutes"
+)
+```
+
+A `maxDuration` in the code of a route wins over the limit of the project, so read those too: `git grep -nE 'maxDuration *[=:]'` in the deployed
+commit must show no number of 900 or more. Every route that can reach a picture call has 60: `emoji/generate`, `admin/products/pending-emoji`
+and `family/products/picture`; `src/lib/image-ai-call-routes.test.ts` keeps it so.
 
 #### The boundary of the site and the rollback
 
@@ -1932,8 +1971,8 @@ reopen_barrier "$TARGET_URL" "$DIFF_DIR/barrier-target-open.sql" "$DIFF_DIR/gran
 
 A restored database refuses all paid AI, pictures and texts, from its first moment, whatever version of the site or of the scripts
 asks: `image_ai_call_place` names in `openedFor` the one database in which it is allowed, and a restored one has another identity
-([data-model.md](data-model.md#the-account-of-picture-calls)). The rest of the shop works. This holds from the moment the migration
-`20261225230000_add_picture_budget` is applied to Production.
+([data-model.md](data-model.md#the-account-of-picture-calls)). The rest of the shop works. This holds since the migration
+`20261225230000_add_picture_budget`, which is applied to Production since 2026-12-26 00:20 PT. It can no longer be changed.
 
 **Never restore over the live database**: it would keep its identity, so nothing would be closed, and calls that were paid since the copy
 would be forgotten.

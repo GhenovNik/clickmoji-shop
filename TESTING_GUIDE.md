@@ -338,6 +338,18 @@ Without a database: `src/lib/own-variants-source.test.ts` refuses every place th
 entered in one of its two lists, `src/test/own-database.test.ts` keeps the suites above on databases of their own, and
 `src/lib/own-variants-conditions.test.ts` runs the commands of `docs/ops.md` on invented answers of Vercel and GitHub.
 
+Paid picture calls (AGE-2098). No test calls a provider: Google is a fake everywhere.
+
+- `src/lib/image-ai-call.test.ts`, without a database: what the door takes, sends and records, and its answers;
+- `src/lib/image-ai-call.integration.test.ts`: the account with parallel connections (AC-1 to AC-4, AC-16 (a)). It copies the database of
+  `INTEGRATION_DATABASE_URL`, as the suites of own variants do, but the user must be a superuser and the encoding UTF-8;
+- `src/lib/picture-budget-open.integration.test.ts` and `src/lib/picture-budget-restore.integration.test.ts` (AC-16): `open`, `close`, `allow` and the
+  rest as written in `docs/ops.md`, the site and the CLI of `master` before the accounting, taken from the history of git (a shallow
+  clone does not have it), and copies of the real backup. They need Docker and start one container each; run them one after the other:
+  `CLICKMOJI_BACKUP_INTEGRATION=1 npx vitest run --no-file-parallelism src/lib/picture-budget-open.integration.test.ts src/lib/picture-budget-restore.integration.test.ts`.
+
+A test that mocks the database of a route takes the account of pictures from `src/test/fake-image-account.ts`.
+
 The queue reconciliation cases pass `--check-catalog` explicitly. A plain CLI preview
 ignores the database URL.
 

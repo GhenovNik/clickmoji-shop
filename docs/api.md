@@ -430,7 +430,7 @@ email.
 
 - Auth: admin
 - Body: `productNames: string[]` (1..50 items, <= 120 chars each, <= 2000 chars total; payload <= 32 KiB, `400`/`413`)
-- Notes: Gemini categorization + translation; skips names that the shared catalogue already has (private products do not count); rate limited to 10 requests/hour per admin user and takes one unit of the admin daily AI budget plus a monthly monetary reservation before the analysis (`403` off, `429` daily used up, `503` monthly cap reached or unreadable budget; no provider call then); response includes `promptVersion` and `model`
+- Notes: Gemini categorization + translation; skips names that the shared catalogue already has (private products do not count); rate limited to 10 requests/hour per admin user and takes one unit of the admin daily AI budget plus a monthly monetary reservation before the analysis (`403` off, `429` daily used up, `503` with `ai_month_used_up` when the month is used up, with `ai_busy` when only open calls hold its money, without a code when the budget cannot be read; no provider call then); response includes `promptVersion` and `model`
 
 ### `POST /api/products/smart-create`
 
@@ -447,8 +447,8 @@ email.
 - Notes: the existing cards are searched before any limit, budget or AI call; the AI is called only
   for a confirmed name without a draft (see "Existing cards before paid AI" in `docs/ai.md`). Then
   it is limited to 20 requests/hour per user and takes a unit of the daily AI budget and a monthly
-  monetary reservation (`403` off, `429` daily used up, `503` monthly cap reached or unreadable
-  budget; no provider call then). Non-admin users have no lifetime creation cap and
+  monetary reservation (`403` off, `429` daily used up, `503` with `ai_month_used_up` when the month is used up, with `ai_busy` when only open calls hold its money, without a code when the budget cannot be read;
+  no provider call then). Non-admin users have no lifetime creation cap and
   create user-scoped products, while admins create global products. The route makes no picture and
   does not self-call `/api/emoji/generate` or `/api/emoji/upload`: `emojiOffer` lets the creator
   ask for one through `POST /api/admin/products/pending-emoji`
@@ -625,7 +625,7 @@ email.
 - Auth: admin
 - Body: `productName` (<= 120 chars), `description?` (<= 500 chars); payload <= 16 KiB (`400`/`413`)
 - Response: `{ base64, message, provider, model, promptVersion, cacheKey }`
-- Notes: provider selected by `AI_PROVIDER`; rate limited to 20 requests/hour per admin user and takes one unit of the admin daily AI budget plus a monthly monetary reservation before the provider call (`403` off, `429` daily used up, `503` monthly cap reached or unreadable budget; no provider call then)
+- Notes: provider selected by `AI_PROVIDER`; rate limited to 20 requests/hour per admin user and goes through [the one door of picture calls](ai.md#the-one-door-of-picture-calls): one unit of the admin daily AI budget and a monthly reservation (`403` off, `429` daily used up, `503` `ai_busy` with `Retry-After: 30` while another picture call runs, `503` `ai_month_used_up`, `503` without a code when the budget cannot be read; no provider call then)
 
 ### `GET|POST|PUT /api/admin/products/pending-emoji`
 
@@ -634,7 +634,8 @@ email.
 - Response: `{ imageUrl }`
 - Notes: `POST` makes one picture, `PUT` saves it to the product. A scope belongs to one user and
   names only the products that user has just created; anything else gets `404`. One attempt per
-  product, 20 requests/hour per user, one unit of the daily AI budget and a monthly reservation.
+  product, 20 requests/hour per user, one unit of the daily AI budget and a monthly reservation,
+  with the answers of [`POST /api/emoji/generate`](#post-apiemojigenerate). A busy or used up answer does not use the one attempt.
   Needs the shared Redis: without it there is no working offer, and products are created as usual
 
 ### `POST /api/emoji/upload`
