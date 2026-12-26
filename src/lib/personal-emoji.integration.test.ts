@@ -529,7 +529,7 @@ describe.skipIf(!url)('a press for a personal picture', { timeout: 30_000 }, () 
       await acceptPictures(h.db);
       expect((await unchanged(() => ask('anna', fields))).body).toEqual(REFUSED);
       expect(google).not.toHaveBeenCalled();
-      // A new press is a new wish; В165 accepts that it may pay for the lost one again.
+      // A new press is a new wish; the owner has accepted that it may pay for the lost one again.
       expect((await press('anna', fields)).status).toBe(200);
       expect(google).toHaveBeenCalledTimes(1);
     });
