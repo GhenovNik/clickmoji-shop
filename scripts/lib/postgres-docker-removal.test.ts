@@ -31,7 +31,10 @@ function missingVolumes(argv: string[]) {
 // Words of one simple shell command, without quotes; a separator ends the command, a comment is dropped.
 const SHELL = /((?:[^\s'"\\;|&#]|\\.|'[^'\n]*'|"(?:[^"\\\n]|\\.)*"|(?<=\S)#)+)|([;|&\n])|#.*/g;
 const unquoted = (word: string) =>
-  word.replace(/'([^']*)'|"((?:[^"\\]|\\.)*)"/g, (_, single, double) => single ?? double);
+  word.replace(/'([^']*)'|"((?:[^"\\]|\\.)*)"|\\(.)/g, (_, single, double, escaped) =>
+    double === undefined ? (single ?? escaped) : double.replace(/\\(["\\$`])/g, '$1')
+  );
+const isDocker = (program: string) => /(?:^|\/)docker$/.test(program);
 
 function violations(file: string, text: string) {
   const failures: string[] = [];
@@ -39,7 +42,8 @@ function violations(file: string, text: string) {
     let words: string[] = [];
     const finish = () => {
       if (words[0] === 'exec') words.shift();
-      if (words[0] === 'docker' && missingVolumes(words.slice(1))) failures.push(`${file}:${line}`);
+      if (words.length && isDocker(words[0]) && missingVolumes(words.slice(1)))
+        failures.push(`${file}:${line}`);
       words = [];
     };
     for (const [, word, separator] of script.replace(/\\\r?\n/g, ' ').matchAll(SHELL)) {
@@ -73,9 +77,7 @@ function violations(file: string, text: string) {
         ? node.parent.arguments[0]
         : undefined;
     const foreign =
-      program !== undefined &&
-      ts.isStringLiteralLike(program) &&
-      !/(?:^|\/)docker$/.test(program.text);
+      program !== undefined && ts.isStringLiteralLike(program) && !isDocker(program.text);
     if (
       (ts.isArrayLiteralExpression(node) && !membership && !foreign) ||
       (ts.isCallExpression(node) && /docker$/i.test(node.expression.getText(source)))
@@ -114,6 +116,8 @@ it('checks each removal independently of comments, auto-removal and other comman
     `docker('rm', '--volumes=false', '-fv', id);`,
     `execSync('docker rm "a;b" -v # note');`,
     `execSync('docker rm id # -v');`,
+    String.raw`execSync('docker \\rm id; docker rm \\-v id');`,
+    `execSync('/usr/local/bin/docker rm id; /usr/local/bin/docker rm -v id; ./not-docker rm id');`,
   ];
   expect(violations('case.ts', code.join('\n'))).toEqual([
     'case.ts:2',
@@ -124,9 +128,20 @@ it('checks each removal independently of comments, auto-removal and other comman
     'case.ts:14',
     'case.ts:15',
     'case.ts:18',
+    'case.ts:19',
+    'case.ts:20',
   ]);
   const script = `# don't\ndocker rm "-v" id\ndocker \\\n  "rm" 'id'\nrm rm\ndocker rm id; docker rm -v id`;
   expect(violations('case.sh', script)).toEqual(['case.sh:3', 'case.sh:5']);
+  const escaped = String.raw`docker \rm id
+docker rm \-v id
+docker "\rm" id
+docker rm "\-v" id
+/opt/bin/docker rm id
+/opt/bin/docker rm -v id
+/bin/rm rm`;
+  // Inside double quotes a backslash before an ordinary letter stays in the word.
+  expect(violations('case.sh', escaped)).toEqual(['case.sh:1', 'case.sh:4', 'case.sh:5']);
 });
 
 it('checks Docker removals in scripts and src', { timeout: 30_000 }, () => {
