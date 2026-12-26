@@ -7,6 +7,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { POSTGRES_BASE_IMAGE, REPO_ROOT } from '../constants.mjs';
 import { buildImageArgs } from '../docker.mjs';
+import { startContainer } from './containers.mjs';
 
 export const dockerUp =
   process.env.CLICKMOJI_BACKUP_INTEGRATION === '1' &&
@@ -29,18 +30,19 @@ export const execute = (file, args, { input = '', env = process.env } = {}) =>
 
 const MIGRATIONS = path.join(REPO_ROOT, 'prisma', 'migrations');
 
-export async function startPostgres({ migrated = 'app' } = {}) {
-  const name = `clickmoji-backup-itest-${crypto.randomBytes(4).toString('hex')}`;
+// `bin` is for the test of the removal (containers.test.mjs). `name` in the result is the full id.
+export async function startPostgres({ migrated = 'app', bin = 'docker' } = {}) {
+  const label = `clickmoji-backup-itest-${crypto.randomBytes(4).toString('hex')}`;
   const password = crypto.randomBytes(16).toString('hex');
   const docker = async (args, options) => {
-    const result = await execute('docker', args, options);
+    const result = await execute(bin, args, options);
     if (result.status !== 0) throw new Error(`docker ${args[0]}: ${result.stderr}`);
     return result.stdout.trim();
   };
   // Never throws: the caller looks at the status. -1 is one transaction.
   const attempt = (sql, database = migrated, ...args) =>
     execute(
-      'docker',
+      bin,
       ['exec', '-i', name, 'psql', '-X', '-q', '-A', '-t', '-U', 'postgres', '-d', database].concat(
         ['-v', 'ON_ERROR_STOP=1', ...args]
       ),
@@ -51,27 +53,20 @@ export async function startPostgres({ migrated = 'app' } = {}) {
     if (result.status !== 0) throw new Error(`psql: ${result.stderr}`);
     return result.stdout.trim();
   };
-  const remove = () => spawnSync('docker', ['rm', '-f', name]);
+  await docker(buildImageArgs());
+  const { id: name, remove } = startContainer(
+    label,
+    [
+      ...['-e', 'POSTGRES_PASSWORD', '-p', '127.0.0.1::5432', POSTGRES_BASE_IMAGE],
+      ...['-c', 'fsync=off', '-c', 'max_connections=200'],
+    ],
+    { bin, env: { ...process.env, POSTGRES_PASSWORD: password } }
+  );
   try {
-    await docker(buildImageArgs());
-    await docker(
-      [
-        'run',
-        '-d',
-        '--rm',
-        '--name',
-        name,
-        '-e',
-        'POSTGRES_PASSWORD',
-        '-p',
-        '127.0.0.1::5432',
-      ].concat([POSTGRES_BASE_IMAGE, '-c', 'fsync=off', '-c', 'max_connections=200']),
-      { env: { ...process.env, POSTGRES_PASSWORD: password } }
-    );
     const port = (await docker(['port', name, '5432/tcp'])).split(':').pop();
     // Over TCP: the server that the image starts for its own set-up listens on the socket only.
     for (let left = 120; ; left -= 1) {
-      const ready = await execute('docker', ['exec', name, 'pg_isready', '-h', '127.0.0.1']);
+      const ready = await execute(bin, ['exec', name, 'pg_isready', '-h', '127.0.0.1']);
       if (ready.status === 0) break;
       if (left === 0) throw new Error('the server did not start');
       await new Promise((resolve) => setTimeout(resolve, 500));
@@ -96,7 +91,11 @@ export async function startPostgres({ migrated = 'app' } = {}) {
       `postgresql://postgres:${password}@127.0.0.1:${port}/${database}?sslmode=disable`;
     return { name, password, attempt, psql, urlOf, remove };
   } catch (error) {
-    remove();
+    try {
+      remove();
+    } catch (left) {
+      throw new AggregateError([error, left], `${error.message}; ${left.message}`);
+    }
     throw error;
   }
 }

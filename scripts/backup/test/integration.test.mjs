@@ -29,7 +29,9 @@ import {
   TOOLS_IMAGE,
   VERIFY_PICTURES,
 } from '../constants.mjs';
+import { PICTURE_TABLES } from '../picture-calls.mjs';
 import { RETENTION_TABLES } from '../retention-tables.mjs';
+import { startContainer } from './containers.mjs';
 import { HERE, listCopies, lockIsFree, makeSandbox, readStatus, seedBackups } from './helpers.mjs';
 
 const enabled = process.env.CLICKMOJI_BACKUP_INTEGRATION === '1';
@@ -76,12 +78,14 @@ INSERT INTO "Bulk" (payload) SELECT repeat(md5(g::text), 8) FROM generate_series
 `;
 
 // Containers this tool starts are named clickmoji-backup-<step>-<hex>. The source container of
-// this test is clickmoji-backup-itest-<hex> and is deliberately not matched.
+// this test is clickmoji-backup-itest-<hex> and is deliberately not matched. Full ids are returned.
 const TOOL_STEPS = '(dump|verify|encrypt|cleanup)';
-const namedToolContainers = (step = TOOL_STEPS) =>
-  docker(['ps', '-a', '--filter', `name=^clickmoji-backup-${step}-`, '--format', '{{.Names}}'])
-    .stdout.split('\n')
-    .filter(Boolean);
+const namedToolContainers = (step = TOOL_STEPS) => {
+  const filter = `name=^clickmoji-backup-${step}-`;
+  const listed = docker(['ps', '-a', '--no-trunc', '--filter', filter, '--format', '{{.ID}}']);
+  assert.equal(listed.status, 0, 'a failed question is not «no containers»');
+  return listed.stdout.split('\n').filter(Boolean);
+};
 
 // Resolves with `fallback` when `promise` has not settled after `ms`; the timer never keeps a settled wait alive.
 function withTimeout(promise, ms, fallback) {
@@ -132,33 +136,25 @@ describe(
 
     // Whatever a test did, the source container and the sandbox are gone when the suite ends.
     after(() => {
-      docker(['rm', '-f', container]);
-      sandbox.cleanup();
+      try {
+        source?.remove();
+      } finally {
+        sandbox.cleanup();
+      }
     });
-    const container = `clickmoji-backup-itest-${crypto.randomBytes(4).toString('hex')}`;
+    let source; // only what `docker run` proved to have made
+    let container; // its id
     const password = crypto.randomBytes(16).toString('hex');
     const state = { url: null, host: '127.0.0.1', identity: null };
 
     it('builds the tools image and starts a source container with synthetic fixtures', () => {
       assert.equal(docker(buildImageArgs()).status, 0, 'tools image built from the pinned base');
-      const run = docker(
-        [
-          'run',
-          '-d',
-          '--rm',
-          '--name',
-          container,
-          '-e',
-          'POSTGRES_PASSWORD',
-          '-p',
-          '127.0.0.1::5432',
-          POSTGRES_BASE_IMAGE,
-        ],
-        {
-          env: { ...process.env, POSTGRES_PASSWORD: password },
-        }
+      source = startContainer(
+        `clickmoji-backup-itest-${crypto.randomBytes(4).toString('hex')}`,
+        ['-e', 'POSTGRES_PASSWORD', '-p', '127.0.0.1::5432', POSTGRES_BASE_IMAGE],
+        { env: { ...process.env, POSTGRES_PASSWORD: password } }
       );
-      assert.equal(run.status, 0, 'source container started');
+      container = source.id;
       const port = docker(['port', container, '5432/tcp']).stdout.trim().split(':').pop();
       assert.match(port, /^\d+$/);
       state.url = `postgresql://postgres:${password}@127.0.0.1:${port}/postgres?sslmode=disable`;
@@ -774,6 +770,7 @@ describe(
       try {
         mkdirSync(work, { recursive: true });
         writeFileSync(path.join(work, 'dump.custom'), 'PGDMP-truncated');
+        writeFileSync(path.join(work, 'picture-tables.txt'), PICTURE_TABLES.join(','));
         const result = docker(
           [
             'run',
@@ -968,7 +965,7 @@ describe(
     });
 
     it('removes the source container and the sandbox', () => {
-      docker(['rm', '-f', container]);
+      source.remove();
       assert.notEqual(docker(['inspect', container]).status, 0);
       sandbox.cleanup();
     });
