@@ -634,6 +634,110 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('paid picture calls', () 
     });
   });
 
+  describe('AC-2 (a) the moment of a call is the one in which it gets the place', () => {
+    const windows = async (userId: string) =>
+      (
+        await h.db.aiUsageCounter.findMany({ where: { userId }, orderBy: { windowStart: 'asc' } })
+      ).map(({ windowStart, count }) => [windowStart.toISOString().slice(0, 10), count]);
+    const attemptMonths = async () =>
+      (await h.db.personalEmojiAttempt.findMany()).map(({ monthStart }) =>
+        monthStart.toISOString().slice(0, 7)
+      );
+    /** Another connection holds the place from `before` to `after`, and `press` waits for it. */
+    async function overTheTurn<T>(before: string, after: string, press: () => Promise<T>) {
+      at(before);
+      const { pressed } = await h.db.$transaction(async (other) => {
+        await other.$queryRaw`SELECT id FROM image_ai_call_place WHERE id = 1 FOR UPDATE`;
+        const pressed = press();
+        await vi.waitFor(async () => {
+          const [{ waiting }] = await h.db.$queryRaw<Array<{ waiting: number }>>`
+            SELECT count(*)::int AS waiting FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+          expect(waiting).toBe(1);
+        });
+        vi.setSystemTime(new Date(after));
+        return { pressed };
+      });
+      return pressed;
+    }
+    // An hour before: `vi.waitFor` moves the faked clock on while it waits.
+    const TURNS = [
+      ['a month', '2026-12-31T23:00:00Z', '2027-01-01T00:00:00.100Z', '2027-01', '2027-01-01'],
+      ['a day', '2026-12-26T23:00:00Z', '2026-12-27T00:00:00.100Z', '2026-12', '2026-12-27'],
+    ] as const;
+
+    it.each(TURNS)('AC-2 (a) over the turn of %s', async (_turn, before, after, month, day) => {
+      expect((await overTheTurn(before, after, () => personalCall('carl'))).status).toBe(200);
+      expect(await calls()).toMatchObject([{ month, state: 'settled' }]);
+      expect(await months()).toEqual({ [month]: { reserved: 0, spent: 35_220 } });
+      expect(await attemptMonths()).toEqual([month]);
+      expect(await windows('carl')).toEqual([[day, 1]]);
+    });
+
+    it.each(TURNS)(
+      'AC-2 (a) a cancel gives back the unit of the right day over the turn of %s',
+      async (_turn, before, after, month, day) => {
+        const { runImageAiCall } = await import('@/lib/image-ai-call');
+        const yesterday = new Date(`${before.slice(0, 10)}T00:00:00Z`);
+        await h.db.aiUsageCounter.create({
+          data: { userId: 'dora', windowStart: yesterday, count: 3 },
+        });
+        const refusal = new Response(null, { status: 418 });
+        const press = () =>
+          runImageAiCall({ id: 'dora', role: 'USER' }, 'en', fake.google, {
+            beforeOperation: async () => refusal,
+          });
+        expect(await overTheTurn(before, after, press)).toBe(refusal);
+        expect(await months()).toEqual({ [month]: { reserved: 0, spent: 0 } });
+        expect(await windows('dora')).toEqual([
+          [before.slice(0, 10), 3],
+          [day, 0],
+        ]);
+      }
+    );
+
+    it('AC-2 (a) the share, the attempts and the date of a refusal are of the new month', async () => {
+      setting('PERSONAL_EMOJI_ATTEMPTS_PER_MONTH', '1');
+      setting('PERSONAL_EMOJI_MONTHLY_BUDGET_USD', usd(RESERVED));
+      at('2026-12-31T12:00:00Z');
+      expect((await personalCall('carl')).status).toBe(200);
+      const [, before, after] = TURNS[0];
+      expect((await overTheTurn(before, after, () => personalCall('carl'))).status).toBe(200);
+      const refused = await personalCall('carl');
+      expect(refused).toEqual(usedUp('personal_share_used_up'));
+      expect(refused.body.error).toContain('February 1');
+    });
+
+    it('AC-2 (a) (d) a taking whose answer is lost gives back the unit of its own day', async () => {
+      const [, before, after] = TURNS[1];
+      const lost = await loseAnswer(1);
+      const refused = await overTheTurn(before, after, () => personalCall('carl'));
+      lost.restore();
+      expect(refused.status).toBe(503);
+      expect(await calls()).toMatchObject([{ state: 'cancelled', recorded: 0 }]);
+      expect(await windows('carl')).toEqual([['2026-12-27', 0]]);
+    });
+  });
+
+  describe('AC-3 an operation that throws at once', () => {
+    it.each([
+      ['before the sending', false, { state: 'cancelled', recorded: 0 }],
+      ['after the sending', true, { state: 'unknown', recorded: RESERVED }],
+    ])('AC-3 %s: the call is recorded and the place is free', async (_name, sent, row) => {
+      const { runImageAiCall } = await import('@/lib/image-ai-call');
+      const { markImageRequestSent } = await import('@/lib/ai-pricing');
+      const error = new Error('at once');
+      const calling = runImageAiCall({ id: 'dora', role: 'USER' }, 'en', () => {
+        if (sent) markImageRequestSent();
+        throw error;
+      });
+      await expect(calling).rejects.toBe(error);
+      expect(await calls()).toMatchObject([row]);
+      expect(await money()).toEqual({ reserved: 0, spent: row.recorded });
+      expect([await place(), await units('dora')]).toEqual([false, 1]);
+    });
+  });
+
   describe('AC-2 (a) what counts', () => {
     it('AC-2 (a) an attempt that was billed counts, also without a picture; a free one does not', async () => {
       setting('PERSONAL_EMOJI_ATTEMPTS_PER_MONTH', '1');

@@ -2,6 +2,7 @@
 import type { Part } from '@google/genai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  markImageRequestSent,
   proveImageCallCost,
   resolveImagePricingConfig,
   SUPPORTED_GOOGLE_IMAGE_MODELS,
@@ -146,6 +147,21 @@ describe('AC-3 the end of a call', () => {
     await expect(personal()).rejects.toMatchObject({ reason: 'missing-key' });
     expect(ends()).toEqual([{ state: 'cancelled' }]);
     // The unit of the day stays.
+    expect(fake.end.mock.calls[0][2]).toBeUndefined();
+  });
+
+  it.each([
+    ['before the sending', () => {}, { state: 'cancelled' }],
+    ['after the sending', markImageRequestSent, { state: 'unknown' }],
+  ])('AC-3 an operation that throws at once %s ends its call', async (_name, first, end) => {
+    const error = new Error('at once');
+    const calling = runImageAiCall(user, 'en', () => {
+      first();
+      throw error;
+    });
+    await expect(calling).rejects.toBe(error);
+    expect(ends()).toMatchObject([end]);
+    // As for a missing key, the unit of the day stays.
     expect(fake.end.mock.calls[0][2]).toBeUndefined();
   });
 
@@ -312,8 +328,8 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
   ) => ({ promptTokenCount, candidatesTokenCount, totalTokenCount, ...rest });
   const BIG = Number.MAX_SAFE_INTEGER;
 
-  /** The proven tokens: input, image rate, text rate; null when the report proves nothing. */
-  type Proven = [input: number, candidates: number, thoughts: number] | null;
+  /** The proven tokens: input, image rate, text rate twice; null when the report proves nothing. */
+  type Proven = [input: number, pictures: number, thoughts: number, texts?: number] | null;
   const CASES: Record<string, [answer: object, proven: Proven]> = {
     'a picture': [parts(image)(report(80, 1120, 1200)), [80, 1120, 0]],
     'a picture with thoughts': [
@@ -372,7 +388,11 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
     'only thoughts': [parts(image)({ thoughtsTokenCount: 200 }), null],
     'an empty report': [parts(image)({}), null],
     'a report that is no object': [parts(image)('80' as unknown as object), null],
-    'only text': [parts(text)(report(80, 20, 100)), [80, 20, 0]],
+    'only text': [parts(text)(report(80, 20, 100)), [80, 0, 0, 20]],
+    'two texts with thoughts': [
+      parts(text, text)(report(80, 101, 190, { thoughtsTokenCount: 9 })),
+      [80, 0, 9, 101],
+    ],
     'only text of 0 tokens': [parts(text)(report(80, 0, 80)), null],
     'only text without its count': [parts(text)(report(80, undefined, 80)), null],
     'only text that is counted as thoughts': [
@@ -411,7 +431,7 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
       parts({ ...text, inlineData: null, thought: false, thoughtSignature: 'c2ln' })(
         report(80, 20, 100)
       ),
-      [80, 20, 0],
+      [80, 0, 0, 20],
     ],
     'a candidate that is null': [malformed([null]), null],
     'a candidate that is a string': [malformed(['a candidate']), null],
@@ -518,7 +538,8 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
     const micro =
       Math.ceil(proven[0] * input) +
       Math.ceil(proven[1] * picture) +
-      Math.ceil(proven[2] * thinking);
+      Math.ceil(proven[2] * thinking) +
+      Math.ceil((proven[3] ?? 0) * thinking);
     return { state: 'settled', costMicroUsd: BigInt(micro), billed: true };
   };
 
@@ -544,13 +565,19 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
     const late = Promise.withResolvers<object>();
     fake.google.mockReturnValue(late.promise);
     const result = press(model).catch((error: { kind: string }) => error.kind);
-    await vi.waitFor(() => expect(fake.google).toHaveBeenCalled());
+    await vi.waitFor(() => expect(fake.google).toHaveBeenCalled(), { interval: 1 });
     await vi.advanceTimersByTimeAsync(50_000);
     expect(await result).toBe('timeout');
     vi.useRealTimers();
     late.resolve(answer);
     const expected = proven ? [{ state: 'unknown' }, endOf(model, proven)] : [{ state: 'unknown' }];
-    await vi.waitFor(() => expect(ends().slice(1)).toMatchObject(expected));
+    await vi.waitFor(() => expect(ends().slice(1)).toMatchObject(expected), { interval: 1 });
+  });
+
+  it('AC-3 the numbers of 2.1 are 870 for a text of 100 tokens, not 3,120', async () => {
+    fake.google.mockResolvedValue(parts(text)(report(80, 100, 180)));
+    await press('gemini-nano-banana-2.1').catch(() => {});
+    expect(ends()).toMatchObject([{ state: 'settled', costMicroUsd: BigInt(870) }]);
   });
 
   it('AC-3 the numbers of 2.1 are 33,720 for the usual picture', async () => {
