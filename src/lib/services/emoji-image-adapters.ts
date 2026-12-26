@@ -17,6 +17,7 @@ import {
   promptTokenUpperBound,
   recordImageProviderAttempt,
   resolveImagePricingConfig,
+  safeNonNegativeInt,
   type ResolvedImagePricingConfig,
 } from '@/lib/ai-pricing';
 import { getActiveAiQuotaContext } from '@/lib/ai-quota-context';
@@ -213,6 +214,7 @@ async function callProviderSdk<T>(
     finalImagePartsCount?: number;
     finalTextPartsCount?: number;
     otherPartsCount?: number;
+    candidateTokensSum?: number;
     blockedPrompt?: boolean;
   }
 ): Promise<T> {
@@ -300,7 +302,7 @@ function kindOfPart(part: Part) {
   return isPicture ? 'finalImagePartsCount' : 'otherPartsCount';
 }
 
-/** Complete by the type. Only `content` is content; the others say nothing about the cost. */
+/** Complete by the type. Only `content` is content and `tokenCount` a count; no other tells a cost. */
 const CANDIDATE_FIELDS: Record<keyof Candidate, true> = {
   content: true,
   citationMetadata: true,
@@ -370,13 +372,19 @@ const isEmptyList = (value: unknown) => Array.isArray(value) && value.length ===
 
 /** What came in an answer: final pictures, final texts, and all that is not surely one of them. */
 function countParts(response: GenerateContentResponse) {
-  const counts = { finalImagePartsCount: 0, finalTextPartsCount: 0, otherPartsCount: 0 };
+  const counts = {
+    finalImagePartsCount: 0,
+    finalTextPartsCount: 0,
+    otherPartsCount: 0,
+    candidateTokensSum: 0,
+  };
   if (response == null) return counts;
   const { candidates, promptFeedback, automaticFunctionCallingHistory: history } = response;
   const isAnswer =
     fieldsOf(response)?.every((name) => Object.hasOwn(ANSWER_FIELDS, name)) &&
     // A history means more requests than one, and the report is only of the last one.
     (history == null || isEmptyList(history)) &&
+    (promptFeedback == null || fieldsOf(promptFeedback) !== null) &&
     // By the types a prompt is blocked only when no candidate came.
     (!promptFeedback?.blockReason || candidates == null || isEmptyList(candidates));
   if (!isAnswer) counts.otherPartsCount += 1;
@@ -386,6 +394,9 @@ function countParts(response: GenerateContentResponse) {
     const parts = partsOf(candidate);
     // One refused candidate has no parts. Beside another one nobody can say what it cost.
     if (!parts || (parts.length === 0 && candidates.length > 1)) counts.otherPartsCount += 1;
+    const tokens = safeNonNegativeInt(candidate?.tokenCount ?? 0);
+    if (tokens === undefined) counts.otherPartsCount += 1;
+    else counts.candidateTokensSum += tokens;
     for (const part of parts ?? []) counts[kindOfPart(part)] += 1;
   }
   return counts;

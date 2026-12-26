@@ -1019,6 +1019,13 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
     expect(ends()).toMatchObject([{ state: 'unknown' }]);
   });
 
+  it('AC-3 a candidate that is null ends the call as an answer without a picture', async () => {
+    fake.google.mockResolvedValue({ candidates: [null], usageMetadata: report(80, 1120, 1200) });
+    const failed = press('gemini-nano-banana-2.1');
+    await expect(failed).rejects.toMatchObject({ kind: 'no-image' });
+    expect(ends()).toMatchObject([{ state: 'unknown' }]);
+  });
+
   const UNKNOWN_FIELD = { aFieldOfTomorrow: { marker: 'secret-4711' }, anotherOne: 5 };
   it.each<[string, object, string[][]]>([
     ['an unknown field', pictureWith(UNKNOWN_FIELD), [['image_usage_unknown_field']]],

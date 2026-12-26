@@ -677,7 +677,11 @@ provider: there only a refusal for access or quota is free, and every other end 
     is no string prove nothing either;
   - only final pictures came, and the candidates have at least their tokens (1,120 for one of `1K`), or only final texts, and the candidates are
     more than 0, or nothing came. A mixture, or a second candidate without parts, cannot be matched to the counts;
-  - the bigint column can hold the sum. Counts and rates are multiplied as integers and rounded up, without floats.
+  - the bigint column can hold the sum. Counts and rates are multiplied as integers and rounded up, without floats;
+  - the report and `promptFeedback` are objects when they are present. A report that is a string, a number or a list is malformed, not absent, so
+    also a blocked prompt costs the full reservation then;
+  - the `tokenCount` of a candidate, when it is present, is a safe non-negative integer, and the sum of all candidates is not above candidates +
+    thoughts. Google does not say whether it holds the thoughts, so it may. A lower sum is no contradiction.
 
   A field of the report that we do not know is **no** objection: the SDK passes the report through, so a new field of Google would else make every
   picture cost its full reservation. It writes `image_usage_unknown_field` to the log, once for a call.
