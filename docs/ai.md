@@ -659,15 +659,23 @@ provider: there only a refusal for access or quota is free, and every other end 
   the cost only when all of this holds:
   - every count that is present is a safe non-negative integer; the total and a positive prompt count are present;
   - the total equals that sum. Only then a count that is left out is 0. A lower or a higher total proves nothing;
-  - a breakdown (`promptTokensDetails`, `toolUsePromptTokensDetails`, `candidatesTokensDetails`) that is present is a list of such integers, and
-    its sum is not above its count. It may leave tokens out;
+  - a breakdown (`promptTokensDetails`, `toolUsePromptTokensDetails`, `candidatesTokensDetails`, `cacheTokensDetails`) that is present is a list of
+    such integers, and its sum is not above its count. It may leave tokens out;
+  - `cachedContentTokenCount` and `initialPromptTokenCount` are not above the prompt. A cache lowers no cost: the whole prompt has the full rate;
+  - `serviceTier` is not `flex` or `priority`, and `trafficType` names no other rates: ours are those of the standard tier on demand;
+  - the breakdown of the candidates agrees with what came. Beside pictures it names for anything but `IMAGE` no more than the tokens that the
+    pictures leave; beside texts it names nothing but `TEXT`;
   - every part that came has a **listed shape**. A final picture: only `inlineData` with an `image/` type and data. A final text: only a `text`
     that is not empty. Beside them only `thoughtSignature`, `thought: false` and fields that are null may be there. Everything else, also a field
     that we do not know, a second kind of content in the same part, or a candidate of another shape, proves nothing. One candidate without
-    content, or whose content has no `parts` and no other field than `role`, is a refusal: no part came;
+    content, or whose content has no `parts` and no other field than `role`, is a refusal: no part came.
+    A field of a candidate that is not in the types of the SDK, a `role` or a signature that is no string prove nothing either;
   - only final pictures came, and the candidates have at least their tokens (1,120 for one of `1K`), or only final texts, and the candidates are
     more than 0, or nothing came. A mixture, or a second candidate without parts, cannot be matched to the counts;
   - the bigint column can hold the sum. Counts and rates are multiplied as integers and rounded up, without floats.
+
+  A field of the report that we do not know is **no** objection: the SDK passes the report through, so a new field of Google would else make every
+  picture cost its full reservation.
 
   Then every part is charged at its own rate, also above the reservation: the candidates at the rate of text when only texts came, else at the
   rate of pictures. Anything else is `unknown`; nothing is estimated from a part of a

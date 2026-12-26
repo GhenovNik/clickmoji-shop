@@ -278,12 +278,14 @@ const isFilledString = (value: unknown): value is string =>
 
 /**
  * Only a listed shape is a final picture or a final text; also a field that we do not know makes it
- * something else. By the types of `@google/genai` a signature is no content, and neither is `thought`
- * when it is false.
+ * something else. By the types of `@google/genai` a signature is no content when it is a string, and
+ * neither is `thought` when it is false.
  */
 function kindOfPart(part: Part) {
   const content = fieldsOf(part)?.filter(
-    (name) => name !== 'thoughtSignature' && !(name === 'thought' && part.thought === false)
+    (name) =>
+      !(name === 'thoughtSignature' && typeof part.thoughtSignature === 'string') &&
+      !(name === 'thought' && part.thought === false)
   );
   if (content?.length !== 1) return 'otherPartsCount';
   if (content[0] === 'text' && isFilledString(part.text)) return 'finalTextPartsCount';
@@ -297,12 +299,29 @@ function kindOfPart(part: Part) {
   return isPicture ? 'finalImagePartsCount' : 'otherPartsCount';
 }
 
+/** Complete by the type. Only `content` is content; the others say nothing about the cost. */
+const CANDIDATE_FIELDS: Record<keyof Candidate, true> = {
+  content: true,
+  citationMetadata: true,
+  finishMessage: true,
+  tokenCount: true,
+  finishReason: true,
+  groundingMetadata: true,
+  avgLogprobs: true,
+  index: true,
+  logprobsResult: true,
+  safetyRatings: true,
+  urlContextMetadata: true,
+  continuationToken: true,
+};
+
 /** The parts of a candidate, none for a refused one, or null when it has not the shape of an answer. */
 function partsOf(candidate: Candidate): Part[] | null {
-  if (!fieldsOf(candidate)) return null;
+  if (!fieldsOf(candidate)?.every((name) => Object.hasOwn(CANDIDATE_FIELDS, name))) return null;
   const { content } = candidate;
   if (content == null) return [];
   if (!fieldsOf(content)?.every((name) => name === 'parts' || name === 'role')) return null;
+  if (content.role != null && typeof content.role !== 'string') return null;
   // A picture that Google refuses can come as a content without parts.
   if (content.parts == null) return [];
   return Array.isArray(content.parts) ? content.parts : null;

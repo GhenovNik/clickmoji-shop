@@ -152,6 +152,11 @@ export type GoogleUsageMetadataLike = {
   promptTokensDetails?: unknown;
   toolUsePromptTokensDetails?: unknown;
   candidatesTokensDetails?: unknown;
+  cachedContentTokenCount?: unknown;
+  cacheTokensDetails?: unknown;
+  initialPromptTokenCount?: unknown;
+  serviceTier?: unknown;
+  trafficType?: unknown;
 };
 
 export type OpenAIImageUsageLike = {
@@ -867,19 +872,55 @@ const USAGE_BREAKDOWNS = {
   promptTokensDetails: 'promptTokenCount',
   toolUsePromptTokensDetails: 'toolUsePromptTokenCount',
   candidatesTokensDetails: 'candidatesTokenCount',
+  cacheTokensDetails: 'cachedContentTokenCount',
 } as const satisfies Partial<Record<keyof GoogleUsageMetadataLike, keyof GoogleUsageMetadataLike>>;
 
-/** A breakdown may leave tokens out, but it may not name more than its count. */
-function fitsItsCount(breakdown: unknown, count: number): boolean {
-  if (breakdown === undefined) return true;
-  if (!Array.isArray(breakdown)) return false;
+/** Counts that are a part of the prompt. They change no price: the whole prompt has the full rate. */
+const PARTS_OF_PROMPT = ['cachedContentTokenCount', 'initialPromptTokenCount'] as const;
+
+/** Our rates are those of the standard tier on demand. Another value, also an unknown one, is no objection. */
+const OTHER_RATES = new Set<unknown>([
+  'FLEX',
+  'PRIORITY',
+  'ON_DEMAND_FLEX',
+  'ON_DEMAND_PRIORITY',
+  'ON_DEMAND_OFFPEAK',
+  'PROVISIONED_THROUGHPUT',
+]);
+const hasOtherRates = (value: unknown) =>
+  typeof value === 'string' && OTHER_RATES.has(value.toUpperCase());
+
+/** The tokens that a breakdown names, without those of `except`; undefined when it is malformed. */
+function namedTokens(breakdown: unknown, except?: 'IMAGE' | 'TEXT'): number | undefined {
+  if (breakdown === undefined) return 0;
+  if (!Array.isArray(breakdown)) return undefined;
   let sum = 0;
   for (const entry of breakdown) {
     const tokens = safeNonNegativeInt(entry?.tokenCount);
-    if (tokens === undefined) return false;
-    sum += tokens;
+    if (tokens === undefined) return undefined;
+    if (except === undefined || entry.modality !== except) sum += tokens;
   }
-  return sum <= count;
+  return sum;
+}
+
+/**
+ * Whether the known fields of a report agree with each other. A field that we do not know is no
+ * objection: the SDK passes the report through as it came, so a new field of Google would else make
+ * every picture cost its full reservation.
+ */
+function agreesWithItself(report: GoogleUsageMetadataLike | undefined): boolean {
+  const countOf = (name: keyof GoogleUsageMetadataLike) => safeNonNegativeInt(report?.[name]) ?? 0;
+  if (hasOtherRates(report?.serviceTier) || hasOtherRates(report?.trafficType)) return false;
+  for (const name of PARTS_OF_PROMPT) {
+    if (report?.[name] === undefined) continue;
+    const tokens = safeNonNegativeInt(report[name]);
+    if (tokens === undefined || tokens > countOf('promptTokenCount')) return false;
+  }
+  // A breakdown may leave tokens out, but it may not name more than its count.
+  return Object.entries(USAGE_BREAKDOWNS).every(([breakdown, count]) => {
+    const tokens = namedTokens(report?.[breakdown as keyof typeof USAGE_BREAKDOWNS]);
+    return tokens !== undefined && tokens <= countOf(count);
+  });
 }
 
 function googleImageCost(attempt: RecordedImageAttempt): bigint | undefined {
@@ -893,11 +934,7 @@ function googleImageCost(attempt: RecordedImageAttempt): bigint | undefined {
   if (attempt.otherPartsCount || (images > 0 && texts > 0)) return undefined;
 
   const report = attempt.googleUsageMetadata;
-  for (const [breakdown, count] of Object.entries(USAGE_BREAKDOWNS)) {
-    const tokens = safeNonNegativeInt(report?.[count]) ?? 0;
-    if (!fitsItsCount(report?.[breakdown as keyof typeof USAGE_BREAKDOWNS], tokens))
-      return undefined;
-  }
+  if (!agreesWithItself(report)) return undefined;
   const present = USAGE_COUNTS.filter((name) => report?.[name] !== undefined);
   if (present.length === 0) return attempt.blockedPrompt ? ZERO_MICRO_USD : undefined;
   if (present.some((name) => safeNonNegativeInt(report?.[name]) === undefined)) return undefined;
@@ -913,6 +950,11 @@ function googleImageCost(attempt: RecordedImageAttempt): bigint | undefined {
   const tokensPerImage = spec?.imageSizeTokens[attempt.imageSize ?? spec.defaultImageSize];
   if (!tokensPerImage) return undefined;
   if (candidates < images * tokensPerImage || (texts > 0 && candidates === 0)) return undefined;
+  // What is named as something else must not need the tokens of what came. Beside pictures there may be
+  // a rest that is no part; beside texts there is none.
+  const others = namedTokens(report?.candidatesTokensDetails, texts > 0 ? 'TEXT' : 'IMAGE') ?? 0;
+  const rest = texts > 0 ? 0 : candidates - images * tokensPerImage;
+  if (images + texts > 0 && others > rest) return undefined;
 
   // Here an answer with a text has only texts. Every other one is charged at the rate of pictures.
   const candidatesRate = texts > 0 ? spec.textOutputUsdPerMillion : spec.imageOutputUsdPerMillion;
