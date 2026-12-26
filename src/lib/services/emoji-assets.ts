@@ -1,15 +1,16 @@
-import { UTApi } from 'uploadthing/server';
 import { AI_INPUT_LIMITS, AiInputTooLargeError } from '@/lib/ai-input-validation';
 import {
   generateWithGoogleImage,
   generateWithOpenAI,
   type EmojiImageClientFactory,
 } from '@/lib/services/emoji-image-adapters';
-import { NORMALIZED_EMOJI_MIME, normalizeEmojiImage } from '@/lib/services/emoji-image-normalize';
+import { normalizeEmojiImage } from '@/lib/services/emoji-image-normalize';
+import { uploadNormalizedEmojiImage, type NormalizedUpload } from '@/lib/services/emoji-upload';
 import { getEmojiGenerationCacheKey } from '@/lib/prompts/emoji-generation';
 import type { EmojiProvider } from '@/lib/services/emoji-errors';
 
 export type { EmojiProvider };
+export { uploadNormalizedEmojiImage };
 
 type GenerateEmojiImageOptions = {
   productName: string;
@@ -22,21 +23,13 @@ type GenerateEmojiImageOptions = {
   clients?: EmojiImageClientFactory;
 };
 
-type UploadEmojiImageOptions = {
-  imageBuffer: Buffer;
-  productName?: string;
-  utapi?: UTApi;
+type UploadEmojiImageOptions = NormalizedUpload & {
   /** Asked after the picture is normalized, right before the upload; refuses by throwing. */
   beforeUpload?: () => Promise<void>;
 };
 
 function getProvider(value?: string): EmojiProvider {
   return value === 'gpt-image' ? 'gpt-image' : 'gemini';
-}
-
-function emojiFileName(productName?: string) {
-  const slug = productName?.toLowerCase().trim().replace(/\s+/g, '-') || 'product';
-  return `ai-emoji-${slug}-${Date.now()}.webp`;
 }
 
 export async function generateEmojiImage({
@@ -76,31 +69,6 @@ export async function generateEmojiImage({
     ...generated,
     provider,
     cacheKey: getEmojiGenerationCacheKey(productName, description, generated.promptVersion),
-  };
-}
-
-// Stores a picture that is already normalized (a WebP from normalizeEmojiImage).
-export async function uploadNormalizedEmojiImage({
-  imageBuffer,
-  productName,
-  utapi = new UTApi(),
-}: Omit<UploadEmojiImageOptions, 'beforeUpload'>) {
-  const fileName = emojiFileName(productName);
-  const file = new File([new Uint8Array(imageBuffer)], fileName, { type: NORMALIZED_EMOJI_MIME });
-  const uploadResult = await utapi.uploadFiles(file);
-
-  if (!uploadResult || uploadResult.error) {
-    throw new Error('Failed to upload image to storage');
-  }
-
-  const imageUrl = uploadResult.data?.url;
-  if (!imageUrl) {
-    throw new Error('Upload succeeded but no URL returned');
-  }
-
-  return {
-    imageUrl,
-    fileName,
   };
 }
 

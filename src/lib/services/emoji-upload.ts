@@ -1,0 +1,39 @@
+import { UTApi } from 'uploadthing/server';
+import { NORMALIZED_EMOJI_MIME } from '@/lib/services/emoji-image-normalize';
+
+// The batch CLI uploads accepted WebPs without loading generation providers or the web UI.
+export type NormalizedUpload = {
+  imageBuffer: Buffer;
+  productName?: string;
+  utapi?: UTApi;
+};
+
+function emojiFileName(productName?: string) {
+  const slug = productName?.toLowerCase().trim().replace(/\s+/g, '-') || 'product';
+  return `ai-emoji-${slug}-${Date.now()}.webp`;
+}
+
+// Stores a picture that is already normalized (a WebP from normalizeEmojiImage).
+export async function uploadNormalizedEmojiImage({
+  imageBuffer,
+  productName,
+  utapi = new UTApi(),
+}: NormalizedUpload) {
+  const fileName = emojiFileName(productName);
+  const file = new File([new Uint8Array(imageBuffer)], fileName, { type: NORMALIZED_EMOJI_MIME });
+  const uploadResult = await utapi.uploadFiles(file);
+
+  if (!uploadResult || uploadResult.error) {
+    throw new Error('Failed to upload image to storage');
+  }
+
+  const imageUrl = uploadResult.data?.url;
+  if (!imageUrl) {
+    throw new Error('Upload succeeded but no URL returned');
+  }
+
+  return {
+    imageUrl,
+    fileName,
+  };
+}
