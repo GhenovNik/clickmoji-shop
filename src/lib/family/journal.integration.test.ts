@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -33,8 +34,9 @@ describe.skipIf(!url)('the journal and the photos of a family', () => {
   const dora = familyApi('dora');
   const admin = familyApi('admin');
 
-  beforeAll(() => {
-    h = openFamilyDatabase();
+  const createDatabase = useDisposableDatabase();
+  beforeAll(async () => {
+    h = openFamilyDatabase(await createDatabase(url));
   });
   afterAll(async () => {
     vi.unstubAllEnvs();

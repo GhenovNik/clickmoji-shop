@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GUEST_UPGRADE_INTENT_COOKIE as UPGRADE_INTENT_COOKIE } from './guest-upgrade-intent';
@@ -18,7 +19,6 @@ const isLocal = url ? ['localhost', '127.0.0.1'].includes(new URL(url).hostname)
 const SECRET = `integration-${randomUUID()}`;
 
 if (url && isLocal) {
-  process.env.DATABASE_URL = url;
   process.env.AUTH_SECRET = SECRET;
   delete process.env.NEXTAUTH_SECRET;
 }
@@ -65,8 +65,6 @@ type SignInArgs = {
 
 describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
   const tag = `upg-${randomUUID()}`;
-  const createdIds: string[] = [];
-  const emails: string[] = [];
   let prisma: import('@prisma/client').PrismaClient;
   let POST: (request: Request) => Promise<Response>;
   let PUT: typeof import('@/app/api/users/[userId]/route').PUT;
@@ -84,9 +82,7 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
   let mintGuestUpgradeIntent: typeof import('./guest-promotion').mintGuestUpgradeIntent;
 
   function uniqueEmail(label: string) {
-    const address = `${label}-${randomUUID().slice(0, 8)}-${tag}@example.test`;
-    emails.push(address);
-    return address;
+    return `${label}-${randomUUID().slice(0, 8)}-${tag}@example.test`;
   }
 
   async function insertGuest(label: string, lastActive: Date = new Date()) {
@@ -101,7 +97,6 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
       },
       select: { id: true, createdAt: true },
     });
-    createdIds.push(row.id);
     await prisma.list.createMany({
       data: Array.from({ length: 5 }, (_, index) => ({
         name: `${label}-${index}`,
@@ -114,7 +109,6 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
 
   async function insertAccount(email: string) {
     const row = await prisma.user.create({ data: { email, password: 'hashed:fixture' } });
-    createdIds.push(row.id);
     return row;
   }
 
@@ -203,13 +197,15 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
     });
   }
 
+  const createDatabase = useDisposableDatabase();
   beforeAll(async () => {
+    const target = await createDatabase(url);
     // Enable the callback under test without depending on a real Google project.
     vi.stubEnv('GOOGLE_CLIENT_ID', 'fixture.test');
     vi.stubEnv('GOOGLE_CLIENT_SECRET', 'fixture-only');
     const { PrismaClient } = await import('@prisma/client');
     const { createPrismaPgAdapter } = await import('./prisma-adapter');
-    prisma = new PrismaClient({ adapter: createPrismaPgAdapter(url!) });
+    prisma = new PrismaClient({ adapter: createPrismaPgAdapter(target) });
     ({ POST } = await import('@/app/api/auth/register/route'));
     ({ PUT } = await import('@/app/api/users/[userId]/route'));
     ({ encode } = await import('next-auth/jwt'));
@@ -231,17 +227,7 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
 
-  afterAll(async () => {
-    vi.unstubAllEnvs();
-    if (prisma) {
-      await prisma.funnelEvent.deleteMany({ where: { userId: { in: createdIds } } });
-      await prisma.emailVerificationToken.deleteMany({ where: { email: { in: emails } } });
-      await prisma.user.deleteMany({
-        where: { OR: [{ id: { in: createdIds } }, { email: { in: emails } }] },
-      });
-      await prisma.$disconnect();
-    }
-  });
+  afterAll(() => prisma?.$disconnect());
 
   describe('case-insensitive email write conflicts', () => {
     it.each([1, 2])(
@@ -400,7 +386,6 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
         data: { email: uniqueEmail('google-existing'), password: 'hashed:x', name: 'Owner' },
         select: { id: true, email: true },
       });
-      createdIds.push(existing.id);
       await holdGuest(guest.id, guest.createdAt);
       await setUpgradeIntent(guest.id);
 
@@ -441,7 +426,6 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
         },
         select: { id: true, email: true },
       });
-      createdIds.push(existing.id);
       await holdGuest(guest.id, guest.createdAt);
 
       const user = {
@@ -480,7 +464,6 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
         where: { email },
         select: { id: true },
       });
-      createdIds.push(created.id);
       expect(created.id).not.toBe(guest.id);
     });
 
@@ -505,7 +488,6 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
         where: { email },
         select: { id: true },
       });
-      createdIds.push(created.id);
       expect(created.id).not.toBe(gone.id);
     });
 
@@ -535,7 +517,6 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
     const second = await prisma.user.create({
       data: { email: uniqueEmail('link-second'), password: 'second-fixture-hash' },
     });
-    createdIds.push(first.id, second.id);
     const subject = `subject-${tag}`;
 
     const outcomes = await Promise.all(
@@ -732,7 +713,6 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
         data: { email: uniqueEmail('v-race-owner'), password: 'hashed:x', name: 'Owner' },
         select: { id: true, email: true },
       });
-      createdIds.push(owner.id);
       mail.verificationRequired = true;
       await holdGuest(guest.id, guest.createdAt);
 

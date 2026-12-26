@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   as,
@@ -54,8 +55,9 @@ describe.skipIf(!url)('the upload of a family picture', () => {
   const anna = familyApi('anna');
   const boris = familyApi('boris');
 
-  beforeAll(() => {
-    h = openFamilyDatabase();
+  const createDatabase = useDisposableDatabase();
+  beforeAll(async () => {
+    h = openFamilyDatabase(await createDatabase(url));
     vi.stubEnv('GOOGLE_GENAI_API_KEY', 'synthetic-key');
     vi.stubEnv('UPSTASH_REDIS_REST_URL', 'http://redis.invalid');
     vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'x');
@@ -63,7 +65,6 @@ describe.skipIf(!url)('the upload of a family picture', () => {
   afterAll(async () => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
-    if (h) await h.db.$executeRaw`TRUNCATE TABLE family_removals`;
     await h?.db.$disconnect();
   });
   beforeEach(async () => {

@@ -1,8 +1,9 @@
+import { withCleanup } from '../../src/test/disposable-cleanup';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient } from '../../src/test/playwright-prisma';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import ts from 'typescript';
 import { createPrismaPgAdapter } from '../../src/lib/prisma-adapter';
@@ -128,8 +129,10 @@ test('admin report, real cell import and shopper image languages on loopback fix
   const db = new PrismaClient({ adapter: createPrismaPgAdapter(url) });
   const directory = await mkdtemp(join(tmpdir(), 'age1667-browser-'));
   const path = join(directory, 'cell.json');
-  try {
-    await db.category.create({
+  const categories: string[] = [];
+  const images: string[] = [];
+  const scenario = async () => {
+    const category = await db.category.create({
       data: {
         id: categoryId,
         name: 'Фикстура Я4/Я5',
@@ -138,6 +141,7 @@ test('admin report, real cell import and shopper image languages on loopback fix
         order: 166705,
       },
     });
+    categories.push(category.id);
     await db.product.createMany({
       data: products.map((row) => ({
         ...row,
@@ -146,7 +150,8 @@ test('admin report, real cell import and shopper image languages on loopback fix
         isCustom: !!row.imageUrl,
       })),
     });
-    await db.emojiLibraryItem.createMany({
+    const created = await db.emojiLibraryItem.createManyAndReturn({
+      select: { id: true },
       data: [
         {
           imageUrl: primary,
@@ -167,6 +172,7 @@ test('admin report, real cell import and shopper image languages on loopback fix
         { imageUrl: ungroupedUpload, source: 'upload', name: 'Загрузка без группы' },
       ],
     });
+    images.push(...created.map(({ id }) => id));
     await db.productVariant.create({
       data: {
         id: 'age1667-browser-variant',
@@ -350,6 +356,10 @@ test('admin report, real cell import and shopper image languages on loopback fix
       libraryChanged: true,
       changed: { product: 1, variant: 1 },
     });
+    const imported = await db.emojiLibraryItem.findUniqueOrThrow({
+      where: { sourceRef: `${group}:es`, imageUrl: spanish },
+    });
+    images.push(imported.id);
     expect(cli('import', path)).toEqual({
       libraryChanged: false,
       changed: { product: 0, variant: 0 },
@@ -398,15 +408,11 @@ test('admin report, real cell import and shopper image languages on loopback fix
     ]);
     expect(run('', 'audit').status).toBe(2);
     expect(run(url, 'import', join(directory, 'missing.json')).status).toBe(2);
-  } finally {
-    await db.category.deleteMany({ where: { id: categoryId } });
-    await db.emojiLibraryItem.deleteMany({
-      where: { OR: [{ groupKey: group }, { imageUrl: ungroupedUpload }] },
-    });
-    await db.$disconnect();
-    await unlink(path).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error;
-    });
-    await rmdir(directory);
-  }
+  };
+  await withCleanup(scenario, {
+    category: () => db.category.deleteMany({ where: { id: { in: categories } } }),
+    images: () => db.emojiLibraryItem.deleteMany({ where: { id: { in: images } } }),
+    folder: () => rm(directory, { recursive: true, force: true }),
+    client: () => db.$disconnect(),
+  });
 });

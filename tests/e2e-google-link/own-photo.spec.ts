@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient } from '../../src/test/playwright-prisma';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { chromium, expect, test, type Page } from '@playwright/test';
 import bcrypt from 'bcryptjs';
@@ -20,6 +20,7 @@ test.afterAll(() => prisma.$disconnect());
 type Person = { id: string; email: string };
 let a: Person;
 let b: Person;
+const created: string[] = [];
 
 test.beforeEach(async () => {
   const hash = await bcrypt.hash(password, 12);
@@ -33,9 +34,12 @@ test.beforeEach(async () => {
       },
       select: { id: true, email: true },
     }) as Promise<Person>;
-  [a, b] = [await person('Алиса'), await person('Борис')];
+  a = await person('Алиса');
+  created.push(a.id);
+  b = await person('Борис');
+  created.push(b.id);
 });
-test.afterEach(() => prisma.user.deleteMany({ where: { id: { in: [a.id, b.id] } } }));
+test.afterEach(() => prisma.user.deleteMany({ where: { id: { in: created.splice(0) } } }));
 
 async function signIn(page: Page, { email }: Person) {
   await page.goto(`${app}/login`);

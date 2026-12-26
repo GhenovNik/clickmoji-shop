@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 
@@ -95,7 +96,9 @@ describe.skipIf(!url)('stored product emoji', () => {
       select: { emoji: true, variants: { select: { name: true, emoji: true } } },
     });
 
+  const createDatabase = useDisposableDatabase();
   beforeAll(async () => {
+    vi.stubEnv('INTEGRATION_DATABASE_URL', await createDatabase(url));
     vi.stubEnv('GOOGLE_GENAI_API_KEY', 'synthetic-key');
     ({ prisma: db } = (await import('@/lib/prisma')) as unknown as { prisma: PrismaClient });
     const order = 700000 + Math.floor(Math.random() * 90000);
@@ -120,13 +123,7 @@ describe.skipIf(!url)('stored product emoji', () => {
     listId = (await db.list.create({ data: { name: 'Список', userId: session.user.id } })).id;
   });
 
-  afterAll(async () => {
-    vi.unstubAllEnvs();
-    if (!db) return;
-    await db.user.deleteMany({ where: { id: session.user.id } });
-    await db.category.deleteMany({ where: { id: categoryId } });
-    await db.$disconnect();
-  });
+  afterAll(() => db?.$disconnect());
 
   it('is absent from the catalogue and the search, while a category keeps its icon', async () => {
     const products = await import('@/app/api/products/route');

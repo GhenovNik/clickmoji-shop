@@ -23,7 +23,7 @@ export default async function modalFooterGlobalSetup() {
     stdio: 'inherit',
   });
 
-  const { PrismaClient } = await import('@prisma/client');
+  const { PrismaClient } = await import('../../../src/test/playwright-prisma');
   const { createPrismaPgAdapter } = await import('../../../src/lib/prisma-adapter');
   const db = new PrismaClient({ adapter: createPrismaPgAdapter(url) });
   try {

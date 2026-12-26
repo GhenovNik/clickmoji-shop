@@ -58,3 +58,16 @@ export async function cleanUp(steps: Record<string, () => unknown>): Promise<voi
   }
   if (failed.length > 0) throw new AggregateError(causes, `Cleanup failed. ${failed.join('; ')}`);
 }
+
+/** For setup inside the test body: a throwing finally must not replace the original error. */
+export async function withCleanup(run: () => Promise<void>, steps: Record<string, () => unknown>) {
+  try {
+    await run();
+  } catch (error) {
+    await cleanUp(steps).catch((secondary: unknown) => {
+      console.error('Cleanup also failed:', secondary);
+    });
+    throw error;
+  }
+  await cleanUp(steps);
+}

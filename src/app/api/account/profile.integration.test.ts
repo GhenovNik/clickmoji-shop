@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { cleanUp } from '@/test/disposable-cleanup';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
@@ -13,6 +14,7 @@ describe.skipIf(!url)('PATCH /api/account on PostgreSQL', () => {
   const run = randomUUID();
   const ids = { alice: `alice-${run}`, bob: `bob-${run}`, guest: `guest-${run}` };
   let db: PrismaClient;
+  const created: string[] = [];
   let PATCH: (request: Request) => Promise<Response>;
 
   const rows = () =>
@@ -34,7 +36,8 @@ describe.skipIf(!url)('PATCH /api/account on PostgreSQL', () => {
   });
 
   beforeEach(async () => {
-    await db.user.deleteMany({ where: { id: { in: Object.values(ids) } } });
+    await db.user.deleteMany({ where: { id: { in: created } } });
+    created.length = 0;
     await db.user.createMany({
       data: [
         { id: ids.alice, email: `${ids.alice}@example.test`, name: 'Alice' },
@@ -42,12 +45,15 @@ describe.skipIf(!url)('PATCH /api/account on PostgreSQL', () => {
         { id: ids.guest, email: `${ids.guest}@guest.clickmoji.invalid`, isGuest: true },
       ],
     });
+    created.push(...Object.values(ids));
   });
 
   afterAll(async () => {
-    await db?.user.deleteMany({ where: { id: { in: Object.values(ids) } } });
-    await db?.$disconnect();
-    vi.unstubAllEnvs();
+    await cleanUp({
+      user: () => db?.user.deleteMany({ where: { id: { in: created } } }),
+      db: () => db?.$disconnect(),
+      environment: () => vi.unstubAllEnvs(),
+    });
   });
 
   it('changes the name of the caller and no other column or row', async () => {

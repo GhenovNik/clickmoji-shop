@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import { Prisma } from '@prisma/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -34,8 +35,9 @@ const NUMBERS = ['members', 'lists', 'items', 'events', 'notifications', 'produc
 describe.skipIf(!url)('the marks of family removals on disposable PostgreSQL', () => {
   let h: ReturnType<typeof openFamilyDatabase>;
 
-  beforeAll(() => {
-    h = openFamilyDatabase();
+  const createDatabase = useDisposableDatabase();
+  beforeAll(async () => {
+    h = openFamilyDatabase(await createDatabase(url));
   });
   const clear = () => h.db.$executeRaw`TRUNCATE TABLE family_removals`;
   beforeEach(async () => {
@@ -43,8 +45,6 @@ describe.skipIf(!url)('the marks of family removals on disposable PostgreSQL', (
     await clear();
   });
   afterAll(async () => {
-    // Nothing else empties this table: the other tests of this database expect it as it was.
-    if (h) await clear();
     vi.unstubAllEnvs();
     await h?.db.$disconnect();
   });

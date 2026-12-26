@@ -1,3 +1,5 @@
+import { cleanUp } from '@/test/disposable-cleanup';
+import { useDisposableDatabase } from '@/test/own-database';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { modalFooterDatabaseUrl } from '../../../tests/e2e/fixtures/modal-footer-db-config';
@@ -8,7 +10,7 @@ import {
   importImageLocaleCell,
 } from './image-locale-cells';
 
-const fixtureUrl = modalFooterDatabaseUrl(process.env.IMAGE_LOCALE_TEST_DATABASE_URL);
+let fixtureUrl = modalFooterDatabaseUrl(process.env.IMAGE_LOCALE_TEST_DATABASE_URL);
 const base = 'batch-1667#1';
 const categoryId = 'image-locale-integration';
 const main = 'https://utfs.io/f/age1667-fixture-main.webp';
@@ -33,12 +35,14 @@ describe.skipIf(!fixtureUrl)('Ya5 on local PostgreSQL', () => {
   let db: PrismaClient;
   let writer: PrismaClient;
 
-  beforeAll(() => {
+  const createDatabase = useDisposableDatabase();
+  beforeAll(async () => {
+    fixtureUrl = await createDatabase(fixtureUrl!);
     db = new PrismaClient({ adapter: createPrismaPgAdapter(fixtureUrl!) });
     writer = new PrismaClient({ adapter: createPrismaPgAdapter(fixtureUrl!) });
   });
   afterAll(async () => {
-    await Promise.all([db.$disconnect(), writer.$disconnect()]);
+    await Promise.all([db?.$disconnect(), writer?.$disconnect()]);
   });
 
   beforeEach(async () => {
@@ -105,9 +109,12 @@ describe.skipIf(!fixtureUrl)('Ya5 on local PostgreSQL', () => {
   });
 
   afterEach(async () => {
-    await db.category.deleteMany({ where: { id: categoryId } });
-    await db.emojiLibraryItem.deleteMany({
-      where: { imageUrl: { in: [main, es, en, unrelated, unknown, old] } },
+    await cleanUp({
+      category: () => db.category.deleteMany({ where: { id: categoryId } }),
+      images: () =>
+        db.emojiLibraryItem.deleteMany({
+          where: { imageUrl: { in: [main, es, en, unrelated, unknown, old] } },
+        }),
     });
   });
 

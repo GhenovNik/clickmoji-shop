@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -27,7 +28,7 @@ import {
 // AGE-1667 C6 on a disposable PostgreSQL: the 144 queue targets, imported from synthetic sheets with
 // a fake uploader (no network, no UploadThing). Run only through npm run test:queue-replace-postgres,
 // which creates and removes its own Docker database.
-const url = process.env.INTEGRATION_DATABASE_URL;
+let url = process.env.INTEGRATION_DATABASE_URL;
 const REPO_ROOT = process.cwd();
 const CLI_PATH = resolve(REPO_ROOT, 'scripts/emoji-import.ts');
 const TSX_CLI = resolve(REPO_ROOT, 'node_modules/tsx/dist/cli.mjs');
@@ -230,11 +231,13 @@ describe.skipIf(!url)(
     const replaceCells = cellsOf('replace');
     const replaceAuth = () => authFor(replaceCells);
 
-    beforeAll(() => {
+    const createDatabase = useDisposableDatabase();
+    beforeAll(async () => {
       const parsed = new URL(url!);
       if (parsed.hostname !== '127.0.0.1' || parsed.pathname !== '/queue_replace_test') {
         throw new Error('This destructive fixture requires the Docker test runner database');
       }
+      url = await createDatabase(url);
       db = new PrismaClient({ adapter: createPrismaPgAdapter(url) });
     });
 

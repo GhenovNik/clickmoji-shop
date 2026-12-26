@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
+import { cleanUp } from '@/test/disposable-cleanup';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 
@@ -83,7 +85,9 @@ describe.skipIf(!url)('category order on PostgreSQL', () => {
     return pending;
   }
 
+  const createDatabase = useDisposableDatabase();
   beforeAll(async () => {
+    vi.stubEnv('INTEGRATION_DATABASE_URL', await createDatabase(url));
     ({ prisma: db } = (await import('@/lib/prisma')) as unknown as { prisma: PrismaClient });
     const { _min, _max } = await db.category.aggregate({
       _min: { order: true },
@@ -96,9 +100,10 @@ describe.skipIf(!url)('category order on PostgreSQL', () => {
     await db.category.deleteMany({ where: { name: { endsWith: tag } } });
   });
   afterAll(async () => {
-    if (!db) return;
-    await db.category.deleteMany({ where: { name: { endsWith: tag } } });
-    await db.$disconnect();
+    await cleanUp({
+      category: () => db?.category.deleteMany({ where: { name: { endsWith: tag } } }),
+      db: () => db?.$disconnect(),
+    });
   });
 
   it('keeps both orders and names when the position and the name are taken', async () => {

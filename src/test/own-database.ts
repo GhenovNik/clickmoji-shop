@@ -1,34 +1,42 @@
 import { randomUUID } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import pg from 'pg';
-import { vi } from 'vitest';
-import { cleanUp } from './disposable-cleanup';
+import { afterAll, vi } from 'vitest';
+import { cleanUp, withCleanup } from './disposable-cleanup';
 import { disposableDatabases } from './disposable-databases';
 
 /**
- * A database for one test file: a copy of the migrated one that INTEGRATION_DATABASE_URL names, so
- * nothing in that one is changed or removed. The user needs CREATEDB, and nobody may be connected to
- * the copied database at that moment. Call `remove` in `afterAll`: it also runs after a setup that
- * broke half way, and removes the copy only when its creation was confirmed.
+ * A database for one test file. The default copies a migrated template with no open connections;
+ * fresh fixtures use only the server and start from template0. Both need CREATEDB. Register
+ * `remove` in `afterAll` before setup: it drops only databases whose creation was confirmed.
  */
-export function ownDatabase() {
+export function ownDatabase(mode: 'copy' | 'fresh' = 'copy') {
   let server: pg.Client | undefined;
   const databases = disposableDatabases(
     { query: (sql) => server!.query(sql) },
-    `own_variants_${randomUUID().slice(0, 8)}`
+    `own_fixture_${randomUUID().slice(0, 8)}`
   );
   return {
-    /** The address of the copy, which the application uses from now on. */
-    async create(): Promise<string> {
-      const address = new URL(process.env.INTEGRATION_DATABASE_URL!);
+    /** The address of our database, which the application uses from now on. */
+    async create(source = process.env.INTEGRATION_DATABASE_URL!): Promise<string> {
+      const address = new URL(source);
       const template = address.pathname.slice(1);
-      if (address.hostname !== '127.0.0.1' || !/^[a-z0-9_]+_test$/.test(template)) {
+      // Do not let connection options redirect pg away from the confirmed database.
+      if (
+        address.hostname !== '127.0.0.1' ||
+        !['postgres:', 'postgresql:'].includes(address.protocol) ||
+        (address.search && address.search !== '?schema=public') ||
+        !/^(?:[a-z0-9_]+_test|age1919_race)$/.test(template)
+      ) {
         throw new Error('INTEGRATION_DATABASE_URL must name a *_test database on 127.0.0.1');
       }
       address.pathname = '/postgres';
       const client = new pg.Client({ connectionString: address.href });
       await client.connect();
       server = client;
-      address.pathname = `/${await databases.create(template)}`;
+      address.pathname = `/${await databases.create(mode === 'fresh' ? 'template0' : template)}`;
+      if (mode === 'fresh') await migrateEmptyDatabase(address.href);
       vi.stubEnv('DATABASE_URL', address.href);
       return address.href;
     },
@@ -36,11 +44,36 @@ export function ownDatabase() {
     remove: (steps: Record<string, () => unknown>) =>
       cleanUp({
         ...steps,
-        'the client of the application': async () =>
-          (await import('@/lib/prisma')).prisma.$disconnect(),
+        // Never initialize the lazy application client during a failed setup.
+        'the client of the application': () =>
+          (globalThis as { prisma?: { $disconnect(): Promise<void> } }).prisma?.$disconnect(),
         'the database': () => databases.removeAll(),
         'the client of the server': () => server?.end(),
         'the environment': () => vi.unstubAllEnvs(),
       }),
   };
+}
+
+// A reset must not inherit any rows. Like family-tables, apply the checked-in migrations in
+// order: cloning an already migrated database would also copy its old AI budget identity.
+async function migrateEmptyDatabase(connectionString: string) {
+  const client = new pg.Client({ connectionString });
+  await client.connect();
+  const migrate = async () => {
+    const root = join(process.cwd(), 'prisma/migrations');
+    const migrations = readdirSync(root)
+      .filter((name) => /^\d+_/.test(name))
+      .sort();
+    for (const name of migrations) {
+      await client.query(readFileSync(join(root, name, 'migration.sql'), 'utf8'));
+    }
+  };
+  await withCleanup(migrate, { connection: () => client.end() });
+}
+
+/** Register teardown before setup starts. Only the returned database may be reset wholesale. */
+export function useDisposableDatabase() {
+  const database = ownDatabase('fresh');
+  afterAll(() => database.remove({}), 60_000);
+  return database.create;
 }

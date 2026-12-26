@@ -1,4 +1,5 @@
-import { PrismaClient } from '@prisma/client';
+import { withCleanup } from '../../src/test/disposable-cleanup';
+import { PrismaClient } from '../../src/test/playwright-prisma';
 import { expect, test } from '@playwright/test';
 import { createPrismaPgAdapter } from '../../src/lib/prisma-adapter';
 import { mockModalAdmin } from './fixtures/modal-footer';
@@ -20,8 +21,12 @@ test('an open product form preserves a label saved in another tab', async ({ pag
   const url = requireModalFooterDatabaseUrl(process.env[MODAL_FOOTER_DB_ENV]);
   const db = new PrismaClient({ adapter: createPrismaPgAdapter(url) });
   const read = () => db.product.findUniqueOrThrow({ where: { id } });
-  try {
-    await db.category.create({ data: { id, name, nameEn: name, emoji: '🍐', order: 1908 } });
+  const categories: string[] = [];
+  const scenario = async () => {
+    const category = await db.category.create({
+      data: { id, name, nameEn: name, emoji: '🍐', order: 1908 },
+    });
+    categories.push(category.id);
     await db.product.create({
       data: {
         id,
@@ -137,8 +142,9 @@ test('an open product form preserves a label saved in another tab', async ({ pag
       isCustom: false,
     });
     expect(await read()).toMatchObject({ imageUrl: null, imageTextLocale: null, isCustom: false });
-  } finally {
-    await db.category.deleteMany({ where: { id } });
-    await db.$disconnect();
-  }
+  };
+  await withCleanup(scenario, {
+    category: () => db.category.deleteMany({ where: { id: { in: categories } } }),
+    client: () => db.$disconnect(),
+  });
 });
