@@ -223,6 +223,5 @@
 ## Not localized yet
 
 - `manifest.json` and `offline.html` are static English files.
-- The landing page shows its English screenshots in Spanish.
 - Names of the default lists created for a new user are created in the user's language at that
   moment and are not translated later (they are user data afterwards).
