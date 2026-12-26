@@ -48,8 +48,10 @@ const gh = (status = 'ahead') =>
     ['pr view', merge],
     ['compare', status],
   ]);
-function ask(number: number) {
-  const { status, stdout } = spawnSync('/bin/bash', ['-c', command(number)], {
+/** `closedAt`: what the curator puts between the quotes of the second command. */
+function ask(number: number, closedAt = '') {
+  const text = command(number).replace("CLOSED_AT=''", () => `CLOSED_AT='${closedAt}'`);
+  const { status, stdout } = spawnSync('/bin/bash', ['-c', text], {
     env: {
       PATH: `${bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`,
       HOME: root,
@@ -146,45 +148,112 @@ describe('the conditions of switching own variants on', () => {
       { alias: 'clickmoji-shop.vercel.app', deploymentId: 'dpl_now' },
       { alias: 'branch.vercel.app', deploymentId: 'dpl_old' },
     ];
-    const vercel = (more: object[] = []) =>
+    const STANDARD = { ssoProtection: { deploymentType: 'all_except_custom_domains' } };
+    const vercel = (more: object[] = [], project: object = STANDARD, domains: string[] = []) =>
       tool('vercel', [
         ['/v13/deployments/', current()],
         ['until=7', page('deployments', [older])],
         ['/v7/deployments', page('deployments', [now, old, ...more], 7)],
         ['/v4/aliases', page('aliases', aliases)],
+        [
+          '/domains',
+          page(
+            'domains',
+            ['clickmoji-shop.vercel.app', ...domains].map((name) => ({ name }))
+          ),
+        ],
+        ['/v9/projects/prj_1', JSON.stringify(project)],
       ]);
-    const CLOSED = '401||';
+    const CLOSED = '302|https://vercel.com/sso-api?url=x|';
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    /** The seconds of a time as the curator writes it. */
+    const closedAt = `${minutesAgo(31).slice(0, 19)}Z`;
+    const over = new Date(Date.parse(closedAt) + HOUR / 2).toISOString();
+    const check = (time = closedAt) => ask(2, time);
     const curl = (answers: Record<string, string> = {}) =>
       tool('curl', [
         ...Object.entries(answers).map(([host, out]) => [`//${host}/`, out] as [string, string]),
         ['old', CLOSED],
-        ['branch', '302|https://vercel.com/sso-api?url=x|'],
+        ['branch', CLOSED],
       ]);
 
     it('says yes when every other address is closed, on every page of the list', () => {
       vercel([{ uid: 'dpl_bad', url: 'bad.vercel.app', readyState: 'ERROR' }]);
       curl({ 'older.vercel.app': '404||DEPLOYMENT_NOT_FOUND' });
-      expect(ask(2)).toBe('0 YES: none of 3 other addresses can be opened');
+      expect(check()).toBe(
+        `0 YES: all 3 other addresses are closed; their requests are over since ${over}`
+      );
     });
 
-    it.each(['200||', '404||', '302|https://elsewhere.test/|', '500||', '000||'])(
-      'names an address that answers %s',
-      (answer) => {
-        vercel();
-        curl({ 'older.vercel.app': answer });
-        expect(ask(2)).toBe('1 NO: can be opened: older.vercel.app');
-        curl({ 'branch.vercel.app': answer });
-        expect(ask(2)).toBe('1 NO: can be opened: branch.vercel.app');
+    it('waits thirty minutes after the last closing', () => {
+      vercel();
+      curl();
+      expect(check(minutesAgo(29).replace(/\.\d+/, ''))).toMatch(
+        /^1 NO: requests of the last closed address may run until /
+      );
+    });
+
+    it.each([
+      ['', 'no time'],
+      ['yes', 'a word'],
+      ['2026-12-01', 'a day'],
+      ['2026-12-01T10:00:00', 'no zone'],
+      ['2026-02-30T10:00:00Z', 'no such day'],
+      ['2026-12-01T25:00:00Z', 'no such hour'],
+      ['2999-12-01T10:00:00Z', 'a time to come'],
+    ])('says no for the closing time «%s»: %s', (time) => {
+      vercel();
+      curl();
+      expect(check(time)).toBe(
+        '1 NO: the time of the last closing is missing, wrong or still to come'
+      );
+    });
+
+    it.each([
+      '200||',
+      '403||',
+      '404||',
+      '302|https://elsewhere.test/|',
+      '302|https://vercel.com/sso-api.elsewhere|',
+      '500||',
+      '000||',
+      'nonsense',
+    ])('names an address that answers %s', (answer) => {
+      vercel();
+      curl({ 'older.vercel.app': answer });
+      expect(check()).toBe('1 NO: not known to be closed: older.vercel.app');
+      curl({ 'branch.vercel.app': answer });
+      expect(check()).toBe('1 NO: not known to be closed: branch.vercel.app');
+    });
+
+    it('takes a 401 for a closing only where the settings of the project protect the address', () => {
+      const NO = '1 NO: not known to be closed: branch.vercel.app';
+      curl({ 'branch.vercel.app': '401||' });
+      for (const project of [
+        {},
+        { ssoProtection: null },
+        { ssoProtection: { deploymentType: 'preview' } },
+        { ssoProtection: { deploymentType: 'something new' } },
+      ]) {
+        vercel([], project);
+        expect(check(), JSON.stringify(project)).toBe(NO);
       }
-    );
+      // Standard protection leaves the domains of the project open.
+      vercel([], STANDARD, ['branch.vercel.app']);
+      expect(check()).toBe(NO);
+      vercel();
+      expect(check()).toMatch(/^0 YES: /);
+      vercel([], { ssoProtection: { deploymentType: 'all' } }, ['branch.vercel.app']);
+      expect(check()).toMatch(/^0 YES: /);
+    });
 
     it('says no for a deployment that is being built and for an unknown answer', () => {
       curl();
       vercel([{ uid: 'dpl_new', url: 'new.vercel.app', readyState: 'BUILDING' }]);
-      expect(ask(2)).toBe('1 NO: a deployment is not finished: new.vercel.app');
+      expect(check()).toBe('1 NO: a deployment is not finished: new.vercel.app');
       vercel();
       tool('curl', []);
-      expect(ask(2)).toBe('1 NO: the deployments are unknown');
+      expect(check()).toBe('1 NO: the deployments are unknown');
       for (const answers of [
         [],
         [['/v13/', '{}']],
@@ -193,20 +262,43 @@ describe('the conditions of switching own variants on', () => {
           ['/v13/', current()],
           ['/v7/', '{"error":{}}'],
         ],
+        [
+          ['/v13/', current()],
+          ['/v7/', page('deployments', [now])],
+          ['/v4/', page('aliases', [])],
+          ['/v9/projects/prj_1', '<html>'],
+        ],
       ] as [string, string][][]) {
         tool('vercel', answers);
-        expect(ask(2)).toBe('1 NO: the deployments are unknown');
+        expect(check()).toBe('1 NO: the deployments are unknown');
       }
     });
   });
 
+  // The migrations that wait on `master` belong to other tasks; the curator starts them apart.
+  it('are followed by no step that migrates the database', () => {
+    const section = OPS.split('## Own variants: the switch and the rollback (AGE-1980)')[1];
+    expect(section.split('\n## ')[0]).not.toMatch(
+      /migrate(:| )deploy|migrate-production|workflow/i
+    );
+  });
+
+  it('give the count the time of the drain and not the present one', () => {
+    const counts = OPS.match(/check:own-variants -- --drained-at .*/g);
+    expect(counts).toHaveLength(2);
+    for (const count of counts!) expect(count).toMatch(/--drained-at <time[^>]*>$/);
+  });
+
   describe('3: the checkouts and the tools', () => {
     const ps = (...running: string[]) =>
-      tool('ps', [['command=', ['/sbin/launchd', ...running].join('\n')]]);
+      // Without `ww` a line is cut at the width of the terminal, and the name of a tool with it.
+      tool('ps', [['-axww -o command=', ['/sbin/launchd', ...running].join('\n')]]);
 
     it('says yes for a clean checkout with the merge and no running tool', () => {
       ps('node scripts/backup/run.mjs', 'vim docs/ops.md');
-      expect(ask(3)).toBe(`0 YES: the checkouts contain ${merge} and no catalogue tool is running`);
+      expect(ask(3)).toBe(
+        `0 YES: on this computer the named checkouts contain ${merge} and no known catalogue tool was seen`
+      );
     });
 
     it('says no while a tool runs or when the programs are unknown', () => {
@@ -214,6 +306,7 @@ describe('the conditions of switching own variants on', () => {
         'node /x/node_modules/.bin/tsx scripts/catalog-cleanup.ts --apply',
         'node --import tsx scripts/db-transfer.ts import-to-local',
         'bash scripts/emoji-rebuild-all.sh',
+        'node /x/node_modules/.bin/tsx prisma/seed.ts',
       ]) {
         ps(running);
         expect(ask(3)).toBe('1 NO: a catalogue tool is running');

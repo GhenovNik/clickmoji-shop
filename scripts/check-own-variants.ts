@@ -13,8 +13,9 @@ const USAGE = [
   'Counts the own variants of people. Exit code 0: there is none. Anything else: do not roll back.',
   '',
   'Options:',
-  '  --drained-at <time>  When step 2 of the rollback, the drain, was over: an ISO time with its',
-  '                       zone, for example 2026-12-25T18:30:00Z. A count before it proves nothing.',
+  '  --drained-at <time>  When the drain was over, 30 minutes after the last closing of an old',
+  '                       address: an ISO time with its zone, for example 2026-12-25T18:30:00Z.',
+  '                       A count before it proves nothing.',
   '  -h, --help           Show this help message',
 ].join('\n');
 

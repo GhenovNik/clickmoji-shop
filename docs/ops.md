@@ -2468,11 +2468,23 @@ editor deletes them, so the conditions below are about older versions and not ab
 
 ### Before switching own variants on
 
-The curator runs the four commands and records the output. They only read and print no secret. No answer, an error or any other
-output than the one named here counts as no. Conditions 1 and 2 need a signed in `vercel`, conditions 1 and 3 a signed in `gh`.
+In this order; the rollback below begins with the same steps:
 
-**Condition 1: the deployed site contains the rules of own variants, and the requests of the version before it are over.** A
-function of Vercel runs for 30 minutes at the longest, whatever its settings are.
+1. **Close everything old.** The version with own variants serves the site. Every other address of the project is protected by
+   Vercel Authentication or its deployment is removed, and every catalogue tool of an older checkout is stopped (condition 3).
+2. **Write down the time of the last closing or stop.** The change of the site to a new deployment is a closing too. Nothing in
+   Vercel tells this time later. When an address was opened again, or another one was closed later, the count starts anew: the
+   time is that of the last closing after it.
+3. **Wait 30 minutes** from that time. A function of Vercel runs for 30 minutes at the longest, whatever its settings are, so a
+   request that an old address had accepted is over then.
+4. **Run the four commands**, one after another, and record the output. After a no, begin again with step 1.
+
+From then on no old address is opened again and no tool is started from an older checkout.
+
+The commands only read and print no secret. No answer, an error or any other output than the one named here counts as no.
+Conditions 1 and 2 need a signed in `vercel`, conditions 1 and 3 a signed in `gh`.
+
+**Condition 1: the deployed site contains the rules of own variants, and the requests of the version before it are over.**
 
 ```sh
 # own variants condition 1
@@ -2509,12 +2521,19 @@ function of Vercel runs for 30 minutes at the longest, whatever its settings are
 )
 ```
 
-**Condition 2: no other deployment can be opened.** The command does not ask which database a deployment uses: every one that
-opens without a sign-in to Vercel is named, and is to be protected or removed.
+**Condition 2: no other deployment can be opened, and the last closing was at least 30 minutes ago.** Put the time of step 2
+between the quotes of the first line, with its zone, for example `2026-12-25T18:30:00Z`; without it the answer is no. The command
+cannot check that this is the time of the last closing: the curator answers for it.
+
+The command does not ask which database a deployment uses: every address that is not known to be closed is named. Closed is only
+what Vercel itself says: its [login redirect](https://vercel.com/docs/deployment-protection/methods-to-protect-deployments/vercel-authentication),
+its [error](https://vercel.com/docs/errors) `DEPLOYMENT_NOT_FOUND` or `DEPLOYMENT_DELETED`, or an answer 401 from an address that
+the protection of the project covers by its own settings. A 401 alone may come from the application and is no sign. A password, an
+allowed network or any other protection is not recognised and counts as no.
 
 ```sh
 # own variants condition 2
-node - <<'JS'
+CLOSED_AT='' node - <<'JS'
 const { execFileSync } = require('node:child_process');
 const SITE = 'clickmoji-shop.vercel.app';
 const no = (reason) => {
@@ -2534,13 +2553,19 @@ function all(path, key) {
     until = `&until=${page.pagination.next}`;
   }
 }
-const isOpen = (host) => {
+const closedAt = Date.parse(process.env.CLOSED_AT);
+const day = /^(\d{4}-\d\d-\d\d)T\d\d:\d\d(:\d\d)?(Z|[+-]\d\d:\d\d)$/.exec(process.env.CLOSED_AT)?.[1];
+const isDay = !Number.isNaN(Date.parse(day)) && new Date(day).toISOString().startsWith(day);
+if (!isDay || !(closedAt <= Date.now())) no('the time of the last closing is missing, wrong or still to come');
+const over = closedAt + 30 * 60 * 1000;
+const isOpen = (host, isCovered) => {
   // The protection of Vercel stands before the site, so this public file tells whether it is there.
   const [code, target, error] = run('curl', [
     '-s', '-o', '/dev/null', '--max-time', '20',
     '-w', '%{http_code}|%{redirect_url}|%header{x-vercel-error}', `https://${host}/robots.txt`,
   ]).trim().split('|');
-  if (code === '401' || (/^30[1278]$/.test(code) && target.startsWith('https://vercel.com/sso-api'))) return false;
+  if (code === '401') return !isCovered;
+  if (/^30[1278]$/.test(code)) return !/^https:\/\/vercel\.com\/sso-api(\?|$)/.test(target);
   return !(/^(404|410)$/.test(code) && /^DEPLOYMENT_(NOT_FOUND|DELETED)$/.test(error));
 };
 try {
@@ -2559,17 +2584,31 @@ try {
     ...aliases.map(({ alias }) => alias),
   ];
   if (hosts.some((host) => !/^[a-z0-9.-]+$/i.test(host ?? ''))) throw new Error('not a host');
-  const open = hosts.filter(isOpen);
-  if (open.length > 0) no(`can be opened: ${open.join(' ')}`);
-  console.log(`YES: none of ${hosts.length} other addresses can be opened`);
+  // Vercel Authentication of a project covers every address, or every one but the domains of the project.
+  const { ssoProtection } = api(`/v9/projects/${encodeURIComponent(current.projectId)}`);
+  const domains = all(`/v9/projects/${encodeURIComponent(current.projectId)}/domains?order=DESC`, 'domains').map(({ name }) => name);
+  const isCovered = (host) =>
+    ssoProtection?.deploymentType === 'all' ||
+    (/^(all_except_custom_domains|prod_deployment_urls_and_all_previews)$/.test(ssoProtection?.deploymentType) &&
+      !domains.includes(host));
+  const open = hosts.filter((host) => isOpen(host, isCovered(host)));
+  if (open.length > 0) no(`not known to be closed: ${open.join(' ')}`);
+  if (over > Date.now()) no(`requests of the last closed address may run until ${new Date(over).toISOString()}`);
+  console.log(`YES: all ${hosts.length} other addresses are closed; their requests are over since ${new Date(over).toISOString()}`);
 } catch {
   no('the deployments are unknown');
 }
 JS
 ```
 
-**Condition 3: the catalogue tools run from checkouts with the rules, and none of them is running.** Before the command, add to
-the line with `for` every other checkout from which tools are run, and run it on every computer that has one.
+**Condition 3: the catalogue tools run from checkouts with the rules, and none of them is running.** The curator stops the tools
+and confirms it in the record, for every computer and account from which one was ever run: no terminal, schedule or agent session
+runs a tool, and no older checkout or copy is used again. Time alone does not end a tool: one that waits for an answer can write
+hours later.
+
+The command only helps to find what was forgotten. Before it, add to the line with `for` every other checkout from which tools are
+run, and run it on every such computer. It sees one computer at one moment and knows a tool by the name of its file. It does not
+prove that no tool runs elsewhere, under another name, or from a checkout that is not in the line.
 
 ```sh
 # own variants condition 3
@@ -2584,19 +2623,19 @@ the line with `for` every other checkout from which tools are run, and run it on
     changes=$(git -C "$checkout" --no-optional-locks status --porcelain --untracked-files=all -- scripts src prisma package.json) || no "git status failed in $checkout"
     [ -z "$changes" ] || no "$checkout has local changes"
   done
-  running=$(ps -axo command=) && [ -n "$running" ] || no "the running programs are unknown"
-  if printf '%s\n' "$running" | grep -qE 'scripts/(age-|audit-|catalog-|db-|emoji-|image-locale-|localized-|repair-|report-)[^ ]*\.(ts|sh)'; then
+  running=$(ps -axww -o command=) && [ -n "$running" ] || no "the running programs are unknown"
+  if printf '%s\n' "$running" | grep -qE '(scripts/(age-|audit-|catalog-|db-|emoji-|image-locale-|localized-|repair-|report-)[^ ]*|prisma/seed)\.(ts|sh)'; then
     no "a catalogue tool is running"
   fi
-  echo "YES: the checkouts contain $merge and no catalogue tool is running"
+  echo "YES: on this computer the named checkouts contain $merge and no known catalogue tool was seen"
 )
 ```
 
 **Condition 4: there is no own variant yet.** From a clean checkout without `.env*` files and without an exported `DATABASE_URL`,
-because local values override the Production ones; the time is the one of this moment:
+because local values override the Production ones; the time is the later one of those that conditions 1 and 2 print:
 
 ```sh
-vercel env run -e production -- npm run --silent check:own-variants -- --drained-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+vercel env run -e production -- npm run --silent check:own-variants -- --drained-at <time>
 ```
 
 Yes is `Own variants: 0` and exit code 0. Another number is yes only when the record of an earlier switching on is there, with
@@ -2627,9 +2666,10 @@ roll the application back for it.
 Only in this order. When the answer to a step is not known, the site is only fixed forward.
 
 1. **The switch is off** in the deployed Production version: the check above says off.
-2. **The drain is over.** Conditions 1 and 2 above say yes for this version: the requests of the version before it are over, and
-   no deployment with the switch on can be opened. The time of the drain is the one that condition 1 prints. When a deployment had
-   to be closed for condition 2, it is not earlier than 30 minutes after the last closing.
+2. **The drain is over.** Steps 1 to 4 of "Before switching own variants on" are done for this version, with conditions 1 and 2:
+   every deployment with the switch on is closed, and 30 minutes have passed since the last closing. The same rule holds: when an
+   address was opened again or closed later, the count starts anew. The time of the drain is the later one of those that the two
+   conditions print.
 3. **No own variant is left.** From a checkout as in condition 4:
 
    ```sh
