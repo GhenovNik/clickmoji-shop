@@ -5,11 +5,14 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 // AC-10 of AGE-1980. A query of `product_variants` that names no owner shows or changes the own
-// variant of a person for somebody else. This test reads the source: every query names whose
-// variants it means itself, or stands below with the reason why it is safe. A new one fails here.
+// variant of a person for somebody else. This test reads the source: every place that reads or
+// writes variants stands in one of the two lists below. Before a new one is entered, look whose
+// variants it means: `RULED` are the places that name them, `ALLOWED` those that do not, with the
+// reason why each is safe. A new place fails here in either case.
 
 /** What makes a query safe by itself: the shared variants, those the scope sees, or one owner. */
-const RULE = /SHARED_VARIANTS|visibleVariants(Where|Sql)|createdById: userId|"createdById" = \$\{/;
+const RULE =
+  /SHARED_VARIANTS|visibleVariants(Where|Sql)|variantsOfVisibleProductsWhere|createdById: userId|"createdById" = \$\{/;
 
 type Reasons = Record<string, [count: number, reason: string]>;
 const ONE = 'variantOfItemProduct keeps or drops it: a relation to one row takes no condition';
@@ -33,6 +36,9 @@ const ALLOWED: Record<string, Reasons> = {
     findMany: [1, 'pictures only, and an own variant has none; prints counts of pictures'],
     update: [1, 'writes only where the row has a picture'],
   },
+  'scripts/lib/shopper-journey/catalogue.mjs': {
+    'relation variants': [1, 'fills the disposable database of the shopper journey'],
+  },
   'scripts/localized-pictures-backfill.ts': { 'the model itself': [1, 'a label'] },
   'src/app/api/favorites/route.ts': {
     'relation variant': [
@@ -40,10 +46,7 @@ const ALLOWED: Record<string, Reasons> = {
       'the first is the rule itself; the other two read what it lets through',
     ],
   },
-  'src/app/api/history/route.ts': {
-    findMany: [1, 'the ids come from visibleVariantProductIds'],
-    'relation variant': [1, ONE],
-  },
+  'src/app/api/history/route.ts': { 'relation variant': [1, ONE] },
   'src/app/api/lists/[listId]/items/[itemId]/route.ts': { 'relation variant': [1, ONE] },
   'src/app/api/lists/[listId]/route.ts': { 'relation variant': [1, ONE] },
   'src/app/api/products/[productId]/route.ts': { create: [1, NEW], delete: [1, FOUND] },
@@ -82,6 +85,32 @@ const ALLOWED: Record<string, Reasons> = {
   },
 };
 
+/** The places that name whose variants they mean, by the use and its number in the file. */
+const RULED: Register = {
+  'scripts/lib/import-plan-binding.ts': { findMany: 2 },
+  'src/app/api/favorites/route.ts': { findFirst: 1 },
+  'src/app/api/history/[historyId]/restore/route.ts': { findMany: 1 },
+  'src/app/api/history/route.ts': { findMany: 1 },
+  'src/app/api/lists/[listId]/items/route.ts': { findMany: 1 },
+  'src/app/api/products/[productId]/route.ts': {
+    findMany: 1,
+    updateMany: 1,
+    'relation variants': 1,
+  },
+  'src/lib/account.ts': { findMany: 1, 'relation variants': 1 },
+  'src/lib/family/lists.ts': { sql: 2 },
+  'src/lib/product-visibility.ts': { findMany: 1 },
+  'src/lib/services/catalog-cleanup.ts': { findMany: 1 },
+  'src/lib/services/catalog-image-audit.ts': { findMany: 1 },
+  'src/lib/services/catalog-image-repair.ts': { findMany: 1, updateMany: 1 },
+  'src/lib/services/catalog-inventory.ts': { findMany: 1 },
+  'src/lib/services/emoji-batch-import.ts': { findMany: 1 },
+  'src/lib/services/image-locale-membership.ts': { findMany: 1 },
+  'src/lib/services/missing-pictures-report.ts': { count: 1, 'relation variants': 1 },
+  'src/lib/services/own-variants.ts': { findFirst: 1 },
+  'src/lib/services/product-search.ts': { sql: 1, 'relation variants': 1 },
+};
+
 const MODEL = 'productVariant';
 const TABLE = /\bproduct_variants\b/;
 const RELATION = /^(variants|variant)$/;
@@ -112,9 +141,9 @@ const looksLikeQuery = (value: ts.Expression) =>
   (ts.isObjectLiteralExpression(value) &&
     value.properties.some((one) => QUERY_PART.test(one.name?.getText() ?? '')));
 
-/** Every use of the table in a source text that does not name whose variants it means. */
-export function unruledUses(file: string, text: string): string[] {
-  const found: string[] = [];
+/** Every use of the table in a source text, and whether it names whose variants it means. */
+export function variantUses(file: string, text: string): { use: string; ruled: boolean }[] {
+  const found: { use: string; ruled: boolean }[] = [];
   const visit = (node: ts.Node) => {
     if (ts.isTypeNode(node)) return;
     const model = ts.isIdentifier(node) || ts.isStringLiteral(node) ? node.text : '';
@@ -126,14 +155,15 @@ export function unruledUses(file: string, text: string): string[] {
         ts.isCallExpression(method.parent) &&
         method.parent.expression === method;
       // Anything else hands the whole model on, and nobody sees with which condition it is read.
-      if (!isCall) found.push('the model itself');
-      else if (!RULE.test(conditionOf((method.parent as ts.CallExpression).arguments[0]))) {
-        found.push(method.name.text);
+      if (!isCall) found.push({ use: 'the model itself', ruled: false });
+      else {
+        const condition = conditionOf((method.parent as ts.CallExpression).arguments[0]);
+        found.push({ use: method.name.text, ruled: RULE.test(condition) });
       }
     }
     if (ts.isTemplateExpression(node) || ts.isStringLiteralLike(node)) {
       const sql = node.getText();
-      if (TABLE.test(sql) && !RULE.test(sql)) found.push('sql');
+      if (TABLE.test(sql)) found.push({ use: 'sql', ruled: RULE.test(sql) });
     }
     if (
       (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) &&
@@ -141,7 +171,7 @@ export function unruledUses(file: string, text: string): string[] {
     ) {
       const value = ts.isPropertyAssignment(node) ? node.initializer : node.name;
       if (value.kind !== ts.SyntaxKind.FalseKeyword && (inQuery(node) || looksLikeQuery(value))) {
-        if (!RULE.test(conditionOf(value))) found.push(`relation ${nameOf(node)}`);
+        found.push({ use: `relation ${nameOf(node)}`, ruled: RULE.test(conditionOf(value)) });
       }
     }
     ts.forEachChild(node, visit);
@@ -150,10 +180,21 @@ export function unruledUses(file: string, text: string): string[] {
   return found;
 }
 
-const counted = (uses: string[]) =>
-  Object.fromEntries(
-    [...new Set(uses)].map((key) => [key, uses.filter((one) => one === key).length])
-  );
+type Uses = Record<string, number>;
+type Register = Record<string, Uses>;
+
+/** The places of these files as a register writes them: file, use, number. */
+function placesOf(files: [file: string, text: string][], ruled: boolean): Register {
+  const places: Register = {};
+  for (const [file, text] of files) {
+    for (const one of variantUses(file, text)) {
+      if (one.ruled !== ruled) continue;
+      const uses = (places[file] ??= {});
+      uses[one.use] = (uses[one.use] ?? 0) + 1;
+    }
+  }
+  return places;
+}
 
 const sources = execFileSync(
   'git',
@@ -161,20 +202,31 @@ const sources = execFileSync(
   { encoding: 'utf8' }
 )
   .split('\n')
-  .filter((file) => /\.(ts|tsx|mts|mjs|js)$/.test(file))
-  // Tests, and the runners of database tests, build their own disposable rows.
-  .filter((file) => !/\.test\.tsx?$|^src\/test\/|^scripts\/test-|shopper-journey/.test(file));
+  .filter((file) => /\.[cm]?[jt]sx?$/.test(file))
+  // Tests build their own disposable rows. Their runners and the shopper journey are not left out.
+  .filter((file) => !/\.test\.tsx?$|^src\/test\//.test(file));
 
 describe('every query of the variants names whose variants it means (AC-10)', () => {
+  const files = sources.map((file): [string, string] => [file, readFileSync(file, 'utf8')]);
+
   it('finds no query without the rule outside the list of reasons', () => {
-    const found = sources
-      .map((file) => [file, counted(unruledUses(file, readFileSync(file, 'utf8')))] as const)
-      .filter(([, uses]) => Object.keys(uses).length > 0);
     const allowed = Object.entries(ALLOWED).map(([file, reasons]) => [
       file,
       Object.fromEntries(Object.entries(reasons).map(([key, [count]]) => [key, count])),
     ]);
-    expect(Object.fromEntries(found)).toEqual(Object.fromEntries(allowed));
+    expect(placesOf(files, false)).toEqual(Object.fromEntries(allowed));
+  });
+
+  it('finds no place that follows the rule outside its list', () => {
+    expect(placesOf(files, true)).toEqual(RULED);
+  });
+
+  it('fails for a new file that follows the rule until the file is entered', () => {
+    const text = 'db.productVariant.findMany({ where: { id, ...SHARED_VARIANTS } })';
+    const more: typeof files = [...files, ['src/lib/new-reader.ts', text]];
+    expect(placesOf(more, false)).toEqual(placesOf(files, false));
+    expect(placesOf(more, true)).not.toEqual(RULED);
+    expect(placesOf(more, true)).toEqual({ ...RULED, 'src/lib/new-reader.ts': { findMany: 1 } });
   });
 
   it.each([
@@ -196,6 +248,7 @@ describe('every query of the variants names whose variants it means (AC-10)', ()
     ['db.item.findMany({ select: { variant: { select: { id: true } } } })', ['relation variant']],
     ['return { variants: markVariants(rows, id) }', []],
   ])('%s', (text, uses) => {
-    expect(unruledUses('x.ts', text)).toEqual(uses);
+    const unruled = variantUses('x.ts', text).filter(({ ruled }) => !ruled);
+    expect(unruled.map(({ use }) => use)).toEqual(uses);
   });
 });
