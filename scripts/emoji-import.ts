@@ -650,7 +650,7 @@ export async function main() {
     }
 
     if (apply && prisma) {
-      const { uploadNormalizedEmojiImage } = await import('../src/lib/services/emoji-assets');
+      const { uploadNormalizedEmojiImage } = await import('../src/lib/services/emoji-upload');
       const { UTApi } = await import('uploadthing/server');
       const utapi = new UTApi();
       const upload = async (image: Buffer, name: string) =>

@@ -310,8 +310,8 @@ against the branch SHA recorded in the log manifest.
 ## Service boundaries
 
 - Text/product automation lives in `src/lib/services/ai-products.ts`.
-- Emoji image generation and UploadThing upload orchestration live in
-  `src/lib/services/emoji-assets.ts`.
+- Emoji image generation and the steps around an upload live in `src/lib/services/emoji-assets.ts`;
+  the UploadThing upload itself lives in `src/lib/services/emoji-upload.ts`.
 - Image provider adapters (legacy Imagen, Gemini `generateContent`, OpenAI, response classification)
   live in `src/lib/services/emoji-image-adapters.ts`.
 - Provider unavailability (`EmojiProviderUnavailableError`, its classification and the allowlisted
