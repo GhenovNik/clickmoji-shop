@@ -214,11 +214,20 @@ describe('the conditions of switching own variants on', () => {
 
     it('says yes when every other address is closed, on every page of the list', () => {
       vercel([{ uid: 'dpl_bad', url: 'bad.vercel.app', readyState: 'ERROR' }]);
-      curl({ 'older.vercel.app': '404||DEPLOYMENT_NOT_FOUND' });
+      curl({ 'older.vercel.app': '404||DEPLOYMENT_NOT_FOUND', 'bad.vercel.app': CLOSED });
       expect(check()).toBe(
-        `0 YES: all 3 other addresses are closed; their requests are over since ${over}`
+        `0 YES: all 4 other addresses are closed; their requests are over since ${over}`
       );
     });
+
+    it.each(['ERROR', 'CANCELED', 'DELETED'])(
+      'asks the address of a deployment that is %s like any other',
+      (readyState) => {
+        vercel([{ uid: 'dpl_bad', url: 'bad.vercel.app', readyState }]);
+        curl({ 'older.vercel.app': CLOSED, 'bad.vercel.app': '200||' });
+        expect(check()).toBe('1 NO: not known to be closed: bad.vercel.app');
+      }
+    );
 
     it('waits thirty minutes after the last closing', () => {
       vercel();
