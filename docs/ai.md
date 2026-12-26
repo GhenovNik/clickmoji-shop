@@ -641,25 +641,37 @@ runs on the whole site.**
 4. **Recording**, one transaction by `callId`: the reservation leaves the month in which the call was taken, the cost is added, the row, the
    attempt and the draft are written, the place becomes free if this call still holds it.
 
-| End of a call to Google                                                                              | Recorded cost                   | Attempt of a personal picture |
-| ---------------------------------------------------------------------------------------------------- | ------------------------------- | ----------------------------- |
-| nothing was sent: no key, a refusal of the last question                                             | 0, `cancelled`                  | given back                    |
-| an HTTP answer 4xx or 5xx                                                                            | 0, `settled`                    | given back                    |
-| HTTP 200, with or without a usable picture                                                           | the reported usage, `settled`   | counted                       |
-| HTTP 200 without a usage report, for a blocked prompt without candidates                             | 0, `settled`                    | counted                       |
-| HTTP 200 without a usage report otherwise, a broken connection, 50 seconds passed, the function died | the full reservation, `unknown` | counted                       |
+| End of a call to Google                                                       | Recorded cost                   | Attempt of a personal picture |
+| ----------------------------------------------------------------------------- | ------------------------------- | ----------------------------- |
+| nothing was sent: no key, a refusal of the last question                      | 0, `cancelled`                  | given back                    |
+| an HTTP answer 4xx or 5xx                                                     | 0, `settled`                    | given back                    |
+| HTTP 200 whose report proves the whole cost, with or without a usable picture | the reported usage, `settled`   | counted                       |
+| HTTP 200 without any reported count, for a blocked prompt without candidates  | 0, `settled`                    | counted                       |
+| HTTP 200 otherwise, a broken connection, 50 seconds passed, the function died | the full reservation, `unknown` | counted                       |
 
 This is [Google's own table](https://ai.google.dev/gemini-api/docs/billing#am-i-charged-for-failed-requests) and holds for no other
 provider: there only a refusal for access or quota is free, and every other end costs the full reservation. Nothing is ever released by time.
 
+- **What proves a cost.** Google defines [`totalTokenCount`](https://ai.google.dev/api/generate-content#UsageMetadata) as the sum of prompt,
+  tool, candidates and thoughts. A report of a picture model proves the cost only when all of this holds:
+  - every count that is present is a safe non-negative integer; the total and a positive prompt count are present;
+  - the total equals that sum. Only then a count that is left out is 0. A lower or a higher total proves nothing;
+  - what came fits: the candidates have at least the tokens of the returned pictures (1,120 for one of `1K`), and no content has 0 tokens.
+
+  Then every part is charged at its own rate, also above the reservation. Anything else is `unknown`; nothing is estimated from a part of a
+  report. The rule is the same for all Google picture models, for an error after the answer and for a late answer. Texts keep their own rule.
+
 - **A dead function.** After its two minutes the next taking first records the dead call in full (`image_call_expired`), in a
   transaction of its own, and then takes the place.
-- **A late answer** is recorded by its own `callId`: only a higher proven cost adds the difference. It gives out no picture, gives no attempt
+- **A late answer** is recorded by its own `callId`. It first ends its call as `unknown`, if that could not be written at the timeout, and only
+  then a higher proven cost adds the difference: a late 4xx, 5xx or lower cost changes nothing. It gives out no picture, gives no attempt
   back and does not touch the place of another call.
 - **A lost answer of the database.** The step is repeated once and sees in the row whether the first try was committed. When the taking is
-  in doubt, nothing is sent and the call is cancelled. When a cost cannot be written twice, the picture is not given out, and the place expires.
+  in doubt, nothing is sent and the call is cancelled. When a cost cannot be written twice, the picture is not given out, and the place expires:
+  the full reservation is recorded then. After a timeout the late answer is still awaited and does the same earlier.
 - **A personal picture** (`options.personal`) has besides a share of the month and a number of attempts per UTC month, both read on the
-  server: `PERSONAL_EMOJI_MONTHLY_BUDGET_USD` (6 when not set) and `PERSONAL_EMOJI_ATTEMPTS_PER_MONTH` (10 when not set). A malformed value refuses
+  server: `PERSONAL_EMOJI_MONTHLY_BUDGET_USD` (6 when not set) and `PERSONAL_EMOJI_ATTEMPTS_PER_MONTH` (10 when not set). The number of attempts
+  is a plain integer up to 9007199254740991, the largest that is held exactly. A malformed value refuses
   every personal picture, 0 switches them off. The picture is stored as the one draft of the person for 24 hours, in the transaction that
   records its cost. An id that is known already gets `409` `ai_call_known` and pays nothing. **No route offers one yet.**
 - **Before `open`** (`acceptFrom` is empty) every picture call is answered «busy»: [ops.md](ops.md#opening-and-closing-of-picture-calls-age-2098).

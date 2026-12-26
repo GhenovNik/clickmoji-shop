@@ -186,6 +186,9 @@ export type RecordedImageAttempt = {
   aspectRatio?: string;
   outputCount?: number;
   finalImagePartsCount?: number;
+  /** Whether the answer has other content than final pictures, and whether it shows a thought. */
+  hasOtherContent?: boolean;
+  hasThought?: boolean;
   outcome: AttemptOutcome;
   /** The 4xx or 5xx that the provider answered with. Without it a failure proves nothing. */
   httpStatus?: number;
@@ -504,12 +507,10 @@ function resolveGenerateContentUsageBounds({
   counters,
   promptUpperBound,
   maxOutputTokens,
-  minCandidatesTokens = 0,
 }: {
   counters: ReturnType<typeof parseUsageMetadataCounters>;
   promptUpperBound: number;
   maxOutputTokens: number;
-  minCandidatesTokens?: number;
 }): {
   inputTokens: number;
   candidatesTokens: number;
@@ -529,15 +530,12 @@ function resolveGenerateContentUsageBounds({
       effectiveThoughts = thoughtsTokens;
     } else if (candidatesTokens === undefined && thoughtsTokens !== undefined) {
       effectiveThoughts = thoughtsTokens;
-      effectiveCandidates = Math.max(
-        minCandidatesTokens,
-        Math.max(0, maxOutputTokens - thoughtsTokens)
-      );
+      effectiveCandidates = Math.max(0, maxOutputTokens - thoughtsTokens);
     } else if (candidatesTokens !== undefined && thoughtsTokens === undefined) {
       effectiveCandidates = candidatesTokens;
       effectiveThoughts = Math.max(0, maxOutputTokens - candidatesTokens);
     } else {
-      effectiveCandidates = Math.max(minCandidatesTokens, maxOutputTokens);
+      effectiveCandidates = maxOutputTokens;
       effectiveThoughts = 0;
     }
 
@@ -550,7 +548,7 @@ function resolveGenerateContentUsageBounds({
   }
 
   let effectivePrompt = promptTokens ?? 0;
-  let effectiveCandidates = candidatesTokens ?? minCandidatesTokens;
+  let effectiveCandidates = candidatesTokens ?? 0;
   let effectiveThoughts = thoughtsTokens ?? 0;
   let remaining = Math.max(
     0,
@@ -805,45 +803,6 @@ export function estimateImageCallCeilingMicroUsd(options?: {
   return resolveImagePricingConfig(options).ceilingMicroUsd;
 }
 
-export function calculateImageAttemptCostMicroUsd(attempt: RecordedImageAttempt): bigint {
-  const config = resolveImagePricingConfig({
-    provider: attempt.provider,
-    model: attempt.model,
-    size: attempt.size,
-    quality: attempt.quality,
-    imageSize: attempt.imageSize,
-    aspectRatio: attempt.aspectRatio,
-    outputCount: attempt.outputCount,
-    maxPromptTokens: attemptInputTokenUpperBound(attempt, IMAGE_PROMPT_FRAMING_TOKEN_OVERHEAD),
-  });
-
-  const spec = config.spec;
-  const counters = parseUsageMetadataCounters(attempt.googleUsageMetadata);
-
-  if (attempt.outcome === 'rejected' && !counters.anyPositive) {
-    return ZERO_MICRO_USD;
-  }
-
-  const tokensPerImage =
-    spec.imageSizeTokens[config.imageSize ?? spec.defaultImageSize] ??
-    spec.imageSizeTokens[spec.defaultImageSize];
-  const bounds = resolveGenerateContentUsageBounds({
-    counters,
-    promptUpperBound: attemptInputTokenUpperBound(attempt, IMAGE_PROMPT_FRAMING_TOKEN_OVERHEAD),
-    maxOutputTokens: spec.maxOutputTokens,
-    minCandidatesTokens: (attempt.finalImagePartsCount ?? 0) * tokensPerImage,
-  });
-
-  return (
-    usdPerMillionToMicroUsd(bounds.inputTokens, spec.inputUsdPerMillion) +
-    usdPerMillionToMicroUsd(
-      bounds.candidatesTokens + bounds.residualTokens,
-      spec.imageOutputUsdPerMillion
-    ) +
-    usdPerMillionToMicroUsd(bounds.thoughtsTokens, spec.textOutputUsdPerMillion)
-  );
-}
-
 export type ImageCallCost =
   /** Nothing was sent. */
   | { state: 'cancelled' }
@@ -884,28 +843,41 @@ export function proveImageCallCost({
 const otherImageCost = ({ outcome }: RecordedImageAttempt) =>
   outcome === 'rejected' ? ZERO_MICRO_USD : undefined;
 
+const USAGE_COUNTS = [
+  'promptTokenCount',
+  'toolUsePromptTokenCount',
+  'candidatesTokenCount',
+  'thoughtsTokenCount',
+  'totalTokenCount',
+] as const satisfies readonly (keyof GoogleUsageMetadataLike)[];
+
 function googleImageCost(attempt: RecordedImageAttempt): bigint | undefined {
   if (attempt.outcome !== 'ok') {
     return attempt.httpStatus === undefined ? undefined : ZERO_MICRO_USD;
   }
-  const { promptTokens, candidatesTokens, totalTokens, anyPositive } = parseUsageMetadataCounters(
-    attempt.googleUsageMetadata
+  const report = attempt.googleUsageMetadata;
+  const present = USAGE_COUNTS.filter((name) => report?.[name] !== undefined);
+  if (present.length === 0) return attempt.blockedPrompt ? ZERO_MICRO_USD : undefined;
+  if (present.some((name) => safeNonNegativeInt(report?.[name]) === undefined)) return undefined;
+
+  // Google defines the total as the sum of the other four. Only when it is, a part that the report
+  // leaves out is nothing; a total that differs proves no part.
+  const [prompt, tool, candidates, thoughts, total] = USAGE_COUNTS.map(
+    (name) => safeNonNegativeInt(report?.[name]) ?? 0
   );
-  if (!anyPositive) return attempt.blockedPrompt ? ZERO_MICRO_USD : undefined;
-  if (attempt.blockedPrompt) {
-    // No output exists, so a part that the report leaves out is nothing.
-    return calculateImageAttemptCostMicroUsd({
-      ...attempt,
-      googleUsageMetadata: {
-        candidatesTokenCount: 0,
-        thoughtsTokenCount: 0,
-        ...attempt.googleUsageMetadata,
-      },
-    });
-  }
-  // A report must bound the output: its total, or the two parts that are always there.
-  if (totalTokens === undefined && (promptTokens === undefined || candidatesTokens === undefined)) {
-    return undefined;
-  }
-  return calculateImageAttemptCostMicroUsd(attempt);
+  if (prompt === 0 || total !== prompt + tool + candidates + thoughts) return undefined;
+
+  const spec = SUPPORTED_IMAGE_MODEL_SPECS[attempt.model];
+  const tokensPerImage = spec?.imageSizeTokens[attempt.imageSize ?? spec.defaultImageSize];
+  if (!tokensPerImage) return undefined;
+  // What came must be in the counts. AI Studio leaves pictures out when it shows a draft.
+  if (candidates < (attempt.finalImagePartsCount ?? 0) * tokensPerImage) return undefined;
+  if (attempt.hasOtherContent && candidates === 0) return undefined;
+  if (attempt.hasThought && candidates + thoughts === 0) return undefined;
+
+  return (
+    usdPerMillionToMicroUsd(prompt + tool, spec.inputUsdPerMillion) +
+    usdPerMillionToMicroUsd(candidates, spec.imageOutputUsdPerMillion) +
+    usdPerMillionToMicroUsd(thoughts, spec.textOutputUsdPerMillion)
+  );
 }

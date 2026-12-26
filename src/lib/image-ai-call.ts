@@ -6,6 +6,7 @@ import type { BeforeAiOperation } from '@/lib/ai-quota';
 import { runWithAiQuotaContext } from '@/lib/ai-quota-context';
 import {
   activeImageModelSelection,
+  type ImageCallCost,
   PERSONAL_IMAGE_PROMPT_TOKEN_BOUND,
   proveImageCallCost,
   resolveImagePricingConfig,
@@ -174,19 +175,20 @@ export async function runImageAiCall<T>(
   }
 
   const cost = proveImageCallCost({ recorder, finished: ended.finished });
-  if (cost.state === 'settled' && cost.costMicroUsd > pricing.ceilingMicroUsd) {
-    console.warn('image_call_above_reservation');
-  }
+  warnAboveReservation(cost, pricing.ceilingMicroUsd);
   let recorded: Awaited<ReturnType<typeof endImageCall>>;
   try {
     recorded = await endImageCall(callId, cost.state === 'cancelled' ? cost : { ...cost, draft });
   } catch {
+    if (ended.finished === 'timeout') {
+      recordLateAnswer(callId, ending, recorder, pricing.ceilingMicroUsd);
+    }
     // The step has logged its code. A picture whose cost is not written down is not given out.
     throw new MonthlyBudgetAccountingError('reconciliation_db_error');
   }
 
   if (ended.finished === 'timeout') {
-    recordLateAnswer(callId, ending, recorder);
+    recordLateAnswer(callId, ending, recorder, pricing.ceilingMicroUsd);
     throw new EmojiImageGenerationError('timeout', 'The picture call was ended after its time');
   }
   if (ended.finished === 'error') throw ended.error;
@@ -213,19 +215,32 @@ async function endWithinTime<T>(
   }
 }
 
-/** An answer that comes although the call was ended: only a proven higher cost is still added. */
+/**
+ * An answer that comes although the call was ended. First the call is ended as unknown, if that could
+ * not be written before: so a lower cost lowers nothing and gives no attempt back. Then only a proven
+ * higher cost adds its difference.
+ */
 function recordLateAnswer(
   callId: string,
   ending: Promise<unknown>,
-  recorder: Parameters<typeof proveImageCallCost>[0]['recorder']
+  recorder: Parameters<typeof proveImageCallCost>[0]['recorder'],
+  ceilingMicroUsd: bigint
 ) {
   void ending
     .then(async () => {
+      await endImageCall(callId, { state: 'unknown' });
       const cost = proveImageCallCost({ recorder, finished: 'timeout' });
+      warnAboveReservation(cost, ceilingMicroUsd);
       if (cost.state === 'settled') await endImageCall(callId, cost);
     })
     // The step has logged its code.
     .catch(() => {});
+}
+
+function warnAboveReservation(cost: ImageCallCost, ceilingMicroUsd: bigint) {
+  if (cost.state === 'settled' && cost.costMicroUsd > ceilingMicroUsd) {
+    console.warn('image_call_above_reservation');
+  }
 }
 
 function refusalResponse(refusal: Extract<Taking, { taken: false }>, locale: Locale): Response {

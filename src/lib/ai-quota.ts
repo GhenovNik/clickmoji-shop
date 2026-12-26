@@ -34,7 +34,7 @@ import { textAiErrorCode } from '@/lib/services/text-ai-errors';
 // Limit per role, read on every request:
 // - GUEST (User.isGuest): always 0 (paid AI is off for guest accounts to prevent churn bypass)
 // - AI_DAILY_CALLS_PER_USER for USER, AI_DAILY_CALLS_PER_ADMIN for ADMIN
-// - unset, empty or not a plain non-negative integer: the default (30 / 300)
+// - unset, empty or not a plain non-negative integer that a number holds exactly: the default (30 / 300)
 // - 0: paid AI is off for that role (403, no provider call)
 // - N > 0: at most N units per UTC day (429 with Retry-After once used up)
 
@@ -53,7 +53,7 @@ export function aiDailyLimit(role: Role, isGuest = false): number {
   const isAdmin = role === 'ADMIN';
   const raw = isAdmin ? process.env.AI_DAILY_CALLS_PER_ADMIN : process.env.AI_DAILY_CALLS_PER_USER;
   const value = raw?.trim() ?? '';
-  if (/^\d+$/.test(value)) return Number(value);
+  if (/^\d+$/.test(value) && Number.isSafeInteger(Number(value))) return Number(value);
   return isAdmin ? AI_DAILY_CALLS_DEFAULTS.ADMIN : AI_DAILY_CALLS_DEFAULTS.USER;
 }
 
@@ -89,7 +89,7 @@ export async function reserveAiCall({
     VALUES (${userId}, ${windowStart}, 1, NOW())
     ON CONFLICT ("userId", "windowStart") DO UPDATE
       SET "count" = ai_usage_counters."count" + 1, "updatedAt" = NOW()
-      WHERE ai_usage_counters."count" < ${limit}
+      WHERE ai_usage_counters."count" < ${limit}::bigint
     RETURNING "count"`;
 
   if (rows.length === 0) return { allowed: false, limit, resetAt };

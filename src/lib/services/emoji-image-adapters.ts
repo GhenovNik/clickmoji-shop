@@ -205,6 +205,8 @@ async function callProviderSdk<T>(
     openaiUsage?: OpenAI.Images.ImagesResponse['usage'];
     outputCount?: number;
     finalImagePartsCount?: number;
+    hasOtherContent?: boolean;
+    hasThought?: boolean;
     blockedPrompt?: boolean;
   }
 ): Promise<T> {
@@ -358,13 +360,14 @@ async function generateWithGoogleGenerateContent({
         },
       }),
     (res) => {
-      const parts = res?.candidates?.[0]?.content?.parts ?? [];
-      const finalImagePartsCount = parts.filter(
-        (part) => part?.inlineData && part.thought !== true
-      ).length;
+      const parts = (res?.candidates ?? []).flatMap((candidate) => candidate?.content?.parts ?? []);
+      const answer = parts.filter((part) => part?.thought !== true);
+      const images = answer.filter((part) => part?.inlineData);
       return {
         googleUsageMetadata: res?.usageMetadata,
-        finalImagePartsCount,
+        finalImagePartsCount: images.length,
+        hasOtherContent: answer.length > images.length,
+        hasThought: parts.length > answer.length,
         blockedPrompt: !res?.candidates?.length && !!res?.promptFeedback?.blockReason,
       };
     }

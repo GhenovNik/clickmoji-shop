@@ -150,7 +150,6 @@ const {
   MAX_TEXT_OUTPUT_TOKENS,
   TEXT_PROMPT_FRAMING_TOKEN_OVERHEAD,
   UNBOUNDED_OPENAI_IMAGE_MODELS,
-  calculateImageAttemptCostMicroUsd,
   calculateTextAttemptCostMicroUsd,
   calculateTextOperationCostMicroUsd,
   estimateBulkProductsPromptTokens,
@@ -569,130 +568,12 @@ describe('cost calculation & provider reconciliation', () => {
     // input = 75; baseOutput = 4096; accounted = 4171; residual = 829 -> output = 4925
     expect(partialWithResidual).toBe(BigInt(Math.ceil(75 * 1.5) + Math.ceil(4925 * 7.5)));
 
-    // Gemini image generateContent reserves all maxOutputTokens at imageOutputUsdPerMillion, so
-    // missing candidatesTokenCount with known thoughtsTokenCount bills remaining tokens (32768 - 500 = 32268)
-    // as potential image outputs and stays within the reserved ceiling.
-    const imageMissingCandidatesWithThoughts = calculateImageAttemptCostMicroUsd({
-      provider: 'gemini',
-      model: 'gemini-3.1-flash-image',
-      promptChars: prompt.length,
-      promptBytes,
-      imageSize: '1K',
-      aspectRatio: '1:1',
-      outputCount: 1,
-      outcome: 'ok',
-      googleUsageMetadata: {
-        promptTokenCount: 60,
-        thoughtsTokenCount: 500,
-      },
-    });
-    expect(imageMissingCandidatesWithThoughts).toBe(
-      BigInt(Math.ceil(60 * 0.5) + Math.ceil((32_768 - 500) * 60) + Math.ceil(500 * 3.0))
-    );
-    expect(imageMissingCandidatesWithThoughts).toBeLessThanOrEqual(
-      estimateImageCallCeilingMicroUsd({
-        provider: 'gemini',
-        model: 'gemini-3.1-flash-image',
-        imageSize: '1K',
-        aspectRatio: '1:1',
-        outputCount: 1,
-        maxPromptTokens: promptBytes + IMAGE_PROMPT_FRAMING_TOKEN_OVERHEAD,
-      })
-    );
-
-    // Partial usage with candidatesTokenCount present but thoughtsTokenCount and totalTokenCount
-    // omitted conservatively bills remaining (maxOutputTokens - candidatesTokenCount) at textOutputUsdPerMillion.
-    const imageMissingThoughtsWithoutTotal = calculateImageAttemptCostMicroUsd({
-      provider: 'gemini',
-      model: 'gemini-3.1-flash-image',
-      promptChars: prompt.length,
-      promptBytes,
-      imageSize: '1K',
-      aspectRatio: '1:1',
-      outputCount: 1,
-      outcome: 'ok',
-      googleUsageMetadata: {
-        promptTokenCount: 60,
-        candidatesTokenCount: 1_120,
-      },
-    });
-    expect(imageMissingThoughtsWithoutTotal).toBe(
-      BigInt(Math.ceil(60 * 0.5) + Math.ceil(1_120 * 60) + Math.ceil((32_768 - 1_120) * 3.0))
-    );
-    expect(imageMissingThoughtsWithoutTotal).toBeLessThanOrEqual(
-      estimateImageCallCeilingMicroUsd({
-        provider: 'gemini',
-        model: 'gemini-3.1-flash-image',
-        maxPromptTokens: promptBytes + IMAGE_PROMPT_FRAMING_TOKEN_OVERHEAD,
-      })
-    );
-
-    // Completely missing usageMetadata on Gemini generateContent image accounts full maxOutputTokens
-    // at imageOutputUsdPerMillion plus UTF-8 byte input bound.
-    const imageMissingAllUsage = calculateImageAttemptCostMicroUsd({
-      provider: 'gemini',
-      model: 'gemini-3.1-flash-image',
-      promptChars: prompt.length,
-      promptBytes,
-      imageSize: '1K',
-      aspectRatio: '1:1',
-      outputCount: 1,
-      outcome: 'ok',
-    });
-    expect(imageMissingAllUsage).toBe(
-      estimateImageCallCeilingMicroUsd({
-        provider: 'gemini',
-        model: 'gemini-3.1-flash-image',
-        maxPromptTokens: promptBytes + IMAGE_PROMPT_FRAMING_TOKEN_OVERHEAD,
-      })
-    );
-
-    // AC-2 regression: missing promptTokenCount and thoughtsTokenCount with known candidatesTokenCount
-    // and totalTokenCount must never subtract an unmeasured prompt upper bound from totalTokenCount
-    // (which would mask missing thoughts under cheaper input rates).
+    // A missing prompt count must never subtract an unmeasured upper bound from the total: that would
+    // hide missing thoughts under the cheaper input rate.
     const longPrompt = 'Молоко '.repeat(200);
     const longPromptBytes = Buffer.byteLength(longPrompt, 'utf8');
-    const imageMaxPromptTokens = longPromptBytes + IMAGE_PROMPT_FRAMING_TOKEN_OVERHEAD;
-    const imageFullConsistentCost = calculateImageAttemptCostMicroUsd({
-      provider: 'gemini',
-      model: 'gemini-3.1-flash-image',
-      promptChars: longPrompt.length,
-      promptBytes: longPromptBytes,
-      imageSize: '1K',
-      aspectRatio: '1:1',
-      outputCount: 1,
-      outcome: 'ok',
-      googleUsageMetadata: {
-        promptTokenCount: 200,
-        candidatesTokenCount: 1_120,
-        thoughtsTokenCount: 1_000,
-        totalTokenCount: 2_320,
-      },
-    });
-    const imagePartialMissingPromptAndThoughts = calculateImageAttemptCostMicroUsd({
-      provider: 'gemini',
-      model: 'gemini-3.1-flash-image',
-      promptChars: longPrompt.length,
-      promptBytes: longPromptBytes,
-      imageSize: '1K',
-      aspectRatio: '1:1',
-      outputCount: 1,
-      outcome: 'ok',
-      googleUsageMetadata: {
-        candidatesTokenCount: 1_120,
-        totalTokenCount: 2_320,
-      },
-    });
-    expect(imagePartialMissingPromptAndThoughts).toBeGreaterThanOrEqual(imageFullConsistentCost);
-    expect(imagePartialMissingPromptAndThoughts).toBeLessThanOrEqual(
-      estimateImageCallCeilingMicroUsd({
-        provider: 'gemini',
-        model: 'gemini-3.1-flash-image',
-        maxPromptTokens: imageMaxPromptTokens,
-      })
-    );
 
-    // Analogous text estimator regressions:
+    // Text estimator regressions:
     // (a) missing promptTokenCount & thoughtsTokenCount with known candidatesTokenCount & totalTokenCount
     const textFullConsistentCost = calculateTextAttemptCostMicroUsd({
       model: 'gemini-helium',

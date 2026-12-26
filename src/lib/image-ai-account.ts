@@ -81,12 +81,14 @@ function accounting<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Prom
 
 /** The two settings of personal pictures; null when one of them cannot be read. */
 function personalLimits(): { attempts: number; shareMicroUsd: bigint } | null {
-  const attempts = process.env[PERSONAL_EMOJI_ATTEMPTS_PER_MONTH_ENV]?.trim() ?? '';
+  const text = process.env[PERSONAL_EMOJI_ATTEMPTS_PER_MONTH_ENV]?.trim() ?? '';
+  const attempts = text === '' ? DEFAULT_PERSONAL_ATTEMPTS : Number(text);
   const share = parseMonthlyBudgetMicroUsd(
     PERSONAL_EMOJI_MONTHLY_BUDGET_USD_ENV,
     DEFAULT_PERSONAL_SHARE_MICRO_USD
   );
-  const rejected = !/^\d*$/.test(attempts)
+  // A number that is not held exactly would be another limit, or none at all.
+  const rejected = !(/^\d*$/.test(text) && Number.isSafeInteger(attempts))
     ? PERSONAL_EMOJI_ATTEMPTS_PER_MONTH_ENV
     : !share.ok
       ? PERSONAL_EMOJI_MONTHLY_BUDGET_USD_ENV
@@ -95,10 +97,7 @@ function personalLimits(): { attempts: number; shareMicroUsd: bigint } | null {
     console.error('Personal pictures configuration rejected:', { env: rejected });
     return null;
   }
-  return {
-    attempts: attempts === '' ? DEFAULT_PERSONAL_ATTEMPTS : Number(attempts),
-    shareMicroUsd: share.limitMicroUsd,
-  };
+  return { attempts, shareMicroUsd: share.limitMicroUsd };
 }
 
 /**
