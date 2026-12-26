@@ -32,14 +32,23 @@ const git = (...args: string[]) => {
   expect(run.status, run.stderr).toBe(0);
   return run.stdout.trim();
 };
+/** What a tool that does not simply print and succeed does; `status` is an exit code or a signal. */
+type Failure = { stdout?: string; stderr?: string; status: number | 'TERM' | 'when stopped' };
 /** `answers`: the output for the first pattern that the arguments match; no match is a failure. */
-function tool(name: string, answers: [pattern: string, output: string][]) {
-  const cases = answers.map(
-    ([pattern, output]) => `*'${pattern}'*) cat <<'END'\n${output}\nEND\n;;`
-  );
+function tool(name: string, answers: [pattern: string, output: string | Failure][]) {
+  const cases = answers.map(([pattern, output]) => {
+    if (typeof output === 'string') return `*'${pattern}'*) cat <<'END'\n${output}\nEND\n;;`;
+    const { stdout = '', stderr = '', status } = output;
+    if (status === 'when stopped') {
+      // Answers, does not end, and when it is told to stop ends as if by itself.
+      return `*'${pattern}'*) trap 'exit 1' TERM; printf %s '${stderr}' >&2; while :; do sleep 0.05; done ;;`;
+    }
+    const end = status === 'TERM' ? 'kill -TERM $$' : `exit ${status}`;
+    return `*'${pattern}'*) printf %s '${stdout}'; printf %s '${stderr}' >&2; ${end} ;;`;
+  });
   writeFileSync(
     path.join(bin, name),
-    `#!/bin/sh\ncase "$*" in\n${cases.join('\n')}\n*) exit 1 ;;\nesac\n`,
+    `#!/bin/sh\necho "$*" >> '${path.join(root, `${name}.calls`)}'\ncase "$*" in\n${cases.join('\n')}\n*) exit 1 ;;\nesac\n`,
     { mode: 0o755 }
   );
 }
@@ -49,8 +58,8 @@ const gh = (status = 'ahead') =>
     ['compare', status],
   ]);
 /** `closedAt`: what the curator puts between the quotes of the second command. */
-function ask(number: number, closedAt = '') {
-  const text = command(number).replace("CLOSED_AT=''", () => `CLOSED_AT='${closedAt}'`);
+function ask(number: number, closedAt = '', edit = (text: string) => text) {
+  const text = edit(command(number)).replace("CLOSED_AT=''", () => `CLOSED_AT='${closedAt}'`);
   const { status, stdout } = spawnSync('/bin/bash', ['-c', text], {
     env: {
       PATH: `${bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`,
@@ -58,6 +67,8 @@ function ask(number: number, closedAt = '') {
       NODE_ENV: 'test',
     },
     encoding: 'utf8',
+    // A command without an end is a failure of the test and not a wait.
+    timeout: 20_000,
   });
   return `${status} ${stdout.trim()}`;
 }
@@ -81,6 +92,7 @@ describe('the conditions of switching own variants on', () => {
   const current = (rest: object = {}) =>
     JSON.stringify({
       id: 'dpl_now',
+      url: 'now.vercel.app',
       projectId: 'prj_1',
       readyState: 'READY',
       target: 'production',
@@ -139,8 +151,18 @@ describe('the conditions of switching own variants on', () => {
   });
 
   describe('2: the other deployments', () => {
-    const page = (key: string, rows: object[], next: number | null = null) =>
-      JSON.stringify({ [key]: rows, pagination: { count: rows.length, next } });
+    /** What the real rows say twice or in every list; a case can say it otherwise. */
+    const common = (row: Record<string, unknown>) => ({
+      projectId: 'prj_1',
+      ...('uid' in row && { id: row.uid, state: row.readyState }),
+      ...('deploymentId' in row && { deployment: { id: row.deploymentId } }),
+      ...row,
+    });
+    const page = (key: string, rows: unknown[], next: unknown = null, more: object = {}) =>
+      JSON.stringify({
+        [key]: rows.map((row) => (row && typeof row === 'object' ? common({ ...row }) : row)),
+        pagination: { count: rows.length, next, ...more },
+      });
     const old = { uid: 'dpl_old', url: 'old.vercel.app', readyState: 'READY' };
     const older = { uid: 'dpl_older', url: 'older.vercel.app', readyState: 'READY' };
     const now = { uid: 'dpl_now', url: 'now.vercel.app', readyState: 'READY' };
@@ -149,8 +171,16 @@ describe('the conditions of switching own variants on', () => {
       { alias: 'branch.vercel.app', deploymentId: 'dpl_old' },
     ];
     const STANDARD = { ssoProtection: { deploymentType: 'all_except_custom_domains' } };
-    const vercel = (more: object[] = [], project: object = STANDARD, domains: string[] = []) =>
+    const SITE = { name: 'clickmoji-shop.vercel.app' };
+    const project = (its: object) => JSON.stringify({ id: 'prj_1', ...STANDARD, ...its });
+    const vercel = (
+      more: object[] = [],
+      project: object = STANDARD,
+      domains: string[] = [],
+      byId: [string, string | Failure][] = []
+    ) =>
       tool('vercel', [
+        ...byId,
         ['/v13/deployments/', current()],
         ['until=7', page('deployments', [older])],
         ['/v7/deployments', page('deployments', [now, old, ...more], 7)],
@@ -162,28 +192,42 @@ describe('the conditions of switching own variants on', () => {
             ['clickmoji-shop.vercel.app', ...domains].map((name) => ({ name }))
           ),
         ],
-        ['/v9/projects/prj_1', JSON.stringify(project)],
+        ['/v9/projects/prj_1', JSON.stringify({ id: 'prj_1', ...project })],
       ]);
+    const UNKNOWN = '1 NO: the deployments are unknown';
     const CLOSED = '302|https://vercel.com/sso-api?url=x|';
     const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
     /** The seconds of a time as the curator writes it. */
     const closedAt = `${minutesAgo(31).slice(0, 19)}Z`;
     const over = new Date(Date.parse(closedAt) + HOUR / 2).toISOString();
-    const check = (time = closedAt) => ask(2, time);
+    const check = (time = closedAt, edit?: (text: string) => string) => ask(2, time, edit);
+    /** Like the real one, without a line break at the end. */
     const curl = (answers: Record<string, string> = {}) =>
-      tool('curl', [
-        ...Object.entries(answers).map(([host, out]) => [`//${host}/`, out] as [string, string]),
-        ['old', CLOSED],
-        ['branch', CLOSED],
-      ]);
+      tool(
+        'curl',
+        [
+          ...Object.entries(answers).map(([host, out]) => [`//${host}/`, out]),
+          ['old', CLOSED],
+          ['branch', CLOSED],
+        ].map(([pattern, stdout]) => [pattern, { stdout, status: 0 }])
+      );
 
     it('says yes when every other address is closed, on every page of the list', () => {
       vercel([{ uid: 'dpl_bad', url: 'bad.vercel.app', readyState: 'ERROR' }]);
-      curl({ 'older.vercel.app': '404||DEPLOYMENT_NOT_FOUND' });
+      curl({ 'older.vercel.app': '404||DEPLOYMENT_NOT_FOUND', 'bad.vercel.app': CLOSED });
       expect(check()).toBe(
-        `0 YES: all 3 other addresses are closed; their requests are over since ${over}`
+        `0 YES: all 4 other addresses are closed; their requests are over since ${over}`
       );
     });
+
+    it.each(['ERROR', 'CANCELED', 'DELETED'])(
+      'asks the address of a deployment that is %s like any other',
+      (readyState) => {
+        vercel([{ uid: 'dpl_bad', url: 'bad.vercel.app', readyState }]);
+        curl({ 'older.vercel.app': CLOSED, 'bad.vercel.app': '200||' });
+        expect(check()).toBe('1 NO: not known to be closed: bad.vercel.app');
+      }
+    );
 
     it('waits thirty minutes after the last closing', () => {
       vercel();
@@ -218,6 +262,22 @@ describe('the conditions of switching own variants on', () => {
       '500||',
       '000||',
       'nonsense',
+      '',
+      // Every field in its place, and nothing beside or around it.
+      '302|https://vercel.com/sso-api?url=x',
+      '302|https://vercel.com/sso-api?url=x||',
+      '302|https://vercel.com/sso-api?url=x|GONE',
+      '302|https://vercel.com/sso-api?url=x |',
+      '401|',
+      '401|||',
+      '401|https://elsewhere.test/|',
+      '401||GONE',
+      '404||DEPLOYMENT_NOT_FOUND|',
+      '404|https://elsewhere.test/|DEPLOYMENT_NOT_FOUND',
+      '410|https://elsewhere.test/|DEPLOYMENT_DELETED',
+      '404||DEPLOYMENT_NOT_FOUND ',
+      ' 404||DEPLOYMENT_NOT_FOUND',
+      '404||DEPLOYMENT_NOT_FOUND\n',
     ])('names an address that answers %s', (answer) => {
       vercel();
       curl({ 'older.vercel.app': answer });
@@ -245,6 +305,339 @@ describe('the conditions of switching own variants on', () => {
       expect(check()).toMatch(/^0 YES: /);
       vercel([], { ssoProtection: { deploymentType: 'all' } }, ['branch.vercel.app']);
       expect(check()).toMatch(/^0 YES: /);
+    });
+
+    describe('an address that answers 410 GONE', () => {
+      // The answers of `vercel api /v13/deployments/<id> --raw`, as Vercel CLI 54.4.1 gives them.
+      const HINT =
+        '<claude-code-hint v="1" type="plugin" value="vercel@claude-plugins-official" />';
+      const NOT_FOUND = '\nError: Deployment not found (404)\n';
+      const removed: Failure = { stderr: NOT_FOUND, status: 1 };
+      const GONE = '410||GONE';
+      const NO = '1 NO: not known to be closed: branch.vercel.app';
+      /** The space ends the id: `dpl_old` is not `dpl_older`. */
+      const about = (id: string, answer: string | Failure): [string, string | Failure] => [
+        `/v13/deployments/${id} `,
+        answer,
+      ];
+
+      it.each([
+        ['alias', 'branch.vercel.app', 'dpl_old'],
+        ['deployment', 'older.vercel.app', 'dpl_older'],
+      ])('is closed when the deployment of this %s is not found', (_, host, id) => {
+        curl({ 'older.vercel.app': CLOSED, [host]: GONE });
+        for (const stderr of [NOT_FOUND, `${HINT}${NOT_FOUND}`, `${HINT}\n${NOT_FOUND}`]) {
+          vercel([], STANDARD, [], [about(id, { stderr, status: 1 })]);
+          expect(check(), stderr).toMatch(/^0 YES: all 3 other addresses are closed/);
+        }
+        // Another deployment that is not found says nothing about this one.
+        const other = id === 'dpl_old' ? 'dpl_older' : 'dpl_old';
+        vercel([], STANDARD, [], [about(other, removed)]);
+        expect(check()).toBe(`1 NO: not known to be closed: ${host}`);
+      });
+
+      it.each<[string, string | Failure]>([
+        ['the deployment exists', JSON.stringify({ id: 'dpl_old' })],
+        ['no network', { stderr: '\nError: request to https://x failed, reason: \n', status: 1 }],
+        ['401', { stderr: '\nError: Not authorized (401)\n', status: 1 }],
+        ['403', { stderr: '\nError: Not authorized (403)\n', status: 1 }],
+        ['429', { stderr: '\nError: Too many requests (429)\n', status: 1 }],
+        ['500', { stderr: '\nError: Internal server error (500)\n', status: 1 }],
+        ['another 404', { stderr: '\nError: Project not found (404)\n', status: 1 }],
+        ['a longer text', { stderr: `\nError: x${NOT_FOUND}`, status: 1 }],
+        ['the text inside a line', { stderr: `x ${NOT_FOUND.trim()} x`, status: 1 }],
+        ['the text after a tab', { stderr: `\t${NOT_FOUND.trim()}\n`, status: 1 }],
+        ['the text before a carriage return', { stderr: `${NOT_FOUND.trim()}\r\n`, status: 1 }],
+        ['only the hint', { stderr: `${HINT}\n`, status: 1 }],
+        ['no text', { status: 1 }],
+        ['a stop before the end', { stderr: NOT_FOUND, status: 'TERM' }],
+        ['another exit code', { stderr: NOT_FOUND, status: 2 }],
+        ['a success', { stderr: NOT_FOUND, status: 0 }],
+        ['an output', { stdout: '{}', stderr: NOT_FOUND, status: 1 }],
+        ['the text on stdout', { stdout: NOT_FOUND, status: 1 }],
+      ])('is not closed when the question about the deployment ends with: %s', (_, answer) => {
+        curl({ 'older.vercel.app': CLOSED, 'branch.vercel.app': GONE });
+        vercel([], STANDARD, [], [about('dpl_old', answer)]);
+        expect(check()).toBe(NO);
+      });
+
+      it.each([
+        undefined,
+        null,
+        '',
+        'dpl_',
+        'old',
+        'dpl_old/x',
+        'dpl_old?x=1',
+        'x dpl_old',
+        'prj_1',
+      ])(
+        'is not closed when the id is %j, though Vercel finds no such deployment',
+        (deploymentId) => {
+          curl({ 'older.vercel.app': CLOSED, 'gone.vercel.app': GONE });
+          const rows = [...aliases, { alias: 'gone.vercel.app', deploymentId }];
+          const site = about('clickmoji-shop.vercel.app', current());
+          const list: [string, string] = ['/v4/aliases', page('aliases', rows)];
+          vercel([], STANDARD, [], [site, ['/v13/deployments/', removed], list]);
+          expect(check()).toBe(UNKNOWN);
+        }
+      );
+
+      it.each([
+        '404||GONE',
+        '200||GONE',
+        '500||GONE',
+        '410||',
+        '410||OTHER',
+        '410||GONE_X',
+        '410|GONE|',
+        '410||GONE|',
+        '410||GONE ',
+        '410|https://elsewhere.test/|GONE',
+      ])('is the only one that is asked about: %s stays open', (answer) => {
+        curl({ 'older.vercel.app': CLOSED, 'branch.vercel.app': answer });
+        vercel([], STANDARD, [], [about('dpl_old', removed)]);
+        expect(check()).toBe(NO);
+      });
+
+      it.each([[['dpl_gone']], [7], [{ id: 'dpl_gone' }]])(
+        'is not closed when the id is no text but %j',
+        (id) => {
+          const site = about('clickmoji-shop.vercel.app', current());
+          const all: [string, Failure] = ['/v13/deployments/', removed];
+          curl({ 'older.vercel.app': CLOSED, 'gone.vercel.app': GONE });
+          const alias = { alias: 'gone.vercel.app', deploymentId: id };
+          vercel(
+            [],
+            STANDARD,
+            [],
+            [site, all, ['/v4/aliases', page('aliases', [...aliases, alias])]]
+          );
+          expect.soft(check(), 'alias').toBe(UNKNOWN);
+          const deployment = { uid: id, url: 'gone.vercel.app', readyState: 'READY' };
+          vercel([deployment], STANDARD, [], [site, all]);
+          expect.soft(check(), 'deployment').toBe(UNKNOWN);
+        }
+      );
+
+      it('is not closed when the time is up, though the question ends with the right answer', () => {
+        curl({ 'older.vercel.app': CLOSED, 'branch.vercel.app': GONE });
+        vercel([], STANDARD, [], [about('dpl_old', { ...removed, status: 'when stopped' })]);
+        const shorter = (text: string) => {
+          const parts = text.split('timeout: 60_000');
+          expect(parts, 'the time limit in the command').toHaveLength(2);
+          return parts.join('timeout: 1_000');
+        };
+        expect(check(closedAt, shorter)).toBe(NO);
+      });
+
+      it('is the only one that costs a question', () => {
+        const calls = path.join(root, 'vercel.calls');
+        const asked = () => readFileSync(calls, 'utf8').match(/\/v13\/deployments\/dpl_.*/g);
+        vercel([], STANDARD, [], [about('dpl_old', removed)]);
+        for (const answer of [
+          CLOSED,
+          '401||',
+          '404||DEPLOYMENT_NOT_FOUND',
+          '410||DEPLOYMENT_DELETED',
+        ]) {
+          rmSync(calls, { force: true });
+          curl({ 'older.vercel.app': CLOSED, 'branch.vercel.app': answer });
+          expect(check(), answer).toMatch(/^0 YES: /);
+          expect(asked(), answer).toBeNull();
+        }
+        curl({ 'older.vercel.app': CLOSED, 'branch.vercel.app': GONE });
+        expect(check()).toMatch(/^0 YES: /);
+        expect(asked()).toEqual(['/v13/deployments/dpl_old --raw']);
+      });
+    });
+
+    describe('an answer of another shape', () => {
+      const NEW = 'new.vercel.app';
+      const row = { uid: 'dpl_new', url: NEW, readyState: 'READY' };
+
+      it.each([[['ERROR']], [['BUILDING']], ['SOMETHING_NEW'], [undefined], [7]])(
+        'says no when the state of a deployment is %j',
+        (readyState) => {
+          curl({ 'older.vercel.app': CLOSED, [NEW]: CLOSED });
+          vercel([{ ...row, readyState }]);
+          expect(check()).toBe(`1 NO: a deployment is not finished: ${NEW}`);
+        }
+      );
+
+      it('says no when a host is no text', () => {
+        // Such a host is not found among the domains of the project, which the protection leaves open.
+        curl({ 'older.vercel.app': CLOSED, [NEW]: '401||' });
+        vercel([{ ...row, url: [NEW] }], STANDARD, [NEW]);
+        expect.soft(check(), 'deployment').toBe(UNKNOWN);
+        const list = page('aliases', [...aliases, { alias: [NEW], deploymentId: 'dpl_old' }]);
+        vercel([], STANDARD, [NEW], [['/v4/aliases', list]]);
+        expect.soft(check(), 'alias').toBe(UNKNOWN);
+      });
+
+      it.each([true, 1, {}, [[]], ' ', '\t', 'x', 'clickmoji-shop.vercel.app'])(
+        'asks an alias with the redirect %j like any other',
+        (redirect) => {
+          const alias = { alias: NEW, deploymentId: 'dpl_old', redirect };
+          vercel([], STANDARD, [], [['/v4/aliases', page('aliases', [...aliases, alias])]]);
+          for (const answer of ['200||', '308|https://clickmoji-shop.vercel.app/robots.txt|']) {
+            curl({ 'older.vercel.app': CLOSED, [NEW]: answer });
+            expect(check(), answer).toBe(`1 NO: not known to be closed: ${NEW}`);
+          }
+          curl({ 'older.vercel.app': CLOSED, [NEW]: CLOSED });
+          expect(check()).toMatch(/^0 YES: all 4 /);
+        }
+      );
+
+      it('says no when the protection or a domain of the project is no text', () => {
+        curl({ 'older.vercel.app': CLOSED, 'branch.vercel.app': '401||' });
+        vercel([], { ssoProtection: { deploymentType: ['all_except_custom_domains'] } });
+        expect.soft(check(), 'protection').toBe('1 NO: not known to be closed: branch.vercel.app');
+        const list = page('domains', [SITE, { name: ['branch.vercel.app'] }]);
+        vercel([], STANDARD, [], [['/domains', list]]);
+        expect.soft(check(), 'domain').toBe(UNKNOWN);
+      });
+
+      it.each([
+        { id: ['dpl_now'] },
+        { id: 7 },
+        { projectId: ['prj_1'] },
+        { id: '' },
+        { projectId: '' },
+        { id: 'now' },
+        { id: 'prj_1' },
+        { projectId: 'dpl_1' },
+        { target: null },
+        { target: 'preview' },
+        { target: undefined },
+      ])('says no when the site itself is known as %j', (rest) => {
+        curl({
+          'older.vercel.app': CLOSED,
+          'now.vercel.app': CLOSED,
+          'clickmoji-shop.vercel.app': CLOSED,
+        });
+        vercel([], STANDARD, [], [['/v13/deployments/', current(rest)]]);
+        expect(check()).toBe(UNKNOWN);
+      });
+
+      it.each([{}, { next: false }, { next: '' }])(
+        'says no when the end of a list is told by %j',
+        (pagination) => {
+          curl({ 'older.vercel.app': '200||' });
+          const list = page('deployments', [now, old], null, { next: undefined, ...pagination });
+          vercel([], STANDARD, [], [['/v7/deployments', list]]);
+          expect(check()).toBe(UNKNOWN);
+        }
+      );
+
+      /** The answers that are read, with some of them replaced; every address is closed. */
+      const read = (...replaced: [string, string][]) => {
+        tool('curl', [['https://', { stdout: CLOSED, status: 0 }]]);
+        vercel([], STANDARD, [], replaced);
+        return check();
+      };
+      const OTHER = { deploymentId: 'dpl_old', alias: NEW };
+      const D = '/v7/deployments';
+      const A = '/v4/aliases';
+      const M = '/domains';
+
+      it('is the only cause of the no in the cases below', () => {
+        expect(read()).toMatch(/^0 YES: all 3 /);
+        const lists: [string, string][] = [
+          [D, page('deployments', [now, old, row])],
+          [A, page('aliases', [...aliases, OTHER])],
+          [M, page('domains', [SITE, { name: NEW }])],
+        ];
+        expect(read(...lists)).toMatch(/^0 YES: all 4 /);
+      });
+
+      it.each<[string, ...[string, string][]]>([
+        ['deployments: more rows are counted', [D, page('deployments', [now], null, { count: 2 })]],
+        ['aliases: more rows are counted', [A, page('aliases', aliases, null, { count: 3 })]],
+        ['domains: more rows are counted', [M, page('domains', [SITE], null, { count: 2 })]],
+        ['rows are not counted', [D, page('deployments', [now], null, { count: undefined })]],
+        ['the count is a text', [D, page('deployments', [now], null, { count: '1' })]],
+        [
+          'the pages go up',
+          ['until=8', page('deployments', [older])],
+          ['until=7', page('deployments', [row], 8)],
+        ],
+        ['a page comes twice', ['until=7', page('deployments', [now, old])]],
+        [
+          'the next page is a text',
+          ['until=7', page('deployments', [older])],
+          [D, page('deployments', [now, old], '7')],
+        ],
+        ['the site is listed at another address', [D, page('deployments', [{ ...now, url: NEW }])]],
+        [
+          'the site is listed as failed',
+          [D, page('deployments', [{ ...now, readyState: 'ERROR' }])],
+        ],
+        [
+          'an error stands beside the list',
+          [A, page('aliases', aliases).replace('{', '{"error":{},')],
+        ],
+        ['there is no deployment', [D, page('deployments', [])]],
+        ['the deployment of the site is not listed', [D, page('deployments', [old])]],
+        ['there is no alias', [A, page('aliases', [])]],
+        ['the alias of the site is not listed', [A, page('aliases', [aliases[1]])]],
+        ['the site has another deployment', [A, page('aliases', [{ ...OTHER, alias: SITE.name }])]],
+        ['there is no domain', [M, page('domains', [])]],
+        ['the domain of the site is not listed', [M, page('domains', [{ name: NEW }])]],
+        ['the project has another id', ['/v9/projects/prj_1 ', project({ id: 'prj_2' })]],
+        ['the project has no id', ['/v9/projects/prj_1 ', project({ id: undefined })]],
+        ['a deployment has two ids', [D, page('deployments', [now, { ...row, id: 'dpl_x' }])]],
+        [
+          'an alias has two deployments',
+          [A, page('aliases', [...aliases, { ...OTHER, deployment: { id: 'dpl_now' } }])],
+        ],
+        ...[{ projectId: 'prj_2' }, { projectId: undefined }].flatMap(
+          (its): [string, [string, string]][] => [
+            [
+              `a deployment has ${JSON.stringify(its)}`,
+              [D, page('deployments', [now, { ...row, ...its }])],
+            ],
+            [
+              `an alias has ${JSON.stringify(its)}`,
+              [A, page('aliases', [...aliases, { ...OTHER, ...its }])],
+            ],
+            [
+              `a domain has ${JSON.stringify(its)}`,
+              [M, page('domains', [SITE, { name: NEW, ...its }])],
+            ],
+          ]
+        ),
+        ...[null, 'x', 7, []].flatMap((its): [string, [string, string]][] => [
+          [`a deployment is ${JSON.stringify(its)}`, [D, page('deployments', [now, its])]],
+          [`an alias is ${JSON.stringify(its)}`, [A, page('aliases', [...aliases, its])]],
+          [`a domain is ${JSON.stringify(its)}`, [M, page('domains', [SITE, its])]],
+        ]),
+        ...['New.vercel.app', 'new.vercel.app.', 'new', ' new.vercel.app', '*.vercel.app'].flatMap(
+          (its): [string, [string, string]][] => [
+            [`a deployment is at «${its}»`, [D, page('deployments', [now, { ...row, url: its }])]],
+            [`an alias is «${its}»`, [A, page('aliases', [...aliases, { ...OTHER, alias: its }])]],
+            [`a domain is «${its}»`, [M, page('domains', [SITE, { name: its }])]],
+          ]
+        ),
+      ])('says no when %s', (_, ...replaced) => {
+        expect(read(...replaced)).toBe(UNKNOWN);
+      });
+
+      it('says no when a page repeats without an end', { timeout: 30_000 }, () => {
+        expect(read(['until=7', page('deployments', [older], 7)])).toBe(UNKNOWN);
+      });
+
+      it.each([
+        ['ERROR', 'READY'],
+        ['READY', 'ERROR'],
+        ['READY', 'BUILDING'],
+        ['READY', undefined],
+        [undefined, 'READY'],
+        [undefined, undefined],
+      ])('says no when a deployment is %s and %s', (readyState, state) => {
+        const list = page('deployments', [now, { ...row, readyState, state }]);
+        expect(read([D, list])).toBe(`1 NO: a deployment is not finished: ${NEW}`);
+      });
     });
 
     it('says no for a deployment that is being built and for an unknown answer', () => {

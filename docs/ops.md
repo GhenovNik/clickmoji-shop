@@ -3164,70 +3164,114 @@ its [error](https://vercel.com/docs/errors) `DEPLOYMENT_NOT_FOUND` or `DEPLOYMEN
 the protection of the project covers by its own settings. A 401 alone may come from the application and is no sign. A password, an
 allowed network or any other protection is not recognised and counts as no.
 
+An address of a removed deployment can also answer `410` with the error `GONE`. That alone is not enough, because the application
+or a header it sets could say the same. The command then asks the API of Vercel for the deployment of this very address, and the
+address is closed only when the API answers that there is no such deployment. When the deployment exists, its id is missing or the
+question is stopped or fails in any other way, the address counts as open.
+
+Whatever the command does not understand is a no too: a list that is not whole or lacks the site, a row of another project, a state
+it does not know, a name that is not in the plain lower-case form (a domain with `*` as well), an answer with one character more. An
+alias that redirects is asked like any other, so a redirect to another site is a no.
+
 ```sh
 # own variants condition 2
 CLOSED_AT='' node - <<'JS'
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const SITE = 'clickmoji-shop.vercel.app';
 const no = (reason) => {
   console.log(`NO: ${reason}`);
   process.exit(1);
 };
-const run = (command, args) =>
-  execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 28 });
-const api = (path) => JSON.parse(run('vercel', ['api', path, '--raw']));
-function all(path, key) {
-  const rows = [];
-  for (let until = ''; ; ) {
-    const page = api(`${path}&limit=100${until}`);
-    if (!Array.isArray(page[key]) || !page.pagination) throw new Error('not a list');
-    rows.push(...page[key]);
-    if (!page.pagination.next) return rows;
-    until = `&until=${page.pagination.next}`;
-  }
-}
 const closedAt = Date.parse(process.env.CLOSED_AT);
 const day = /^(\d{4}-\d\d-\d\d)T\d\d:\d\d(:\d\d)?(Z|[+-]\d\d:\d\d)$/.exec(process.env.CLOSED_AT)?.[1];
 const isDay = !Number.isNaN(Date.parse(day)) && new Date(day).toISOString().startsWith(day);
 if (!isDay || !(closedAt <= Date.now())) no('the time of the last closing is missing, wrong or still to come');
 const over = closedAt + 30 * 60 * 1000;
-const isOpen = (host, isCovered) => {
+
+// Whatever is not exactly as expected ends in NO: nothing is skipped, repaired or guessed.
+const must = (isTrue) => {
+  if (isTrue !== true) throw new Error('unknown');
+};
+const isDeployment = (id) => typeof id === 'string' && /^dpl_[A-Za-z0-9]+$/.test(id);
+const isProject = (id) => typeof id === 'string' && /^prj_[A-Za-z0-9]+$/.test(id);
+const isHost = (value) => typeof value === 'string' && /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(value);
+const run = (command, args) =>
+  execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 28 });
+const api = (path) => {
+  const answer = JSON.parse(run('vercel', ['api', path, '--raw']));
+  must(answer.error === undefined);
+  return answer;
+};
+/** Every row of a list; `name` is the field that differs from row to row. */
+function all(path, key, name, projectId) {
+  const rows = [];
+  for (let last = Infinity; last !== null; ) {
+    const page = api(`${path}&limit=100${last === Infinity ? '' : `&until=${last}`}`);
+    const { count, next } = page.pagination;
+    must(Array.isArray(page[key]) && page[key].length === count);
+    must(next === null || (Number.isInteger(next) && next > 0 && next < last));
+    rows.push(...page[key]);
+    last = next;
+  }
+  must(rows.every((row) => row?.projectId === projectId));
+  must(new Set(rows.map((row) => row[name])).size === rows.length);
+  return rows;
+}
+const isRemoved = (id) => {
+  const { error, signal, status, stdout, stderr } = spawnSync('vercel', ['api', `/v13/deployments/${id}`, '--raw'], {
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000,
+  });
+  // A call that was stopped may still end with the right code and text.
+  if (error || signal || status !== 1 || stdout !== '') return false;
+  return /^\n*(<claude-code-hint [^>\n]*\/>\n*)?Error: Deployment not found \(404\)\n*$/.test(stderr);
+};
+const isClosed = ({ host, id }, isCovered) => {
   // The protection of Vercel stands before the site, so this public file tells whether it is there.
-  const [code, target, error] = run('curl', [
+  const answer = run('curl', [
     '-s', '-o', '/dev/null', '--max-time', '20',
     '-w', '%{http_code}|%{redirect_url}|%header{x-vercel-error}', `https://${host}/robots.txt`,
-  ]).trim().split('|');
-  if (code === '401') return !isCovered;
-  if (/^30[1278]$/.test(code)) return !/^https:\/\/vercel\.com\/sso-api(\?|$)/.test(target);
-  return !(/^(404|410)$/.test(code) && /^DEPLOYMENT_(NOT_FOUND|DELETED)$/.test(error));
+  ]);
+  if (answer === '401||') return isCovered;
+  if (answer === '410||GONE') return isRemoved(id);
+  if (/^(404|410)\|\|DEPLOYMENT_(NOT_FOUND|DELETED)$/.test(answer)) return true;
+  return /^30[1278]\|https:\/\/vercel\.com\/sso-api(\?[^|\s]*)?\|$/.test(answer);
 };
 try {
-  const current = api(`/v13/deployments/${SITE}`);
-  if (current.readyState !== 'READY' || !current.id || !current.projectId) throw new Error('unknown');
-  const project = `projectId=${encodeURIComponent(current.projectId)}`;
-  const others = all(`/v7/deployments?${project}`, 'deployments').filter(({ uid }) => uid !== current.id);
-  const state = (one) => one.readyState ?? one.state;
-  const building = others.filter((one) => /^(BUILDING|INITIALIZING|QUEUED|BLOCKED)$/.test(state(one)));
-  if (building.length > 0) no(`a deployment is not finished: ${building.map(({ url }) => url).join(' ')}`);
-  const aliases = all(`/v4/aliases?${project}`, 'aliases').filter(
-    (one) => one.deploymentId !== current.id && !one.redirect
-  );
-  const hosts = [
-    ...others.filter((one) => !/^(ERROR|CANCELED|DELETED)$/.test(state(one))).map(({ url }) => url),
-    ...aliases.map(({ alias }) => alias),
-  ];
-  if (hosts.some((host) => !/^[a-z0-9.-]+$/i.test(host ?? ''))) throw new Error('not a host');
+  const { id: siteId, projectId, readyState, target, url: siteUrl } = api(`/v13/deployments/${SITE}`);
+  must(isDeployment(siteId) && isProject(projectId) && readyState === 'READY' && target === 'production');
+
+  const deployments = all(`/v7/deployments?projectId=${projectId}`, 'deployments', 'uid', projectId);
+  must(deployments.every(({ uid, id, url }) => isDeployment(uid) && id === uid && isHost(url)));
+  must(deployments.some((one) => one.uid === siteId && one.url === siteUrl && one.readyState === readyState));
+  const isFinished = (one) =>
+    ['READY', 'ERROR', 'CANCELED', 'DELETED'].includes(one.readyState) && one.state === one.readyState;
+  const unfinished = deployments.filter((one) => !isFinished(one));
+  if (unfinished.length > 0) no(`a deployment is not finished: ${unfinished.map(({ url }) => url).join(' ')}`);
+
+  const aliases = all(`/v4/aliases?projectId=${projectId}`, 'aliases', 'alias', projectId);
+  must(aliases.every(({ alias, deploymentId }) => isHost(alias) && isDeployment(deploymentId)));
+  must(aliases.every(({ deployment, deploymentId }) => deployment?.id === deploymentId));
+  must(aliases.some(({ alias, deploymentId }) => alias === SITE && deploymentId === siteId));
+
+  const domains = all(`/v9/projects/${projectId}/domains?order=DESC`, 'domains', 'name', projectId).map(({ name }) => name);
+  must(domains.every(isHost) && domains.includes(SITE));
+
   // Vercel Authentication of a project covers every address, or every one but the domains of the project.
-  const { ssoProtection } = api(`/v9/projects/${encodeURIComponent(current.projectId)}`);
-  const domains = all(`/v9/projects/${encodeURIComponent(current.projectId)}/domains?order=DESC`, 'domains').map(({ name }) => name);
+  const project = api(`/v9/projects/${projectId}`);
+  must(project.id === projectId);
+  const protection = project.ssoProtection?.deploymentType;
   const isCovered = (host) =>
-    ssoProtection?.deploymentType === 'all' ||
-    (/^(all_except_custom_domains|prod_deployment_urls_and_all_previews)$/.test(ssoProtection?.deploymentType) &&
-      !domains.includes(host));
-  const open = hosts.filter((host) => isOpen(host, isCovered(host)));
+    protection === 'all' ||
+    (['all_except_custom_domains', 'prod_deployment_urls_and_all_previews'].includes(protection) && !domains.includes(host));
+
+  const others = [
+    ...deployments.map(({ url, uid }) => ({ host: url, id: uid })),
+    ...aliases.map(({ alias, deploymentId }) => ({ host: alias, id: deploymentId })),
+  ].filter(({ id }) => id !== siteId);
+  const open = others.filter((one) => !isClosed(one, isCovered(one.host))).map(({ host }) => host);
   if (open.length > 0) no(`not known to be closed: ${open.join(' ')}`);
   if (over > Date.now()) no(`requests of the last closed address may run until ${new Date(over).toISOString()}`);
-  console.log(`YES: all ${hosts.length} other addresses are closed; their requests are over since ${new Date(over).toISOString()}`);
+  console.log(`YES: all ${others.length} other addresses are closed; their requests are over since ${new Date(over).toISOString()}`);
 } catch {
   no('the deployments are unknown');
 }
