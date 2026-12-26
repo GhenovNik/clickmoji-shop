@@ -3264,9 +3264,8 @@ try {
     protection === 'all' ||
     (['all_except_custom_domains', 'prod_deployment_urls_and_all_previews'].includes(protection) && !domains.includes(host));
 
-  // A deployment that failed, was cancelled or deleted serves nothing at its own address.
   const others = [
-    ...deployments.filter((one) => one.readyState === 'READY').map(({ url, uid }) => ({ host: url, id: uid })),
+    ...deployments.map(({ url, uid }) => ({ host: url, id: uid })),
     ...aliases.map(({ alias, deploymentId }) => ({ host: alias, id: deploymentId })),
   ].filter(({ id }) => id !== siteId);
   const open = others.filter((one) => !isClosed(one, isCovered(one.host))).map(({ host }) => host);
