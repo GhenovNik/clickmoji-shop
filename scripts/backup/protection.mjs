@@ -9,7 +9,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { writeAtomicMetaJson } from './confirm.mjs';
 import { EXIT, FAMILY_STATE_NAME, META_DIR, PICTURE_STATE_NAME } from './constants.mjs';
-import { ATTEMPTS_TABLE, SAVED_TABLE } from './picture-calls.mjs';
+import { allowsStart, ATTEMPTS_TABLE, SAVED_TABLE } from './picture-calls.mjs';
 import { compareNewest } from './retention.mjs';
 import { StepError } from './storage.mjs';
 
@@ -71,8 +71,12 @@ export function checkBaseline(backupDir, entries, check) {
 // As above, for the picture budget. A run stopped between its publication and the state file leaves a
 // marked copy without any row, because only an empty database starts the check. Every later run writes
 // the file first. So a marked copy with rows and no file means that somebody removed the file.
+// Before the start no copy without the mark may show anything that a start would forget.
 export function pictureBaseline(backupDir, entries) {
   const baseline = checkBaseline(backupDir, entries, PICTURE_CHECK);
+  if (!baseline && !entries.every(({ counts }) => allowsStart(counts))) {
+    throw new StepError('pictureEarlier', EXIT.failed);
+  }
   if (baseline && !baseline.recorded) {
     const { counts } = baseline.newest;
     const rows = baseline.entries.length + counts.get(ATTEMPTS_TABLE) + counts.get(SAVED_TABLE);

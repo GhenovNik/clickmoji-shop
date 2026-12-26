@@ -11,6 +11,20 @@ export const CALLS_TABLE = 'public.image_ai_calls';
 export const ATTEMPTS_TABLE = 'public.personal_emoji_attempts';
 export const SAVED_TABLE = 'public.personal_emojis';
 export const MONTHS_TABLE = 'public.ai_monthly_budgets';
+export const PLACE_TABLE = 'public.image_ai_call_place';
+export const DRAFTS_TABLE = 'public.personal_emoji_drafts';
+// The one list of what a checked copy must have, each table with its count. container/verify.sh gets it
+// from the host in picture-tables.txt.
+export const PICTURE_TABLES = Object.freeze([
+  CALLS_TABLE,
+  PLACE_TABLE,
+  ATTEMPTS_TABLE,
+  SAVED_TABLE,
+  DRAFTS_TABLE,
+  MONTHS_TABLE,
+]);
+// The months are older. A copy with none of the others is from before the migration.
+const NEW_TABLES = PICTURE_TABLES.filter((table) => table !== MONTHS_TABLE);
 
 const PART_VERSION = 1;
 const STATES = new Set(['open', 'settled', 'unknown', 'cancelled']);
@@ -19,6 +33,18 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 const sha256 = (text) => crypto.createHash('sha256').update(text, 'utf8').digest('hex');
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
+
+// All tables are counted, and the place has its one row. `counts` is a Map.
+const isComplete = (counts) =>
+  PICTURE_TABLES.every((table) => isCount(counts.get(table))) && counts.get(PLACE_TABLE) === 1;
+
+// Whether the check may start after a copy without its mark. One from before the migration says nothing
+// about pictures. The code of #272 can also make a copy between the migration and its own update: that
+// one must show that nothing was there yet, or a loss since then would look like a clean start.
+export const allowsStart = (counts) =>
+  !NEW_TABLES.some((table) => counts.has(table)) ||
+  (isComplete(counts) &&
+    [CALLS_TABLE, ATTEMPTS_TABLE, SAVED_TABLE].every((table) => counts.get(table) === 0));
 
 function parseCall(fields) {
   const [
@@ -61,14 +87,19 @@ function parseCall(fields) {
   };
 }
 
-// Returns null for a database without image_ai_calls, else { calls, months, attempts,
-// attemptsWithoutCall, saved, brokenPictures }; `months` maps a month to what it has as spent. `counts`
-// are the row counts of the same restored database, made by another query: a report that disagrees
-// with them is incomplete.
+// Returns null for a database that lacks one of PICTURE_TABLES, else { calls, months, attempts,
+// attemptsWithoutCall, saved, brokenPictures, places }; `months` maps a month to what it has as spent,
+// `places` is the number of rows of image_ai_call_place. `counts` are the row counts of the same
+// restored database, made by another query: a report that disagrees with them is incomplete.
 export function parsePictureReport(text, counts) {
   if (text === 'no-table\n') {
-    if (counts.has(CALLS_TABLE)) throw new ReportError('pictures: table not read');
+    if (PICTURE_TABLES.every((table) => counts.has(table))) {
+      throw new ReportError('pictures: tables not read');
+    }
     return null;
+  }
+  if (!PICTURE_TABLES.every((table) => isCount(counts.get(table)))) {
+    throw new ReportError('pictures: table not counted');
   }
   if (!text.endsWith('\n')) throw new ReportError('pictures: cut');
   const calls = [];
@@ -108,7 +139,15 @@ export function parsePictureReport(text, counts) {
   ) {
     throw new ReportError('pictures: incomplete');
   }
-  return { calls, months, attempts, attemptsWithoutCall, saved, brokenPictures };
+  return {
+    calls,
+    months,
+    attempts,
+    attemptsWithoutCall,
+    saved,
+    brokenPictures,
+    places: counts.get(PLACE_TABLE),
+  };
 }
 
 // One digest over everything of a call that never changes, `ownerHash` included. The random `callId`
@@ -219,13 +258,12 @@ function isEntry(entry, index) {
 }
 
 // The entries of the part, or null when it is absent, of an unknown version or not complete. The digest
-// covers every entry, and the record must have the counts of the three tables.
+// covers every entry, and the record must have the counts of all six tables, with one row of the place.
 export function readPicturePart(part, counts) {
   if (!isObject(part) || part.version !== PART_VERSION || !Array.isArray(part.entries)) return null;
   const { entries } = part;
   if (!entries.every(isEntry) || part.sha256 !== sha256(canonicalEntries(entries))) return null;
   const complete =
-    counts[CALLS_TABLE] === entries.length &&
-    [ATTEMPTS_TABLE, SAVED_TABLE].every((t) => t in counts);
+    isComplete(new Map(Object.entries(counts ?? {}))) && counts[CALLS_TABLE] === entries.length;
   return complete ? entries : null;
 }

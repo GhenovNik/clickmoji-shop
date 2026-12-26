@@ -28,13 +28,7 @@ import {
 } from '../constants.mjs';
 import { FAMILY_TABLES, familyPart, REMOVALS_TABLE } from '../families.mjs';
 import { loadConfig, readRecipient } from '../config.mjs';
-import {
-  ATTEMPTS_TABLE,
-  CALLS_TABLE,
-  MONTHS_TABLE,
-  picturePart,
-  SAVED_TABLE,
-} from '../picture-calls.mjs';
+import { PICTURE_TABLES, picturePart, PLACE_TABLE } from '../picture-calls.mjs';
 import { LAUNCH_BARRIER, LAUNCH_BUSY, LAUNCH_FAILED, launchLocked } from '../lock.mjs';
 import { reportBusy, reportFailure } from '../pipeline.mjs';
 
@@ -361,11 +355,9 @@ export const NO_FAMILIES = Object.fromEntries(
   [...FAMILY_TABLES, REMOVALS_TABLE].map((table) => [table, 0])
 );
 
-// The same for the tables of the picture budget.
+// The same for the tables of the picture budget: the place has its one row.
 export const NO_PICTURES = Object.fromEntries(
-  [CALLS_TABLE, MONTHS_TABLE, ATTEMPTS_TABLE, SAVED_TABLE, 'public.personal_emoji_drafts'].map(
-    (table) => [table, 0]
-  )
+  PICTURE_TABLES.map((table) => [table, table === PLACE_TABLE ? 1 : 0])
 );
 
 // Old copies, going back from NOW, with committed acceptance metadata.

@@ -16,6 +16,7 @@ import {
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { PICTURE_TABLES, picturePart, PLACE_TABLE } from '../backup/picture-calls.mjs';
 import {
   AGE_1465_PRIOR_WAVES,
   createBackupReceipt,
@@ -209,12 +210,32 @@ describe('rollback copy', () => {
       now: new Date('2026-12-17T16:05:00Z'),
     });
 
-  it.each(['ok-references', 'ok-families', 'ok-pictures'])(
-    'accepts the record of a copy with %s',
-    (verify) => {
-      expect(receiptFor(backups({ verify })).verify).toBe('ok');
+  it.each(['ok-references', 'ok-families'])('accepts the record of a copy with %s', (verify) => {
+    expect(receiptFor(backups({ verify })).verify).toBe('ok');
+  });
+
+  it('accepts ok-pictures only with complete data of the picture budget', () => {
+    const counts = Object.fromEntries(
+      PICTURE_TABLES.map((table) => [table, table === PLACE_TABLE ? 1 : 0])
+    );
+    const pictureCalls = picturePart([]);
+    const sound = backups({ verify: 'ok-pictures', counts, pictureCalls });
+    expect(receiptFor(sound).verify).toBe('ok');
+    const damaged: Record<string, unknown>[] = [
+      { counts },
+      { pictureCalls },
+      { pictureCalls, counts: { ...counts, [PLACE_TABLE]: 0 } },
+      ...PICTURE_TABLES.map((table) => ({
+        pictureCalls,
+        counts: { ...counts, [table]: undefined },
+      })),
+    ];
+    for (const record of damaged) {
+      rmSync(sound.run, { recursive: true });
+      const fixture = backups({ verify: 'ok-pictures', ...record });
+      expect(() => receiptFor(fixture)).toThrow('complete data of the picture budget');
     }
-  );
+  });
 
   it.each(['suspicious', 'ok-reference', true, undefined])('refuses verify %s', (verify) => {
     expect(() => receiptFor(backups({ verify }))).toThrow();

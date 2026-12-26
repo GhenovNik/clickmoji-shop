@@ -19,6 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, it } from 'node:test';
+import { PICTURE_TABLES } from '../picture-calls.mjs';
 import {
   BARRIER,
   SECOND_BARRIER,
@@ -1431,6 +1432,16 @@ describe('check-protected: may the upload of photos be released', () => {
         change({ ...meta, pictureCalls: { ...pictureCalls, version: 2 } }),
         MESSAGES.pictureRecord,
       ],
+      [
+        'no row of the place',
+        change({ ...meta, counts: { ...meta.counts, 'public.image_ai_call_place': 0 } }),
+        MESSAGES.pictureRecord,
+      ],
+      ...PICTURE_TABLES.map((table) => [
+        `no count of ${table}`,
+        change({ ...meta, counts: { ...meta.counts, [table]: undefined } }),
+        MESSAGES.pictureRecord,
+      ]),
       ['no part of the families', change({ ...meta, families: undefined }), MESSAGES.familyRecord],
       ['no state file', () => rmSync(state), 'нет файла meta/.picture-protection.json'],
       ['an unknown state', () => writeFileSync(state, '{"version":2}'), MESSAGES.pictureState],

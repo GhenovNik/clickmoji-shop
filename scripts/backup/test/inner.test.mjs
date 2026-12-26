@@ -13,6 +13,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { CONTAINER_DIR } from '../docker.mjs';
 import { libpqEnv } from '../config.mjs';
+import { PICTURE_TABLES } from '../picture-calls.mjs';
 import { syntheticDatabase } from './helpers.mjs';
 
 const SHIM_TOOLS = ['pg_dump', 'psql', 'pg_restore', 'createdb', 'initdb', 'pg_ctl', 'chown'];
@@ -147,6 +148,7 @@ beforeEach(() => {
   mkdirSync(work, { recursive: true });
   for (const tool of SHIM_TOOLS) writeShim(tool, SHIM);
   writeShim('su-exec', SU_EXEC);
+  writeFileSync(path.join(work, 'picture-tables.txt'), PICTURE_TABLES.join(','));
   db = syntheticDatabase();
   fixtures = {
     identities: path.join(root, 'identities.src'),
@@ -215,6 +217,17 @@ describe('verify.sh as the inner process', () => {
     assert.equal(result.stdout.trim().endsWith('describe: done'), true);
     assertNoSecretInLog('verify');
     assertNoUrlInTools('verify');
+  });
+
+  it('fails when it is not told which tables the picture budget has', () => {
+    const file = path.join(work, 'picture-tables.txt');
+    for (const damage of [() => writeFileSync(file, ''), () => rmSync(file)]) {
+      damage();
+      const result = runScript('verify.sh', innerEnv());
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /the tables of the picture budget are not named/);
+      assert.equal(existsSync(path.join(work, 'out/restored/pictures.jsonl')), false);
+    }
   });
 
   it('reads the source with the password only; the local cluster never gets it', () => {

@@ -21,6 +21,7 @@ import {
   VERIFY_LEGACY,
   VERIFY_PICTURES,
 } from '../backup/constants.mjs';
+import { readPicturePart } from '../backup/picture-calls.mjs';
 
 /**
  * Operator guards for writing catalog sections to the production database (AGE-2039). They follow
@@ -317,6 +318,10 @@ export function createBackupReceipt(options: {
       doc.sizeBytes === Number(size) &&
       statSync(dump).size === Number(size),
     'Backup metadata and verification status disagree.'
+  );
+  need(
+    doc.verify !== VERIFY_PICTURES || readPicturePart(doc.pictureCalls, doc.counts),
+    'Backup metadata lacks complete data of the picture budget.'
   );
   const sha256 = sha256File(dump);
   need(sha256 === doc.sha256, 'Backup SHA-256 mismatch.');

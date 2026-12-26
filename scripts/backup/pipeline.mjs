@@ -59,7 +59,12 @@ import {
   verifyBackupDirGitIgnored,
 } from './git.mjs';
 import { barrierStands, completeBarrier, pidAlive } from './lock.mjs';
-import { checkPictureCalls, parsePictureReport, picturePart } from './picture-calls.mjs';
+import {
+  checkPictureCalls,
+  parsePictureReport,
+  PICTURE_TABLES,
+  picturePart,
+} from './picture-calls.mjs';
 import {
   checkBaseline,
   FAMILY_CHECK,
@@ -243,6 +248,8 @@ function checkFamilies(baseline, families, allowRowDrop) {
 function checkPictures(baseline, pictures) {
   if (!pictures) throw new StepError('pictureTable', EXIT.failed);
   const refuse = (key, what) => new StepError(key, EXIT.failed, `${MESSAGES[key]} (${what})`);
+  // The row is never deleted. It is not put back here: it says in which database paid AI is allowed.
+  if (pictures.places !== 1) throw refuse('picturePlace', `строк: ${pictures.places}`);
   if (pictures.brokenPictures > 0) throw refuse('pictureReferences', pictures.brokenPictures);
   if (!baseline && pictures.calls.length + pictures.attempts + pictures.saved > 0) {
     throw new StepError('pictureStart', EXIT.failed);
@@ -386,6 +393,7 @@ async function executeBackup({
 
   const reportDir = path.join(tempDir, 'out');
   mkdirSync(reportDir);
+  writePrivateText(path.join(tempDir, 'picture-tables.txt'), PICTURE_TABLES.join(','));
   await run(verifyArgs({ name: containerName('verify'), workDir: tempDir }), 'verify');
 
   let sourceIdentities;

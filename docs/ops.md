@@ -558,7 +558,7 @@ The cases:
 ### The check of the picture budget in the backup (AGE-2098)
 
 `personal_emojis` and `personal_emoji_attempts` are not under the guard of 20 %: one person who deletes an account may own most of their
-rows. Two exact checks on the restored copy take its place. Each stops the run, publishes nothing, removes no copy and says only a
+rows. Exact checks on the restored copy take its place. Each stops the run, publishes nothing, removes no copy and says only a
 number. **No option passes them, `--allow-row-drop` included.**
 
 1. **The saved pictures.** Every `products.imageUrl` that leads to a personal picture (`/api/personal-emoji/<token>`) has a row in
@@ -569,6 +569,13 @@ number. **No option passes them, `--allow-row-drop` included.**
    deleted; a month has at least the amounts of its calls as spent. Otherwise:
    `сбой: учёт вызовов картинок нарушен или не продолжает прошлую копию (строк: N)`. This also refuses an account that exists again under the id of a deleted one, which the database
    does not notice.
+
+3. **The tables.** `image_ai_calls`, `image_ai_call_place`, `personal_emoji_attempts`, `personal_emojis`, `personal_emoji_drafts` and
+   `ai_monthly_budgets` are all there and counted. Otherwise: `сбой: в базе нет таблиц учёта вызовов картинок`, or the message about
+   the list of tables when it is one of that list.
+4. **The place.** `image_ai_call_place` has exactly one row. Otherwise:
+   `сбой: в таблице image_ai_call_place должна быть ровно одна строка (строк: N)`. The database never deletes this row, so somebody
+   went past its triggers; without it all paid AI is refused.
 
 Expired drafts, a deleted account with all its rows, a raised cost and new calls pass. The queries are in
 `scripts/backup/container/picture-report.sql`, the rules in `scripts/backup/picture-calls.mjs`.
@@ -581,7 +588,10 @@ Expired drafts, a deleted account with all its rows, a raised cost and new calls
    [condition 2](#before-switching-the-family-lists-on) answers `YES`.
 3. **One copy**: the scheduled job makes it, or `~/Projects/clickmoji-shop/scripts/backup/run-scheduled.sh`. It is possible only while
    `image_ai_calls`, `personal_emojis` and `personal_emoji_attempts` are empty; otherwise the run stops with
-   `сбой: первая копия с проверкой учёта картинок…`.
+   `сбой: первая копия с проверкой учёта картинок…`. An earlier copy without the mark that already has the new tables, made between steps 1
+   and 2, must show the same, with all six tables and one row of the place. Otherwise the run stops with
+   `сбой: прежняя копия без отметки показывает вызовы…`, also when the database is empty now: a loss would look like a clean start.
+   A copy from before the migration does not hinder.
 4. **Condition 3** answers `PROTECTED` with the name of this copy.
 5. Only then the accounting of picture calls (PR C of AGE-2098) is merged.
 
@@ -591,7 +601,7 @@ commit. The lowest version is the merge of [PR #284](https://github.com/GhenovNi
 
 #### What stands in the directory
 
-- `verify` of a new copy is `ok-pictures`. Its part `pictureCalls` has for each call the number, the recorded amount, the state, the mark of a
+- `verify` of a new copy is `ok-pictures`. Its `counts` must have all six tables above, with one row of the place. Its part `pictureCalls` has for each call the number, the recorded amount, the state, the mark of a
   deleted account and one SHA-256 over what never changes. It has no `callId`, no id and no hash of an account.
 - `meta/.picture-protection.json` is written after the first copy with this mark. From then on the newest copy must have the mark and
   complete data, or every run stops. When the file is missing although there are calls, pictures or attempts, the run stops with
@@ -608,6 +618,10 @@ record, a state file or a barrier, and do not change or delete a row of `image_a
   another picture.
 - **The record is broken.** Compare all of `image_ai_calls`, `personal_emoji_attempts` and `ai_monthly_budgets` with the last good copy. The
   triggers refuse a repair by hand, so its way is a decision of its own.
+- **The row of the place is missing.** Nothing puts it back: it says in which database paid AI is allowed. The curator finds out who went past
+  the triggers and decides; the site refuses paid AI until then.
+- **An earlier copy without the mark shows calls, or not all tables.** Compare it with the live database before anything else. The curator
+  decides; do not delete or edit the copy to make the start pass.
 - **The whole database was restored from an older copy.** The check rightly refuses while younger copies lie in the directory. Move each
   younger copy, together with its record, into a directory of its own outside `backups/`, and keep them. The next run compares with the
   newest copy that is left; it must have the mark `ok-pictures`. When there is none, the run stops and the curator decides.
@@ -1285,7 +1299,8 @@ Each encrypted copy has a record `meta/<copy>.json` written next to it. Its fiel
 - `migration`: the latest applied migration of the copied database.
 - `counts`: exact `count(*)` per table, keyed `schema.table`.
 - `families`: the rows and marks of each family, by its id; only with `ok-pictures` and `ok-families`.
-- `pictureCalls`: the number, amount and state of each picture call; only with `ok-pictures`.
+- `pictureCalls`: the number, amount and state of each picture call; only with `ok-pictures`. Such a record is damaged when this part or the
+  count of one of the six tables of the picture budget is missing, or when `image_ai_call_place` has not one row.
 - `flagged`: tables flagged as suspicious.
 - `confirmedRowDrops`: the tables whose >20% row drop, or whose loss of family rows, was accepted via `--allow-row-drop`; absent when there were none. A table that loses rows by design is never listed here: its lost rows show only in `counts`.
 
@@ -1613,13 +1628,21 @@ The commands need the functions of _Shell and prerequisites_ and the owner URL; 
 
 - `paid_ai_stop` closes paid AI in a database: after a restore that is in doubt, and for any other doubt, Production included.
 - `paid_ai_allow` opens it. **Only the curator runs it, only after the operator said yes to this very restore**, with the link to that
-  answer. First tell the operator: the moment of the copy and of the switch; the amounts of the month in the copy; that the calls between
-  are not counted, so the month may cost more than its limit by them; that people get back the attempts made between.
+  answer. First tell the operator all of this:
+  - the moment of the copy and the moment of the switch;
+  - the amounts of the month in the copy;
+  - the calls between the two are not counted, so the real cost of the month may pass the limit of the month and the share of personal
+    pictures by them;
+  - people get back the attempts that they made between;
+  - **an old press that is repeated after the restore may be paid a second time**;
+  - a call that was running in the copy is recorded at its full reservation, because its outcome is unknown.
 - Both first lock `ai_monthly_budgets` against writers, so they wait for every reservation that has begun, and every later one meets the
   new state. When the lock is not given in ten seconds, nothing is changed. Neither changes an amount.
 - A command counts as done only when its line `paid AI: …` is printed. Otherwise the state is unknown: run `paid_ai_stop` until it prints.
-- `paid_ai_refused` proves the refusal as the role of the site, for the present and for a new month, without a call of a provider. It
-  gives itself the rights inside a transaction that is always undone, so the write barrier stays closed.
+- `paid_ai_refused` proves the refusal as the role of the site, without a call of a provider, for each way to write a reservation apart: a new
+  row for a month that is proven absent, a change of a row that is proven present, and the statement of the site, which does either. It gives
+  itself the rights, and a row of the present month with zero amounts when there is none, inside a transaction that is always undone. So the
+  write barrier stays closed and nothing is left. Anything else than the refusal of the place in each of the three is not a proof.
 
 ```sh
 # paid AI commands
@@ -1676,28 +1699,52 @@ FROM public.image_ai_call_place WHERE "openedFor" = public.ai_database_identity(
 SQL
 }
 
-# paid_ai_refused OWNER_URL: the role of the site is refused a reservation, for the present and for a new month. Everything is undone.
+# paid_ai_refused OWNER_URL: the role of the site is refused a reservation as a new row and as a change of a row. Everything is undone.
 paid_ai_refused() {
   load_libpq_env "$1" || return 1
   pg_run -i -e RUNTIME_ROLE "$IMAGE" sh -c "$PAID_AI_PSQL" <<'SQL'
 BEGIN;
 SET LOCAL lock_timeout = '10s';
+LOCK TABLE public.ai_monthly_budgets IN SHARE ROW EXCLUSIVE MODE;
+-- The present month is there now, also in an old or an empty copy. Zero amounts reserve nothing.
+INSERT INTO public.ai_monthly_budgets ("monthStart") VALUES (date_trunc('month', timezone('UTC', now())))
+ON CONFLICT ("monthStart") DO NOTHING;
 GRANT :"role" TO CURRENT_USER WITH SET TRUE;
 GRANT SELECT, INSERT, UPDATE ON public.ai_monthly_budgets TO :"role";
 SET LOCAL ROLE :"role";
 DO $refused$
 DECLARE
-  month timestamp;
+  present timestamp := date_trunc('month', timezone('UTC', now()));
+  absent timestamp;
+  way text;
+  found_rows bigint;
+  refusals integer := 0;
 BEGIN
-  FOREACH month IN ARRAY ARRAY[date_trunc('month', timezone('UTC', now())), timestamp '2999-01-01'] LOOP
+  SELECT min(m) INTO absent FROM generate_series(timestamp '2999-01-01', timestamp '2999-12-01', interval '1 month') m
+  WHERE NOT EXISTS (SELECT FROM public.ai_monthly_budgets WHERE "monthStart" = m);
+  IF absent IS NULL OR NOT EXISTS (SELECT FROM public.ai_monthly_budgets WHERE "monthStart" = present) THEN
+    RAISE EXCEPTION 'paid AI: the refusal is not proven, there is no absent or no present month';
+  END IF;
+  FOREACH way IN ARRAY ARRAY['a new row', 'a change of a row', 'the statement of the site'] LOOP
     BEGIN
-      INSERT INTO public.ai_monthly_budgets AS b ("monthStart", "reservedMicroUsd") VALUES (month, 1)
-      ON CONFLICT ("monthStart") DO UPDATE SET "reservedMicroUsd" = b."reservedMicroUsd" + 1;
-      RAISE EXCEPTION 'paid AI is NOT refused in this database';
+      IF way = 'a new row' THEN
+        INSERT INTO public.ai_monthly_budgets ("monthStart", "reservedMicroUsd") VALUES (absent, 1);
+      ELSIF way = 'a change of a row' THEN
+        UPDATE public.ai_monthly_budgets SET "reservedMicroUsd" = "reservedMicroUsd" + 1 WHERE "monthStart" = present;
+      ELSE
+        INSERT INTO public.ai_monthly_budgets AS b ("monthStart", "reservedMicroUsd") VALUES (present, 1)
+        ON CONFLICT ("monthStart") DO UPDATE SET "reservedMicroUsd" = b."reservedMicroUsd" + 1;
+      END IF;
+      GET DIAGNOSTICS found_rows = ROW_COUNT;
+      RAISE EXCEPTION 'paid AI is NOT refused in this database: % (rows: %)', way, found_rows;
     EXCEPTION WHEN check_violation THEN
       IF SQLERRM <> 'paid AI is not opened for this database' THEN RAISE; END IF;
+      refusals := refusals + 1;
     END;
   END LOOP;
+  IF refusals <> 3 THEN
+    RAISE EXCEPTION 'paid AI: the refusal is not proven, % of 3', refusals;
+  END IF;
 END
 $refused$;
 ROLLBACK;

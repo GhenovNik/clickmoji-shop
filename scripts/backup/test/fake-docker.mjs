@@ -165,9 +165,8 @@ function familyData() {
   return { counts, report: lines.map((line) => `${JSON.stringify(line)}\n`).join('') };
 }
 
-const CALLS = 'public.image_ai_calls';
-
 // The tables of the picture budget, their counts and the report of container/picture-report.sql.
+// `place` is the number of rows of the place; `lacks` names a table that the database does not have.
 function pictureData() {
   const {
     calls = [],
@@ -175,6 +174,8 @@ function pictureData() {
     orphans = 0,
     saved = 0,
     broken = 0,
+    place = 1,
+    lacks = null,
   } = JSON.parse(process.env.FAKE_PICTURES ?? '{}');
   const attempts = calls.filter((call) => call.attempt !== 'none').length + orphans;
   const lines = [
@@ -196,13 +197,16 @@ function pictureData() {
     ['end', calls.length, months.length, attempts, orphans, saved, broken],
   ];
   const counts = {
-    [CALLS]: calls.length,
+    'public.image_ai_calls': calls.length,
+    'public.image_ai_call_place': place,
     'public.ai_monthly_budgets': months.length,
     'public.personal_emoji_attempts': attempts,
     'public.personal_emojis': saved,
     'public.personal_emoji_drafts': 0,
   };
-  return { counts, report: lines.map((line) => `${JSON.stringify(line)}\n`).join('') };
+  const tables = Object.keys(counts);
+  if (lacks) delete counts[lacks];
+  return { counts, tables, report: lines.map((line) => `${JSON.stringify(line)}\n`).join('') };
 }
 
 function writeReports(workDir) {
@@ -227,10 +231,12 @@ function writeReports(workDir) {
   const restoredIdentities = withFamilies(process.env.FAKE_RESTORED_IDENTITIES ?? givenIdentities);
   const counts = JSON.parse(process.env.FAKE_COUNTS ?? '{"a":10,"b":20}');
   const hasRemovals = restoredIdentities.includes(`${REMOVALS}\t`);
-  const hasCalls = restoredIdentities.includes(`${CALLS}\t`);
+  const hasPictures = picture.tables.every((table) => restoredIdentities.includes(`${table}\t`));
   const countLines = Object.entries({
     ...(hasRemovals ? family.counts : {}),
-    ...(hasCalls ? picture.counts : {}),
+    ...Object.fromEntries(
+      Object.entries(picture.counts).filter(([table]) => restoredIdentities.includes(`${table}\t`))
+    ),
     ...counts,
   })
     .map(([table, n]) => `${table}\t${n}`)
@@ -259,7 +265,7 @@ function writeReports(workDir) {
   if (familyReport !== 'missing')
     writeFileSync(path.join(out, 'restored', 'families.jsonl'), familyReport);
   const pictureReport =
-    process.env.FAKE_PICTURE_REPORT ?? (hasCalls ? picture.report : 'no-table\n');
+    process.env.FAKE_PICTURE_REPORT ?? (hasPictures ? picture.report : 'no-table\n');
   if (pictureReport !== 'missing')
     writeFileSync(path.join(out, 'restored', 'pictures.jsonl'), pictureReport);
   if (mode === 'cleanup-fail' || mode === 'cleanup-hang') {

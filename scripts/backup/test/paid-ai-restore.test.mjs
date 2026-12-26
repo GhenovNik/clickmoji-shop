@@ -192,6 +192,81 @@ describe(
       ]);
     });
 
+    // What the proof must not rest on: which months the copy has.
+    for (const [what, months] of [
+      ['no month at all', 'DELETE FROM ai_monthly_budgets;'],
+      [
+        'only an old month',
+        `ALTER TABLE ai_monthly_budgets DISABLE TRIGGER USER;
+         UPDATE ai_monthly_budgets SET "monthStart" = '2026-01-01';
+         ALTER TABLE ai_monthly_budgets ENABLE TRIGGER USER;`,
+      ],
+      ['the present month', ''],
+      [
+        'the first month that the proof would take as absent',
+        `INSERT INTO ai_monthly_budgets ("monthStart") VALUES ('2999-01-01');`,
+      ],
+    ]) {
+      it(`the refusal of a new row and of a change is proven with ${what}, and nothing is left`, async () => {
+        const target = await restored();
+        await server.psql(months, target);
+        const before = await state(target);
+        const result = await shell('paid_ai_closed_on_target', { target });
+        assert.equal(result.status, 0, result.stderr);
+        assert.match(result.stdout, /closed by its identity\n$/);
+        assert.equal(await state(target), before);
+        await barrierClosed(target);
+      });
+    }
+
+    // A database that refuses only one of the two is not proven closed, and the other one is named.
+    for (const [only, open] of [
+      ['INSERT', 'a change of a row'],
+      ['UPDATE', 'a new row'],
+    ]) {
+      it(`a database that refuses only ${only} is not closed, not after stop either`, async () => {
+        const target = await restored();
+        await server.psql(
+          `DROP TRIGGER guard_ai_monthly_budget ON ai_monthly_budgets;
+           CREATE TRIGGER guard_ai_monthly_budget AFTER ${only} ON ai_monthly_budgets
+           FOR EACH ROW EXECUTE FUNCTION guard_ai_monthly_budget();`,
+          target
+        );
+        const before = await state(target);
+        const proof = await shell('paid_ai_refused "$TARGET_URL"', { target });
+        assert.notEqual(proof.status, 0);
+        assert.equal(proof.stdout, '');
+        assert.ok(proof.stderr.includes(`paid AI is NOT refused in this database: ${open}`));
+        assert.equal(await state(target), before);
+
+        const result = await shell('paid_ai_closed_on_target', { target });
+        assert.notEqual(result.status, 0);
+        assert.equal(result.stdout, 'paid AI: stopped\n');
+        assert.equal(await amounts(target), before.split('\n')[1]);
+        await barrierClosed(target);
+      });
+    }
+
+    it('another error than the refusal of the place is no proof', async () => {
+      const target = await restored();
+      await server.psql(
+        `CREATE FUNCTION other_refusal() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+           IF NEW."reservedMicroUsd" > 0 THEN RAISE EXCEPTION 'something else' USING ERRCODE = '23514'; END IF;
+           RETURN NEW;
+         END $$;
+         CREATE TRIGGER a_other BEFORE INSERT OR UPDATE ON ai_monthly_budgets
+         FOR EACH ROW EXECUTE FUNCTION other_refusal();`,
+        target
+      );
+      const before = await state(target);
+      const proof = await shell('paid_ai_refused "$TARGET_URL"', { target });
+      assert.notEqual(proof.status, 0);
+      assert.equal(proof.stdout, '');
+      assert.match(proof.stderr, /something else/);
+      assert.equal(await state(target), before);
+    });
+
     it('nothing is said when the target cannot be read, or the role of the site is not known', async () => {
       const target = await restored();
       for (const options of [

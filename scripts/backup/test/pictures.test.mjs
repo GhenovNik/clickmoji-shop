@@ -24,9 +24,11 @@ import {
   VERIFY_PICTURES,
 } from '../constants.mjs';
 import {
+  allowsStart,
   callDigest,
   checkPictureCalls,
   parsePictureReport,
+  PICTURE_TABLES,
   picturePart,
   readPicturePart,
 } from '../picture-calls.mjs';
@@ -90,7 +92,10 @@ describe('the report of the picture calls', () => {
     ['public.ai_monthly_budgets', 1],
     ['public.personal_emoji_attempts', 1],
     ['public.personal_emojis', 2],
+    ['public.personal_emoji_drafts', 4],
+    ['public.image_ai_call_place', 1],
   ]);
+  const without = (table) => new Map([...COUNTS].filter(([name]) => name !== table));
 
   it('is read in any order of its lines', () => {
     const expected = {
@@ -100,14 +105,19 @@ describe('the report of the picture calls', () => {
       attemptsWithoutCall: 0,
       saved: 2,
       brokenPictures: 0,
+      places: 1,
     };
     assert.deepEqual(parsePictureReport(SOUND, COUNTS), expected);
     const reversed = SOUND.trimEnd().split('\n').reverse().join('\n') + '\n';
     assert.deepEqual(parsePictureReport(reversed, COUNTS), expected);
   });
 
-  it('says that there is no table only when the counts have none either', () => {
+  it('says that a table is missing only when the counts lack one of the six too', () => {
     assert.equal(parsePictureReport('no-table\n', new Map()), null);
+    assert.equal(PICTURE_TABLES.length, 6);
+    for (const table of PICTURE_TABLES) {
+      assert.equal(parsePictureReport('no-table\n', without(table)), null, table);
+    }
     assert.throws(() => parsePictureReport('no-table\n', COUNTS), /not read/);
   });
 
@@ -128,12 +138,19 @@ describe('the report of the picture calls', () => {
     ['with an amount beyond a safe number', SOUND.replace(CALL, changed({ recorded: 2 ** 53 }))],
     ['with a mark that is null', SOUND.replace(CALL, changed({ accountDeleted: null }))],
     ['with an unknown attempt', SOUND.replace(CALL, changed({ attempt: 'maybe' }))],
-    ...[...COUNTS.keys()].map((table) => [
-      `when ${table} has another count`,
-      SOUND,
-      new Map([...COUNTS, [table, 7]]),
+    // The drafts and the place are not in the report: any number of drafts is lawful, and the place has a
+    // check of its own.
+    ...[...COUNTS.keys()]
+      .slice(0, 4)
+      .map((table) => [`when ${table} has another count`, SOUND, new Map([...COUNTS, [table, 7]])]),
+    ...PICTURE_TABLES.flatMap((table) => [
+      [`when ${table} has no count`, SOUND, without(table)],
+      ...[-1, 0.5, 2 ** 53, '1', null].map((count) => [
+        `when ${table} has the count ${JSON.stringify(count)}`,
+        SOUND,
+        new Map([...COUNTS, [table, count]]),
+      ]),
     ]),
-    ['when the counts lack a table', SOUND, new Map([...COUNTS].slice(1))],
   ]) {
     it(`is refused ${what}, and is never "no calls"`, () => {
       assert.throws(() => parsePictureReport(text, counts), { message: /^pictures: / });
@@ -213,11 +230,16 @@ describe('the part of the record', () => {
       ['a cancelled call with a cost', signed(set(2, { recordedMicroUsd: 1 }))],
       ['a mark that is not one', signed(set(0, { accountDeleted: 0 }))],
       ['a row without its digest', signed(set(0, { sha256: 'x' }))],
-      [
-        'counts without the attempts',
-        part,
-        { 'public.image_ai_calls': 3, 'public.personal_emojis': 0 },
-      ],
+      ['no counts', part, null],
+      ...PICTURE_TABLES.flatMap((table) =>
+        [undefined, null, -1, 0.5, 2 ** 53, '0'].map((count) => [
+          `${table}: ${count}`,
+          part,
+          { ...counts, [table]: count },
+        ])
+      ),
+      ['no row of the place', part, { ...counts, 'public.image_ai_call_place': 0 }],
+      ['two rows of the place', part, { ...counts, 'public.image_ai_call_place': 2 }],
       ['counts of another copy', part, { ...counts, 'public.image_ai_calls': 4 }],
     ]) {
       assert.equal(readPicturePart(damaged, its), null, what);
@@ -429,6 +451,80 @@ describe('the start of the check', () => {
     assert.equal(result.key, 'retentionTables');
   });
 
+  for (const place of [0, 2]) {
+    it(`a place with ${place} rows stops the first run`, async () => {
+      await refused({ place }, 'picturePlace', `строк: ${place}`);
+      copiesOf272();
+      await refused({ place }, 'picturePlace', `строк: ${place}`);
+      assert.equal(existsSync(metaFile(PICTURE_STATE_NAME)), false);
+    });
+  }
+
+  for (const table of PICTURE_TABLES) {
+    it(`a database without ${table} stops the first run`, async () => {
+      await refused({ lacks: table }, 'pictureTable');
+      copiesOf272();
+      await refused({ lacks: table }, 'pictureTable');
+      assert.equal(existsSync(metaFile(PICTURE_STATE_NAME)), false);
+    });
+  }
+
+  // A copy of the code of #272, with these counts in place of those of the new tables.
+  const recount = (change) => {
+    copiesOf272();
+    for (const name of listCopies(sandbox.backupDir)) {
+      const { counts, ...record } = readRecord(name);
+      change(counts, name === newest());
+      writeFileSync(recordFile(name), JSON.stringify({ ...record, counts }));
+    }
+  };
+  const NEW = PICTURE_TABLES.filter((table) => table !== 'public.ai_monthly_budgets');
+  const drop =
+    (...tables) =>
+    (counts) =>
+      tables.forEach((table) => delete counts[table]);
+  const put = (table, count) => (counts) => (counts[table] = count);
+  for (const [what, change] of [
+    ['from before the migration', drop(...NEW)],
+    ['from before the migration, without the months too', drop(...PICTURE_TABLES)],
+    ['made after the migration, with nothing in it', () => {}],
+    ['made after the migration, with a month', put('public.ai_monthly_budgets', 1)],
+  ]) {
+    it(`earlier copies ${what} do not hinder the start, and are no beginning of its history`, async () => {
+      recount(change);
+      const record = await published(START);
+      assert.deepEqual(record.pictureCalls, picturePart([]));
+    });
+  }
+  for (const [what, change] of [
+    ['a call', put('public.image_ai_calls', 1)],
+    ['an attempt', put('public.personal_emoji_attempts', 1)],
+    ['a saved picture', put('public.personal_emojis', 1)],
+    ['no row of the place', put('public.image_ai_call_place', 0)],
+    ['two rows of the place', put('public.image_ai_call_place', 2)],
+    ...PICTURE_TABLES.map((table) => [`no count of ${table}`, drop(table)]),
+    ['only one of the new tables', drop(...PICTURE_TABLES.slice(1))],
+  ]) {
+    it(`an earlier copy that shows ${what} stops the start, also when nothing is there now`, async () => {
+      recount(change);
+      await refused(START, 'pictureEarlier');
+      rmSync(sandbox.backupDir, { recursive: true });
+      recount((counts, last) => last || change(counts)); // the older of the two alone
+      await refused(START, 'pictureEarlier');
+      assert.deepEqual(readDockerLog(sandbox), []);
+      assert.equal(existsSync(metaFile(PICTURE_STATE_NAME)), false);
+    });
+  }
+
+  it('drafts and months in an earlier copy are no calls', () => {
+    const counts = {
+      ...NO_PICTURES,
+      'public.personal_emoji_drafts': 3,
+      'public.ai_monthly_budgets': 2,
+    };
+    assert.equal(allowsStart(new Map(Object.entries(counts))), true);
+  });
+
   it('a run killed between its publication and the state file started the check', async () => {
     const file = path.join(sandbox.repo, 'scripts', 'backup', 'pipeline.mjs');
     const source = readFileSync(file, 'utf8');
@@ -456,6 +552,10 @@ describe('the start of the check', () => {
     const record = readRecord(name);
     const { pictureCalls, ...without } = record;
     const state = metaFile(ENCRYPTED_CONFIRM_STATE_NAME);
+    const recounted = (table, count) => ({
+      ...record,
+      counts: { ...record.counts, [table]: count },
+    });
     for (const [what, damaged, key] of [
       ['the mark of #272', { ...without, verify: 'ok-families' }, 'confirmUnchecked'],
       ['the mark of #265', { ...without, verify: 'ok-references' }, 'confirmUnchecked'],
@@ -470,6 +570,10 @@ describe('the start of the check', () => {
         { ...record, counts: { ...record.counts, 'public.image_ai_calls': 1 } },
         'pictureRecord',
       ],
+      ['no row of the place', recounted('public.image_ai_call_place', 0), 'pictureRecord'],
+      ...PICTURE_TABLES.map((table) => [table, recounted(table, undefined), 'pictureRecord']),
+      // Not from before the migration: its counts have the new tables.
+      ['a copy between', { ...without, verify: 'ok-families' }, 'confirmUnchecked'],
     ]) {
       writeFileSync(recordFile(name), JSON.stringify(damaged));
       const result = await runConfirmWithFake(sandbox, name);
@@ -503,6 +607,12 @@ describe('after the start', () => {
     await refused({ ...BASE, calls: BASE.calls.slice(0, 1) }, 'pictureRows', 'строк: 1');
     await refused({ ...BASE, broken: 3 }, 'pictureReferences', 3);
     await refused({}, 'pictureRows', 'строк: 2'); // before the guard of 20%, which would say less
+    for (const place of [0, 2]) {
+      await refused({ ...BASE, place }, 'picturePlace', `строк: ${place}`);
+    }
+    for (const table of PICTURE_TABLES) {
+      await refused({ ...BASE, lacks: table }, 'pictureTable');
+    }
     for (const text of ['missing', '', 'no-table\n']) {
       await refused(BASE, 'verify', null, { FAKE_PICTURE_REPORT: text });
     }
@@ -528,6 +638,24 @@ describe('after the start', () => {
       'missingMetadata',
     ],
     ['its part of the calls is gone', rewrite((r) => delete r.pictureCalls), 'pictureRecord'],
+    [
+      'its count of the place is 0',
+      rewrite((r) => (r.counts['public.image_ai_call_place'] = 0)),
+      'pictureRecord',
+    ],
+    ...PICTURE_TABLES.map((table) => [
+      `it has no count of ${table}`,
+      rewrite((r) => delete r.counts[table]),
+      'pictureRecord',
+    ]),
+    [
+      'it has the mark and nothing of the new tables: damaged, not from before the migration',
+      rewrite((r) => {
+        delete r.pictureCalls;
+        for (const table of PICTURE_TABLES) delete r.counts[table];
+      }),
+      'pictureRecord',
+    ],
     ['a call is missing in it', rewrite((r) => r.pictureCalls.entries.pop()), 'pictureRecord'],
     ['its part of the families is gone', rewrite((r) => delete r.families), 'familyRecord'],
     [

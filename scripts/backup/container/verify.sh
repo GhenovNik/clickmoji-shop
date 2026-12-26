@@ -35,6 +35,9 @@ trap 'exit 130' HUP INT TERM
 
 command -v su-exec > /dev/null 2>&1 || { echo "verify: su-exec is missing from the image" >&2; exit 1; }
 
+# The host writes PICTURE_TABLES of picture-calls.mjs there, with commas. They are not repeated here.
+PICTURE_TABLES=$(cat "$WORK/picture-tables.txt") && [ -n "$PICTURE_TABLES" ] || { echo "verify: the tables of the picture budget are not named" >&2; exit 1; }
+
 mkdir -p "$OUT/source" "$OUT/restored"
 
 # Application tables in every user schema, keyed by schema-qualified name (%I quotes as
@@ -102,7 +105,8 @@ if [ "$(restored "SELECT to_regclass('public.family_removals') IS NULL;")" = t ]
 else
   restored "$(cat "$(dirname "$0")/family-report.sql")" > "$OUT/restored/families.jsonl"
 fi
-if [ "$(restored "SELECT to_regclass('public.image_ai_calls') IS NULL;")" = t ]; then
+if [ "$(restored "SELECT bool_or(to_regclass(name) IS NULL)
+  FROM unnest(string_to_array('$PICTURE_TABLES', ',')) AS name;")" = t ]; then
   echo no-table > "$OUT/restored/pictures.jsonl"
 else
   restored "$(cat "$(dirname "$0")/picture-report.sql")" > "$OUT/restored/pictures.jsonl"

@@ -3,7 +3,7 @@
 // CLICKMOJI_BACKUP_INTEGRATION=1. Every case has a database and a backup directory of its own.
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { cpSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { EXIT, LOCK_NAME, MESSAGES } from '../constants.mjs';
@@ -96,6 +96,11 @@ const rows = (count) => `${MESSAGES.pictureRows} (строк: ${count})`;
 // [what, the change, the message, true when the database lets it happen by itself]
 const MOVED = `WHERE token = 'tok-pic-a'`;
 const LOSSES = [
+  [
+    'the row of the place is gone',
+    'DELETE FROM image_ai_call_place;',
+    `${MESSAGES.picturePlace} (строк: 0)`,
+  ],
   ['a saved picture is gone', `DELETE FROM personal_emojis ${MOVED};`, pictures(1), true],
   ['all saved pictures are gone', 'DELETE FROM personal_emojis;', pictures(7), true],
   [
@@ -303,9 +308,9 @@ describe('the picture budget on real PostgreSQL 17 (AC-6)', { skip: SKIP, concur
       },
     });
     const metaDir = path.join(sandbox.backupDir, 'meta');
-    const records = readdirSync(metaDir).map((name) =>
-      readFileSync(path.join(metaDir, name), 'utf8')
-    );
+    // A first run that was refused has published nothing: there is no `meta/` yet.
+    const names = existsSync(metaDir) ? readdirSync(metaDir) : [];
+    const records = names.map((name) => readFileSync(path.join(metaDir, name), 'utf8'));
     const visible = [result.stdout, result.stderr, readStatus(sandbox), ...records].join('\n');
     for (const secret of [
       /call-/,
@@ -347,8 +352,8 @@ describe('the picture budget on real PostgreSQL 17 (AC-6)', { skip: SKIP, concur
     assert.equal(listCopies(base.backupDir).length, 2);
   });
   after(() => {
-    server?.remove();
     for (const sandbox of sandboxes) sandbox.cleanup();
+    server?.remove();
   });
 
   for (const [what, change, message, allowed] of LOSSES) {
@@ -374,6 +379,37 @@ describe('the picture budget on real PostgreSQL 17 (AC-6)', { skip: SKIP, concur
         assert.deepEqual(files(sandbox), kept);
       }
       rmSync(sandbox.root, { recursive: true, force: true });
+    });
+  }
+
+  for (const [what, sql, message] of [
+    ['image_ai_call_place', 'DROP TABLE image_ai_call_place;', MESSAGES.pictureTable],
+    ['ai_monthly_budgets', 'DROP TABLE ai_monthly_budgets;', MESSAGES.pictureTable],
+    ['image_ai_calls', 'DROP TABLE image_ai_calls;', MESSAGES.pictureTable],
+    ['personal_emoji_drafts', 'DROP TABLE personal_emoji_drafts;', MESSAGES.retentionTables],
+    [
+      'the row of the place',
+      'DELETE FROM image_ai_call_place;',
+      `${MESSAGES.picturePlace} (строк: 0)`,
+    ],
+  ]) {
+    it(`without ${what} neither the first nor a later run publishes`, async () => {
+      const { sandbox, database } = await start();
+      await server.psql(UNGUARDED + sql, database);
+      const first = sandboxOf();
+      for (const [own, kept] of [
+        [sandbox, files(sandbox)],
+        [first, []],
+      ]) {
+        for (const args of [[], ['--allow-row-drop']]) {
+          const result = await run(own, database, ...args);
+          assert.deepEqual([result.status, result.stdout], [EXIT.failed, `backup: ${message}\n`]);
+          assert.deepEqual(
+            files(own).filter(([file]) => !file.endsWith('README.txt') || own === sandbox),
+            kept
+          );
+        }
+      }
     });
   }
 
