@@ -1,4 +1,5 @@
 // @vitest-environment node
+import type { Part } from '@google/genai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   proveImageCallCost,
@@ -205,7 +206,7 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
   const image = { inlineData: { mimeType: 'image/png', data: TINY_PNG_BASE64 } };
   const text = { text: 'No picture.' };
   const parts =
-    (...content: object[]) =>
+    (...content: unknown[]) =>
     (usageMetadata?: object) => ({
       candidates: [{ finishReason: 'STOP', content: { parts: content } }],
       usageMetadata,
@@ -217,8 +218,58 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
     })),
   });
   const sound = { inlineData: { mimeType: 'audio/wav', data: TINY_PNG_BASE64 } };
-  /** A picture with something else, which no count can be matched to. */
-  const MIXED: Record<string, object[]> = {
+  /**
+   * Every other field of a part in `@google/genai`. The type makes this list complete: a field that a
+   * new version of the package adds fails the typecheck until somebody decides what it proves.
+   */
+  const OTHER_FIELDS: Record<
+    Exclude<keyof Part, 'inlineData' | 'text' | 'thought' | 'thoughtSignature'>,
+    unknown
+  > = {
+    mediaResolution: { level: 'MEDIA_RESOLUTION_HIGH' },
+    toolCall: { id: '1' },
+    toolResponse: { id: '1' },
+    audioTranscription: { text: 'a word' },
+    codeExecutionResult: { output: '1' },
+    executableCode: { code: '1' },
+    fileData: { fileUri: 'x', mimeType: 'image/png' },
+    functionCall: { name: 'f' },
+    functionResponse: { name: 'f' },
+    videoMetadata: { fps: 1 },
+    partMetadata: { any: 'thing' },
+    mediaProcessing: {},
+    speechMetadata: {},
+    documentMetadata: {},
+    spreadsheetMetadata: {},
+    audioMetadata: {},
+    imageMetadata: {},
+  };
+  const nothing = (value: null | undefined) =>
+    Object.fromEntries([...Object.keys(OTHER_FIELDS), 'text', 'thought'].map((f) => [f, value]));
+  /** Content that is not surely one final picture or one final text: no count can be matched to it. */
+  const MIXED: Record<string, unknown[]> = {
+    ...Object.fromEntries(
+      Object.entries({ ...OTHER_FIELDS, aFieldOfTomorrow: 0 }).flatMap(([field, value]) => [
+        [`a picture with ${field} in its part`, [{ ...image, [field]: value }]],
+        [`a text with ${field} in its part`, [{ ...text, [field]: value }]],
+      ])
+    ),
+    'a picture with a text in its part': [{ ...image, text: 'extra' }],
+    'a picture with an empty text in its part': [{ ...image, text: '' }],
+    'a picture with a thought that is no boolean': [{ ...image, thought: 0 }],
+    'data of a text type with a text in its part': [
+      { inlineData: { mimeType: 'text/plain', data: TINY_PNG_BASE64 }, text: 'extra' },
+    ],
+    'only an empty text': [{ text: '' }],
+    'only a text that is no string': [{ text: 5 }],
+    'only a signature': [{ thoughtSignature: 'c2ln' }],
+    'a picture whose bytes are no string': [{ inlineData: { mimeType: 'image/png', data: 5 } }],
+    'a picture whose bytes are empty': [{ inlineData: { mimeType: 'image/png', data: '' } }],
+    'a picture whose type is no string': [{ inlineData: { mimeType: 5, data: TINY_PNG_BASE64 } }],
+    'a picture whose data has an unknown field': [{ inlineData: { ...image.inlineData, more: 1 } }],
+    'a picture and a part that is null': [image, null],
+    'a picture and a part that is a string': [image, 'a part'],
+    'only a part that is null': [null],
     'a picture and a text': [text, image],
     'a picture and a thought': [{ ...text, thought: true }, image],
     'a picture and a draft': [{ ...image, thought: true }, image],
@@ -237,6 +288,22 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
     promptFeedback: { blockReason: 'SAFETY' },
     usageMetadata,
   });
+  /** One candidate or more of a shape that the types do not allow. */
+  const malformed = (candidates: unknown) => ({
+    candidates,
+    promptFeedback: { blockReason: 'SAFETY' },
+    usageMetadata: report(80, 1120, 1200),
+  });
+  const details = (...counts: unknown[]) =>
+    counts.map((tokenCount) => ({ modality: 'IMAGE', tokenCount }));
+  /** Each breakdown of the report with the count that it breaks down. */
+  const BREAKDOWNS = {
+    promptTokensDetails: 80,
+    toolUsePromptTokensDetails: 17,
+    candidatesTokensDetails: 1303,
+  };
+  const brokenDown = (field: string, value: unknown) =>
+    parts(image)(report(80, 1303, 1400, { toolUsePromptTokenCount: 17, [field]: value }));
   const report = (
     promptTokenCount?: unknown,
     candidatesTokenCount?: unknown,
@@ -331,6 +398,73 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
     'two candidates with a picture each': [
       { ...candidates([image], [image]), usageMetadata: report(80, 2240, 2320) },
       [80, 2240, 0],
+    ],
+    'a picture with a signature and fields that are null': [
+      parts({ ...image, ...nothing(null), thoughtSignature: 'c2ln' })(report(80, 1120, 1200)),
+      [80, 1120, 0],
+    ],
+    'a picture with fields that are undefined': [
+      parts({ ...image, ...nothing(undefined) })(report(80, 1120, 1200)),
+      [80, 1120, 0],
+    ],
+    'a text with a signature, and no thought': [
+      parts({ ...text, inlineData: null, thought: false, thoughtSignature: 'c2ln' })(
+        report(80, 20, 100)
+      ),
+      [80, 20, 0],
+    ],
+    'a candidate that is null': [malformed([null]), null],
+    'a candidate that is a string': [malformed(['a candidate']), null],
+    'candidates that are no list': [malformed({}), null],
+    'candidates that are no list, without a count': [
+      { ...malformed({}), usageMetadata: undefined },
+      null,
+    ],
+    'content without parts': [malformed([{ content: { role: 'model' } }]), null],
+    'content whose parts are null': [malformed([{ content: { parts: null } }]), null],
+    'content whose parts are no list': [malformed([{ content: { parts: { 0: image } } }]), null],
+    'content that is a string': [malformed([{ content: 'a text' }]), null],
+    'content with an unknown field': [malformed([{ content: { parts: [image], more: 1 } }]), null],
+    'a refused picture whose content is null': [
+      {
+        candidates: [{ finishReason: 'IMAGE_SAFETY', content: null }],
+        usageMetadata: report(80, undefined, 80),
+      },
+      [80, 0, 0],
+    ],
+    'a refused picture with an empty list of parts': [
+      parts()(report(80, undefined, 280, { thoughtsTokenCount: 200 })),
+      [80, 0, 200],
+    ],
+    ...Object.fromEntries(
+      Object.entries(BREAKDOWNS).flatMap(([field, count]) => {
+        const cases: Record<string, [value: unknown, proven: boolean]> = {
+          'equal to its count': [details(count - 1, 1), true],
+          'below its count': [details(count - 1), true],
+          'without entries': [[], true],
+          'one above its count': [details(count, 1), false],
+          'with a negative entry': [details(count, -1), false],
+          'with a fraction': [details(0.5), false],
+          'with NaN': [details(Number.NaN), false],
+          'with a string': [details('1'), false],
+          'with an entry without a count': [details(undefined), false],
+          'with an entry that is null': [[null], false],
+          'that is no list': [{ tokenCount: 1 }, false],
+          'that is null': [null, false],
+        };
+        return Object.entries(cases).map(([name, [value, proven]]) => [
+          `${field} ${name}`,
+          [brokenDown(field, value), proven ? [97, 1303, 0] : null] as [object, Proven],
+        ]);
+      })
+    ),
+    'a breakdown of a count that is left out': [
+      parts(image)(report(80, 1120, 1200, { toolUsePromptTokensDetails: details(1) })),
+      null,
+    ],
+    'a blocked prompt with only a breakdown': [
+      blocked({ candidatesTokensDetails: details(1120) }),
+      null,
     ],
     'a picture and a second candidate without content': [
       { ...candidates([image], undefined), usageMetadata: report(80, 1120, 1200) },

@@ -5,6 +5,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { openFamilyDatabase, url } from './family-harness';
 import { ownDatabase } from './own-database';
+import { acceptPictures, emptyPictureAccount } from './picture-account';
 
 const files = execFileSync(
   'git',
@@ -53,6 +54,40 @@ describe.skipIf(!url)('a database of one test file', () => {
     expect(await names()).toHaveLength(before.length + 1);
     await database.remove({ 'the client': () => h.db.$disconnect() });
     expect(await names()).toEqual(before);
+  });
+
+  it('AC-3 lets the account of pictures be changed until its removal begins', async () => {
+    const database = ownDatabase();
+    const h = openFamilyDatabase(await database.create());
+    const place = () => h.db.$queryRaw`SELECT * FROM image_ai_call_place`;
+    let refused: unknown[] = [];
+    let before: unknown;
+    let after: unknown;
+    try {
+      await emptyPictureAccount(h.db);
+      await acceptPictures(h.db);
+      expect(await place()).toMatchObject([{ id: 1, fenced: true }]);
+    } finally {
+      await database.remove({
+        // The database is still there and is the same one.
+        'late changes': async () => {
+          before = await place();
+          refused = await Promise.all(
+            [emptyPictureAccount, acceptPictures].map((change) =>
+              change(h.db).then(
+                () => 'changed',
+                (error: Error) => error.message
+              )
+            )
+          );
+          after = await place();
+        },
+        'the client': () => h.db.$disconnect(),
+      });
+    }
+    const message = 'This fixture changes only a database that this test file has made';
+    expect(refused).toEqual([message, message]);
+    expect(after).toEqual(before);
   });
 
   it('goes too when the setup breaks after its creation, or a step of the cleanup fails', async () => {
