@@ -208,6 +208,32 @@
     background: white;
   }
 
+  /* A product card with the button "⋯" (AGE-1980). The button is 44px, the star with its overhang
+     takes 1.6rem of the width. Where both fit, the button lies in the corner of the card. With large
+     text on a narrow card they do not, and nothing below the star is free either: then the card
+     makes room above itself, also for the names that hang out of the cards of the row before.
+     A percentage of a margin is one of the width of the card, so each product below is either
+     beyond zero or far beyond the other limit. */
+  .card-with-actions {
+    position: relative;
+    align-self: start;
+    margin-top: clamp(0px, (44px + 1.6rem - 100%) * 999, 44px + 1.6rem);
+  }
+
+  .card-actions {
+    position: absolute;
+    top: 0;
+    left: 0;
+    margin-top: clamp(-44px - 0.6rem, (100% - 44px - 1.6rem) * 999, 0px);
+  }
+
+  /* A finger does not see the button, so the room is there only while a keyboard is on it. */
+  @media not (pointer: fine) {
+    .card-with-actions:not(:has(> .card-actions:focus)) {
+      margin-top: 0;
+    }
+  }
+
   /* A window that stays usable with 200 % text on a narrow screen: a long word may break, a control
      is as large as a finger, the margins do not grow with the text, and when the header and the
      buttons leave the content no room, the whole window scrolls. */

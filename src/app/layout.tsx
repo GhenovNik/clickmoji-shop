@@ -12,7 +12,9 @@ import Link from 'next/link';
 import { Home } from 'lucide-react';
 import { canonicalOrigin } from '@/lib/canonical-origin';
 import { familyListsEnabled } from '@/lib/family/switch';
+import { ownVariantsEnabled } from '@/lib/own-variants-switch';
 import { FamilySwitchProvider } from '@/providers/FamilySwitch';
+import { OwnVariantsSwitchProvider } from '@/providers/OwnVariantsSwitch';
 
 export const metadata: Metadata = {
   metadataBase: new URL(canonicalOrigin()),
@@ -83,7 +85,9 @@ export default async function RootLayout({
                 <UserMenu />
               </header>
               <main className="pt-safe-main sm:pt-20 px-safe-4 max-w-7xl mx-auto min-h-screen">
-                {children}
+                <OwnVariantsSwitchProvider enabled={ownVariantsEnabled()}>
+                  {children}
+                </OwnVariantsSwitchProvider>
               </main>
               <SiteFooter />
               <MobileNav />

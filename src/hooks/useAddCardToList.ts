@@ -1,7 +1,7 @@
 'use client';
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { ProductCard } from '@/lib/product-card';
+import type { NamedCard } from '@/lib/product-card';
 import { queryKeys } from '@/lib/query-keys';
 import { refreshQueryCache } from '@/lib/refresh-query-cache';
 
@@ -15,7 +15,7 @@ export function useAddCardToList() {
       note,
     }: {
       listId: string;
-      card: ProductCard;
+      card: NamedCard;
       note?: string;
     }) => {
       const response = await fetch(`/api/lists/${listId}/items`, {

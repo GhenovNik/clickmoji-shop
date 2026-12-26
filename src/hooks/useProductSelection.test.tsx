@@ -425,3 +425,59 @@ describe('switching the interface language on an open category', () => {
     view.unmount();
   });
 });
+
+describe('own variants (AGE-1980, FR-12)', () => {
+  const own = { id: 'own', name: 'Топлёное', nameEn: 'Топлёное', isOwn: true };
+  const shared = { ...p1.variants![0], isOwn: false };
+  const milk = { ...p1, isGlobal: true, variants: [shared, own] };
+  const target = { listId: 'supper', membership: 'm1', query: '', refusal: null, canAdd: true };
+  const listCalls = () =>
+    fetchMock.mock.calls
+      .filter(([, init]) => init?.method === 'POST')
+      .map(([url, init]) => [url, JSON.parse(init.body)]);
+
+  beforeEach(() => {
+    auth.data = { user: { id: 'anna' } };
+    auth.status = 'authenticated';
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === '/api/products?categoryId=c1') return Response.json([milk]);
+      if (url === '/api/lists')
+        return Response.json([{ id: 'l1', name: 'Дом', isActive: true, _count: { items: 0 } }]);
+      return Response.json(init?.method === 'POST' ? { createdItems: [] } : []);
+    });
+  });
+
+  it('are left out in family mode, and neither a chosen nor a stored one gets into the list', async () => {
+    window.sessionStorage.setItem(
+      storageKey,
+      JSON.stringify({ products: ['p1'], variants: { p1: 'own' } })
+    );
+    const { result, rerender } = renderHook(
+      ({ family }: { family: boolean }) => useProductSelection('c1', family ? target : null),
+      { wrapper, initialProps: { family: true } }
+    );
+    await waitFor(() => expect(result.current.products).toHaveLength(1));
+    expect(result.current.products[0].variants).toEqual([shared]);
+    await waitFor(() => expect(result.current.selectedProducts.has('p1')).toBe(true));
+    expect(result.current.selectedVariants).toEqual({});
+
+    rerender({ family: false });
+    expect(result.current.products[0].variants).toEqual([shared, own]);
+    act(() => result.current.selectVariant(result.current.products[0], 'own'));
+    rerender({ family: true });
+    await act(() => result.current.addToList());
+    expect(listCalls()).toEqual([
+      ['/api/family/lists/supper/items', { items: [{ productId: 'p1', variantId: null }] }],
+    ]);
+  });
+
+  it('are bought as shared ones in a personal list', async () => {
+    const { result } = mount();
+    await waitFor(() => expect(result.current.products).toHaveLength(1));
+    act(() => result.current.selectVariant(result.current.products[0], 'own'));
+    await act(() => result.current.addToList());
+    expect(listCalls()).toEqual([
+      ['/api/lists/l1/items', { items: [{ productId: 'p1', variantId: 'own' }] }],
+    ]);
+  });
+});
