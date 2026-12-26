@@ -610,7 +610,7 @@ Units by route:
 Limit per role, read on every request (`AI_DAILY_CALLS_PER_USER` for users,
 `AI_DAILY_CALLS_PER_ADMIN` for administrators):
 
-- unset, empty or anything other than a plain non-negative integer (`abc`, `-1`, `1.5`): the default,
+- unset, empty or anything other than a plain non-negative integer up to 9007199254740991 (`abc`, `-1`, `1.5`): the default,
   30 for users and 300 for administrators. These defaults are conservative placeholders, not a
   product decision
 - `0`: paid AI is off for that role; the route answers `403` and makes no provider call
