@@ -54,8 +54,8 @@ Both generation routes accept an optional boolean `branded` (default false).
 | Explicit legacy override for ordinary requests | `gemini-3.1-flash-image`                                                                  | 32,768                         |
 | Personal picture, by text and by photo         | [Nano Banana 2.1](https://aistudio.google.com/docs/models/gemini-nano-banana-2.1)         | omit the unsupported parameter |
 
-No route makes a personal picture yet; the row is here because the door below already prices one. No setting and no request
-changes its model or its provider.
+A personal picture is made by `POST /api/personal-emoji` only, which is switched off
+([ops.md](ops.md#personal-pictures-the-switch-and-the-rollback-age-2098)). No setting and no request changes its model or its provider.
 
 For ordinary requests the first nonempty trimmed value of `GOOGLE_IMAGE_MODEL` or its deprecated
 alias `IMAGEN_MODEL` overrides Lite. Unlisted models fail before reservation. No paid fallback.
@@ -67,7 +67,7 @@ Pending products use their existing name. List OCR is independent of image gener
 ### Adapters
 
 Both new models use one square 1K IMAGE candidate without forcing a response format.
-Reserve 65,536 output tokens at $30 per million plus bounded input including a 1,024-token
+Reserve 65,536 output tokens at $30 per million plus bounded input including a 2,240-token
 photo allowance. This uses the higher of the model page and models.list output limits.
 The reservation is an estimate, not a proven maximum: Google image models have no parameter that
 caps the billable output, and the earlier confirmation for `gemini-3.1-flash-image` was withdrawn on
@@ -78,6 +78,13 @@ passes); one call over its reservation does not stop later calls by itself.
 [Standard rates](https://aistudio.google.com/docs/pricing) per million input and thinking tokens
 are $0.25 and $1.50 for Lite, $1.50 and $7.50 for Nano Banana 3 and for Nano Banana 2.1. Reconcile against reported usage.
 A personal picture always reserves 1,975,536 micro-USD: 6,304 input tokens and 65,536 output tokens at the price of images.
+The photo allowance is one constant (`REFERENCE_TOKEN_BOUND`) for the packaging photo and for the photo of a person.
+
+A personal picture has prompts of its own, `emoji-personal-text-v1` and `emoji-personal-photo-v1`. The name or the hint of the person
+stands in them as one JSON string that is called data. A photo is checked as an own photo of an account is, turned upright and
+re-encoded without metadata as a JPEG inside 1024 px; only these bytes go to Google and neither they nor the hint are kept. The
+answer goes through the present removal of the background and becomes a WebP of 512 px and at most 300 KB. An equal card of the
+catalogue refuses a press by name before any payment; a photo is not compared with anything.
 
 `AI_PROVIDER=gpt-image` (with `OPENAI_IMAGE_MODEL` unset/`gpt-image-2.5-flare`,
 `gpt-image-2.5-sunburst`, `gpt-image-2`, `gpt-image-1.5`, or any OpenAI `images.generate` model)
@@ -638,7 +645,7 @@ runs on the whole site.**
    `users` row, place, record, attempt, month, daily counter. The UTC month and day are those of the moment after the lock of the place.
 2. **The last question** (`beforeOperation`). A refusal, or more than 60 seconds since the taking, cancels the call: nothing was sent, 0 is
    recorded, the unit and the place go back.
-3. **One request of at most 50 seconds**, then it is aborted. `maxDuration` of the three routes is 60, so a call cannot outlive its place.
+3. **One request of at most 50 seconds**, then it is aborted. `maxDuration` of the four routes is 60, so a call cannot outlive its place.
 4. **Recording**, one transaction by `callId`: the reservation leaves the month in which the call was taken, the cost is added, the row, the
    attempt and the draft are written, the place becomes free if this call still holds it.
 
@@ -730,7 +737,8 @@ provider: there only a refusal for access or quota is free, and every other end 
   server: `PERSONAL_EMOJI_MONTHLY_BUDGET_USD` (6 when not set) and `PERSONAL_EMOJI_ATTEMPTS_PER_MONTH` (10 when not set). The number of attempts
   is a plain integer up to 9007199254740991, the largest that is held exactly. A malformed value refuses
   every personal picture, 0 switches them off. The picture is stored as the one draft of the person for 24 hours, in the transaction that
-  records its cost. An id that is known already gets `409` `ai_call_known` and pays nothing. **No route offers one yet.**
+  records its cost. An id that is known already gets `409` `ai_call_known` and pays nothing;
+  the route answers with the outcome of that press instead ([api.md](api.md#post-apipersonal-emoji)). It is behind `PERSONAL_EMOJI_ENABLED`.
 - **Before `open`** (`acceptFrom` is empty) every picture call is answered «busy»: [ops.md](ops.md#opening-and-closing-of-picture-calls-age-2098).
 
 ### Busy and used up

@@ -199,9 +199,10 @@ How the application works with them:
 
 ## The account of picture calls
 
-Added by the migration `20261225230000_add_picture_budget` (AGE-2098). Only `src/lib/image-ai-account.ts` writes these five tables, through the one
-door of all picture calls ([ai.md](ai.md#the-one-door-of-picture-calls)). `personal_emojis` has no writer yet, and attempts and drafts are
-written only for calls of the kind `personal`, which no route makes yet. The tables are in `schema.prisma`; its triggers, checks and functions
+Added by the migration `20261225230000_add_picture_budget` (AGE-2098). `src/lib/image-ai-account.ts` writes the money, the attempts and the
+drafts, through the one door of all picture calls ([ai.md](ai.md#the-one-door-of-picture-calls)). `src/lib/personal-emoji.ts` moves a draft
+to `personal_emojis`, sets `savedAt` of its attempt and deletes expired drafts. Nothing writes the last three tables while
+`PERSONAL_EMOJI_ENABLED` has never been on. The tables are in `schema.prisma`; its triggers, checks and functions
 are only in the migration.
 
 - `image_ai_calls`: the lasting record, one row per paid picture call of any route. `callId`; `number`, 1, 2, 3 without a gap;
@@ -246,10 +247,11 @@ one own private product in `personal_emojis`. The product has the address in `im
 256 random bits (43 characters). Only the owner may read the picture or see the address, an administrator included.
 
 - `imageUrl` has the token of the row of `personal_emojis`, or there is no row. Both change in one transaction that locks the `users` row
-  of the owner first
+  of the owner first, `FOR KEY SHARE`: a deletion of the account waits, the creation of another product does not
+- The picture is served only when the row, the owner and the present `imageUrl` of the product agree
 - `photo` as the `source` of a draft says only how it was made. The photo itself is nowhere
-- An expired draft is not served or saved. The next requests to the routes of personal pictures delete at most 100 expired rows each,
-  whoever they belong to
+- An expired draft is not served or saved. There is no scheduled job: each request for the state, a press, an outcome
+  or a save deletes at most 100 expired rows, whoever they belong to. The route of the picture deletes nothing
 
 ### Every reader and writer of `products.imageUrl`
 
@@ -277,7 +279,7 @@ Changed by AGE-2098, because the address or the file would otherwise get out, st
 | the four deletions of a user: `lib/account.ts`, `lib/family/membership.ts`, `lib/guest-cleanup.ts`, `lib/registration-undo.ts` | a private product that stays loses the address in the same transaction                                                                       |
 | `components/ui/ProductImage.tsx`                                                                                               | not through the image optimizer; the placeholder when the picture does not load                                                              |
 | `scripts/db-transfer.ts`                                                                                                       | such products are not exported, a file with such an address is refused, and in the target they are neither replaced nor removed              |
-| `scripts/db-products.ts` `remove-duplicates`                                                                                   | leaves such products alone                                                                                                                   |
+| `scripts/db-products.ts` `remove-duplicate-products`                                                                           | leaves such products alone                                                                                                                   |
 
 Never meet a personal address, or read it without giving it out:
 

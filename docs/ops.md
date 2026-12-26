@@ -51,9 +51,12 @@ OPENAI_API_KEY="your-openai-api-key"
 # AI_MONTHLY_BUDGET_USD="10"
 
 # Personal pictures: attempts of one person per UTC month and their share of the cap in USD. Unset or
-# empty = 10 and $6.00; "0" = none; malformed = refused. No route makes one yet. See docs/ai.md.
+# empty = 10 and $6.00; "0" = none; malformed = refused. See docs/ai.md.
 # PERSONAL_EMOJI_ATTEMPTS_PER_MONTH="10"
 # PERSONAL_EMOJI_MONTHLY_BUDGET_USD="6"
+# Who may make personal pictures: "admin" or "1"; absent or anything else = nobody. Absent in every deployment.
+# See "Personal pictures: the switch and the rollback" before you set it anywhere.
+# PERSONAL_EMOJI_ENABLED="admin"
 
 # Family lists: only "1" turns them on. See "Family lists: the switch and the rollback".
 FAMILY_LISTS_ENABLED="0"
@@ -958,8 +961,8 @@ serves the site, for the limit of its project, and for each function of that dep
 ```
 
 A `maxDuration` in the code of a route wins over the limit of the project, so read those too: `git grep -nE 'maxDuration *[=:]'` in the deployed
-commit must show no number of 900 or more. Every route that can reach a picture call has 60: `emoji/generate`, `admin/products/pending-emoji`
-and `family/products/picture`; `src/lib/image-ai-call-routes.test.ts` keeps it so.
+commit must show no number of 900 or more. Every route that can reach a picture call has 60: `emoji/generate`, `admin/products/pending-emoji`,
+`family/products/picture` and `personal-emoji`; `src/lib/image-ai-call-routes.test.ts` keeps it so.
 
 #### The boundary of the site and the rollback
 
@@ -968,6 +971,10 @@ and `family/products/picture`; `src/lib/image-ai-call-routes.test.ts` keeps it s
 - **The boundary is the first `paid_ai_open` in Production**, or when it is not known whether there was one. Before it no picture call of the
   new version exists, and PR C may be reverted freely. After it **the lowest version of the site is the merge of PR C**, also for the
   instant rollback of Vercel: the fence leaves an older site without any paid AI, texts included. The rest of such a site works.
+- **This boundary is reached.** `paid_ai_open` was run in Production, and pictures are accepted since 2026-12-26T16:57:15Z. The lowest
+  version of the site is the merge of PR C (#288), commit `8459be101961ee75b4a78bee275d6856ee63ea7b`.
+- The next boundary, [that of the personal pictures](#personal-pictures-the-switch-and-the-rollback-age-2098), is **not reached**. Until then
+  their code may be reverted, but only to a version that still has #288.
 - The fence is never taken away, not by `paid_ai_close` either. So an older version that comes back by mistake cannot pay, and
   `paid_ai_open` after `paid_ai_close` proves the refusal anew.
 - The lowest version of the family lists (#272) is older than PR C and stays as it is.
@@ -986,6 +993,47 @@ could not be proven, so the full reservation was recorded. The server log has fi
 | `image_call_expired`           | a call did not end within its two minutes; its full reservation was recorded                                                |
 | `image_call_not_taken`         | the database failed while a call was taken; nothing was sent                                                                |
 | `image_call_not_recorded`      | the database failed twice while a cost was recorded; the place expires and the full reservation is recorded then            |
+
+### Personal pictures: the switch and the rollback (AGE-2098)
+
+A signed-in person makes a picture for an own product, by a name or by a photo. Only that person can get it
+([data-model.md](data-model.md#personal-pictures), [api.md](api.md#get-apipersonal-emoji)).
+
+`PERSONAL_EMOJI_ENABLED` decides who may make a **new** one. It is read by the server, at each press:
+
+| Value                      | Who                                                   |
+| -------------------------- | ----------------------------------------------------- |
+| absent, or any other value | nobody: a press answers `404` before its body is read |
+| `admin`                    | administrators                                        |
+| `1`                        | every signed-in person; a guest never                 |
+
+In every state the pictures that are there are shown to their owners, a draft of less than 24 hours can be saved, the outcome of an earlier press
+can be asked for, and each deletion takes its pictures along. Picture calls of the other routes do not depend on it, and neither do
+own variants (`OWN_VARIANTS_ENABLED`): each switch may be on without the other. The code needs no new `paid_ai_open` and no other setting.
+
+**It is absent in every deployment and stays so** until the screens (PR D2) are released and the curator says so. Then:
+
+1. The production address serves a version that contains the merge of the personal pictures (PR D1) and of the screens.
+2. **Write down the row of the boundary below, before the setting is changed.**
+3. `admin` for Production in Vercel and a new deployment, because a deployment keeps the values it was built with. An administrator sees
+   `"enabled": true` in `GET /api/personal-emoji`, and another account `false`. Any other answer means that the state is unknown.
+4. One live picture, saved, and `paid_ai_state "$OWNER_URL"` before and after it.
+5. `1` in the same way.
+
+**The rollback is the switch, then a correction forward.** Remove the value and make a new deployment; an earlier deployment that was built with the
+value still has it, so it must not serve. This stops new personal pictures only. No row is changed or deleted by hand.
+
+**The boundary is the first time that the switch is `admin` or `1` in any deployment that uses the Production database**, a preview included, or
+when that is not known. Before it PR D1 may be reverted to a version that still has PR C (#288). After it **the lowest version of the site is
+the merge of PR D1**, also for the instant rollback of Vercel and also when the switch is off again. An older site gives the address of a
+personal picture to other people who see the product, and leaves a broken reference when it deletes an account, which stops the next copies.
+
+| Boundary                 | Reached                          | Lowest version of the site                                           |
+| ------------------------ | -------------------------------- | -------------------------------------------------------------------- |
+| the first `paid_ai_open` | yes, before 2026-12-26T16:57:15Z | #288, commit `8459be101961ee75b4a78bee275d6856ee63ea7b`              |
+| the first `admin` or `1` | **not reached**                  | the merge of PR D1; time (UTC): ____, commit of the deployment: ____ |
+
+The curator fills in the second row. An id or an address of a deployment does not belong into this repository; the record of the release has it.
 
 ### Включение копий на Mac mini
 
