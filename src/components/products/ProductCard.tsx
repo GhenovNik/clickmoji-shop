@@ -7,7 +7,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import type { Product } from '@/hooks/useProductSelection';
 import { localizedName, namePair, namesOf } from '@/lib/catalog-name';
 import { LocalizedName } from '@/components/ui/LocalizedName';
-import { productImageUrl } from '@/lib/product-image';
+import { productImageUrl, variantImageUrl } from '@/lib/product-image';
 import { ProductImage } from '@/components/ui/ProductImage';
 import { productNameClassName } from './product-name';
 import VariantMenu from './VariantMenu';
@@ -46,11 +46,12 @@ export default function ProductCard({
   const [variantsOpen, setVariantsOpen] = useState(false);
   const name = localizedName(product, locale);
   const hasSecondary = namePair(namesOf(product), locale).secondary !== undefined;
-  const imageUrl = productImageUrl(product, locale);
   const variants = product.variants ?? [];
   const pickedVariant = isSelected
     ? variants.find((variant) => variant.id === selectedVariantId)
     : undefined;
+  const productPicture = productImageUrl(product, locale);
+  const picture = variantImageUrl(product, pickedVariant, locale);
 
   const handleFavoriteClick = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
@@ -79,8 +80,11 @@ export default function ProductCard({
       >
         <div className="text-center">
           <div className="relative mx-auto mb-1 h-12 w-12 md:h-20 md:w-20 shrink-0 flex items-center justify-center overflow-hidden">
+            {/* Only a choice changes one picture for the other in place; a new picture of the product
+                itself starts anew. */}
             <ProductImage
-              src={imageUrl}
+              key={productPicture}
+              src={picture}
               alt={name}
               size={80}
               className="h-12 w-12 md:h-20 md:w-20"

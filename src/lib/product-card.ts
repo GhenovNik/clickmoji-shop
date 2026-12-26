@@ -1,8 +1,8 @@
 import { localizedName, namesOf, spanishName, type LocalizedName } from '@/lib/catalog-name';
-import { productImageUrl, type CatalogLocale } from '@/lib/product-image';
+import { variantImageUrl, type CatalogLocale } from '@/lib/product-image';
 
 // The one shape of an existing product or variant in hints and answers (AGE-1979). The picture is
-// chosen from the stored fields by `productImageUrl`; a stored Unicode emoji is never a part of it.
+// chosen from the stored fields by `variantImageUrl`; a stored Unicode emoji is never a part of it.
 
 /** `exact`: the same words; `words`: every typed word is in the name; `fuzzy`: only similar. */
 export type CardMatch = 'exact' | 'words' | 'fuzzy';
@@ -67,6 +67,5 @@ export function cardNames(card: ProductCard): string[] {
 
 /** The variant's own picture, then the product's, then null for the placeholder. */
 export function cardImageUrl(card: ProductCard, locale: CatalogLocale): string | null {
-  const own = card.matchedVariant && productImageUrl(card.matchedVariant, locale);
-  return own || productImageUrl(card, locale);
+  return variantImageUrl(card, card.matchedVariant, locale);
 }

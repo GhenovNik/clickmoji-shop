@@ -112,4 +112,18 @@ describe('POST /api/auth/reset-password', () => {
     expect(res.status).toBe(400);
     expect(doubles.consumePasswordResetToken).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['255 characters', `${'a'.repeat(243)}@example.com`],
+    ['a very long hostile string', `!@!.${'!.'.repeat(20_000)}@`],
+  ])('refuses an address of %s as any invalid one, at once', async (_name, email) => {
+    const known = await POST(jsonRequest({ ...BODY, email: 'not-an-address' }));
+    const started = performance.now();
+    const res = await POST(jsonRequest({ ...BODY, email }));
+    expect(performance.now() - started).toBeLessThan(200);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual(await known.json());
+    expect(doubles.queryRaw).not.toHaveBeenCalled();
+    expect(doubles.consumePasswordResetToken).not.toHaveBeenCalled();
+  });
 });

@@ -17,13 +17,21 @@ export type ProductImageProps = {
   placeholderLabel?: string;
   unoptimized?: boolean;
   /**
-   * Keep the placeholder visible under the picture until it has loaded. The parent must be
-   * `relative`, because the placeholder is laid over the picture's box.
+   * Until the picture has loaded, keep in its place the one that was shown before it, or the
+   * placeholder when there was none. The parent must be `relative`, because both are laid over the
+   * picture's box.
    */
   placeholderUntilLoaded?: boolean;
 };
 
-type LoadedProps = Omit<ProductImageProps, 'src'> & { src: string };
+type LoadedProps = Omit<ProductImageProps, 'src'> & {
+  src: string;
+  /** Another picture is on the way and this one only fills its place. */
+  replaced?: boolean;
+  /** Something else is shown until this picture has loaded. */
+  covered?: boolean;
+  onSettled?: () => void;
+};
 
 // Owns the load lifecycle of exactly one picture address. ProductImage keys this component by the
 // address, so a new address remounts it and a late load or error from the previous address can
@@ -36,25 +44,36 @@ function ProductImageLoader({
   placeholderLabel,
   unoptimized,
   placeholderUntilLoaded,
+  replaced,
+  covered,
+  onSettled,
 }: LoadedProps) {
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  if (failed) return <ProductPlaceholder className={className} label={placeholderLabel} />;
+  const place = cn(className, replaced && 'absolute inset-0');
+
+  if (failed) return <ProductPlaceholder className={place} label={placeholderLabel} />;
 
   const waiting = placeholderUntilLoaded && !loaded;
   return (
     <>
-      {waiting && <ProductPlaceholder className={cn('absolute inset-0', className)} />}
+      {waiting && !covered && <ProductPlaceholder className={cn('absolute inset-0', className)} />}
       <Image
         src={src}
-        alt={alt}
+        alt={replaced ? '' : alt}
         width={size}
         height={size}
         unoptimized={unoptimized}
-        onLoad={() => setLoaded(true)}
-        onError={() => setFailed(true)}
-        className={cn(className, 'object-contain', waiting && 'opacity-0')}
+        onLoad={() => {
+          setLoaded(true);
+          onSettled?.();
+        }}
+        onError={() => {
+          setFailed(true);
+          onSettled?.();
+        }}
+        className={cn(place, 'object-contain', waiting && 'opacity-0')}
       />
     </>
   );
@@ -66,7 +85,23 @@ function ProductImageLoader({
  */
 export function ProductImage({ src, ...props }: ProductImageProps) {
   const url = typeof src === 'string' && src.trim() ? src : null;
-  if (!url)
+  // The last address that has loaded or failed, so the one on the screen.
+  const [shown, setShown] = useState<string | null>(null);
+  if (!url) {
+    if (shown) setShown(null);
     return <ProductPlaceholder className={props.className} label={props.placeholderLabel} />;
-  return <ProductImageLoader key={url} src={url} {...props} />;
+  }
+  const former = props.placeholderUntilLoaded && shown !== url ? shown : null;
+  return (
+    <>
+      {former && <ProductImageLoader key={former} src={former} {...props} replaced />}
+      <ProductImageLoader
+        key={url}
+        src={url}
+        {...props}
+        covered={!!former}
+        onSettled={() => setShown(url)}
+      />
+    </>
+  );
 }
