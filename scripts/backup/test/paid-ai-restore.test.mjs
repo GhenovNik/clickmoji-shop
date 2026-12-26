@@ -174,10 +174,13 @@ describe(
         );
         return target;
       };
-      const [unread, same, other] = await Promise.all([restored(), allowed(), allowed()]);
+      const [unread, same, live, other] = await Promise.all([
+        ...[restored(), restored(), allowed(), allowed()],
+      ]);
       await Promise.all([
         byStop(unread, { production: url('no_such_database', 'reader') }),
-        byStop(same, { production: url(same, 'reader') }), // the target has the identity of Production
+        byStop(same, { production: url(same, 'reader') }), // refused, but with the identity of Production
+        byStop(live, { production: url(live, 'reader') }),
         byStop(other), // another identity, but paid AI is allowed there
       ]);
     });
