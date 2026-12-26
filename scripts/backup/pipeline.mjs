@@ -29,7 +29,7 @@ import {
   META_DIR,
   TEMP_MARKER,
   TEMP_PREFIX,
-  VERIFY_FAMILIES,
+  VERIFY_PICTURES,
   WAITING_CONFIRMATION_NOTE,
   WAITING_FIRST_CONFIRMATION_NOTE,
 } from './constants.mjs';
@@ -52,7 +52,6 @@ import {
   validateConfirmationForTransition,
 } from './confirm.mjs';
 import { compareFamilies, FAMILY_TABLES, familyPart, parseFamilyReport } from './families.mjs';
-import { familyBaseline, hasFamilyState, writeFamilyState } from './family-protection.mjs';
 import {
   canonicalPath,
   isInsidePath,
@@ -60,6 +59,20 @@ import {
   verifyBackupDirGitIgnored,
 } from './git.mjs';
 import { barrierStands, completeBarrier, pidAlive } from './lock.mjs';
+import {
+  checkPictureCalls,
+  parsePictureReport,
+  PICTURE_TABLES,
+  picturePart,
+} from './picture-calls.mjs';
+import {
+  checkBaseline,
+  FAMILY_CHECK,
+  hasState,
+  PICTURE_CHECK,
+  pictureBaseline,
+  writeState,
+} from './protection.mjs';
 import { Ledger, LedgerError } from './ledger.mjs';
 import { guardedFiles } from './mutations.mjs';
 import { RETENTION_TABLES } from './retention-tables.mjs';
@@ -166,8 +179,9 @@ function latestCounts(entries) {
 }
 
 // Verifies existing backup integrity, durable confirmed-recipient policy, transition/first-identity
-// retention bounds, that the newest copy is there, the state of the check of families and that a copy
-// of `startedAt` will be the newest, before taking a dump, publishing, or pruning any existing copy.
+// retention bounds, that the newest copy is there, the state of the checks of the families and of the
+// picture budget and that a copy of `startedAt` will be the newest, before taking a dump, publishing,
+// or pruning any existing copy.
 function verifyPreRunState({ config, snapshotRecipientSha256, startedAt }) {
   readConfirmationState(config.backupDir);
   const recipientPolicy = readRecipientPolicy(config.backupDir);
@@ -196,13 +210,14 @@ function verifyPreRunState({ config, snapshotRecipientSha256, startedAt }) {
   }
 
   if (newestCopyLost(config.backupDir, entries)) throw new StepError('newestLost', EXIT.failed);
-  const baseline = familyBaseline(config.backupDir, entries);
+  const baseline = checkBaseline(config.backupDir, entries, FAMILY_CHECK);
+  const pictures = pictureBaseline(config.backupDir, entries);
   // The newest copy is found by the time in its name. After the clock went back a new copy would not
   // be the newest: the next run would compare with an older one, and the rotation remove the new one.
   // Names have whole seconds.
   const second = parseStampTime(stamp(startedAt));
   if (entries.some((entry) => entry.time >= second)) throw new StepError('clockBack', EXIT.failed);
-  return { ...inventory, baseline };
+  return { ...inventory, baseline, pictures };
 }
 
 const andNumber = (key, number, where = '') => `${MESSAGES[key]} (${where}семей: ${number})`;
@@ -216,7 +231,7 @@ function checkFamilies(baseline, families, allowRowDrop) {
     if (families.size > 0) throw new StepError('familyStart', EXIT.failed);
     return { entries: [], accepted: [] };
   }
-  const { history, lost, tables, entries } = compareFamilies(baseline.families, families);
+  const { history, lost, tables, entries } = compareFamilies(baseline.entries, families);
   if (history > 0) {
     throw new StepError('familyHistory', EXIT.failed, andNumber('familyHistory', history));
   }
@@ -225,6 +240,23 @@ function checkFamilies(baseline, families, allowRowDrop) {
     throw new StepError('familyRows', EXIT.suspicious, andNumber('familyRows', lost, where));
   }
   return { entries, accepted: tables.map((table) => `public.${table}`) };
+}
+
+// The check of the picture budget (docs/ops.md, "The check of the picture budget in the backup").
+// Returns the entries for the record, or throws; no option accepts anything here. `baseline` null: the
+// check has not started, and the start must be a database without any call, attempt or saved picture.
+function checkPictures(baseline, pictures) {
+  if (!pictures) throw new StepError('pictureTable', EXIT.failed);
+  const refuse = (key, what) => new StepError(key, EXIT.failed, `${MESSAGES[key]} (${what})`);
+  // The row is never deleted. It is not put back here: it says in which database paid AI is allowed.
+  if (pictures.places !== 1) throw refuse('picturePlace', `строк: ${pictures.places}`);
+  if (pictures.brokenPictures > 0) throw refuse('pictureReferences', pictures.brokenPictures);
+  if (!baseline && pictures.calls.length + pictures.attempts + pictures.saved > 0) {
+    throw new StepError('pictureStart', EXIT.failed);
+  }
+  const { broken, entries } = checkPictureCalls(baseline?.entries ?? [], pictures);
+  if (broken > 0) throw refuse('pictureRows', `строк: ${broken}`);
+  return entries;
 }
 
 // Copy into the backup directory under a partial name (0600 from creation), then rename.
@@ -320,8 +352,9 @@ async function executeBackup({
   const initialPreflight = verifyPreRunState({ config, snapshotRecipientSha256, startedAt });
   const files = guardedFiles(config.backupDir, lock, initialPreflight.records);
   publishedState.files = files;
-  // A run stopped between its publication and this file: the marked copy says that the check began.
-  if (initialPreflight.baseline?.recorded === false) writeFamilyState(files);
+  // A run stopped between its publication and these files: the marked copy says that the check began.
+  if (initialPreflight.baseline?.recorded === false) writeState(files, FAMILY_CHECK);
+  if (initialPreflight.pictures?.recorded === false) writeState(files, PICTURE_CHECK);
   for (const name of initialPreflight.interrupted) {
     files.removeCopyWithMeta(name, { interrupted: true });
   }
@@ -360,6 +393,7 @@ async function executeBackup({
 
   const reportDir = path.join(tempDir, 'out');
   mkdirSync(reportDir);
+  writePrivateText(path.join(tempDir, 'picture-tables.txt'), PICTURE_TABLES.join(','));
   await run(verifyArgs({ name: containerName('verify'), workDir: tempDir }), 'verify');
 
   let sourceIdentities;
@@ -369,6 +403,7 @@ async function executeBackup({
   let counts;
   let brokenPhotos;
   let families;
+  let pictures;
   let archiveDatabase;
   try {
     const sourceDir = path.join(reportDir, 'source');
@@ -386,6 +421,10 @@ async function executeBackup({
     );
     families = parseFamilyReport(
       readFileSync(path.join(restoredDir, 'families.jsonl'), 'utf8'),
+      counts
+    );
+    pictures = parsePictureReport(
+      readFileSync(path.join(restoredDir, 'pictures.jsonl'), 'utf8'),
       counts
     );
     archiveDatabase = backupDatabaseName(
@@ -421,6 +460,9 @@ async function executeBackup({
   // tables. Before that the guard covers every table, and then the start must have no family at all.
   const { baseline } = initialPreflight;
   const compared = baseline ? checkFamilies(baseline, families, allowRowDrop) : null;
+  // Before the guard too, so that a lost call is named as one. The guard still covers its tables that are
+  // not listed.
+  const pictureEntries = checkPictures(initialPreflight.pictures, pictures);
   const previous = latestCounts(initialPreflight.entries);
   const exempt = baseline ? new Set([...retentionNames, ...FAMILY_TABLES]) : retentionNames;
   const drops = previous ? findDrops(previous, counts, DROP_THRESHOLD_PERCENT, exempt) : [];
@@ -498,7 +540,7 @@ async function executeBackup({
     createdAt: startedAt.toISOString(),
     sizeBytes: statSync(sourceToPublish).size,
     sha256: sha256File(sourceToPublish),
-    verify: VERIFY_FAMILIES, // brokenPhotos is 0 here, and checkFamilies has passed
+    verify: VERIFY_PICTURES, // brokenPhotos is 0 here; checkFamilies and checkPictures have passed
     verifyScope: 'plaintext',
     ...(databaseSha256 ? { databaseSha256 } : {}),
     ...(config.encrypt && snapshotRecipientSha256
@@ -507,6 +549,7 @@ async function executeBackup({
     migration,
     counts: Object.fromEntries(counts),
     families: familyPart(familyCheck.entries),
+    pictureCalls: picturePart(pictureEntries),
     flagged: [],
     ...(confirmedDrops.length > 0 ? { confirmedRowDrops: confirmedDrops } : {}),
   };
@@ -522,7 +565,9 @@ async function executeBackup({
   });
   publishedState.name = name;
   if (onPublished) onPublished(name);
-  if (!hasFamilyState(config.backupDir)) writeFamilyState(files);
+  for (const check of [FAMILY_CHECK, PICTURE_CHECK]) {
+    if (!hasState(config.backupDir, check)) writeState(files, check);
+  }
 
   // Transition & pruning run only after the new copy is completely published, and only for the lock holder.
   let pruned = 'ok';
@@ -613,7 +658,8 @@ async function executeBackup({
 
 // Containers a previous run recorded and could not clear. Each is reconciled from the state the
 // ledger holds for it, and must be cleared; until all are, this run does nothing else. A name that is
-// still pending (its create was never seen) stays, and so does this run.
+// still pending (its create was never seen) stays, and so does this run. The same for a container that is
+// not proven ours, which nothing here removes: every one of them is looked at, so that all are named.
 async function recoverContainers(docker, ledger) {
   let entries;
   try {
@@ -622,10 +668,9 @@ async function recoverContainers(docker, ledger) {
     if (error instanceof LedgerError) throw new StepError('containers', EXIT.failed);
     throw error;
   }
-  for (const { name, state } of entries) {
-    if (!(await docker.reconcileRecorded(name, state)))
-      throw new StepError('containers', EXIT.failed);
-  }
+  let clear = true;
+  for (const entry of entries) clear = (await docker.reconcileRecorded(entry)) && clear;
+  if (!clear) throw new StepError('containers', EXIT.failed);
 }
 
 // Every entry of the directory except the ownership marker.
@@ -670,6 +715,13 @@ export async function removeTemp(tempDir, docker, remove = hostRemove) {
   removeQuietly(path.join(tempDir, TEMP_MARKER), remove);
   removeQuietly(tempDir, remove);
   return !existsSync(tempDir);
+}
+
+// Names the containers that are not cleared, and why: a person may have to look at them.
+function containersFailure(docker) {
+  const left = docker.leftBehind();
+  const detail = left ? `${MESSAGES.containers}: ${left}` : undefined;
+  return { ok: false, key: 'containers', exit: EXIT.failed, detail };
 }
 
 function classify(error) {
@@ -797,7 +849,7 @@ export async function runBackup({
   }
   if (!containersGone) {
     await releaseQuietly(lock);
-    return report(config, now, { ok: false, key: 'containers', exit: EXIT.failed }, saved);
+    return report(config, now, containersFailure(docker), saved);
   }
 
   let removed = true;
@@ -823,8 +875,7 @@ export async function runBackup({
     }
   }
   await releaseQuietly(lock);
-  if (!allGone)
-    return report(config, now, { ok: false, key: 'containers', exit: EXIT.failed }, saved);
+  if (!allGone) return report(config, now, containersFailure(docker), saved);
   if (!removed) {
     // Plaintext left on disk is reported even when the copy itself succeeded.
     result = { ok: false, key: 'cleanup', exit: EXIT.failed };

@@ -26,7 +26,7 @@ import {
   ENCRYPTED_CONFIRM_STATE_NAME,
   LEDGER_NAME,
   LOCK_NAME,
-  VERIFY_FAMILIES,
+  VERIFY_PICTURES,
   WAITING_CONFIRMATION_NOTE,
   WAITING_FIRST_CONFIRMATION_NOTE,
 } from '../constants.mjs';
@@ -44,6 +44,7 @@ import {
   startLockedRun,
   NEW_NAME,
   NO_FAMILIES,
+  NO_PICTURES,
   NOW,
   listCopies,
   makeProjectRepo,
@@ -56,6 +57,7 @@ import {
   seedBackups,
   seedConfirmedRecipient,
   syntheticDatabase,
+  volumesLeft,
 } from './helpers.mjs';
 import { EXIT, MESSAGES } from '../constants.mjs';
 
@@ -78,7 +80,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  const volumes = volumesLeft(sandbox);
   sandbox.cleanup();
+  assert.deepEqual(volumes, [], 'no removal of a container leaves its anonymous volume');
 });
 
 const tempLeft = () =>
@@ -347,7 +351,7 @@ describe('successful run', () => {
       readFileSync(path.join(sandbox.backupDir, 'meta', `${localResult.name}.json`), 'utf8')
     );
     assert.equal(localMeta.databaseSha256, undefined);
-    assert.equal(localMeta.verify, VERIFY_FAMILIES);
+    assert.equal(localMeta.verify, VERIFY_PICTURES);
   });
 
   it('omits the target proof if the archive header describes a different database', async () => {
@@ -446,8 +450,8 @@ describe('successful run', () => {
     const meta = JSON.parse(
       readFileSync(path.join(sandbox.backupDir, 'meta', `${NEW_NAME}.json`), 'utf8')
     );
-    assert.deepEqual(meta.counts, { ...NO_FAMILIES, a: 10, b: 20 });
-    assert.equal(meta.verify, VERIFY_FAMILIES);
+    assert.deepEqual(meta.counts, { ...NO_FAMILIES, ...NO_PICTURES, a: 10, b: 20 });
+    assert.equal(meta.verify, VERIFY_PICTURES);
     assert.ok(!readStatus(sandbox).includes('"a"'));
   });
 });
@@ -562,8 +566,8 @@ describe('drops against the previous accepted copy of any age', () => {
     const meta = JSON.parse(
       readFileSync(path.join(sandbox.backupDir, 'meta', `${NEW_NAME}.json`), 'utf8')
     );
-    assert.equal(meta.verify, VERIFY_FAMILIES);
-    assert.deepEqual(meta.counts, { ...NO_FAMILIES, a: 10, b: 100 });
+    assert.equal(meta.verify, VERIFY_PICTURES);
+    assert.deepEqual(meta.counts, { ...NO_FAMILIES, ...NO_PICTURES, a: 10, b: 100 });
 
     // Next normal run without confirmation uses updated baseline (a: 10) and succeeds.
     const nextNow = new Date(NOW.getTime() + 86_400_000);
@@ -598,7 +602,10 @@ describe('the tables of the families (AGE-2097)', () => {
     'family_events',
     'family_notifications',
   ].map((table) => `public.${table}`);
-  const others = Object.fromEntries(RETENTION_TABLES.map(({ table }) => [table, 5]));
+  const others = {
+    ...Object.fromEntries(RETENTION_TABLES.map(({ table }) => [table, 5])),
+    ...NO_PICTURES,
+  };
   const rows = (count) => Object.fromEntries(tables.map((table) => [table, count]));
 
   it('a loss above the threshold in any of them publishes nothing and removes no copy', async () => {
@@ -892,7 +899,7 @@ describe('tables with a retention period (AGE-1979)', () => {
       assert.equal(result.exit, EXIT.ok);
       assert.ok(listCopies(sandbox.backupDir).includes(NEW_NAME));
       const meta = newMeta();
-      assert.deepEqual(meta.counts, { ...NO_FAMILIES, a: 100, [TABLE]: after });
+      assert.deepEqual(meta.counts, { ...NO_FAMILIES, ...NO_PICTURES, a: 100, [TABLE]: after });
       assert.equal('confirmedRowDrops' in meta, false);
     });
   }
@@ -1790,7 +1797,10 @@ describe('a zero exit does not prove that the container is gone (B1a)', () => {
       assert.equal(readFileSync(path.join(sandbox.backupDir, name), 'utf8'), before[i])
     );
     assert.equal(ledgerNames().length, 1, 'the ledger keeps the dump container');
-    assert.equal(readStatus(sandbox).trim().split('\t')[2], MESSAGES.containers);
+    assert.equal(
+      readStatus(sandbox).trim().split('\t')[2],
+      `${MESSAGES.containers}: ${ledgerNames()[0]} (нет ясного ответа docker)`
+    );
   });
 
   it('the next run proves that container gone before anything else, then completes', async () => {
@@ -1798,18 +1808,20 @@ describe('a zero exit does not prove that the container is gone (B1a)', () => {
     await runWithFake(sandbox, db, { FAKE_DOCKER_PS: 'fail' });
     const [leftover] = ledgerNames();
     assert.ok(leftover, 'a name is recorded');
+    const number = JSON.parse(readFileSync(ledgerPath(), 'utf8')).numbers[leftover];
 
     const from = readDockerLog(sandbox).length;
     const next = await runWithFake(sandbox, db);
     assert.equal(next.ok, true);
     const later = readDockerLog(sandbox).slice(from);
-    const removal = later.findIndex(
-      (call) => call.argv[0] === 'rm' && call.argv.includes(leftover)
-    );
-    const firstRun = later.findIndex((call) => call.argv[0] === 'create');
+    // It ended by itself, so there is nothing to remove. Neither its number nor its name is listed.
+    const looks = later.filter((call) => call.argv[0] === 'ps').slice(0, 2);
+    const [byNumber, byName] = looks.map((call) => call.argv[call.argv.indexOf('--filter') + 1]);
+    assert.equal(byNumber, `label=clickmoji.owner=${number}`);
+    assert.equal(byName, `name=^${leftover}$`);
     assert.ok(
-      removal >= 0 && removal < firstRun,
-      'the leftover is removed before any container starts'
+      later.indexOf(looks[1]) < later.findIndex((call) => call.argv[0] === 'create'),
+      'the leftover is proven gone before any container starts'
     );
     assert.deepEqual(ledgerNames(), [], 'ledger cleared once absence is proven');
   });
@@ -1853,9 +1865,7 @@ describe('the cleanup fallback is a tracked container too (B1b)', () => {
       const next = await runWithFake(sandbox, db, {}, LATER);
       assert.equal(next.ok, true, 'the next run completes once the leftover is gone');
       const later = readDockerLog(sandbox).slice(from);
-      const removal = later.findIndex(
-        (call) => call.argv[0] === 'rm' && call.argv.includes(leftover)
-      );
+      const removal = later.findIndex((call) => call.argv[0] === 'rm' && call.target === leftover);
       const firstRun = later.findIndex((call) => call.argv[0] === 'create');
       assert.ok(removal >= 0 && removal < firstRun, 'removed before any container starts');
       assert.deepEqual(containersLeft(sandbox), []);
@@ -2146,7 +2156,7 @@ describe('a create whose answer is pending is never cleared by an empty listing 
         );
         const later = callsFrom(from);
         const removal = later.findIndex(
-          (call) => call.argv[0] === 'rm' && call.argv.includes(pending.name)
+          (call) => call.argv[0] === 'rm' && call.target === pending.name
         );
         const firstCreate = later.findIndex((call) => call.argv[0] === 'create');
         assert.ok(

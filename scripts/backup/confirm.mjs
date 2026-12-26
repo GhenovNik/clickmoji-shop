@@ -9,14 +9,17 @@ import {
   EXIT,
   FAMILY_STATE_NAME,
   META_DIR,
+  PICTURE_STATE_NAME,
   VERIFY_CHECKED,
   VERIFY_FAMILIES,
   VERIFY_LEGACY,
+  VERIFY_PICTURES,
 } from './constants.mjs';
 import { readFamilyPart } from './families.mjs';
 import { canonicalPath, isInsidePath, verifyBackupDirGitIgnored } from './git.mjs';
 import { completeBarrier } from './lock.mjs';
 import { guardedFiles } from './mutations.mjs';
+import { readPicturePart } from './picture-calls.mjs';
 import {
   ensurePrivateDir,
   inspectBackups,
@@ -57,10 +60,10 @@ export function recipientPolicyPaths(backupDir) {
 export function confirmationTargetPaths(backupDir) {
   const { stateFile, partialFile } = confirmationPaths(backupDir);
   const { policyFile, partialFile: partialPolicyFile } = recipientPolicyPaths(backupDir);
-  const families = [FAMILY_STATE_NAME, `.partial-${FAMILY_STATE_NAME}`].map((name) =>
-    path.join(backupDir, META_DIR, name)
-  );
-  return [stateFile, partialFile, policyFile, partialPolicyFile, ...families];
+  const checks = [FAMILY_STATE_NAME, PICTURE_STATE_NAME]
+    .flatMap((name) => [name, `.partial-${name}`])
+    .map((name) => path.join(backupDir, META_DIR, name));
+  return [stateFile, partialFile, policyFile, partialPolicyFile, ...checks];
 }
 
 function hasNewerPlainCopy(entries, targetTime, targetName) {
@@ -127,7 +130,7 @@ export function inspectEncryptedArtifact(backupDir, fileName) {
     throw new StepError('confirmTarget', EXIT.failed);
   }
   if (
-    ![VERIFY_FAMILIES, VERIFY_CHECKED, VERIFY_LEGACY].includes(meta.verify) ||
+    ![VERIFY_PICTURES, VERIFY_FAMILIES, VERIFY_CHECKED, VERIFY_LEGACY].includes(meta.verify) ||
     !isValidCounts(meta.counts)
   ) {
     throw new StepError('confirmTarget', EXIT.failed);
@@ -150,15 +153,19 @@ export function inspectEncryptedArtifact(backupDir, fileName) {
   if (meta.sizeBytes !== dumpLstat.size || meta.sha256 !== actualSha256) {
     throw new StepError('confirmCorrupt', EXIT.failed);
   }
-  // A restore succeeds with broken references and lost families too, so the operator does not see them.
+  // A restore succeeds with broken references, lost families and lost picture calls too, so the
+  // operator does not see them.
   // Only the mark in the record of this very file (its name and digest are compared above) says that
   // there are none. This also makes a confirmation worthless that an earlier version wrote for such a
   // copy.
-  if (meta.verify !== VERIFY_FAMILIES || meta.name !== fileName || meta.encrypted !== true) {
+  if (meta.verify !== VERIFY_PICTURES || meta.name !== fileName || meta.encrypted !== true) {
     throw new StepError('confirmUnchecked', EXIT.failed);
   }
   if (!readFamilyPart(meta.families, meta.counts)) {
     throw new StepError('familyRecord', EXIT.failed);
+  }
+  if (!readPicturePart(meta.pictureCalls, meta.counts)) {
+    throw new StepError('pictureRecord', EXIT.failed);
   }
 
   const time = parseStampTime(match[1]);

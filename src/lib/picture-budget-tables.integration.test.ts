@@ -16,6 +16,12 @@ import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanUp, disposableRole } from '@/test/disposable-cleanup';
 import { disposableDatabases } from '@/test/disposable-databases';
+import {
+  check,
+  CONFIRMED,
+  NOT_PROVEN,
+  readIdentity,
+} from '../../scripts/lib/production-identity.mjs';
 
 // AGE-2098, PR A (FR-7, FR-21, FR-22, INV-4): the account of picture calls exists in the database only.
 // Opt-in: INTEGRATION_DATABASE_URL names a database on 127.0.0.1 of a disposable PostgreSQL 17 server.
@@ -99,6 +105,7 @@ describe.skipIf(!url)('the tables of the picture budget', { timeout: 60_000 }, (
   const owner = { query: (sql: string) => server.query(sql) };
   const databases = disposableDatabases(owner, prefix);
   const siteRole = disposableRole(owner, `${prefix}_site`);
+  const strangerRole = disposableRole(owner, `${prefix}_stranger`);
   // Set only once mkdtemp has made this folder. The second cluster is inside it.
   let work: string | undefined;
   const inWork = (...path: string[]) => {
@@ -321,6 +328,7 @@ describe.skipIf(!url)('the tables of the picture budget', { timeout: 60_000 }, (
       databases: () => databases.removeAll(),
       // After the databases, which hold its rights.
       role: () => siteRole.remove(),
+      stranger: () => strangerRole.remove(),
       cluster: () => (clusterRuns() ? control('stop') : undefined),
       folder: () => {
         if (clusterRuns()) throw new Error(`${work} is left, because its cluster still runs`);
@@ -1311,6 +1319,48 @@ describe.skipIf(!url)('the tables of the picture budget', { timeout: 60_000 }, (
       await isClosed(await connect(database));
       await timeline('a1');
       expect((await (await connect(database)).query(reserve())).rowCount).toBe(1);
+    });
+
+    // The workflow that migrates production reads the identity when the function is not there yet.
+    it('is read before the migration as the function gives it afterwards', async () => {
+      const database = await createDatabase(old);
+      const timeline = (id: string) =>
+        server.query(`ALTER DATABASE ${database} SET neon.timeline_id = '${id}'`);
+      const address = `${urlOf(database)}?sslmode=disable`;
+      const read = () => readIdentity(address);
+      const script = () =>
+        run(process.execPath, ['scripts/check-production-identity.mjs'], { DATABASE_URL: address });
+
+      const unnamed = { ok: false, line: `${NOT_PROVEN} (empty: timeline_id)` };
+      expect(await check(read, '')).toEqual(unnamed);
+      expect(await script()).toEqual({ status: 1, output: `${unnamed.line}\n` });
+
+      await timeline('a1');
+      const before = (await read()) as Row[];
+      expect(await script()).toEqual({ status: 1, output: `${NOT_PROVEN}\n` });
+      await deploy(database, 'after');
+      const client = await connect(database);
+      const { rows } = await client.query('SELECT ai_database_identity() AS identity');
+      const { system_identifier, database_oid, timeline_id } = before[0];
+      expect(`${system_identifier}/${database_oid}/${timeline_id}`).toBe(rows[0].identity);
+      const expected = hashOf(rows[0].identity);
+      expect(await check(read, expected)).toEqual({ ok: true, line: CONFIRMED });
+
+      // Another branch, and another database of the same cluster.
+      await timeline('b2');
+      expect(await check(read, expected)).toEqual({ ok: false, line: NOT_PROVEN });
+      await timeline('a1');
+      const beside = await createDatabase(old);
+      await server.query(`ALTER DATABASE ${beside} SET neon.timeline_id = 'a1'`);
+      const other = () => readIdentity(`${urlOf(beside)}?sslmode=disable`);
+      expect(await check(other, expected)).toEqual({ ok: false, line: NOT_PROVEN });
+
+      // No right to read the cluster.
+      await client.query('REVOKE EXECUTE ON FUNCTION pg_control_system() FROM PUBLIC');
+      const stranger = await strangerRole.create();
+      const denied = () => readIdentity(`${urlOf(database, stranger)}?sslmode=disable`);
+      await expect(denied()).rejects.toThrow('permission denied for function pg_control_system');
+      expect(await check(denied, expected)).toEqual({ ok: false, line: NOT_PROVEN });
     });
   });
 });

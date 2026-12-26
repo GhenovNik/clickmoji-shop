@@ -171,7 +171,12 @@ const sources = execFileSync(
   .split('\n')
   .filter((file) => /\.(ts|tsx|mts|mjs|js)$/.test(file))
   // Tests, and the runners of database tests, build their own disposable rows.
-  .filter((file) => !/\.test\.tsx?$|^src\/test\/|^scripts\/test-|shopper-journey/.test(file));
+  .filter(
+    (file) =>
+      !/\.test\.tsx?$|^src\/test\/|^scripts\/backup\/test\/|^scripts\/test-|shopper-journey/.test(
+        file
+      )
+  );
 
 describe('every query of the products names whose products it means (FR-8a)', () => {
   it('finds no query without a scope outside the list of reasons', () => {

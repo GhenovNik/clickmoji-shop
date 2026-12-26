@@ -19,9 +19,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, it } from 'node:test';
+import { PICTURE_TABLES } from '../picture-calls.mjs';
 import {
   BARRIER,
   SECOND_BARRIER,
+  THIRD_BARRIER,
   CLI,
   lockIsFree,
   containersLeft,
@@ -44,6 +46,7 @@ import {
   CONFIRMED_RECIPIENT_STATE_NAME,
   ENCRYPTED_CONFIRM_STATE_NAME,
   FAMILY_STATE_NAME,
+  PICTURE_STATE_NAME,
   EXIT,
   MESSAGES,
   WAITING_CONFIRMATION_NOTE,
@@ -1235,6 +1238,8 @@ describe('check-protected: may the upload of photos be released', () => {
     writeFileSync(path.join(BARRIER(sandbox.backupDir), 'README.txt'), 'barrier');
     mkdirSync(SECOND_BARRIER(sandbox.backupDir));
     writeFileSync(path.join(SECOND_BARRIER(sandbox.backupDir), 'README.txt'), 'barrier');
+    mkdirSync(THIRD_BARRIER(sandbox.backupDir));
+    writeFileSync(path.join(THIRD_BARRIER(sandbox.backupDir), 'README.txt'), 'barrier');
     assert.match((await check()).stdout, /есть метаданные, но нет файла копии/);
     assert.equal(existsSync(record), true);
     await copy();
@@ -1403,6 +1408,52 @@ describe('check-protected: may the upload of photos be released', () => {
       assert.equal(result.code, 1, what);
       for (const [file, bytes] of kept) writeFileSync(file, bytes);
       if (!existsSync(second)) renameSync(`${second}.away`, second);
+      assert.equal((await check()).code, 0, `right again after: ${what}`);
+    }
+  });
+
+  it('refuses when the check of the picture budget has not started, or is not proven (AC-15)', async () => {
+    const name = await copy();
+    const record = path.join(sandbox.backupDir, 'meta', `${name}.json`);
+    const state = path.join(sandbox.backupDir, 'meta', PICTURE_STATE_NAME);
+    const meta = JSON.parse(readFileSync(record, 'utf8'));
+    const { pictureCalls, ...without } = meta;
+    const change = (value) => () => writeFileSync(record, JSON.stringify(value));
+    const third = THIRD_BARRIER(sandbox.backupDir);
+    for (const [what, damage, why] of [
+      [
+        'a copy of #272',
+        change({ ...without, verify: 'ok-families' }),
+        'у последней копии нет отметки о проверке учёта картинок',
+      ],
+      ['no part of the calls', change(without), MESSAGES.pictureRecord],
+      [
+        'an unknown version',
+        change({ ...meta, pictureCalls: { ...pictureCalls, version: 2 } }),
+        MESSAGES.pictureRecord,
+      ],
+      [
+        'no row of the place',
+        change({ ...meta, counts: { ...meta.counts, 'public.image_ai_call_place': 0 } }),
+        MESSAGES.pictureRecord,
+      ],
+      ...PICTURE_TABLES.map((table) => [
+        `no count of ${table}`,
+        change({ ...meta, counts: { ...meta.counts, [table]: undefined } }),
+        MESSAGES.pictureRecord,
+      ]),
+      ['no part of the families', change({ ...meta, families: undefined }), MESSAGES.familyRecord],
+      ['no state file', () => rmSync(state), 'нет файла meta/.picture-protection.json'],
+      ['an unknown state', () => writeFileSync(state, '{"version":2}'), MESSAGES.pictureState],
+      ['no third barrier', () => renameSync(third, `${third}.away`), MESSAGES.barrier],
+    ]) {
+      const kept = [record, state].map((file) => [file, readFileSync(file)]);
+      damage();
+      const result = await check();
+      assert.equal(result.stdout, `NOT PROTECTED: ${why}\n`, what);
+      assert.equal(result.code, 1, what);
+      for (const [file, bytes] of kept) writeFileSync(file, bytes);
+      if (!existsSync(third)) renameSync(`${third}.away`, third);
       assert.equal((await check()).code, 0, `right again after: ${what}`);
     }
   });

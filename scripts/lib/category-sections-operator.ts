@@ -15,7 +15,13 @@ import {
 } from 'node:fs';
 import { isIP } from 'node:net';
 import { basename, dirname, join, resolve } from 'node:path';
-import { VERIFY_CHECKED, VERIFY_FAMILIES, VERIFY_LEGACY } from '../backup/constants.mjs';
+import {
+  VERIFY_CHECKED,
+  VERIFY_FAMILIES,
+  VERIFY_LEGACY,
+  VERIFY_PICTURES,
+} from '../backup/constants.mjs';
+import { readPicturePart } from '../backup/picture-calls.mjs';
 
 /**
  * Operator guards for writing catalog sections to the production database (AGE-2039). They follow
@@ -306,12 +312,16 @@ export function createBackupReceipt(options: {
   );
   need(
     doc.name === name &&
-      [VERIFY_FAMILIES, VERIFY_CHECKED, VERIFY_LEGACY].includes(doc.verify) &&
+      [VERIFY_PICTURES, VERIFY_FAMILIES, VERIFY_CHECKED, VERIFY_LEGACY].includes(doc.verify) &&
       doc.verifyScope === 'plaintext' &&
       doc.encrypted === false &&
       doc.sizeBytes === Number(size) &&
       statSync(dump).size === Number(size),
     'Backup metadata and verification status disagree.'
+  );
+  need(
+    doc.verify !== VERIFY_PICTURES || readPicturePart(doc.pictureCalls, doc.counts),
+    'Backup metadata lacks complete data of the picture budget.'
   );
   const sha256 = sha256File(dump);
   need(sha256 === doc.sha256, 'Backup SHA-256 mismatch.');
