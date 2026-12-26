@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { execFileSync } from 'node:child_process';
-import { globSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import ts from 'typescript';
@@ -29,10 +29,14 @@ function missingVolumes(argv: string[]) {
 }
 
 // Words of one simple shell command, without quotes; a separator ends the command, a comment is dropped.
-const SHELL = /((?:[^\s'"\\;|&#]|\\.|'[^'\n]*'|"(?:[^"\\\n]|\\.)*"|(?<=\S)#)+)|([;|&\n])|#.*/g;
+// An escaped line break joins the lines, so it can stand inside a word.
+const SHELL =
+  /((?:[^\s'"\\;|&#]|\\(?:\r?\n|.)|'[^']*'|"(?:[^"\\]|\\[\s\S])*"|(?<=[^\s;|&])#)+)|([;|&\n])|#.*/g;
 const unquoted = (word: string) =>
-  word.replace(/'([^']*)'|"((?:[^"\\]|\\.)*)"|\\(.)/g, (_, single, double, escaped) =>
-    double === undefined ? (single ?? escaped) : double.replace(/\\(["\\$`])/g, '$1')
+  word.replace(/'([^']*)'|"((?:[^"\\]|\\[\s\S])*)"|\\(\r?\n|.)/g, (_, single, double, escaped) =>
+    double === undefined
+      ? (single ?? escaped.replace(/^\r?\n$/, ''))
+      : double.replace(/\\(?:\r?\n|(["\\$`]))/g, (_: string, kept = '') => kept)
   );
 const isDocker = (program: string) => /(?:^|\/)docker$/.test(program);
 
@@ -40,19 +44,21 @@ function violations(file: string, text: string) {
   const failures: string[] = [];
   function shell(script: string, line: number) {
     let words: string[] = [];
+    let start = line;
     const finish = () => {
       if (words[0] === 'exec') words.shift();
       if (words.length && isDocker(words[0]) && missingVolumes(words.slice(1)))
-        failures.push(`${file}:${line}`);
+        failures.push(`${file}:${start}`);
       words = [];
     };
-    for (const [, word, separator] of script.replace(/\\\r?\n/g, ' ').matchAll(SHELL)) {
-      if (word) {
+    for (const [token, word, separator] of script.matchAll(SHELL)) {
+      if (word && !/^(?:\\\r?\n)+$/.test(word)) {
+        if (!words.length) start = line;
         words.push(unquoted(word));
       } else if (separator) {
         finish();
-        if (separator === '\n') line += 1;
       }
+      line += token.split('\n').length - 1;
     }
     finish();
   }
@@ -85,7 +91,7 @@ function violations(file: string, text: string) {
       const args = ts.isArrayLiteralExpression(node) ? node.elements : node.arguments;
       const argv = args.map((arg) => (ts.isStringLiteralLike(arg) ? arg.text : ''));
       if (missingVolumes(argv)) failures.push(`${file}:${line()}`);
-    } else if (ts.isStringLiteralLike(node) && node.text.includes('docker')) {
+    } else if (ts.isStringLiteralLike(node)) {
       shell(node.text, line());
     } else if (ts.isTemplateExpression(node)) {
       shell(node.getText(source).slice(1, -1), line());
@@ -94,6 +100,15 @@ function violations(file: string, text: string) {
   }
   visit(source);
   return failures;
+}
+
+// The one path from the files on disk to the verdict: no cheaper filter in front of the parser.
+function scan(root: string) {
+  const files = globSync('{scripts,src}/**/*.{ts,tsx,js,jsx,mjs,cjs,sh}', { cwd: root });
+  const failures = files
+    .filter((file) => file !== 'scripts/lib/postgres-docker-removal.test.ts') // its own bad examples
+    .flatMap((file) => violations(file, readFileSync(join(root, file), 'utf8')));
+  return { files, failures: failures.sort() };
 }
 
 it('checks each removal independently of comments, auto-removal and other commands', () => {
@@ -132,7 +147,7 @@ it('checks each removal independently of comments, auto-removal and other comman
     'case.ts:20',
   ]);
   const script = `# don't\ndocker rm "-v" id\ndocker \\\n  "rm" 'id'\nrm rm\ndocker rm id; docker rm -v id`;
-  expect(violations('case.sh', script)).toEqual(['case.sh:3', 'case.sh:5']);
+  expect(violations('case.sh', script)).toEqual(['case.sh:3', 'case.sh:6']);
   const escaped = String.raw`docker \rm id
 docker rm \-v id
 docker "\rm" id
@@ -144,17 +159,43 @@ docker rm "\-v" id
   expect(violations('case.sh', escaped)).toEqual(['case.sh:1', 'case.sh:4', 'case.sh:5']);
 });
 
-it('checks Docker removals in scripts and src', { timeout: 30_000 }, () => {
-  const files = globSync('{scripts,src}/**/*.{ts,tsx,js,jsx,mjs,cjs,sh}');
+it('finds every static form in a file of its own, on the path the real check takes', () => {
+  const root = mkdtempSync(join(tmpdir(), 'docker-removal-'));
+  const forms: Record<string, [bad: string, good: string]> = {
+    'plain.sh': ['docker rm id', 'docker rm -v id'],
+    'quoted.sh': [`'docker' rm id`, `'docker' rm -v id`],
+    'path.sh': ['"/usr/bin/docker" rm id', '"/usr/bin/docker" rm -v id'],
+    'joined-command.sh': ['docker r\\\nm id', 'docker r\\\nm -v id'],
+    'joined-program.sh': ['doc\\\nker rm id', 'doc\\\nker rm "--vol\\\numes" id'],
+    'joined-words.sh': ['docker \\\n  rm \\\n  id', 'docker \\\n  rm \\\n  -v id'],
+    'single.sh': [`docker rm '-\\\nv' id`, `docker rm '-v' id`],
+    'string.ts': [`execSync("'docker' rm id");`, `execSync("'docker' rm -v id");`],
+    'template.ts': ['execSync(`"docker" rm ${id}`);', 'execSync(`"docker" rm -v ${id}`);'],
+    'argv.ts': [`spawn("docker", ["rm", id]);`, `spawn("docker", ["rm", "-v", id]);`],
+  };
+  try {
+    for (const name of ['scripts/bad', 'src/good'])
+      mkdirSync(join(root, name), { recursive: true });
+    for (const [name, [bad, good]] of Object.entries(forms)) {
+      writeFileSync(join(root, 'scripts/bad', name), bad);
+      writeFileSync(join(root, 'src/good', name), good);
+    }
+    expect(scan(root).failures).toEqual(
+      Object.keys(forms)
+        .map((name) => `scripts/bad/${name}:1`)
+        .sort()
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('checks Docker removals in scripts and src', { timeout: 60_000 }, () => {
+  const { files, failures } = scan('.');
   expect(files).toContain('scripts/backup/ownership.mjs');
   expect(files).toContain('scripts/test-account-delete-postgres.ts');
   expect(files.some((file) => file.startsWith('src/'))).toBe(true);
-  const failures = files.flatMap((file) => {
-    if (file === 'scripts/lib/postgres-docker-removal.test.ts') return []; // its own bad examples
-    const text = readFileSync(file, 'utf8');
-    return /['"`]rm['"`]|\bdocker\s/.test(text) ? violations(file, text) : [];
-  });
-  expect(failures.sort(), 'docker rm without -v or --volumes').toEqual([]);
+  expect(failures, 'docker rm without -v or --volumes').toEqual([]);
 });
 
 it('removes a pending container with its volume on the next run and checks again', async () => {
