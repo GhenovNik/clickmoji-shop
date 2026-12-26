@@ -341,6 +341,11 @@ entered in one of its two lists, `src/test/own-database.test.ts` keeps the suite
 Paid picture calls (AGE-2098). No test calls a provider: Google is a fake everywhere.
 
 - `src/lib/image-ai-call.test.ts`, without a database: what the door takes, sends and records, and its answers;
+- `npm run test:personal-emoji-postgres` starts its own PostgreSQL 17 container and runs the three suites of personal pictures; arguments go to
+  vitest, so a file and `-t` run a part. `src/lib/personal-emoji.integration.test.ts`: a press, its id and its refusals (AC-7, AC-8, AC-14);
+  `personal-emoji-saved.integration.test.ts`: saving, who gets the picture, the four deletions of an account (AC-9 to AC-11);
+  `personal-emoji-tools.integration.test.ts`: `db-transfer`, with the PostgreSQL 17 tools in PATH. With `INTEGRATION_DATABASE_URL` they
+  copy its database as below;
 - `src/lib/image-ai-call.integration.test.ts`: the account with parallel connections (AC-1 to AC-4, AC-16 (a)). It copies the database of
   `INTEGRATION_DATABASE_URL`, as the suites of own variants do, but the user must be a superuser and the encoding UTF-8;
 - `src/lib/picture-budget-open.integration.test.ts` and `src/lib/picture-budget-restore.integration.test.ts` (AC-16): `open`, `close`, `allow` and the
