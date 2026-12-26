@@ -440,8 +440,44 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
       { ...malformed({}), usageMetadata: undefined },
       null,
     ],
-    'content without parts': [malformed([{ content: { role: 'model' } }]), null],
-    'content whose parts are null': [malformed([{ content: { parts: null } }]), null],
+    // A picture that Google refuses can come without any part.
+    ...Object.fromEntries(
+      Object.entries({
+        '{}': {},
+        '{ role }': { role: 'model' },
+        '{ parts: null }': { parts: null },
+        '{ role, parts: null }': { role: 'model', parts: null },
+      }).flatMap(([shape, content]) => {
+        const answer = (usageMetadata?: object) => ({
+          candidates: [{ finishReason: 'IMAGE_SAFETY', content }],
+          usageMetadata,
+        });
+        const cases: Record<string, [answer: object, proven: Proven]> = {
+          'and no count of candidates': [answer(report(80, undefined, 80)), [80, 0, 0]],
+          'and 0 candidates': [answer(report(80, 0, 80)), [80, 0, 0]],
+          'and counted candidates': [answer(report(80, 1120, 1200)), [80, 1120, 0]],
+          'and a wrong total': [answer(report(80, 0, 81)), null],
+          'and no report': [answer(), null],
+          'beside a picture': [
+            {
+              candidates: [{ content: { parts: [image] } }, { content }],
+              usageMetadata: report(80, 1120, 1200),
+            },
+            null,
+          ],
+        };
+        return Object.entries(cases).map(([name, value]) => [
+          `a refusal with content ${shape} ${name}`,
+          value,
+        ]);
+      })
+    ),
+    'content without parts and with an unknown field': [
+      malformed([{ content: { role: 'model', other: 1 } }]),
+      null,
+    ],
+    'content whose parts are an empty object': [malformed([{ content: { parts: {} } }]), null],
+    'content whose parts are a string': [malformed([{ content: { parts: 'x' } }]), null],
     'content whose parts are no list': [malformed([{ content: { parts: { 0: image } } }]), null],
     'content that is a string': [malformed([{ content: 'a text' }]), null],
     'content with an unknown field': [malformed([{ content: { parts: [image], more: 1 } }]), null],
@@ -586,6 +622,15 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
     const failed = press('gemini-nano-banana-2.1');
     await expect(failed).rejects.toMatchObject({ kind: 'blocked-prompt' });
     expect(ends()).toMatchObject([{ state: 'unknown' }]);
+  });
+
+  it('AC-3 the numbers of 2.1 are 120 for a refusal without parts', async () => {
+    fake.google.mockResolvedValue({
+      candidates: [{ finishReason: 'IMAGE_SAFETY', content: { role: 'model', parts: null } }],
+      usageMetadata: report(80, undefined, 80),
+    });
+    await press('gemini-nano-banana-2.1').catch(() => {});
+    expect(ends()).toMatchObject([{ state: 'settled', costMicroUsd: BigInt(120) }]);
   });
 
   it('AC-3 the numbers of 2.1 are 870 for a text of 100 tokens, not 3,120', async () => {
