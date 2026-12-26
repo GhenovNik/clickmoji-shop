@@ -55,7 +55,7 @@ beforeEach(() => {
 afterEach(() => database.remove({}));
 
 it.each(CHANGES)(
-  'AC-3 %s checks and changes our database in one transaction',
+  'AC-17 %s checks and changes our database in one transaction',
   async (_name, change) => {
     const { db, read, change: changed, outside, transaction } = client(await create(), OURS);
     await change(db);
@@ -74,7 +74,7 @@ async function refuses(change: (db: PrismaClient) => Promise<unknown>, name: str
 }
 
 it.each(CHANGES)(
-  'AC-3 %s changes nothing in a database that the file has not made',
+  'AC-17 %s changes nothing in a database that the file has not made',
   (_name, change) => refuses(change, 'own_fixture_0a1b2c3d_0_test', OURS)
 );
 
@@ -86,11 +86,11 @@ it.each(
       ['whose identity is null', null],
     ].map(([other, identity]) => [name, other, identity, change] as const)
   )
-)('AC-3 %s refuses a database of the same name %s', async (_name, _other, identity, change) =>
+)('AC-17 %s refuses a database of the same name %s', async (_name, _other, identity, change) =>
   refuses(change, await create(), identity)
 );
 
-it.each(CHANGES)('AC-3 %s refuses when the identity cannot be read', async (_name, change) => {
+it.each(CHANGES)('AC-17 %s refuses when the identity cannot be read', async (_name, change) => {
   const { db, read, change: changed } = client(await create(), OURS);
   read.mockRejectedValue(new Error('permission denied'));
   await expect(change(db)).rejects.toThrow('permission denied');
@@ -99,7 +99,7 @@ it.each(CHANGES)('AC-3 %s refuses when the identity cannot be read', async (_nam
   expect(changed).not.toHaveBeenCalled();
 });
 
-it.each(CHANGES)('AC-3 %s refuses from the beginning of the removal', async (_name, change) => {
+it.each(CHANGES)('AC-17 %s refuses from the beginning of the removal', async (_name, change) => {
   const name = await create();
   const dropped = () => server.query.mock.calls.some(([sql]) => /^DROP/.test(sql));
   await database.remove({
@@ -114,14 +114,14 @@ it.each(CHANGES)('AC-3 %s refuses from the beginning of the removal', async (_na
   await refuses(change, name, '7001/16501');
 });
 
-describe('AC-3 one fixture has one database', () => {
+describe('AC-17 one fixture has one database', () => {
   const OTHER = '7001/16777';
   it.each(
     CHANGES.flatMap(([name, change]) => [
       [name, 'also when it would succeed', OTHER, change] as const,
       [name, 'also when it would fail', null, change] as const,
     ])
-  )('AC-3 %s: a second creation is refused, %s', async (_name, _case, second, change) => {
+  )('AC-17 %s: a second creation is refused, %s', async (_name, _case, second, change) => {
     const name = await create();
     answer(() => [{ identity: second }]);
     const asked = [server.connect.mock.calls.length, server.query.mock.calls.length];
@@ -136,7 +136,7 @@ describe('AC-3 one fixture has one database', () => {
     await refuses(change, name, OTHER);
   });
 
-  it.each(CHANGES)('AC-3 %s: a creation after a failed one is refused', async (_name, change) => {
+  it.each(CHANGES)('AC-17 %s: a creation after a failed one is refused', async (_name, change) => {
     answer(() => [{ identity: null }]);
     await expect(create()).rejects.toThrow('identity');
     answer(() => [{ identity: OURS }]);
@@ -146,7 +146,7 @@ describe('AC-3 one fixture has one database', () => {
     await refuses(change, madeName(), OURS);
   });
 
-  it('AC-3 a creation after the removal asks nothing of the server', async () => {
+  it('AC-17 a creation after the removal asks nothing of the server', async () => {
     await database.remove({});
     const asked = server.connect.mock.calls.length;
     await expect(create()).rejects.toThrow('makes one database');
@@ -154,7 +154,7 @@ describe('AC-3 one fixture has one database', () => {
   });
 });
 
-describe('AC-3 the removal and a change', () => {
+describe('AC-17 the removal and a change', () => {
   const dropped = () => server.query.mock.calls.some(([sql]) => /^DROP/.test(sql));
   const turn = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -162,7 +162,7 @@ describe('AC-3 the removal and a change', () => {
     CHANGES.flatMap(([name, change]) =>
       (['ends', 'fails'] as const).map((end) => [name, end, change] as const)
     )
-  )('AC-3 the removal waits until %s, which runs, %s', async (_name, end, change) => {
+  )('AC-17 the removal waits until %s, which runs, %s', async (_name, end, change) => {
     const { db, change: changed, transaction } = client(await create(), OURS);
     const written = Promise.withResolvers<number>();
     const committed = Promise.withResolvers<void>();
@@ -194,7 +194,7 @@ describe('AC-3 the removal and a change', () => {
     expect([step.mock.calls.length, dropped()]).toEqual([1, true]);
   });
 
-  it.each(CHANGES)('AC-3 no change of %s begins after the removal', async (_name, change) => {
+  it.each(CHANGES)('AC-17 no change of %s begins after the removal', async (_name, change) => {
     const name = await create();
     const orders: string[][] = [];
     // The removal begins this many steps of the queue after the identity has been read.
@@ -230,17 +230,20 @@ describe('AC-3 the removal and a change', () => {
 const madeName = () =>
   /CREATE DATABASE (\w+)/.exec(server.query.mock.calls.map(([sql]) => sql).join('\n'))![1];
 
-it.each(CHANGES)('AC-3 %s refuses a database whose creation was refused', async (_name, change) => {
-  server.query.mockImplementation(async (sql: string) => {
-    if (/^CREATE/.test(sql)) throw new Error('refused');
-    return { rows: [{ identity: OURS }] };
-  });
-  await expect(create()).rejects.toThrow('was not confirmed');
-  await refuses(change, madeName(), OURS);
-});
+it.each(CHANGES)(
+  'AC-17 %s refuses a database whose creation was refused',
+  async (_name, change) => {
+    server.query.mockImplementation(async (sql: string) => {
+      if (/^CREATE/.test(sql)) throw new Error('refused');
+      return { rows: [{ identity: OURS }] };
+    });
+    await expect(create()).rejects.toThrow('was not confirmed');
+    await refuses(change, madeName(), OURS);
+  }
+);
 
 it.each(CHANGES)(
-  'AC-3 %s refuses when the server does not tell what it has made',
+  'AC-17 %s refuses when the server does not tell what it has made',
   async (_name, change) => {
     for (const rows of [[], [{ identity: null }]]) {
       answer(() => rows);
@@ -253,7 +256,7 @@ it.each(CHANGES)(
 );
 
 it.each(CHANGES)(
-  'AC-3 %s refuses a database whose identity comes after the removal began',
+  'AC-17 %s refuses a database whose identity comes after the removal began',
   async (_name, change) => {
     const asked = Promise.withResolvers<void>();
     const told = Promise.withResolvers<{ rows: object[] }>();

@@ -1,5 +1,6 @@
 // @vitest-environment node
 import type {
+  BlockedReason,
   Candidate,
   GenerateContentResponse,
   GenerateContentResponseUsageMetadata,
@@ -603,6 +604,7 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
       pictureWith({ initialPromptTokenCount: 81 }),
       null,
     ],
+    'a tier that we do not know': [pictureWith({ serviceTier: 'a tier of tomorrow' }), null],
     'the tier flex': [pictureWith({ serviceTier: 'flex' }), null],
     'the traffic of priority': [pictureWith({ trafficType: 'ON_DEMAND_PRIORITY' }), null],
     'a candidate with an unknown field': [pictureOf({ more: 'content' }), null],
@@ -632,6 +634,18 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
     AUDIO: true,
     DOCUMENT: true,
     'a modality of tomorrow': true,
+  };
+  /** Whether the reason proves that the prompt was blocked, so that an answer without a report is free. */
+  const BLOCK_REASONS: Record<`${BlockedReason}` | 'a reason of tomorrow', boolean> = {
+    BLOCKED_REASON_UNSPECIFIED: false,
+    SAFETY: true,
+    OTHER: true,
+    BLOCKLIST: true,
+    PROHIBITED_CONTENT: true,
+    IMAGE_SAFETY: true,
+    MODEL_ARMOR: true,
+    JAILBREAK: true,
+    'a reason of tomorrow': false,
   };
   /** Known metadata of a candidate, complete by its type: it says nothing about the cost. */
   const METADATA: Record<Exclude<keyof Candidate, 'content'>, unknown> = {
@@ -764,32 +778,44 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
       [pictureWith({ initialPromptTokenCount: 80 }), PICTURE],
     ],
     ...[
-      'unspecified',
-      'standard',
-      'STANDARD',
-      'SERVICE_TIER_STANDARD',
-      'a tier of tomorrow',
-      null,
+      ...['unspecified', 'standard', 'STANDARD', 'Standard', null, undefined],
+      ...['SERVICE_TIER_UNSPECIFIED', 'SERVICE_TIER_STANDARD', 'service_tier_standard'],
     ].map((serviceTier): [string, [object, Proven]] => [
       `the tier ${serviceTier}`,
       [pictureWith({ serviceTier }), PICTURE],
     ]),
-    ...['priority', 'FLEX', 'Priority'].map((serviceTier): [string, [object, Proven]] => [
-      `the tier ${serviceTier}`,
+    ...[
+      ...['priority', 'FLEX', 'Priority', 'SERVICE_TIER_FLEX', 'a tier of tomorrow', 'default'],
+      ...['', 'SERVICE_TIER_', 'standard plus', 5, true, {}, ['standard']],
+    ].map((serviceTier): [string, [object, Proven]] => [
+      `the tier ${JSON.stringify(serviceTier)}`,
       [pictureWith({ serviceTier }), null],
     ]),
-    ...['TRAFFIC_TYPE_UNSPECIFIED', 'ON_DEMAND', 'a traffic of tomorrow'].map(
+    ...['TRAFFIC_TYPE_UNSPECIFIED', 'ON_DEMAND', 'on_demand', null, undefined].map(
       (trafficType): [string, [object, Proven]] => [
         `the traffic ${trafficType}`,
         [pictureWith({ trafficType }), PICTURE],
       ]
     ),
-    ...['ON_DEMAND_FLEX', 'ON_DEMAND_OFFPEAK', 'PROVISIONED_THROUGHPUT'].map(
-      (trafficType): [string, [object, Proven]] => [
-        `the traffic ${trafficType}`,
-        [pictureWith({ trafficType }), null],
-      ]
-    ),
+    ...[
+      ...['ON_DEMAND_FLEX', 'ON_DEMAND_OFFPEAK', 'PROVISIONED_THROUGHPUT'],
+      ...['a traffic of tomorrow', '', 5, {}],
+    ].map((trafficType): [string, [object, Proven]] => [
+      `the traffic ${JSON.stringify(trafficType)}`,
+      [pictureWith({ trafficType }), null],
+    ]),
+    ...Object.entries(BLOCK_REASONS).map(([blockReason, proven]): [string, [object, Proven]] => [
+      `a prompt blocked for ${blockReason}`,
+      [{ promptFeedback: { blockReason } }, proven ? [0, 0, 0] : null],
+    ]),
+    ...['image', 'IMAGE_2'].map((modality): [string, [object, Proven]] => [
+      `a picture and a token of ${modality}`,
+      [pictureWith({ candidatesTokensDetails: named({ [modality]: 1 }) }), null],
+    ]),
+    ...['text', 'TEXT_2'].map((modality): [string, [object, Proven]] => [
+      `a text and a token of ${modality}`,
+      [textWith({ candidatesTokensDetails: named({ [modality]: 1 }) }), null],
+    ]),
     ...Object.entries(WRONG).map(([field, value]): [string, [object, Proven]] => [
       `a wrong ${field}`,
       [pictureWith({ [field]: value }), null],
@@ -930,21 +956,49 @@ describe('AC-3 what proves the cost of an answer of Google', () => {
     expect(JSON.stringify(rest)).not.toMatch(/aFieldOfTomorrow|anotherOne|secret-4711/);
   });
 
-  it('FR-6 a late answer with an unknown field of its report has the code once', async () => {
-    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  /** Presses and lets the call end in one of its three ways; the answer comes in each. */
+  async function endBy(end: string, answer: object) {
+    const model = 'gemini-nano-banana-2.1';
+    fake.google.mockResolvedValue(answer);
+    if (end === 'the ordinary end') return void (await press(model).catch(() => {}));
+    if (end === 'an error after the answer') {
+      return void (await press(model, () => Promise.reject(new Error('after'))).catch(() => {}));
+    }
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const late = Promise.withResolvers<object>();
     fake.google.mockReturnValue(late.promise);
-    const result = press('gemini-nano-banana-2.1').catch((error: { kind: string }) => error.kind);
+    const result = press(model).catch((error: { kind: string }) => error.kind);
     await vi.waitFor(() => expect(fake.google).toHaveBeenCalled(), { interval: 1 });
     await vi.advanceTimersByTimeAsync(50_000);
     expect(await result).toBe('timeout');
-    expect(warned).not.toHaveBeenCalled();
+    expect(console.warn).not.toHaveBeenCalled();
     vi.useRealTimers();
-    late.resolve(pictureWith(UNKNOWN_FIELD));
-    await vi.waitFor(() => expect(ends()).toHaveLength(3));
-    expect(ends()[2]).toMatchObject({ state: 'settled', costMicroUsd: BigInt(33_720) });
-    expect(warned.mock.calls).toEqual([['image_usage_unknown_field']]);
+    late.resolve(answer);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  it.each(
+    ['the ordinary end', 'an error after the answer', 'a late answer'].flatMap((end) =>
+      (
+        [
+          ['only the fields that must be there', {}, true, 0],
+          ['an unknown field', UNKNOWN_FIELD, true, 1],
+          [
+            'an unknown field and a contradiction',
+            { ...UNKNOWN_FIELD, cachedContentTokenCount: 81 },
+            false,
+            1,
+          ],
+          ['an unknown tier, which is no unknown field', { serviceTier: 'x' }, false, 0],
+        ] as const
+      ).map(([name, rest, proven, codes]) => [end, name, rest, proven, codes] as const)
+    )
+  )('AC-3 FR-6 %s, with %s', async (end, _name, rest, proven, codes) => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await endBy(end, pictureWith(rest));
+    expect(ends().at(-1)).toMatchObject(
+      proven ? { state: 'settled', costMicroUsd: BigInt(33_720) } : { state: 'unknown' }
+    );
+    expect(warned.mock.calls).toEqual(Array(codes).fill(['image_usage_unknown_field']));
   });
 
   it('FR-6 an answer that is proven before the time is over has the code once', async () => {

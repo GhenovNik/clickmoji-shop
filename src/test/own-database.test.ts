@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { openFamilyDatabase, url } from './family-harness';
-import { ownDatabase } from './own-database';
+import { inOwnDatabase, ownDatabase } from './own-database';
 import { acceptPictures, emptyPictureAccount } from './picture-account';
 
 const files = execFileSync(
@@ -56,7 +56,7 @@ describe.skipIf(!url)('a database of one test file', () => {
     expect(await names()).toEqual(before);
   });
 
-  it('AC-3 lets the account of pictures be changed until its removal begins', async () => {
+  it('AC-17 lets the account of pictures be changed until its removal begins', async () => {
     const database = ownDatabase();
     const h = openFamilyDatabase(await database.create());
     const place = () => h.db.$queryRaw`SELECT * FROM image_ai_call_place`;
@@ -90,7 +90,7 @@ describe.skipIf(!url)('a database of one test file', () => {
     expect(after).toEqual(before);
   });
 
-  it('AC-3 goes only after a transaction that changes it, and the change is kept', async () => {
+  it('AC-17 goes only after a transaction that changes it, and the change is kept', async () => {
     const database = ownDatabase();
     const h = openFamilyDatabase(await database.create());
     const events: string[] = [];
@@ -121,6 +121,33 @@ describe.skipIf(!url)('a database of one test file', () => {
     written.resolve();
     await Promise.all([holder, change, removal]);
     expect(events).toEqual(['changed', 'step']);
+  });
+
+  it('AC-17 goes only after a transaction that fails, and its change is rolled back', async () => {
+    const database = ownDatabase();
+    const h = openFamilyDatabase(await database.create());
+    await acceptPictures(h.db);
+    const place = () => h.db.$queryRaw`SELECT * FROM image_ai_call_place`;
+    const before = await place();
+    const changed = Promise.withResolvers<void>();
+    const failing = Promise.withResolvers<void>();
+    const change = inOwnDatabase(h.db, async (tx) => {
+      await tx.$executeRaw`UPDATE image_ai_call_place SET "acceptFrom" = NULL`;
+      changed.resolve();
+      await failing.promise;
+    });
+    const refused = expect(change).rejects.toThrow('broken change');
+    await changed.promise;
+    let after: unknown;
+    const removal = database.remove({
+      'the step': async () => (after = await place()),
+      'the client': () => h.db.$disconnect(),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(after).toBeUndefined();
+    failing.reject(new Error('broken change'));
+    await Promise.all([refused, removal]);
+    expect(after).toEqual(before);
   });
 
   it('goes too when the setup breaks after its creation, or a step of the cleanup fails', async () => {
