@@ -669,13 +669,14 @@ provider: there only a refusal for access or quota is free, and every other end 
     that is not empty. Beside them only `thoughtSignature`, `thought: false` and fields that are null may be there. Everything else, also a field
     that we do not know, a second kind of content in the same part, or a candidate of another shape, proves nothing. One candidate without
     content, or whose content has no `parts` and no other field than `role`, is a refusal: no part came.
-    A field of a candidate that is not in the types of the SDK, a `role` or a signature that is no string prove nothing either;
+    A field of the answer or of a candidate that is not in the types of the SDK, a block reason beside a candidate, a `role` or a signature that
+    is no string prove nothing either;
   - only final pictures came, and the candidates have at least their tokens (1,120 for one of `1K`), or only final texts, and the candidates are
     more than 0, or nothing came. A mixture, or a second candidate without parts, cannot be matched to the counts;
   - the bigint column can hold the sum. Counts and rates are multiplied as integers and rounded up, without floats.
 
   A field of the report that we do not know is **no** objection: the SDK passes the report through, so a new field of Google would else make every
-  picture cost its full reservation.
+  picture cost its full reservation. It writes `image_usage_unknown_field` to the log, once for a call.
 
   Then every part is charged at its own rate, also above the reservation: the candidates at the rate of text when only texts came, else at the
   rate of pictures. Anything else is `unknown`; nothing is estimated from a part of a

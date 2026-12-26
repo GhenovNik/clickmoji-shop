@@ -978,13 +978,14 @@ and `family/products/picture`; `src/lib/image-ai-call-routes.test.ts` keeps it s
 the number of calls by state, whether pictures are accepted, and whether the place is taken and until when. `unknown` means that the cost
 could not be proven, so the full reservation was recorded. The server log has fixed codes, without a text or an id:
 
-| Code                           | When                                                                                                                   |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `personal_share_used_up`       | a personal picture was refused, because the share of the month is used up                                              |
-| `image_call_above_reservation` | a call cost more than its reservation; the cost is recorded in full, unless `image_call_not_recorded` stands beside it |
-| `image_call_expired`           | a call did not end within its two minutes; its full reservation was recorded                                           |
-| `image_call_not_taken`         | the database failed while a call was taken; nothing was sent                                                           |
-| `image_call_not_recorded`      | the database failed twice while a cost was recorded; the place expires and the full reservation is recorded then       |
+| Code                           | When                                                                                                                        |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `personal_share_used_up`       | a personal picture was refused, because the share of the month is used up                                                   |
+| `image_call_above_reservation` | a call cost more than its reservation; the cost is recorded in full, unless `image_call_not_recorded` stands beside it      |
+| `image_usage_unknown_field`    | Google reports something that we do not read; look at the documentation. The cost stays proven while all known fields agree |
+| `image_call_expired`           | a call did not end within its two minutes; its full reservation was recorded                                                |
+| `image_call_not_taken`         | the database failed while a call was taken; nothing was sent                                                                |
+| `image_call_not_recorded`      | the database failed twice while a cost was recorded; the place expires and the full reservation is recorded then            |
 
 ### Включение копий на Mac mini
 

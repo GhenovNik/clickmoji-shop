@@ -327,9 +327,44 @@ function partsOf(candidate: Candidate): Part[] | null {
   return Array.isArray(content.parts) ? content.parts : null;
 }
 
+/** Complete by the type but for its getters. */
+const ANSWER_FIELDS: Record<
+  Exclude<
+    keyof GenerateContentResponse,
+    | 'text'
+    | 'data'
+    | 'functionCalls'
+    | 'executableCode'
+    | 'codeExecutionResult'
+    | 'initialPromptTokenCount'
+  >,
+  true
+> = {
+  sdkHttpResponse: true,
+  candidates: true,
+  createTime: true,
+  automaticFunctionCallingHistory: true,
+  modelVersion: true,
+  promptFeedback: true,
+  responseId: true,
+  usageMetadata: true,
+  modelStatus: true,
+};
+
+const isEmptyList = (value: unknown) => Array.isArray(value) && value.length === 0;
+
 /** What came in an answer: final pictures, final texts, and all that is not surely one of them. */
-function countParts(candidates: Candidate[] | null | undefined) {
+function countParts(response: GenerateContentResponse) {
   const counts = { finalImagePartsCount: 0, finalTextPartsCount: 0, otherPartsCount: 0 };
+  if (response == null) return counts;
+  const { candidates, promptFeedback, automaticFunctionCallingHistory: history } = response;
+  const isAnswer =
+    fieldsOf(response)?.every((name) => Object.hasOwn(ANSWER_FIELDS, name)) &&
+    // A history means more requests than one, and the report is only of the last one.
+    (history == null || isEmptyList(history)) &&
+    // By the types a prompt is blocked only when no candidate came.
+    (!promptFeedback?.blockReason || candidates == null || isEmptyList(candidates));
+  if (!isAnswer) counts.otherPartsCount += 1;
   if (candidates == null) return counts;
   if (!Array.isArray(candidates)) return { ...counts, otherPartsCount: 1 };
   for (const candidate of candidates) {
@@ -441,8 +476,8 @@ async function generateWithGoogleGenerateContent({
     (res) => {
       return {
         googleUsageMetadata: res?.usageMetadata,
-        ...countParts(res?.candidates),
-        blockedPrompt: !res?.candidates?.length && !!res?.promptFeedback?.blockReason,
+        ...countParts(res),
+        blockedPrompt: !res?.candidates?.length && isFilledString(res?.promptFeedback?.blockReason),
       };
     }
   );

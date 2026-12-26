@@ -6,6 +6,7 @@ import type { BeforeAiOperation } from '@/lib/ai-quota';
 import { runWithAiQuotaContext } from '@/lib/ai-quota-context';
 import {
   activeImageModelSelection,
+  hasUnknownImageUsage,
   PERSONAL_IMAGE_PROMPT_TOKEN_BOUND,
   proveImageCallCost,
   resolveImagePricingConfig,
@@ -174,12 +175,20 @@ export async function runImageAiCall<T>(
   }
 
   let named = false;
-  /** The proven cost. Its excess is named here, once, so that the code needs no database. */
+  let unread = false;
+  /**
+   * The proven cost. Its excess, and a field of the report that we do not read, are named here, once
+   * each, so that the codes need no database.
+   */
   const prove = (finished: Ended<T>['finished']) => {
     const proven = proveImageCallCost({ recorder, finished });
     if (!named && proven.state === 'settled' && proven.costMicroUsd > pricing.ceilingMicroUsd) {
       named = true;
       console.warn('image_call_above_reservation');
+    }
+    if (!unread && hasUnknownImageUsage(recorder)) {
+      unread = true;
+      console.warn('image_usage_unknown_field');
     }
     return proven;
   };

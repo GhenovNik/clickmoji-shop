@@ -890,6 +890,33 @@ const OTHER_RATES = new Set<unknown>([
 const hasOtherRates = (value: unknown) =>
   typeof value === 'string' && OTHER_RATES.has(value.toUpperCase());
 
+const USAGE_FIELDS: Record<keyof GoogleUsageMetadataLike, true> = {
+  promptTokenCount: true,
+  candidatesTokenCount: true,
+  thoughtsTokenCount: true,
+  toolUsePromptTokenCount: true,
+  totalTokenCount: true,
+  promptTokensDetails: true,
+  toolUsePromptTokensDetails: true,
+  candidatesTokensDetails: true,
+  cachedContentTokenCount: true,
+  cacheTokensDetails: true,
+  initialPromptTokenCount: true,
+  serviceTier: true,
+  trafficType: true,
+};
+
+/** Google has reported something about a picture that the proof of its cost does not read. */
+export const hasUnknownImageUsage = ({ imageAttempts }: Pick<AiUsageRecorder, 'imageAttempts'>) =>
+  imageAttempts.some(
+    ({ googleUsageMetadata: report }) =>
+      typeof report === 'object' &&
+      report !== null &&
+      Object.entries(report).some(
+        ([name, value]) => value != null && !Object.hasOwn(USAGE_FIELDS, name)
+      )
+  );
+
 /** The tokens that a breakdown names, without those of `except`; undefined when it is malformed. */
 function namedTokens(breakdown: unknown, except?: 'IMAGE' | 'TEXT'): number | undefined {
   if (breakdown === undefined) return 0;
@@ -905,7 +932,7 @@ function namedTokens(breakdown: unknown, except?: 'IMAGE' | 'TEXT'): number | un
 
 /**
  * Whether the known fields of a report agree with each other. A field that we do not know is no
- * objection: the SDK passes the report through as it came, so a new field of Google would else make
+ * objection, only a code in the log (`hasUnknownImageUsage`): the SDK passes the report through as it came, so a new field of Google would else make
  * every picture cost its full reservation.
  */
 function agreesWithItself(report: GoogleUsageMetadataLike | undefined): boolean {
@@ -954,7 +981,7 @@ function googleImageCost(attempt: RecordedImageAttempt): bigint | undefined {
   // a rest that is no part; beside texts there is none.
   const others = namedTokens(report?.candidatesTokensDetails, texts > 0 ? 'TEXT' : 'IMAGE') ?? 0;
   const rest = texts > 0 ? 0 : candidates - images * tokensPerImage;
-  if (images + texts > 0 && others > rest) return undefined;
+  if (others > rest) return undefined;
 
   // Here an answer with a text has only texts. Every other one is charged at the rate of pictures.
   const candidatesRate = texts > 0 ? spec.textOutputUsdPerMillion : spec.imageOutputUsdPerMillion;
