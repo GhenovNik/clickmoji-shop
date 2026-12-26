@@ -8,8 +8,8 @@ import {
   keepSnapshotVariant,
   markVariant,
   variantOfItemProduct,
+  variantsOfVisibleProductsWhere,
   visibleProductsWhere,
-  visibleVariantProductIds,
 } from '@/lib/product-visibility';
 import { lockOwnedList } from '@/lib/list-lock';
 import { historyPictureFields } from '@/lib/picture-storage';
@@ -70,32 +70,31 @@ export async function GET(request?: Request) {
         )
       ),
     ];
-    const visibleVariantIds = await visibleVariantProductIds(
-      prisma,
-      session.user.id,
-      snapshotVariantIds
-    );
-
     // A snapshot stores the product's picture only; the picture of the variant is the current one.
-    // The same read tells whether the variant is the person's own.
-    const variantsById = new Map(
-      visibleVariantIds.size > 0
-        ? (
-            await prisma.productVariant.findMany({
-              where: { id: { in: [...visibleVariantIds.keys()] } },
-              select: {
-                id: true,
-                createdById: true,
-                imageUrl: true,
-                imageTextLocale: true,
-                localizedImages: true,
-              },
-            })
-          ).map(({ id, ...variant }) => {
-            const { isOwn, ...picture } = markVariant(variant, session.user.id);
-            return [id, { isOwn, picture }];
+    // One read answers for both, so a variant that goes meanwhile cannot be visible without it.
+    const visibleVariants =
+      snapshotVariantIds.length > 0
+        ? await prisma.productVariant.findMany({
+            where: {
+              id: { in: snapshotVariantIds },
+              ...variantsOfVisibleProductsWhere({ userId: session.user.id }),
+            },
+            select: {
+              id: true,
+              productId: true,
+              createdById: true,
+              imageUrl: true,
+              imageTextLocale: true,
+              localizedImages: true,
+            },
           })
-        : []
+        : [];
+    const visibleVariantIds = new Map(visibleVariants.map(({ id, productId }) => [id, productId]));
+    const variantsById = new Map(
+      visibleVariants.map(({ id, productId: _productId, ...variant }) => {
+        const { isOwn, ...picture } = markVariant(variant, session.user.id);
+        return [id, { isOwn, picture }];
+      })
     );
 
     return NextResponse.json(

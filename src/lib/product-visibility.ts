@@ -60,7 +60,7 @@ export const SHARED_VARIANTS_SQL = Prisma.sql`v."createdById" IS NULL`;
 /**
  * Whose variants the scope shows, as a Prisma condition: the shared ones, and for a person also the
  * own ones. It is only half of the rule. The product must be visible to the scope too, so a query
- * that does not come from a visible product adds `product: visibleProductsWhere(scope)`.
+ * that does not come from a visible product takes `variantsOfVisibleProductsWhere`.
  */
 export function visibleVariantsWhere(scope: ProductScope): Prisma.ProductVariantWhereInput {
   if (familyOf(scope) !== null || !scope.userId) return SHARED_VARIANTS;
@@ -72,6 +72,13 @@ export function visibleVariantsSql(scope: ProductScope): Prisma.Sql {
   if (familyOf(scope) !== null || !scope.userId) return SHARED_VARIANTS_SQL;
   return Prisma.sql`(v."createdById" IS NULL OR v."createdById" = ${scope.userId})`;
 }
+
+/** The whole rule for a query that starts from variants: both the variant and its product are visible. */
+export const variantsOfVisibleProductsWhere = (scope: ProductScope) =>
+  ({
+    product: visibleProductsWhere(scope),
+    ...visibleVariantsWhere(scope),
+  }) satisfies Prisma.ProductVariantWhereInput;
 
 type Owned = { createdById: string | null };
 
@@ -137,11 +144,7 @@ export async function visibleVariantProductIds(
 ): Promise<Map<string, string>> {
   if (variantIds.length === 0) return new Map();
   const variants = await db.productVariant.findMany({
-    where: {
-      id: { in: variantIds },
-      product: visibleProductsWhere({ userId }),
-      ...visibleVariantsWhere({ userId }),
-    },
+    where: { id: { in: variantIds }, ...variantsOfVisibleProductsWhere({ userId }) },
     select: { id: true, productId: true },
   });
   return new Map(variants.map((variant) => [variant.id, variant.productId]));

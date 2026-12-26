@@ -359,6 +359,20 @@ function rankBy(typed: string[], candidates: Candidate[], rules: NameRules): Ran
   });
 }
 
+/**
+ * The rows of the cards by product id, for every query that has only ids: from the search statement
+ * or from the caller. Both halves of the rule are asked again, the product here and its variants in
+ * `productSelect`, because either may have gone or changed since the ids were read.
+ */
+async function visibleCardRows(db: SearchDb, scope: ProductScope, ids: string[]) {
+  if (ids.length === 0) return new Map<string, ReturnType<typeof cardRow>>();
+  const rows = await db.product.findMany({
+    where: { id: { in: ids }, ...visibleProductsWhere(scope) },
+    select: productSelect(scope),
+  });
+  return new Map(rows.map((row) => [row.id, cardRow(row, scope)]));
+}
+
 const OF_FAMILY = { ofFamily: true } as const;
 
 /** Which of the found products belong to the family. The answer never carries the id of a family. */
@@ -412,14 +426,7 @@ export async function searchManyProducts({
   }
 
   const ids = new Set([...rankedByTerm.values()].flat().map((card) => card.productId));
-  const rows =
-    ids.size === 0
-      ? []
-      : await db.product.findMany({
-          where: { id: { in: [...ids] } },
-          select: productSelect(scope),
-        });
-  const productById = new Map(rows.map((row) => [row.id, cardRow(row, scope)]));
+  const productById = await visibleCardRows(db, scope, [...ids]);
   const ofFamily = scope.familyId ? await familyProductIds(db, scope.familyId, ids) : null;
 
   return cleaned.map((term) =>
@@ -430,7 +437,7 @@ export async function searchManyProducts({
   );
 }
 
-/** The card of a found product or variant; null when its row is gone since the search. */
+/** The card of a found product or variant; null when it is not visible any more since the search. */
 function cardOf(
   product: ReturnType<typeof cardRow> | undefined,
   { variantId, match }: Pick<RankedCard, 'variantId' | 'match'>
@@ -447,15 +454,24 @@ function cardOf(
  *
  * `taken`: a product or a variant of this parent has the name; it is offered and cannot be rejected.
  * `similar`: the best ten of all other cards; the person may say that it is another one.
+ *
+ * A card that goes between the search and the reading of its row is no proof that the name is free:
+ * the question is asked again from the start, and fails when it finds no steady answer.
  */
-export async function findVariantNameCards({
-  name,
-  parent,
-  variantId,
-  locale,
-  db = prisma,
-  ...scope
-}: {
+export async function findVariantNameCards(
+  question: VariantNameQuestion
+): Promise<VariantNameCards> {
+  for (let attempt = 0; attempt < VARIANT_NAME_ATTEMPTS; attempt += 1) {
+    const cards = await readVariantNameCards(question);
+    if (cards) return cards;
+  }
+  throw new Error('The cards of a variant name changed during every reading');
+}
+
+const VARIANT_NAME_ATTEMPTS = 3;
+
+type VariantNameCards = { taken: ProductCard[]; similar: ProductCard[] };
+type VariantNameQuestion = {
   name: string;
   /** `name`: as the interface shows it, so that "grape white" is found for "white". */
   parent: { id: string; name: string };
@@ -463,7 +479,17 @@ export async function findVariantNameCards({
   variantId?: string;
   locale: CatalogLocale;
   db?: SearchDb;
-} & ProductScope): Promise<{ taken: ProductCard[]; similar: ProductCard[] }> {
+} & ProductScope;
+
+/** One reading; null when a card that it found is not visible any more. */
+async function readVariantNameCards({
+  name,
+  parent,
+  variantId,
+  locale,
+  db = prisma,
+  ...scope
+}: VariantNameQuestion): Promise<VariantNameCards | null> {
   const terms = [name, `${parent.name} ${name}`].map((text, index) => ({
     text: text.normalize('NFC').toLowerCase().trim(),
     index,
@@ -506,13 +532,10 @@ export async function findVariantNameCards({
     .slice(0, SEARCH_LIMIT);
 
   const wanted = taken.length > 0 ? taken : similar;
-  if (wanted.length === 0) return { taken: [], similar: [] };
-  const rows = await db.product.findMany({
-    where: { id: { in: wanted.map((card) => card.productId) } },
-    select: productSelect(scope),
-  });
-  const productById = new Map(rows.map((row) => [row.id, cardRow(row, scope)]));
+  const productIds = wanted.map((card) => card.productId);
+  const productById = await visibleCardRows(db, scope, productIds);
   const shown = wanted.flatMap((card) => cardOf(productById.get(card.productId), card) ?? []);
+  if (shown.length < wanted.length) return null;
   return taken.length > 0 ? { taken: shown, similar: [] } : { taken: [], similar: shown };
 }
 
@@ -546,12 +569,8 @@ export async function visibleProductCards({
   ids: string[];
   db?: SearchDb;
 } & ProductScope): Promise<Map<string, ProductCard>> {
-  if (ids.length === 0) return new Map();
-  const rows = await db.product.findMany({
-    where: { id: { in: ids }, ...visibleProductsWhere(scope) },
-    select: productSelect(scope),
-  });
+  const rows = await visibleCardRows(db, scope, ids);
   return new Map(
-    rows.map((row) => [row.id, { ...cardRow(row, scope), match: 'fuzzy', matchedVariant: null }])
+    [...rows].map(([id, row]) => [id, { ...row, match: 'fuzzy', matchedVariant: null }])
   );
 }

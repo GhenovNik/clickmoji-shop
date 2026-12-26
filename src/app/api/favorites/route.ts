@@ -4,7 +4,11 @@ import { prisma } from '@/lib/prisma';
 import { PRODUCT_OMIT } from '@/lib/catalog-omit';
 import { requireUser } from '@/lib/auth-guards';
 import { guestRefusal } from '@/lib/guest-refusal';
-import { markVariant, visibleProductsWhere, visibleVariantsWhere } from '@/lib/product-visibility';
+import {
+  markVariant,
+  variantsOfVisibleProductsWhere,
+  visibleProductsWhere,
+} from '@/lib/product-visibility';
 
 // The product of a favorite: its pictures come from the dictionary (the legacy column is omitted).
 const productArgs = {
@@ -56,10 +60,7 @@ export async function GET(request?: Request) {
       prisma.variantFavorite.findMany({
         where: {
           userId: session.user.id,
-          variant: {
-            product: visibleProductsWhere({ userId: session.user.id }),
-            ...visibleVariantsWhere({ userId: session.user.id }),
-          },
+          variant: variantsOfVisibleProductsWhere({ userId: session.user.id }),
         },
         include: {
           variant: { select: { ...variantSelect, product: productArgs } },
@@ -89,6 +90,9 @@ export async function GET(request?: Request) {
   }
 }
 
+const notFound = async (request: Request) =>
+  NextResponse.json({ error: await apiText(request, 'productNotFound') }, { status: 404 });
+
 // POST /api/favorites - add a product (`productId`) or a variant (`variantId`) to favorites.
 export async function POST(request: Request) {
   try {
@@ -102,20 +106,12 @@ export async function POST(request: Request) {
 
     if (variantId) {
       // The variant must be shared or the user's own, and belong to a product the user can see.
-      const variant = await prisma.productVariant.findFirst({
-        where: {
-          id: variantId,
-          product: visibleProductsWhere({ userId: session.user.id }),
-          ...visibleVariantsWhere({ userId: session.user.id }),
-        },
-        select: { id: true },
-      });
-      if (!variant) {
-        return NextResponse.json(
-          { error: await apiText(request, 'productNotFound') },
-          { status: 404 }
-        );
-      }
+      const findVisible = () =>
+        prisma.productVariant.findFirst({
+          where: { id: variantId, ...variantsOfVisibleProductsWhere({ userId: session.user.id }) },
+          select: { id: true },
+        });
+      if (!(await findVisible())) return await notFound(request);
 
       const favorite = await prisma.variantFavorite.upsert({
         where: { userId_variantId: { userId: session.user.id, variantId } },
@@ -123,6 +119,8 @@ export async function POST(request: Request) {
         create: { userId: session.user.id, variantId, usageCount: 1 },
         select: { id: true, usageCount: true, variant: { select: variantSelect } },
       });
+      // The star reads the row by its id, so the rule is asked once more before it is shown.
+      if (!(await findVisible())) return await notFound(request);
       return NextResponse.json({
         ...favorite,
         variant: markVariant(favorite.variant, session.user.id),
@@ -137,17 +135,12 @@ export async function POST(request: Request) {
     }
 
     // Reject products that no longer exist or are another user's private product.
-    const product = await prisma.product.findFirst({
-      where: { id: productId, ...visibleProductsWhere({ userId: session.user.id }) },
-      select: { id: true },
-    });
-
-    if (!product) {
-      return NextResponse.json(
-        { error: await apiText(request, 'productNotFound') },
-        { status: 404 }
-      );
-    }
+    const findVisible = () =>
+      prisma.product.findFirst({
+        where: { id: productId, ...visibleProductsWhere({ userId: session.user.id }) },
+        select: { id: true },
+      });
+    if (!(await findVisible())) return await notFound(request);
 
     // Add the favorite or increment its usage counter.
     const favorite = await prisma.favorite.upsert({
@@ -169,6 +162,7 @@ export async function POST(request: Request) {
       },
       include: { product: productArgs },
     });
+    if (!(await findVisible())) return await notFound(request);
 
     return NextResponse.json({ ...favorite, variant: null });
   } catch (error) {
