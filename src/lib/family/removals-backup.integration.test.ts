@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import { readFileSync } from 'node:fs';
 import { Client } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -35,8 +36,9 @@ const TABLES = [
 // the comparison of the backup itself.
 describe.skipIf(!url)('the marks of the site in the check of the backup', () => {
   let h: ReturnType<typeof openFamilyDatabase>;
-  beforeAll(() => {
-    h = openFamilyDatabase();
+  const createDatabase = useDisposableDatabase();
+  beforeAll(async () => {
+    h = openFamilyDatabase(await createDatabase(url));
   });
   const clear = () => h.db.$executeRaw`TRUNCATE TABLE family_removals`;
   beforeEach(async () => {
@@ -45,14 +47,13 @@ describe.skipIf(!url)('the marks of the site in the check of the backup', () => 
     await clear();
   });
   afterAll(async () => {
-    if (h) await clear();
     vi.unstubAllEnvs();
     await h?.db.$disconnect();
   });
 
   /** One independent read, as verify.sh does it, in a session of its own with the given settings. */
   async function read(settings: string[] = [], before: string[] = []): Promise<Families> {
-    const client = new Client({ connectionString: url });
+    const client = new Client({ connectionString: process.env.DATABASE_URL });
     await client.connect();
     try {
       for (const setting of settings) await client.query(`SET ${setting}`);

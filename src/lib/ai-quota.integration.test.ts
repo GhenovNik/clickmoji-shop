@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { cleanUp } from '@/test/disposable-cleanup';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 
@@ -35,11 +36,15 @@ describe.skipIf(!url)('reserveAiCall on PostgreSQL', () => {
   });
 
   afterAll(async () => {
-    vi.unstubAllEnvs();
-    if (!db) return;
-    await db.user.deleteMany({ where: { id: userId } });
-    expect(await db.aiUsageCounter.count({ where: { userId } })).toBe(0);
-    await db.$disconnect();
+    await cleanUp({
+      environment: () => vi.unstubAllEnvs(),
+      user: async () => {
+        if (!db) return;
+        await db.user.deleteMany({ where: { id: userId } });
+        expect(await db.aiUsageCounter.count({ where: { userId } })).toBe(0);
+      },
+      db: () => db?.$disconnect(),
+    });
   });
 
   it('never grants more than the limit to concurrent requests', async () => {

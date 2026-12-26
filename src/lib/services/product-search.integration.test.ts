@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { cleanUp } from '@/test/disposable-cleanup';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 
@@ -46,9 +47,10 @@ describe.skipIf(!url)('searchProducts on PostgreSQL', () => {
   });
 
   afterAll(async () => {
-    if (!db) return;
-    await db.category.deleteMany({ where: { id: categoryId } });
-    await db.$disconnect();
+    await cleanUp({
+      category: () => db?.category.deleteMany({ where: { id: categoryId } }),
+      db: () => db?.$disconnect(),
+    });
   });
 
   it('ranks matches in the interface language first', async () => {

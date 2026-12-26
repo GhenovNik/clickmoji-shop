@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { cleanUp } from '@/test/disposable-cleanup';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 
@@ -131,10 +132,12 @@ describe.skipIf(!url)('list operations on PostgreSQL', () => {
   });
 
   afterAll(async () => {
-    if (!other) return;
-    await other.user.deleteMany({ where: { id: hooks.userId } });
-    await other.category.deleteMany({ where: { id: categoryId } });
-    await Promise.all([other.$disconnect(), observer.$disconnect()]);
+    await cleanUp({
+      user: () => other?.user.deleteMany({ where: { id: hooks.userId } }),
+      category: () => other?.category.deleteMany({ where: { id: categoryId } }),
+      other: () => other?.$disconnect(),
+      observer: () => observer?.$disconnect(),
+    });
   });
 
   beforeEach(async () => {

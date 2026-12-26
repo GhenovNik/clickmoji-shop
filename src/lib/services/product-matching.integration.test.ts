@@ -1,6 +1,7 @@
 // @vitest-environment node
+import { cleanUp } from '@/test/disposable-cleanup';
 import { randomBytes } from 'node:crypto';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { newImportRequestId, type ImportIssue, type ImportLineChoice } from '@/lib/import-request';
 
@@ -123,7 +124,7 @@ describe.skipIf(!url)('AGE-1979 product matching on PostgreSQL', () => {
     ).id;
   });
 
-  beforeEach(async () => {
+  beforeEach(async ({ onTestFinished }) => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     vi.stubEnv('AI_DAILY_CALLS_PER_USER', undefined);
     vi.stubEnv('AI_MONTHLY_BUDGET_USD', '1000000');
@@ -134,6 +135,9 @@ describe.skipIf(!url)('AGE-1979 product matching on PostgreSQL', () => {
       data: { email: `match-${randomBytes(5).toString('hex')}-${tag}@example.test` },
     });
     createdUsers.push(user.id);
+    onTestFinished(async () => {
+      await db.product.deleteMany({ where: { createdById: user.id } });
+    });
     doubles.userId = user.id;
     listId = (await db.list.create({ data: { userId: user.id, name: 'List' } })).id;
 
@@ -178,17 +182,14 @@ describe.skipIf(!url)('AGE-1979 product matching on PostgreSQL', () => {
     ids.set('honeycrisp', apple.variants[0].id);
   });
 
-  afterEach(async () => {
-    await db.product.deleteMany({ where: { createdById: doubles.userId } });
-  });
-
   afterAll(async () => {
-    vi.unstubAllEnvs();
-    vi.restoreAllMocks();
-    if (!db) return;
-    await db.user.deleteMany({ where: { id: { in: createdUsers } } });
-    await db.category.deleteMany({ where: { id: categoryId } });
-    await db.$disconnect();
+    await cleanUp({
+      environment: () => vi.unstubAllEnvs(),
+      mocks: () => vi.restoreAllMocks(),
+      user: () => db?.user.deleteMany({ where: { id: { in: createdUsers } } }),
+      category: () => db?.category.deleteMany({ where: { id: categoryId } }),
+      db: () => db?.$disconnect(),
+    });
   });
 
   describe('AC-1: all seven spec table examples on PostgreSQL', () => {

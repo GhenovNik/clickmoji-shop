@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   FAMILY_TABLES,
@@ -38,8 +39,9 @@ describe.skipIf(!url)('the marks of family removals', () => {
   const boris = familyApi('boris');
   const admin = familyApi('admin');
 
-  beforeAll(() => {
-    h = openFamilyDatabase();
+  const createDatabase = useDisposableDatabase();
+  beforeAll(async () => {
+    h = openFamilyDatabase(await createDatabase(url));
   });
   const clear = () => h.db.$executeRaw`TRUNCATE TABLE family_removals`;
   beforeEach(async () => {
@@ -48,7 +50,6 @@ describe.skipIf(!url)('the marks of family removals', () => {
     await clear();
   });
   afterAll(async () => {
-    if (h) await clear();
     vi.unstubAllEnvs();
     await h?.db.$disconnect();
   });

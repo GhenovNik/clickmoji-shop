@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import bcrypt from 'bcryptjs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@prisma/client';
@@ -10,7 +11,7 @@ const auth = vi.hoisted(() => ({ requireUser: vi.fn() }));
 vi.mock('@/lib/auth-guards', () => ({ requireUser: auth.requireUser }));
 
 // Run only through npm run test:account-delete-postgres: it creates and removes its own Docker DB.
-const url = process.env.INTEGRATION_DATABASE_URL;
+let url = process.env.INTEGRATION_DATABASE_URL;
 
 function barrier() {
   let resolve!: () => void;
@@ -26,6 +27,7 @@ describe.skipIf(!url)('account deletion guards on disposable PostgreSQL', () => 
   let deleteAccount: typeof DeleteAccountFn;
   const password = 'Password123';
 
+  const createDatabase = useDisposableDatabase();
   beforeAll(async () => {
     const parsed = new URL(url!);
     if (parsed.hostname !== '127.0.0.1' || parsed.pathname !== '/account_delete_test') {
@@ -35,6 +37,7 @@ describe.skipIf(!url)('account deletion guards on disposable PostgreSQL', () => 
     if (process.env.DATABASE_URL !== url) {
       throw new Error('DATABASE_URL must equal INTEGRATION_DATABASE_URL for this fixture');
     }
+    url = await createDatabase(url);
     db = new PrismaClient({ adapter: createPrismaPgAdapter(url) });
     writer = new PrismaClient({ adapter: createPrismaPgAdapter(url) });
     ({ deleteAccount } = await import('./account'));
@@ -181,14 +184,20 @@ describe.skipIf(!url)('account deletion guards on disposable PostgreSQL', () => 
     });
 
     it('deletes one of two administrators and keeps the other', async () => {
-      await db.user.updateMany({ data: { role: 'ADMIN' } });
+      await db.user.updateMany({
+        where: { id: { in: ['alice', 'bob'] } },
+        data: { role: 'ADMIN' },
+      });
 
       expect(await deleteAccount({ userId: 'alice', password })).toEqual({ status: 'deleted' });
       expect(await activeAdmins()).toEqual(['bob']);
     });
 
     it('lets exactly one of the last two administrators delete itself when both race', async () => {
-      await db.user.updateMany({ data: { role: 'ADMIN' } });
+      await db.user.updateMany({
+        where: { id: { in: ['alice', 'bob'] } },
+        data: { role: 'ADMIN' },
+      });
 
       // Hold one admin row so both deletions are inside their transactions before either can
       // finish; then release them together. Each must wait on a row lock, not read past it.

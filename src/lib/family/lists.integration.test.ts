@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   familyApi,
@@ -19,8 +20,9 @@ describe.skipIf(!url)('family lists on disposable PostgreSQL', () => {
   const boris = familyApi('boris');
   const seven = ['apple', 'pear', 'plum', 'cherry', 'melon', 'lemon', 'soap'];
 
-  beforeAll(() => {
-    h = openFamilyDatabase();
+  const createDatabase = useDisposableDatabase();
+  beforeAll(async () => {
+    h = openFamilyDatabase(await createDatabase(url));
   });
   afterAll(async () => {
     vi.unstubAllEnvs();

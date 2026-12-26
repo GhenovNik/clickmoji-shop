@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { cleanUp } from '@/test/disposable-cleanup';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -49,10 +50,10 @@ describe.skipIf(!url || !isLocal)('funnel once-per-guest milestones on PostgreSQ
   });
 
   afterAll(async () => {
-    if (admin) {
-      await admin.user.deleteMany({ where: { id: { in: userIds } } });
-      await admin.$disconnect();
-    }
+    await cleanUp({
+      user: () => admin?.user.deleteMany({ where: { id: { in: userIds } } }),
+      admin: () => admin?.$disconnect(),
+    });
   });
 
   it('records exactly one REGISTER and one LIST_CREATE when one guestId starts many times at once', async () => {

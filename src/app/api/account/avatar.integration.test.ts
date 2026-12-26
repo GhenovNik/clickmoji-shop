@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { cleanUp } from '@/test/disposable-cleanup';
+import { useDisposableDatabase } from '@/test/own-database';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -45,7 +47,6 @@ type Route = (request: Request) => Promise<Response>;
 
 describe.skipIf(!url)('the picture of a user on PostgreSQL', () => {
   const run = randomUUID();
-  const guests: string[] = [];
   let db: PrismaClient;
   let account: { GET: Route; PATCH: Route };
   let register: Route;
@@ -85,7 +86,6 @@ describe.skipIf(!url)('the picture of a user on PostgreSQL', () => {
     expect(response.status).toBe(201);
     jar.set(SESSION_COOKIE, response.headers.get('set-cookie')!.match(/session-token=([^;]+)/)![1]);
     const { user } = (await response.json()) as { user: { id: string } };
-    guests.push(user.id);
     return row(user.id);
   }
 
@@ -103,9 +103,10 @@ describe.skipIf(!url)('the picture of a user on PostgreSQL', () => {
     await options.callbacks!.jwt!({ token: {}, user, account: provider } as never);
   }
 
+  const createDatabase = useDisposableDatabase();
   beforeAll(async () => {
+    await createDatabase(url);
     replaceForNextAuth(request);
-    vi.stubEnv('DATABASE_URL', url!);
     vi.stubEnv('AUTH_SECRET', SECRET);
     vi.stubEnv('NEXTAUTH_SECRET', SECRET);
     vi.stubEnv('NEXTAUTH_URL', 'http://localhost');
@@ -123,12 +124,11 @@ describe.skipIf(!url)('the picture of a user on PostgreSQL', () => {
   });
   beforeEach(() => jar.clear());
   afterAll(async () => {
-    replaceForNextAuth({ cookies: original.cookies, headers: original.headers });
-    await db?.user.deleteMany({
-      where: { OR: [{ email: { endsWith: `-${run}@example.test` } }, { id: { in: guests } }] },
+    await cleanUp({
+      headers: () => replaceForNextAuth({ cookies: original.cookies, headers: original.headers }),
+      db: () => db?.$disconnect(),
+      environment: () => vi.unstubAllEnvs(),
     });
-    await db?.$disconnect();
-    vi.unstubAllEnvs();
   });
 
   describe('a new user', () => {

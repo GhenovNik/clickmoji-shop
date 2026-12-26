@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,7 +12,7 @@ import { findBatchFiles, type ManifestBatch } from '../../src/lib/services/emoji
 // Disposable PostgreSQL test for the AGE-1929 B2 unique sourceRef insert race.
 // Run only via `npx tsx scripts/test-age-1919-race-postgres.ts`, which creates and removes
 // its own loopback-only PostgreSQL 17 container with --pull=never.
-const INTEGRATION_URL = process.env.INTEGRATION_DATABASE_URL;
+let integrationUrl = process.env.INTEGRATION_DATABASE_URL;
 const syntheticHash = createHash('sha256')
   .update(
     JSON.stringify([
@@ -50,7 +51,7 @@ const tag = 'age-1919-retained';
 const backupName = 'clickmoji-20261210T120000Z.dump.age';
 const backupContent = 'synthetic backup bytes';
 
-describe.skipIf(!INTEGRATION_URL)('AGE-1929 B2 insert race on real PostgreSQL', () => {
+describe.skipIf(!integrationUrl)('AGE-1929 B2 insert race on real PostgreSQL', () => {
   let db: PrismaClient;
   let rivalDb: PrismaClient;
   let temp: string;
@@ -69,19 +70,20 @@ describe.skipIf(!INTEGRATION_URL)('AGE-1929 B2 insert race on real PostgreSQL', 
   const files = new Map(batches.map((batch) => [batch, findBatchFiles(kit, batch)] as const));
   const http = vi.fn<typeof fetch>();
 
-  beforeAll(() => {
-    db = new PrismaClient({ adapter: createPrismaPgAdapter(INTEGRATION_URL) });
-    rivalDb = new PrismaClient({ adapter: createPrismaPgAdapter(INTEGRATION_URL) });
+  const createDatabase = useDisposableDatabase();
+  beforeAll(async () => {
+    integrationUrl = await createDatabase(integrationUrl);
+    db = new PrismaClient({ adapter: createPrismaPgAdapter(integrationUrl) });
+    rivalDb = new PrismaClient({ adapter: createPrismaPgAdapter(integrationUrl) });
   });
 
   afterAll(async () => {
-    await rivalDb?.$disconnect();
-    await db?.$disconnect();
+    await Promise.all([rivalDb?.$disconnect(), db?.$disconnect()]);
   });
 
   beforeEach(async () => {
     vi.resetAllMocks();
-    vi.stubEnv('DATABASE_URL', INTEGRATION_URL!);
+    vi.stubEnv('DATABASE_URL', integrationUrl!);
     vi.stubEnv('UPLOADTHING_TOKEN', 'test-fixture');
     temp = mkdtempSync(join(tmpdir(), 'age-1919-pg-'));
     authPath = join(temp, 'authorization.json');
@@ -246,7 +248,7 @@ describe.skipIf(!INTEGRATION_URL)('AGE-1929 B2 insert race on real PostgreSQL', 
     let insertedRival = false;
 
     const openCatalog = async () => {
-      const client = new PrismaClient({ adapter: createPrismaPgAdapter(INTEGRATION_URL) });
+      const client = new PrismaClient({ adapter: createPrismaPgAdapter(integrationUrl) });
       const origTransaction = client.$transaction.bind(client);
       // Deterministically inject the competing insert on a separate connection right after the
       // in-transaction readCellLibrary recheck returns empty, before cell 19 is created.
@@ -313,7 +315,7 @@ describe.skipIf(!INTEGRATION_URL)('AGE-1929 B2 insert race on real PostgreSQL', 
 
   it('commits all 19 cells on first apply and performs 0 uploads/writes on explicit replay', async () => {
     const openCatalog = async () =>
-      new PrismaClient({ adapter: createPrismaPgAdapter(INTEGRATION_URL) });
+      new PrismaClient({ adapter: createPrismaPgAdapter(integrationUrl) });
 
     await expect(
       applyAge1919({

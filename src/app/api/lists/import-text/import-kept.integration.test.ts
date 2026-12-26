@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { cleanUp } from '@/test/disposable-cleanup';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import catalogue from '@/i18n/catalog-es.json';
@@ -329,20 +330,26 @@ describe.skipIf(!url)('FR-9: a written row keeps the line, on PostgreSQL', () =>
     categoryId = (await db.category.create({ data: category })).id;
   }, 60_000);
   const cleanup = async () => {
-    await db.product.deleteMany({ where: { categoryId } });
-    await db.user.deleteMany({ where: { email: { endsWith: `-${tag}@example.test` } } });
+    await cleanUp({
+      product: () => db.product.deleteMany({ where: { categoryId } }),
+      user: () => db.user.deleteMany({ where: { id: { in: createdUsers } } }),
+    });
+    createdUsers.length = 0;
   };
   afterAll(async () => {
-    vi.unstubAllEnvs();
-    if (!db) return;
-    await cleanup();
-    await db.category.deleteMany({ where: { id: categoryId } });
-    await db.$disconnect();
+    await cleanUp({
+      environment: () => vi.unstubAllEnvs(),
+      rows: () => db && cleanup(),
+      category: () => db?.category.deleteMany({ where: { id: categoryId } }),
+      db: () => db?.$disconnect(),
+    });
   });
+  const createdUsers: string[] = [];
   let users = 0;
   const newUser = async () => {
     const email = `kept-${(users += 1)}-${tag}@example.test`;
     provider.userId = (await db.user.create({ data: { email } })).id;
+    createdUsers.push(provider.userId);
     listId = (await db.list.create({ data: { userId: provider.userId, name: 'Покупки' } })).id;
     provider.calls = 0;
     provider.reply = [];

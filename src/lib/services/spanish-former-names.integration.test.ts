@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { cleanUp } from '@/test/disposable-cleanup';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { localizedName, SPANISH_DICTIONARY } from '@/lib/catalog-name';
@@ -116,9 +117,10 @@ describe.skipIf(!url)('former Spanish names on PostgreSQL', () => {
   }, 120_000);
 
   afterAll(async () => {
-    if (!db) return;
-    await db.category.deleteMany({ where: { id: categoryId } });
-    await db.$disconnect();
+    await cleanUp({
+      category: () => db?.category.deleteMany({ where: { id: categoryId } }),
+      db: () => db?.$disconnect(),
+    });
   });
 
   it('compares the dictionary with its former version', () => {

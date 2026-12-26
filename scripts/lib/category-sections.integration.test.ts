@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,7 +16,7 @@ import {
 } from './category-sections';
 
 // Run only through npm run test:category-sections-postgres: it creates and removes its own Docker DB.
-const url = process.env.INTEGRATION_DATABASE_URL;
+let url = process.env.INTEGRATION_DATABASE_URL;
 const REPO_ROOT = process.cwd();
 const TSX_CLI = resolve(REPO_ROOT, 'node_modules/tsx/dist/cli.mjs');
 const CLI = resolve(REPO_ROOT, 'scripts/db-categories.ts');
@@ -63,11 +64,13 @@ describe.skipIf(!url)('AGE-2039 category sections on disposable PostgreSQL', () 
   let db: PrismaClient;
   let out: string;
 
-  beforeAll(() => {
+  const createDatabase = useDisposableDatabase();
+  beforeAll(async () => {
     const parsed = new URL(url!);
     if (parsed.hostname !== '127.0.0.1' || parsed.pathname !== '/category_sections_test') {
       throw new Error('This destructive fixture requires the Docker test runner database');
     }
+    url = await createDatabase(url);
     db = new PrismaClient({ adapter: createPrismaPgAdapter(url) });
   });
 

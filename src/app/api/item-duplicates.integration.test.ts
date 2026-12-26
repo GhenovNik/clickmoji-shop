@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { cleanUp } from '@/test/disposable-cleanup';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@prisma/client';
@@ -58,13 +59,11 @@ describe.skipIf(!url)('duplicate items on local PostgreSQL', () => {
   });
 
   afterAll(async () => {
-    if (!db) return;
-    try {
-      if (holder.userId) await db.user.deleteMany({ where: { id: holder.userId } });
-      if (categoryId) await db.category.deleteMany({ where: { id: categoryId } });
-    } finally {
-      await db.$disconnect();
-    }
+    await cleanUp({
+      user: () => holder.userId && db?.user.deleteMany({ where: { id: holder.userId } }),
+      category: () => categoryId && db?.category.deleteMany({ where: { id: categoryId } }),
+      db: () => db?.$disconnect(),
+    });
   });
 
   const add = (listId: string, variants: (string | null)[]) =>

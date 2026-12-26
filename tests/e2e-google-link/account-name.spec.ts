@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient } from '../../src/test/playwright-prisma';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { expect, test, type Page } from '@playwright/test';
 import bcrypt from 'bcryptjs';
@@ -12,6 +12,7 @@ const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.GOOGLE_LINK_FIXTURE_DATABASE_URL! }),
 });
 let id: string;
+const created: string[] = [];
 
 test.use({ viewport: { width: 1280, height: 800 } });
 test.afterAll(() => prisma.$disconnect());
@@ -27,6 +28,7 @@ test.beforeEach(async ({ page }) => {
     },
   });
   id = user.id;
+  created.push(id);
   await page.context().route('**/*', (route) => {
     const allowed = new URL(route.request().url()).origin === app;
     return allowed ? route.continue() : route.abort();
@@ -42,7 +44,7 @@ test.beforeEach(async ({ page }) => {
   // Another document, or a page that was mounted again, does not have this mark.
   await page.getByRole('heading', { level: 1 }).evaluate((node) => (node.id = 'same-page'));
 });
-test.afterEach(() => prisma.user.delete({ where: { id } }));
+test.afterEach(() => prisma.user.deleteMany({ where: { id: { in: created.splice(0) } } }));
 
 const inHeader = (page: Page) =>
   page

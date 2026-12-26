@@ -1,6 +1,6 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
-import { cleanUp, disposableRole } from './disposable-cleanup';
+import { describe, expect, it, vi } from 'vitest';
+import { cleanUp, disposableRole, withCleanup } from './disposable-cleanup';
 import { disposableDatabases } from './disposable-databases';
 
 /** A server that only writes down what it is sent. `answer` may fail or wait for a statement. */
@@ -128,4 +128,31 @@ describe('the cleanup', () => {
     });
     expect(order).toEqual(['first', 'second']);
   });
+});
+it('keeps the setup error even when several cleanup steps fail', async () => {
+  const setup = new Error('creation failed');
+  const report = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const disconnect = vi.fn();
+  const steps = {
+    first: () => {
+      throw new Error('missing id');
+    },
+    second: () => Promise.reject(new Error('could not remove row')),
+    disconnect,
+  };
+  try {
+    await expect(
+      withCleanup(async () => {
+        throw setup;
+      }, steps)
+    ).rejects.toBe(setup);
+    expect(disconnect).toHaveBeenCalledOnce();
+    expect(report).toHaveBeenCalledWith('Cleanup also failed:', expect.any(AggregateError));
+    await expect(withCleanup(async () => {}, steps)).rejects.toThrow(
+      /missing id.*could not remove row/
+    );
+    expect(disconnect).toHaveBeenCalledTimes(2);
+  } finally {
+    report.mockRestore();
+  }
 });

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import { PrismaClient } from '@prisma/client';
 import { NextRequest } from 'next/server';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,7 +16,7 @@ vi.mock('@/lib/prisma', () => ({
 }));
 vi.mock('@/lib/auth-guards', () => ({ requireAdmin: async () => null }));
 
-const fixtureUrl = modalFooterDatabaseUrl(process.env.IMAGE_LOCALE_TEST_DATABASE_URL);
+let fixtureUrl = modalFooterDatabaseUrl(process.env.IMAGE_LOCALE_TEST_DATABASE_URL);
 const id = 'age1908-main-image-api';
 const original = '/icon.svg';
 const getProduct = () => state.db!.product.findUniqueOrThrow({ where: { id } });
@@ -51,11 +52,13 @@ function barrier() {
 describe.skipIf(!fixtureUrl)('PUT main image on local PostgreSQL', () => {
   let db: PrismaClient;
 
-  beforeAll(() => {
+  const createDatabase = useDisposableDatabase();
+  beforeAll(async () => {
+    fixtureUrl = await createDatabase(fixtureUrl!);
     db = new PrismaClient({ adapter: createPrismaPgAdapter(fixtureUrl!) });
     state.db = db;
   });
-  afterAll(() => db.$disconnect());
+  afterAll(() => db?.$disconnect());
   beforeEach(async () => {
     await db.category.create({ data: { id, name: id, nameEn: id, emoji: '🍐', order: 1908 } });
     await db.product.create({

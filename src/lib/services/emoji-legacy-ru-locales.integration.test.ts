@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,7 +14,7 @@ import {
 } from './emoji-legacy-ru-locales';
 
 // Run only through npm run test:legacy-locales-postgres: it creates and removes its own Docker DB.
-const url = process.env.INTEGRATION_DATABASE_URL;
+let url = process.env.INTEGRATION_DATABASE_URL;
 const REPO_ROOT = process.cwd();
 const CLI_PATH = resolve(REPO_ROOT, 'scripts/emoji-legacy-ru-locales.ts');
 const TSX_CLI = resolve(REPO_ROOT, 'node_modules/tsx/dist/cli.mjs');
@@ -44,11 +45,13 @@ describe.skipIf(!url)('legacy Russian image locales CLI on disposable PostgreSQL
   let db: PrismaClient;
   const targets = loadLegacyRussianTargets();
 
-  beforeAll(() => {
+  const createDatabase = useDisposableDatabase();
+  beforeAll(async () => {
     const parsed = new URL(url!);
     if (parsed.hostname !== '127.0.0.1' || parsed.pathname !== '/legacy_locales_test') {
       throw new Error('This destructive fixture requires the Docker test runner database');
     }
+    url = await createDatabase(url);
     db = new PrismaClient({ adapter: createPrismaPgAdapter(url) });
   });
 

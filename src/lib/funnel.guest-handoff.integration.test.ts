@@ -1,6 +1,7 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { GuestCleanupDbClient, MilestoneHandOff } from './guest-cleanup';
 
 /**
@@ -23,7 +24,6 @@ const url = process.env.INTEGRATION_DATABASE_URL;
 const isLocal = url ? ['localhost', '127.0.0.1'].includes(new URL(url).hostname) : false;
 
 if (url && isLocal) {
-  process.env.DATABASE_URL = url;
   process.env.AUTH_SECRET = `integration-${randomUUID()}`;
 }
 
@@ -55,8 +55,6 @@ describe.skipIf(!url || !isLocal)(
   'stale guest cleanup keeps the active guest chain on PostgreSQL',
   () => {
     const guestId = `guest_pg17handoff_${randomUUID()}`;
-    const extraChainIds: string[] = [];
-    const createdUserIds: string[] = [];
 
     let prisma: typeof import('@/lib/prisma').prisma;
     let POST: typeof import('@/app/api/auth/guest/route').POST;
@@ -83,7 +81,6 @@ describe.skipIf(!url || !isLocal)(
       const response = await POST(startRequest(cookieGuestId));
       expect(response.status).toBe(201);
       const body = (await response.json()) as { user: { id: string } };
-      createdUserIds.push(body.user.id);
       return body.user.id;
     }
 
@@ -111,7 +108,9 @@ describe.skipIf(!url || !isLocal)(
         .map((row) => row.type)
         .sort();
 
+    const createDatabase = useDisposableDatabase();
     beforeAll(async () => {
+      await createDatabase(url);
       ({ prisma } = await import('@/lib/prisma'));
       ({ POST } = await import('@/app/api/auth/guest/route'));
       ({ signGuestId, FUNNEL_GUEST_COOKIE, recordFunnelEvent } = await import('./funnel'));
@@ -119,15 +118,6 @@ describe.skipIf(!url || !isLocal)(
       ({ recordGuestActivity } = await import('./guest-activity'));
       ({ FUNNEL_EVENT_REPORT_SELECT, toFunnelEventRecords, aggregateFunnelWindow } =
         await import('./funnel-analytics'));
-    });
-
-    afterAll(async () => {
-      if (!prisma) return;
-      await prisma.funnelEvent.deleteMany({
-        where: { guestId: { in: [guestId, ...extraChainIds] } },
-      });
-      await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
-      await prisma.$disconnect();
     });
 
     it('keeps the active guest full chain when the stale guest is cleaned before the replacement buys', async () => {
@@ -140,7 +130,6 @@ describe.skipIf(!url || !isLocal)(
       const ordinary = await prisma.user.create({
         data: { email: `ordinary-${guestId}@example.test`, isGuest: false },
       });
-      createdUserIds.push(ordinary.id);
       await recordFunnelEvent({ type: 'REGISTER', userId: ordinary.id, guestId });
       await recordFunnelEvent({ type: 'LIST_CREATE', userId: ordinary.id, guestId });
 
@@ -251,7 +240,6 @@ describe.skipIf(!url || !isLocal)(
     it('keeps one full chain for the newer guest when the older guest is cleaned in the normal start order', async () => {
       // Visit, Start A, then Start B with the same cookie while A is still fresh. B adds nothing yet.
       const chainId = `guest_pg17order_${randomUUID()}`;
-      extraChainIds.push(chainId);
       await recordFunnelEvent({ type: 'VISIT', userId: null, guestId: chainId });
       const guestA = await start(chainId);
       const guestB = await start(chainId);
@@ -285,7 +273,6 @@ describe.skipIf(!url || !isLocal)(
     it('keeps the older active guest chain when the newer guest ages first', async () => {
       // Visit, Start A, Start B. A stays active; B is the one that ages and gets cleaned.
       const chainId = `guest_pg17inverse_${randomUUID()}`;
-      extraChainIds.push(chainId);
       await recordFunnelEvent({ type: 'VISIT', userId: null, guestId: chainId });
       const guestA = await start(chainId);
       const guestB = await start(chainId);
@@ -323,7 +310,6 @@ describe.skipIf(!url || !isLocal)(
 
     /** Starts A on a fresh chain, ages it past the cutoff, then starts B, the fresh replacement. */
     async function staleAWithFreshB(chainId: string) {
-      extraChainIds.push(chainId);
       await recordFunnelEvent({ type: 'VISIT', userId: null, guestId: chainId });
       const guestA = await start(chainId);
       await ageGuest(guestA, 45);

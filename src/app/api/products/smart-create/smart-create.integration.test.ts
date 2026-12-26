@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 
@@ -56,7 +57,9 @@ describe.skipIf(!url)('smart-create on PostgreSQL', () => {
       model: 'fake',
     }));
 
+  const createDatabase = useDisposableDatabase();
   beforeAll(async () => {
+    vi.stubEnv('INTEGRATION_DATABASE_URL', await createDatabase(url));
     vi.stubEnv('GOOGLE_GENAI_API_KEY', 'synthetic-key');
     ({ prisma: db } = (await import('@/lib/prisma')) as unknown as { prisma: PrismaClient });
     ({ POST } = await import('./route'));
@@ -90,13 +93,7 @@ describe.skipIf(!url)('smart-create on PostgreSQL', () => {
     });
   });
 
-  afterAll(async () => {
-    vi.unstubAllEnvs();
-    if (!db) return;
-    await db.category.deleteMany({ where: { id: categoryId } });
-    await db.user.deleteMany({ where: { id: { in: [owner, stranger] } } });
-    await db.$disconnect();
-  });
+  afterAll(() => db?.$disconnect());
 
   // This one fails by its assertion on the code before AGE-1979: the AI was called first.
   it.each([`яблоко${tag}`, `ханикрисп${tag}`, `apple${tag}, HONEYCRISP${tag}`])(

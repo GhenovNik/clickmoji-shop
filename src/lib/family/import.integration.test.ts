@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { newImportRequestId, type ImportIssue } from '@/lib/import-request';
@@ -73,8 +74,9 @@ describe.skipIf(!url)('an import into a family list', () => {
   const boris = familyApi('boris');
   const carl = familyApi('carl');
 
-  beforeAll(() => {
-    h = openFamilyDatabase();
+  const createDatabase = useDisposableDatabase();
+  beforeAll(async () => {
+    h = openFamilyDatabase(await createDatabase(url));
     vi.stubEnv('GEMINI_API_KEY', '');
     vi.stubEnv('UPSTASH_REDIS_REST_URL', 'http://redis.invalid');
     vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'x');
@@ -82,7 +84,6 @@ describe.skipIf(!url)('an import into a family list', () => {
   afterAll(async () => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
-    if (h) await h.db.$executeRaw`TRUNCATE TABLE family_removals`;
     await h?.db.$disconnect();
   });
   /** Runs once, after the offer of the pictures was stored: the last wait of a creation. */

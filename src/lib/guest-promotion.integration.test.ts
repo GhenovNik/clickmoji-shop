@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { cleanUp } from '@/test/disposable-cleanup';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -117,11 +118,11 @@ describe.skipIf(!url || !isLocal)('guest promotion on PostgreSQL', () => {
   });
 
   afterAll(async () => {
-    if (prisma) {
-      await prisma.funnelEvent.deleteMany({ where: { userId: { in: createdIds } } });
-      await prisma.user.deleteMany({ where: { id: { in: createdIds } } });
-      await prisma.$disconnect();
-    }
+    await cleanUp({
+      funnelEvent: () => prisma?.funnelEvent.deleteMany({ where: { userId: { in: createdIds } } }),
+      user: () => prisma?.user.deleteMany({ where: { id: { in: createdIds } } }),
+      prisma: () => prisma?.$disconnect(),
+    });
   });
 
   it('eight simultaneous registrations of one guest yield one account with the same id', async () => {

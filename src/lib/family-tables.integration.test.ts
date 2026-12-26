@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { useDisposableDatabase } from '@/test/own-database';
 import { execFile } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -14,7 +15,7 @@ import { createPrismaPgAdapter } from './prisma-adapter';
 // refuse to lose or change family data through the present routes and scripts, which are run here as they are.
 // Opt-in and destructive: INTEGRATION_DATABASE_URL and DATABASE_URL name one disposable, migrated database
 // on 127.0.0.1 whose name ends in `_test`. The db-transfer case also needs PostgreSQL 17 tools in PATH.
-const url = process.env.INTEGRATION_DATABASE_URL;
+let url = process.env.INTEGRATION_DATABASE_URL;
 
 const session = vi.hoisted(() => ({ userId: 'admin', role: 'ADMIN' }));
 const mail = vi.hoisted(() => ({ send: async (_request: { email: string }): Promise<void> => {} }));
@@ -69,6 +70,7 @@ describe.skipIf(!url)('family tables on disposable PostgreSQL', () => {
   let single: PrismaClient;
   let hash: string;
 
+  const createDatabase = useDisposableDatabase();
   beforeAll(async () => {
     const parsed = new URL(url!);
     if (parsed.hostname !== '127.0.0.1' || !/^\/[a-z0-9_]+_test$/.test(parsed.pathname)) {
@@ -83,6 +85,7 @@ describe.skipIf(!url)('family tables on disposable PostgreSQL', () => {
     for (const name of ['UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN', 'RESEND_API_KEY']) {
       vi.stubEnv(name, '');
     }
+    url = await createDatabase(url);
     db = new PrismaClient({ adapter: createPrismaPgAdapter(url) });
     single = new PrismaClient({ adapter: new PrismaPg({ connectionString: url!, max: 1 }) });
     hash = await bcrypt.hash(PASSWORD, 4);

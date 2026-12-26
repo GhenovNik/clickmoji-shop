@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { cleanUp } from '@/test/disposable-cleanup';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 
@@ -62,10 +63,11 @@ describe.skipIf(!url)('repeated save of product variants on PostgreSQL', () => {
     productId = (await db.product.create({ data })).id;
   });
   afterAll(async () => {
-    if (!db) return;
-    await db.user.deleteMany({ where: { id: userId } });
-    await db.category.deleteMany({ where: { id: categoryId } });
-    await db.$disconnect();
+    await cleanUp({
+      user: () => db?.user.deleteMany({ where: { id: userId } }),
+      category: () => db?.category.deleteMany({ where: { id: categoryId } }),
+      db: () => db?.$disconnect(),
+    });
   });
 
   it.each([false, true])('keeps the row and its favorite (in a list: %s)', async (inList) => {
