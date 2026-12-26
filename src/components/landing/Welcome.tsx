@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
 import Image from 'next/image';
 import { CirclePlay, RotateCcw } from 'lucide-react';
@@ -19,7 +19,14 @@ export default function Welcome({ start }: { start: ReactNode }) {
   const t = useTranslations('home');
   const [packed, setPacked] = useState<Snack[]>([]);
   const [open, setOpen] = useState(false);
+  const first = useRef<HTMLButtonElement>(null);
   const full = packed.length === names.length;
+  // The button goes away with its own press, and the focus would fall to the page with it. Only a
+  // press of the keyboard (`detail` 0) may scroll to the product.
+  const again = (event: MouseEvent) => {
+    setPacked([]);
+    first.current?.focus({ preventScroll: event.detail > 0 });
+  };
   return (
     <section className={styles.welcome}>
       <h1>{t.rich('hero.title', { brand: (part) => <span>{part}</span> })}</h1>
@@ -32,6 +39,7 @@ export default function Welcome({ start }: { start: ReactNode }) {
         {names.map((name) => (
           <button
             key={name}
+            ref={name === names[0] ? first : undefined}
             type="button"
             className={styles.food}
             aria-label={t(`basket.${name}`)}
@@ -75,7 +83,7 @@ export default function Welcome({ start }: { start: ReactNode }) {
       </div>
       <div className={styles.hint} aria-live="polite">
         {full ? (
-          <button type="button" onClick={() => setPacked([])}>
+          <button type="button" onClick={again}>
             <RotateCcw size={17} />
             {t('basket.again')}
           </button>

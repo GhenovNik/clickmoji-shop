@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { mockPublicCatalog } from './fixtures/auth';
 
 type LandingCopy = {
@@ -107,6 +107,77 @@ for (const locale of ['ru', 'en', 'es'] as const) {
     });
   }
 }
+
+test.describe('The demo again', () => {
+  const { basket } = loadCopy('ru').home;
+  const products = [basket.apple, basket.bread, basket.milk];
+  const product = (page: Page, name: string) =>
+    page.getByRole('main').getByRole('button', { name, exact: true });
+  const again = (page: Page) =>
+    page.getByRole('main').getByRole('button', { name: basket.again, exact: true });
+
+  for (const key of ['Enter', 'Space']) {
+    test(`${key} on the button leads the focus to the first product @smoke`, async ({ page }) => {
+      await mockPublicCatalog(page);
+      await page.goto('/');
+      // Until the page is interactive a press does nothing, so the first one is repeated.
+      await expect(async () => {
+        await product(page, products[0]).press(key);
+        await expect(product(page, products[0])).toHaveAttribute('aria-pressed', 'true', {
+          timeout: 500,
+        });
+      }).toPass();
+      for (const name of products.slice(1)) await product(page, name).press(key);
+
+      // The way of a person with a keyboard: from the last product one Tab leads to the button.
+      await page.keyboard.press('Tab');
+      await expect(again(page)).toBeFocused();
+      await page.keyboard.press(key);
+
+      await expect(again(page)).toHaveCount(0);
+      await expect(product(page, products[0])).toBeFocused();
+      // The same key press must not put the product back into the basket.
+      for (const name of products)
+        await expect(product(page, name)).toHaveAttribute('aria-pressed', 'false');
+      await page.keyboard.press('Tab');
+      await expect(product(page, products[1])).toBeFocused();
+    });
+  }
+
+  for (const pointer of ['mouse', 'finger'] as const) {
+    test.describe(`with a ${pointer}`, () => {
+      test.use({ viewport: { width: 375, height: 600 }, hasTouch: pointer === 'finger' });
+
+      test('a press does not scroll the page @smoke', async ({ page }) => {
+        await mockPublicCatalog(page);
+        await page.goto('/');
+        await expect(async () => {
+          await product(page, products[0]).click();
+          await expect(product(page, products[0])).toHaveAttribute('aria-pressed', 'true', {
+            timeout: 500,
+          });
+        }).toPass();
+        for (const name of products.slice(1)) await product(page, name).click();
+        await expect(again(page)).toBeVisible();
+        // A longer page, as with large text: the products are above the screen, the button is on it.
+        await page.addStyleTag({ content: 'main [aria-live] { margin-top: 700px; }' });
+        const box = (await again(page).boundingBox())!;
+        await page.evaluate((top) => window.scrollBy(0, top), box.y - 300);
+        const before = await page.evaluate(() => window.scrollY);
+        const apple = (await product(page, products[0]).boundingBox())!;
+        expect(apple.y, 'the first product is above the screen').toBeLessThan(0);
+
+        const { x, y, width, height } = (await again(page).boundingBox())!;
+        const point = [x + width / 2, y + height / 2] as const;
+        await (pointer === 'finger' ? page.touchscreen.tap(...point) : page.mouse.click(...point));
+
+        await expect(again(page)).toHaveCount(0);
+        await page.waitForTimeout(300);
+        expect(await page.evaluate(() => window.scrollY)).toBe(before);
+      });
+    });
+  }
+});
 
 const categoryKit = path.join(process.cwd(), 'docs/emoji-batches/age-1919');
 const categoryManifest: {
