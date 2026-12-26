@@ -209,9 +209,12 @@ describe('rollback copy', () => {
       now: new Date('2026-12-17T16:05:00Z'),
     });
 
-  it.each(['ok-references', 'ok-families'])('accepts the record of a copy with %s', (verify) => {
-    expect(receiptFor(backups({ verify })).verify).toBe('ok');
-  });
+  it.each(['ok-references', 'ok-families', 'ok-pictures'])(
+    'accepts the record of a copy with %s',
+    (verify) => {
+      expect(receiptFor(backups({ verify })).verify).toBe('ok');
+    }
+  );
 
   it.each(['suspicious', 'ok-reference', true, undefined])('refuses verify %s', (verify) => {
     expect(() => receiptFor(backups({ verify }))).toThrow();

@@ -3,7 +3,7 @@
 //
 // The newest copy is always kept, with every limit and in every mode: it is the one the run has just
 // published (a run whose name would not be the newest stops, see verifyPreRunState), and the next run
-// compares the families and the row counts with it. An older copy in its place would hide a loss.
+// compares the families, the picture calls and the row counts with it. An older copy in its place would hide a loss.
 import { DEFAULT_RETENTION_COUNT } from './constants.mjs';
 
 const compareOldest = (a, b) => a.time - b.time || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
@@ -59,8 +59,8 @@ function keepNames(pinned, encrypted, keepCount) {
 //   encrypted copies are removed first, then unencrypted copies oldest-to-newest.
 // - When encryption is on, unencrypted copies exist, and confirmed === false:
 //   keep up to N newest unencrypted copies, the first encrypted copy of the current transition that
-//   can be confirmed, and the newest copy. One without checked references and families cannot be
-//   confirmed: it would hold the place for good. Other .age copies fill only free slots in the normal
+//   can be confirmed, and the newest copy. One of earlier code cannot be confirmed: it would
+//   hold the place for good. Other .age copies fill only free slots in the normal
 //   limit N, capping total retained copies at max(N, plainKept + 2) (at most N + 2).
 export function selectTransitionRetention({
   entries,
@@ -112,7 +112,7 @@ export function selectTransitionRetention({
   }
   const [latestPlain] = [...plain].sort(compareNewest);
   const firstEncrypted = encrypted
-    .filter((entry) => compareOldest(entry, latestPlain) > 0 && entry.families)
+    .filter((entry) => compareOldest(entry, latestPlain) > 0 && entry.pictureCalls)
     .sort(compareOldest)
     .slice(0, 1);
   const keepSet = keepNames([...plain, ...firstEncrypted], encrypted, keepCount);

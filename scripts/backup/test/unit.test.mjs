@@ -317,6 +317,7 @@ describe('retention', () => {
       encrypted,
       referencesChecked: true,
       families: [],
+      pictureCalls: [],
     };
   };
 
@@ -490,7 +491,7 @@ describe('retention', () => {
     assert.deepEqual(withOldEnc.remove, [eOld.name]);
 
     // A copy that cannot be confirmed does not hold the place of the first one.
-    const unchecked = { ...e1, families: null };
+    const unchecked = { ...e1, pictureCalls: null };
     const afterUnchecked = selectTransitionRetention({
       entries: [p2, p1, unchecked, e2, e3],
       keepCount: 2,
@@ -888,6 +889,9 @@ describe('list of tables with a retention period (AGE-1979)', () => {
   it('AGE-2111: the list in use holds the own photos, which people remove themselves', () => {
     assert.deepEqual([...retentionTableNames(RETENTION_TABLES)].sort(), [
       'public.import_requests',
+      'public.personal_emoji_attempts',
+      'public.personal_emoji_drafts',
+      'public.personal_emojis',
       'public.user_avatar_photos',
     ]);
     const photos = RETENTION_TABLES.find((e) => e.table === 'public.user_avatar_photos');

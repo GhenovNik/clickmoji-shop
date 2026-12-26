@@ -25,9 +25,11 @@ import {
   VERIFY_CHECKED,
   VERIFY_FAMILIES,
   VERIFY_LEGACY,
+  VERIFY_PICTURES,
   WAITING_CONFIRMATION_NOTE,
 } from './constants.mjs';
 import { readFamilyPart } from './families.mjs';
+import { readPicturePart } from './picture-calls.mjs';
 import { appendStatus, formatStatusLine } from './status.mjs';
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
@@ -192,7 +194,8 @@ function inspectPair(backupDir, name, match, record) {
   if (meta.verify === 'suspicious') {
     return { status: 'legacy-suspicious' };
   }
-  const familiesChecked = meta.verify === VERIFY_FAMILIES;
+  const picturesChecked = meta.verify === VERIFY_PICTURES;
+  const familiesChecked = picturesChecked || meta.verify === VERIFY_FAMILIES;
   const referencesChecked = familiesChecked || meta.verify === VERIFY_CHECKED;
   if ((!referencesChecked && meta.verify !== VERIFY_LEGACY) || !isValidCounts(meta.counts)) {
     throw new StepError('corruptBackup', EXIT.failed);
@@ -211,6 +214,8 @@ function inspectPair(backupDir, name, match, record) {
   }
   const families = familiesChecked ? readFamilyPart(meta.families, meta.counts) : null;
   if (familiesChecked && !families) throw new StepError('familyRecord', EXIT.failed);
+  const pictureCalls = picturesChecked ? readPicturePart(meta.pictureCalls, meta.counts) : null;
+  if (picturesChecked && !pictureCalls) throw new StepError('pictureRecord', EXIT.failed);
   if (dumpLstat.size <= 0 || dumpLstat.size !== meta.sizeBytes) {
     throw new StepError('corruptBackup', EXIT.failed);
   }
@@ -234,6 +239,7 @@ function inspectPair(backupDir, name, match, record) {
       counts: new Map(Object.entries(meta.counts)),
       referencesChecked,
       families, // null: this copy is from before the check of families
+      pictureCalls, // null: this copy is from before the check of the picture budget
       sizeBytes: meta.sizeBytes,
       sha256: actualSha256,
       databaseSha256: meta.verifyScope === 'plaintext' ? meta.databaseSha256 : undefined,

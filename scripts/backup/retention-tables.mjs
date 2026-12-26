@@ -24,4 +24,26 @@ export const RETENTION_TABLES = [
     // FR-12, FR-15
     spec: 'https://github.com/GhenovNik/knowledge-base/blob/main/projects/clickmoji-shop/specs/AGE-2111-account.md',
   },
+  {
+    table: 'public.personal_emoji_drafts',
+    hours: 24,
+    // FR-8
+    spec: 'https://github.com/GhenovNik/knowledge-base/blob/main/projects/clickmoji-shop/specs/AGE-2098-picture-budget.md',
+  },
+  {
+    // One person who deletes an account may own most rows of this table and of the next one. What the
+    // guard no longer sees is refused separately and exactly (container/picture-report.sql).
+    table: 'public.personal_emojis',
+    deletedBy: 'user',
+    // FR-8, FR-9
+    spec: 'https://github.com/GhenovNik/knowledge-base/blob/main/projects/clickmoji-shop/specs/AGE-2098-picture-budget.md',
+  },
+  {
+    // Only with the account. The lasting record of the calls, image_ai_calls, is never deleted and so
+    // is not in this list.
+    table: 'public.personal_emoji_attempts',
+    deletedBy: 'user',
+    // FR-8, FR-9
+    spec: 'https://github.com/GhenovNik/knowledge-base/blob/main/projects/clickmoji-shop/specs/AGE-2098-picture-budget.md',
+  },
 ];

@@ -27,6 +27,9 @@
 // restored copy has of the families; none by default. A database whose identities name no family table
 // gets all of them, so a test about something else is about a sound database.
 // FAKE_FAMILY_REPORT=<text> is the whole report of the families instead; missing writes none.
+// FAKE_PICTURES=<JSON { calls, months, orphans, saved, broken }> is what it has of the picture budget, in
+// the words of container/picture-report.sql; nothing by default, and a database whose identities name no
+// table of it gets them all. FAKE_PICTURE_REPORT=<text> is the whole report instead; missing writes none.
 // Each `docker create` with --name is logged with ledgerHas: whether FAKE_WATCH_LEDGER (the ledger
 // file) already named that container at the moment it started.
 //
@@ -162,21 +165,74 @@ function familyData() {
   return { counts, report: lines.map((line) => `${JSON.stringify(line)}\n`).join('') };
 }
 
+const CALLS = 'public.image_ai_calls';
+
+// The tables of the picture budget, their counts and the report of container/picture-report.sql.
+function pictureData() {
+  const {
+    calls = [],
+    months = [],
+    orphans = 0,
+    saved = 0,
+    broken = 0,
+  } = JSON.parse(process.env.FAKE_PICTURES ?? '{}');
+  const attempts = calls.filter((call) => call.attempt !== 'none').length + orphans;
+  const lines = [
+    ...calls.map((call) => [
+      'call',
+      call.number,
+      call.callId,
+      call.month,
+      call.kind,
+      call.reserved,
+      call.recorded,
+      call.state,
+      call.ownerHash,
+      call.accountDeleted,
+      call.accountExists,
+      call.attempt,
+    ]),
+    ...months.map((month) => ['month', ...month]),
+    ['end', calls.length, months.length, attempts, orphans, saved, broken],
+  ];
+  const counts = {
+    [CALLS]: calls.length,
+    'public.ai_monthly_budgets': months.length,
+    'public.personal_emoji_attempts': attempts,
+    'public.personal_emojis': saved,
+    'public.personal_emoji_drafts': 0,
+  };
+  return { counts, report: lines.map((line) => `${JSON.stringify(line)}\n`).join('') };
+}
+
 function writeReports(workDir) {
   const out = path.join(workDir, 'out');
   mkdirSync(path.join(out, 'source'), { recursive: true });
   mkdirSync(path.join(out, 'restored'), { recursive: true });
   const family = familyData();
-  const withFamilies = (text) =>
-    /^public\.famil/m.test(text)
+  const picture = pictureData();
+  const withTables = (text, named, { counts }) =>
+    named.test(text)
       ? text
-      : [text, ...Object.keys(family.counts).map((table) => `${table}\tid text NO`)].join('\n');
+      : [
+          text,
+          ...Object.keys(counts)
+            .filter((table) => !text.includes(`${table}\t`))
+            .map((table) => `${table}\tid text NO`),
+        ].join('\n');
+  const withFamilies = (text) =>
+    withTables(withTables(text, /^public\.famil/m, family), /^public\.image_ai/m, picture);
   const givenIdentities = process.env.FAKE_IDENTITIES ?? 'a\tid int4 NO\nb\tid int4 NO';
   const identities = withFamilies(givenIdentities);
   const restoredIdentities = withFamilies(process.env.FAKE_RESTORED_IDENTITIES ?? givenIdentities);
   const counts = JSON.parse(process.env.FAKE_COUNTS ?? '{"a":10,"b":20}');
   const hasRemovals = restoredIdentities.includes(`${REMOVALS}\t`);
-  const countLines = Object.entries(hasRemovals ? { ...family.counts, ...counts } : counts)
+  const hasCalls = restoredIdentities.includes(`${CALLS}\t`);
+  const countLines = Object.entries({
+    ...(hasRemovals ? family.counts : {}),
+    ...(hasCalls ? picture.counts : {}),
+    ...counts,
+  })
     .map(([table, n]) => `${table}\t${n}`)
     .join('\n');
   writeFileSync(path.join(out, 'source', 'identities.tsv'), `${identities}\n`);
@@ -202,6 +258,10 @@ function writeReports(workDir) {
     process.env.FAKE_FAMILY_REPORT ?? (hasRemovals ? family.report : 'no-table\n');
   if (familyReport !== 'missing')
     writeFileSync(path.join(out, 'restored', 'families.jsonl'), familyReport);
+  const pictureReport =
+    process.env.FAKE_PICTURE_REPORT ?? (hasCalls ? picture.report : 'no-table\n');
+  if (pictureReport !== 'missing')
+    writeFileSync(path.join(out, 'restored', 'pictures.jsonl'), pictureReport);
   if (mode === 'cleanup-fail' || mode === 'cleanup-hang') {
     // A read-only directory with a file in it: the host cannot delete it without privilege.
     chmodSync(path.join(out, 'restored'), 0o555);

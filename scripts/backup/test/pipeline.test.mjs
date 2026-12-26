@@ -26,7 +26,7 @@ import {
   ENCRYPTED_CONFIRM_STATE_NAME,
   LEDGER_NAME,
   LOCK_NAME,
-  VERIFY_FAMILIES,
+  VERIFY_PICTURES,
   WAITING_CONFIRMATION_NOTE,
   WAITING_FIRST_CONFIRMATION_NOTE,
 } from '../constants.mjs';
@@ -44,6 +44,7 @@ import {
   startLockedRun,
   NEW_NAME,
   NO_FAMILIES,
+  NO_PICTURES,
   NOW,
   listCopies,
   makeProjectRepo,
@@ -347,7 +348,7 @@ describe('successful run', () => {
       readFileSync(path.join(sandbox.backupDir, 'meta', `${localResult.name}.json`), 'utf8')
     );
     assert.equal(localMeta.databaseSha256, undefined);
-    assert.equal(localMeta.verify, VERIFY_FAMILIES);
+    assert.equal(localMeta.verify, VERIFY_PICTURES);
   });
 
   it('omits the target proof if the archive header describes a different database', async () => {
@@ -446,8 +447,8 @@ describe('successful run', () => {
     const meta = JSON.parse(
       readFileSync(path.join(sandbox.backupDir, 'meta', `${NEW_NAME}.json`), 'utf8')
     );
-    assert.deepEqual(meta.counts, { ...NO_FAMILIES, a: 10, b: 20 });
-    assert.equal(meta.verify, VERIFY_FAMILIES);
+    assert.deepEqual(meta.counts, { ...NO_FAMILIES, ...NO_PICTURES, a: 10, b: 20 });
+    assert.equal(meta.verify, VERIFY_PICTURES);
     assert.ok(!readStatus(sandbox).includes('"a"'));
   });
 });
@@ -562,8 +563,8 @@ describe('drops against the previous accepted copy of any age', () => {
     const meta = JSON.parse(
       readFileSync(path.join(sandbox.backupDir, 'meta', `${NEW_NAME}.json`), 'utf8')
     );
-    assert.equal(meta.verify, VERIFY_FAMILIES);
-    assert.deepEqual(meta.counts, { ...NO_FAMILIES, a: 10, b: 100 });
+    assert.equal(meta.verify, VERIFY_PICTURES);
+    assert.deepEqual(meta.counts, { ...NO_FAMILIES, ...NO_PICTURES, a: 10, b: 100 });
 
     // Next normal run without confirmation uses updated baseline (a: 10) and succeeds.
     const nextNow = new Date(NOW.getTime() + 86_400_000);
@@ -598,7 +599,9 @@ describe('the tables of the families (AGE-2097)', () => {
     'family_events',
     'family_notifications',
   ].map((table) => `public.${table}`);
-  const others = Object.fromEntries(RETENTION_TABLES.map(({ table }) => [table, 5]));
+  const others = Object.fromEntries(
+    RETENTION_TABLES.map(({ table }) => [table, table in NO_PICTURES ? 0 : 5])
+  );
   const rows = (count) => Object.fromEntries(tables.map((table) => [table, count]));
 
   it('a loss above the threshold in any of them publishes nothing and removes no copy', async () => {
@@ -892,7 +895,7 @@ describe('tables with a retention period (AGE-1979)', () => {
       assert.equal(result.exit, EXIT.ok);
       assert.ok(listCopies(sandbox.backupDir).includes(NEW_NAME));
       const meta = newMeta();
-      assert.deepEqual(meta.counts, { ...NO_FAMILIES, a: 100, [TABLE]: after });
+      assert.deepEqual(meta.counts, { ...NO_FAMILIES, ...NO_PICTURES, a: 100, [TABLE]: after });
       assert.equal('confirmedRowDrops' in meta, false);
     });
   }

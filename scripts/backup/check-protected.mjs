@@ -1,16 +1,18 @@
 #!/usr/bin/env node
-// Says whether the copies are protected: the photo references and the families are checked, and no code
-// that does not check them can work here. It is a condition for switching the family lists on
-// (docs/ops.md, "The check of families in the backup"). It only reads.
+// Says whether the copies are protected: the photo references, the families and the picture budget are
+// checked, and no code that does not check them can work here. It is a condition for switching the
+// family lists on and for the accounting of picture calls (docs/ops.md, "The check of families in the
+// backup" and "The check of the picture budget in the backup"). It only reads.
 //   BACKUP_DIR=... BACKUP_STATUS_FILE=... node scripts/backup/check-protected.mjs
 // Prints "PROTECTED: <newest copy>; …" and exits 0 when all of this is true, else "NOT PROTECTED: <why>"
 // and exits 1:
-//   - the directory is the one the job writes to, and both barriers against earlier versions stand;
+//   - the directory is the one the job writes to, and all three barriers against earlier versions stand;
 //   - every copy has its file and its record, and passes the integrity check of the job (the file
 //     itself, its size and SHA-256); nothing is left of an interrupted publication, and there is no
 //     unknown file among the records. Files beside the copies with other names are not looked at;
-//   - the newest copy has the mark of checked families with complete data of them, and the state file
-//     says that the check has started. An older copy may be from the code before the mark; the output
+//   - the newest copy has the mark of the checked picture budget, which also says that the families are
+//     checked, with complete data of both, and the two state files say that the checks have started. An
+//     older copy may be from the code before the mark; the output
 //     says how many copies were checked and how many of them have it;
 //   - the last line of the status file is the success of the run that made this very copy.
 // It takes no lock: do not run it during a backup. It needs no database address and no key.
@@ -25,10 +27,11 @@ import {
   FAMILY_STATE_NAME,
   MESSAGES,
   META_DIR,
+  PICTURE_STATE_NAME,
 } from './constants.mjs';
-import { hasFamilyState } from './family-protection.mjs';
 import { verifyBackupDirGitIgnored } from './git.mjs';
 import { barrierStands } from './lock.mjs';
+import { FAMILY_CHECK, hasState, PICTURE_CHECK } from './protection.mjs';
 import { compareNewest } from './retention.mjs';
 import { inspectCompletedBackup, StepError } from './storage.mjs';
 
@@ -40,6 +43,7 @@ const STATE_FILES = [
   ENCRYPTED_CONFIRM_STATE_NAME,
   CONFIRMED_RECIPIENT_STATE_NAME,
   FAMILY_STATE_NAME,
+  PICTURE_STATE_NAME,
 ];
 
 // Unlike the writer, this check must also report interrupted publications, suspicious
@@ -95,8 +99,14 @@ export function protectedCopy(env = process.env) {
   const [newest] = copies;
   if (!newest) throw new ConfigError('нет ни одной целой копии');
   if (!newest.families) throw new ConfigError('у последней копии нет отметки о сверке семей');
-  if (!hasFamilyState(config.backupDir)) {
+  if (!newest.pictureCalls) {
+    throw new ConfigError('у последней копии нет отметки о проверке учёта картинок');
+  }
+  if (!hasState(config.backupDir, FAMILY_CHECK)) {
     throw new ConfigError('нет файла meta/.family-protection.json; его запишет следующая копия');
+  }
+  if (!hasState(config.backupDir, PICTURE_CHECK)) {
+    throw new ConfigError('нет файла meta/.picture-protection.json');
   }
 
   const lines = readFileSync(config.statusFile, 'utf8').split('\n');
@@ -105,7 +115,7 @@ export function protectedCopy(env = process.env) {
   if (!match || match[2] !== newest.name || Number(match[1]) !== newest.sizeBytes) {
     throw new ConfigError('последняя строка статуса не об успехе этой копии');
   }
-  const marked = copies.filter((copy) => copy.families).length;
+  const marked = copies.filter((copy) => copy.pictureCalls).length;
   return { name: newest.name, checked: copies.length, marked };
 }
 
