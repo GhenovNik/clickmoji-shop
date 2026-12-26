@@ -283,7 +283,8 @@ describe.skipIf(!url)('what changes its visibility between two reads', () => {
         ...args: unknown[]
       ) {
         const text = (args[0] as { text?: string } | undefined)?.text ?? '';
-        if (!done && text.startsWith(`SELECT "public"."${table}"`)) {
+        // Prisma asks for the rows of an empty list too, with `IN (NULL)`: that is not the one.
+        if (!done && text.startsWith(`SELECT "public"."${table}"`) && text.includes('IN ($1)')) {
           done = true;
           await change();
         }
