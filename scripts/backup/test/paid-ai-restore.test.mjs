@@ -267,6 +267,22 @@ describe(
       assert.equal(await state(target), before);
     });
 
+    it('a database that refuses everybody but the role of the site is not closed', async () => {
+      const target = await restored();
+      await server.psql(
+        `DROP TRIGGER guard_ai_monthly_budget ON ai_monthly_budgets;
+         CREATE TRIGGER guard_ai_monthly_budget AFTER INSERT OR UPDATE ON ai_monthly_budgets
+         FOR EACH ROW WHEN (current_user <> 'site') EXECUTE FUNCTION guard_ai_monthly_budget();`,
+        target
+      );
+      const before = await state(target);
+      const proof = await shell('paid_ai_refused "$TARGET_URL"', { target });
+      assert.notEqual(proof.status, 0);
+      assert.equal(proof.stdout, '');
+      assert.match(proof.stderr, /paid AI is NOT refused in this database: a new row \(rows: 1\)/);
+      assert.equal(await state(target), before);
+    });
+
     it('nothing is said when the target cannot be read, or the role of the site is not known', async () => {
       const target = await restored();
       for (const options of [

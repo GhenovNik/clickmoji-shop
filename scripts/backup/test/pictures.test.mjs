@@ -511,6 +511,9 @@ describe('the start of the check', () => {
       rmSync(sandbox.backupDir, { recursive: true });
       recount((counts, last) => last || change(counts)); // the older of the two alone
       await refused(START, 'pictureEarlier');
+      rmSync(sandbox.backupDir, { recursive: true });
+      recount((counts, last) => last && change(counts)); // the newer of the two alone
+      await refused(START, 'pictureEarlier');
       assert.deepEqual(readDockerLog(sandbox), []);
       assert.equal(existsSync(metaFile(PICTURE_STATE_NAME)), false);
     });
