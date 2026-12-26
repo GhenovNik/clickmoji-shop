@@ -457,7 +457,7 @@ export async function findVariantNameCards({
   ...scope
 }: {
   name: string;
-  /** `name`: as the interface shows it, for «Виноград белый» next to «белый». */
+  /** `name`: as the interface shows it, so that "grape white" is found for "white". */
   parent: { id: string; name: string };
   /** The variant that is renamed: its present name is not in its own way. */
   variantId?: string;
