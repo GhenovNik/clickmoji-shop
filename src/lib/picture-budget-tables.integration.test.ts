@@ -1,11 +1,21 @@
 // @vitest-environment node
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import bcrypt from 'bcryptjs';
 import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanUp, disposableRole } from '@/test/disposable-cleanup';
+import { disposableDatabases } from '@/test/disposable-databases';
 
 // AGE-2098, PR A (FR-7, FR-21, FR-22, INV-4): the account of picture calls exists in the database only.
 // Opt-in: INTEGRATION_DATABASE_URL names a database on 127.0.0.1 of a disposable PostgreSQL 17 server.
@@ -85,9 +95,16 @@ const ROWS_OF_MASTER = `
 describe.skipIf(!url)('the tables of the picture budget', { timeout: 60_000 }, () => {
   const prefix = `picture_budget_${randomUUID().slice(0, 8)}`;
   const clients: Client[] = [];
-  const databases: string[] = [];
   let server: Client;
-  let work: string;
+  const owner = { query: (sql: string) => server.query(sql) };
+  const databases = disposableDatabases(owner, prefix);
+  const siteRole = disposableRole(owner, `${prefix}_site`);
+  // Set only once mkdtemp has made this folder. The second cluster is inside it.
+  let work: string | undefined;
+  const inWork = (...path: string[]) => {
+    if (!work) throw new Error('The folder of this run was not made');
+    return join(work, ...path);
+  };
   // `master` before this migration with rows in it, the same after it, and an empty one after it.
   let old: string;
   let filled: string;
@@ -109,14 +126,13 @@ describe.skipIf(!url)('the tables of the picture budget', { timeout: 60_000 }, (
   }
   const connect = (database: string) => open(urlOf(database));
   // A database with an open connection cannot be a template.
-  const closeClients = () => Promise.all(clients.splice(0).map((client) => client.end()));
+  const closeClients = async () => {
+    const closed = await Promise.allSettled(clients.splice(0).map((client) => client.end()));
+    const causes = closed.flatMap((end) => (end.status === 'rejected' ? [end.reason] : []));
+    if (causes.length > 0) throw new AggregateError(causes, `Not closed: ${causes.join(', ')}`);
+  };
 
-  async function createDatabase(template = 'template0') {
-    const name = `${prefix}_${databases.length}`;
-    databases.push(name);
-    await server.query(`CREATE DATABASE ${name} TEMPLATE ${template}`);
-    return name;
-  }
+  const createDatabase = (template = 'template0') => databases.create(template);
   /** A clone has another OID, so it is a closed copy. This opens it, as `allow` will do. */
   async function opened(template = filled) {
     const database = await createDatabase(template);
@@ -135,7 +151,7 @@ describe.skipIf(!url)('the tables of the picture budget', { timeout: 60_000 }, (
         'migrate',
         ...args,
         '--config',
-        join(work, folder, 'prisma.config.mjs'),
+        inWork(folder, 'prisma.config.mjs'),
       ],
       { DATABASE_URL: urlOf(database), CHECKPOINT_DISABLE: '1' }
     );
@@ -145,7 +161,7 @@ describe.skipIf(!url)('the tables of the picture budget', { timeout: 60_000 }, (
   }
   function migrationsUpTo(folder: string, wanted: (name: string) => boolean) {
     const from = join(repo, 'prisma/migrations');
-    const to = join(work, folder, 'migrations');
+    const to = inWork(folder, 'migrations');
     mkdirSync(to, { recursive: true });
     for (const name of readdirSync(from)) {
       if (name === 'migration_lock.toml' || wanted(name)) {
@@ -153,7 +169,7 @@ describe.skipIf(!url)('the tables of the picture budget', { timeout: 60_000 }, (
       }
     }
     writeFileSync(
-      join(work, folder, 'prisma.config.mjs'),
+      inWork(folder, 'prisma.config.mjs'),
       `export default { schema: ${JSON.stringify(join(repo, 'prisma/schema.prisma'))},
         migrations: { path: ${JSON.stringify(to)} }, datasource: { url: process.env.DATABASE_URL } };\n`
     );
@@ -270,6 +286,8 @@ describe.skipIf(!url)('the tables of the picture budget', { timeout: 60_000 }, (
     migrationsUpTo('before', (name) => name < MIGRATION);
     migrationsUpTo('after', (name) => name <= MIGRATION);
     server = new Client({ connectionString: url });
+    // A lost connection must not end the process before the cleanup; each later query reports it.
+    server.on('error', () => {});
     await server.connect();
     const version = await server.query('SHOW server_version_num');
     expect(version.rows[0].server_version_num).toMatch(/^17/);
@@ -287,17 +305,29 @@ describe.skipIf(!url)('the tables of the picture budget', { timeout: 60_000 }, (
     await closeClients();
   });
 
+  /** Of the second cluster. It stands in the folder of this run, so it is ours. */
+  const control = (action: string) =>
+    succeeds('pg_ctl', [
+      ...['-D', inWork('cluster'), '-w', '-m', 'fast', '-l', inWork('cluster.log')],
+      ...['-o', `-c listen_addresses='' -c unix_socket_directories=${inWork('socket')}`],
+      action,
+    ]);
+  const clusterRuns = () => work !== undefined && existsSync(inWork('cluster/postmaster.pid'));
+
+  // Runs also after a setup that failed half way, and each step also after one that failed.
   afterAll(async () => {
-    try {
-      await closeClients();
-      for (const name of databases) {
-        await server.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
-      }
-      await server.query(`DROP ROLE IF EXISTS ${prefix}_site`);
-    } finally {
-      if (work) rmSync(work, { recursive: true, force: true });
-      await server?.end();
-    }
+    await cleanUp({
+      clients: closeClients,
+      databases: () => databases.removeAll(),
+      // After the databases, which hold its rights.
+      role: () => siteRole.remove(),
+      cluster: () => (clusterRuns() ? control('stop') : undefined),
+      folder: () => {
+        if (clusterRuns()) throw new Error(`${work} is left, because its cluster still runs`);
+        if (work) rmSync(work, { recursive: true, force: true });
+      },
+      connection: () => server?.end(),
+    });
   }, 60_000);
 
   describe('the migration', () => {
@@ -601,9 +631,8 @@ describe.skipIf(!url)('the tables of the picture budget', { timeout: 60_000 }, (
     });
 
     it('go on for a role that has no right to the new tables', async () => {
-      const site = `${prefix}_site`;
-      await db.query(`CREATE ROLE ${site} LOGIN;
-        GRANT USAGE ON SCHEMA public TO ${site};
+      const site = await siteRole.create();
+      await db.query(`GRANT USAGE ON SCHEMA public TO ${site};
         GRANT SELECT, INSERT, UPDATE, DELETE ON users, ai_monthly_budgets TO ${site}`);
       await passes(db, personal('p1', 1, 'anna'));
       const client = await open(urlOf(database, site));
@@ -1032,8 +1061,10 @@ describe.skipIf(!url)('the tables of the picture budget', { timeout: 60_000 }, (
       db = await connect(appDatabase);
     });
     afterAll(async () => {
-      await app?.prisma.$disconnect();
-      vi.unstubAllEnvs();
+      await cleanUp({
+        prisma: () => app?.prisma.$disconnect(),
+        environment: () => vi.unstubAllEnvs(),
+      });
     });
 
     const person = { id: 'boris', role: 'USER' };
@@ -1215,14 +1246,14 @@ describe.skipIf(!url)('the tables of the picture budget', { timeout: 60_000 }, (
       await source.query(`INSERT INTO personal_emojis (token, "userId", "productId", bytes)
         VALUES ('t', 'anna', 'quince', '\\x00ff')`);
       const state = await stateOf(source);
-      const dump = join(work, 'copy.dump');
+      const dump = inWork('copy.dump');
       await succeeds('pg_dump', ['--format=custom', '--file', dump, database], local());
 
       const beside = await createDatabase();
       await restore(local(), beside, dump);
 
-      const data = join(work, 'cluster');
-      const socket = join(work, 'socket');
+      const data = inWork('cluster');
+      const socket = inWork('socket');
       mkdirSync(socket, { mode: 0o700 });
       await succeeds('initdb', [
         '-D',
@@ -1234,12 +1265,6 @@ describe.skipIf(!url)('the tables of the picture budget', { timeout: 60_000 }, (
         '-A',
         'trust',
       ]);
-      const control = (action: string) =>
-        succeeds('pg_ctl', [
-          ...['-D', data, '-w', '-m', 'fast', '-l', join(work, 'cluster.log')],
-          ...['-o', `-c listen_addresses='' -c unix_socket_directories=${socket}`],
-          action,
-        ]);
       await control('start');
       try {
         const elsewhere = { PGHOST: socket, PGPORT: '5432', PGUSER: 'postgres' };
