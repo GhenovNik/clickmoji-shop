@@ -41,6 +41,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Before anything else has the address: a migration cannot tell in which database it runs. The script prints
+      # one fixed line; a crash of node could print more, and the repository is public.
+      - name: Prove this is the production database
+        env:
+          DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+        shell: bash
+        run: node "$GITHUB_WORKSPACE/scripts/check-production-identity.mjs" 2> /dev/null
+
       - name: Prepare backup file name
         id: meta
         shell: bash

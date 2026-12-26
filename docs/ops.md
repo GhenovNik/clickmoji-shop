@@ -208,14 +208,29 @@ scalar columns immediately, including from existing queries. Use this order for 
    objects before the contract migration is merged.
 2. After merging the SQL-only PR, the curator runs **Production migration** from `master`
    with its existing confirmation. Record the exact `master` SHA and expected pending migrations.
-   Wait for the temporary backup, isolated restore check, migration and `prisma migrate status`
-   to succeed. Verify the expected database objects, including column types and nullability where
-   applicable, before advancing.
+   Wait for the [proof of the production database](#the-proof-of-the-production-database-age-2098), the temporary
+   backup, isolated restore check, migration and `prisma migrate status` to succeed. Verify the expected
+   database objects, including column types and nullability where applicable, before advancing.
 3. Merge the follow-up PR with the Prisma schema and dependent code only after the migration
    is applied. Run any task-specific backfill in its documented order.
 
 The SQL-only stage can intentionally put compatible additive migrations ahead of the Prisma
 schema. Keep checks for unrelated drift and verify the complete schema once the follow-up lands.
+
+#### The proof of the production database (AGE-2098)
+
+A migration cannot tell in which database it runs. So the first step of **Production migration** that has the address
+runs `scripts/check-production-identity.mjs`, on every run and before the copy. With the same secret it reads in one query
+the identity of the cluster, the OID of the database and the branch of Neon, and compares the SHA-256 of the three with the
+constant in the script. It says one of two lines:
+
+- `production database: confirmed`: the run goes on;
+- `production database: NOT proven, the migration is not started`: neither a copy nor a migration has begun. The line names
+  a part that is empty, and nothing else. The reason may also be another database, a missing right, no answer or no
+  address. The curator looks at the secret and the database; there is no way to skip the step.
+
+The repository is public: never write the parts, the address or the role into it, a PR or a log. After a lawful move of
+production only a PR changes the constant, after new readings of all three parts. `prisma.config.ts` has a local address for the time without `DATABASE_URL`; this step never uses it.
 
 ### Verified production backups and retention (AGE-1669)
 
@@ -582,18 +597,39 @@ Expired drafts, a deleted account with all its rows, a raised cost and new calls
 
 #### The order for the curator
 
-1. **The migration `20261225230000_add_picture_budget` is applied to Production.** Until then do not update the live copy of the scripts:
-   every run would stop with `сбой: ошибка в списке таблиц со сроком хранения`, because the tables are missing.
-2. **The live scripts are updated**: the main checkout goes to a commit that contains [PR #284](https://github.com/GhenovNik/clickmoji-shop/pull/284), and
+1. **[PR #284](https://github.com/GhenovNik/clickmoji-shop/pull/284) is merged**, because the
+   [proof of the production database](#the-proof-of-the-production-database-age-2098) must be in `master` before the migration.
+   **The live copy of the scripts is not updated**: the main checkout stays on its commit until step 5. With the new scripts and without
+   the migration every run would stop with `сбой: ошибка в списке таблиц со сроком хранения`, because the tables are missing.
+2. **A trial on Neon**, without a site and without a provider. The commands are in
+   [Paid AI on a restored database](#paid-ai-on-a-restored-database).
+   - Branch A from Production. Apply the migration to it from the merged commit, with the owner URL of A:
+     `DATABASE_URL="$A_URL" npx prisma migrate deploy`. `paid_ai_here "$A_URL"` prints `paid AI: opened for this database`. That is right:
+     the migration opens the database in which it runs, and here this is A.
+   - Branch B from A. Its identity must be another one, and it must refuse:
+
+     ```sh
+     # trial of the migration
+     A_ID=$(load_libpq_env "$A_URL" && paid_ai_identity) && B_ID=$(load_libpq_env "$B_URL" && paid_ai_identity) \
+       && [ -n "$A_ID" ] && [ -n "$B_ID" ] && [ "$A_ID" != "$B_ID" ] && echo 'trial: B has another identity'
+     paid_ai_here "$B_URL"    # paid AI: NOT opened for this database
+     paid_ai_refused "$B_URL" # paid AI: refused to <role>
+     ```
+
+   - Without each of these lines stop here. Delete B, then A.
+3. **Production migration** from `master`. It must print `production database: confirmed`.
+4. **The place is read as the role of the site**: `paid_ai_here` with the URL of the site prints `paid AI: opened for this database`. When it
+   prints `NOT opened`, run `paid_ai_stop`, and the curator decides; do not correct the row by hand. An error is no answer.
+5. **The live scripts are updated**: the main checkout goes to a commit that contains [PR #284](https://github.com/GhenovNik/clickmoji-shop/pull/284), and
    [condition 2](#before-switching-the-family-lists-on) answers `YES`.
-3. **One copy**: the scheduled job makes it, or `~/Projects/clickmoji-shop/scripts/backup/run-scheduled.sh`. It is possible only while
+6. **One copy**: the scheduled job makes it, or `~/Projects/clickmoji-shop/scripts/backup/run-scheduled.sh`. It is possible only while
    `image_ai_calls`, `personal_emojis` and `personal_emoji_attempts` are empty; otherwise the run stops with
-   `сбой: первая копия с проверкой учёта картинок…`. An earlier copy without the mark that already has the new tables, made between steps 1
-   and 2, must show the same, with all six tables and one row of the place. Otherwise the run stops with
+   `сбой: первая копия с проверкой учёта картинок…`. An earlier copy without the mark that already has the new tables, made between steps 3
+   and 5, must show the same, with all six tables and one row of the place. Otherwise the run stops with
    `сбой: прежняя копия без отметки показывает вызовы…`, also when the database is empty now: a loss would look like a clean start.
    A copy from before the migration does not hinder.
-4. **Condition 3** answers `PROTECTED` with the name of this copy.
-5. Only then the accounting of picture calls (PR C of AGE-2098) is merged.
+7. **Condition 3** answers `PROTECTED` with the name of this copy.
+8. Only then the accounting of picture calls (PR C of AGE-2098) is merged.
 
 **The boundary.** From the first run of these scripts that takes the lock, even when it fails later, **no earlier version of
 `scripts/backup` works in that directory**, that of #272 included: it stops before the dump and changes no file, also after a revert of the
@@ -1755,6 +1791,16 @@ SQL
 # paid_ai_identity: the identity of the database that the libpq variables name. Used through prod_ro for Production.
 paid_ai_identity() {
   pg_run "$IMAGE" psql -X -q -A -t -v ON_ERROR_STOP=1 -c 'SELECT public.ai_database_identity();'
+}
+
+# paid_ai_here URL: reads whether paid AI is allowed in this very database. Changes nothing.
+paid_ai_here() {
+  load_libpq_env "$1" || return 1
+  pg_run -i "$IMAGE" psql -X -q -A -t -v ON_ERROR_STOP=1 -f - <<'SQL'
+SELECT 'paid AI: ' || CASE WHEN count(*) = 1 AND bool_and("openedFor" = public.ai_database_identity()) THEN '' ELSE 'NOT ' END
+  || 'opened for this database'
+FROM public.image_ai_call_place;
+SQL
 }
 
 # paid_ai_closed_on_target: before the target is reopened. The target is not Production, and it refuses the role of the site.

@@ -17,6 +17,10 @@ function block(firstLine) {
   return firstLine + OPS.split(start)[1].split('\n```')[0];
 }
 const COMMANDS = `${block("IMAGE='postgres:17-alpine@")}\n${block('# paid AI commands\n')}\n`;
+// It stands in a list there, so it is indented.
+const TRIAL = OPS.split(/^ +```sh\n(?= +# trial of the migration\n)/m)[1]
+  .split(/^ +```$/m)[0]
+  .replace(/^ +/gm, '');
 
 const LINK = 'https://linear.app/example/issue/AGE-1#comment-1';
 const REFUSED = /paid AI is not opened for this database/;
@@ -151,6 +155,51 @@ describe('paid AI on a restored database, by the text of docs/ops.md', { skip: S
     await assertRefused(target);
     // The database that was copied goes on.
     assert.equal((await server.attempt(`BEGIN; ${RISE(MONTH)} ROLLBACK;`, 'app')).status, 0);
+  });
+
+  it('the trial of the migration shows the first database opened and a copy of it refused', async () => {
+    const target = await restored();
+    const { status, stdout, stderr } = await execute('/bin/bash', ['-c', `${COMMANDS}${TRIAL}`], {
+      env: {
+        PATH: process.env.PATH,
+        HOME: os.homedir(),
+        A_URL: url('app'),
+        B_URL: url(target),
+        RUNTIME_ROLE: 'site',
+      },
+    });
+    assert.equal(status, 0, stderr);
+    assert.equal(
+      stdout,
+      'trial: B has another identity\npaid AI: NOT opened for this database\npaid AI: refused to site\n'
+    );
+  });
+
+  it('the place is read as a role that may only read, and an error is no answer', async () => {
+    const read = (database) =>
+      shell(`paid_ai_here '${url(database, 'reader')}'`, { target: database });
+    const [target, closed] = [await restored(), await restored()];
+    const denied = await read(target);
+    assert.notEqual(denied.status, 0);
+    assert.equal(denied.stdout, '');
+    for (const database of ['app', target, closed]) {
+      await server.psql('GRANT SELECT ON image_ai_call_place TO reader', database);
+    }
+    const said = async (database) => {
+      const { status, stdout, stderr } = await read(database);
+      assert.equal(status, 0, stderr);
+      return stdout;
+    };
+    const not = 'paid AI: NOT opened for this database\n';
+    assert.equal(await said('app'), 'paid AI: opened for this database\n');
+    assert.equal(await said(target), not);
+    assert.equal((await shell('paid_ai_stop "$TARGET_URL"', { target: closed })).status, 0);
+    assert.equal(await said(closed), not);
+    await server.psql(
+      `ALTER TABLE image_ai_call_place DISABLE TRIGGER USER; DELETE FROM image_ai_call_place;`,
+      closed
+    );
+    assert.equal(await said(closed), not);
   });
 
   it('when the refusal is not proven, paid AI is stopped behind the closed barrier and proven then', async () => {
