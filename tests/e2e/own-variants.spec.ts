@@ -963,6 +963,37 @@ const TYPED = {
   es: 'Lentas extraordinariamentelargas',
 };
 
+test('«⋯» keeps its own place with large text', async ({ page, shopper, shop }) => {
+  await page.goto(shopper.address);
+  await expect(card(page, shop.long)).toBeVisible();
+  await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+  await dots(page, LONG.name).focus();
+  await page.waitForTimeout(300);
+  await shoot(page, 'ru-text200-cards');
+  const star = tile(page, shop.long).getByTitle(ru.catalog.shared.addFavorite);
+  // On a phone the present star is then as wide as the card. It stays whole, and the menu opens by a
+  // long press.
+  expect(
+    await star.evaluate((one) => {
+      const { left, top, width, height } = one.getBoundingClientRect();
+      return [0.1, 0.5, 0.9].map((part) =>
+        one.contains(document.elementFromPoint(left + width * part, top + height / 2))
+      );
+    })
+  ).toEqual([true, true, true]);
+  if (isPhone()) {
+    await longPress(page, card(page, shop.long));
+    return;
+  }
+  const area = await boxOf(dots(page, LONG.name));
+  expect(Math.min(area.right - area.left, area.bottom - area.top)).toBeGreaterThanOrEqual(44);
+  for (const other of [star, chip(page, shop.long)]) {
+    expect(overlap(area, await boxOf(other))).toBe(false);
+  }
+  const name = card(page, shop.long).locator('div > span').first();
+  expect(overlap(area, await textBox(name))).toBe(false);
+});
+
 for (const locale of ['ru', 'en', 'es'] as const) {
   test(`every window fits at 320 and 375 px and with large text (${locale})`, async ({
     page,

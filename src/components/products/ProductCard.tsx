@@ -167,6 +167,24 @@ export default function ProductCard({
         </button>
       )}
 
+      {/* The area of a finger inside the corner of the card, with a sign as large as the star. A
+          finger opens the same menu by a long press, so there the button appears only for the focus
+          of a keyboard, and a tap goes through it to the card. It lies under the star: with 200 % text
+          the star is wide enough to reach it. */}
+      {onAddVariant && (
+        <button
+          type="button"
+          onClick={openModalFromTrigger(() => setActionsOpen(true))}
+          aria-haspopup="dialog"
+          aria-label={tOwn('menuButton', { name })}
+          className="pointer-events-none absolute left-0 top-0 flex size-[44px] items-start justify-start opacity-0 focus:pointer-events-auto focus:opacity-100 pointer-fine:pointer-events-auto pointer-fine:opacity-100"
+        >
+          <span className="flex size-[32px] items-center justify-center rounded-full bg-white text-gray-700 shadow-lg transition-all hover:bg-yellow-100">
+            <Ellipsis className="size-[20px]" aria-hidden="true" />
+          </span>
+        </button>
+      )}
+
       {showFavorite && (
         <button
           onClick={handleFavoriteClick}
@@ -181,23 +199,6 @@ export default function ProductCard({
             className={`size-5 ${isFavorite ? 'fill-white text-white' : 'text-yellow-500'}`}
             aria-hidden="true"
           />
-        </button>
-      )}
-
-      {/* The area of a finger inside the corner of the card, with a sign as large as the star. A
-          finger opens the same menu by a long press, so there the button appears only for the focus
-          of a keyboard, and a tap goes through it to the card. */}
-      {onAddVariant && (
-        <button
-          type="button"
-          onClick={openModalFromTrigger(() => setActionsOpen(true))}
-          aria-haspopup="dialog"
-          aria-label={tOwn('menuButton', { name })}
-          className="pointer-events-none absolute left-0 top-0 flex size-[44px] items-start justify-start opacity-0 focus:pointer-events-auto focus:opacity-100 pointer-fine:pointer-events-auto pointer-fine:opacity-100"
-        >
-          <span className="flex size-[32px] items-center justify-center rounded-full bg-white text-gray-700 shadow-lg transition-all hover:bg-yellow-100">
-            <Ellipsis className="size-[20px]" aria-hidden="true" />
-          </span>
         </button>
       )}
 
