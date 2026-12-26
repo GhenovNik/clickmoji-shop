@@ -1,6 +1,6 @@
 // AGE-2098 (FR-22, AC-16): the commands of docs/ops.md for paid AI on a restored database are taken from the text and
 // run as they are, with the shell functions of the same document, on a copy that the real pg_dump and pg_restore
-// made. The owner of the target is not a superuser, and the site has a role of its own, as after a real restore.
+// made. The owner of the target is not a superuser. The site has a role of its own, or it connects as this owner.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
@@ -21,6 +21,14 @@ const COMMANDS = `${block("IMAGE='postgres:17-alpine@")}\n${block('# paid AI com
 const TRIAL = OPS.split(/^ +```sh\n(?= +# trial of the migration\n)/m)[1]
   .split(/^ +```$/m)[0]
   .replace(/^ +/gm, '');
+
+// The write barrier of the target and the check of ownership, for the site that connects as the owner.
+const BARRIER = [
+  block('# Every user table and partitioned table in every user schema'),
+  block("export RUNTIME_ROLE='<runtime-role>'").replace(/^.*\n/, ''),
+].join('\n');
+const CLOSE_TARGET = block("# Target: close the runtime role's write barrier");
+const OWNERSHIP = block('# The same GRANTS_SQL and OWNERSHIP_SQL run on production');
 
 const LINK = 'https://linear.app/example/issue/AGE-1#comment-1';
 const REFUSED = /paid AI is not opened for this database/;
@@ -54,7 +62,7 @@ describe('paid AI on a restored database, by the text of docs/ops.md', { skip: S
         HOME: os.homedir(),
         TARGET_URL: target.includes('://') ? target : url(target),
         PROD_READONLY_URL: production,
-        RUNTIME_ROLE: role,
+        ...(role === null ? {} : { RUNTIME_ROLE: role }),
       },
     });
   // A new target: another database, so another identity, also different from the one it is made of.
@@ -528,5 +536,194 @@ describe('paid AI on a restored database, by the text of docs/ops.md', { skip: S
     assert.match(result.stdout, /^paid AI: stopped\n[^]*paid AI on the target: closed /);
     await assertRefused(target);
     assert.equal(await server.psql('SELECT json_agg(b) FROM ai_monthly_budgets b', target), money);
+  });
+
+  describe('the site connects as the owner of the tables, which runs the check too', () => {
+    const role = 'target_owner';
+    // Every right on a relation, every role and every membership, and the rows of the account.
+    const RIGHTS = `
+      SELECT json_agg(json_build_array(relname, relowner::regrole, relacl) ORDER BY relname)
+        FROM pg_class WHERE relnamespace = 'public'::regnamespace;
+      SELECT json_agg(r ORDER BY oid) FROM pg_roles r;
+      SELECT json_agg(m ORDER BY oid) FROM pg_auth_members m;`;
+    const everything = async (database) => [
+      await state(database),
+      await server.psql(RIGHTS, database),
+    ];
+    const refusedTo = 'paid AI: refused to target_owner\n';
+    // A right that somebody else has makes the rights of the owner explicit, so the barrier can take them away.
+    const barred = async () => {
+      const target = await restored();
+      await server.psql('GRANT SELECT ON ALL TABLES IN SCHEMA public TO reader', target);
+      const folder = mkdtempSync(path.join(os.tmpdir(), 'clickmoji-barrier-'));
+      try {
+        const closed = await shell(`${BARRIER}\nDIFF_DIR='${folder}'\n${CLOSE_TARGET}`, {
+          target,
+          role,
+        });
+        assert.equal(closed.stdout, 'barrier target: closed\n', closed.stderr);
+      } finally {
+        rmSync(folder, { recursive: true });
+      }
+      const denied = await server.attempt(`SET ROLE target_owner; ${RISE(MONTH)}`, target);
+      assert.match(denied.stderr, /permission denied for table ai_monthly_budgets/);
+      return target;
+    };
+
+    it('this owner is no superuser and may not grant itself', async () => {
+      const target = await restored();
+      assert.equal(
+        await server.psql(
+          `SELECT rolsuper, pg_has_role(oid, oid, 'MEMBER WITH ADMIN OPTION'),
+                  (SELECT relowner = r.oid FROM pg_class WHERE oid = 'ai_monthly_budgets'::regclass)
+           FROM pg_roles r WHERE rolname = 'target_owner'`,
+          target
+        ),
+        'f|f|t'
+      );
+    });
+
+    it('a closed database is proven closed, and nothing is left', async () => {
+      const target = await restored();
+      const before = await everything(target);
+      const proof = await shell('paid_ai_refused "$TARGET_URL"', { target, role });
+      assert.equal(proof.status, 0, proof.stderr);
+      assert.equal(proof.stdout, refusedTo);
+      const result = await shell('paid_ai_closed_on_target', { target, role });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, `${refusedTo}paid AI on the target: closed by its identity\n`);
+      assert.deepEqual(await everything(target), before);
+    });
+
+    it('the trial of the migration passes', async () => {
+      const { status, stdout, stderr } = await execute('/bin/bash', ['-c', `${COMMANDS}${TRIAL}`], {
+        env: {
+          PATH: process.env.PATH,
+          HOME: os.homedir(),
+          A_URL: url('app'),
+          B_URL: url(await restored()),
+          RUNTIME_ROLE: role,
+        },
+      });
+      assert.equal(status, 0, stderr);
+      assert.equal(
+        stdout,
+        `trial: B has another identity\npaid AI: NOT opened for this database\n${refusedTo}`
+      );
+    });
+
+    // Each of the ways to write is looked at, as for a separate role.
+    for (const [what, change, way] of [
+      ['open', 'UPDATE image_ai_call_place SET "openedFor" = ai_database_identity();', 'a new row'],
+      ...[
+        ['INSERT', 'a change of a row'],
+        ['UPDATE', 'a new row'],
+      ].map(([only, other]) => [
+        `closed only for ${only}`,
+        `DROP TRIGGER guard_ai_monthly_budget ON ai_monthly_budgets;
+         CREATE TRIGGER guard_ai_monthly_budget AFTER ${only} ON ai_monthly_budgets
+         FOR EACH ROW EXECUTE FUNCTION guard_ai_monthly_budget();`,
+        other,
+      ]),
+    ]) {
+      it(`a database that is ${what} is NOT refused, and nothing is left`, async () => {
+        const target = await restored();
+        await server.psql(change, target);
+        const before = await everything(target);
+        const proof = await shell('paid_ai_refused "$TARGET_URL"', { target, role });
+        assert.notEqual(proof.status, 0);
+        assert.equal(proof.stdout, '');
+        assert.ok(
+          proof.stderr.includes(`paid AI is NOT refused in this database: ${way} (rows: 1)`),
+          proof.stderr
+        );
+        assert.deepEqual(await everything(target), before);
+      });
+    }
+
+    it('behind the closed barrier the refusal is proven, with and without the present month', async () => {
+      const target = await barred();
+      for (const months of ['', 'DELETE FROM ai_monthly_budgets;']) {
+        await server.psql(`SET session_replication_role = replica; ${months}`, target);
+        const before = await everything(target);
+        const result = await shell('paid_ai_closed_on_target', { target, role });
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout, `${refusedTo}paid AI on the target: closed by its identity\n`);
+        assert.deepEqual(await everything(target), before);
+      }
+    });
+
+    it('behind the closed barrier an open database is stopped, and the barrier stays closed', async () => {
+      const target = await barred();
+      await server.psql(
+        'UPDATE image_ai_call_place SET "openedFor" = ai_database_identity()',
+        target
+      );
+      const [, rights] = await everything(target);
+      const money = await amounts(target);
+      const proof = await shell('paid_ai_refused "$TARGET_URL"', { target, role });
+      assert.notEqual(proof.status, 0);
+      assert.match(proof.stderr, /paid AI is NOT refused in this database: a new row \(rows: 1\)/);
+      const result = await shell('paid_ai_closed_on_target', { target, role });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(
+        result.stdout,
+        `paid AI: stopped\n${refusedTo}paid AI on the target: closed by stop\n`
+      );
+      assert.equal((await place(target)).openedFor, null);
+      assert.equal(await amounts(target), money);
+      assert.equal(await server.psql(RIGHTS, target), rights);
+      // Nothing opens it from behind the barrier.
+      const closed = await everything(target);
+      const allow = await shell(`paid_ai_allow "$TARGET_URL" '${LINK}'`, { target, role });
+      assert.notEqual(allow.status, 0);
+      assert.equal(allow.stdout, '');
+      assert.deepEqual(await everything(target), closed);
+    });
+
+    it('allow and stop work before an open barrier', async () => {
+      const target = await restored();
+      const allow = await shell(`paid_ai_allow "$TARGET_URL" '${LINK}'`, { target, role });
+      assert.equal(allow.status, 0, allow.stderr);
+      assert.match(allow.stdout, /^paid AI: allowed at /);
+      const [, rights] = await everything(target);
+      const stop = await shell('paid_ai_stop "$TARGET_URL"', { target, role });
+      assert.equal(stop.status, 0, stop.stderr);
+      assert.equal(stop.stdout, 'paid AI: stopped\n');
+      assert.equal(await server.psql(RIGHTS, target), rights);
+    });
+
+    it('an empty, a missing or an unknown role is an error, never this owner', async () => {
+      const target = await restored();
+      const before = await everything(target);
+      for (const [other, error] of [
+        ['', /zero-length delimited identifier/],
+        [null, /zero-length delimited identifier/],
+        ['no_such_role', /role "no_such_role" does not exist/],
+        ['TARGET_OWNER', /role "TARGET_OWNER" does not exist/],
+        [' target_owner', /role " target_owner" does not exist/],
+      ]) {
+        const proof = await shell('paid_ai_refused "$TARGET_URL"', { target, role: other });
+        assert.notEqual(proof.status, 0);
+        assert.equal(proof.stdout, '');
+        assert.match(proof.stderr, error);
+      }
+      assert.deepEqual(await everything(target), before);
+    });
+
+    it('the check of ownership stops the recovery, as its text says', async () => {
+      const target = await restored();
+      const folder = mkdtempSync(path.join(os.tmpdir(), 'clickmoji-barrier-'));
+      try {
+        const result = await shell(`${BARRIER}\nDIFF_DIR='${folder}'\n${OWNERSHIP}`, {
+          target,
+          role,
+        });
+        assert.notEqual(result.status, 0);
+        assert.doesNotMatch(result.stdout, /ownership: none/);
+      } finally {
+        rmSync(folder, { recursive: true });
+      }
+    });
   });
 });
