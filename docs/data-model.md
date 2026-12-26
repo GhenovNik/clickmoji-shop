@@ -191,6 +191,42 @@ How the application works with them:
 - **Every other reader of `products`** excludes the products of families (`familyId: null`, or the scope of a person). `src/lib/family/product-scope.test.ts` fails for a new read without it and names
   the allowed exceptions. The Prisma client of the application leaves `familyId` out of its results
 
+## The account of picture calls
+
+Added by the migration `20261225230000_add_picture_budget` (AGE-2098). **No code reads or writes these five tables yet**, and they
+are not in `schema.prisma`; both come with the accounting of picture calls. The site works as before on a database that has them.
+
+- `image_ai_calls`: the lasting record, one row per paid picture call of any route. `callId`; `number`, 1, 2, 3 without a gap;
+  `monthStart`, the UTC month in which the call was taken; `kind`, `personal` or `other`; `reservedMicroUsd`; `recordedMicroUsd`, null only
+  while `open`; `state`, `open`, `settled`, `unknown` or `cancelled`; `ownerHash`, only for `personal`: the lowercase hexadecimal SHA-256
+  of the id of the account; `accountDeleted`. It has no key to a user, so deleting an account never frees money that was spent
+- `image_ai_call_place`: one row for the whole site. `callId` and `expiresAt`: the call that runs and its term; `acceptFrom`: from when
+  picture calls are accepted, null is never; `fenced`: a writer must name itself; `openedFor`: the one database in which paid AI is allowed
+- `personal_emoji_attempts`: one press of a person; `id` is the `callId`; `requestDigest` is a lowercase hexadecimal SHA-256; `outcome` is
+  `running`, `stored`, `failed` or `not_billed`
+- `personal_emoji_drafts`: at most one draft per person; `personal_emojis`: the saved picture, one per product. `bytes`: 1 to 307200 (300 KB)
+
+What the database enforces for every writer:
+
+- **A rise of `reservedMicroUsd` in `ai_monthly_budgets`**, which every paid AI call makes first, passes only when `openedFor` equals
+  `ai_database_identity()`: the system identifier of the cluster, the OID of the database and `neon.timeline_id` (empty outside Neon),
+  separated by `/`. **A restored copy is another database, so all paid AI, texts included, is refused in it from the first moment.** So is a
+  database made with `CREATE DATABASE ... TEMPLATE`. Lowering a reservation always passes
+- With `fenced` true a rise also needs the setting `clickmoji.ai_writer`, not empty, set with `set_config(..., true)` in the same transaction.
+  It is not an authorization. The fence is never taken away
+- A rise, and a check of a month against its calls, is refused above `READ COMMITTED`, because an older view could miss a closed place
+- **The record never weakens.** A row begins as `open` with the next number and is never deleted. It becomes `settled` with any proven cost,
+  `unknown` with the full reservation or `cancelled` with 0. From `settled` and `unknown` only a higher cost is possible, and the state is
+  then `settled`; `cancelled` is final. What the call was taken with never changes
+- At the end of a transaction a month has at least the recorded amounts of its picture calls as spent. Write the record first, then the month
+- **A personal call and its attempt** are written in one transaction, in any order, and belong to one account; `other` calls have neither owner
+  nor attempt. An attempt goes only with its account. Whatever deletes the user, `accountDeleted` of the call becomes true in the same
+  transaction; it is never set while the account exists and never taken back
+- The row of the place is never deleted. `TRUNCATE` is refused for the record and the place, and for the attempts and the months while a
+  row of the record needs them
+
+The database does not notice a new account with the id of a deleted one: that would need a trigger on `users`. The ids are random.
+
 ## Indexes and constraints
 
 - Indexed: `categoryId`, `name`, `listId`, `productId`, `userId`
