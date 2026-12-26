@@ -32,14 +32,19 @@ const git = (...args: string[]) => {
   expect(run.status, run.stderr).toBe(0);
   return run.stdout.trim();
 };
+/** What a tool that does not simply print and succeed does; `status` is an exit code or a signal. */
+type Failure = { stdout?: string; stderr?: string; status: number | 'TERM' };
 /** `answers`: the output for the first pattern that the arguments match; no match is a failure. */
-function tool(name: string, answers: [pattern: string, output: string][]) {
-  const cases = answers.map(
-    ([pattern, output]) => `*'${pattern}'*) cat <<'END'\n${output}\nEND\n;;`
-  );
+function tool(name: string, answers: [pattern: string, output: string | Failure][]) {
+  const cases = answers.map(([pattern, output]) => {
+    if (typeof output === 'string') return `*'${pattern}'*) cat <<'END'\n${output}\nEND\n;;`;
+    const { stdout = '', stderr = '', status } = output;
+    const end = status === 'TERM' ? 'kill -TERM $$' : `exit ${status}`;
+    return `*'${pattern}'*) printf %s '${stdout}'; printf %s '${stderr}' >&2; ${end} ;;`;
+  });
   writeFileSync(
     path.join(bin, name),
-    `#!/bin/sh\ncase "$*" in\n${cases.join('\n')}\n*) exit 1 ;;\nesac\n`,
+    `#!/bin/sh\necho "$*" >> '${path.join(root, `${name}.calls`)}'\ncase "$*" in\n${cases.join('\n')}\n*) exit 1 ;;\nesac\n`,
     { mode: 0o755 }
   );
 }
@@ -149,8 +154,14 @@ describe('the conditions of switching own variants on', () => {
       { alias: 'branch.vercel.app', deploymentId: 'dpl_old' },
     ];
     const STANDARD = { ssoProtection: { deploymentType: 'all_except_custom_domains' } };
-    const vercel = (more: object[] = [], project: object = STANDARD, domains: string[] = []) =>
+    const vercel = (
+      more: object[] = [],
+      project: object = STANDARD,
+      domains: string[] = [],
+      byId: [string, string | Failure][] = []
+    ) =>
       tool('vercel', [
+        ...byId,
         ['/v13/deployments/', current()],
         ['until=7', page('deployments', [older])],
         ['/v7/deployments', page('deployments', [now, old, ...more], 7)],
@@ -245,6 +256,105 @@ describe('the conditions of switching own variants on', () => {
       expect(check()).toMatch(/^0 YES: /);
       vercel([], { ssoProtection: { deploymentType: 'all' } }, ['branch.vercel.app']);
       expect(check()).toMatch(/^0 YES: /);
+    });
+
+    describe('an address that answers 410 GONE', () => {
+      // The answers of `vercel api /v13/deployments/<id> --raw`, as Vercel CLI 54.4.1 gives them.
+      const HINT =
+        '<claude-code-hint v="1" type="plugin" value="vercel@claude-plugins-official" />';
+      const NOT_FOUND = '\nError: Deployment not found (404)\n';
+      const removed: Failure = { stderr: NOT_FOUND, status: 1 };
+      const GONE = '410||GONE';
+      const NO = '1 NO: not known to be closed: branch.vercel.app';
+      /** The space ends the id: `dpl_old` is not `dpl_older`. */
+      const about = (id: string, answer: string | Failure): [string, string | Failure] => [
+        `/v13/deployments/${id} `,
+        answer,
+      ];
+
+      it.each([
+        ['alias', 'branch.vercel.app', 'dpl_old'],
+        ['deployment', 'older.vercel.app', 'dpl_older'],
+      ])('is closed when the deployment of this %s is not found', (_, host, id) => {
+        curl({ 'older.vercel.app': CLOSED, [host]: GONE });
+        for (const stderr of [NOT_FOUND, `${HINT}${NOT_FOUND}`, `${HINT}\n${NOT_FOUND}`]) {
+          vercel([], STANDARD, [], [about(id, { stderr, status: 1 })]);
+          expect(check(), stderr).toMatch(/^0 YES: all 3 other addresses are closed/);
+        }
+        // Another deployment that is not found says nothing about this one.
+        const other = id === 'dpl_old' ? 'dpl_older' : 'dpl_old';
+        vercel([], STANDARD, [], [about(other, removed)]);
+        expect(check()).toBe(`1 NO: not known to be closed: ${host}`);
+      });
+
+      it.each<[string, string | Failure]>([
+        ['the deployment exists', JSON.stringify({ id: 'dpl_old' })],
+        ['no network', { stderr: '\nError: request to https://x failed, reason: \n', status: 1 }],
+        ['401', { stderr: '\nError: Not authorized (401)\n', status: 1 }],
+        ['403', { stderr: '\nError: Not authorized (403)\n', status: 1 }],
+        ['429', { stderr: '\nError: Too many requests (429)\n', status: 1 }],
+        ['500', { stderr: '\nError: Internal server error (500)\n', status: 1 }],
+        ['another 404', { stderr: '\nError: Project not found (404)\n', status: 1 }],
+        ['a longer text', { stderr: `\nError: x${NOT_FOUND}`, status: 1 }],
+        ['the text inside a line', { stderr: `x ${NOT_FOUND.trim()} x`, status: 1 }],
+        ['only the hint', { stderr: `${HINT}\n`, status: 1 }],
+        ['no text', { status: 1 }],
+        ['a stop before the end', { stderr: NOT_FOUND, status: 'TERM' }],
+        ['another exit code', { stderr: NOT_FOUND, status: 2 }],
+        ['a success', { stderr: NOT_FOUND, status: 0 }],
+        ['an output', { stdout: '{}', stderr: NOT_FOUND, status: 1 }],
+        ['the text on stdout', { stdout: NOT_FOUND, status: 1 }],
+      ])('is not closed when the question about the deployment ends with: %s', (_, answer) => {
+        curl({ 'older.vercel.app': CLOSED, 'branch.vercel.app': GONE });
+        vercel([], STANDARD, [], [about('dpl_old', answer)]);
+        expect(check()).toBe(NO);
+      });
+
+      it.each([undefined, null, '', 'dpl_', 'old', 'dpl_old/x', 'dpl_old?x=1', 'x dpl_old'])(
+        'is not closed when the id is %j, though Vercel finds no such deployment',
+        (deploymentId) => {
+          curl({ 'older.vercel.app': CLOSED, 'gone.vercel.app': GONE });
+          const rows = [...aliases, { alias: 'gone.vercel.app', deploymentId }];
+          const site = about('clickmoji-shop.vercel.app', current());
+          const list: [string, string] = ['/v4/aliases', page('aliases', rows)];
+          vercel([], STANDARD, [], [site, ['/v13/deployments/', removed], list]);
+          expect(check()).toBe('1 NO: not known to be closed: gone.vercel.app');
+        }
+      );
+
+      it.each([
+        '404||GONE',
+        '200||GONE',
+        '500||GONE',
+        '410||',
+        '410||OTHER',
+        '410||GONE_X',
+        '410|GONE|',
+      ])('is the only one that is asked about: %s stays open', (answer) => {
+        curl({ 'older.vercel.app': CLOSED, 'branch.vercel.app': answer });
+        vercel([], STANDARD, [], [about('dpl_old', removed)]);
+        expect(check()).toBe(NO);
+      });
+
+      it('is the only one that costs a question', () => {
+        const calls = path.join(root, 'vercel.calls');
+        const asked = () => readFileSync(calls, 'utf8').match(/\/v13\/deployments\/dpl_.*/g);
+        vercel([], STANDARD, [], [about('dpl_old', removed)]);
+        for (const answer of [
+          CLOSED,
+          '401||',
+          '404||DEPLOYMENT_NOT_FOUND',
+          '410||DEPLOYMENT_DELETED',
+        ]) {
+          rmSync(calls, { force: true });
+          curl({ 'older.vercel.app': CLOSED, 'branch.vercel.app': answer });
+          expect(check(), answer).toMatch(/^0 YES: /);
+          expect(asked(), answer).toBeNull();
+        }
+        curl({ 'older.vercel.app': CLOSED, 'branch.vercel.app': GONE });
+        expect(check()).toMatch(/^0 YES: /);
+        expect(asked()).toEqual(['/v13/deployments/dpl_old --raw']);
+      });
     });
 
     it('says no for a deployment that is being built and for an unknown answer', () => {
