@@ -296,7 +296,7 @@ export default function AddProductModal({
                 disabled={!!busy}
                 onClick={() => setKind(one)}
                 className={cn(
-                  'flex min-h-11 flex-[1_1_8.5rem] items-center justify-center rounded-lg px-2 text-center font-semibold leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+                  'flex min-h-11 flex-[1_1_8.5rem] items-center justify-center rounded-lg px-2 py-[2px] text-center font-semibold leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
                   kind === one ? 'bg-primary/10 text-primary' : 'text-slate-600 hover:bg-slate-50'
                 )}
               >

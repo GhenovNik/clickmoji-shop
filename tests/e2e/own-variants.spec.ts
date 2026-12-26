@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { PrismaClient } from '@prisma/client';
 import {
@@ -203,7 +203,8 @@ const dots = (page: Page, name = 'Виноград', t = ru) =>
   });
 const dialog = (page: Page, name: string) => page.getByRole('dialog', { name, exact: true });
 const form = (page: Page, t = ru) => dialog(page, t.catalog.ownVariants.addVariant);
-const nameField = (page: Page, t = ru) => page.getByLabel(t.catalog.ownVariants.nameLabel);
+const nameField = (page: Page, t = ru) =>
+  page.getByRole('textbox', { name: t.catalog.ownVariants.nameLabel });
 const button = (scope: Page | Locator, name: string) =>
   scope.getByRole('button', { name, exact: true });
 const press = (target: Locator) => (isPhone() ? target.tap() : target.click());
@@ -913,21 +914,120 @@ const boxOf = (target: Locator) =>
     const { left, top, right, bottom } = element.getBoundingClientRect();
     return { left, top, right, bottom };
   });
-/** The drawn text, not the element around it. */
-const textBox = (target: Locator) =>
-  target.evaluate((element): Box => {
-    const range = document.createRange();
-    range.selectNodeContents(element);
-    const { left, top, right, bottom } = range.getBoundingClientRect();
-    return { left, top, right, bottom };
-  });
-const overlap = (a: Box, b: Box) =>
-  Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 &&
-  Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+
+/** What `master` has too, so it keeps its size: nothing else is left out of the measurement. */
+const AS_ON_MASTER = {
+  'the card of a shared variant': '[data-e2e-shared] > [data-testid="variant-card"]',
+  'the star of a shared variant': '[data-e2e-shared] > button[title]',
+  'the «×» of the variants and of a new product': '.modal-header > button[aria-label]',
+  'the form of a new product': '[role="group"] ~ * form, div:has(> [role="group"]) ~ form *',
+};
 
 /**
- * What is cut, too small or out of the screen in the open window. The cards of the variants with
- * their stars belong to the present menu: they have the same size for a shared variant.
+ * Presses that miss: every link, button and field of the window must be at least 44x44, and the
+ * points along its edges must belong to it and to nothing else.
+ */
+async function pressProblems(page: Page, state: string) {
+  const { problems, sizes } = await page.getByRole('dialog').evaluate(
+    (root, { left, shared }) => {
+      for (const one of root.querySelectorAll('[data-testid="variant-card"]')) {
+        if (shared.some((name) => one.textContent?.includes(name)))
+          one.parentElement!.setAttribute('data-e2e-shared', '');
+      }
+      const problems: string[] = [];
+      const sizes: { name: string; width: number; height: number }[] = [];
+      const nameOf = (node: Element) =>
+        `<${node.tagName.toLowerCase()}> ${node.getAttribute('aria-label') ?? node.getAttribute('title') ?? node.textContent?.trim()}`;
+      const controls = [
+        ...root.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea'),
+      ].filter((node) => node.checkVisibility() && !left.some((one) => node.matches(one)));
+      /** Scrolls the window until this place of the node is in sight, and says where it is. */
+      const show = (node: Element, place: () => [number, number]) => {
+        for (let one = node.parentElement; one; one = one.parentElement) {
+          const { top, height } = one.getBoundingClientRect();
+          one.scrollTop += place()[1] - (top + height / 2);
+          if (one === root) break;
+        }
+        return place();
+      };
+      for (const node of controls) {
+        const name = nameOf(node);
+        const area = () => {
+          const { left, right, top, bottom } = node.getBoundingClientRect();
+          // A card has its star on the corner: its own area begins below the star.
+          const star = node.matches('[data-testid="variant-card"]') && node.nextElementSibling;
+          return { left, right, top: star ? star.getBoundingClientRect().bottom : top, bottom };
+        };
+        const box = area();
+        const [width, height] = [box.right - box.left, box.bottom - box.top];
+        sizes.push({ name, width, height });
+        if (Math.min(width, height) < 43.9) problems.push(`${name} is ${width}x${height}`);
+        for (const part of [1 / 3, 1 / 2, 2 / 3]) {
+          for (const [across, down] of [
+            [part, 0],
+            [part, 1],
+            [0, part],
+            [1, part],
+            [part, part],
+          ]) {
+            const [x, y] = show(node, () => {
+              const { left, right, top, bottom } = area();
+              return [left + 2 + (right - left - 4) * across, top + 2 + (bottom - top - 4) * down];
+            });
+            const hit = document.elementFromPoint(x, y);
+            if (!hit || !node.contains(hit))
+              problems.push(
+                `${name}: the point ${across.toFixed(1)}, ${down.toFixed(1)} belongs to ${hit ? nameOf(hit) : 'nothing'}`
+              );
+          }
+        }
+      }
+      // The stars take nothing from the cards: the middle and the name of each one choose it.
+      for (const one of root.querySelectorAll<HTMLElement>('[data-testid="variant-card"]')) {
+        one.scrollIntoView({ block: 'center' });
+        const box = one.getBoundingClientRect();
+        const points = [[box.left + box.width / 2, box.top + box.height / 2]];
+        const text = one.querySelector('span[lang]')!;
+        const seen = text.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        for (const line of range.getClientRects()) {
+          if (line.top + line.height / 2 > seen.bottom) continue;
+          const [from, to] = [Math.max(line.left, seen.left), Math.min(line.right, seen.right)];
+          for (const part of [0.05, 0.5, 0.95])
+            points.push([from + (to - from) * part, line.top + line.height / 2]);
+        }
+        for (const [x, y] of points) {
+          if (x < box.left || x > box.right) continue;
+          const hit = document.elementFromPoint(x, y);
+          if (!hit || !one.contains(hit))
+            problems.push(`${nameOf(one)}: a press goes to ${hit ? nameOf(hit) : 'nothing'}`);
+        }
+      }
+      root.scrollTop = 0;
+      for (const node of root.querySelectorAll('*')) node.scrollTop = 0;
+      return { problems: [...new Set(problems)], sizes };
+    },
+    {
+      left: Object.values(AS_ON_MASTER),
+      shared: [...Object.values(SHARED_VARIANT), ...Object.values(LONG_VARIANT)],
+    }
+  );
+  expect(sizes.length, state).toBeGreaterThan(0);
+  if (shots) {
+    mkdirSync(shots, { recursive: true });
+    const project = test.info().project.name;
+    appendFileSync(
+      path.join(shots, 'press-areas.jsonl'),
+      sizes.map((size) => JSON.stringify({ project, state, ...size }) + '\n').join('')
+    );
+  }
+  return problems;
+}
+
+/**
+ * What is cut or out of the screen in the open window. The cards of the variants cut a long name as
+ * on `master`; below them an own variant has its whole name.
  */
 const windowProblems = (page: Page) =>
   page.getByRole('dialog').evaluate((root) => {
@@ -951,8 +1051,6 @@ const windowProblems = (page: Page) =>
         );
       if (node.matches('button') && node.scrollWidth > node.clientWidth + 1)
         problems.push(`${name}: the text is wider than the button`);
-      if (node.matches('button, a, input') && Math.min(box.width, box.height) < 43.9)
-        problems.push(`${name} is ${box.width}x${box.height}`);
     }
     return problems;
   });
@@ -989,88 +1087,133 @@ const TYPED = {
   es: 'Lentas extraordinariamentelargas',
 };
 
-test('«⋯» with the focus of the keyboard is seen on a phone', async ({
-  page,
-  db,
-  shopper,
-  shop,
-}) => {
-  test.skip(!isPhone(), 'Phone widths');
-  // A star that is pressed is a tenth larger.
-  await db.favorite.create({ data: { userId: shopper.id, productId: shop.grapes } });
-  await page.goto(shopper.address);
-  for (const [width, scale] of [320, 375].flatMap((width) =>
-    [100, 125, 150, 200].map((scale) => [width, scale])
-  )) {
-    await page.setViewportSize({ width, height: 740 });
-    await page.evaluate((size) => {
-      document.documentElement.style.fontSize = size;
-    }, `${scale}%`);
-    for (const [id, name, star] of [
-      [shop.grapes, 'Виноград', ru.catalog.shared.removeFavorite],
-      [shop.long, LONG.name, ru.catalog.shared.addFavorite],
-    ]) {
-      const inside = tile(page, id);
-      await inside.evaluate((one) => one.scrollIntoView({ block: 'center' }));
-      await dots(page, name).focus();
-      await page.waitForTimeout(300);
-      const where = `${name}, ${width} px, ${scale} %`;
-      const area = await boxOf(dots(page, name));
-      const sign = dots(page, name).locator('span');
-      const signBox = await boxOf(sign);
-      expect.soft(area.right - area.left, where).toBeGreaterThanOrEqual(44);
-      expect.soft(area.bottom - area.top, where).toBeGreaterThanOrEqual(44);
-      for (const [what, box] of Object.entries({
-        'the star': await boxOf(inside.getByTitle(star)),
-        'the chip': await boxOf(chip(page, id)),
-        'the name': await textBox(card(page, id).locator('div > span').first()),
-      })) {
-        expect.soft(overlap(signBox, box), `the sign over ${what}: ${where}`).toBe(false);
-        // Between those two sizes star and name leave less than 44 px: only the empty lower part of
-        // the area reaches the name there.
-        if (what !== 'the name' || scale === 100 || scale === 200)
-          expect.soft(overlap(area, box), `«⋯» over ${what}: ${where}`).toBe(false);
+/** What the button "⋯" of a product covers or misses on the page of the cards. */
+const dotsProblems = (target: Locator) =>
+  target.evaluate((dots) => {
+    const problems: string[] = [];
+    const own = dots.parentElement!;
+    const box = dots.getBoundingClientRect();
+    const { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(dots);
+    const ring =
+      outlineStyle === 'none'
+        ? 0
+        : Math.max(3, parseFloat(outlineWidth)) + Math.max(0, parseFloat(outlineOffset));
+    const meets = (other: DOMRect, more = 0) =>
+      Math.min(box.right + more, other.right) - Math.max(box.left - more, other.left) > 0.5 &&
+      Math.min(box.bottom + more, other.bottom) - Math.max(box.top - more, other.top) > 0.5;
+    if (Math.min(box.width, box.height) < 43.9) problems.push(`is ${box.width}x${box.height}`);
+    for (const one of document.querySelectorAll('[data-testid="product-card"]')) {
+      const whose = one.parentElement === own ? 'its own' : `another card's`;
+      for (const other of one.parentElement!.querySelectorAll(':scope > button')) {
+        if (other === dots || (other === one && one.parentElement === own)) continue;
+        // The other buttons "⋯" have places of their own; a hidden one takes no press.
+        if (getComputedStyle(other).opacity === '0') continue;
+        if (meets(other.getBoundingClientRect()))
+          problems.push(`covers ${whose} ${other.getAttribute('title') ?? other.textContent}`);
       }
-      const onTop = await sign.evaluate((one) => {
-        const { left, top, width, height } = one.getBoundingClientRect();
-        return one.contains(document.elementFromPoint(left + width / 2, top + height / 2));
-      });
-      expect.soft(onTop, `the sign is on top: ${where}`).toBe(true);
+      for (const text of one.querySelectorAll('span[lang]')) {
+        const seen = text.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        for (const line of range.getClientRects()) {
+          const shown = new DOMRect(
+            Math.max(line.left, seen.left),
+            line.top,
+            Math.min(line.right, seen.right) - Math.max(line.left, seen.left),
+            line.height
+          );
+          if (line.top + line.height / 2 < seen.bottom && meets(shown, ring))
+            problems.push(`covers ${whose} name ${text.textContent}`);
+        }
+      }
     }
-    await shoot(page, `ru-${width}-text${scale}-dots`);
-  }
-});
+    for (const part of [1 / 3, 1 / 2, 2 / 3]) {
+      for (const [across, down] of [
+        [part, 0],
+        [part, 1],
+        [0, part],
+        [1, part],
+        [part, part],
+      ]) {
+        const x = box.left + 2 + (box.width - 4) * across;
+        const y = box.top + 2 + (box.height - 4) * down;
+        const hit = document.elementFromPoint(x, y);
+        if (!hit || !dots.contains(hit)) problems.push(`loses the point ${across}, ${down}`);
+      }
+    }
+    return [...new Set(problems)];
+  });
 
-test('«⋯» keeps its own place with large text', async ({ page, shopper, shop }) => {
+test('«⋯» covers nothing at any text size', async ({ page, db, shopper, shop }) => {
+  test.setTimeout(150_000);
+  // Every star is pressed: so it is a tenth larger.
+  const products = await db.product.findMany({ where: { isGlobal: true } });
+  await db.favorite.createMany({
+    data: products.map(({ id }) => ({ userId: shopper.id, productId: id })),
+  });
   await page.goto(shopper.address);
   await expect(card(page, shop.long)).toBeVisible();
-  await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
-  await dots(page, LONG.name).focus();
-  await page.waitForTimeout(300);
-  await shoot(page, 'ru-text200-cards');
-  const star = tile(page, shop.long).getByTitle(ru.catalog.shared.addFavorite);
-  // On a phone the present star is then as wide as the card. It stays whole.
-  expect(
-    await star.evaluate((one) => {
-      const { left, top, width, height } = one.getBoundingClientRect();
-      return [0.1, 0.5, 0.9].map((part) =>
-        one.contains(document.elementFromPoint(left + width * part, top + height / 2))
-      );
-    })
-  ).toEqual([true, true, true]);
-  if (isPhone()) {
-    // With the focus the button takes the middle of so narrow a card.
-    await dots(page, LONG.name).blur();
-    await longPress(page, card(page, shop.long));
-    return;
+  await page.waitForLoadState('networkidle');
+  const names = ['Авокадо', 'Апельсин', 'Брокколи', 'Виноград', 'Клубника', 'Круассан', LONG.name];
+  for (const width of isPhone() ? [320, 375] : [320, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const scale of [100, 110, 125, 150, 175, 200]) {
+      await page.evaluate((size) => {
+        (document.activeElement as HTMLElement | null)?.blur();
+        document.documentElement.style.fontSize = size;
+      }, `${scale}%`);
+      await page.waitForTimeout(300);
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth);
+      for (const name of names) {
+        const target = dots(page, name);
+        const where = `${name}, ${width} px, ${scale} %`;
+        await target.evaluate((one) => one.scrollIntoView({ block: 'center' }));
+        if (isPhone()) {
+          // At rest a finger never meets it.
+          await expect.soft(target, where).toHaveCSS('opacity', '0');
+          await expect.soft(target, where).toHaveCSS('pointer-events', 'none');
+        } else {
+          expect.soft(await dotsProblems(target), `at rest: ${where}`).toEqual([]);
+          await target.hover();
+          await page.waitForTimeout(200);
+          expect.soft(await dotsProblems(target), `under the mouse: ${where}`).toEqual([]);
+        }
+        await target.focus();
+        await target.evaluate((one) => one.scrollIntoView({ block: 'center' }));
+        await expect.soft(target, where).toHaveCSS('opacity', '1');
+        expect.soft(await dotsProblems(target), `with the focus: ${where}`).toEqual([]);
+        expect
+          .soft(await page.evaluate(() => document.documentElement.scrollWidth), where)
+          .toBe(wide);
+        if (name === 'Виноград') await shoot(page, `ru-${width}-text${scale}-dots`);
+        await target.blur();
+      }
+    }
   }
-  const area = await boxOf(dots(page, LONG.name));
-  expect(Math.min(area.right - area.left, area.bottom - area.top)).toBeGreaterThanOrEqual(44);
-  for (const other of [star, chip(page, shop.long)]) {
-    expect(overlap(area, await boxOf(other))).toBe(false);
+  // The largest text: the keyboard brings the button into sight.
+  await card(page, shop.long).evaluate((one) => one.scrollIntoView({ block: 'end' }));
+  await card(page, shop.long).focus();
+  for (let step = 0; step < 4; step += 1) {
+    await page.keyboard.press(tabKey());
+    if (await dots(page, LONG.name).evaluate((one) => one === document.activeElement)) break;
   }
-  const name = card(page, shop.long).locator('div > span').first();
-  expect(overlap(area, await textBox(name))).toBe(false);
+  await expect(dots(page, LONG.name)).toBeFocused();
+  await expect(dots(page, LONG.name)).toBeInViewport({ ratio: 1 });
+  if (!isPhone()) return;
+  await longPress(page, card(page, shop.long));
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  // The room above a card goes with the focus, and a tap still takes the card it is on.
+  const later = page.getByTestId('product-card').last();
+  await later.evaluate((one) => one.scrollIntoView({ block: 'center' }));
+  await dots(page, 'Авокадо').evaluate((one) => {
+    (one as HTMLElement).focus({ preventScroll: true });
+  });
+  await later.tap();
+  await expect(later).toHaveClass(/ring-green-500/);
+  await expect(
+    page.getByText(ru.catalog.selectionBar.selected.replace('{count}', '1'))
+  ).toBeVisible();
 });
 
 for (const locale of ['ru', 'en', 'es'] as const) {
@@ -1082,11 +1225,18 @@ for (const locale of ['ru', 'en', 'es'] as const) {
     shop,
   }) => {
     test.skip(!isPhone(), 'Phone widths');
-    test.setTimeout(150_000);
+    test.setTimeout(300_000);
     const t = messagesOf(locale);
     const texts = t.catalog.ownVariants;
     await context.addCookies([{ name: LOCALE_COOKIE, value: locale, url: ON }]);
     await makeVariant(db, shopper.id, shop.long, TYPED[locale]);
+    // Four cards in all: a second row under the names of the first one.
+    await makeVariant(
+      db,
+      shopper.id,
+      shop.long,
+      { ru: 'Мятные', en: 'Minty', es: 'Menta' }[locale]
+    );
     const parent = { ru: LONG.name, en: LONG.nameEn, es: LONG.nameEs }[locale];
     const menu = dialog(page, parent);
     const variants = dialog(page, t.catalog.shared.variantsTitle.replace('{name}', parent));
@@ -1102,7 +1252,9 @@ for (const locale of ['ru', 'en', 'es'] as const) {
           document.documentElement.style.fontSize = size;
         }, `${scale}%`);
         await page.waitForTimeout(150);
-        expect.soft(await windowProblems(page), `${name}, ${width} px, ${scale} %`).toEqual([]);
+        const state = `${name}, ${locale}, ${width} px, ${scale} %`;
+        expect.soft(await windowProblems(page), state).toEqual([]);
+        expect.soft(await pressProblems(page, state), state).toEqual([]);
         await shoot(page, `${locale}-${width}-text${scale}-${name}`);
       }
       await page.evaluate(() => (document.documentElement.style.fontSize = ''));
@@ -1132,23 +1284,7 @@ for (const locale of ['ru', 'en', 'es'] as const) {
       await page.setViewportSize({ width, height: 740 });
       // The button shows itself with the focus of a keyboard.
       await dots(page, parent, t).focus();
-      const area = await boxOf(dots(page, parent, t));
-      const sign = await boxOf(dots(page, parent, t).locator('span'));
-      expect.soft(area.right - area.left).toBeGreaterThanOrEqual(44);
-      expect.soft(area.bottom - area.top).toBeGreaterThanOrEqual(44);
-      const inside = tile(page, shop.long);
-      const others = {
-        'the star': await boxOf(inside.getByTitle(t.catalog.shared.addFavorite)),
-        'the chip': await boxOf(chip(page, shop.long)),
-        'the name': await textBox(card(page, shop.long).locator('div > span').first()),
-        'the star of the card before': await boxOf(
-          tile(page, shop.grapes).getByTitle(t.catalog.shared.addFavorite)
-        ),
-      };
-      for (const [name, box] of Object.entries(others)) {
-        expect.soft(overlap(area, box), `«⋯» over ${name}, ${width} px`).toBe(false);
-        expect.soft(overlap(sign, box), `the sign over ${name}, ${width} px`).toBe(false);
-      }
+      expect.soft(await dotsProblems(dots(page, parent, t)), `${width} px`).toEqual([]);
       expect.soft(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
       await shoot(page, `${locale}-${width}-text100-0-cards`);
     }
@@ -1168,17 +1304,40 @@ for (const locale of ['ru', 'en', 'es'] as const) {
     await submit.tap();
     await expect(button(form(page, t), texts.addToList)).toBeVisible();
     await sizes('4-created');
+    await button(form(page, t), texts.addToList).tap();
+    await expect(form(page, t).getByRole('link')).toBeVisible();
+    await sizes('4-added');
     await closeWindow();
     await chip(page, shop.long).tap();
     await expect(variants).toBeVisible();
     await sizes('5-variants');
+    const mine = variants
+      .locator('div:has(> [data-testid="variant-card"])')
+      .filter({ hasText: TYPED[locale] });
+    await mine.getByTitle(t.catalog.shared.addFavorite).tap();
+    await expect(mine.getByTitle(t.catalog.shared.removeFavorite)).toBeVisible();
+    await sizes('5-variants-starred');
     await button(variants, texts.deleteNamed.replace('{name}', TYPED[locale])).tap();
     await expect(dialog(page, texts.deleteTitle)).toBeVisible();
     await sizes('6-delete');
+    await page.route('**/variants/*', (route) => route.abort());
+    await button(dialog(page, texts.deleteTitle), t.common.delete).tap();
+    await expect(dialog(page, texts.deleteTitle).getByRole('alert')).toHaveText(texts.noAnswer);
+    await sizes('6-delete-refused');
     await closeWindow();
     await chip(page, shop.long).tap();
     await button(variants, texts.renameNamed.replace('{name}', TYPED[locale])).tap();
     await sizes('7-rename');
+    const renamed = dialog(page, texts.renameTitle);
+    await nameField(page, t).fill('Xyz');
+    await expect(renamed.locator('button[type="submit"]')).toBeEnabled();
+    await renamed.locator('button[type="submit"]').tap();
+    await expect(renamed.getByRole('alert')).toHaveText(texts.noAnswer);
+    await sizes('7-rename-refused');
+    await page.unroute('**/variants/*');
+    await renamed.locator('button[type="submit"]').tap();
+    await expect(renamed.getByText(texts.renamed.replace('{name}', 'Xyz'))).toBeVisible();
+    await sizes('7-renamed');
     await closeWindow();
     await page.getByRole('button', { name: t.catalog.products.addOwn }).tap();
     await sizes('8-add-product');
@@ -1186,5 +1345,21 @@ for (const locale of ['ru', 'en', 'es'] as const) {
     await page.getByLabel(texts.parentLabel).fill(parent.slice(0, 8));
     await expect(page.getByRole('status')).toHaveText(texts.parentChoose);
     await sizes('9-parent');
+    await page.getByLabel(texts.parentLabel).fill('Qwqwqw');
+    await expect(page.getByRole('status')).toHaveText(texts.parentNone);
+    await sizes('9-parent-none');
+    await page.route('**/api/search?**', (route) => route.fulfill({ status: 500, body: '{}' }));
+    await page.getByLabel(texts.parentLabel).fill('Abcabc');
+    await expect(page.getByRole('dialog').getByRole('alert')).toHaveText(
+      t.catalog.shared.searchFailed
+    );
+    await sizes('9-parent-failed');
+    await closeWindow();
+    await dots(page, parent, t).focus();
+    await page.keyboard.press('Enter');
+    await button(menu, texts.addVariant).tap();
+    await nameField(page, t).fill('Abcabcabc');
+    await expect(form(page, t).getByRole('alert')).toHaveText(t.catalog.shared.searchFailed);
+    await sizes('10-search-failed');
   });
 }

@@ -234,7 +234,10 @@ export default function OwnVariantForm({
               className="mt-3 rounded-lg border border-green-200 bg-green-50 p-4 text-sm text-green-800"
             >
               {t('ownVariants.added', { name: added.name })}
-              <Link href={`/lists/${added.listId}`} className="ml-2 underline">
+              <Link
+                href={`/lists/${added.listId}`}
+                className="flex min-h-[44px] w-fit items-center underline"
+              >
                 {t('search.openList')}
               </Link>
             </p>

@@ -109,7 +109,7 @@ OWN_VARIANTS_E2E_DATABASE_URL=postgresql://postgres@127.0.0.1:55432/clickmoji_ow
 
 Give it a migrated database without a catalogue: it adds its own small one. `--project phone-webkit` runs one of the four
 projects. `OWN_VARIANTS_E2E_SHOTS` and `OWN_VARIANTS_E2E_VIDEO` name folders for the pictures and the recordings; record with
-`-g "recorded:"`. `OWN_VARIANTS_E2E_REUSE_SERVER=1` keeps servers that already run. A long press and a scroll are real touches
+`-g "recorded:"`. The folder of the pictures also gets `press-areas.jsonl`, the measured size of every control. `OWN_VARIANTS_E2E_REUSE_SERVER=1` keeps servers that already run. A long press and a scroll are real touches
 in Chromium; WebKit has none for tests, so there the test sends the events of a finger, and the menu of Safari itself needs
 a real iPhone. The ordinary run and CI skip `tests/e2e/own-variants.spec.ts`.
 

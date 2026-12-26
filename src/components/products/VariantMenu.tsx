@@ -72,13 +72,31 @@ export default function VariantMenu({
       </div>
 
       <ModalBody>
-        <div className="grid grid-cols-3 gap-3">
+        <div
+          className={cn(
+            'grid grid-cols-3 gap-3',
+            // Large names hang out of their cards: the stars of the next row stay below them.
+            ownVariants.length > 0 && 'gap-y-[calc(2.75rem-32px)]'
+          )}
+        >
           {(product.variants ?? []).map((variant) => {
             const name = localizedName(variant, locale);
             const hasSecondary = namePair(namesOf(variant), locale).secondary !== undefined;
             const image = variantImageUrl(product, variant, locale);
             const picked = variant.id === pickedVariantId;
             const starred = favoriteVariantIds?.has(variant.id) ?? false;
+            const sign = cn(
+              'flex h-7 w-7 items-center justify-center rounded-full shadow-lg transition-all',
+              starred
+                ? 'bg-yellow-400 group-hover:bg-yellow-500 hover:bg-yellow-500'
+                : 'bg-white group-hover:bg-yellow-100 hover:bg-yellow-100'
+            );
+            const star = (
+              <Star
+                className={`size-4 ${starred ? 'fill-white text-white' : 'text-yellow-500'}`}
+                aria-hidden="true"
+              />
+            );
 
             return (
               <div key={variant.id} className="relative">
@@ -116,16 +134,15 @@ export default function VariantMenu({
                     type="button"
                     onClick={() => onToggleFavorite(variant.id)}
                     title={starred ? t('removeFavorite') : t('addFavorite')}
-                    className={`
-                      absolute -right-2 -top-2 flex h-7 min-h-0! w-7 min-w-0! items-center justify-center rounded-full
-                      shadow-lg transition-all
-                      ${starred ? 'bg-yellow-400 hover:bg-yellow-500' : 'bg-white hover:bg-yellow-100'}
-                    `}
+                    className={
+                      variant.isOwn
+                        ? // The area of a finger around the same sign. It ends with the gap, so it takes
+                          // nothing from the next card.
+                          'group absolute -right-[calc(0.5rem+4px)] -top-[calc(0.5rem+4px)] flex min-h-[44px] min-w-[44px] items-start justify-end p-[4px]'
+                        : `absolute -right-2 -top-2 min-h-0! min-w-0! ${sign}`
+                    }
                   >
-                    <Star
-                      className={`size-4 ${starred ? 'fill-white text-white' : 'text-yellow-500'}`}
-                      aria-hidden="true"
-                    />
+                    {variant.isOwn ? <span className={sign}>{star}</span> : star}
                   </button>
                 )}
               </div>
