@@ -42,8 +42,14 @@ Source of truth: `prisma/schema.prisma`.
 - `name`, `nameEn`, `emoji`
 - Relation: `product`
 - Used in admin product forms and product selection flows
-- The database also has `createdById`, the person whose own variant the row is, with an index and a key that deletes the
-  variant with its owner. Null: a shared variant. Nothing reads or writes it yet, so it is not in `schema.prisma`
+- `createdById`: the person whose own variant the row is; null is a shared variant. The key deletes an own variant with its
+  owner. A person sees the shared variants and their own ones of the products they see; a visitor, a family list and every tool
+  of the catalogue see the shared ones only. The rule is written once, in `src/lib/product-visibility.ts`, and
+  `src/lib/own-variants-source.test.ts` refuses a query that does not name it
+- Nothing sets `createdById` to null: that would show a private name to everybody. A merge of two products moves the own
+  variants with their owners
+- No answer carries `createdById` of a variant; it becomes the mark `isOwn`
+- An own variant has the same name in `name` and `nameEn` (in `nameEs` when it was written in Spanish), no emoji and no picture
 
 ### List
 

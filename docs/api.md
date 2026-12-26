@@ -121,7 +121,7 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 
 ### `GET /api/account/export`
 
-- Auth: signed in, not a guest (`403`, `GUEST_ACCOUNT`); downloads the caller's account data as a JSON attachment. The own photo is not in it: `image` is `null`
+- Auth: signed in, not a guest (`403`, `GUEST_ACCOUNT`); downloads the caller's account data as a JSON attachment. The own photo is not in it: `image` is `null`. `createdVariants` lists the own variants; `product` is `null` for one whose product the caller cannot see any more
 
 ### `POST /api/account/password`
 
@@ -378,7 +378,9 @@ email.
 
 - Auth: public
 - Query: `categoryId?`
-- Response: products with `variants` and `category`
+- Response: products with `variants` and `category`. The variants are the shared ones and, after them, the own ones of the
+  caller. **Every variant in every answer of the API has `isOwn`**, true for an own variant of the caller; an own variant of
+  somebody else is in no answer, and its id is refused everywhere as an unknown one
 
 ### `POST /api/products`
 
@@ -390,12 +392,38 @@ email.
 
 - Auth: admin
 - Body: `name?`, `nameEn?`, `categoryId?`, `isCustom?`, `imageUrl?`, `imageTextLocale?`, `localizedImages?`, `variants?`
-- Notes: never changes the stored `emoji` values; upserts/deletes variants; a variant without an `id` reuses a stored one of this product with the same `name` and `nameEn`, so a repeated save keeps the rows and their favorites; for the same reason, removing a variant and adding one with the same names in one save keeps the stored variant (id, picture, favorites, list items), and to replace it the removal is saved first; a removed variant that a shopping list item uses is kept, so it is not replaced even then; `localizedImages` (`{"<language>": "<url>"}`) replaces the entries of the languages listed in `src/lib/image-languages.ts` (an absent one is removed) and keeps the entries of any other language; leaving it out keeps the dictionary; a replaced image stays in UploadThing; leftovers are removed by `npm run db:files`, which must run with the app stopped (with writers running it can delete a file attached during the run; a safe protocol is AGE-1472)
+- Notes: never changes the stored `emoji` values; upserts/deletes shared variants (an own variant of a person is not read, changed, deleted or returned, and its id is unknown here); a variant without an `id` reuses a stored one of this product with the same `name` and `nameEn`, so a repeated save keeps the rows and their favorites; for the same reason, removing a variant and adding one with the same names in one save keeps the stored variant (id, picture, favorites, list items), and to replace it the removal is saved first; a removed variant that a shopping list item uses is kept, so it is not replaced even then; `localizedImages` (`{"<language>": "<url>"}`) replaces the entries of the languages listed in `src/lib/image-languages.ts` (an absent one is removed) and keeps the entries of any other language; leaving it out keeps the dictionary; a replaced image stays in UploadThing; leftovers are removed by `npm run db:files`, which must run with the app stopped (with writers running it can delete a file attached during the run; a safe protocol is AGE-1472)
 
 ### `DELETE /api/products/:productId`
 
 - Auth: admin
 - Notes: the product's images stay in UploadThing; leftovers are removed by `npm run db:files`, which must run with the app stopped (with writers running it can delete a file attached during the run; a safe protocol is AGE-1472)
+
+### `POST /api/products/:productId/variants`
+
+- Auth: signed in, not a guest (`403`). Behind `OWN_VARIANTS_ENABLED`: while it is off the answer is the `404` of an unknown
+  product, before anything is read ([ops.md](ops.md#own-variants-the-switch-and-the-rollback-age-1980))
+- Body: `name` (<= 120 chars), `confirmation?: { name, rejected: string[] }`; payload <= 8 KiB (`400`/`413`)
+- Response: `{ variant }`, an own variant of the caller. For an administrator and a shared product it is a shared variant
+- `409` `PRODUCT_CHOICE_REQUIRED` with `cards` and `canReject`; nothing is written. `canReject: false`: the name is taken in this
+  product by one of `cards`. `canReject: true`: similar cards, and the same request with all of them in `confirmation.rejected`
+  saves the variant
+- `404` for a product the caller cannot see. `503` `PRODUCT_SEARCH_FAILED` when the search failed. `503` `variant_busy` when a tool
+  or another request holds the rows; nothing is written, and the same request may be sent again
+- Limited to 20 attempts to save an hour per user (`429`), counted with the renames; a refusal by the search is not an attempt.
+  No AI is called
+
+### `PATCH /api/products/:productId/variants/:variantId`
+
+- Auth: signed in; the owner of the variant. Behind the same switch
+- Renames an own variant. Body, limit and answers as above; the variant itself is not among the names that are taken
+- Any other id, a shared variant for an administrator included, gets the `404` of an unknown one
+
+### `DELETE /api/products/:productId/variants/:variantId`
+
+- Auth: signed in; the owner of the variant. Works with the switch off too
+- Response: `{ success: true }`. Items of the own lists stay as the plain product, the star is removed, the history keeps the
+  name it stored. `404` and `503` `variant_busy` as above
 
 ### `POST /api/products/bulk-import`
 
@@ -525,7 +553,7 @@ email.
 ### `GET /api/history`
 
 - Auth: signed in, not a guest (`403`, `GUEST_ACCOUNT`)
-- Response: recent list completion snapshots with items
+- Response: recent list completion snapshots with items; the mark `isOwn` of the variant stands on the item itself
 
 ### `POST /api/history`
 

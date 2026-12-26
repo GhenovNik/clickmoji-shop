@@ -1,6 +1,7 @@
 import { IMAGE_LANGUAGES } from '../image-languages';
 import { isUploadthingPictureUrl, parseSafeHttpUrl } from '../http-url';
 export { isUploadthingPictureUrl, UPLOADTHING_PICTURE_HOSTS } from '../http-url';
+import { SHARED_VARIANTS } from '../product-visibility';
 import { productPictureCandidates } from '../product-image';
 import {
   DEFAULT_HTTP_TIMEOUT_MS,
@@ -623,7 +624,7 @@ async function readCatalogRows(db: CatalogInventoryDbReader, dbTimeoutMs: number
         orderBy: [{ category: { order: 'asc' } }, { name: 'asc' }],
       }),
       reader.productVariant.findMany({
-        where: { product: { isGlobal: true } },
+        where: { product: { isGlobal: true }, ...SHARED_VARIANTS },
         select: {
           id: true,
           name: true,

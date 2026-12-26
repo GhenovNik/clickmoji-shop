@@ -6,7 +6,8 @@ import { AI_INPUT_LIMITS } from '@/lib/ai-input-validation';
 import { spanishEdit, validSpanishEdits } from '@/lib/spanish-edit';
 import { requireAdmin } from '@/lib/auth-guards';
 import { canonicalStoredImageKey } from '@/lib/services/stored-image-references';
-import { PRODUCT_OMIT, VARIANT_OMIT } from '@/lib/catalog-omit';
+import { OWNED_VARIANT_OMIT, PRODUCT_OMIT } from '@/lib/catalog-omit';
+import { markVariants, SHARED_VARIANTS } from '@/lib/product-visibility';
 import { getRequestLocale } from '@/lib/auth-security';
 import { isMainImage, isMainImageVersion } from '@/lib/product-main-image-version';
 import {
@@ -151,9 +152,11 @@ export async function PUT(
         },
       });
 
+      // The form edits the shared variants. An own variant of anybody, the administrator included,
+      // is no part of it: a sent id or name never reaches one, and none is removed as "not sent".
       if (Array.isArray(variants)) {
         const existingVariants = await tx.productVariant.findMany({
-          where: { productId },
+          where: { productId, ...SHARED_VARIANTS },
           select: { id: true, name: true, nameEn: true },
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         });
@@ -197,7 +200,7 @@ export async function PUT(
         for (const variant of toSave) {
           if (variant.id) {
             await tx.productVariant.updateMany({
-              where: { id: variant.id, productId },
+              where: { id: variant.id, productId, ...SHARED_VARIANTS },
               data: {
                 name: variant.name,
                 nameEn: variant.nameEn,
@@ -221,10 +224,19 @@ export async function PUT(
       const updatedWithRelations = await tx.product.findUnique({
         where: { id: productId, familyId: null },
         omit: PRODUCT_OMIT,
-        include: { variants: { omit: VARIANT_OMIT }, category: true },
+        include: {
+          variants: { where: SHARED_VARIANTS, omit: OWNED_VARIANT_OMIT },
+          category: true,
+        },
       });
 
-      return updatedWithRelations ?? updatedProduct;
+      return updatedWithRelations
+        ? {
+            ...updatedWithRelations,
+            // Shared ones only, so none is the own one of the administrator either.
+            variants: markVariants(updatedWithRelations.variants, null),
+          }
+        : updatedProduct;
     });
 
     if (product === null) {

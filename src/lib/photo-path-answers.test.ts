@@ -24,6 +24,7 @@ vi.mock('@/lib/prisma', () => {
     favorite: none,
     variantFavorite: none,
     product: none,
+    productVariant: none,
     $queryRaw: async () => [db.row],
     $transaction: async (work: unknown) =>
       Array.isArray(work) ? Promise.all(work) : (work as (tx: unknown) => unknown)(prisma),

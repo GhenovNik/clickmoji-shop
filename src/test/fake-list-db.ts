@@ -90,6 +90,8 @@ export function createFakeListDb(seed: Partial<FakeState> = {}) {
   const nextId = (prefix: string) => `${prefix}-${++sequence}`;
 
   const productOf = (row: Row) => state.products.find((p) => p.id === row.productId) ?? null;
+  // The fixtures name only the variants of the shared catalogue.
+  const variantRow = (v: FakeVariant): Row => ({ createdById: null, ...v });
   const variantOf = (row: Row) => state.variants.find((v) => v.id === row.variantId) ?? null;
 
   // Prisma `where` subset: equality, `in`, OR/AND/NOT and the `product` relation.
@@ -243,7 +245,7 @@ export function createFakeListDb(seed: Partial<FakeState> = {}) {
       findUnique: record(
         'productVariant.findUnique',
         ({ where, select: fields }: { where: Row; select?: Row }) => {
-          const row = state.variants.find((v) => matches(v as unknown as Row, where));
+          const row = state.variants.find((v) => matches(variantRow(v), where));
           return row ? select({ ...row }, fields) : null;
         }
       ),
@@ -251,7 +253,7 @@ export function createFakeListDb(seed: Partial<FakeState> = {}) {
         'productVariant.findMany',
         ({ where, select: fields }: { where: Row; select?: Row }) =>
           state.variants
-            .filter((v) => matches(v as unknown as Row, where))
+            .filter((v) => matches(variantRow(v), where))
             .map((v) => select({ ...v }, fields))
       ),
     },

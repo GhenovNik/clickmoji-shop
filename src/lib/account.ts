@@ -14,7 +14,9 @@ import {
   keepSnapshotVariant,
   visibleItemsWhere,
   visibleProductsWhere,
+  variantOfItemProduct,
   visibleVariantProductIds,
+  visibleVariantsWhere,
 } from '@/lib/product-visibility';
 
 // Shown in lowercase; accepted in any case.
@@ -226,14 +228,14 @@ function exportHistoryPictureFields<T extends ExportPictureRow>(row: T) {
   return { ...row, ...pictures, productImageUrlEn: legacyEnglish };
 }
 
-// Item.variantId is an independent FK: its variant may belong to another product, so the product
-// check alone does not cover it. The item row itself is already limited to a visible product; the
-// variant is exported only when it belongs to that same product. Otherwise only the variant is dropped.
-function sameProductVariant<T extends ExportVariantRow & { productId: string }>(
-  variant: T | null,
-  productId: string
+// The variant of a list item as it is exported; null when the person may not see it.
+function itemVariant(
+  row: (ExportVariantRow & { productId: string; createdById: string | null }) | null,
+  productId: string,
+  userId: string
 ) {
-  if (!variant || variant.productId !== productId) return null;
+  const variant = variantOfItemProduct(row, productId, userId);
+  if (!variant) return null;
   return exportPictureFields({
     id: variant.id,
     name: variant.name,
@@ -278,116 +280,156 @@ export async function exportAccountData(userId: string) {
       return null;
     }
 
-    const [rawLists, rawHistories, productFavorites, variantFavorites, createdProducts] =
-      await Promise.all([
-        tx.list.findMany({
-          where: { userId },
-          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-          select: {
-            id: true,
-            name: true,
-            isActive: true,
-            createdAt: true,
-            updatedAt: true,
-            items: {
-              where: visibleItemsWhere(userId),
-              orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-              select: {
-                id: true,
-                isPurchased: true,
-                note: true,
-                createdAt: true,
-                updatedAt: true,
-                purchasedAt: true,
-                product: { select: exportProductSelect },
-                // productId is read only to match the variant against the item's product.
-                variant: { select: { ...exportVariantSelect, productId: true } },
+    const [
+      rawLists,
+      rawHistories,
+      productFavorites,
+      variantFavorites,
+      createdProducts,
+      createdVariants,
+    ] = await Promise.all([
+      tx.list.findMany({
+        where: { userId },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        select: {
+          id: true,
+          name: true,
+          isActive: true,
+          createdAt: true,
+          updatedAt: true,
+          items: {
+            where: visibleItemsWhere(userId),
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            select: {
+              id: true,
+              isPurchased: true,
+              note: true,
+              createdAt: true,
+              updatedAt: true,
+              purchasedAt: true,
+              product: { select: exportProductSelect },
+              // productId and createdById are read only to tell whether the variant may be shown.
+              variant: {
+                select: { ...exportVariantSelect, productId: true, createdById: true },
               },
             },
           },
-        }),
-        tx.listHistory.findMany({
-          where: { userId },
-          orderBy: [{ completedAt: 'desc' }, { id: 'asc' }],
-          select: {
-            id: true,
-            listId: true,
-            listName: true,
-            completedAt: true,
-            createdAt: true,
-            items: {
-              orderBy: [{ addedAt: 'asc' }, { id: 'asc' }],
-              select: {
-                id: true,
-                productId: true,
-                variantId: true,
-                productName: true,
-                productNameEn: true,
-                productNameEs: true,
-                productEmoji: true,
-                productImageUrl: true,
-                imageTextLocale: true,
-                localizedImages: true,
-                categoryName: true,
-                categoryNameEn: true,
-                categoryNameEs: true,
-                isCustom: true,
-                variantName: true,
-                variantNameEn: true,
-                variantNameEs: true,
-                variantEmoji: true,
-                note: true,
-                isPurchased: true,
-                addedAt: true,
-                createdAt: true,
-              },
+        },
+      }),
+      tx.listHistory.findMany({
+        where: { userId },
+        orderBy: [{ completedAt: 'desc' }, { id: 'asc' }],
+        select: {
+          id: true,
+          listId: true,
+          listName: true,
+          completedAt: true,
+          createdAt: true,
+          items: {
+            orderBy: [{ addedAt: 'asc' }, { id: 'asc' }],
+            select: {
+              id: true,
+              productId: true,
+              variantId: true,
+              productName: true,
+              productNameEn: true,
+              productNameEs: true,
+              productEmoji: true,
+              productImageUrl: true,
+              imageTextLocale: true,
+              localizedImages: true,
+              categoryName: true,
+              categoryNameEn: true,
+              categoryNameEs: true,
+              isCustom: true,
+              variantName: true,
+              variantNameEn: true,
+              variantNameEs: true,
+              variantEmoji: true,
+              note: true,
+              isPurchased: true,
+              addedAt: true,
+              createdAt: true,
             },
           },
-        }),
-        tx.favorite.findMany({
-          where: {
-            userId,
+        },
+      }),
+      tx.favorite.findMany({
+        where: {
+          userId,
+          product: visibleProductsWhere({ userId }),
+        },
+        orderBy: [{ usageCount: 'desc' }, { createdAt: 'asc' }],
+        select: {
+          id: true,
+          usageCount: true,
+          createdAt: true,
+          updatedAt: true,
+          product: { select: exportProductSelect },
+        },
+      }),
+      tx.variantFavorite.findMany({
+        where: {
+          userId,
+          variant: {
             product: visibleProductsWhere({ userId }),
+            ...visibleVariantsWhere({ userId }),
           },
-          orderBy: [{ usageCount: 'desc' }, { createdAt: 'asc' }],
-          select: {
-            id: true,
-            usageCount: true,
-            createdAt: true,
-            updatedAt: true,
-            product: { select: exportProductSelect },
-          },
-        }),
-        tx.variantFavorite.findMany({
-          where: {
-            userId,
-            variant: { product: visibleProductsWhere({ userId }) },
-          },
-          orderBy: [{ usageCount: 'desc' }, { createdAt: 'asc' }],
-          select: {
-            id: true,
-            usageCount: true,
-            createdAt: true,
-            updatedAt: true,
-            variant: {
-              select: {
-                ...exportVariantSelect,
-                product: { select: exportProductSelect },
-              },
+        },
+        orderBy: [{ usageCount: 'desc' }, { createdAt: 'asc' }],
+        select: {
+          id: true,
+          usageCount: true,
+          createdAt: true,
+          updatedAt: true,
+          variant: {
+            select: {
+              ...exportVariantSelect,
+              product: { select: exportProductSelect },
             },
           },
-        }),
-        tx.product.findMany({
-          where: { createdById: userId },
-          orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
-          select: {
-            ...exportProductSelect,
-            createdAt: true,
-            updatedAt: true,
-            variants: { select: exportVariantSelect },
+        },
+      }),
+      tx.product.findMany({
+        where: { createdById: userId },
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+        select: {
+          ...exportProductSelect,
+          createdAt: true,
+          updatedAt: true,
+          variants: {
+            where: visibleVariantsWhere({ userId }),
+            select: exportVariantSelect,
           },
-        }),
-      ]);
+        },
+      }),
+      tx.productVariant.findMany({
+        where: { createdById: userId },
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+        select: {
+          id: true,
+          name: true,
+          nameEn: true,
+          nameEs: true,
+          createdAt: true,
+          updatedAt: true,
+          productId: true,
+        },
+      }),
+    ]);
+    // The variant is the person's own whatever became of its product, but the product is named only
+    // while the person may see it.
+    const variantProducts = new Map(
+      (
+        await tx.product.findMany({
+          where: {
+            id: { in: createdVariants.map((variant) => variant.productId) },
+            ...visibleProductsWhere({ userId }),
+          },
+          select: { id: true, name: true, nameEn: true, nameEs: true },
+        })
+      ).map((product) => [product.id, product])
+    );
 
     const snapshotProductIds = [
       ...new Set(
@@ -439,7 +481,7 @@ export async function exportAccountData(userId: string) {
       items: list.items.map(({ variant, product, ...item }) => ({
         ...item,
         product: exportPictureFields(product),
-        variant: sameProductVariant(variant, product.id),
+        variant: itemVariant(variant, product.id, userId),
       })),
     }));
 
@@ -471,6 +513,10 @@ export async function exportAccountData(userId: string) {
       createdProducts: createdProducts.map(({ variants, ...product }) => ({
         ...exportPictureFields(product),
         variants: variants.map(exportPictureFields),
+      })),
+      createdVariants: createdVariants.map(({ productId, ...variant }) => ({
+        ...variant,
+        product: variantProducts.get(productId) ?? null,
       })),
     };
   });

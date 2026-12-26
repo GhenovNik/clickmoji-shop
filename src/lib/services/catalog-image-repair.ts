@@ -1,3 +1,4 @@
+import { SHARED_VARIANTS } from '../product-visibility';
 import type { PrismaClient } from '@prisma/client';
 import {
   DEFAULT_HTTP_CONCURRENCY,
@@ -400,7 +401,7 @@ async function loadRepairTargetsSnapshot(
       select: { id: true, name: true, categoryId: true, imageUrl: true, isCustom: true },
     }),
     db.productVariant.findMany({
-      where: { product: { isGlobal: true } },
+      where: { product: { isGlobal: true }, ...SHARED_VARIANTS },
       select: { id: true, name: true, productId: true, imageUrl: true },
     }),
   ]);
@@ -741,6 +742,7 @@ export async function applyCatalogImageRepairs(
               where: {
                 id: resolved.id,
                 imageUrl: entry.expectedImageUrl,
+                ...SHARED_VARIANTS,
               },
               data: {
                 imageUrl: entry.newImageUrl,

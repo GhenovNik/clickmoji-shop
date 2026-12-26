@@ -15,9 +15,11 @@ export type CardVariant = {
   imageUrl: string | null;
   imageTextLocale: string | null;
   localizedImages: unknown;
+  /** The caller made this variant. Absent only in a stored answer of the version before AGE-1980. */
+  isOwn?: boolean;
 };
 
-export type ProductCard = CardVariant & {
+export type ProductCard = Omit<CardVariant, 'isOwn'> & {
   isCustom: boolean;
   category: {
     id: string;

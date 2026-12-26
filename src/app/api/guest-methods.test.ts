@@ -86,6 +86,10 @@ const METHODS_OF_GUEST: Record<string, Row> = {
   'GET /api/account/photo/[token]': 'open',
   'POST /api/account/password': 'open',
 
+  // A guest has no own variant, so every id is an unknown one (404).
+  'PATCH /api/products/[productId]/variants/[variantId]': 'open',
+  'DELETE /api/products/[productId]/variants/[variantId]': 'open',
+
   'POST /api/lists': 'closed',
   'GET /api/history': 'closed',
   'DELETE /api/history/[historyId]': 'closed',
@@ -97,6 +101,7 @@ const METHODS_OF_GUEST: Record<string, Row> = {
 
   'POST /api/lists/import-text': 'refused before',
   'POST /api/products/smart-create': 'refused before',
+  'POST /api/products/[productId]/variants': 'refused before',
   'POST /api/admin/products/pending-emoji': 'refused before',
   'PUT /api/admin/products/pending-emoji': 'refused before',
   'PATCH /api/account': 'refused before',
@@ -200,6 +205,8 @@ beforeEach(() => {
   world.limits.length = 0;
   vi.unstubAllEnvs();
   vi.stubEnv('ADMIN_OWNER_ID', 'guest-1');
+  // While it is off nobody gets past it, whoever asks: own-variants-switch.integration.test.ts.
+  vi.stubEnv('OWN_VARIANTS_ENABLED', '1');
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 
@@ -314,6 +321,8 @@ describe('the methods of a guest (AGE-2113)', () => {
     if (METHODS_OF_GUEST[key] === 'closed') expect(world.touched).not.toEqual([]);
     // Refuses a guest before it reads the body; its 404 is about the scope, which the body lacks.
     else if (/^(POST|PUT) .*\/pending-emoji$/.test(key)) expect(status).toBe(404);
+    // The row of the person is read first and tells that a guest has nothing to rename.
+    else if (role === 'guest' && /^PATCH .*\/variants\//.test(key)) expect(status).toBe(404);
     else expect(reached || [200, 400].includes(status), `${status}`).toBe(true);
     expect(body.code).not.toBe('GUEST_ACCOUNT');
     expect([401, 403]).not.toContain(status);

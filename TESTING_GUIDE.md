@@ -306,6 +306,22 @@ The following names match the fixtures used in the local checks.
 `src/lib/variant-owner-column.integration.test.ts` applies a migration to databases that it creates beside the one of
 `INTEGRATION_DATABASE_URL` and removes again. It needs a user with `CREATEDB` and PostgreSQL 17 tools on PATH.
 
+Own variants (AGE-1980) have one suite for each part. `INTEGRATION_DATABASE_URL` and `DATABASE_URL` name one migrated database
+whose name ends in `_test`. It is only copied: each file makes a copy of its own and removes that one (`src/test/own-database.ts`),
+so the user needs `CREATEDB`, and nobody may be connected to the copied database when a file begins:
+
+- `src/lib/own-variants-visibility.integration.test.ts`: every route that reads variants, for the owner and for everybody else;
+- `src/lib/services/own-variants.integration.test.ts`: names, similar cards, the limit, deletion;
+- `src/lib/services/own-variants-locks.integration.test.ts`: two connections, both orders;
+- `src/lib/services/own-variants-tools.integration.test.ts`: the product editor and the tools of the catalogue;
+- `src/lib/own-variants-second-read.integration.test.ts`: what changes its visibility between two reads of one answer;
+- `src/lib/own-variants-account.integration.test.ts`: the deletion of the owner, who is in a family;
+- `src/lib/own-variants-switch.integration.test.ts`: the switch and `npm run check:own-variants`.
+
+Without a database: `src/lib/own-variants-source.test.ts` refuses every place that reads or writes variants until it is
+entered in one of its two lists, `src/test/own-database.test.ts` keeps the suites above on databases of their own, and
+`src/lib/own-variants-conditions.test.ts` runs the commands of `docs/ops.md` on invented answers of Vercel and GitHub.
+
 The queue reconciliation cases pass `--check-catalog` explicitly. A plain CLI preview
 ignores the database URL.
 

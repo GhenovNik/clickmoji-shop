@@ -29,6 +29,15 @@ export function visibleProductsWhere(scope: ProductScope): Prisma.ProductWhereIn
 }
 
 /**
+ * The same rule for a product that was read by its id, outside a family list: a relation that a query
+ * loads is a read of its own, and the product may have changed since the condition was asked.
+ */
+export const isVisibleProduct = (
+  product: { isGlobal: boolean; createdById: string | null },
+  userId: string
+) => product.isGlobal || product.createdById === userId;
+
+/**
  * The same rule for raw SQL: a condition on a `products` row with the alias `p`. Change it together
  * with `visibleProductsWhere`; no other raw query writes this condition by hand.
  */
@@ -47,6 +56,69 @@ export function familyProductsSql(familyId: Prisma.Sql): Prisma.Sql {
 }
 
 /**
+ * A variant of the shared catalogue: one without an owner. This is what a tool of the catalogue and
+ * a family list see; an own variant of a person is for them an id that does not exist.
+ */
+export const SHARED_VARIANTS = {
+  createdById: null,
+} as const satisfies Prisma.ProductVariantWhereInput;
+
+/** The same for raw SQL: a condition on a `product_variants` row with the alias `v`. */
+export const SHARED_VARIANTS_SQL = Prisma.sql`v."createdById" IS NULL`;
+
+/**
+ * Whose variants the scope shows, as a Prisma condition: the shared ones, and for a person also the
+ * own ones. It is only half of the rule. The product must be visible to the scope too, so a query
+ * that does not come from a visible product takes `variantsOfVisibleProductsWhere`.
+ */
+export function visibleVariantsWhere(scope: ProductScope): Prisma.ProductVariantWhereInput {
+  if (familyOf(scope) !== null || !scope.userId) return SHARED_VARIANTS;
+  return { OR: [SHARED_VARIANTS, { createdById: scope.userId }] };
+}
+
+/** The same half of the rule for raw SQL. */
+export function visibleVariantsSql(scope: ProductScope): Prisma.Sql {
+  if (familyOf(scope) !== null || !scope.userId) return SHARED_VARIANTS_SQL;
+  return Prisma.sql`(v."createdById" IS NULL OR v."createdById" = ${scope.userId})`;
+}
+
+/** The whole rule for a query that starts from variants: both the variant and its product are visible. */
+export const variantsOfVisibleProductsWhere = (scope: ProductScope) =>
+  ({
+    product: visibleProductsWhere(scope),
+    ...visibleVariantsWhere(scope),
+  }) satisfies Prisma.ProductVariantWhereInput;
+
+type Owned = { createdById: string | null };
+
+/**
+ * The only way a variant enters an answer: the id of its owner becomes the mark `isOwn`. Read the
+ * column with `OWNED_VARIANT_OMIT` or an explicit select.
+ */
+export function markVariant<T extends Owned>(
+  { createdById, ...variant }: T,
+  userId: string | null | undefined
+): Omit<T, 'createdById'> & { isOwn: boolean } {
+  return { ...variant, isOwn: !!createdById && createdById === userId };
+}
+
+/**
+ * The variants of one product as an answer lists them: the shared ones first, in the order of the
+ * query, then the own ones by the time of their creation.
+ */
+export function markVariants<T extends Owned & { createdAt: Date }>(
+  variants: T[],
+  userId: string | null | undefined
+) {
+  const own = variants
+    .filter((variant) => variant.createdById)
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  return [...variants.filter((variant) => !variant.createdById), ...own].map((variant) =>
+    markVariant(variant, userId)
+  );
+}
+
+/**
  * List items whose product the user may see. Items created before the write paths enforced
  * visibility can reference another user's private product; reads must not return them.
  */
@@ -57,18 +129,22 @@ export function visibleItemsWhere(userId: string | null | undefined): Prisma.Ite
 /**
  * Item.variantId is an independent FK: its variant may belong to another product (legacy rows can
  * point at another user's private variant). The item is already limited to a visible product, so a
- * variant is kept only when it belongs to that same product; otherwise the caller drops it.
+ * variant is kept only when it belongs to that same product and is shared or the caller's own;
+ * otherwise the caller drops it. A to-one relation has no filter in Prisma, so the rule of
+ * `visibleVariantsWhere` is repeated here: change them together.
  */
-export function variantOfItemProduct<T extends { productId: string }>(
+export function variantOfItemProduct<T extends Owned & { productId: string }>(
   variant: T | null,
-  productId: string
+  productId: string,
+  userId: string
 ): T | null {
-  return variant && variant.productId === productId ? variant : null;
+  if (!variant || variant.productId !== productId) return null;
+  return !variant.createdById || variant.createdById === userId ? variant : null;
 }
 
 /**
- * Variants among `variantIds` whose own product the user may see, mapped to that product's id.
- * A variant is visible through its product, never through a snapshot's productId.
+ * Variants among `variantIds` the user may see, mapped to the id of their own product. A variant is
+ * visible through that product, never through a snapshot's productId.
  */
 export async function visibleVariantProductIds(
   db: Pick<PrismaClient, 'productVariant'>,
@@ -77,7 +153,7 @@ export async function visibleVariantProductIds(
 ): Promise<Map<string, string>> {
   if (variantIds.length === 0) return new Map();
   const variants = await db.productVariant.findMany({
-    where: { id: { in: variantIds }, product: visibleProductsWhere({ userId }) },
+    where: { id: { in: variantIds }, ...variantsOfVisibleProductsWhere({ userId }) },
     select: { id: true, productId: true },
   });
   return new Map(variants.map((variant) => [variant.id, variant.productId]));

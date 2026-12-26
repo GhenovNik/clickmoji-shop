@@ -1,3 +1,4 @@
+import { SHARED_VARIANTS } from '../product-visibility';
 import type { PrismaClient } from '@prisma/client';
 import {
   DEFAULT_HTTP_CONCURRENCY,
@@ -57,7 +58,7 @@ export type CatalogAuditDbReader = {
   };
   productVariant: {
     findMany: (args: {
-      where: { product: { isGlobal: true } };
+      where: { product: { isGlobal: true }; createdById: null };
       select: { name: true; imageUrl: true; product: { select: { name: true } } };
       orderBy: Array<{ product: { name: 'asc' } } | { name: 'asc' }>;
     }) => Promise<Array<{ name: string; imageUrl: string | null; product: { name: string } }>>;
@@ -86,7 +87,7 @@ async function readCatalogPrimaryRows(db: CatalogAuditDbReader) {
         orderBy: { name: 'asc' },
       }),
       reader.productVariant.findMany({
-        where: { product: { isGlobal: true } },
+        where: { product: { isGlobal: true }, ...SHARED_VARIANTS },
         select: { name: true, imageUrl: true, product: { select: { name: true } } },
         orderBy: [{ product: { name: 'asc' } }, { name: 'asc' }],
       }),

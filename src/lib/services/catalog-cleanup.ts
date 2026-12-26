@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { legacyEnglishOf, localizedImagesForStorage } from '../picture-storage';
 import { type LocalizedImages } from '../product-image';
+import { SHARED_VARIANTS } from '../product-visibility';
 import { withLegacyEnglish } from '../../../scripts/lib/legacy-picture-transition';
 
 // One-off catalogue cleanup (operator decision of 2026-11-01): duplicate products are merged into
@@ -72,7 +73,7 @@ const label = (ref: ProductRef) => `${ref.name} / ${ref.nameEn.trim()}`;
 async function findProduct(tx: Tx, ref: ProductRef) {
   const found = await tx.product.findMany({
     where: { name: ref.name, nameEn: ref.nameEn, isGlobal: true },
-    include: { variants: { select: { id: true, name: true } } },
+    include: { variants: { select: { createdById: true } } },
   });
   if (found.length > 1) throw new Error(`Ambiguous product ${label(ref)}: ${found.length} matches`);
   return found[0] ?? null;
@@ -160,6 +161,8 @@ export async function applyCatalogCleanup(
       (language) => keepLanguages[language] !== dropLanguages[language]
     );
 
+    // An own variant of a person moves too and keeps its owner; the report counts the shared ones.
+    const shared = drop.variants.filter((variant) => !variant.createdById).length;
     await tx.productVariant.updateMany({
       where: { productId: drop.id },
       data: { productId: keep.id },
@@ -190,7 +193,7 @@ export async function applyCatalogCleanup(
     await tx.product.delete({ where: { id: drop.id } });
     log(
       `merge ${label(dropRef)} → ${label(keepRef)}: ${items.count} list items, ` +
-        `${history.count} history items, ${favorites} favorites, ${drop.variants.length} variants` +
+        `${history.count} history items, ${favorites} favorites, ${shared} variants` +
         (dropMain && keepsMain && dropMain !== keep.imageUrl
           ? `; main picture of the duplicate not kept (${dropMain})`
           : '')
@@ -204,14 +207,20 @@ export async function applyCatalogCleanup(
       continue;
     }
     if (!parent) throw new Error(`Variant parent ${label(step.parent)} not found`);
+    // Own variants count as well: a variant cannot carry the variants of people.
     if (child.variants.length > 0) {
       throw new Error(`${label(step.child)} has variants of its own and cannot become one`);
     }
 
     // A collision in either language is not permission to reuse an arbitrary row. Even multiple
-    // exact matches are ambiguous. Other parents may legitimately have variants of these names.
+    // exact matches are ambiguous. Other parents may legitimately have variants of these names, and
+    // so may a person under this parent: an own variant is neither reused nor a collision.
     const candidates = await tx.productVariant.findMany({
-      where: { productId: parent.id, OR: [{ name: step.name }, { nameEn: step.nameEn }] },
+      where: {
+        productId: parent.id,
+        ...SHARED_VARIANTS,
+        OR: [{ name: step.name }, { nameEn: step.nameEn }],
+      },
     });
     const existing = candidates[0];
     if (

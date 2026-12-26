@@ -3,7 +3,7 @@ import { apiText } from '@/lib/api-messages';
 import { prisma } from '@/lib/prisma';
 import { PRODUCT_OMIT } from '@/lib/catalog-omit';
 import { requireUser } from '@/lib/auth-guards';
-import { visibleProductsWhere } from '@/lib/product-visibility';
+import { visibleProductsWhere, visibleVariantsWhere } from '@/lib/product-visibility';
 import { lockOwnedList } from '@/lib/list-lock';
 import { getRequestLocale, getServerTranslator } from '@/lib/auth-security';
 import { getGuestIdFromRequest, recordFunnelEvent } from '@/lib/funnel';
@@ -79,7 +79,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ lis
       }),
       variantIds.length > 0
         ? prisma.productVariant.findMany({
-            where: { id: { in: variantIds } },
+            where: {
+              id: { in: variantIds },
+              ...visibleVariantsWhere({ userId: session.user.id }),
+            },
             select: { id: true, productId: true },
           })
         : Promise.resolve([]),

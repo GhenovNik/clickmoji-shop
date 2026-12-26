@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
+import { SHARED_VARIANTS } from '@/lib/product-visibility';
 import { productPictureUrls, type ProductPicture } from '@/lib/product-image';
 
 // What the shared catalogue still shows with a placeholder (AGE-1979, FR-16). An own picture is a
@@ -40,7 +41,9 @@ export function readMissingPictures(db: PrismaClient): Promise<MissingPicturesRe
   return readOnlyTransaction(db, async (tx) => {
     const shared = { isGlobal: true };
     const products = await tx.product.count({ where: shared });
-    const variants = await tx.productVariant.count({ where: { product: shared } });
+    const variants = await tx.productVariant.count({
+      where: { product: shared, ...SHARED_VARIANTS },
+    });
     const rows = await tx.category.findMany({
       orderBy: { order: 'asc' },
       select: {
@@ -53,6 +56,7 @@ export function readMissingPictures(db: PrismaClient): Promise<MissingPicturesRe
             ...NAMES,
             ...PICTURE,
             variants: {
+              where: SHARED_VARIANTS,
               orderBy: [{ name: 'asc' }, { id: 'asc' }],
               select: { ...NAMES, ...PICTURE },
             },
