@@ -878,17 +878,11 @@ const USAGE_BREAKDOWNS = {
 /** Counts that are a part of the prompt. They change no price: the whole prompt has the full rate. */
 const PARTS_OF_PROMPT = ['cachedContentTokenCount', 'initialPromptTokenCount'] as const;
 
-/** Our rates are those of the standard tier on demand. Another value, also an unknown one, is no objection. */
-const OTHER_RATES = new Set<unknown>([
-  'FLEX',
-  'PRIORITY',
-  'ON_DEMAND_FLEX',
-  'ON_DEMAND_PRIORITY',
-  'ON_DEMAND_OFFPEAK',
-  'PROVISIONED_THROUGHPUT',
-]);
-const hasOtherRates = (value: unknown) =>
-  typeof value === 'string' && OTHER_RATES.has(value.toUpperCase());
+/** Our rates are those of the standard tier on demand. Any other value, also an unknown one, has none. */
+const OUR_TIER = /^(SERVICE_TIER_)?(UNSPECIFIED|STANDARD)$/i;
+const OUR_TRAFFIC = /^(TRAFFIC_TYPE_UNSPECIFIED|ON_DEMAND)$/i;
+const isAbsentOr = (listed: RegExp, value: unknown) =>
+  value == null || (typeof value === 'string' && listed.test(value));
 
 const USAGE_FIELDS: Record<keyof GoogleUsageMetadataLike, true> = {
   promptTokenCount: true,
@@ -937,7 +931,8 @@ function namedTokens(breakdown: unknown, except?: 'IMAGE' | 'TEXT'): number | un
  */
 function agreesWithItself(report: GoogleUsageMetadataLike | undefined): boolean {
   const countOf = (name: keyof GoogleUsageMetadataLike) => safeNonNegativeInt(report?.[name]) ?? 0;
-  if (hasOtherRates(report?.serviceTier) || hasOtherRates(report?.trafficType)) return false;
+  if (!isAbsentOr(OUR_TIER, report?.serviceTier)) return false;
+  if (!isAbsentOr(OUR_TRAFFIC, report?.trafficType)) return false;
   for (const name of PARTS_OF_PROMPT) {
     if (report?.[name] === undefined) continue;
     const tokens = safeNonNegativeInt(report[name]);

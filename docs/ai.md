@@ -647,8 +647,10 @@ runs on the whole site.**
 | nothing was sent: no key, a refusal of the last question                      | 0, `cancelled`                  | given back                    |
 | an HTTP answer 4xx or 5xx                                                     | 0, `settled`                    | given back                    |
 | HTTP 200 whose report proves the whole cost, with or without a usable picture | the reported usage, `settled`   | counted                       |
-| HTTP 200 without any reported count, for a blocked prompt without candidates  | 0, `settled`                    | counted                       |
+| HTTP 200 without any reported count, for a blocked prompt without candidates* | 0, `settled`                    | counted                       |
 | HTTP 200 otherwise, a broken connection, 50 seconds passed, the function died | the full reservation, `unknown` | counted                       |
+
+\* Its `blockReason` must be one that the SDK lists, and not `BLOCKED_REASON_UNSPECIFIED`.
 
 This is [Google's own table](https://ai.google.dev/gemini-api/docs/billing#am-i-charged-for-failed-requests) and holds for no other
 provider: there only a refusal for access or quota is free, and every other end costs the full reservation. Nothing is ever released by time.
@@ -662,7 +664,9 @@ provider: there only a refusal for access or quota is free, and every other end 
   - a breakdown (`promptTokensDetails`, `toolUsePromptTokensDetails`, `candidatesTokensDetails`, `cacheTokensDetails`) that is present is a list of
     such integers, and its sum is not above its count. It may leave tokens out;
   - `cachedContentTokenCount` and `initialPromptTokenCount` are not above the prompt. A cache lowers no cost: the whole prompt has the full rate;
-  - `serviceTier` is not `flex` or `priority`, and `trafficType` names no other rates: ours are those of the standard tier on demand;
+  - `serviceTier` is absent, null, unspecified or standard, in any case of letters and also with the prefix `SERVICE_TIER_`; `trafficType` is
+    absent, null, unspecified or `ON_DEMAND`. Ours are the rates of the standard tier on demand, so any other value, also an unknown one, proves
+    nothing;
   - the breakdown of the candidates agrees with what came. Beside pictures it names for anything but `IMAGE` no more than the tokens that the
     pictures leave; beside texts it names nothing but `TEXT`;
   - every part that came has a **listed shape**. A final picture: only `inlineData` with an `image/` type and data. A final text: only a `text`

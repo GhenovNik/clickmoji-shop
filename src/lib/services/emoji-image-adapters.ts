@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import type {
+  BlockedReason,
   Candidate,
   GenerateContentParameters,
   GenerateContentResponse,
@@ -315,6 +316,20 @@ const CANDIDATE_FIELDS: Record<keyof Candidate, true> = {
   continuationToken: true,
 };
 
+/** Complete by the type. Only these say that a prompt was blocked; an unknown reason proves nothing. */
+const BLOCKED_REASONS: Record<`${BlockedReason}`, boolean> = {
+  BLOCKED_REASON_UNSPECIFIED: false,
+  SAFETY: true,
+  OTHER: true,
+  BLOCKLIST: true,
+  PROHIBITED_CONTENT: true,
+  IMAGE_SAFETY: true,
+  MODEL_ARMOR: true,
+  JAILBREAK: true,
+};
+const isBlockedReason = (value: unknown) =>
+  Object.entries(BLOCKED_REASONS).some(([reason, blocked]) => blocked && reason === value);
+
 /** The parts of a candidate, none for a refused one, or null when it has not the shape of an answer. */
 function partsOf(candidate: Candidate): Part[] | null {
   if (!fieldsOf(candidate)?.every((name) => Object.hasOwn(CANDIDATE_FIELDS, name))) return null;
@@ -477,7 +492,8 @@ async function generateWithGoogleGenerateContent({
       return {
         googleUsageMetadata: res?.usageMetadata,
         ...countParts(res),
-        blockedPrompt: !res?.candidates?.length && isFilledString(res?.promptFeedback?.blockReason),
+        blockedPrompt:
+          !res?.candidates?.length && isBlockedReason(res?.promptFeedback?.blockReason),
       };
     }
   );
