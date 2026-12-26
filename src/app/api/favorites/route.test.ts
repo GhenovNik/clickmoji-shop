@@ -9,6 +9,7 @@ const db = vi.hoisted(() => ({
   variantFavorite: { findMany: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
   productVariant: { findFirst: vi.fn() },
   product: { findFirst: vi.fn() },
+  $transaction: async (run: (tx: unknown) => unknown): Promise<unknown> => run(db),
 }));
 
 vi.mock('@/lib/auth-guards', () => ({
@@ -18,7 +19,15 @@ vi.mock('@/lib/prisma', () => ({ prisma: db }));
 
 const { GET, POST, DELETE } = await import('./route');
 
-const apple = { id: 'apple', name: 'Яблоко', nameEn: 'Apple', emoji: '🍎', category: {} };
+const apple = {
+  id: 'apple',
+  name: 'Яблоко',
+  nameEn: 'Apple',
+  emoji: '🍎',
+  isGlobal: true,
+  createdById: null,
+  category: {},
+};
 const honeycrisp = {
   id: 'honeycrisp',
   name: 'Яблоко Ханикрисп',

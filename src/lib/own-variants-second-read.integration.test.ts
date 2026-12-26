@@ -1,5 +1,6 @@
 // @vitest-environment node
 import type { PrismaClient } from '@prisma/client';
+import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { as, openFamilyDatabase, request, url } from '@/test/family-harness';
 import { createHookedPrisma, type PrismaHooks } from '@/test/hooked-prisma';
@@ -189,16 +190,136 @@ describe.skipIf(!url)('what changes its visibility between two reads', () => {
     };
     const unknown = { status: 404, body: { error: 'Product not found' } };
 
-    it('does not show a variant that has gone out of sight', async () => {
-      before('VariantFavorite.upsert', () => giveVariantAway('gala'));
-      expect(await star({ variantId: 'gala' })).toEqual(unknown);
-      before('VariantFavorite.upsert', () => hideProduct('pear'));
-      expect(await star({ variantId: 'conference' })).toEqual(unknown);
+    const stars = async () => [
+      await h.db.favorite.findMany(),
+      await h.db.variantFavorite.findMany(),
+    ];
+    const CASES: [what: string, body: object, query: string, change: () => Promise<unknown>][] = [
+      [
+        'a variant that becomes the own one of another person',
+        { variantId: 'gala' },
+        'VariantFavorite.upsert',
+        () => giveVariantAway('gala'),
+      ],
+      [
+        'a variant whose product is hidden',
+        { variantId: 'gala' },
+        'VariantFavorite.upsert',
+        () => hideProduct('apple'),
+      ],
+      [
+        'a product that is hidden',
+        { productId: 'apple' },
+        'Favorite.upsert',
+        () => hideProduct('apple'),
+      ],
+    ];
+
+    it.each(CASES)('is not left behind for %s', async (_what, body, query, change) => {
+      before(query, change);
+      expect(await star(body)).toEqual(unknown);
+      expect(await stars()).toEqual([[], []]);
     });
 
-    it('does not show a product that has gone out of sight', async () => {
-      before('Favorite.upsert', () => hideProduct('plum'));
-      expect(await star({ productId: 'plum' })).toEqual(unknown);
+    it.each(CASES)('is not counted once more for %s', async (_what, body, query, change) => {
+      expect((await star(body)).status).toBe(200);
+      const kept = await stars();
+      before(query, change);
+      expect(await star(body)).toEqual(unknown);
+      expect(await stars()).toEqual(kept);
+      hooks.before = async () => {};
+      expect(await star(body)).toEqual(unknown);
+      expect(await stars()).toEqual(kept);
+    });
+
+    it.each([
+      [
+        'a variant',
+        { variantId: 'gala' },
+        'VariantFavorite.upsert',
+        () => h.db.productVariant.delete({ where: { id: 'gala' } }),
+      ],
+      [
+        'the product of a variant',
+        { variantId: 'gala' },
+        'VariantFavorite.upsert',
+        () => h.db.product.delete({ where: { id: 'apple' } }),
+      ],
+      [
+        'a product',
+        { productId: 'apple' },
+        'Favorite.upsert',
+        () => h.db.product.delete({ where: { id: 'apple' } }),
+      ],
+    ] as typeof CASES)('answers as for an unknown id when %s is deleted', async (...one) => {
+      const [, body, query, change] = one;
+      for (const starred of [false, true]) {
+        await h.seedPeople();
+        hooks.before = async () => {};
+        if (starred) expect((await star(body)).status).toBe(200);
+        before(query, change);
+        expect(await star(body)).toEqual(unknown);
+        // The star of a deleted row goes with it.
+        expect(await stars()).toEqual([[], []]);
+      }
+    });
+
+    it('still fails, and is not taken for an unknown id, when the write itself fails', async () => {
+      const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+      before('Favorite.upsert', () => Promise.reject(new Error('lost')));
+      expect((await star({ productId: 'apple' })).status).toBe(500);
+      expect(await stars()).toEqual([[], []]);
+      quiet.mockRestore();
+    });
+  });
+
+  describe('the list of stars', () => {
+    /** Runs `change` before the statement that loads the rows of `table` by their ids. */
+    const beforeRowsOf = (table: string, change: () => Promise<unknown>) => {
+      const query = pg.Client.prototype.query;
+      let done = false;
+      return vi.spyOn(pg.Client.prototype, 'query').mockImplementation(async function (
+        this: pg.Client,
+        ...args: unknown[]
+      ) {
+        const text = (args[0] as { text?: string } | undefined)?.text ?? '';
+        if (!done && text.startsWith(`SELECT "public"."${table}"`)) {
+          done = true;
+          await change();
+        }
+        return Reflect.apply(query, this, args);
+      } as never);
+    };
+    const list = async () => {
+      const { GET } = await import('@/app/api/favorites/route');
+      const response = await as('anna', () => GET(request('GET')));
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+
+    it.each([
+      ['product_variants', () => giveVariantAway('gala')],
+      ['products', () => hideProduct('apple')],
+    ])('leaves out a variant that goes before the read of %s', async (table, change) => {
+      await h.db.variantFavorite.create({ data: { userId: 'anna', variantId: 'gala' } });
+      expect(await list()).toHaveLength(1);
+      const spy = beforeRowsOf(table, change);
+      try {
+        expect(await list()).toEqual([]);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('leaves out a product that goes before the read of its row', async () => {
+      await h.db.favorite.create({ data: { userId: 'anna', productId: 'apple' } });
+      expect(await list()).toHaveLength(1);
+      const spy = beforeRowsOf('products', () => hideProduct('apple'));
+      try {
+        expect(await list()).toEqual([]);
+      } finally {
+        spy.mockRestore();
+      }
     });
   });
 

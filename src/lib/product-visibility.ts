@@ -29,6 +29,15 @@ export function visibleProductsWhere(scope: ProductScope): Prisma.ProductWhereIn
 }
 
 /**
+ * The same rule for a product that was read by its id, outside a family list: a relation that a query
+ * loads is a read of its own, and the product may have changed since the condition was asked.
+ */
+export const isVisibleProduct = (
+  product: { isGlobal: boolean; createdById: string | null },
+  userId: string
+) => product.isGlobal || product.createdById === userId;
+
+/**
  * The same rule for raw SQL: a condition on a `products` row with the alias `p`. Change it together
  * with `visibleProductsWhere`; no other raw query writes this condition by hand.
  */

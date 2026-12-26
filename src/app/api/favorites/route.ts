@@ -1,10 +1,12 @@
 import { NextResponse } from 'next/server';
+import type { Prisma } from '@prisma/client';
 import { apiText } from '@/lib/api-messages';
 import { prisma } from '@/lib/prisma';
 import { PRODUCT_OMIT } from '@/lib/catalog-omit';
 import { requireUser } from '@/lib/auth-guards';
 import { guestRefusal } from '@/lib/guest-refusal';
 import {
+  isVisibleProduct,
   markVariant,
   variantsOfVisibleProductsWhere,
   visibleProductsWhere,
@@ -48,6 +50,7 @@ export async function GET(request?: Request) {
     const { session } = guard;
     const refusal = await guestRefusal(session, request);
     if (refusal) return refusal;
+    const userId = session.user.id;
 
     const [products, variants] = await Promise.all([
       prisma.favorite.findMany({
@@ -68,16 +71,22 @@ export async function GET(request?: Request) {
       }),
     ]);
 
+    // The rows of the products and variants are read after the condition above, so they are asked again.
     const favorites = [
-      ...products.map((favorite) => ({ ...favorite, variant: null })),
-      ...variants.map(
-        ({ variant: { product, ...variant }, variantId: _variantId, ...favorite }) => ({
+      ...products
+        .filter(({ product }) => isVisibleProduct(product, userId))
+        .map((favorite) => ({ ...favorite, variant: null })),
+      ...variants
+        .filter(
+          ({ variant: { product, createdById } }) =>
+            isVisibleProduct(product, userId) && (!createdById || createdById === userId)
+        )
+        .map(({ variant: { product, ...variant }, variantId: _variantId, ...favorite }) => ({
           ...favorite,
           productId: product.id,
           product,
-          variant: markVariant(variant, session.user.id),
-        })
-      ),
+          variant: markVariant(variant, userId),
+        })),
     ].sort((a, b) => b.usageCount - a.usageCount);
 
     return NextResponse.json(favorites);
@@ -93,6 +102,31 @@ export async function GET(request?: Request) {
 const notFound = async (request: Request) =>
   NextResponse.json({ error: await apiText(request, 'productNotFound') }, { status: 404 });
 
+class OutOfSight extends Error {}
+
+/**
+ * Writes a star only for what the person sees: `isVisible` is asked before the write and once more
+ * after it, in its transaction, so a refusal takes the write back. Null is the refusal. The second
+ * question takes no lock, so the order of locks is that of the write alone.
+ */
+async function writeStar<T>(
+  isVisible: (db: Prisma.TransactionClient) => Promise<unknown>,
+  write: (tx: Prisma.TransactionClient) => Promise<T>
+): Promise<T | null> {
+  if (!(await isVisible(prisma))) return null;
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const star = await write(tx);
+      if (!(await isVisible(tx))) throw new OutOfSight();
+      return star;
+    });
+  } catch (error) {
+    // A row deleted since the first question fails the write itself, on its foreign key.
+    if (error instanceof OutOfSight || !(await isVisible(prisma))) return null;
+    throw error;
+  }
+}
+
 // POST /api/favorites - add a product (`productId`) or a variant (`variantId`) to favorites.
 export async function POST(request: Request) {
   try {
@@ -106,21 +140,24 @@ export async function POST(request: Request) {
 
     if (variantId) {
       // The variant must be shared or the user's own, and belong to a product the user can see.
-      const findVisible = () =>
-        prisma.productVariant.findFirst({
-          where: { id: variantId, ...variantsOfVisibleProductsWhere({ userId: session.user.id }) },
-          select: { id: true },
-        });
-      if (!(await findVisible())) return await notFound(request);
-
-      const favorite = await prisma.variantFavorite.upsert({
-        where: { userId_variantId: { userId: session.user.id, variantId } },
-        update: { usageCount: { increment: 1 } },
-        create: { userId: session.user.id, variantId, usageCount: 1 },
-        select: { id: true, usageCount: true, variant: { select: variantSelect } },
-      });
-      // The star reads the row by its id, so the rule is asked once more before it is shown.
-      if (!(await findVisible())) return await notFound(request);
+      const favorite = await writeStar(
+        (db) =>
+          db.productVariant.findFirst({
+            where: {
+              id: variantId,
+              ...variantsOfVisibleProductsWhere({ userId: session.user.id }),
+            },
+            select: { id: true },
+          }),
+        (tx) =>
+          tx.variantFavorite.upsert({
+            where: { userId_variantId: { userId: session.user.id, variantId } },
+            update: { usageCount: { increment: 1 } },
+            create: { userId: session.user.id, variantId, usageCount: 1 },
+            select: { id: true, usageCount: true, variant: { select: variantSelect } },
+          })
+      );
+      if (!favorite) return await notFound(request);
       return NextResponse.json({
         ...favorite,
         variant: markVariant(favorite.variant, session.user.id),
@@ -135,34 +172,22 @@ export async function POST(request: Request) {
     }
 
     // Reject products that no longer exist or are another user's private product.
-    const findVisible = () =>
-      prisma.product.findFirst({
-        where: { id: productId, ...visibleProductsWhere({ userId: session.user.id }) },
-        select: { id: true },
-      });
-    if (!(await findVisible())) return await notFound(request);
-
-    // Add the favorite or increment its usage counter.
-    const favorite = await prisma.favorite.upsert({
-      where: {
-        userId_productId: {
-          userId: session.user.id,
-          productId,
-        },
-      },
-      update: {
-        usageCount: {
-          increment: 1,
-        },
-      },
-      create: {
-        userId: session.user.id,
-        productId,
-        usageCount: 1,
-      },
-      include: { product: productArgs },
-    });
-    if (!(await findVisible())) return await notFound(request);
+    const favorite = await writeStar(
+      (db) =>
+        db.product.findFirst({
+          where: { id: productId, ...visibleProductsWhere({ userId: session.user.id }) },
+          select: { id: true },
+        }),
+      // Add the favorite or increment its usage counter.
+      (tx) =>
+        tx.favorite.upsert({
+          where: { userId_productId: { userId: session.user.id, productId } },
+          update: { usageCount: { increment: 1 } },
+          create: { userId: session.user.id, productId, usageCount: 1 },
+          include: { product: productArgs },
+        })
+    );
+    if (!favorite) return await notFound(request);
 
     return NextResponse.json({ ...favorite, variant: null });
   } catch (error) {
