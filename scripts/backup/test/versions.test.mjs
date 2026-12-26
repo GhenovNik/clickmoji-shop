@@ -102,7 +102,9 @@ const nextSecond = () => new Promise((resolve) => setTimeout(resolve, 1100)); //
 
 // True once docker was asked to start the container of the dump, the last call before its end.
 const dumping = () =>
-  readDockerLog(sandbox).some(({ argv }) => argv[0] === 'start' && argv.at(-1).includes('-dump-'));
+  readDockerLog(sandbox).some(
+    ({ argv, target }) => argv[0] === 'start' && target?.includes('-dump-')
+  );
 
 async function waitFor(check, timeoutMs = 20_000) {
   const started = Date.now();
