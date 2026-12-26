@@ -5,6 +5,7 @@ import type { Prisma } from '@prisma/client';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { as, familyApi, openFamilyDatabase, request, url } from '@/test/family-harness';
+import { ownDatabase } from '@/test/own-database';
 import { applyCatalogCleanup } from './catalog-cleanup';
 
 vi.mock('@/lib/auth', async () => (await import('@/test/family-harness')).authMock);
@@ -19,22 +20,28 @@ type Answer = { status: number; body: any };
 // AC-4 of AGE-1980: two connections, each pair in both orders. The one that goes first is held at
 // its write, when it has all its locks and has decided; the other one starts only then.
 describe.skipIf(!url)('two writes that meet at a variant', () => {
+  const database = ownDatabase();
   let h: ReturnType<typeof openFamilyDatabase>;
   let gate: pg.Client;
+  /** The table whose writes are held, once the server has confirmed the trigger. */
+  let paused: string | null = null;
+  const pause = async (table: 'product_variants' | 'users', event: string) => {
+    await gate.query(`CREATE TRIGGER zz_pause BEFORE ${event} ON ${table}
+      FOR EACH ROW EXECUTE FUNCTION zz_pause()`);
+    paused = table;
+    await gate.query(`SELECT pg_advisory_lock(${PAUSE})`);
+  };
   beforeAll(async () => {
-    h = openFamilyDatabase();
+    h = openFamilyDatabase(await database.create());
     vi.stubEnv('OWN_VARIANTS_ENABLED', '1');
-    gate = new pg.Client({ connectionString: url });
+    gate = new pg.Client({ connectionString: process.env.DATABASE_URL });
     await gate.connect();
-    await gate.query(`CREATE OR REPLACE FUNCTION zz_pause() RETURNS trigger LANGUAGE plpgsql AS $$
+    await gate.query(`CREATE FUNCTION zz_pause() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN PERFORM pg_advisory_xact_lock_shared(${PAUSE}); RETURN coalesce(NEW, OLD); END $$`);
   });
-  afterAll(async () => {
-    await gate?.query('DROP FUNCTION zz_pause() CASCADE');
-    await gate?.end();
-    vi.unstubAllEnvs();
-    await h?.db.$disconnect();
-  });
+  afterAll(() =>
+    database.remove({ 'the gate': () => gate?.end(), 'the client': () => h?.db.$disconnect() })
+  );
   beforeEach(async () => {
     await h.seedPeople();
     await h.db.productVariant.create({
@@ -58,8 +65,8 @@ describe.skipIf(!url)('two writes that meet at a variant', () => {
   });
   afterEach(async () => {
     await gate.query('SELECT pg_advisory_unlock_all()');
-    await gate.query('DROP TRIGGER IF EXISTS zz_pause ON product_variants');
-    await gate.query('DROP TRIGGER IF EXISTS zz_pause ON users');
+    if (paused) await gate.query(`DROP TRIGGER zz_pause ON ${paused}`);
+    paused = null;
   });
 
   // ---- The two sides ----
@@ -138,9 +145,7 @@ describe.skipIf(!url)('two writes that meet at a variant', () => {
     first: () => Promise<A>,
     second: () => Promise<B>
   ): Promise<[A, B]> {
-    await gate.query(`CREATE TRIGGER zz_pause BEFORE INSERT OR UPDATE OR DELETE ON ${table}
-      FOR EACH ROW EXECUTE FUNCTION zz_pause()`);
-    await gate.query(`SELECT pg_advisory_lock(${PAUSE})`);
+    await pause(table, 'INSERT OR UPDATE OR DELETE');
     const one = first();
     one.catch(() => {});
     await waiting(1);
@@ -332,6 +337,32 @@ describe.skipIf(!url)('two writes that meet at a variant', () => {
     });
   });
 
+  // FR-5: a write that waits for its locks may wake up to another person than the one it began for.
+  it.each(WRITES)(
+    '%s is refused as unknown when the person becomes a guest before the locks',
+    async (write) => {
+      const held = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const holder = inTransaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM products WHERE id = 'apple' FOR UPDATE`;
+        held.resolve();
+        await release.promise;
+        await tx.user.update({ where: { id: 'anna' }, data: { isGuest: true } });
+      });
+      await Promise.race([held.promise, holder]);
+      const before = await h.db.productVariant.findMany({ orderBy: { id: 'asc' } });
+      const answer = OWN[write]();
+      try {
+        await waiting(1);
+      } finally {
+        release.resolve();
+        await holder;
+      }
+      expect(await answer).toEqual({ status: 404, body: { error: 'Product not found' } });
+      expect(await h.db.productVariant.findMany({ orderBy: { id: 'asc' } })).toEqual(before);
+    }
+  );
+
   describe('a refusal because of a lock', () => {
     it.each([
       'products',
@@ -365,10 +396,11 @@ describe.skipIf(!url)('two writes that meet at a variant', () => {
 
       // The other side holds an item of the variant and waits for the product. It began to wait
       // long ago, so PostgreSQL ends the deletion, which closes the circle: in its cascade.
-      await gate.query(`CREATE TRIGGER zz_pause BEFORE DELETE ON product_variants
-        FOR EACH ROW EXECUTE FUNCTION zz_pause()`);
-      await gate.query(`SELECT pg_advisory_lock(${PAUSE})`);
-      const other = await new pg.Pool({ connectionString: url, max: 1 }).connect();
+      await pause('product_variants', 'DELETE');
+      const other = await new pg.Pool({
+        connectionString: process.env.DATABASE_URL,
+        max: 1,
+      }).connect();
       try {
         await other.query('BEGIN');
         await other.query(`SELECT id FROM items WHERE id = 'item' FOR UPDATE`);

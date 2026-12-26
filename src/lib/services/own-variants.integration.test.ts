@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { as, openFamilyDatabase, request, url } from '@/test/family-harness';
+import { ownDatabase } from '@/test/own-database';
 
 /** What stands between the first decision and the transaction: the only place a test can step in. */
 const limiter = vi.hoisted(() => ({
@@ -29,15 +30,13 @@ type Options = { locale?: string; isGuest?: boolean };
 
 // AC-3, AC-6 and the limiter of AC-4 (AGE-1980) on real PostgreSQL, through the real routes.
 describe.skipIf(!url)('making, renaming and deleting an own variant', () => {
+  const database = ownDatabase();
   let h: ReturnType<typeof openFamilyDatabase>;
-  beforeAll(() => {
-    h = openFamilyDatabase();
+  beforeAll(async () => {
+    h = openFamilyDatabase(await database.create());
     vi.stubEnv('OWN_VARIANTS_ENABLED', '1');
   });
-  afterAll(async () => {
-    vi.unstubAllEnvs();
-    await h?.db.$disconnect();
-  });
+  afterAll(() => database.remove({ 'the client': () => h?.db.$disconnect() }));
   beforeEach(async () => {
     limiter.real = false;
     limiter.calls = [];

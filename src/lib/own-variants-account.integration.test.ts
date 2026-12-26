@@ -9,6 +9,7 @@ import {
   url,
   type State,
 } from '@/test/family-harness';
+import { ownDatabase } from '@/test/own-database';
 
 vi.mock('@/lib/auth', async () => (await import('@/test/family-harness')).authMock);
 vi.mock('@/lib/auth-security', async (original) =>
@@ -21,15 +22,13 @@ const SECRET = /антоновка|пирог|own-anna|secret-pie/i;
 
 // AC-7 of AGE-1980: the owner of own variants, who is also in a family, deletes the account.
 describe.skipIf(!url)('the deletion of a person with own variants', () => {
+  const database = ownDatabase();
   let h: ReturnType<typeof openFamilyDatabase>;
   let familyList: string;
-  beforeAll(() => {
-    h = openFamilyDatabase();
+  beforeAll(async () => {
+    h = openFamilyDatabase(await database.create());
   });
-  afterAll(async () => {
-    vi.unstubAllEnvs();
-    await h?.db.$disconnect();
-  });
+  afterAll(() => database.remove({ 'the client': () => h?.db.$disconnect() }));
 
   /** Anna is author and buyer in the family; boris has bought the shared variant there. */
   async function seed({ own }: { own: boolean }) {

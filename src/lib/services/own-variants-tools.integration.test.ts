@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openFamilyDatabase, url } from '@/test/family-harness';
+import { ownDatabase } from '@/test/own-database';
 import { applyCatalogCleanup, type CatalogCleanupPlan } from './catalog-cleanup';
 import { auditCatalogPrimaryImages } from './catalog-image-audit';
 import { applyCatalogImageRepairs, dryRunCatalogImageRepairs } from './catalog-image-repair';
@@ -21,14 +22,12 @@ const NAME = 'Тайная антоновка';
 
 // AC-5 of AGE-1980: the tools of the shared catalogue beside own variants of people.
 describe.skipIf(!url)('a tool of the catalogue beside own variants', () => {
+  const database = ownDatabase();
   let h: ReturnType<typeof openFamilyDatabase>;
-  beforeAll(() => {
-    h = openFamilyDatabase();
+  beforeAll(async () => {
+    h = openFamilyDatabase(await database.create());
   });
-  afterAll(async () => {
-    vi.unstubAllEnvs();
-    await h?.db.$disconnect();
-  });
+  afterAll(() => database.remove({ 'the client': () => h?.db.$disconnect() }));
 
   const insertOwn = (id: string, owner: string, productId: string, name: string) =>
     h.db.$executeRaw`
@@ -265,8 +264,10 @@ describe.skipIf(!url)('a tool of the catalogue beside own variants', () => {
       );
     };
     try {
-      target = (await script('db-target.ts', ['init'])).output.trim();
-      expect(target, 'PostgreSQL 17 tools must be in PATH').toMatch(/^cm-local-[a-zA-Z0-9]{6}$/);
+      const made = (await script('db-target.ts', ['init'])).output.trim();
+      expect(made, 'PostgreSQL 17 tools must be in PATH').toMatch(/^cm-local-[a-zA-Z0-9]{6}$/);
+      // Only now is it the name of a target that the program has made, and may be removed.
+      target = made;
       const migrations = join(root, 'prisma/migrations');
       const seed = join(work, 'seed.sql');
       writeFileSync(

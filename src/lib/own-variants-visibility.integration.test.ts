@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { as, makeFamily, makeList, openFamilyDatabase, request, url } from '@/test/family-harness';
+import { ownDatabase } from '@/test/own-database';
 import { newImportRequestId } from '@/lib/import-request';
 
 vi.mock('@/lib/auth', async () => (await import('@/test/family-harness')).authMock);
@@ -63,18 +64,16 @@ function variantsOf(value: unknown, found: Record<string, unknown>[] = []) {
 // AC-2 and AC-6 of AGE-1980 on real PostgreSQL, through the real routes.
 // The first test loads every route, which takes seconds on a busy computer.
 describe.skipIf(!url)('an own variant of a product', { timeout: 30_000 }, () => {
+  const database = ownDatabase();
   let h: ReturnType<typeof openFamilyDatabase>;
   let familyList: string;
 
-  beforeAll(() => {
-    h = openFamilyDatabase();
+  beforeAll(async () => {
+    h = openFamilyDatabase(await database.create());
     vi.stubEnv('OWN_VARIANTS_ENABLED', '1');
     for (const name of ['GOOGLE_GENAI_API_KEY', 'GEMINI_API_KEY']) vi.stubEnv(name, '');
   });
-  afterAll(async () => {
-    vi.unstubAllEnvs();
-    await h?.db.$disconnect();
-  });
+  afterAll(() => database.remove({ 'the client': () => h?.db.$disconnect() }));
 
   const row = async () =>
     (

@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { as, openFamilyDatabase, request, url } from '@/test/family-harness';
+import { ownDatabase } from '@/test/own-database';
 
 const limiter = vi.hoisted(() => ({ between: async (): Promise<void> => {} }));
 vi.mock('@/lib/auth', async () => (await import('@/test/family-harness')).authMock);
@@ -18,9 +19,10 @@ const NAME = 'Тайная антоновка';
 
 // AC-8 of AGE-1980: the switch, and the command that a rollback waits for.
 describe.skipIf(!url)('the switch of own variants', () => {
+  const database = ownDatabase();
   let h: ReturnType<typeof openFamilyDatabase>;
-  beforeAll(() => {
-    h = openFamilyDatabase();
+  beforeAll(async () => {
+    h = openFamilyDatabase(await database.create());
   });
   beforeEach(async () => {
     await h.seedPeople();
@@ -30,10 +32,7 @@ describe.skipIf(!url)('the switch of own variants', () => {
     limiter.between = async () => {};
     vi.restoreAllMocks();
   });
-  afterAll(async () => {
-    vi.unstubAllEnvs();
-    await h?.db.$disconnect();
-  });
+  afterAll(() => database.remove({ 'the client': () => h?.db.$disconnect() }));
 
   async function own(method: 'POST' | 'PATCH' | 'DELETE', productId = 'apple') {
     const { POST } = await import('@/app/api/products/[productId]/variants/route');
@@ -94,7 +93,7 @@ describe.skipIf(!url)('the switch of own variants', () => {
   });
 
   describe('npm run check:own-variants', () => {
-    const check = (args: string[], databaseUrl: string | undefined = url) =>
+    const check = (args: string[], databaseUrl = process.env.DATABASE_URL) =>
       new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
         const { DATABASE_URL: _, ...env } = process.env;
         execFile(
