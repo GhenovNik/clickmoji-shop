@@ -629,7 +629,8 @@ email.
 
 ### `GET /api/personal-emoji`
 
-The personal pictures (AGE-2098) are for signed-in people, not for guests (`403`, `GUEST_ACCOUNT`). No screen calls these routes yet.
+The personal pictures (AGE-2098) are for signed-in people, not for guests (`403`, `GUEST_ACCOUNT`). The window of a new item in a category calls them: its first request is `GET`, when a signed-in person opens it,
+and it shows nothing of the pictures while `enabled` is `false` and there is no draft.
 Every answer of theirs is `Cache-Control: private, no-store`, and a refusal
 has `code` and `error` in the language of the request; `401`, the hourly `429` and a malformed JSON body have `error` only.
 
@@ -667,6 +668,9 @@ has `code` and `error` in the language of the request; `401`, the hourly `429` a
 
 - The same body as the press whose answer was lost; works while the switch is off. **It never starts a call**
 - Response: as above. An `id` that no call has is refused exactly like a foreign one, `409` `personal_press_invalid`
+- That `409` proves nothing about the first request at any time: it may still reserve and be paid. A client must not take
+  it as «not received» and must not make a new `id` without an explicit action of the person; the same `id` with the same
+  request can always be sent again. A `running` once heard is not undone by a later `409`.
 
 ### `POST /api/personal-emoji/save`
 

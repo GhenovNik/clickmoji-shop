@@ -353,6 +353,13 @@ Paid picture calls (AGE-2098). No test calls a provider: Google is a fake everyw
   clone does not have it), and copies of the real backup. They need Docker and start one container each; run them one after the other:
   `CLICKMOJI_BACKUP_INTEGRATION=1 npx vitest run --no-file-parallelism src/lib/picture-budget-open.integration.test.ts src/lib/picture-budget-restore.integration.test.ts`.
 
+The screens of personal pictures: `src/components/products/PersonalPicture.test.tsx` without a server, and in a browser
+`tests/e2e/personal-pictures.spec.ts`. The browser suite builds the site, starts it with the switch as `1`, absent, `admin` and another
+value, and a fake Google; it needs a migrated disposable database, a **new one for each run**, because its pictures spend the month of that
+database:
+`PERSONAL_PICTURES_E2E_DATABASE_URL=<url> npx playwright test --config playwright.personal-pictures.config.ts`.
+`PERSONAL_PICTURES_E2E_SHOTS` and `PERSONAL_PICTURES_E2E_VIDEO` name folders for the screenshots and the recording.
+
 A test that mocks the database of a route takes the account of pictures from `src/test/fake-image-account.ts`.
 
 The queue reconciliation cases pass `--check-catalog` explicitly. A plain CLI preview

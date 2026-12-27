@@ -1011,14 +1011,28 @@ In every state the pictures that are there are shown to their owners, a draft of
 can be asked for, and each deletion takes its pictures along. Picture calls of the other routes do not depend on it, and neither do
 own variants (`OWN_VARIANTS_ENABLED`): each switch may be on without the other. The code needs no new `paid_ai_open` and no other setting.
 
-**It is absent in every deployment and stays so** until the screens (PR D2) are released and the curator says so. Then:
+**It is absent in every deployment and stays so** until the curator says so. The screens are in the window «Add your own item» of a category.
+Then:
 
 1. The production address serves a version that contains the merge of the personal pictures (PR D1) and of the screens.
 2. **Write down the row of the boundary below, before the setting is changed.**
 3. `admin` for Production in Vercel and a new deployment, because a deployment keeps the values it was built with. An administrator sees
    `"enabled": true` in `GET /api/personal-emoji`, and another account `false`. Any other answer means that the state is unknown.
-4. One live picture, saved, and `paid_ai_state "$OWNER_URL"` before and after it.
-5. `1` in the same way.
+4. Choosing a photo, **free**: on a real phone, an iPhone among them, open the form «By photo» and choose a photo from the
+   gallery and one from the camera, a HEIC one among them. **Do not press «Create»**: nothing is sent and nothing is paid.
+   The chosen photo is shown, or the window says why the file cannot be used (a file that is not JPEG, PNG or WebP, such as a
+   raw HEIC, is refused in the browser). No test did this on a real phone.
+5. One live picture, **paid, only on a separate word of the curator**, and every further one needs a word of its own. Save it,
+   and run `paid_ai_state "$OWNER_URL"` before and after it. Look at it on a phone:
+   - it shows the thing that was named, on a clean background, cut out, with no text, logo or packaging brand that was not asked for;
+   - **it has no face**, no eyes and no mouth: a picture of a product never has one. A face, or anything else of the above, stops here:
+     remove the value and write down the name that was typed;
+   - the product is in its category at once, and its card, the list and favorites show the same picture;
+   - another account gets an empty `404` for the address of the picture;
+   - the recorded cost grew by the cost of one picture, and the number of attempts left is one less.
+6. `1` in the same way.
+
+Setting `admin` or `1` reaches the boundary below. It is **still not reached**: nothing in the screens changes that.
 
 **The rollback is the switch, then a correction forward.** Remove the value and make a new deployment; an earlier deployment that was built with the
 value still has it, so it must not serve. This stops new personal pictures only. No row is changed or deleted by hand.
