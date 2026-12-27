@@ -461,6 +461,8 @@ describe('a press whose answer was lost', () => {
     await later(80_000);
     locked();
     expect(button(ru.create)).toBeDisabled();
+    // Nothing says that a picture is on its way.
+    expect(screen.queryByText(ru.drawingClose)).toBeNull();
     await later(20_000);
     released();
     expect(pressed()).toHaveLength(1);

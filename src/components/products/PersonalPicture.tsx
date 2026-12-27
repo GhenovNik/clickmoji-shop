@@ -252,7 +252,10 @@ export function PersonalPicturePanel({
       />
       <div className="min-w-0 wrap-anywhere">
         <p>{progress}</p>
-        <p className="mt-1 text-gray-600">{t('drawingClose')}</p>
+        {/* Not after a lost answer: there may be no picture to wait for. */}
+        {(press.phase === 'sending' || press.why === 'running') && (
+          <p className="mt-1 text-gray-600">{t('drawingClose')}</p>
+        )}
       </div>
     </div>
   );
