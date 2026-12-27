@@ -385,7 +385,7 @@ export default function ImportListModal({
   // windows use a row per action, leaving room for the input above them.
   const form = cn('modal-form', !place && '@min-[18rem]:overflow-hidden');
   const footer = cn(
-    'flex gap-3 @max-[18rem]:flex-wrap @max-[18rem]:[&>button]:basis-auto @max-[18rem]:[&>button]:p-2',
+    'flex gap-3 @max-[18rem]:flex-wrap @max-[18rem]:[&>button]:basis-auto @max-[18rem]:[&>button]:p-1 @max-[18rem]:[&>button]:flex-wrap @max-[18rem]:[&>button]:gap-1',
     place
       ? 'flex-wrap [&>button]:basis-auto'
       : '@min-[18rem]:sticky @min-[18rem]:wrap-normal @min-[18rem]:[&>button]:min-w-auto'
@@ -400,7 +400,7 @@ export default function ImportListModal({
       className="@container max-w-2xl modal-panel-large-text"
     >
       <div className="modal-header flex justify-between items-center">
-        <h2 className="text-2xl @max-[18rem]:text-[24px] font-bold text-gray-900">
+        <h2 className="text-2xl @max-[18rem]:text-base font-bold text-gray-900">
           {t('importModal.title')}
         </h2>
         <button
@@ -408,7 +408,7 @@ export default function ImportListModal({
           disabled={isImporting}
           aria-label={tCommon('close')}
           // The area of a finger; the margins give back the room, so the sign and the header stay.
-          className="-my-1.5 -mr-[15px] flex h-11 w-11 shrink-0 items-center justify-center text-gray-400 hover:text-gray-600 text-2xl leading-none"
+          className="-my-1.5 -mr-[15px] flex h-11 w-11 @max-[18rem]:w-[44px] shrink-0 items-center justify-center text-gray-400 hover:text-gray-600 text-2xl leading-none"
         >
           ×
         </button>

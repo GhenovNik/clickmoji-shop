@@ -1216,6 +1216,40 @@ test('«⋯» covers nothing at any text size', async ({ page, db, shopper, shop
   ).toBeVisible();
 });
 
+// Include soft hyphens in the range: the browser paints a hyphen as an extra
+// rect at the end of the line, unlike a forced break from overflow-wrap.
+const labelProblems = (labels: Locator) =>
+  labels.evaluateAll((elements) => {
+    const problems: string[] = [];
+    const range = document.createRange();
+    for (const element of elements) {
+      if (element.matches('h1, h2, .modal-footer button')) {
+        const body =
+          element.closest('[role="dialog"]')?.querySelector('.modal-body') ?? document.body;
+        const size = getComputedStyle(element).fontSize;
+        const base = getComputedStyle(body).fontSize;
+        if (parseFloat(size) < parseFloat(base))
+          problems.push(`${element.textContent}: ${size} < ${base}`);
+      }
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const node = walker.currentNode as Text;
+        for (const { 0: word, index } of node.data.matchAll(/[\p{L}\u00ad]+/gu)) {
+          range.setStart(node, index);
+          range.setEnd(node, index + word.length);
+          const rects = [...range.getClientRects()];
+          for (let i = 1; i < rects.length; i++) {
+            const end = rects[i - 1];
+            if (Math.abs(rects[i].top - end.top) < 1) continue;
+            const hyphen = i > 1 && Math.abs(rects[i - 2].top - end.top) < 1 && end.width > 0;
+            if (!hyphen) problems.push(`${word} split without a hyphen`);
+          }
+        }
+      }
+    }
+    return problems;
+  });
+
 // A star (or the remove button in favourites) straddles its own corner, never another
 // tile. Measuring just the grid tracks misses pictures and labels spilling out of a button.
 const gridLayout = (cards: Locator) =>
@@ -1305,10 +1339,16 @@ for (const locale of ['ru', 'en', 'es'] as const) {
         await cards.first().evaluate((card) => card.scrollIntoView({ block: 'center' }));
         await shoot(page, label);
       };
+      const checkDialog = async (panel: Locator, name: string) => {
+        await expect(panel.locator('h2')).toBeVisible();
+        await expect(panel.locator('.modal-footer button').first()).toBeVisible();
+        const labels = panel.locator('h2, button:visible');
+        expect.soft(await labelProblems(labels), `${state}-${name}`).toEqual([]);
+      };
       const heading = async (title: string, name: string) => {
         const h2 = dialog(page, title).getByRole('heading', { name: title });
         await expect(h2).toBeVisible();
-        expect.soft(await scraps(h2), `${state}-${name}`).toEqual([]);
+        await checkDialog(dialog(page, title), name);
         await h2.evaluate((node) => node.scrollIntoView({ block: 'nearest' }));
         await shoot(page, `${state}-${name}`);
         await page.keyboard.press('Escape');
@@ -1321,7 +1361,9 @@ for (const locale of ['ru', 'en', 'es'] as const) {
       await expect
         .soft(button(page.locator('header'), t.nav.logout), state)
         .toBeInViewport({ ratio: 1 });
-      await press(page.getByRole('button', { name: t.catalog.products.addOwn }));
+      const addProduct = page.getByRole('button', { name: t.catalog.products.addOwn });
+      expect.soft(await labelProblems(addProduct), `${state}-add-own`).toEqual([]);
+      await press(addProduct);
       await heading(t.catalog.addProduct.title, 'add-product');
       await tile(page, shop.grapes).locator('.card-actions').press('Enter');
       await press(button(page.getByRole('dialog'), t.catalog.ownVariants.addVariant));
@@ -1330,6 +1372,10 @@ for (const locale of ['ru', 'en', 'es'] as const) {
       await visit('/categories/favorites');
       const remove = page.getByTitle(t.catalog.shared.removeFavorite);
       await expect(remove).toHaveCount(products.length);
+      const favoritesTitle = page.getByRole('heading', { name: t.catalog.favoritesPage.title });
+      await expect(favoritesTitle).toBeVisible();
+      expect.soft(await labelProblems(favoritesTitle), `${state}-favorites`).toEqual([]);
+      if (scale === 200) await shoot(page, `${state}-favorites-title`);
       await checkGrid('favorites', remove.locator('..').locator('button:first-child'));
 
       await visit(`/lists/${shopper.listId}`);
@@ -1341,6 +1387,7 @@ for (const locale of ['ru', 'en', 'es'] as const) {
       await shoot(page, `${state}-import`);
       // Measure before any click can scroll a missing action back into view.
       const checkButtons = async (action: string) => {
+        await checkDialog(panel, action);
         const bounds = await boxOf(panel);
         for (const text of [labels.cancel, action]) {
           const box = await boxOf(button(footer, text));

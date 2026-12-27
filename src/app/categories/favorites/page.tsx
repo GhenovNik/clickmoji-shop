@@ -70,7 +70,7 @@ function FavoritesPageContent() {
             className="mx-auto mb-2 size-14 fill-yellow-400 text-yellow-500"
             aria-hidden="true"
           />
-          <h1 className="text-4xl @max-[15rem]:text-[length:16cqi] font-bold mb-2 text-gray-900">
+          <h1 className="text-4xl @max-[15rem]:text-base font-bold mb-2 text-gray-900">
             {t('favoritesPage.title')}
           </h1>
           <p className="text-gray-700">{t('favoritesPage.subtitle')}</p>
