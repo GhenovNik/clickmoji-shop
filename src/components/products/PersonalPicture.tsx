@@ -29,7 +29,7 @@ const errorText = 'text-sm text-red-700';
 export function PersonalPictureEntry({ onOpen }: { onOpen: () => void }) {
   const t = useTranslations('catalog.personalPicture');
   const info = usePersonalPicture((state) => state.info);
-  const failed = usePersonalPicture((state) => state.infoFailed);
+  const failed = usePersonalPicture((state) => state.infoFailed && state.offered);
   const press = usePersonalPicture((state) => state.press);
   const load = usePersonalPicture((state) => state.load);
   const drawing = !!press && press.phase !== 'unconfirmed';

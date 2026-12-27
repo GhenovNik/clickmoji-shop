@@ -40,6 +40,11 @@ type Form = {
 type State = {
   info: PictureInfo | null;
   infoFailed: boolean;
+  /**
+   * An answer of this account has had pictures to offer: the switch was on, or a draft was there. Until
+   * then a failed request says nothing, so a site without them looks as it did (FR-19).
+   */
+  offered: boolean;
   form: Form;
   preparing: boolean;
   /** The person went back from the draft to the two forms. */
@@ -82,6 +87,7 @@ const emptyForm = (): Form => ({ mode: 'text', name: '', hint: '', photo: null }
 const initial = (): State => ({
   info: null,
   infoFailed: false,
+  offered: false,
   form: emptyForm(),
   preparing: false,
   editing: false,
@@ -252,6 +258,7 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
       const kept = get().info?.draft ?? null;
       set({
         infoFailed: false,
+        offered: get().offered || info.enabled || !!info.draft,
         // A save without an answer keeps its draft on the screen, to be repeated.
         info:
           !info.draft && kept && kept.token === get().unsavedToken

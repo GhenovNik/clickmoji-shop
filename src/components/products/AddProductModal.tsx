@@ -59,7 +59,13 @@ export default function AddProductModal({
   // Whether this window shows anything of them, the way into them included. Without it the window
   // is laid out as it always was.
   const pictureOffered = usePersonalPicture(
-    (state) => !!(state.press || state.infoFailed || state.info?.enabled || state.info?.draft)
+    (state) =>
+      !!(
+        state.press ||
+        (state.infoFailed && state.offered) ||
+        state.info?.enabled ||
+        state.info?.draft
+      )
   );
   const savingPicture = usePersonalPicture((state) => state.saving);
   const [productName, setProductName] = useState('');

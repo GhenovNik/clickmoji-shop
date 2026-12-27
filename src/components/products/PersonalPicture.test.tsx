@@ -197,12 +197,28 @@ describe('the way into the pictures', () => {
     );
   });
 
-  it('says that the pictures could not be checked when the server answers with a failure', async () => {
+  const fails = () =>
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => json({ code: 'personal_request_failed' }, 500))
     );
+
+  it('leaves the window as it was after a failure, when nothing has offered pictures yet', async () => {
+    fails();
     open();
+    await act(async () => undefined);
+    await waitFor(() => expect(usePersonalPicture.getState().infoFailed).toBe(true));
+    expect(screen.queryByText(ru.loadFailed)).toBeNull();
+    expect(button(ru.retry)).toBeNull();
+    expect(screen.getByRole('dialog')).not.toHaveClass('modal-panel-large-text');
+  });
+
+  it('says that the pictures could not be checked once an earlier answer offered them', async () => {
+    const window_ = open();
+    await screen.findByRole('button', { name: ru.entry });
+    window_.close();
+    fails();
+    window_.reopen();
     expect(await screen.findByText(ru.loadFailed)).toBeVisible();
     expect(button(ru.retry)).toBeVisible();
   });
