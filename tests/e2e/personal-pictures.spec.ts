@@ -848,6 +848,8 @@ test('states that need an answer the server rarely gives', async ({ page, google
   );
   await nameField(page).fill('Мёд');
   await button(dialog(page), words.create).click();
+  // The draft that the server still has comes back after the refusal and changes the view.
+  await expect(button(dialog(page), words.save)).toBeVisible();
   await state('26-signed-out', words.errors.signed_out);
   expect(google.asked).toBeGreaterThan(0);
 });
