@@ -28,6 +28,11 @@ import { readConfirmation, readDraftName } from '@/lib/services/product-creation
 // body (400, 413), owner (404).
 
 type Ids = { productId: string };
+const PICTURE_REFUSALS = {
+  expired: 'api.ownProducts.pictureExpired',
+  replaced: 'api.ownProducts.pictureReplaced',
+  gone: 'api.ownProducts.pictureGone',
+} as const;
 type Handled = (userId: string) => Promise<Response>;
 
 async function answered(
@@ -116,10 +121,19 @@ async function readEdit(
   });
   if (!parsed.ok) return parsed.response;
   const { updatedAt, name: typed, categoryId, removeImage, confirmation } = parsed.body;
+  const { pictureToken } = parsed.body;
 
   const version = typeof updatedAt === 'string' ? new Date(updatedAt) : null;
   if (!version || Number.isNaN(version.getTime()) || version.toISOString() !== updatedAt) {
     return refuse(t('api.products.invalidRequest'));
+  }
+  if (pictureToken !== undefined) {
+    // A picture is put alone: with any other change there would be two decisions in one answer.
+    const others = [typed, categoryId, removeImage, confirmation];
+    if (typeof pictureToken !== 'string' || others.some((value) => value !== undefined)) {
+      return refuse(t('api.products.invalidRequest'));
+    }
+    return { updatedAt: version, pictureToken, locale };
   }
   if (typed === undefined && categoryId === undefined && removeImage === undefined) {
     return refuse(t('api.products.invalidRequest'));
@@ -193,6 +207,14 @@ export const answerOwnProductEdit = (request: Request, { productId }: Ids) =>
             productId,
             cards: outcome.cards,
             canReject: outcome.canReject,
+          },
+          { status: 409 }
+        );
+      case 'picture-unavailable':
+        return NextResponse.json(
+          {
+            code: 'PICTURE_NOT_AVAILABLE',
+            error: t(PICTURE_REFUSALS[outcome.reason]),
           },
           { status: 409 }
         );

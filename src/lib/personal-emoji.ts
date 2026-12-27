@@ -149,6 +149,49 @@ export async function outcomeOfPress(
 const lostState = (finishedAt: Date | null) =>
   finishedAt && finishedAt.getTime() + DRAFT_LIFE_MS <= Date.now() ? 'expired' : 'replaced';
 
+type Draft =
+  | { state: 'ready'; attemptId: string }
+  /** The token was saved already. */
+  | { state: 'used' | 'replaced' | 'expired' | 'unknown' };
+
+/**
+ * Locks the attempt of a token and then its draft, in this order everywhere, and tells whether the
+ * draft of this person may be put on a product. A save and a replacement ask the same.
+ */
+export async function lockDraft(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  token: string
+): Promise<Draft> {
+  if (!TOKEN.test(token)) return { state: 'unknown' };
+  const [attempt] = await tx.$queryRaw<
+    Array<{ id: string; finishedAt: Date | null; savedAt: Date | null }>
+  >`
+    SELECT id, "finishedAt", "savedAt" FROM personal_emoji_attempts
+    WHERE token = ${token} AND "userId" = ${userId} FOR UPDATE`;
+  if (!attempt) return { state: 'unknown' };
+  if (attempt.savedAt) return { state: 'used' };
+  const [draft] = await tx.$queryRaw<Array<{ expired: boolean }>>`
+    SELECT "expiresAt" <= ${new Date()} AS expired FROM personal_emoji_drafts
+    WHERE token = ${token} AND "userId" = ${userId} FOR UPDATE`;
+  if (!draft) return { state: lostState(attempt.finishedAt) };
+  return draft.expired ? { state: 'expired' } : { state: 'ready', attemptId: attempt.id };
+}
+
+/** The bytes of a locked draft become the picture of a product that has none. */
+export async function moveDraft(tx: Prisma.TransactionClient, token: string, productId: string) {
+  await tx.$executeRaw`
+    INSERT INTO personal_emojis (token, "userId", "productId", bytes, "createdAt")
+    SELECT token, "userId", ${productId}, bytes, ${new Date()} FROM personal_emoji_drafts
+    WHERE token = ${token}`;
+}
+
+/** The draft that was put on a product is over. */
+export async function markSaved(tx: Prisma.TransactionClient, token: string, attemptId: string) {
+  await tx.personalEmojiDraft.delete({ where: { token }, select: { token: true } });
+  await tx.personalEmojiAttempt.update({ where: { id: attemptId }, data: { savedAt: new Date() } });
+}
+
 type SavedProduct = Prisma.ProductGetPayload<typeof CREATED_PRODUCT>;
 export type SaveResult =
   | { status: 'saved' | 'already_saved'; product: SavedProduct }
@@ -183,24 +226,15 @@ export async function savePersonalPicture({
       // The private products of this person, also when it is an administrator.
       await lockProductCreation(tx, { id: userId, role: 'USER' });
 
-      const [attempt] = await tx.$queryRaw<
-        Array<{ id: string; finishedAt: Date | null; savedAt: Date | null }>
-      >`
-        SELECT id, "finishedAt", "savedAt" FROM personal_emoji_attempts
-        WHERE token = ${token} AND "userId" = ${userId} FOR UPDATE`;
-      if (!attempt) return { status: 'unknown' };
-      if (attempt.savedAt) {
+      const draft = await lockDraft(tx, userId, token);
+      if (draft.state === 'used') {
         const product = await tx.product.findFirst({
           where: { createdById: userId, personalEmoji: { token } },
           ...CREATED_PRODUCT,
         });
         return product ? { status: 'already_saved', product } : { status: 'gone' };
       }
-      const [draft] = await tx.$queryRaw<Array<{ expired: boolean }>>`
-        SELECT "expiresAt" <= ${new Date()} AS expired FROM personal_emoji_drafts
-        WHERE token = ${token} AND "userId" = ${userId} FOR UPDATE`;
-      if (!draft) return { status: lostState(attempt.finishedAt) };
-      if (draft.expired) return { status: 'expired' };
+      if (draft.state !== 'ready') return { status: draft.state };
 
       if (!(await tx.category.count({ where: { id: categoryId } }))) {
         return { status: 'no_category' };
@@ -243,15 +277,8 @@ export async function savePersonalPicture({
         },
         ...CREATED_PRODUCT,
       });
-      await tx.$executeRaw`
-        INSERT INTO personal_emojis (token, "userId", "productId", bytes, "createdAt")
-        SELECT token, "userId", ${product.id}, bytes, ${new Date()} FROM personal_emoji_drafts
-        WHERE token = ${token}`;
-      await tx.personalEmojiDraft.delete({ where: { token }, select: { token: true } });
-      await tx.personalEmojiAttempt.update({
-        where: { id: attempt.id },
-        data: { savedAt: new Date() },
-      });
+      await moveDraft(tx, token, product.id);
+      await markSaved(tx, token, draft.attemptId);
       return { status: 'saved', product };
     },
     { isolationLevel: 'ReadCommitted', maxWait: 5_000, timeout: 10_000 }

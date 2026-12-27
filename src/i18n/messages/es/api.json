@@ -211,7 +211,10 @@
     "loadFailed": "No se pudieron cargar tus productos",
     "saveFailed": "No se pudo guardar el producto",
     "deleteFailed": "No se pudo eliminar el producto",
-    "noCategory": "Esta categoría ya no existe"
+    "noCategory": "Esta categoría ya no existe",
+    "pictureExpired": "Esta imagen ha caducado. Crea una nueva.",
+    "pictureReplaced": "Una imagen más reciente ha sustituido a esta.",
+    "pictureGone": "Esta imagen ya no está. Crea una nueva."
   },
   "ownVariants": {
     "busy": "No se ha podido hacer ahora, inténtalo de nuevo.",
@@ -236,6 +239,7 @@
     "saved": "El producto se ha guardado.",
     "alreadySaved": "Este producto ya está guardado.",
     "saveFailed": "No se pudo guardar el producto. Tu borrador sigue aquí, inténtalo de nuevo.",
-    "requestFailed": "Algo ha salido mal. Inténtalo de nuevo un poco más tarde."
+    "requestFailed": "Algo ha salido mal. Inténtalo de nuevo un poco más tarde.",
+    "productGone": "Este producto ya no existe."
   }
 }

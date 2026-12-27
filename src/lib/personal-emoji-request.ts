@@ -10,13 +10,15 @@ export type PersonalEmojiPress = {
   /** The lowercase hexadecimal SHA-256 of everything that was sent, the id included. */
   digest: string;
   categoryId: string;
+  /** The own product whose picture this press is for (AGE-2090); absent for a new product. */
+  productId?: string;
 } & ({ form: 'text'; name: string } | { form: 'photo'; hint: string; photo: Buffer });
 
 // Lower case only: an id has one writing, for the digest and for the row.
 const PRESS_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const FIELDS = {
-  text: ['id', 'form', 'categoryId', 'name'],
-  photo: ['id', 'form', 'categoryId', 'photo', 'hint'],
+  text: ['id', 'form', 'categoryId', 'name', 'productId'],
+  photo: ['id', 'form', 'categoryId', 'photo', 'hint', 'productId'],
 } as const;
 
 /**
@@ -54,6 +56,10 @@ export async function readPersonalEmojiPress(
   const categoryId = text('categoryId');
   if (!callId || !PRESS_ID.test(callId)) return 'invalid';
   if (!categoryId || !CATEGORY_ID_PATTERN.test(categoryId)) return 'invalid';
+  const productId = text('productId');
+  if (fields.has('productId') && !(productId && CATEGORY_ID_PATTERN.test(productId))) {
+    return 'invalid';
+  }
 
   // A list as JSON keeps the ends of its values apart, so two different requests never look the same.
   // The id is in it, so the digests of two presses say nothing about each other (FR-12).
@@ -66,6 +72,8 @@ export async function readPersonalEmojiPress(
           categoryId,
           words,
           photo && createHash('sha256').update(photo).digest('hex'),
+          // Last and only when sent: without it the digest is what it was, byte for byte.
+          ...(productId === undefined ? [] : [productId]),
         ])
       )
       .digest('hex');
@@ -74,7 +82,7 @@ export async function readPersonalEmojiPress(
     const sent = text('name');
     const name = readDraftName(sent);
     if (sent === undefined || !name) return 'invalid-name';
-    return { form, callId, categoryId, name, digest: digestOf(sent, null) };
+    return { form, callId, categoryId, productId, name, digest: digestOf(sent, null) };
   }
   const file = fields.get('photo');
   if (!file || typeof file === 'string') return 'invalid';
@@ -83,5 +91,5 @@ export async function readPersonalEmojiPress(
   const hint = (sent ?? '').replace(/\s+/g, ' ').trim();
   if (hint.length > AI_INPUT_LIMITS.MAX_PRODUCT_NAME_LENGTH) return 'invalid-name';
   const photo = Buffer.from(await file.arrayBuffer());
-  return { form, callId, categoryId, hint, photo, digest: digestOf(sent, photo) };
+  return { form, callId, categoryId, productId, hint, photo, digest: digestOf(sent, photo) };
 }

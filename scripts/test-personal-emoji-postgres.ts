@@ -32,6 +32,7 @@ await withDisposablePostgres(
               'src/lib/personal-emoji-early.integration.test.ts',
               'src/lib/personal-emoji-saved.integration.test.ts',
               'src/lib/personal-emoji-tools.integration.test.ts',
+              'src/lib/personal-emoji-replace.integration.test.ts',
             ]),
         ...rest,
       ],
