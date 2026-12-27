@@ -71,7 +71,7 @@ export default function UserMenu() {
 
   // The links give way when the row is too long for the screen, "Sign out" does not.
   return (
-    <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+    <div className="flex min-w-0 flex-wrap sm:flex-nowrap items-center justify-end gap-x-2 sm:gap-3">
       <LanguageSwitcher />
       {isAdmin && (
         <Link
@@ -100,7 +100,7 @@ export default function UserMenu() {
         onClick={() => signOut({ callbackUrl: '/' })}
         // The area of a finger. It grows into the gap on the left only: on the right is the margin of
         // the page, and in landscape the notch.
-        className="-ml-2 min-h-11 min-w-11 shrink-0 pl-2 text-right text-xs sm:text-sm text-red-600 hover:text-red-700 transition-colors whitespace-nowrap"
+        className="-ml-2 min-h-[44px] min-w-11 shrink-0 pl-2 text-right text-xs sm:text-sm text-red-600 hover:text-red-700 transition-colors whitespace-nowrap"
       >
         {t('nav.logout')}
       </button>

@@ -157,8 +157,8 @@ export default function OwnVariantForm({
       closeDisabled={!!busy}
       className="modal-panel-large-text max-w-md"
     >
-      <div className="modal-header">
-        <h2 className="text-2xl font-bold text-gray-900">{title}</h2>
+      <div className="modal-header @container">
+        <h2 className="text-2xl @max-[15rem]:text-[24px] font-bold text-gray-900">{title}</h2>
       </div>
       <form onSubmit={handleSubmit} className="modal-form">
         <ModalBody>

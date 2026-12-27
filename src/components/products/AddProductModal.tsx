@@ -268,8 +268,10 @@ export default function AddProductModal({
       closeDisabled={!!busy}
       className={cn('max-w-md', onPickParent && 'modal-panel-large-text')}
     >
-      <div className="modal-header flex justify-between items-center">
-        <h2 className="text-2xl font-bold text-gray-900">{t('addProduct.title')}</h2>
+      <div className="modal-header @container flex justify-between items-center px-[24px]">
+        <h2 className="text-2xl @max-[15rem]:text-[24px] font-bold text-gray-900">
+          {t('addProduct.title')}
+        </h2>
         <button
           onClick={handleClose}
           disabled={!!busy}
