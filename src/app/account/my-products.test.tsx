@@ -143,6 +143,8 @@ describe('the row of the account page', () => {
     reads = () => new Promise<Response>((resolve) => (release = () => resolve(listAnswer())));
     open();
     expect((await rowButton()).textContent).toBe(texts.title);
+    // The row can be on the screen before its read is sent: there is nothing to release yet.
+    await waitFor(() => expect(listReads()).toBe(1));
     release();
     await waitFor(async () => expect((await rowButton()).textContent).toContain('2 products'));
   });
