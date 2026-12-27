@@ -46,7 +46,7 @@ export function PictureTextControls({
           onClick={() => (reading ? onCancel() : input.current?.click())}
           className={cn(
             'flex min-h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-lg border-2 border-indigo-200 bg-indigo-50 px-3 text-sm font-semibold text-indigo-800 transition-colors hover:bg-indigo-100 disabled:opacity-50',
-            wraps && 'basis-40'
+            wraps && 'basis-40 @max-[18rem]:flex-wrap @max-[18rem]:p-1'
           )}
         >
           {reading ? (

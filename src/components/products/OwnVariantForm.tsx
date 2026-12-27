@@ -155,13 +155,15 @@ export default function OwnVariantForm({
       label={title}
       onClose={onClose}
       closeDisabled={!!busy}
-      className="modal-panel-large-text max-w-md"
+      className="modal-panel-large-text @container max-w-md"
     >
-      <div className="modal-header">
-        <h2 className="text-2xl font-bold text-gray-900">{title}</h2>
+      <div className="modal-header @container">
+        <h2 className="text-2xl @max-[15rem]:text-base @min-[15rem]:hyphens-none font-bold text-gray-900">
+          {title}
+        </h2>
       </div>
       <form onSubmit={handleSubmit} className="modal-form">
-        <ModalBody>
+        <ModalBody className="@max-[18rem]:min-h-[160px]">
           {/* With large text the name goes under the picture, to have room for its words. */}
           <div className="mb-4 flex flex-wrap items-center gap-3">
             <ProductImage
@@ -274,7 +276,10 @@ export default function OwnVariantForm({
           )}
         </ModalBody>
         <ModalFooter>
-          <div ref={footer} className="flex flex-col-reverse gap-3 sm:flex-row">
+          <div
+            ref={footer}
+            className="flex flex-col-reverse gap-3 sm:flex-row @max-[18rem]:[&>button]:p-2"
+          >
             <button type="button" onClick={onClose} disabled={!!busy} className={secondaryButton}>
               {saved ? t('ownVariants.done') : tCommon('cancel')}
             </button>

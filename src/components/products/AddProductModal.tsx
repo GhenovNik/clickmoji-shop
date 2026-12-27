@@ -268,14 +268,16 @@ export default function AddProductModal({
       closeDisabled={!!busy}
       className={cn('max-w-md', onPickParent && 'modal-panel-large-text')}
     >
-      <div className="modal-header flex justify-between items-center">
-        <h2 className="text-2xl font-bold text-gray-900">{t('addProduct.title')}</h2>
+      <div className="modal-header @container flex justify-between items-center px-[24px]">
+        <h2 className="text-2xl @max-[15rem]:text-base font-bold text-gray-900">
+          {t('addProduct.title')}
+        </h2>
         <button
           onClick={handleClose}
           disabled={!!busy}
           aria-label={tCommon('close')}
           // The area of a finger; the margins give back the room, so the sign and the header stay.
-          className="-my-1.5 -mr-[15px] flex h-11 w-11 shrink-0 items-center justify-center text-gray-400 hover:text-gray-600 text-2xl leading-none"
+          className="-my-1.5 -mr-[15px] flex h-11 w-11 @max-[15rem]:w-[44px] shrink-0 items-center justify-center text-gray-400 hover:text-gray-600 text-2xl leading-none"
         >
           ×
         </button>

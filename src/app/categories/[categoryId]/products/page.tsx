@@ -118,8 +118,8 @@ function ProductsPageContent() {
     familyTarget?.canAdd === false && (isAuthenticated || familyTarget.refusal !== 'guest');
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-6 pb-32">
-      <div className="max-w-4xl mx-auto">
+    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-6 px-[min(1.5rem,24px)] pb-32">
+      <div className="@container max-w-4xl mx-auto">
         <div className="text-center mb-6">
           {/* One line: the small category icon sits beside the single-name heading. */}
           <h1
@@ -156,7 +156,7 @@ function ProductsPageContent() {
             <button
               ref={addOwnButton}
               onClick={openModalFromTrigger(() => setIsModalOpen(true))}
-              className="mt-4 bg-gradient-to-r from-purple-500 to-indigo-600 hover:from-purple-600 hover:to-indigo-700 text-white px-6 py-2 rounded-lg font-semibold transition-all flex items-center gap-2 mx-auto"
+              className="mt-4 bg-gradient-to-r from-purple-500 to-indigo-600 hover:from-purple-600 hover:to-indigo-700 text-white px-6 py-2 rounded-lg font-semibold transition-all flex items-center gap-2 mx-auto @max-[15rem]:flex-col @max-[15rem]:px-2 @max-[15rem]:wrap-anywhere"
             >
               <span className="text-xl">+</span>
               <span>{t('products.addOwn')}</span>
@@ -178,7 +178,7 @@ function ProductsPageContent() {
         <div
           ref={grid}
           data-testid="products-grid"
-          className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 md:gap-4"
+          className="grid grid-cols-3 @max-[15rem]:grid-cols-2 @max-[14rem]:grid-cols-1 md:grid-cols-4 lg:grid-cols-5 gap-3 md:gap-4"
         >
           {view === 'loading'
             ? Array.from({ length: 12 }).map((_, i) => <ProductCardSkeleton key={i} />)
