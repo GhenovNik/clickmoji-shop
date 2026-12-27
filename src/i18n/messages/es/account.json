@@ -159,6 +159,6 @@
     "notPut": "No se puso la imagen. Inténtalo otra vez.",
     "unknownPicture": "No sabemos si se puso la imagen.",
     "pictureConflict": "El producto se cambió en otra pestaña. Mira las dos imágenes y pulsa otra vez.",
-    "pairChanged": "Las imágenes han cambiado. Míralas y confirma otra vez."
+    "pairChanged": "El producto o la imagen han cambiado. Vuelve a revisarlo y confirma."
   }
 }

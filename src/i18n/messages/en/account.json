@@ -159,6 +159,6 @@
     "notPut": "The picture was not set. Try again.",
     "unknownPicture": "We do not know whether the picture was set.",
     "pictureConflict": "The product was changed in another tab. Look at both pictures and press again.",
-    "pairChanged": "The pictures have changed. Look at them and confirm again."
+    "pairChanged": "The product or the picture has changed. Look again and confirm."
   }
 }
