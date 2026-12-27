@@ -19,6 +19,7 @@ import {
   renderBatchMarkdown,
   snapshotFromInput,
   UsPlanError,
+  withIssuedWording,
   type OtherSource,
 } from './lib/emoji-us-batches';
 
@@ -98,11 +99,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     },
   ];
 
-  const batches = planUsBatches(file, snapshot, others);
-  for (const line of describePlan(batches)) console.log(line);
+  const planned = planUsBatches(file, snapshot, others);
+  for (const line of describePlan(planned)) console.log(line);
   // A fresh inventory after the first import holds some of these products already: they are planned
   // as updates bound to their ids, the rest as creates (AGE-1465 #19).
-  const cells = batches.flatMap((batch) => batch.items);
+  const cells = planned.flatMap((batch) => batch.items);
   const updates = cells.filter((item) => item.action === 'update-image').length;
   console.log(
     `already imported (update-image, bound by id): ${updates}; to create: ${cells.length - updates}`
@@ -135,6 +136,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       `${registryPath}: missing issued US IDs: ${missingUs.map(({ batch }) => batch).join(', ')}; restore the registry before rebuilding`
     );
   }
+  const batches = withIssuedWording(planned, usRegistry);
   const changed = changedUsBatches(committed, batches, usRegistry);
   if (changed.length > 0) {
     throw new UsPlanError(

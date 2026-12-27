@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { format, resolveConfig } from 'prettier';
+import { OBJECT_ONLY_LINE } from '../src/lib/prompts/emoji-generation';
 import { assertStagedWrite } from './lib/staged-write';
 
 // Builds the emoji batches for the operator (AGE-1465 item 1): docs/emoji-batches/candidates.json
@@ -118,6 +119,8 @@ export type PlannedBatch = {
   items: Candidate[];
   // Cells of a frozen batch whose picture is replaced by a text batch: "text-001#3".
   supersededBy?: Map<number, string>;
+  // The sheet was issued before OBJECT_ONLY_LINE and keeps the text it was issued with.
+  former?: boolean;
 };
 
 // Frozen batches first (as generated), then text-free batches, then text batches. A labelled
@@ -185,28 +188,39 @@ export const CATEGORY_RULE_TWO_OR_THREE =
 export const CATEGORY_RULE_EXACTLY_THREE =
   'Category cells: Compose exactly three of the most recognizable items of the same group, in one single composition, with the same lighting and simplification as the other cells.';
 
+// The one place of the former wording: a sheet already issued (`former`) is rendered without the
+// line that forbids faces, every new sheet with it. A face is only for the avatar of a profile.
 const style = (
-  categoryRule: string
+  categoryRule: string,
+  former: boolean
 ) => `Style: One object viewed from the front at a slight angle, filling 70–80% of the cell; simplified smooth forms, 3–5 saturated colors, soft upper-left light and one soft highlight. No texture, pores, fibres, grains or photographic reflections; no outlines or background shadows. Labels are flat, single-color, with up to two large words. Recognizable at 32px.
-${categoryRule}
+${categoryRule}${former ? '' : `\n${OBJECT_ONLY_LINE}`}
 NOT photorealistic, NOT a cartoon sticker: no thick dark outlines. NO shadows or drop shadows. NO grid lines, cell borders, frames or dividers. NO captions under the icons.
 Every icon is centered in its own cell with generous white space around it; no icon touches or crosses its cell edge.`;
 
 // A text-free picture serves every language.
-export function universalPrompt(items: Candidate[], categoryRule = CATEGORY_RULE_TWO_OR_THREE) {
+export function universalPrompt(
+  items: Candidate[],
+  categoryRule = CATEGORY_RULE_TWO_OR_THREE,
+  former = false
+) {
   return `Create ONE square image: a 3×3 grid of separate product emoji on a pure white background (#FFFFFF).
 
-${style(categoryRule)}${emptyCells(items)}
+${style(categoryRule, former)}${emptyCells(items)}
 NO text at all: no letters, words, numbers or logos anywhere, not even on packaging.
 
 Cells, left to right, top to bottom:
 ${cells(items, (item) => `«${item.name}»`)}`;
 }
 
-export function textPrompt(items: Candidate[], categoryRule = CATEGORY_RULE_TWO_OR_THREE) {
+export function textPrompt(
+  items: Candidate[],
+  categoryRule = CATEGORY_RULE_TWO_OR_THREE,
+  former = false
+) {
   return `Create ONE square image: a 3×3 grid of separate product emoji on a pure white background (#FFFFFF).
 
-${style(categoryRule)}${emptyCells(items)}
+${style(categoryRule, former)}${emptyCells(items)}
 Each product is shown in its typical packaging with ONE short label in Russian, exactly the quoted word(s) below, large, spelled correctly. No other text, no brand names.
 
 Cells, left to right, top to bottom (label in quotes):
@@ -240,7 +254,7 @@ ${rows.join('\n')}`;
 
 // Exported so that scripts/emoji-us-batches.ts writes the same markdown layout (AGE-1465 US expansion).
 export function batchMarkdown(batch: PlannedBatch) {
-  const { id, kind, items, supersededBy } = batch;
+  const { id, kind, items, supersededBy, former } = batch;
   if (kind === 'text') {
     return `# ${id} — с надписями (две версии)
 
@@ -253,7 +267,7 @@ ${table(items)}
 ## Русская версия
 
 \`\`\`text
-${textPrompt(items)}
+${textPrompt(items, undefined, former)}
 \`\`\`
 
 ## Английская версия (в том же чате)
@@ -274,7 +288,7 @@ ${table(items, supersededBy)}
 ## Промпт
 
 \`\`\`text
-${universalPrompt(items)}
+${universalPrompt(items, undefined, former)}
 \`\`\`
 `;
 }
@@ -282,8 +296,10 @@ ${universalPrompt(items)}
 export async function main(dir = DIR, formatMarkdown = format) {
   const file = JSON.parse(readFileSync(join(dir, 'candidates.json'), 'utf8')) as CandidatesFile;
   const snapshot = JSON.parse(readFileSync(join(dir, SNAPSHOT), 'utf8')) as Snapshot;
-  const batches = planBatches(collectCandidates(file, snapshot));
-  assertHistoricalIds(batches);
+  const planned = planBatches(collectCandidates(file, snapshot));
+  assertHistoricalIds(planned);
+  // Every ID this generator may write is already issued (HISTORICAL_LAST).
+  const batches = planned.map((batch) => ({ ...batch, former: true }));
 
   const batchDir = join(dir, 'batches');
 
