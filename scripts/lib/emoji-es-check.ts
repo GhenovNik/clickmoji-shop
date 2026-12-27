@@ -1,12 +1,15 @@
 import { createHash } from 'node:crypto';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { sliceSheet } from '../../src/lib/services/emoji-batch-import';
@@ -19,7 +22,9 @@ import { checkPicture, flattenForOcr } from './emoji-acceptance';
 import { visionOcrRecognizer, type PictureLayout } from './emoji-acceptance-ocr';
 
 export const sha = (image: Buffer) => createHash('sha256').update(image).digest('hex');
-const threshold = 0.9;
+// Pilot minimum 0.9704. The highest of 3,796 wrong within-sheet pairs was 0.9008;
+// 0.91 keeps even the two similar spice jars apart (see GENERATION.md).
+const threshold = 0.91;
 const side = 64;
 
 // Same physical positions and gap policy as readBatchImages(kind: 'text'). Keep holes for QC.
@@ -91,7 +96,7 @@ type Pair = { row: Checked; en: Buffer; es: Buffer | null };
 async function comparisons(dir: string, pairs: Pair[]) {
   mkdirSync(dir);
   for (let i = 0; i < pairs.length; i += 9) {
-    const layers: sharp.OverlayOptions[] = [];
+    const layers: { input: Buffer; top: number; left: number }[] = [];
     for (const [j, { row, en, es }] of pairs.slice(i, i + 9).entries()) {
       const left = (j % 3) * 528;
       const top = Math.floor(j / 3) * 296;
@@ -110,12 +115,8 @@ async function comparisons(dir: string, pairs: Pair[]) {
   }
 }
 
-async function inspect(pairs: Pair[], dir: string, language: 'en' | 'es') {
+async function inspect(pairs: Pair[], language: 'en' | 'es') {
   const pictures = new Map<string, PictureLayout>();
-  const recognize = visionOcrRecognizer({
-    workDir: join(dir, language),
-    layout: { language, pictures },
-  });
   const items = [];
   const pixels = new Map<string, Buffer>();
   for (const pair of pairs) {
@@ -129,11 +130,18 @@ async function inspect(pairs: Pair[], dir: string, language: 'en' | 'es') {
       .toBuffer();
     items.push({ ref, png });
   }
-  return { texts: await recognize(items), pictures, pixels };
+  const workDir = mkdtempSync(join(tmpdir(), `es-layout-${language}-`));
+  try {
+    const recognize = visionOcrRecognizer({ workDir, layout: { language, pictures } });
+    return { texts: await recognize(items), pictures, pixels };
+  } finally {
+    rmSync(workDir, { recursive: true, force: true });
+  }
 }
 
 export async function check(dir: string, sheets: EsSheet[]) {
   const out = join(dir, 'check');
+  if (existsSync(out) && !lstatSync(out).isDirectory()) throw new Error('Invalid check directory');
   mkdirSync(out, { recursive: true });
   const run = mkdtempSync(join(out, 'run-'));
   const pairs: Pair[] = [];
@@ -160,8 +168,8 @@ export async function check(dir: string, sheets: EsSheet[]) {
       pairs.push({ row, en: original, es: es[i] });
     }
   }
-  const spanish = await inspect(pairs, run, 'es');
-  const english = await inspect(pairs, run, 'en');
+  const spanish = await inspect(pairs, 'es');
+  const english = await inspect(pairs, 'en');
   for (const { row, es } of pairs) {
     if (!es) {
       row.reasons = ['empty'];
