@@ -80,11 +80,11 @@ are $0.25 and $1.50 for Lite, $1.50 and $7.50 for Nano Banana 3 and for Nano Ban
 A personal picture always reserves 1,975,536 micro-USD: 6,304 input tokens and 65,536 output tokens at the price of images.
 The photo allowance is one constant (`REFERENCE_TOKEN_BOUND`) for the packaging photo and for the photo of a person.
 
-A personal picture has prompts of its own, `emoji-personal-text-v1` and `emoji-personal-photo-v1`. They are
+A personal picture has prompts of its own, `emoji-personal-text-v2` and `emoji-personal-photo-v2`. They are
 in `src/lib/prompts/personal-emoji.ts` and were chosen in trials against the catalogue. The prompt for a name is in the language of the
 request (RU, EN, ES), asks for a short name on a package and for none on loose goods; the prompt for a photo is one, in English. The language
 is no part of a press: the same `id` in another language gets the same outcome. The name or the hint stands on one line as one JSON string that is
-called data, with control characters as spaces. The longest prompt is 1,992 tokens of our bound (RU; EN 1,576, ES 1,723, photo 1,882) of the
+called data, with control characters as spaces. The longest prompt is 2,073 tokens of our bound (RU; EN 1,657, ES 1,804, photo 1,963) of the
 4,064 that are reserved, and below the 2,000 characters that may be sent. A photo is checked as an own photo of an account is, turned upright and
 re-encoded without metadata as a JPEG inside 1024 px; only these bytes go to Google and neither they nor the hint are kept. The
 answer goes through the present removal of the background and becomes a WebP of 512 px and at most 300 KB. An equal card of the
@@ -188,12 +188,17 @@ classification.
 
 ### Prompt variants and metadata
 
-`src/lib/prompts/emoji-generation.ts` includes a branded prompt (`emoji-brand-v1`) for distinctive colors, shape and large lettering. The ordinary template has two variants of the two white-field
-lines. The Google path renders `emoji-image-v1` (unchanged: `lots of white padding` and `isolated
-on pure white background (#FFFFFF)`); the OpenAI path renders `emoji-image-v1-transparent`, which
+`src/lib/prompts/emoji-generation.ts` includes a branded prompt (`emoji-brand-v2`) for distinctive colors, shape and large lettering. The ordinary template has two variants of the two white-field
+lines. The Google path renders `emoji-image-v2` (`lots of white padding` and `isolated
+on pure white background (#FFFFFF)`); the OpenAI path renders `emoji-image-v2-transparent`, which
 replaces both lines with `generous transparent padding, no background colour or fill` and `isolated
 on a fully transparent background`. `promptVersion` and `cacheKey` follow the variant actually used;
 the upload path is unchanged.
+
+Every prompt for a picture of a product, a personal one too, has one line (`OBJECT_ONLY_LINE`) that forbids a face, limbs and
+a character look: only the avatar of a profile may have a face. It came with version 2 of all five. With a name of 120 and a
+description of 500 characters the longest prompt is 2,609 tokens of our bound (ordinary), 2,645 (transparent) or 2,799 (branded)
+of the 4,064.
 
 ## Comparing image providers
 
@@ -326,8 +331,8 @@ against the branch SHA recorded in the log manifest.
 
 Emoji icons are generated in a flat, clean, vector-like style. The emoji prompt is centralized in
 `src/lib/prompts/emoji-generation.ts` and versioned: `EMOJI_GENERATION_PROMPT_VERSION`
-(`emoji-image-v1`) for Google and `EMOJI_GENERATION_TRANSPARENT_PROMPT_VERSION`
-(`emoji-image-v1-transparent`) for OpenAI. See "Prompt variants and metadata" above.
+(`emoji-image-v2`) for Google and `EMOJI_GENERATION_TRANSPARENT_PROMPT_VERSION`
+(`emoji-image-v2-transparent`) for OpenAI. See "Prompt variants and metadata" above.
 
 Text automation prompts use `AI_PRODUCTS_PROMPT_VERSION` from
 `src/lib/services/ai-products.ts`. AI responses include prompt metadata where it is useful for
@@ -820,7 +825,7 @@ Emoji generation exposes a deterministic cache key:
 getEmojiGenerationCacheKey(productName, description);
 ```
 
-The key includes the prompt version actually used — `emoji-image-v1` on the Google branch,
-`emoji-image-v1-transparent` on the OpenAI one — plus the normalized product name and the normalized
+The key includes the prompt version actually used — `emoji-image-v2` on the Google branch,
+`emoji-image-v2-transparent` on the OpenAI one — plus the normalized product name and the normalized
 description. The project does not persist generated image cache entries yet, but responses include
 `cacheKey` and `promptVersion` so a durable cache can be added without changing route contracts.

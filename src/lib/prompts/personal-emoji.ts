@@ -1,16 +1,18 @@
 import type { Locale } from '@/i18n/config';
+import { OBJECT_ONLY_LINE } from './emoji-generation';
 
 // The prompts of a person's own picture (AGE-2098), by a name or by a photo. They were chosen in trials
-// against the catalogue, so the words are taken over as they were. Only the line with the name or the
-// hint is ours: what the person wrote is one JSON string there, so it cannot end its line and become an
-// instruction. A test holds every other line.
+// against the catalogue, so the words are taken over as they were. Two lines are ours. One forbids a
+// face. The other has the name or the hint: what the person wrote is one JSON string there, so it cannot
+// end its line and become an instruction. A test holds every other line.
 
-export const PERSONAL_TEXT_PROMPT_VERSION = 'emoji-personal-text-v1';
-export const PERSONAL_PHOTO_PROMPT_VERSION = 'emoji-personal-photo-v1';
+export const PERSONAL_TEXT_PROMPT_VERSION = 'emoji-personal-text-v2';
+export const PERSONAL_PHOTO_PROMPT_VERSION = 'emoji-personal-photo-v2';
 export type PersonalPromptVersion =
   typeof PERSONAL_TEXT_PROMPT_VERSION | typeof PERSONAL_PHOTO_PROMPT_VERSION;
 
-const style = `Classic iOS-style food emoji, recognizable at 32 px. One compact illustration, seen from the front and slightly above so the top and a little of one side are visible. Simplified smooth rounded forms, 3-5 saturated colors. Soft volume from subtle gradients across each surface, upper-left light, one soft highlight. Define edges with a thin darker shade of the adjacent color. No black outline, white rim, sticker border, cast shadow, photo texture, reflections or scenery.
+const style = `${OBJECT_ONLY_LINE}
+Classic iOS-style food emoji, recognizable at 32 px. One compact illustration, seen from the front and slightly above so the top and a little of one side are visible. Simplified smooth rounded forms, 3-5 saturated colors. Soft volume from subtle gradients across each surface, upper-left light, one soft highlight. Define edges with a thin darker shade of the adjacent color. No black outline, white rim, sticker border, cast shadow, photo texture, reflections or scenery.
 Center the entire silhouette on pure white (#FFFFFF). Its longest dimension spans 84% of the square, with 8% clear space at both ends. No cropping, frame, caption or repeated objects.`;
 
 const text: Record<Locale, string> = {
