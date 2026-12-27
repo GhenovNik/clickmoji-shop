@@ -17,7 +17,7 @@ import { OwnProductsReadError, useOwnProducts } from '@/hooks/useOwnProducts';
 import { localizedName } from '@/lib/catalog-name';
 import type { Locale } from '@/i18n/config';
 import { shownName, type OwnProduct } from '@/lib/own-product';
-import { eraseDraft, readDraft } from '@/lib/own-product-draft';
+import { eraseDraftOfOthers, readDraft } from '@/lib/own-product-draft';
 import { productImageUrl } from '@/lib/product-image';
 
 const comparable = (text: string) => text.toLocaleLowerCase().replaceAll('ё', 'е');
@@ -43,6 +43,9 @@ export default function MyProductsSheet({
     return kept?.accountId === accountId ? kept : null;
   });
 
+  // A draft of another account is of no use here, and would keep this one from being written.
+  useEffect(() => eraseDraftOfOthers(accountId), [accountId]);
+
   const products = data?.products ?? [];
   const found = products.filter((product) =>
     [product.name, product.nameEn, product.nameEs ?? ''].some((name) =>
@@ -66,12 +69,14 @@ export default function MyProductsSheet({
 
   // What the list tells about the product of the form, once it is read anew.
   const otherAccount = !!data && data.accountId !== accountId;
+  const seenAccount = data?.accountId;
   const vanished = !!editing && !!data && !isFetching && !error && !product && !busy;
   const { leave } = editor;
   useEffect(() => {
-    if (otherAccount) eraseDraft();
+    // Of the former account only: what the seen one has typed stays.
+    if (otherAccount && seenAccount) eraseDraftOfOthers(seenAccount);
     if (editing && (otherAccount || vanished)) leave(otherAccount ? null : 'gone');
-  }, [editing, otherAccount, vanished, leave]);
+  }, [editing, otherAccount, seenAccount, vanished, leave]);
 
   useEffect(() => {
     if (editing || !focusId) return;

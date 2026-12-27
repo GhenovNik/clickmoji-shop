@@ -25,7 +25,7 @@ import {
 import type { AccountProfile } from '@/components/account/account-profile';
 import { Avatar } from '@/components/ui/Avatar';
 import { openModalFromTrigger } from '@/components/ui/Modal';
-import { eraseDraft, readDraft } from '@/lib/own-product-draft';
+import { readDraft, revokeDrafts } from '@/lib/own-product-draft';
 import { cn } from '@/lib/utils';
 import { useFamilySwitch } from '@/providers/FamilySwitch';
 import { useRefreshSession } from '@/providers/SessionRefresh';
@@ -145,7 +145,7 @@ export default function AccountPage() {
   async function handleDeleted() {
     setSheet(null);
     setAccountDeleted(true);
-    eraseDraft();
+    revokeDrafts();
     accountWasDeleted = true;
     try {
       await signOut({ redirect: false });
@@ -350,7 +350,8 @@ export default function AccountPage() {
       {hasFamily && !profile.isGuest && sheet === 'family' && <FamilySheet onClose={closeSheet} />}
       {sheet === 'share' && <ShareSheet onClose={closeSheet} />}
       {!profile.isGuest && sheet === 'products' && (
-        <MyProductsSheet accountId={profile.id} onClose={closeSheet} />
+        // Another account is another form: nothing of the former one is waited for.
+        <MyProductsSheet key={profile.id} accountId={profile.id} onClose={closeSheet} />
       )}
       {!profile.isGuest && sheet === 'avatar' && (
         <AvatarSheet

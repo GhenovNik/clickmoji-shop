@@ -52,6 +52,26 @@ export const hasEveryValue = (
   (categoryId === undefined || product.categoryId === categoryId) &&
   (!removeImage || !product.hasPicture);
 
+const isText = (value: unknown): value is string => typeof value === 'string';
+
+/** A version as the server writes it, so that two of them can be compared. */
+const isVersion = (value: unknown) =>
+  isText(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString() === value;
+
+/** A product of an answer that the screen can rely on. */
+export function isOwnProduct(value: unknown): value is OwnProduct {
+  const product = value as OwnProduct | null;
+  return (
+    !!product &&
+    [product.id, product.name, product.nameEn, product.categoryId].every(isText) &&
+    (product.nameEs === null || isText(product.nameEs)) &&
+    isText(product.category?.name) &&
+    isText(product.category?.nameEn) &&
+    typeof product.hasPicture === 'boolean' &&
+    isVersion(product.updatedAt)
+  );
+}
+
 /** What a read of the list told after a write whose outcome is not known (FR-16). */
 export type OwnProductsRead =
   { status: 'read'; accountId: string; products: OwnProduct[] } | { status: 'unknown' };

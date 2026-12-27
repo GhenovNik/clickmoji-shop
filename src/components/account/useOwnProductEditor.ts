@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocale } from 'next-intl';
 import {
@@ -16,13 +16,22 @@ import {
   readOwnProducts,
   type OwnProductAnswer,
 } from '@/lib/own-product-client';
-import { eraseDraft, keepDraft, type OwnProductDraft } from '@/lib/own-product-draft';
+import {
+  eraseDraft,
+  isRevoked,
+  keepDraft,
+  newFormInstance,
+  type FormInstance,
+  type OwnProductDraft,
+} from '@/lib/own-product-draft';
 import { cardId, type ProductCard } from '@/lib/product-card';
 import { changedBy, queryKeys } from '@/lib/query-keys';
 import { refreshQueryCache } from '@/lib/refresh-query-cache';
 
 /** The form of one product: what stands in its fields and what they showed before the typing. */
-export type Editing = Omit<OwnProductDraft, 'accountId'> & { confirm: 'picture' | 'delete' | null };
+export type Editing = Omit<OwnProductDraft, 'accountId' | 'instance'> & {
+  confirm: 'picture' | 'delete' | null;
+};
 
 type Sent = { change: OwnProductChange; updatedAt: string } | null;
 
@@ -53,30 +62,65 @@ export function useOwnProductEditor({
 }) {
   const locale = useLocale();
   const client = useQueryClient();
-  const [editing, setEditing] = useState<Editing | null>(
-    draft && { ...draft, confirm: null as Editing['confirm'] }
-  );
+  const [editing, setEditing] = useState<Editing | null>(() => {
+    if (!draft) return null;
+    const { productId, name, categoryId, base } = draft;
+    return { productId, name, categoryId, base, confirm: null };
+  });
   const [message, setMessage] = useState<EditorMessage | null>(null);
   const [busy, setBusy] = useState(false);
-  const pending = useRef(false);
+  // The form of now. Every line after an `await` asks whether it is still the one that sent.
+  const [first] = useState(() => (draft ? newFormInstance() : null));
+  const instance = useRef<FormInstance | null>(first);
+  const pending = useRef<FormInstance | null>(null);
+  const mounted = useRef(true);
   // The answer comes after renders, so it reads the form of now and not the one of the press.
   const form = useRef(editing);
   form.current = editing;
+
+  useEffect(() => {
+    mounted.current = true;
+    // A form that opens a kept draft is the one that writes it from now on.
+    if (draft && first && instance.current === first) {
+      const { accountId: owner, productId, name, categoryId, base } = draft;
+      keepDraft({ accountId: owner, productId, name, categoryId, base }, first);
+    }
+    return () => {
+      mounted.current = false;
+    };
+  }, [draft, first]);
 
   const update = (next: Editing | null) => {
     form.current = next;
     setEditing(next);
   };
 
+  /** What the person does in a form after all forms were ended makes it a new one. */
+  const renewed = () => {
+    if (instance.current && isRevoked(instance.current)) instance.current = newFormInstance();
+    return instance.current;
+  };
+
   /** Written at once: nothing tells a page that the sign-in is about to replace it. */
   const remember = ({ productId, name, categoryId, base }: Editing) => {
-    if (name === base.name && categoryId === base.categoryId) eraseDraft();
-    else keepDraft({ accountId, productId, name, categoryId, base });
+    const mine = instance.current;
+    if (!mine) return;
+    if (name === base.name && categoryId === base.categoryId) {
+      eraseDraft({ accountId, productId, instance: mine });
+    } else keepDraft({ accountId, productId, name, categoryId, base }, mine);
+  };
+
+  /** One form ends and another starts: nothing of the former one is waited for. */
+  const replace = (next: FormInstance | null) => {
+    instance.current = next;
+    pending.current = null;
+    setBusy(false);
   };
 
   const open = (product: OwnProduct) => {
     const name = shownName(product, locale);
     const { id: productId, categoryId, updatedAt } = product;
+    replace(newFormInstance());
     setMessage(null);
     update({
       productId,
@@ -89,7 +133,9 @@ export function useOwnProductEditor({
 
   const leave = (notice: Left['notice']) => {
     const productId = form.current?.productId;
-    eraseDraft();
+    const mine = instance.current;
+    if (productId && mine) eraseDraft({ accountId, productId, instance: mine });
+    replace(null);
     setMessage(null);
     update(null);
     if (productId) onLeft({ notice, productId });
@@ -98,6 +144,7 @@ export function useOwnProductEditor({
   const type = (values: Partial<Pick<Editing, 'name' | 'categoryId'>>) => {
     if (!form.current) return;
     const next = { ...form.current, ...values };
+    renewed();
     remember(next);
     update(next);
     // The cards answer one name; the other messages answer one press.
@@ -153,11 +200,12 @@ export function useOwnProductEditor({
     setMessage(next);
   };
 
-  async function check(sent: Sent) {
+  async function check(sent: Sent, live: () => boolean) {
     const productId = form.current?.productId;
     if (!productId) return;
     tell({ kind: 'unknown', sent, checking: true }, sent);
     const read = await readOwnProducts();
+    if (!live()) return;
     const result = reconcile(
       read.status === 'read' ? read : { status: 'unknown' },
       accountId,
@@ -187,7 +235,8 @@ export function useOwnProductEditor({
     }
   }
 
-  async function handle(answer: OwnProductAnswer, sent: Sent, name?: string) {
+  /** `live` was asked right before: the answer belongs to the form of now. */
+  async function handle(answer: OwnProductAnswer, sent: Sent, live: () => boolean, name?: string) {
     switch (answer.kind) {
       case 'done':
         return written(answer.product, sent);
@@ -212,36 +261,39 @@ export function useOwnProductEditor({
       case 'reconcile':
         // What was shown may be stale now, whatever the read will tell.
         refresh();
-        return check(sent);
+        return check(sent, live);
     }
   }
 
-  /** One request at a time: a second press while one runs sends nothing. */
-  const run = async (action: () => Promise<void>) => {
-    if (pending.current) return;
-    pending.current = true;
+  /** One request at a time of one form: a second press while one runs sends nothing. */
+  const run = async (action: (live: () => boolean) => Promise<void>) => {
+    const mine = renewed();
+    if (!mine || pending.current === mine) return;
+    pending.current = mine;
     setBusy(true);
     try {
-      await action();
+      await action(() => mounted.current && instance.current === mine && !isRevoked(mine));
     } finally {
-      pending.current = false;
-      setBusy(false);
+      if (pending.current === mine) {
+        pending.current = null;
+        setBusy(false);
+      }
     }
   };
 
   const send = (change: OwnProductChange, rejected?: ProductCard[]) =>
-    run(async () => {
+    run(async (live) => {
       const current = form.current;
       if (!current) return;
       const sent = { change, updatedAt: current.base.updatedAt };
       setMessage(null);
-      const answer = await editOwnProduct(current.productId, {
+      const answer = await editOwnProduct(accountId, current.productId, {
         ...change,
         updatedAt: sent.updatedAt,
         ...(change.name !== undefined &&
           rejected && { confirmation: { name: change.name, rejected: rejected.map(cardId) } }),
       });
-      await handle(answer, sent, change.name);
+      if (live()) await handle(answer, sent, live, change.name);
     });
 
   /** The fields that differ from what they showed; null when there is nothing to save. */
@@ -272,13 +324,14 @@ export function useOwnProductEditor({
     },
     removePicture: () => void send({ removeImage: true }),
     remove: () =>
-      void run(async () => {
+      void run(async (live) => {
         const current = form.current;
         if (!current) return;
         setMessage(null);
-        await handle(await deleteOwnProduct(current.productId), null);
+        const answer = await deleteOwnProduct(accountId, current.productId);
+        if (live()) await handle(answer, null, live);
       }),
-    checkAgain: (sent: Sent) => void run(() => check(sent)),
+    checkAgain: (sent: Sent) => void run((live) => check(sent, live)),
   };
 }
 

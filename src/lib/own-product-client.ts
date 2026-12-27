@@ -1,5 +1,11 @@
 // The requests of «My products» and the meaning of each answer (AGE-2090, FR-12 and FR-16).
-import type { OwnProduct, OwnProductChange, OwnProductsRead } from '@/lib/own-product';
+import {
+  isOwnProduct,
+  type OwnProduct,
+  type OwnProductChange,
+  type OwnProductsRead,
+} from '@/lib/own-product';
+import { provenChange, provenChoice, provenDone, type SentWrite } from '@/lib/own-product-answer';
 import type { ProductCard } from '@/lib/product-card';
 
 export type OwnProductAnswer =
@@ -21,32 +27,15 @@ export type OwnProductEdit = OwnProductChange & {
 
 const isText = (value: unknown): value is string => typeof value === 'string';
 
-function isOwnProduct(value: unknown): value is OwnProduct {
-  const product = value as OwnProduct | null;
-  return (
-    !!product &&
-    [product.id, product.name, product.nameEn, product.categoryId, product.updatedAt].every(
-      isText
-    ) &&
-    isText(product.category?.name) &&
-    isText(product.category?.nameEn) &&
-    typeof product.hasPicture === 'boolean'
-  );
-}
-
 /** The refusals that a press of «again» can pass: nothing was wrong with what was sent. */
 const TRY_AGAIN = new Set(['PRODUCT_BUSY', 'PRODUCT_SEARCH_FAILED']);
 
-async function send(
-  productId: string,
-  method: 'PATCH' | 'DELETE',
-  body?: OwnProductEdit
-): Promise<OwnProductAnswer> {
+async function send(sent: SentWrite, body?: OwnProductEdit): Promise<OwnProductAnswer> {
   let response: Response;
   let data: Record<string, unknown> | null;
   try {
-    response = await fetch(`/api/account/products/${encodeURIComponent(productId)}`, {
-      method,
+    response = await fetch(`/api/account/products/${encodeURIComponent(sent.productId)}`, {
+      method: body ? 'PATCH' : 'DELETE',
       ...(body && {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -58,23 +47,15 @@ async function send(
   }
   const { status } = response;
   if (status === 200) {
-    if (method === 'DELETE') {
-      return data?.success === true ? { kind: 'done', product: null } : { kind: 'reconcile' };
-    }
-    return isOwnProduct(data?.product)
-      ? { kind: 'done', product: data.product }
-      : { kind: 'reconcile' };
+    const done = provenDone(sent, data);
+    return done ? { kind: 'done', ...done } : { kind: 'reconcile' };
   }
   if (status === 401) return { kind: 'signed-out' };
-  if (status === 409 && data?.code === 'PRODUCT_CHANGED' && isOwnProduct(data.product)) {
-    return { kind: 'changed', product: data.product };
-  }
-  if (status === 409 && data?.code === 'PRODUCT_CHOICE_REQUIRED' && Array.isArray(data.cards)) {
-    return {
-      kind: 'choice',
-      cards: data.cards as ProductCard[],
-      canReject: data.canReject === true,
-    };
+  if (status === 409) {
+    const product = data?.code === 'PRODUCT_CHANGED' && provenChange(sent, data);
+    if (product) return { kind: 'changed', product };
+    const choice = data?.code === 'PRODUCT_CHOICE_REQUIRED' && provenChoice(sent, data);
+    return choice ? { kind: 'choice', ...choice } : { kind: 'reconcile' };
   }
   const message = data?.error;
   const code = isText(data?.code) ? data.code : '';
@@ -90,10 +71,11 @@ async function send(
   };
 }
 
-export const editOwnProduct = (productId: string, edit: OwnProductEdit) =>
-  send(productId, 'PATCH', edit);
+export const editOwnProduct = (accountId: string, productId: string, edit: OwnProductEdit) =>
+  send({ accountId, productId, edit }, edit);
 
-export const deleteOwnProduct = (productId: string) => send(productId, 'DELETE');
+export const deleteOwnProduct = (accountId: string, productId: string) =>
+  send({ accountId, productId, edit: null });
 
 export async function readOwnProducts(): Promise<OwnProductsRead | { status: 'signed-out' }> {
   try {
@@ -101,10 +83,14 @@ export async function readOwnProducts(): Promise<OwnProductsRead | { status: 'si
     if (response.status === 401) return { status: 'signed-out' };
     if (!response.ok) return { status: 'unknown' };
     const data = (await response.json()) as { accountId?: unknown; products?: unknown } | null;
-    return isText(data?.accountId) &&
-      Array.isArray(data.products) &&
-      data.products.every(isOwnProduct)
-      ? { status: 'read', accountId: data.accountId, products: data.products }
+    const { accountId, products } = data ?? {};
+    // Two rows of one product would be two answers to one question.
+    return isText(accountId) &&
+      accountId !== '' &&
+      Array.isArray(products) &&
+      products.every(isOwnProduct) &&
+      new Set(products.map(({ id }) => id)).size === products.length
+      ? { status: 'read', accountId, products }
       : { status: 'unknown' };
   } catch {
     return { status: 'unknown' };

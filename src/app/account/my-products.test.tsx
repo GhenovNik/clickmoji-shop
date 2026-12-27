@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { focusManager } from '@tanstack/react-query';
 import { NextIntlClientProvider } from 'next-intl';
 import type { Locale } from '@/i18n/config';
 import { messages } from '@/i18n/messages';
 import type { OwnProduct } from '@/lib/own-product';
-import { readDraft } from '@/lib/own-product-draft';
+import { readDraft, revokeDrafts } from '@/lib/own-product-draft';
 import { WithQueryClient } from '@/test/with-query-client';
 
 // AC-16 of AGE-2090: every state of «My products», one case for each row of FR-12, and what the
@@ -87,7 +88,7 @@ beforeEach(() => {
       if (url === '/api/categories') return Response.json(CATEGORIES);
       return Response.json({
         user: {
-          id: 'u1',
+          id: accountId,
           email: 'user@example.com',
           name: 'Alice',
           role: 'USER',
@@ -133,7 +134,7 @@ const press = (name: string) => fireEvent.click(button(name));
 const alerts = () => screen.queryAllByRole('alert').map((one) => one.textContent);
 const saved = (values: Partial<OwnProduct>) => () => {
   stored = stored.map((one) => (one.id === 'p1' ? { ...one, ...values, updatedAt: LATER } : one));
-  return Response.json({ product: stored[0] });
+  return Response.json({ accountId, product: stored[0] });
 };
 
 describe('the row of the account page', () => {
@@ -251,7 +252,17 @@ describe('a change', () => {
     [true, texts.similar],
   ])('shows the card of a name that is taken or similar (may reject: %s)', async (can, text) => {
     writes = [
-      json({ code: 'PRODUCT_CHOICE_REQUIRED', error: 'x', cards: [card], canReject: can }, 409),
+      json(
+        {
+          code: 'PRODUCT_CHOICE_REQUIRED',
+          error: 'x',
+          accountId: 'u1',
+          productId: 'p1',
+          cards: [card],
+          canReject: can,
+        },
+        409
+      ),
       saved({ name: 'Apples', nameEn: 'Apples' }),
     ];
     await openProduct();
@@ -275,7 +286,7 @@ describe('a change', () => {
       updatedAt: LATER,
     });
     writes = [
-      json({ code: 'PRODUCT_CHANGED', error: 'x', product: now }, 409),
+      json({ code: 'PRODUCT_CHANGED', error: 'x', accountId: 'u1', product: now }, 409),
       saved({ name: 'Tea', nameEn: 'Tea' }),
     ];
     await openProduct();
@@ -400,7 +411,7 @@ describe('the picture and the deletion', () => {
     writes = [
       () => {
         stored = [{ ...stored[0] }, { ...stored[1], hasPicture: false, updatedAt: LATER }];
-        return Response.json({ product: stored[1] });
+        return Response.json({ accountId, product: stored[1] });
       },
     ];
     await openProduct('Peanut');
@@ -417,7 +428,7 @@ describe('the picture and the deletion', () => {
     writes = [
       () => {
         stored = stored.slice(1);
-        return Response.json({ success: true });
+        return Response.json({ success: true, accountId, productId: 'p1' });
       },
     ];
     await openProduct();
@@ -466,6 +477,7 @@ describe('leaving the form', () => {
     const draft = {
       accountId: 'u1',
       productId: 'p1',
+      instance: 'before',
       name: 'Tea',
       categoryId: 'fruit',
       base: { name: 'Kombucha', categoryId: 'fruit', updatedAt: VERSION },
@@ -482,5 +494,381 @@ describe('leaving the form', () => {
     open();
     await rowButton();
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+// B3: an answer that does not prove what became of this very write is followed by a read of the list.
+const patched = (values: Partial<OwnProduct> = {}) =>
+  product('p1', 'Tea', { updatedAt: LATER, ...values });
+const changed = (values: Record<string, unknown> = {}) =>
+  json(
+    {
+      code: 'PRODUCT_CHANGED',
+      error: 'x',
+      accountId: 'u1',
+      product: product('p1', 'Sauerkraut', { updatedAt: LATER }),
+      ...values,
+    },
+    409
+  );
+const similar = {
+  id: 'apple',
+  name: 'Яблоко',
+  nameEn: 'Apple',
+  categoryId: 'fruit',
+  category: CATEGORIES[0],
+  imageUrl: null,
+  variants: [],
+  match: 'exact',
+  matchedVariant: null,
+};
+const choice = (values: Record<string, unknown> = {}) =>
+  json(
+    {
+      code: 'PRODUCT_CHOICE_REQUIRED',
+      error: 'x',
+      accountId: 'u1',
+      productId: 'p1',
+      cards: [similar],
+      canReject: true,
+      ...values,
+    },
+    409
+  );
+
+describe('an answer that proves nothing', () => {
+  const done = (body: Record<string, unknown>) =>
+    json({ accountId: 'u1', product: patched(), ...body }, 200);
+
+  it.each([
+    ['200 with another product', done({ product: patched({ id: 'p2' }) })],
+    ['200 of another account', done({ accountId: 'u2' })],
+    ['200 that names no account', done({ accountId: undefined })],
+    ['200 where the sent name did not change', done({ product: patched({ name: 'Kombucha' }) })],
+    ['200 with a version that is not a time', done({ product: patched({ updatedAt: 'soon' }) })],
+    [
+      '200 with a version before the sent one',
+      done({ product: patched({ updatedAt: '2026-11-01T00:00:00.000Z' }) }),
+    ],
+    ['409 changed with another product', changed({ product: patched({ id: 'p2' }) })],
+    ['409 changed with a bad version', changed({ product: patched({ updatedAt: 'soon' }) })],
+    [
+      '409 changed with the sent version',
+      changed({ product: product('p1', 'Sauerkraut', { updatedAt: VERSION }) }),
+    ],
+    ['409 changed with every sent value in place', changed({ product: patched() })],
+    ['409 choice with a card without a name', choice({ cards: [{ id: 'apple' }] })],
+    ['409 choice without cards', choice({ cards: [] })],
+    ['409 choice for another product', choice({ productId: 'p2' })],
+    ['409 choice of another account', choice({ accountId: 'u2' })],
+  ])('PATCH %s: the list is read', async (_title, answer) => {
+    writes = [answer];
+    await openProduct();
+    rename('Tea');
+    press(texts.save);
+    expect(await screen.findByText(texts.notSaved)).toBeTruthy();
+    expect(nameField().value).toBe('Tea');
+    expect(screen.queryByText(texts.saved)).toBeNull();
+    expect(screen.queryByText(texts.conflict)).toBeNull();
+    expect(screen.queryByRole('list', { name: texts.cards })).toBeNull();
+    expect(sent).toHaveLength(1);
+  });
+
+  it('PATCH 409 choice for a change that sent no name: the list is read', async () => {
+    writes = [choice()];
+    await openProduct();
+    fireEvent.change(screen.getByLabelText(texts.categoryLabel), { target: { value: 'home' } });
+    press(texts.save);
+    expect(await screen.findByText(texts.notSaved)).toBeTruthy();
+    expect(screen.queryByRole('list', { name: texts.cards })).toBeNull();
+  });
+
+  it('a lawful repeat without a change is a success', async () => {
+    writes = [done({ product: patched({ updatedAt: VERSION }) })];
+    await openProduct();
+    rename('Tea');
+    press(texts.save);
+    expect(await screen.findByText(texts.saved)).toBeTruthy();
+  });
+
+  it.each([
+    ['another product', { success: true, accountId: 'u1', productId: 'p2' }],
+    ['another account', { success: true, accountId: 'u2', productId: 'p1' }],
+    ['no confirmation', { accountId: 'u1', productId: 'p1' }],
+  ])('DELETE 200 with %s: the list is read', async (_title, body) => {
+    writes = [json(body, 200)];
+    await openProduct();
+    press(texts.delete);
+    press(texts.delete);
+    expect(await screen.findByText(texts.notDeleted)).toBeTruthy();
+    expect(screen.queryByText(texts.deleted)).toBeNull();
+  });
+
+  const badLists: [string, () => unknown][] = [
+    [
+      'a version that is not a time',
+      () => ({ accountId, products: [patched({ updatedAt: 'x' })] }),
+    ],
+    [
+      'two rows of one product',
+      () => ({ accountId, products: [patched(), product('p1', 'Kombucha')] }),
+    ],
+    ['no account', () => ({ products: stored })],
+  ];
+
+  it.each(badLists)('a read with %s leaves the outcome unknown', async (_title, body) => {
+    writes = [
+      () => {
+        reads = () => Response.json(body());
+        return lost();
+      },
+    ];
+    await openProduct();
+    rename('Tea');
+    press(texts.save);
+    expect(await screen.findByText(texts.unknownSave)).toBeTruthy();
+    expect(screen.queryByText(texts.saved)).toBeNull();
+    expect(screen.queryByText(texts.notSaved)).toBeNull();
+    expect(nameField().value).toBe('Tea');
+  });
+
+  it.each(badLists)('the list with %s fails to load, and is not empty', async (_title, body) => {
+    reads = () => Response.json(body());
+    await openList();
+    expect(await findButton(messages.en.common.loadState.retry)).toBeTruthy();
+    expect(screen.queryByText(texts.empty)).toBeNull();
+    expect(screen.queryByRole('list', { name: texts.title })).toBeNull();
+  });
+
+  it('a read with another version shows both values side by side', async () => {
+    writes = [
+      () => {
+        stored = [product('p1', 'Sauerkraut', { updatedAt: LATER }), stored[1]];
+        return lost();
+      },
+    ];
+    await openProduct();
+    rename('Tea');
+    press(texts.save);
+    expect(await screen.findByText(texts.conflict)).toBeTruthy();
+    expect(screen.getByText('Now: Sauerkraut')).toBeTruthy();
+    expect(nameField().value).toBe('Tea');
+  });
+});
+
+// B2: an answer may change only the form that sent the request.
+function held() {
+  let release: (answer: Answer) => void = () => {};
+  const promise = new Promise<Response>((resolve, reject) => {
+    release = (answer) => void Promise.resolve(answer()).then(resolve, reject);
+  });
+  return {
+    // A body is read once, and both the list and the check may be waiting for it.
+    answer: () => promise.then((response) => response.clone()),
+    release: (answer: Answer) =>
+      act(async () => {
+        release(answer);
+        await new Promise((done) => setTimeout(done, 20));
+      }),
+  };
+}
+
+describe('a late answer', () => {
+  const lateAnswers: [string, 'PATCH' | 'DELETE', Answer][] = [
+    ['success', 'PATCH', json({ accountId: 'u1', product: patched() }, 200)],
+    ['conflict', 'PATCH', changed()],
+    ['refusal', 'PATCH', json({ error: 'Too many requests.' }, 429, { 'Retry-After': '60' })],
+    ['expired sign-in', 'PATCH', json({ error: 'x' }, 401)],
+    ['unreadable answer', 'PATCH', lost],
+    ['deletion', 'DELETE', json({ success: true, accountId: 'u1', productId: 'p1' }, 200)],
+  ];
+
+  /** The first page sends and is replaced before the answer comes. */
+  async function sendAndLeave(method: 'PATCH' | 'DELETE') {
+    const late = held();
+    writes = [late.answer];
+    const { view } = await openProduct();
+    if (method === 'PATCH') {
+      rename('Tea');
+      press(texts.save);
+    } else {
+      press(texts.delete);
+      press(texts.delete);
+    }
+    await waitFor(() => expect(sent).toHaveLength(1));
+    return { late, view };
+  }
+
+  /** The draft, or the lack of one, the fields and the messages stay as they were. */
+  async function stays(release: () => Promise<void>) {
+    await screen.findByRole('option', { name: 'Home' });
+    const before = {
+      draft: readDraft(),
+      name: nameField().value,
+      text: screen.getByRole('dialog').textContent,
+    };
+    await release();
+    expect(readDraft()).toEqual(before.draft);
+    expect(nameField().value).toBe(before.name);
+    expect(screen.getByRole('dialog').textContent).toBe(before.text);
+  }
+
+  it.each(lateAnswers)(
+    '%s after the same product is opened anew',
+    async (_title, method, answer) => {
+      const { late, view } = await sendAndLeave(method);
+      view.unmount();
+      open();
+      // The page opens a kept draft by itself; a deletion keeps none.
+      if (method === 'PATCH') await screen.findByDisplayValue('Tea');
+      else await openProduct();
+      rename('New name');
+      await stays(() => late.release(answer));
+      expect(readDraft()).toMatchObject({ productId: 'p1', name: 'New name' });
+    }
+  );
+
+  it.each(lateAnswers)('%s after another product is opened', async (_title, method, answer) => {
+    const { late, view } = await sendAndLeave(method);
+    view.unmount();
+    open();
+    if (method === 'PATCH') {
+      await screen.findByDisplayValue('Tea');
+      press(messages.en.common.cancel);
+      fireEvent.click(await screen.findByRole('button', { name: /^Peanut/ }));
+    } else await openProduct('Peanut');
+    rename('New name');
+    await stays(() => late.release(answer));
+    expect(readDraft()).toMatchObject({ productId: 'p2', name: 'New name' });
+  });
+
+  it.each(lateAnswers)(
+    '%s of one account leaves the draft of another',
+    async (_title, method, answer) => {
+      const { late, view } = await sendAndLeave(method);
+      view.unmount();
+      accountId = 'u2';
+      stored = [product('q1', 'Their product')];
+      await openProduct('Their product');
+      rename('New name');
+      await stays(() => late.release(answer));
+      expect(readDraft()).toMatchObject({ accountId: 'u2', productId: 'q1', name: 'New name' });
+    }
+  );
+
+  it.each(lateAnswers)(
+    '%s after an explicit sign-out neither writes nor erases a draft',
+    async (_title, method, answer) => {
+      const { late, view } = await sendAndLeave(method);
+      act(() => revokeDrafts());
+      // The former page is still here: it must not bring the draft back.
+      await late.release(answer);
+      expect(readDraft()).toBeNull();
+      expect(screen.queryByText(texts.saved)).toBeNull();
+      view.unmount();
+    }
+  );
+
+  it.each(lateAnswers)(
+    '%s after a sign-out and a sign-in of the same account',
+    async (_title, method, answer) => {
+      const { late, view } = await sendAndLeave(method);
+      act(() => revokeDrafts());
+      view.unmount();
+      await openProduct();
+      rename('New name');
+      await stays(() => late.release(answer));
+      expect(readDraft()).toMatchObject({ name: 'New name' });
+    }
+  );
+
+  it.each([
+    ['of the same account', 'u1'],
+    ['of another account', 'u2'],
+  ])('read of the list %s changes nothing in a new form', async (_title, readAccount) => {
+    const late = held();
+    writes = [
+      () => {
+        reads = late.answer;
+        return lost();
+      },
+    ];
+    const { view } = await openProduct();
+    rename('Tea');
+    press(texts.save);
+    await screen.findByText(texts.checking);
+    view.unmount();
+    reads = null;
+    open();
+    await screen.findByDisplayValue('Tea');
+    rename('New name');
+    await stays(() => late.release(json({ accountId: readAccount, products: [] }, 200)));
+    expect(readDraft()).toMatchObject({ accountId: 'u1', name: 'New name' });
+  });
+
+  it.each([
+    ['answer of the write', false],
+    ['read of the list', true],
+  ])('%s after the list showed another account keeps that list', async (_title, onRead) => {
+    const late = held();
+    writes = [
+      onRead
+        ? () => {
+            // The list on the screen reads first after the lost write; the check of it is held.
+            let readsAfter = 0;
+            reads = () => ((readsAfter += 1) === 1 ? lost() : late.answer());
+            return lost();
+          }
+        : late.answer,
+    ];
+    await openProduct();
+    rename('Tea');
+    press(texts.save);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    if (onRead) await screen.findByText(texts.checking);
+    // Another tab has signed another account in, and the list is read on return to this one.
+    reads = json({ accountId: 'u2', products: [product('q1', 'Their product')] }, 200);
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await screen.findByRole('button', { name: /^Their product/ });
+    await late.release(
+      onRead
+        ? json({ accountId: 'u1', products: stored }, 200)
+        : json({ accountId: 'u1', product: patched() }, 200)
+    );
+    focusManager.setFocused(undefined);
+    expect(screen.getByRole('button', { name: /^Their product/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Kombucha/ })).toBeNull();
+    expect(screen.queryByText(texts.saved)).toBeNull();
+    expect(readDraft()).toBeNull();
+  });
+
+  it('keeps the draft of the same form after an expired sign-in, and writes on', async () => {
+    writes = [json({ error: 'x' }, 401)];
+    await openProduct();
+    rename('Tea');
+    press(texts.save);
+    await screen.findByText(texts.signedOut);
+    rename('Teapot');
+    expect(readDraft()).toMatchObject({ accountId: 'u1', productId: 'p1', name: 'Teapot' });
+  });
+
+  it('a draft of another account does not keep this one from being written', async () => {
+    sessionStorage.setItem(
+      'clickmoji:own-product-draft',
+      JSON.stringify({
+        accountId: 'u9',
+        productId: 'p9',
+        instance: 'theirs',
+        name: 'Secret',
+        categoryId: 'fruit',
+        base: { name: 'x', categoryId: 'fruit', updatedAt: VERSION },
+      })
+    );
+    await openProduct();
+    rename('Tea');
+    expect(readDraft()).toMatchObject({ accountId: 'u1', name: 'Tea' });
   });
 });
