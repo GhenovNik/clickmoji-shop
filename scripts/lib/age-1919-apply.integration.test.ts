@@ -213,7 +213,7 @@ describe.skipIf(!integrationUrl)('AGE-1929 B2 insert race on real PostgreSQL', (
 
     upload.mockImplementation(async ({ productName }) => {
       const i = cells.findIndex(({ cell }) => cell.name === productName);
-      return { imageUrl: image(`new-image-key-for-${i}`) };
+      return { imageUrl: `https://3kv5vvupx6.ufs.sh/f/new-image-key-for-${i}` };
     });
     http.mockImplementation(async (input, init) => {
       const url = String(input);

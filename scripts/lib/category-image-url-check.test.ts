@@ -52,6 +52,9 @@ describe('category-image-url-check', () => {
   });
 
   it('fails on non-200, non-image, missing custom URL, and disallowed host', async () => {
+    const good = 'https://3kv5vvupx6.ufs.sh/f/good.webp';
+    const missing = 'https://3kv5vvupx6.ufs.sh/f/missing.webp';
+    const html = 'https://3kv5vvupx6.ufs.sh/f/html.webp';
     const webp = await tinyWebpBytes();
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -67,19 +70,19 @@ describe('category-image-url-check', () => {
             name: 'Good',
             nameEn: 'Good',
             isCustom: true,
-            imageUrl: 'https://utfs.io/f/good.webp',
+            imageUrl: good,
           },
           {
             name: 'Напитки',
             nameEn: 'Beverages',
             isCustom: true,
-            imageUrl: 'https://utfs.io/f/missing.webp',
+            imageUrl: missing,
           },
           {
             name: 'Html200',
             nameEn: 'Html200',
             isCustom: true,
-            imageUrl: 'https://utfs.io/f/html.webp',
+            imageUrl: html,
           },
           {
             name: 'WrongHost',
@@ -95,19 +98,19 @@ describe('category-image-url-check', () => {
           },
         ]);
       }
-      if (url === 'https://utfs.io/f/missing.webp') {
+      if (url === missing) {
         return new Response('<html>404</html>', {
           status: 404,
           headers: { 'content-type': 'text/html;charset=UTF-8' },
         });
       }
-      if (url === 'https://utfs.io/f/html.webp') {
+      if (url === html) {
         return new Response('<html>not an image</html>', {
           status: 200,
           headers: { 'content-type': 'text/html;charset=UTF-8' },
         });
       }
-      if (url === 'https://utfs.io/f/good.webp' || url === 'https://evil.example/f/pic.webp') {
+      if (url === good || url === 'https://evil.example/f/pic.webp') {
         return new Response(init?.method === 'HEAD' ? null : new Uint8Array(webp), {
           status: 200,
           headers: { 'content-type': 'image/webp' },
@@ -117,7 +120,7 @@ describe('category-image-url-check', () => {
     });
 
     const report = await checkCategoryImageUrls({
-      seedSource: `const categories = [{ name: 'SeedOk', nameEn: 'SeedOk', imageUrl: 'https://utfs.io/f/good.webp' }];`,
+      seedSource: `const categories = [{ name: 'SeedOk', nameEn: 'SeedOk', imageUrl: '${good}' }];`,
       apiUrl: 'https://clickmoji-shop.vercel.app/api/categories',
       fetchImpl: fetchMock as typeof fetch,
     });

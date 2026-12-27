@@ -41,13 +41,6 @@ const nextConfig: NextConfig = {
     remotePatterns: [
       {
         protocol: 'https',
-        hostname: 'utfs.io',
-        port: '',
-        pathname: '/f/*',
-        search: '',
-      },
-      {
-        protocol: 'https',
         hostname: '3kv5vvupx6.ufs.sh',
         port: '',
         pathname: '/f/*',

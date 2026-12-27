@@ -1,8 +1,8 @@
 'use client';
 
-import Image from 'next/image';
 import { useId, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
+import { ProductImage } from '@/components/ui/ProductImage';
 import { localizedName } from '@/lib/catalog-name';
 import {
   groupLibraryItems,
@@ -323,12 +323,11 @@ export default function EmojiPicker({
                   title={[item.name, item.nameEn, ...item.tags].filter(Boolean).join(' · ')}
                 >
                   <span className="h-12 w-12 flex items-center justify-center overflow-hidden">
-                    <Image
-                      src={(item.imageUrl ?? Object.values(item.localizedImages)[0])!}
+                    <ProductImage
+                      src={item.imageUrl ?? Object.values(item.localizedImages)[0]}
                       alt={localizedName(item, locale)}
-                      width={48}
-                      height={48}
-                      className="h-12 w-12 object-contain"
+                      size={48}
+                      className="h-12 w-12"
                     />
                   </span>
                   <span className="w-full truncate text-[11px] text-gray-700">
