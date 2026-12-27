@@ -72,14 +72,15 @@ Source of truth: `prisma/schema.prisma`.
   any server instance cannot push `count` past the daily limit
 - Rows of past days are not read again and are not cleaned up automatically yet
 
-### Saves of own products
+### OwnProductSaves
 
-- Table `own_product_saves` (migration `20261227000000_add_own_product_saves`), primary key `userId`, so one row per
-  person; deleted with the user (cascade)
-- `savedAt`: an array of times (UTC), empty by default. It is meant for the saves of own products of the last hour,
-  for a limit of 60 per person in a rolling hour that the save counts in its own transaction; the database itself does
-  not bound the array
-- It exists in the database only: `schema.prisma` has no such model, and nothing reads or writes it yet (AGE-2090)
+- Table `own_product_saves` (AGE-2090, FR-5; migration `20261227000000_add_own_product_saves`), primary key `userId`, so
+  one row per person; deleted with the user (cascade)
+- `savedAt`: the times of the written changes of own products of that person within the last hour, at most 60; empty by
+  default. The database itself does not bound the array
+- A time is added, and the ones older than an hour are dropped, by one statement that is the last one of the transaction
+  of the write; with 60 times it adds nothing and the write is rolled back (`src/lib/services/own-product-limit.ts`)
+- The times are the database clock in UTC. Deletions are not counted
 
 ### ImportRequest
 
@@ -110,14 +111,6 @@ Source of truth: `prisma/schema.prisma`.
 - An administrator who replaces or removes the `image` of a user deletes the photo of that user; a change of the name does not
 - The verified backup accepts fewer rows here, but not a `User.image` without its row (`docs/ops.md`, "Tables that lose rows
   by design")
-
-### OwnProductSaves
-
-- Table `own_product_saves` (AGE-2090, FR-5): the times of the written changes of own products of one person within the
-  last hour, at most 60. `userId` is the key and goes with the account
-- A time is added, and the ones older than an hour are dropped, by one statement that is the last one of the transaction
-  of the write; with 60 times it adds nothing and the write is rolled back (`src/lib/services/own-product-limit.ts`)
-- The times are the database clock in UTC. Deletions are not counted
 
 ### ListHistoryItem
 
