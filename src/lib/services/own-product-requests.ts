@@ -10,11 +10,11 @@ import { getRequestLocale, getServerTranslator, rateLimitResponse } from '@/lib/
 import { isStorableText } from '@/lib/family/text';
 import { guestRefusal } from '@/lib/guest-refusal';
 import { logFailure } from '@/lib/log-failure';
-import { isLockRefusal } from '@/lib/services/own-variants';
 import {
   accountExists,
   decideEdit,
   deleteOwnProduct,
+  isKnownRollback,
   listOwnProducts,
   ProductSearchError,
   saveEdit,
@@ -77,7 +77,7 @@ function failure(
   what: 'loadFailed' | 'saveFailed' | 'deleteFailed'
 ) {
   const t = translatorOf(request);
-  if (isLockRefusal(error)) {
+  if (isKnownRollback(error)) {
     return NextResponse.json(
       { code: 'PRODUCT_BUSY', error: t('api.ownProducts.busy') },
       { status: 503 }
@@ -171,12 +171,13 @@ export const answerOwnProductEdit = (request: Request, { productId }: Ids) =>
     switch (outcome.status) {
       case 'same':
       case 'saved':
-        return NextResponse.json({ product: outcome.product });
+        return NextResponse.json({ accountId: userId, product: outcome.product });
       case 'changed':
         return NextResponse.json(
           {
             code: 'PRODUCT_CHANGED',
             error: t('api.ownProducts.changed'),
+            accountId: userId,
             product: outcome.product,
           },
           { status: 409 }
@@ -188,6 +189,8 @@ export const answerOwnProductEdit = (request: Request, { productId }: Ids) =>
           {
             code: 'PRODUCT_CHOICE_REQUIRED',
             error: t('api.products.choiceRequired'),
+            accountId: userId,
+            productId,
             cards: outcome.cards,
             canReject: outcome.canReject,
           },
@@ -206,6 +209,8 @@ export const answerOwnProductDelete = (request: Request, { productId }: Ids) =>
   answered(request, 'deleteFailed', async (userId) => {
     if (!CATEGORY_ID_PATTERN.test(productId)) return notFound(request);
     const outcome = await deleteOwnProduct({ userId, productId });
-    if (outcome === 'deleted') return NextResponse.json({ success: true });
+    if (outcome === 'deleted') {
+      return NextResponse.json({ success: true, accountId: userId, productId });
+    }
     return outcome === 'no-account' ? unauthorized(request) : missing(request, userId);
   });

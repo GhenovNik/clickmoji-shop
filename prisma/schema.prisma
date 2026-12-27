@@ -31,6 +31,7 @@ model User {
   funnelEvents     FunnelEvent[]
   importRequests   ImportRequest[]
   avatarPhoto      UserAvatarPhoto?
+  ownProductSaves  OwnProductSaves?
 
   // Personal pictures of products (AGE-2098).
   personalEmojis        PersonalEmoji[]
@@ -712,4 +713,14 @@ model FamilyRemoval {
 
   @@unique([familyId, number])
   @@map("family_removals")
+}
+
+// The times of the saves of «My products» of one person in the last hour (AGE-2090, FR-5), UTC.
+// Written as the last action of the transaction of a save; src/lib/services/own-product-limit.ts.
+model OwnProductSaves {
+  userId  String     @id
+  user    User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  savedAt DateTime[] @default([])
+
+  @@map("own_product_saves")
 }

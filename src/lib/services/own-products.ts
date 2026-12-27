@@ -1,6 +1,5 @@
 import { Prisma } from '@prisma/client';
 import type { Locale } from '@/i18n/config';
-import { checkRateLimit } from '@/lib/auth-security';
 import { hasEveryValue, nameIsAlready, type OwnProduct } from '@/lib/own-product';
 import { isPersonalPicturePath } from '@/lib/personal-picture-path';
 import { prisma } from '@/lib/prisma';
@@ -8,6 +7,7 @@ import type { ProductCard } from '@/lib/product-card';
 import type { Confirmation } from '@/lib/product-choice';
 import { keepSnapshotVariant, visibleVariantProductIds } from '@/lib/product-visibility';
 import { isLockRefusal } from '@/lib/services/own-variants';
+import { countSave, HourlyLimitReached } from '@/lib/services/own-product-limit';
 import { decideByName, lockProductCreation } from '@/lib/services/product-creation';
 
 // «My products» (AGE-2090): a person reads, renames, moves to another category, clears the picture
@@ -172,23 +172,19 @@ async function clearPicture(tx: Tx, productId: string, version: Date) {
   });
 }
 
-export const SAVES_PER_HOUR = 60;
-const HOUR_MS = 60 * 60 * 1000;
 const ATTEMPTS = 3;
 
-class HourlyLimitReached extends Error {
-  constructor(readonly resetAt: number) {
-    super('The hourly limit of saves is reached');
-  }
-}
-
 /** The list changed between the lock of the lists and the lock of the product: start again. */
-class ListsChanged extends Error {}
+export class ListsChanged extends Error {}
 
-/** The write failed after its unit of the limit was taken: nobody knows whether it is committed. */
+/** The transaction is surely rolled back and may run again: nothing is written, no unit taken. */
+export const isKnownRollback = (error: unknown) =>
+  error instanceof ListsChanged || isLockRefusal(error);
+
+/** The commit of a save did not answer as it should: nobody knows whether it is written. */
 export class UnknownOutcomeError extends Error {
   constructor(cause: unknown) {
-    super('A save failed after its limit was counted', { cause });
+    super('The commit of a save failed', { cause });
     this.name = 'UnknownOutcomeError';
   }
 }
@@ -221,14 +217,13 @@ const TRANSACTION = {
   timeout: 20_000,
 } as const;
 
-/** Runs a transaction again after a lock conflict; `ended` says that it may not be repeated. */
-async function retried<T>(run: () => Promise<T>, ended: () => boolean = () => false): Promise<T> {
+/** Runs a transaction again after a known rollback; the last one is thrown on. */
+async function retried<T>(run: () => Promise<T>): Promise<T> {
   for (let attempt = 1; ; attempt += 1) {
     try {
       return await run();
     } catch (error) {
-      const again = error instanceof ListsChanged || isLockRefusal(error);
-      if (!again || ended() || attempt === ATTEMPTS) throw error;
+      if (!isKnownRollback(error) || attempt === ATTEMPTS) throw error;
     }
   }
 }
@@ -238,57 +233,56 @@ async function retried<T>(run: () => Promise<T>, ended: () => boolean = () => fa
  * creations of the private products of this person (also of an administrator), the product FOR NO
  * KEY UPDATE, which an import that holds KEY SHARE on it does not wait for.
  *
- * The hourly limit is the very last step, after the write: a refusal, a repeat or a rollback before
- * it takes no unit. Two things stay possible, because `checkRateLimit` cannot give a unit back. A
- * refused save counts in the store too, inside a window that is full anyway. And when the store does
- * not answer in time, it may have counted the save while the memory of this instance answers.
+ * The hourly limit is the very last step, after the write and in the same transaction: a refusal, a
+ * repeat or a rollback takes no unit, and a committed save has taken exactly one (FR-5).
  */
 export async function saveEdit(edit: EditRequest): Promise<EditOutcome> {
   const { userId, productId, name, categoryId, locale } = edit;
-  let counted = false;
-  const transaction = () =>
-    prisma.$transaction(async (tx): Promise<EditOutcome> => {
-      if (!(await lockPerson(tx, userId))) return { status: 'no-account' };
-      await lockProductCreation(tx, { id: userId, role: 'USER' });
-      await tx.$queryRaw`SELECT id FROM products WHERE id = ${productId} FOR NO KEY UPDATE`;
-      const decision = await decideEdit(edit, tx);
-      if (decision.status !== 'write') return decision;
+  const transaction = async () => {
+    // Set once nothing but the commit is left.
+    let committing = false;
+    try {
+      return await prisma.$transaction(async (tx): Promise<EditOutcome> => {
+        if (!(await lockPerson(tx, userId))) return { status: 'no-account' };
+        await lockProductCreation(tx, { id: userId, role: 'USER' });
+        await tx.$queryRaw`SELECT id FROM products WHERE id = ${productId} FOR NO KEY UPDATE`;
+        const decision = await decideEdit(edit, tx);
+        if (decision.status !== 'write') return decision;
 
-      const { write } = decision;
-      let version = decision.version;
-      let row: Row | null = null;
-      if (write.picture) {
-        row = await clearPicture(tx, productId, version);
-        version = row.updatedAt;
-      }
-      if (write.name || write.category) {
-        row = await tx.product.update({
-          where: { id: productId },
-          data: {
-            // One name in every language: no former Spanish name stays.
-            ...(write.name && { name, nameEn: name, nameEs: locale === 'es' ? name : null }),
-            ...(write.category && { categoryId }),
-            // One version for one save.
-            updatedAt: write.picture ? version : nextVersion(version),
-          },
-          select: ROW,
-        });
-      }
-      counted = true;
-      const limit = await checkRateLimit({
-        key: `own-product:save:${userId}`,
-        limit: SAVES_PER_HOUR,
-        windowMs: HOUR_MS,
-      });
-      if (!limit.allowed) throw new HourlyLimitReached(limit.resetAt);
-      return { status: 'saved', product: view(row!) };
-    }, TRANSACTION);
+        const { write } = decision;
+        let version = decision.version;
+        let row: Row | null = null;
+        if (write.picture) {
+          row = await clearPicture(tx, productId, version);
+          version = row.updatedAt;
+        }
+        if (write.name || write.category) {
+          row = await tx.product.update({
+            where: { id: productId },
+            data: {
+              // One name in every language: no former Spanish name stays.
+              ...(write.name && { name, nameEn: name, nameEs: locale === 'es' ? name : null }),
+              ...(write.category && { categoryId }),
+              // One version for one save.
+              updatedAt: write.picture ? version : nextVersion(version),
+            },
+            select: ROW,
+          });
+        }
+        await countSave(tx, userId);
+        committing = true;
+        return { status: 'saved', product: view(row!) };
+      }, TRANSACTION);
+    } catch (error) {
+      throw committing && !isKnownRollback(error) ? new UnknownOutcomeError(error) : error;
+    }
+  };
 
   try {
-    return await retried(transaction, () => counted);
+    return await retried(transaction);
   } catch (error) {
     if (error instanceof HourlyLimitReached) return { status: 'limit', resetAt: error.resetAt };
-    throw counted ? new UnknownOutcomeError(error) : error;
+    throw error;
   }
 }
 

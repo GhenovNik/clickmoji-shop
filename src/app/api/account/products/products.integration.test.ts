@@ -38,30 +38,25 @@ vi.mock('openai', () => ({
     }
   },
 }));
-// The real limiter in memory, with a fresh window for every test; every ask is written down.
-const limits = vi.hoisted(() => ({
-  run: 0,
-  keys: [] as string[],
-  store: null as null | typeof import('@/lib/auth-security').checkRateLimit,
-}));
+// The limiter of the other routes, in memory with a fresh window for every test. A save of an own
+// product does not ask it: it counts in the table own_product_saves.
+const limits = vi.hoisted(() => ({ run: 0 }));
 vi.mock('@/lib/auth-security', async (original) => {
   const real = await original<typeof import('@/lib/auth-security')>();
   return {
     ...real,
-    checkRateLimit: async (options: Parameters<typeof real.checkRateLimit>[0]) => {
-      limits.keys.push(options.key);
-      const check = limits.store ?? real.checkRateLimit;
-      return check({ ...options, key: `${limits.run}:${options.key}` });
-    },
+    checkRateLimit: (options: Parameters<typeof real.checkRateLimit>[0]) =>
+      real.checkRateLimit({ ...options, key: `${limits.run}:${options.key}` }),
   };
 });
-const searches = vi.hoisted(() => ({ calls: 0 }));
+const searches = vi.hoisted(() => ({ calls: 0, broken: false }));
 vi.mock('@/lib/services/product-creation', async (original) => {
   const real = await original<typeof import('@/lib/services/product-creation')>();
   return {
     ...real,
     decideByName: (options: Parameters<typeof real.decideByName>[0]) => {
       searches.calls += 1;
+      if (searches.broken) return Promise.reject(new Error('the search does not answer'));
       return real.decideByName(options);
     },
   };
@@ -112,8 +107,8 @@ describe.skipIf(!url)('my products', () => {
   /** Anna has two products: one with a personal picture and an own variant, one without both. */
   beforeEach(async () => {
     limits.run += 1;
-    limits.keys.length = 0;
     searches.calls = 0;
+    searches.broken = false;
     ai.calls = 0;
     await h.seedPeople();
     await product('mine', 'Комб', {
@@ -147,6 +142,19 @@ describe.skipIf(!url)('my products', () => {
       data: { id, productId, name, nameEn: name, emoji: '', createdById },
     });
   const rowOf = (id: string) => h.db.product.findUnique({ where: { id } });
+  /** The counted saves of a person, as the table holds them. */
+  const times = async (userId = 'anna') =>
+    (await h.db.ownProductSaves.findUnique({ where: { userId } }))?.savedAt ?? [];
+  const units = async (userId = 'anna') => (await times(userId)).length;
+  /** Puts `count` earlier saves of Anna into the table: the given number of minutes ago. */
+  const saved = (count: number, minutesAgo: number) =>
+    gate.query(
+      `INSERT INTO own_product_saves AS s ("userId", "savedAt")
+       VALUES ('anna', array_fill(((now() AT TIME ZONE 'UTC') - make_interval(mins => $2))::timestamp(3),
+         ARRAY[$1::int]))
+       ON CONFLICT ("userId") DO UPDATE SET "savedAt" = s."savedAt" || EXCLUDED."savedAt"`,
+      [count, minutesAgo]
+    );
   const versionOf = async (id: string) => (await rowOf(id))!.updatedAt.toISOString();
 
   // ---- The routes ----
@@ -355,7 +363,7 @@ describe.skipIf(!url)('my products', () => {
         }))
       );
       expect(await h.stateOf()).toEqual(before);
-      expect(limits.keys).toEqual([]);
+      expect(await times()).toEqual([]);
     });
   });
 
@@ -543,7 +551,7 @@ describe.skipIf(!url)('my products', () => {
       const again = await patch('mine', { updatedAt: OLD.toISOString(), removeImage: true });
       expect(again.status).toBe(200);
       expect(await versionOf('mine')).toBe(version);
-      expect(limits.keys).toEqual(['own-product:save:anna']);
+      expect(await units()).toBe(1);
       expect(await counters()).toEqual(before);
       expect(ai.calls).toBe(0);
     });
@@ -801,14 +809,25 @@ describe.skipIf(!url)('my products', () => {
   });
 
   describe('AC-12 and AC-13 versions, repeats and the limit', () => {
+    /** The PATCH as it is, with its headers. */
+    const answerOf = async (body: object, productId = 'mine') =>
+      as('anna', async () => {
+        const { PATCH } = await import('./[productId]/route');
+        return PATCH(request('PATCH', body), { params: Promise.resolve({ productId }) });
+      });
+
     it('refuses a change of a former version with the present product', async () => {
       const seen = await versionOf('mine');
       expect(await change({ name: 'Первое' })).toMatchObject({ status: 200 });
       const second = await patch('mine', { updatedAt: seen, categoryId: 'home' });
       expect(second.status).toBe(409);
-      expect(second.body).toMatchObject({ code: 'PRODUCT_CHANGED', product: { name: 'Первое' } });
+      expect(second.body).toMatchObject({
+        code: 'PRODUCT_CHANGED',
+        accountId: 'anna',
+        product: { id: 'mine', name: 'Первое' },
+      });
       expect((await rowOf('mine'))!.categoryId).toBe('fruit');
-      expect(limits.keys).toHaveLength(1);
+      expect(await units()).toBe(1);
     });
 
     it('answers a repeat with success, writes nothing and spends nothing', async () => {
@@ -818,7 +837,7 @@ describe.skipIf(!url)('my products', () => {
       const version = await versionOf('mine');
       expect(await patch('mine', body)).toMatchObject({ status: 200 });
       expect(await versionOf('mine')).toBe(version);
-      expect(limits.keys).toHaveLength(1);
+      expect(await units()).toBe(1);
     });
 
     it('gives a later version than the former one, also inside one millisecond', async () => {
@@ -828,22 +847,42 @@ describe.skipIf(!url)('my products', () => {
       expect((await rowOf('mine'))!.updatedAt.getTime()).toBe(later.getTime() + 1);
     });
 
-    it('spends one unit for two identical changes at the same time', async () => {
-      const body = { updatedAt: await versionOf('mine'), name: 'Вдвоём' };
-      await addTrigger('zz_pause', 'products', 'TRIGGER zz_pause AFTER UPDATE', 'zz_pause');
-      const [first, second] = await meet(
-        () => patch('mine', body),
-        () => patch('mine', body)
-      );
-      expect([first.status, second.status]).toEqual([200, 200]);
-      expect(limits.keys).toHaveLength(1);
+    it.each([
+      ['the name', { name: 'Другое' }],
+      ['the category', { categoryId: 'home' }],
+      ['the picture', { removeImage: true }],
+    ])('takes one unit for a change of %s, at the time of now in UTC', async (_field, body) => {
+      await saved(5, 30);
+      expect(await change(body)).toMatchObject({ status: 200 });
+      const all = await times();
+      expect(all).toHaveLength(6);
+      expect(Math.abs(all[5].getTime() - Date.now())).toBeLessThan(10_000);
     });
 
-    it('spends no unit for a refusal or a rollback before the limit', async () => {
-      await change({ name: 'Яблоко' });
-      await addTrigger('zz_broken', 'products', 'TRIGGER zz_broken BEFORE UPDATE', 'zz_fail');
-      expect(await change({ categoryId: 'home' })).toMatchObject({ status: 500 });
-      expect(limits.keys).toEqual([]);
+    it('takes no unit for a read or a deletion', async () => {
+      await saved(5, 30);
+      const before = await times();
+      expect(await list()).toMatchObject({ status: 200 });
+      expect(await remove('bare')).toMatchObject({ status: 200 });
+      expect(await times()).toEqual(before);
+    });
+
+    it('passes the 60th save of an hour and refuses the 61st with the time of the oldest', async () => {
+      await saved(59, 50);
+      expect(await change({ categoryId: 'home' })).toMatchObject({ status: 200 });
+      expect(await units()).toBe(60);
+      const before = await h.stateOf();
+      const refused = await answerOf({ updatedAt: await versionOf('mine'), categoryId: 'fruit' });
+      expect(refused.status).toBe(429);
+      // The oldest one leaves the hour in ten minutes.
+      expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(590);
+      expect(Number(refused.headers.get('retry-after'))).toBeLessThanOrEqual(600);
+      expect(refused.headers.get('cache-control')).toBe('private, no-store');
+      expect(await h.stateOf()).toEqual(before);
+      // A repeat without a change still succeeds, and counts nothing.
+      expect(await change({ categoryId: 'home' })).toMatchObject({ status: 200 });
+      expect(await change({ removeImage: true })).toMatchObject({ status: 429 });
+      expect(await h.stateOf()).toEqual(before);
     });
 
     it('refuses the 61st change of an hour with 429 and keeps the row; a repeat still succeeds', async () => {
@@ -853,58 +892,213 @@ describe.skipIf(!url)('my products', () => {
       }
       const before = await h.stateOf();
       const version = await versionOf('mine');
-      const refused = await as('anna', async () => {
-        const { PATCH } = await import('./[productId]/route');
-        return PATCH(request('PATCH', { updatedAt: version, categoryId: 'home' }), {
-          params: Promise.resolve({ productId: 'mine' }),
-        });
-      });
+      const refused = await answerOf({ updatedAt: version, categoryId: 'home' });
       expect(refused.status).toBe(429);
       expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(3000);
-      expect(refused.headers.get('cache-control')).toBe('private, no-store');
       expect(await h.stateOf()).toEqual(before);
       expect(await change({ categoryId: 'fruit' })).toMatchObject({ status: 200 });
       expect(await change({ removeImage: true })).toMatchObject({ status: 429 });
       expect(await h.stateOf()).toEqual(before);
     }, 60_000);
 
-    // The other half of N1: nobody knows whether the store of the limit or the database has it.
-    it('answers without a code when the commit fails after the unit was taken', async () => {
-      await addTrigger('zz_late', 'products', 'CONSTRAINT TRIGGER zz_late AFTER UPDATE', 'zz_fail');
+    it('passes again once the oldest save left the hour, and drops the old times', async () => {
+      await saved(20, 61);
+      await saved(40, 30);
+      expect(await change({ categoryId: 'home' })).toMatchObject({ status: 200 });
+      expect(await units()).toBe(41);
+    });
+
+    it('takes no unit for a refusal before the count', async () => {
+      await saved(3, 30);
+      const before = await times();
+      const refused: [number, Promise<Answer> | (() => Promise<Answer>)][] = [
+        [400, () => change({ categoryId: 'nothing' })],
+        [400, () => patch('mine', { updatedAt: 'soon', categoryId: 'home' })],
+        [404, () => patch('apple', { updatedAt: OLD.toISOString(), categoryId: 'home' })],
+        [409, () => patch('mine', { updatedAt: new Date(0).toISOString(), categoryId: 'home' })],
+        [409, () => change({ name: 'Яблоко' })],
+      ];
+      for (const [status, ask] of refused) {
+        expect(await (ask as () => Promise<Answer>)()).toMatchObject({ status });
+      }
+      searches.broken = true;
+      expect(await change({ name: 'Другое' })).toMatchObject({
+        status: 503,
+        body: { code: 'PRODUCT_SEARCH_FAILED' },
+      });
+      expect(await times()).toEqual(before);
+    });
+
+    /** Refuses what it is put on with this SQLSTATE, the first `failures` times. */
+    async function refusing(clause: string, table: string, sqlstate: string, failures = 1_000_000) {
+      await gate.query(`DROP SEQUENCE IF EXISTS zz_tries; CREATE SEQUENCE zz_tries`);
+      await gate.query(`CREATE OR REPLACE FUNCTION zz_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF nextval('zz_tries') <= ${failures} THEN
+            RAISE EXCEPTION 'refused on purpose' USING ERRCODE = '${sqlstate}';
+          END IF;
+          RETURN coalesce(NEW, OLD);
+        END $$`);
+      await addTrigger('zz_refuse', table, clause, 'zz_refuse');
+    }
+
+    it.each([
+      ['the insert of the count is refused', 'TRIGGER zz_refuse BEFORE INSERT OR UPDATE', 'P0001'],
+      [
+        'the commit fails for a reason nobody knows',
+        'CONSTRAINT TRIGGER zz_refuse AFTER INSERT OR UPDATE',
+        'P0001',
+      ],
+    ])('keeps row and count and answers no success when %s', async (_name, clause, sqlstate) => {
+      await saved(3, 30);
+      await refusing(clause, 'own_product_saves', sqlstate);
       const before = await h.stateOf();
       const answer = await change({ categoryId: 'home' });
       expect(answer.status).toBe(500);
       expect(answer.body).not.toHaveProperty('code');
-      expect(limits.keys).toHaveLength(1);
       expect(await h.stateOf()).toEqual(before);
     });
 
-    it('writes once and asks the memory when the shared store does not answer in time', async () => {
-      // The module reads the address of the store when it loads: a second copy of it, with one.
-      vi.resetModules();
-      vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://store.invalid');
-      vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'local-only');
-      limits.store = (
-        await vi.importActual<typeof import('@/lib/auth-security')>('@/lib/auth-security')
-      ).checkRateLimit;
-      const asked: string[] = [];
-      vi.stubGlobal('fetch', async (address: string) => {
-        asked.push(address);
-        throw new DOMException('The operation timed out', 'TimeoutError');
-      });
-      const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-      try {
-        expect(await change({ categoryId: 'home' })).toMatchObject({ status: 200 });
-        expect(asked).toEqual(['https://store.invalid/pipeline']);
-        expect((await rowOf('mine'))!.categoryId).toBe('home');
-      } finally {
-        log.mockRestore();
-        limits.store = null;
-        vi.unstubAllGlobals();
-        vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
-        vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', '');
-        vi.resetModules();
+    // A rollback after the count is known: busy, never «nobody knows», and it may run again.
+    it.each([
+      [
+        'a deadlock at the commit',
+        'CONSTRAINT TRIGGER zz_refuse AFTER UPDATE',
+        'products',
+        '40P01',
+      ],
+      [
+        'a lock refusal at the count',
+        'TRIGGER zz_refuse BEFORE INSERT OR UPDATE',
+        'own_product_saves',
+        '55P03',
+      ],
+    ])(
+      'answers busy and counts nothing after %s, three times',
+      async (_name, clause, table, state) => {
+        await saved(3, 30);
+        await refusing(clause, table, state);
+        const before = await h.stateOf();
+        expect(await change({ categoryId: 'home' })).toMatchObject({
+          status: 503,
+          body: { code: 'PRODUCT_BUSY' },
+        });
+        expect(await h.stateOf()).toEqual(before);
+        const { rows } = await gate.query('SELECT last_value FROM zz_tries');
+        expect(Number(rows[0].last_value)).toBe(3);
       }
+    );
+
+    it('runs again after one known rollback and counts once', async () => {
+      await refusing('CONSTRAINT TRIGGER zz_refuse AFTER UPDATE', 'products', '40P01', 1);
+      expect(await change({ categoryId: 'home' })).toMatchObject({ status: 200 });
+      expect(await units()).toBe(1);
+    });
+
+    it('answers busy, not 500, when the table of the count does not answer', async () => {
+      await gate.query('BEGIN; LOCK TABLE own_product_saves IN ACCESS EXCLUSIVE MODE');
+      const version = await versionOf('mine');
+      try {
+        expect(await patch('mine', { updatedAt: version, categoryId: 'home' })).toMatchObject({
+          status: 503,
+          body: { code: 'PRODUCT_BUSY' },
+        });
+      } finally {
+        await gate.query('ROLLBACK');
+      }
+      expect(await versionOf('mine')).toBe(version);
+      expect(await units()).toBe(0);
+    }, 60_000);
+
+    it('spends one unit for two identical changes at the same time', async () => {
+      const body = { updatedAt: await versionOf('mine'), name: 'Вдвоём' };
+      await addTrigger('zz_pause', 'products', 'TRIGGER zz_pause AFTER UPDATE', 'zz_pause');
+      const [first, second] = await meet(
+        () => patch('mine', body),
+        () => patch('mine', body)
+      );
+      expect([first.status, second.status]).toEqual([200, 200]);
+      expect(await units()).toBe(1);
+    });
+
+    it.each([
+      ['the same product', 'mine', 409],
+      ['another product', 'bare', 429],
+    ])(
+      'lets one of two different changes of %s pass at 59 saves',
+      async (_name, productId, status) => {
+        await saved(59, 30);
+        const version = await versionOf(productId);
+        await addTrigger('zz_pause', 'products', 'TRIGGER zz_pause AFTER UPDATE', 'zz_pause');
+        const [first, second] = await meet(
+          async () => patch('mine', { updatedAt: await versionOf('mine'), categoryId: 'home' }),
+          () => patch(productId, { updatedAt: version, name: 'Второе' })
+        );
+        expect([first.status, second.status]).toEqual([200, status]);
+        expect(await units()).toBe(60);
+      }
+    );
+
+    it.each(['the save', 'the deletion of the account'])(
+      'leaves no count and no deadlock when %s is first',
+      async (leader) => {
+        const account = () => familyApi('anna').deleteAccount();
+        const save = () => patch('mine', { updatedAt: OLD.toISOString(), categoryId: 'home' });
+        const [table, event] = leader === 'the save' ? ['products', 'UPDATE'] : ['users', 'DELETE'];
+        await addTrigger('zz_pause', table, `TRIGGER zz_pause AFTER ${event}`, 'zz_pause');
+        const [first, second] = await meet<Answer, Answer>(
+          leader === 'the save' ? save : account,
+          leader === 'the save' ? account : save
+        );
+        expect([first.status, second.status]).toEqual(
+          leader === 'the save' ? [200, 200] : [200, 401]
+        );
+        expect(await h.db.ownProductSaves.count()).toBe(0);
+      }
+    );
+  });
+
+  describe('AC-14 lists that get the product while it is deleted', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    /** A new list of Anna gets the product just before the lock of it, `attempts` times. */
+    function listsKeepComing(attempts: number) {
+      const query = pg.Client.prototype.query;
+      let added = 0;
+      vi.spyOn(pg.Client.prototype, 'query').mockImplementation(async function (
+        this: pg.Client,
+        ...args: any[]
+      ) {
+        const text: string = typeof args[0] === 'string' ? args[0] : args[0].text;
+        if (added < attempts && /FROM products WHERE id = \$1 FOR UPDATE/.test(text)) {
+          added += 1;
+          await personalList(`late-${added}`, 'anna', { productId: 'mine' });
+        }
+        return (query as any).apply(this, args);
+      } as any);
+      return () => added;
+    }
+    const withoutLists = ({ lists: _lists, items: _items, ...rest }: State) => rest;
+
+    it('answers busy after three such attempts and deletes nothing', async () => {
+      const added = listsKeepComing(3);
+      const before = await h.stateOf();
+      expect(await remove('mine')).toMatchObject({ status: 503, body: { code: 'PRODUCT_BUSY' } });
+      expect(added()).toBe(3);
+      const after = await h.stateOf();
+      expect(withoutLists(after)).toEqual(withoutLists(before));
+      expect(after.items).toHaveLength(before.items.length + 3);
+    });
+
+    it.each([1, 2])('deletes after %i such attempt(s)', async (attempts) => {
+      const added = listsKeepComing(attempts);
+      expect(await remove('mine')).toMatchObject({
+        status: 200,
+        body: { success: true, accountId: 'anna', productId: 'mine' },
+      });
+      expect(added()).toBe(attempts);
+      expect(await rowOf('mine')).toBeNull();
+      expect(await h.db.item.count({ where: { productId: 'mine' } })).toBe(0);
     });
   });
 

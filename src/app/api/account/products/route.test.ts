@@ -5,6 +5,7 @@ import {
   decideEdit,
   deleteOwnProduct,
   listOwnProducts,
+  ListsChanged,
   ProductSearchError,
   saveEdit,
   UnknownOutcomeError,
@@ -110,6 +111,18 @@ const cases: Case[] = [
   ['no such category', 400, () => decided({ status: 'no-category' }), () => patch()],
   ['hourly limit', 429, () => saved({ status: 'limit', resetAt: Date.now() }), () => patch()],
   ['rows are locked', 503, () => vi.mocked(decideEdit).mockRejectedValue(busy()), () => patch()],
+  [
+    'change, the lists kept changing',
+    503,
+    () => vi.mocked(decideEdit).mockRejectedValue(new ListsChanged()),
+    () => patch(),
+  ],
+  [
+    'deletion, the lists kept changing',
+    503,
+    () => vi.mocked(deleteOwnProduct).mockRejectedValue(new ListsChanged()),
+    () => remove(),
+  ],
   [
     'name search failed',
     503,
