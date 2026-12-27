@@ -33,6 +33,8 @@ export function PersonalPictureEntry({ onOpen }: { onOpen: () => void }) {
   const press = usePersonalPicture((state) => state.press);
   const load = usePersonalPicture((state) => state.load);
   const drawing = !!press && press.phase !== 'unconfirmed';
+  // With a lost answer it is not known that anything is being drawn.
+  const running = drawing && (press.phase === 'sending' || press.why === 'running');
   const draft = info?.draft ?? null;
 
   if (failed && !draft && !press) {
@@ -62,7 +64,13 @@ export function PersonalPictureEntry({ onOpen }: { onOpen: () => void }) {
         <Sparkles className="size-[24px] shrink-0" aria-hidden="true" />
       )}
       <span className="min-w-0 flex-1 wrap-anywhere">
-        {drawing ? t('entryRunning') : draft ? t('entryDraft') : press ? t('title') : t('entry')}
+        {running
+          ? t('entryRunning')
+          : draft && !drawing
+            ? t('entryDraft')
+            : press
+              ? t('title')
+              : t('entry')}
       </span>
     </button>
   );
@@ -122,6 +130,9 @@ export function PersonalPicturePanel({
   const locked = !!press || saving;
   const view = saved ? 'saved' : draft && (!editing || !enabled) ? 'result' : 'form';
   const name = draft ? (typedName?.token === draft.token ? typedName.value : draft.name) : '';
+  // One rule for the button, the Enter key and "save anyway". An unconfirmed press does not stand in
+  // the way: saving the draft that is there makes no new picture.
+  const canSave = !!draft && !!name.trim() && !saving && !drawing;
   const attempts = info?.attempts ?? null;
   const exhausted = !!usedUp || attempts?.left === 0;
   const complete = form.mode === 'text' ? !!form.name.trim() : !!form.photo;
@@ -156,10 +167,11 @@ export function PersonalPicturePanel({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (press) return;
-    if (view === 'result') void save();
-    else if (view === 'form' && enabled && !exhausted && complete)
+    if (view === 'result') {
+      if (canSave) void save();
+    } else if (view === 'form' && !press && enabled && !exhausted && complete) {
       void state.startPress(categoryId);
+    }
   };
 
   const progress = drawing
@@ -204,7 +216,7 @@ export function PersonalPicturePanel({
       {view === 'result' && alert?.canReject && cards.length > 0 && (
         <button
           type="button"
-          disabled={saving || drawing}
+          disabled={!canSave}
           onClick={() => void save(cards.map(cardId))}
           className={secondaryButton}
         >
@@ -252,7 +264,12 @@ export function PersonalPicturePanel({
   );
 
   const checkButton = (
-    <button type="button" onClick={() => void state.check()} className={primaryButton}>
+    <button
+      type="button"
+      disabled={saving}
+      onClick={() => void state.check()}
+      className={primaryButton}
+    >
       {t('check')}
     </button>
   );
@@ -516,11 +533,7 @@ export function PersonalPicturePanel({
         {view === 'result' && (
           <>
             {unconfirmed && checkButton}
-            <button
-              type="submit"
-              disabled={saving || drawing || !name.trim()}
-              className={primaryButton}
-            >
+            <button type="submit" disabled={!canSave} className={primaryButton}>
               {saving && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
               <span>{t(saving ? 'saving' : 'save')}</span>
             </button>

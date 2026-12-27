@@ -181,7 +181,7 @@
     "retry": "Reintentar",
     "errors": {
       "need_photo": "Vuelve a elegir la foto para obtener otra versión.",
-      "not_received": "La solicitud no llegó al servidor. Pulsa el botón otra vez.",
+      "not_received": "No se creó ninguna imagen ni se gastó ningún intento. Pulsa el botón otra vez.",
       "save_unconfirmed": "No llegó respuesta, así que no se sabe si el producto se guardó. Pulsa «Guardar» otra vez: no se creará un segundo producto.",
       "signed_out": "Has cerrado sesión. Vuelve a iniciar sesión para continuar.",
       "personal_draft_replaced": "Una imagen más reciente ha sustituido a esta."

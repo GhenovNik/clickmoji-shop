@@ -21,13 +21,26 @@ import {
 export const LOST_PAUSES_MS = [1_000, 3_000, 8_000];
 /** While a picture is drawn: past the two minutes after which the server records a silent call. */
 export const RUNNING_PAUSES_MS = Array<number>(30).fill(5_000);
+/** While there is no record yet and there may still be one; the last pause is repeated. */
+export const NO_RECORD_PAUSES_MS = [1_000, 3_000, 8_000, 15_000];
 export const SAVE_REPEAT_PAUSE_MS = 1_000;
+/**
+ * How long after the loss of the last answer a press may still write its record: the 60 s its route
+ * can run, and 30 s to spare. Only a question asked after this may take "no record" as final.
+ */
+export const PRESS_SETTLED_MS = 90_000;
 
 /** After these the attempt exists, so the next press is a new one with a new id. */
 const AFTER_A_CALL = new Set(['personal_refused_by_rules', 'personal_no_picture']);
 
 export type PressPhase = 'sending' | 'checking' | 'unconfirmed';
-export type ActivePress = { data: PressData; phase: PressPhase; why: 'lost' | 'running' | null };
+export type ActivePress = {
+  data: PressData;
+  phase: PressPhase;
+  why: 'lost' | 'running' | null;
+  /** When the last request of this id was learned to have no answer. */
+  lostAt: number;
+};
 export type SavedProduct = Extract<SaveAnswer, { kind: 'saved' }>['product'];
 
 type Form = {
@@ -176,29 +189,64 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
     }
   }
 
-  /** Asks what became of a press until it is known or the patience ends. It never pays. */
-  async function follow(started: number, data: PressData, why: 'lost' | 'running', atOnce = false) {
+  /**
+   * Asks what became of a press until it is known or the patience ends. It never pays. A press leaves
+   * the memory only with an answer about it: "no record" asked before PRESS_SETTLED_MS says nothing,
+   * since its request may still write one, and a second id would then pay twice.
+   */
+  async function follow(
+    started: number,
+    data: PressData,
+    why: 'lost' | 'running',
+    lostAt: number,
+    atOnce = false
+  ) {
     let kind = why;
+    let noRecord = false;
     let asked = 0;
+    let first = atOnce;
     for (;;) {
-      set({ press: { data, phase: 'checking', why: kind } });
-      const pauses = kind === 'running' ? RUNNING_PAUSES_MS : LOST_PAUSES_MS;
-      if (asked >= pauses.length) break;
-      await pause(atOnce && asked === 0 ? 0 : pauses[asked]);
+      const press = { data, why: kind, lostAt };
+      set({ press: { ...press, phase: 'checking' } });
+      // These end with the time itself, not with a number of questions.
+      const wait = noRecord
+        ? Math.max(
+            NO_RECORD_PAUSES_MS[0],
+            Math.min(
+              NO_RECORD_PAUSES_MS[Math.min(asked, NO_RECORD_PAUSES_MS.length - 1)],
+              lostAt + PRESS_SETTLED_MS - Date.now()
+            )
+          )
+        : (kind === 'running' ? RUNNING_PAUSES_MS : LOST_PAUSES_MS)[asked];
+      if (wait === undefined) break;
+      await pause(first ? 0 : wait);
+      first = false;
       asked += 1;
       if (started !== epoch) return;
+      const sentAt = Date.now();
       const answer = await askOutcome(data);
       if (started !== epoch) return;
-      if (answer.kind === 'lost') continue;
-      if (answer.kind === 'running') {
-        if (kind !== 'running') asked = 0;
-        kind = 'running';
+      const early = answer.kind === 'unknown_id' && sentAt - lostAt < PRESS_SETTLED_MS;
+      if (answer.kind === 'lost' || answer.kind === 'running' || early) {
+        const next = answer.kind === 'running' ? 'running' : early ? 'lost' : kind;
+        // Another kind of answer starts its own patience.
+        if (early !== noRecord || next !== kind) asked = 0;
+        noRecord = early;
+        kind = next;
         continue;
+      }
+      if (answer.kind === 'signed_out') {
+        // The question was not let in, which says nothing about the press.
+        set({
+          press: { ...press, phase: 'unconfirmed' },
+          problem: { code: 'signed_out' },
+        });
+        return;
       }
       settle(data, answer);
       return get().load();
     }
-    set({ press: { data, phase: 'unconfirmed', why: kind } });
+    set({ press: { data, phase: 'unconfirmed', why: kind, lostAt } });
     return get().load();
   }
 
@@ -212,7 +260,7 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
     };
     const started = epoch;
     set({
-      press: { data, phase: 'sending', why: null },
+      press: { data, phase: 'sending', why: null, lostAt: 0 },
       problem: null,
       saveProblem: null,
       saved: null,
@@ -220,8 +268,9 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
     });
     const answer = await sendPress(data);
     if (started !== epoch) return;
-    if (answer.kind === 'lost') return follow(started, data, 'lost');
-    if (answer.kind === 'running') return follow(started, data, 'running');
+    if (answer.kind === 'lost' || answer.kind === 'running') {
+      return follow(started, data, answer.kind, Date.now());
+    }
     settle(data, answer);
     return get().load();
   }
@@ -344,9 +393,10 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
     },
 
     async check() {
-      const { press } = get();
-      if (press?.phase !== 'unconfirmed') return;
-      await follow(epoch, press.data, press.why ?? 'lost', true);
+      const { press, saving } = get();
+      if (press?.phase !== 'unconfirmed' || saving) return;
+      set({ problem: null });
+      await follow(epoch, press.data, press.why ?? 'lost', press.lostAt, true);
     },
 
     async save(categoryId, rejected) {

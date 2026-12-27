@@ -3,8 +3,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { NextIntlClientProvider } from 'next-intl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Locale } from '@/i18n/config';
+import { maxDuration } from '@/app/api/personal-emoji/route';
 import { messages } from '@/i18n/messages';
-import { resetPersonalPicture, usePersonalPicture } from '@/store/personalPicture';
+import {
+  PRESS_SETTLED_MS,
+  resetPersonalPicture,
+  usePersonalPicture,
+} from '@/store/personalPicture';
 import { renderWithIntl } from '@/test/intl';
 import { productCard } from '@/test/product-cards';
 import AddProductModal from './AddProductModal';
@@ -118,11 +123,11 @@ afterEach(() => {
 
 const onSuccess = vi.fn();
 const onClose = vi.fn();
-function view(isOpen: boolean, client: QueryClient) {
+function view(isOpen: boolean, client: QueryClient, categoryId = 'dairy') {
   return (
     <QueryClientProvider client={client}>
       <AddProductModal
-        categoryId="dairy"
+        categoryId={categoryId}
         categoryName="Молочное"
         isOpen={isOpen}
         onClose={onClose}
@@ -138,7 +143,7 @@ function open(locale: Locale = 'ru') {
   const rendered = renderWithIntl(view(true, client), { locale });
   return {
     close: () => rendered.rerender(view(false, client)),
-    reopen: () => rendered.rerender(view(true, client)),
+    reopen: (categoryId?: string) => rendered.rerender(view(true, client, categoryId)),
   };
 }
 
@@ -300,28 +305,6 @@ describe('a press', () => {
     expect(pressed()).toHaveLength(1);
   });
 
-  it('uses the same id again for a press that did not reach the server, and a new one for a changed name', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const notThere = refusal(409, 'personal_press_invalid');
-    posts = [lost, lost, stored()];
-    outcomes = [notThere, notThere];
-    open();
-    await createByName();
-    await later(1_000);
-    expect(await screen.findByText(ru.errors.not_received)).toBeVisible();
-    expect(nameField()).not.toHaveAttribute('readonly');
-    tap(ru.create);
-    await later(1_000);
-    await screen.findByText(ru.errors.not_received);
-    typeName('Другой соус');
-    tap(ru.create);
-    await later(1);
-    await screen.findByRole('button', { name: ru.save });
-    const ids = pressed().map(({ form }) => form!.get('id'));
-    expect(ids[1]).toBe(ids[0]);
-    expect(ids[2]).not.toBe(ids[0]);
-  });
-
   it('asks again while the picture is being drawn, then says what to do', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const running = () => json({ outcome: 'running' }, 202);
@@ -430,6 +413,336 @@ describe('a press', () => {
       'true'
     );
     expect(pressed()).toEqual([]);
+  });
+});
+
+/** No record of the press: the answer of /outcome that says nothing until it is late enough. */
+const notThere = refusal(409, 'personal_press_invalid');
+const stillDrawn: Step = () => json({ outcome: 'running' }, 202);
+const many = (step: Step, times = 40) => Array.from({ length: times }, () => step);
+const idsOf = (calls: typeof sent) => calls.map(({ form }) => form!.get('id'));
+const locked = () => {
+  expect(nameField()).toHaveAttribute('readonly');
+  expect(button(ru.byPhoto)).toBeDisabled();
+  expect(button(ru.byName)).toBeDisabled();
+  expect(screen.queryByText(ru.errors.not_received)).toBeNull();
+};
+const released = () => {
+  expect(screen.getByText(ru.errors.not_received)).toBeVisible();
+  expect(nameField()).not.toHaveAttribute('readonly');
+  expect(button(ru.create)).toBeEnabled();
+};
+
+describe('a press whose answer was lost', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    posts = [lost];
+  });
+
+  it('counts no record as final only after the route can no longer write one', () => {
+    expect(PRESS_SETTLED_MS).toBeGreaterThanOrEqual((maxDuration + 30) * 1_000);
+  });
+
+  it('goes on asking while the reservation is still on its way, with one press and one id', async () => {
+    outcomes = [notThere, notThere, stillDrawn, stored()];
+    open();
+    await createByName();
+    await later(30_000);
+    expect(await screen.findByRole('button', { name: ru.save })).toBeVisible();
+    expect(pressed()).toHaveLength(1);
+    expect(asked()).toHaveLength(4);
+    expect(new Set([...idsOf(pressed()), ...idsOf(asked())]).size).toBe(1);
+  });
+
+  it('keeps the name locked through early answers of no record and opens it after them', async () => {
+    outcomes = many(notThere);
+    open();
+    await createByName();
+    await later(80_000);
+    locked();
+    expect(button(ru.create)).toBeDisabled();
+    await later(20_000);
+    released();
+    expect(pressed()).toHaveLength(1);
+    // Every question sends the form again, so there are few of them.
+    expect(asked().length).toBeLessThanOrEqual(12);
+  });
+
+  it('keeps the photo, its hint and the tabs locked until then', async () => {
+    outcomes = many(notThere);
+    open();
+    await enter();
+    await choosePhoto();
+    tap(ru.create);
+    await later(80_000);
+    expect(screen.getByLabelText(ru.hintLabel)).toHaveAttribute('readonly');
+    expect(button(ru.changePhoto)).toBeDisabled();
+    expect(button(ru.byName)).toBeDisabled();
+    await later(20_000);
+    expect(screen.getByLabelText(ru.hintLabel)).not.toHaveAttribute('readonly');
+    expect(button(ru.changePhoto)).toBeEnabled();
+    expect(button(ru.byName)).toBeEnabled();
+  });
+
+  it('judges an answer by the time its question was sent', async () => {
+    const first = held();
+    const second = held();
+    outcomes = [lost, lost, lost, first.step, second.step];
+    open();
+    await createByName();
+    await later(PRESS_SETTLED_MS - 5_000);
+    tap(ru.check);
+    await later(10_000);
+    await act(async () => first.release(notThere));
+    locked();
+    await later(1_000);
+    expect(asked()).toHaveLength(5);
+    await act(async () => second.release(notThere));
+    released();
+  });
+
+  it('needs one answer of no record when the person checks after the wait', async () => {
+    outcomes = [lost, lost, lost, notThere];
+    open();
+    await createByName();
+    await later(PRESS_SETTLED_MS);
+    locked();
+    tap(ru.check);
+    await later(1);
+    released();
+    expect(asked()).toHaveLength(4);
+    expect(pressed()).toHaveLength(1);
+  });
+
+  it('goes on asking when the person checks before the wait is over', async () => {
+    outcomes = [lost, lost, lost, ...many(notThere)];
+    open();
+    await createByName();
+    await later(12_000);
+    tap(ru.check);
+    await later(10_000);
+    locked();
+    await later(80_000);
+    released();
+  });
+
+  it('uses the same id again for the same words and a new one for others', async () => {
+    posts = [lost, lost, stored()];
+    outcomes = many(notThere);
+    open();
+    await createByName();
+    await later(PRESS_SETTLED_MS + 10_000);
+    released();
+    tap(ru.create);
+    // The wait is counted again from the loss of this send.
+    await later(80_000);
+    locked();
+    await later(20_000);
+    released();
+    typeName('Другой соус');
+    tap(ru.create);
+    await later(1);
+    await screen.findByRole('button', { name: ru.save });
+    const ids = idsOf(pressed());
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
+  });
+
+  it('keeps the press through a closed window, opened again from another category', async () => {
+    const answer = held();
+    posts = [answer.step];
+    outcomes = [lost, lost, lost, ...many(notThere)];
+    const window_ = open();
+    await createByName();
+    const again = async (category: string, name: string) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Закрыть' }));
+      window_.close();
+      window_.reopen(category);
+      await enter(name);
+    };
+    await again('sauces', ru.entryRunning);
+    locked();
+    await act(async () => answer.release(lost));
+    await again('dairy', ru.title);
+    locked();
+    await later(12_000);
+    await again('sauces', ru.title);
+    expect(screen.getByRole('button', { name: ru.check })).toBeEnabled();
+    locked();
+    tap(ru.check);
+    await later(10_000);
+    await again('dairy', ru.title);
+    locked();
+    await later(80_000);
+    await again('sauces', ru.entry);
+    released();
+    expect(pressed()).toHaveLength(1);
+  });
+
+  it.each([
+    ['401', () => json({ error: 'no' }, 401)],
+    ['403 of a guest', refusal(403, 'GUEST_ACCOUNT')],
+  ])('keeps the press when a question gets %s', async (_, answer) => {
+    outcomes = [answer, stored()];
+    open();
+    await createByName();
+    await later(1_000);
+    expect(await screen.findByText(ru.errors.signed_out)).toBeVisible();
+    locked();
+    expect(button(ru.create)).toBeNull();
+    tap(ru.check);
+    await later(1);
+    expect(await screen.findByRole('button', { name: ru.save })).toBeVisible();
+    expect(screen.queryByText(ru.errors.signed_out)).toBeNull();
+    expect(pressed()).toHaveLength(1);
+  });
+});
+
+describe('saving while another variant is unconfirmed', () => {
+  const NEWER = 'b'.repeat(43);
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+  const unconfirmed = async (why: 'lost' | 'running' = 'lost', after: Partial<State> = {}) => {
+    server.draft = draftOf();
+    posts = [why === 'lost' ? lost : stillDrawn];
+    outcomes = why === 'lost' ? [lost, lost, lost] : many(stillDrawn, 30);
+    const opened = open();
+    await enter(ru.entryDraft);
+    tap(ru.another);
+    // What the server says by the time the patience ends.
+    server = { ...server, ...after };
+    await later(why === 'lost' ? 12_000 : 150_000);
+    expect(screen.getByRole('button', { name: ru.check })).toBeEnabled();
+    return opened;
+  };
+  const enterInName = () => fireEvent.keyDown(nameField(ru.resultNameLabel), { key: 'Enter' });
+  const savedText = 'Товар «Манговый соус» сохранён.';
+  const savesOld = () => {
+    expect(savedCalls()).toHaveLength(1);
+    expect(savedCalls()[0].body).toMatchObject({ token: TOKEN });
+    expect(pressed()).toHaveLength(1);
+  };
+
+  it.each(['lost', 'running'] as const)('saves the old draft by the button (%s)', async (why) => {
+    saves = [savedProduct];
+    await unconfirmed(why);
+    await act(async () => tap(ru.save));
+    expect(screen.getByText(savedText)).toBeVisible();
+    savesOld();
+  });
+
+  it('saves it from the keyboard', async () => {
+    saves = [savedProduct];
+    await unconfirmed();
+    await act(async () => void enterInName());
+    savesOld();
+  });
+
+  it.each([
+    ['the switch is off', { enabled: false, attempts: null }],
+    [
+      'the share is used up',
+      { usedUp: { code: 'personal_share_used_up', message: 'no', until: '2027-01-01T00:00:00Z' } },
+    ],
+  ])('saves it while %s', async (_, state) => {
+    saves = [savedProduct];
+    await unconfirmed('lost', state);
+    await act(async () => tap(ru.save));
+    savesOld();
+  });
+
+  it('saves over similar cards, and keeps the draft for an exact one', async () => {
+    const cards = [productCard('sauce', 'Соус', 'Sauce', 'words')];
+    saves = [
+      refusal(409, 'personal_exact_card', { cards }),
+      refusal(409, 'PRODUCT_CHOICE_REQUIRED', { cards, canReject: true }),
+      savedProduct,
+    ];
+    await unconfirmed();
+    await act(async () => tap(ru.save));
+    await act(async () => tap(ru.save));
+    await act(async () => tap(ru.saveAnyway));
+    expect(savedCalls()[2].body!.confirmation).toBeDefined();
+    expect(screen.getByText(savedText)).toBeVisible();
+  });
+
+  it('does not save while the outcome is being asked for, nor ask while saving', async () => {
+    const question = held();
+    const saving = held();
+    saves = [saving.step];
+    await unconfirmed();
+    outcomes = [question.step];
+    tap(ru.check);
+    await later(1);
+    expect(button(ru.save)).toBeDisabled();
+    enterInName();
+    expect(savedCalls()).toEqual([]);
+    await act(async () => question.release(lost));
+    await later(12_000);
+  });
+
+  it('cannot check while it saves', async () => {
+    const saving = held();
+    saves = [saving.step];
+    await unconfirmed();
+    tap(ru.save);
+    await later(1);
+    expect(button(ru.check)).toBeDisabled();
+    enterInName();
+    await act(async () => void usePersonalPicture.getState().check());
+    await later(20_000);
+    expect(asked()).toHaveLength(3);
+    await act(async () => saving.release(savedProduct));
+    savesOld();
+  });
+
+  it('leaves the saved screen and keeps the newer draft that has arrived', async () => {
+    saves = [
+      () => {
+        server.draft = draftOf({
+          token: NEWER,
+          name: 'Новый соус',
+          imageUrl: `/api/personal-emoji/${NEWER}`,
+        });
+        return json({ product: { id: 'p1', name: 'Манговый соус' }, alreadySaved: false });
+      },
+    ];
+    const window_ = await unconfirmed();
+    await act(async () => tap(ru.save));
+    await later(20_000);
+    expect(screen.getByText(savedText)).toBeVisible();
+    tap(ru.done);
+    window_.close();
+    window_.reopen();
+    await enter(ru.entryDraft);
+    expect(nameField(ru.resultNameLabel)).toHaveValue('Новый соус');
+    outcomes = [
+      stored(
+        draftOf({ token: NEWER, name: 'Новый соус', imageUrl: `/api/personal-emoji/${NEWER}` })
+      ),
+    ];
+    tap(ru.check);
+    await later(1);
+    expect(button(ru.check)).toBeNull();
+    expect(nameField(ru.resultNameLabel)).toHaveValue('Новый соус');
+    expect(pressed()).toHaveLength(1);
+  });
+
+  it('shows the newer draft when the server has replaced the old one', async () => {
+    saves = [
+      () => {
+        server.draft = draftOf({
+          token: NEWER,
+          name: 'Новый соус',
+          imageUrl: `/api/personal-emoji/${NEWER}`,
+        });
+        return refusal(409, 'personal_draft_replaced')();
+      },
+    ];
+    await unconfirmed();
+    await act(async () => tap(ru.save));
+    expect(await screen.findByText(ru.errors.personal_draft_replaced)).toBeVisible();
+    await waitFor(() => expect(nameField(ru.resultNameLabel)).toHaveValue('Новый соус'));
+    expect(button(ru.save)).toBeEnabled();
   });
 });
 

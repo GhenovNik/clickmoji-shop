@@ -181,7 +181,7 @@
     "retry": "Try again",
     "errors": {
       "need_photo": "Choose the photo again to get another variant.",
-      "not_received": "The request did not reach the server. Press the button again.",
+      "not_received": "No picture was made and no attempt was used. Press the button again.",
       "save_unconfirmed": "No answer came back, so it is not known whether the item was saved. Press “Save” again: it will not make a second item.",
       "signed_out": "You are signed out. Sign in again to continue.",
       "personal_draft_replaced": "A newer picture has replaced this one."
