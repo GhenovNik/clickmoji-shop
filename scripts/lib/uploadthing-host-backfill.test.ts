@@ -5,8 +5,23 @@ import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { applyHostBackfill } from './uploadthing-host-backfill';
 
+const onlyOnOldHost = (url: Parameters<typeof fetch>[0]) =>
+  String(url).startsWith('https://utfs.io/')
+    ? new Response(null, { headers: { 'Content-Type': 'image/webp' } })
+    : new Response(null, { status: 404 });
+
 it.each([
-  ['404', async () => new Response(null, { status: 404 })],
+  [
+    '404 while the old host still has it',
+    async (url: Parameters<typeof fetch>[0]) => onlyOnOldHost(url),
+  ],
+  [
+    '404 while the old host does not answer',
+    async (url: Parameters<typeof fetch>[0]) => {
+      if (String(url).startsWith('https://utfs.io/')) throw new TypeError('network');
+      return new Response(null, { status: 404 });
+    },
+  ],
   [
     'timeout',
     async () => {

@@ -284,9 +284,19 @@ export async function applyHostBackfill(db: Database, plan: Plan, file: string, 
   if (plan.blocked.length) throw new OperatorError('Unavailable storage keys; no writes');
   if (existsSync(backup)) throw new OperatorError('Backup already exists');
   // Keep HTTP out of the write transaction. Only probe the exact new host, never an opaque URL.
-  const urls = new Set(plan.changes.map(({ old }) => currentPictureUrl(old)));
-  await mapWithConcurrency([...urls], DEFAULT_HEAD_CONCURRENCY, async (url) => {
+  const urls = new Map(plan.changes.map(({ old }) => [currentPictureUrl(old), old]));
+  const gone: string[] = [];
+  await mapWithConcurrency([...urls], DEFAULT_HEAD_CONCURRENCY, async ([url, old]) => {
     const probe = await probeHeadPicture(url, { fetchImpl });
+    // A file deleted long ago is missing on the old host too: the change cannot lose it. Any
+    // other answer from either host still stops the run.
+    if (
+      probe.kind === 'deleted' &&
+      (await probeHeadPicture(old, { fetchImpl })).kind === 'deleted'
+    ) {
+      gone.push(canonicalStoredImageKey(url)!);
+      return;
+    }
     if (probe.kind !== 'present' || probe.httpStatus !== 200 || probe.redirected) {
       throw new OperatorError(
         `HEAD failed for ${canonicalStoredImageKey(url)}: ${probe.kind === 'error' ? probe.code : probe.httpStatus}`
@@ -294,6 +304,7 @@ export async function applyHostBackfill(db: Database, plan: Plan, file: string, 
     }
   });
   await writeChanges(db, plan.changes, { backup, activeKeys: plan.activeKeys });
+  return { gone: gone.sort() };
 }
 
 export async function revertHostBackfill(db: Database, file: string) {
