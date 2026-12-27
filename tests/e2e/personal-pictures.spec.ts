@@ -1080,6 +1080,21 @@ for (const locale of ['ru', 'en', 'es'] as const) {
     await page.unroute('**/api/personal-emoji');
     await change.click();
 
+    // At another product a press would be another one: no free repeat is promised there.
+    await back.click();
+    await cancel.click();
+    await button(dialog(page), /^Ayran/).click();
+    await button(dialog(page), own.createPicture).click();
+    await expect(nameField(page, t)).toHaveValue('Ayran');
+    await expect(dialog(page).getByText(w.lastUnknown)).toHaveCount(0);
+    await state('04b-unknown-elsewhere', create, w.lastUnknownElsewhere);
+    await back.click();
+    await cancel.click();
+    await button(dialog(page), /^Kvass/).click();
+    await replace.click();
+    await expect(dialog(page).getByText(w.lastUnknown)).toBeVisible();
+    await expect(nameField(page, t)).toHaveValue('Kvass');
+
     // A refusal of a press. No call is made, so no attempt is spent on the picture of this state.
     await page.route(
       '**/api/personal-emoji',
