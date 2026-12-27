@@ -106,6 +106,10 @@ Source of truth: `prisma/schema.prisma`.
 
 - Snapshot fields for product/category/variant/name/emoji/image
 - Keeps historical data even when source products change later
+- `productWasOwn` (boolean, `false` by default; migration `20261226000000_add_history_own_product`): the row was about
+  a product of the person who owns the history, kept for after that product is deleted and `productId` is empty. It
+  exists in the database only: `schema.prisma` has no such field, nothing reads or writes it yet, and every row is
+  `false` (AGE-2090)
 - Relation: `history`
 
 ### Item
