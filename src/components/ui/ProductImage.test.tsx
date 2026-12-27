@@ -31,7 +31,7 @@ describe('ProductImage and a personal picture (AGE-2098, FR-15)', () => {
     render(<ProductImage src="https://utfs.io/f/apple.webp" alt="Apple" size={48} />);
     expect(given).toEqual([
       { src: PERSONAL, unoptimized: true },
-      { src: 'https://utfs.io/f/apple.webp', unoptimized: false },
+      { src: 'https://3kv5vvupx6.ufs.sh/f/apple.webp', unoptimized: false },
     ]);
   });
 

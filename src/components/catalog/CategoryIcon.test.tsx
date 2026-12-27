@@ -175,7 +175,7 @@ describe('CategoryIcon fallback', () => {
     const remote = screen.getByRole('img', { name: 'Beverages' });
     expect(remote).toHaveAttribute('loading', 'lazy');
     expect(new URL((remote as HTMLImageElement).src).searchParams.get('url')).toBe(
-      'https://utfs.io/f/missing-drinks.webp'
+      'https://3kv5vvupx6.ufs.sh/f/missing-drinks.webp'
     );
     fireEvent.error(remote);
     const local = document.querySelector('img')!;
