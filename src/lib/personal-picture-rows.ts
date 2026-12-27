@@ -1,5 +1,5 @@
 import type { Prisma } from '@prisma/client';
-import { isPersonalPicturePath, personalPicturePath } from '@/lib/personal-picture-path';
+import { personalPicturePath } from '@/lib/personal-picture-path';
 
 // What the changes of accounts and products do for the personal pictures (AGE-2098); the rule of the
 // two rows is in src/lib/personal-emoji.ts. Apart from it, so that these places load no picture code.
@@ -19,8 +19,9 @@ export async function forgetPersonalPictures(
 }
 
 /**
- * Before a change of a product: when it has a personal picture, its owner is locked first, as in a save
- * and in a deletion of the account. Read without a lock, because a product never gets one later.
+ * Before a change of a product: its owner is locked first, as in a save, in a replacement of its
+ * picture and in a deletion of the account. Every product with an owner, not only one with a personal
+ * picture: a picture can be put on it after this look (AGE-2090, FR-20).
  */
 export async function lockOwnerOfPersonalPicture(
   tx: Prisma.TransactionClient,
@@ -28,8 +29,8 @@ export async function lockOwnerOfPersonalPicture(
 ): Promise<void> {
   const product = await tx.product.findUnique({
     where: { id: productId, familyId: null },
-    select: { imageUrl: true, createdById: true },
+    select: { createdById: true },
   });
-  if (!product || !isPersonalPicturePath(product.imageUrl)) return;
+  if (!product?.createdById) return;
   await tx.$queryRaw`SELECT id FROM users WHERE id = ${product.createdById} FOR KEY SHARE`;
 }

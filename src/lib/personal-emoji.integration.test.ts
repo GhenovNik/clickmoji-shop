@@ -2,6 +2,8 @@
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { askOutcome, fetchInfo, sendPress, sendSave } from '@/lib/personal-picture-client';
+import type { PressData } from '@/lib/personal-picture-client';
 import { getPersonalPhotoPrompt, getPersonalTextPrompt } from '@/lib/prompts/personal-emoji';
 import { openFamilyDatabase, url, type State } from '@/test/family-harness';
 import { ownDatabase } from '@/test/own-database';
@@ -113,6 +115,55 @@ describe.skipIf(!url)('a press for a personal picture', { timeout: 30_000 }, () 
     });
     return { asked: asked.promise, answer };
   }
+
+  // AGE-2090: the screen checks every field it takes, so the real answers have to pass the check.
+  it('the browser reads the answers of the real routes', async () => {
+    const read = async <T>(answer: { status: number; text: string }, ask: () => Promise<T>) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response(answer.text, { status: answer.status }))
+      );
+      try {
+        return await ask();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    };
+    const fields = textPress();
+    const data: PressData = {
+      id: fields.id as string,
+      form: 'text',
+      categoryId: 'home',
+      name: 'Quince jelly',
+      hint: '',
+      photo: null,
+    };
+    const drawnNow = await press('anna', fields);
+    const token = drawnNow.body.picture.draft.token as string;
+    const draft = { token, imageUrl: `/api/personal-emoji/${token}`, source: 'text' };
+    const stored = { kind: 'stored', state: 'draft', draft };
+    expect(await read(drawnNow, () => sendPress(data))).toMatchObject(stored);
+    expect(await read(await ask('anna', fields), () => askOutcome(data))).toMatchObject(stored);
+    vi.stubEnv('PERSONAL_EMOJI_MONTHLY_BUDGET_USD', '1');
+    expect(await read(await call('anna', 'personal-emoji GET'), fetchInfo)).toMatchObject({
+      enabled: true,
+      draft,
+      attempts: { limit: 10, left: 9 },
+      usedUp: { code: 'personal_share_used_up' },
+    });
+    const saved = await save('anna', { token, name: 'Quince jelly', categoryId: 'home' });
+    expect(
+      await read(saved, () => sendSave({ token, name: 'Quince jelly', categoryId: 'home' }))
+    ).toMatchObject({ kind: 'saved', product: { id: saved.body.product.id } });
+
+    // The product that was just saved is the exact card of the same name.
+    vi.stubEnv('PERSONAL_EMOJI_MONTHLY_BUDGET_USD', '');
+    const refused = await press('anna', textPress());
+    expect(await read(refused, () => sendPress(data))).toMatchObject({
+      kind: 'refused',
+      problem: { code: 'personal_exact_card', cards: [{ id: saved.body.product.id }] },
+    });
+  });
 
   describe('AC-7 the photo', () => {
     const sentPhoto = () => {

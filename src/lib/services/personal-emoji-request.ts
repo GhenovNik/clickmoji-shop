@@ -35,6 +35,7 @@ import { personalPicturePath } from '@/lib/personal-picture-path';
 import { prisma } from '@/lib/prisma';
 import type { ProductCard } from '@/lib/product-card';
 import { generateEmojiImage } from '@/lib/services/emoji-assets';
+import { ownProductWhere } from '@/lib/services/own-products';
 import {
   EmojiImageGenerationError,
   EmojiProviderUnavailableError,
@@ -64,6 +65,8 @@ function answers(locale: Locale) {
     /** One answer for an id of another account, of another request and, when asked, of no call at all. */
     invalidPress: () => refuse(409, 'personal_press_invalid', text('pressInvalid')),
     noCategory: () => refuse(400, 'personal_category_invalid', t('api.products.invalidCategoryId')),
+    /** One answer for every id that is not an own product of the person, whatever the reason. */
+    productGone: () => refuse(404, 'personal_product_gone', text('productGone')),
     photo: (issue: PhotoIssue) =>
       refuse(PHOTO_ISSUE_STATUS[issue], issue, t(`account.avatar.photoIssue.${issue}`)),
     exactCard: (cards: ProductCard[]) =>
@@ -210,6 +213,13 @@ async function preparePress(
   if (!(await prisma.category.count({ where: { id: press.categoryId } }))) {
     return say.noCategory();
   }
+  // Before the limit, the key and the money (AGE-2090, FR-17).
+  if (
+    press.productId !== undefined &&
+    !(await prisma.product.count({ where: { id: press.productId, ...ownProductWhere(userId) } }))
+  ) {
+    return say.productGone();
+  }
   const limit = await checkRateLimit({
     key: `ai:personal-emoji:${userId}`,
     limit: 20,
@@ -219,7 +229,9 @@ async function preparePress(
   if (!process.env.GOOGLE_GENAI_API_KEY?.trim()) {
     return say.refuse(503, 'personal_google_unavailable', say.text('googleUnavailable'));
   }
-  if (press.form === 'text') {
+  // A new picture of an own product creates no second product, so no card stands in its way;
+  // saving the draft as a new product searches by itself.
+  if (press.form === 'text' && press.productId === undefined) {
     const cards = await exactCards(press.name, userId, locale);
     if (!cards) return say.searchFailed();
     if (cards.length > 0) return say.exactCard(cards);

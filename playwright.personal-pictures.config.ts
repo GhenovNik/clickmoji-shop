@@ -27,6 +27,10 @@ const server = (origin: string, switchValue: string, before = '') => ({
     // Empty is the same as absent: everything but `1` and `admin` is off.
     PERSONAL_EMOJI_ENABLED: switchValue,
     PERSONAL_EMOJI_ATTEMPTS_PER_MONTH: '3',
+    // The whole run draws in one database and one month, and Google is a fake: the money of the
+    // month must not end in the middle of it. The limit of attempts above is what the tests reach.
+    PERSONAL_EMOJI_MONTHLY_BUDGET_USD: '500',
+    AI_MONTHLY_BUDGET_USD: '1000',
     AUTH_SECRET: 'age-2098-local-only',
     NEXTAUTH_SECRET: 'age-2098-local-only',
     AUTH_URL: origin,

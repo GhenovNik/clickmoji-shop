@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, type FormEvent } from 'react';
+import { useEffect, useId, type FormEvent } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { SheetButton, sheetInputClassName } from '@/components/account/AccountSheet';
 import { EditorOutcome } from '@/components/account/OwnProductParts';
@@ -14,6 +14,7 @@ import { shownName, type OwnProduct } from '@/lib/own-product';
 import { cardId, cardImageUrl } from '@/lib/product-card';
 import { productImageUrl } from '@/lib/product-image';
 import { cn } from '@/lib/utils';
+import { usePersonalPicture } from '@/store/personalPicture';
 
 /** The name, the category and the picture of one own product. */
 export default function OwnProductForm({
@@ -28,8 +29,19 @@ export default function OwnProductForm({
   const locale = useLocale() as Locale;
   const id = useId();
   const categories = useCatalogCategories();
+  const tPicture = useTranslations('catalog.personalPicture');
+  const { info, infoFailed, offered, load, openFor } = usePersonalPicture();
   const { editing, message, busy, changes } = editor;
+
+  // Whether a picture can be made, and how many are left, is what the server says now.
+  useEffect(() => void load(), [load]);
+
   if (!editing) return null;
+
+  const draw = () => {
+    openFor(product.id, shownName(product, locale));
+    editor.draw(true);
+  };
 
   const current = message?.kind === 'conflict' ? message.product : null;
   const choice = message?.kind === 'choice' ? message : null;
@@ -52,6 +64,35 @@ export default function OwnProductForm({
         size={96}
         className="mx-auto size-[96px]"
       />
+      {infoFailed
+        ? // Only to those who were offered pictures: to the others there is nothing to say.
+          offered && (
+            <div role="alert" className="text-center text-sm text-red-700">
+              <p>{tPicture('loadFailed')}</p>
+              <button
+                type="button"
+                onClick={() => void load()}
+                className="min-h-11 font-bold underline"
+              >
+                {tPicture('retry')}
+              </button>
+            </div>
+          )
+        : info?.enabled && (
+            <div className="space-y-1 text-center">
+              <SheetButton tone="light" data-new-picture="" disabled={busy} onClick={draw}>
+                {t(product.hasPicture ? 'replacePicture' : 'createPicture')}
+              </SheetButton>
+              {info.attempts && (
+                <p className="text-sm text-muted-foreground">
+                  {tPicture('attemptsLeft', {
+                    left: info.attempts.left,
+                    limit: info.attempts.limit,
+                  })}
+                </p>
+              )}
+            </div>
+          )}
       {product.hasPicture && (
         <SheetButton tone="plain" disabled={busy} onClick={() => editor.ask('picture')}>
           {t('removePicture')}

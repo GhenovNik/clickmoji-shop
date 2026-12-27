@@ -93,6 +93,34 @@ describe('the digest of a press (AGE-2098, FR-12)', () => {
     }
   });
 
+  // AGE-2090, FR-17 (AC-22). The values were computed from the writing before `productId`.
+  it.each([
+    ['text', 'b5633d17f30ba057394fb0a99ccf4d62459bf123e78ecf5d8a87851b360e5157', BOTH[0][1]],
+    ['photo', '7de4786ae176049e97ad7617a4da58dd5edb2eb91802bd9809ff8a3eb46f4d8f', BOTH[1][1]],
+  ] as const)(
+    'AGE-2090 %s: without a product the digest is the one of before',
+    async (_, was, data) => {
+      expect(await digest(['id', ID], ...data)).toBe(was);
+      const of = await digest(['id', ID], ...data, ['productId', 'p1']);
+      expect(of).not.toBe(was);
+      expect(await digest(['id', ID], ...data, ['productId', 'p2'])).not.toBe(of);
+      expect(await read(['id', ID], ...data, ['productId', 'p1'])).toMatchObject({
+        productId: 'p1',
+      });
+    }
+  );
+
+  it.each(BOTH)('AGE-2090 %s: a product id is sent at most once, as an id', async (_, data) => {
+    for (const extra of [
+      [['productId', 'p1'] as Field, ['productId', 'p1'] as Field],
+      [['productId', ''] as Field],
+      [['productId', 'a b'] as Field],
+      [['productId', Buffer.from('p1')] as Field],
+    ]) {
+      expect(await read(['id', ID], ...data, ...extra)).toBe('invalid');
+    }
+  });
+
   it('AC-8 a body that is not multipart is refused unread', async () => {
     for (const contentType of ['application/json', 'application/x-www-form-urlencoded', 'text/x']) {
       const request = new Request('http://localhost', {

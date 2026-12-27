@@ -263,6 +263,13 @@ one own private product in `personal_emojis`. The product has the address in `im
 - `imageUrl` has the token of the row of `personal_emojis`, or there is no row. Both change in one transaction that locks the `users` row
   of the owner first, `FOR KEY SHARE`: a deletion of the account waits, the creation of another product does not
 - The picture is served only when the row, the owner and the present `imageUrl` of the product agree
+- A draft becomes a picture in two ways: `POST /api/personal-emoji/save` makes a new product, and
+  `PATCH /api/account/products/:productId` with `pictureToken` puts it on an own product (AGE-2090). The second one
+  also locks the owner of a product that has no personal picture yet
+- A replaced picture is gone from the working database and its former address answers `404`. Rows without the image
+  stay: the address copied into the person's own history line (the screen shows the present picture of the product, the
+  export gives nothing), the attempt with its token and the record of the cost. The picture cannot be rebuilt from them.
+  Backups still have it until they are turned over, see [ops.md](ops.md#what-stays-of-a-replaced-or-removed-picture)
 - `photo` as the `source` of a draft says only how it was made. The photo itself is nowhere
 - An expired draft is not served or saved. There is no scheduled job: each request for the state, a press, an outcome
   or a save deletes at most 100 expired rows, whoever they belong to. The route of the picture deletes nothing
@@ -305,18 +312,19 @@ Changed by AGE-2098, because the address or the file would otherwise get out, st
 
 Never meet a personal address, or read it without giving it out:
 
-| Place                                                                                                                                          | Why                                                                                                          |
-| ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| bulk import, `services/import-plan-binding.ts`                                                                                                 | create shared products                                                                                       |
-| catalog cleanup, repair, inventory and image audit, image locale and missing pictures reports, `emoji-batch-import`, the tools of own variants | read `isGlobal: true` only; a product with a personal picture is private                                     |
-| pending emoji                                                                                                                                  | takes only products with `emojiPending: true` and `imageUrl: null`                                           |
-| family lists and products                                                                                                                      | have the scope of the family, never private products of a person                                             |
-| emoji library, upload and deletion of files                                                                                                    | work with addresses of UploadThing                                                                           |
-| `GET /api/categories`, `move-category`, `db-products` reassign, `db-lists`, `db-users`                                                         | neither read nor write the address                                                                           |
-| `services/image-locale-membership.ts`, `image-locale-cells.ts`, `localized-pictures-backfill`                                                  | a personal address is in no group of the library, so nothing is changed                                      |
-| `db-files`, `stored_image_opaque_references()`                                                                                                 | name the id of the row, not the address                                                                      |
-| `services/catalog-export.ts`                                                                                                                   | reads files of `db-transfer`, which have no such address                                                     |
-| offline copies                                                                                                                                 | the service worker keeps `/_next/static/` and the precached files only; lists live in the memory of the page |
+| Place                                                                                                                                          | Why                                                                                                                                        |
+| ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| bulk import, `services/import-plan-binding.ts`                                                                                                 | create shared products                                                                                                                     |
+| catalog cleanup, repair, inventory and image audit, image locale and missing pictures reports, `emoji-batch-import`, the tools of own variants | read `isGlobal: true` only; a product with a personal picture is private                                                                   |
+| pending emoji                                                                                                                                  | takes only products with `emojiPending: true` and `imageUrl: null`                                                                         |
+| family lists and products                                                                                                                      | have the scope of the family, never private products of a person                                                                           |
+| emoji library, upload and deletion of files                                                                                                    | work with addresses of UploadThing                                                                                                         |
+| `PATCH /api/account/products/:productId` with `pictureToken` (AGE-2090)                                                                        | writes the address of the draft of the caller, deletes the former personal picture and clears the other picture columns in one transaction |
+| `GET /api/categories`, `move-category`, `db-products` reassign, `db-lists`, `db-users`                                                         | neither read nor write the address                                                                                                         |
+| `services/image-locale-membership.ts`, `image-locale-cells.ts`, `localized-pictures-backfill`                                                  | a personal address is in no group of the library, so nothing is changed                                                                    |
+| `db-files`, `stored_image_opaque_references()`                                                                                                 | name the id of the row, not the address                                                                                                    |
+| `services/catalog-export.ts`                                                                                                                   | reads files of `db-transfer`, which have no such address                                                                                   |
+| offline copies                                                                                                                                 | the service worker keeps `/_next/static/` and the precached files only; lists live in the memory of the page                               |
 
 ## Indexes and constraints
 

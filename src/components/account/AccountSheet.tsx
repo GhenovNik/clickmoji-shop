@@ -13,6 +13,8 @@ interface AccountSheetProps {
   busy?: boolean;
   /** Names what the sheet shows, when it can show something else in the same place. */
   view?: string;
+  /** The view brings its own scrolled body, and a footer. */
+  bare?: boolean;
   children: ReactNode;
 }
 
@@ -25,6 +27,7 @@ export default function AccountSheet({
   onClose,
   busy = false,
   view,
+  bare = false,
   children,
 }: AccountSheetProps) {
   const tCommon = useTranslations('common');
@@ -61,10 +64,14 @@ export default function AccountSheet({
           <X size={20} aria-hidden="true" />
         </button>
       </div>
-      {/* Another view starts at its top, not where the previous one was scrolled to. */}
-      <ModalBody key={view} className="wrap-long-words pb-safe-4 px-[20px] pt-2">
-        {children}
-      </ModalBody>
+      {bare ? (
+        children
+      ) : (
+        // Another view starts at its top, not where the previous one was scrolled to.
+        <ModalBody key={view} className="wrap-long-words pb-safe-4 px-[20px] pt-2">
+          {children}
+        </ModalBody>
+      )}
     </Modal>
   );
 }

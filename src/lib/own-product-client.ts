@@ -13,6 +13,8 @@ export type OwnProductAnswer =
   /** Nothing is written, and the server tells why in the language of the person. */
   | { kind: 'refused'; message: string; retry: boolean; minutes: number | null }
   | { kind: 'signed-out' }
+  /** The draft of the picture cannot be put; nothing is written. */
+  | { kind: 'no-picture'; message: string }
   /** Nobody knows from this answer what is stored: the list has to be read. */
   | { kind: 'reconcile' };
 
@@ -49,7 +51,12 @@ async function send(sent: SentWrite, body?: OwnProductEdit): Promise<OwnProductA
     const product = provenChange(sent, data);
     if (product) return { kind: 'changed', product };
     const choice = provenChoice(sent, data);
-    return choice ? { kind: 'choice', ...choice } : { kind: 'reconcile' };
+    if (choice) return { kind: 'choice', ...choice };
+    // Only a request that puts a picture can be refused for its picture.
+    const gone = refusalSchema.safeParse(data).data;
+    return gone?.code === 'PICTURE_NOT_AVAILABLE' && sent.edit?.pictureToken !== undefined
+      ? { kind: 'no-picture', message: gone.error }
+      : { kind: 'reconcile' };
   }
   const refusal = refusalSchema.safeParse(data).data;
   const code = refusal?.code ?? '';

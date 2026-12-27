@@ -50,6 +50,8 @@ export function usePictureProblemText(usedUp: PictureInfo['usedUp']) {
         return server('invalidRequest');
       case 'personal_name_invalid':
         return server('invalidName', { max: AI_INPUT_LIMITS.MAX_PRODUCT_NAME_LENGTH });
+      case 'personal_product_gone':
+        return server('productGone');
       case 'personal_category_invalid':
         return products('invalidCategoryId');
       case 'PHOTO_TYPE':

@@ -69,6 +69,8 @@ type State = {
   saved: SavedProduct | null;
   /** A picture that this window has just drawn, to announce it. */
   arrived: string | null;
+  /** The own product whose screen is open; null in the window of a new item. */
+  screen: { productId: string; name: string } | null;
 };
 
 type Actions = {
@@ -80,8 +82,15 @@ type Actions = {
   choosePhoto: (file: File) => Promise<void>;
   setEditing: (editing: boolean) => void;
   setTypedName: (value: string) => void;
-  startPress: (categoryId: string) => Promise<void>;
-  another: (categoryId: string) => Promise<void>;
+  /** `productId` is taken now, with the rest of what is sent, and never read again. */
+  startPress: (categoryId: string, productId?: string) => Promise<void>;
+  another: (categoryId: string, productId?: string) => Promise<void>;
+  /** The screen of the picture of one own product is opened: its name is what would be drawn. */
+  openFor: (productId: string, name: string) => void;
+  /** That screen is left; what it put into the fields is not the person's own text. */
+  closeFor: () => void;
+  /** The draft of this token is a picture of a product now. */
+  forgetDraft: (token: string) => void;
   check: () => Promise<void>;
   /** Opens the fields again after a lost press. It sends nothing. */
   changeOrRetry: () => void;
@@ -109,6 +118,7 @@ const initial = (): State => ({
   saveProblem: null,
   saved: null,
   arrived: null,
+  screen: null,
 });
 
 /** The account the memory belongs to; nothing of one account is shown to the next. */
@@ -130,10 +140,14 @@ export const isBlank = (value: string) => !oneLine(value);
  * The one writing of what a press sends, applied in `send` only. The server pays an id once and its
  * digest covers every byte, so the same data has to be the same bytes, from whichever screen it goes.
  */
-const canonical = ({ form, categoryId, name, hint, photo }: Wanted): Wanted =>
-  form === 'text'
-    ? { form, categoryId, name: oneLine(name), hint: '', photo: null }
-    : { form, categoryId, name: '', hint: oneLine(hint), photo };
+const canonical = ({ form, categoryId, name, hint, photo, productId }: Wanted): Wanted => ({
+  form,
+  categoryId,
+  ...(form === 'text'
+    ? { name: oneLine(name), hint: '', photo: null }
+    : { name: '', hint: oneLine(hint), photo }),
+  ...(productId !== undefined && { productId }),
+});
 
 /** Both in the canonical writing. */
 const sameData = (a: PressData, b: Wanted) =>
@@ -141,7 +155,8 @@ const sameData = (a: PressData, b: Wanted) =>
   a.categoryId === b.categoryId &&
   a.name === b.name &&
   a.hint === b.hint &&
-  a.photo === b.photo;
+  a.photo === b.photo &&
+  a.productId === b.productId;
 
 /** Whether `wanted` is what `sent` carried, so that it would go with its id. */
 export const repeatsPress = (sent: PressData | null, wanted: Wanted | null) =>
@@ -150,18 +165,29 @@ export const repeatsPress = (sent: PressData | null, wanted: Wanted | null) =>
 /** What «Another variant» would send; null without a draft, or without the photo it was made from. */
 export function variantOf(
   { info, madeFrom, typedName }: Pick<State, 'info' | 'madeFrom' | 'typedName'>,
-  categoryId: string
+  categoryId: string,
+  productId?: string
 ): Wanted | null {
   const draft = info?.draft;
   if (!draft) return null;
+  const forProduct = productId === undefined ? {} : { productId };
   if (draft.source === 'text') {
-    const typed = typedName?.token === draft.token ? typedName.value : '';
+    // The name typed under a draft is that of a new product; an own product has its name already.
+    const typed =
+      productId === undefined && typedName?.token === draft.token ? typedName.value : '';
     const name = isBlank(typed) ? draft.name : typed;
-    return { form: 'text', categoryId, name, hint: '', photo: null };
+    return { form: 'text', categoryId, name, hint: '', photo: null, ...forProduct };
   }
   const source = madeFrom?.token === draft.token ? madeFrom.data : null;
   return source?.photo
-    ? { form: 'photo', categoryId, name: '', hint: source.hint, photo: source.photo }
+    ? {
+        form: 'photo',
+        categoryId,
+        name: '',
+        hint: source.hint,
+        photo: source.photo,
+        ...forProduct,
+      }
     : null;
 }
 
@@ -177,7 +203,39 @@ const revoke = (form: Form) => {
   if (form.photo) URL.revokeObjectURL(form.photo.url);
 };
 
+/** The fields show what was sent, so that it can be sent again as it was. */
+function showing(form: Form, data: PressData): Form {
+  let { photo } = form;
+  if (data.photo && photo?.blob !== data.photo) {
+    revoke(form);
+    photo = { blob: data.photo, url: URL.createObjectURL(data.photo) };
+  }
+  return {
+    mode: data.form,
+    name: data.form === 'text' ? data.name : form.name,
+    hint: data.form === 'photo' ? data.hint : form.hint,
+    photo,
+  };
+}
+
+/**
+ * The fields of a screen that has not sent what is at hand (AGE-2090): what may be sent again from
+ * this very screen, else the name of its product, else nothing. The words of one product are never
+ * left for another one.
+ */
+function fieldsOf({ form, retry, screen }: Pick<State, 'form' | 'retry' | 'screen'>): Form {
+  revoke(form);
+  const empty = { ...emptyForm(), name: screen?.name ?? '' };
+  return retry && retry.productId === screen?.productId ? showing(empty, retry) : empty;
+}
+
 export const usePersonalPicture = create<State & Actions>((set, get) => {
+  /** A press that was waited for may belong to a screen that has been left. */
+  function settled(data: PressData) {
+    const state = get();
+    if (state.screen?.productId !== data.productId) set({ form: fieldsOf(state) });
+  }
+
   function settle(data: PressData, answer: Exclude<PressAnswer, { kind: 'lost' | 'running' }>) {
     const over = { press: null, retry: null, outcomeUnknown: false };
     switch (answer.kind) {
@@ -220,7 +278,7 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
           press: null,
           retry: called || (code === 'personal_press_invalid' && !unknown) ? null : data,
           outcomeUnknown: unknown,
-          problem: answer.problem,
+          problem: { ...answer.problem, productId: data.productId },
         });
         break;
       }
@@ -265,6 +323,7 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
         return;
       }
       settle(data, answer);
+      settled(data);
       return get().load();
     }
     set({ press: { data, phase: 'unconfirmed', why: kind } });
@@ -293,6 +352,7 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
     if (answer.kind === 'lost') return follow(started, data, 'lost');
     if (answer.kind === 'running') return follow(started, data, 'running');
     settle(data, answer);
+    settled(data);
     return get().load();
   }
 
@@ -379,20 +439,21 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
       if (token) set({ typedName: { token, value }, saveProblem: null });
     },
 
-    async startPress(categoryId) {
+    async startPress(categoryId, productId) {
       const { form, preparing } = get();
       if (preparing || (form.mode === 'text' ? isBlank(form.name) : !form.photo)) return;
-      await send(
-        form.mode === 'text'
+      await send({
+        ...(form.mode === 'text'
           ? { form: 'text', categoryId, name: form.name, hint: '', photo: null }
-          : { form: 'photo', categoryId, name: '', hint: form.hint, photo: form.photo!.blob }
-      );
+          : { form: 'photo', categoryId, name: '', hint: form.hint, photo: form.photo!.blob }),
+        productId,
+      });
     },
 
-    async another(categoryId) {
+    async another(categoryId, productId) {
       const state = get();
       if (!state.info?.draft) return;
-      const variant = variantOf(state, categoryId);
+      const variant = variantOf(state, categoryId, productId);
       if (variant) {
         await send(variant);
       } else {
@@ -417,23 +478,17 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
       // What is known to be running is waited for.
       if (press?.phase !== 'unconfirmed' || press.why !== 'lost' || saving) return;
       const { data } = press;
-      // The fields show what was sent, so that it can be sent again as it was.
-      let { photo } = form;
-      if (data.photo && photo?.blob !== data.photo) {
-        revoke(form);
-        photo = { blob: data.photo, url: URL.createObjectURL(data.photo) };
-      }
+      const { screen } = get();
       set({
         press: null,
         retry: data,
         outcomeUnknown: true,
         problem: null,
-        form: {
-          mode: data.form,
-          name: data.form === 'text' ? data.name : form.name,
-          hint: data.form === 'photo' ? data.hint : form.hint,
-          photo,
-        },
+        // On the screen of another product the press is left, and its words stay with it.
+        form:
+          screen?.productId === data.productId
+            ? showing(form, data)
+            : fieldsOf({ form, retry: data, screen }),
       });
     },
 
@@ -502,6 +557,35 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
     },
 
     dismissSaved: () => set({ saved: null }),
+
+    openFor(productId, name) {
+      const { press, problem } = get();
+      set({
+        screen: { productId, name },
+        editing: false,
+        saveProblem: null,
+        // A product that was found gone is still to be told.
+        problem: problem?.code === 'personal_product_gone' ? problem : null,
+      });
+      // What is being sent stays in the fields.
+      if (!press) set({ form: fieldsOf(get()) });
+    },
+
+    closeFor() {
+      set({ screen: null });
+      if (!get().press) set({ form: fieldsOf(get()) });
+    },
+
+    forgetDraft(token) {
+      const { info, madeFrom, typedName, arrived } = get();
+      if (info?.draft?.token !== token) return;
+      set({
+        info: { ...info, draft: null },
+        madeFrom: madeFrom?.token === token ? null : madeFrom,
+        typedName: typedName?.token === token ? null : typedName,
+        arrived: arrived === token ? null : arrived,
+      });
+    },
   };
 });
 
