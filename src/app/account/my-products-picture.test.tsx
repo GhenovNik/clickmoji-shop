@@ -799,3 +799,102 @@ describe('what an unknown press of one product means at another (FR-17, FR-22)',
     expect(usePersonalPicture.getState().form.name).toBe('Jelly');
   });
 });
+
+// Poco on PR 305: nothing of an answer about pictures reaches the screen unchecked.
+const BAD_NUMBERS = [
+  ['more left than the limit', { limit: 3, left: 4 }],
+  ['a negative rest', { limit: 3, left: -1 }],
+  ['a part of a rest', { limit: 3, left: 1.5 }],
+] as const;
+const noNumbers = () => expect(screen.queryByText(/New pictures left/)).toBeNull();
+
+describe('numbers of attempts that cannot be (FR-21, AC-26)', () => {
+  it.each(BAD_NUMBERS)('are on neither screen of a product: %s', async (_, attempts) => {
+    info.attempts = attempts;
+    open();
+    await openProduct();
+    fireEvent.click(await findButton(texts.replacePicture));
+    expect(nameField().value).toBe('Kombucha');
+    noNumbers();
+    press(panel.back);
+    expect(await findButton(texts.replacePicture)).toBeTruthy();
+    noNumbers();
+  });
+
+  it.each([
+    { limit: 3, left: 0 },
+    { limit: 3, left: 3 },
+    { limit: 0, left: 0 },
+  ])('that can be are written as before: %j', async (attempts) => {
+    info.attempts = attempts;
+    open();
+    await openProduct();
+    const line = `New pictures left this month: ${attempts.left} of ${attempts.limit}`;
+    expect(await screen.findByText(line)).toBeTruthy();
+  });
+
+  it('do not leave the former numbers on the screen', async () => {
+    open();
+    await openProduct();
+    expect(await screen.findByText('New pictures left this month: 7 of 10')).toBeTruthy();
+    info.attempts = { limit: 10, left: -1 };
+    await reloadInfo();
+    expect(button(texts.replacePicture)).toBeTruthy();
+    noNumbers();
+  });
+});
+
+const ELSEWHERE = { imageUrl: personalPicturePath(B) };
+const BAD_DRAFTS = [
+  ['the address of another draft', ELSEWHERE],
+  ['an expiry that is no date', { expiresAt: 'soon' }],
+] as const;
+const answeredWith = (draft: ReturnType<typeof draftOf>) =>
+  answering({ outcome: 'stored', picture: { state: 'draft', draft } });
+
+describe('a draft that cannot be understood (FR-25, AC-27)', () => {
+  it.each(BAD_DRAFTS)('is not offered when it comes first: %s', async (_, over) => {
+    info.draft = draftOf(A, over);
+    open();
+    await openProduct();
+    await waitFor(() => expect(infoReads()).toBeGreaterThan(0));
+    await act(async () => undefined);
+    expect(noButton(texts.replacePicture)).toBeNull();
+    expect(noButton(panel.put)).toBeNull();
+    expect(image(A)).toBeNull();
+  });
+
+  it.each(BAD_DRAFTS)('leaves the good pair of the screen as it was: %s', async (_, over) => {
+    open();
+    await askToReplace();
+    // A newer draft; for the first case the address is of the one that is on the screen.
+    info.draft = draftOf(B, 'imageUrl' in over ? { imageUrl: personalPicturePath(A) } : over);
+    await reloadInfo();
+    expect(image(A)).toBeTruthy();
+    expect(screen.getByText(texts.replaceText)).toBeTruthy();
+    writes = [put()];
+    press(texts.replacePicture);
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    expect(patches()[0].body.pictureToken).toBe(A);
+  });
+
+  it.each(BAD_DRAFTS)(
+    'after a press is asked about and never pressed again: %s',
+    async (_, over) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      presses = [answeredWith(draftOf(A, over))];
+      outcomes = Array(3).fill(answeredWith(draftOf(A, over)));
+      open();
+      await openPictures();
+      press(panel.create);
+      await waitFor(() => expect(screen.getAllByText(panel.checking).length).toBeGreaterThan(0));
+      await later(1_000);
+      await later(3_000);
+      await later(8_000);
+      expect(await screen.findByText(panel.unknownOutcome)).toBeTruthy();
+      expect(pressed()).toHaveLength(1);
+      expect(asked()).toHaveLength(3);
+      expect(noButton(panel.put)).toBeNull();
+    }
+  );
+});

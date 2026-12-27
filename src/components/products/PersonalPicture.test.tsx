@@ -25,9 +25,10 @@ vi.mock('@/hooks/useListsQuery', () => ({ useActiveList: () => ({ activeListId: 
 vi.mock('@/lib/reduce-model-photo', () => ({ reduceModelPhoto: mocks.reduce }));
 
 const TOKEN = 'a'.repeat(43);
-const draftOf = (over: object = {}) => ({
+/** As the server writes a draft: the address is of its own token. */
+const draftOf = (over: { token?: string; [key: string]: unknown } = {}) => ({
   token: TOKEN,
-  imageUrl: `/api/personal-emoji/${TOKEN}`,
+  imageUrl: `/api/personal-emoji/${over.token ?? TOKEN}`,
   name: 'Манговый соус',
   source: 'text',
   expiresAt: '2027-01-02T10:00:00.000Z',
@@ -1378,5 +1379,33 @@ describe('after a screen of an own product (AGE-2090)', () => {
     });
     await enter();
     expect(nameField().value).toBe('Кефир домашний');
+  });
+});
+
+// Poco on PR 305: nothing of an answer about pictures reaches the window unchecked.
+describe('an answer about pictures that cannot be (AGE-2090)', () => {
+  it.each([
+    ['more left than the limit', { limit: 3, left: 4 }],
+    ['a negative rest', { limit: 3, left: -1 }],
+    ['a part of a limit', { limit: 3.5, left: 1 }],
+  ])('writes no number of attempts in the window of a new item: %s', async (_, attempts) => {
+    server.attempts = attempts;
+    open();
+    await enter();
+    typeName('Манговый соус');
+    expect(button(ru.create)).toBeEnabled();
+    expect(screen.queryByText(/осталось:/)).toBeNull();
+  });
+
+  it.each([
+    ['the address of another draft', { imageUrl: `/api/personal-emoji/${'b'.repeat(43)}` }],
+    ['an expiry that is no date', { expiresAt: 'soon' }],
+  ])('offers no draft at the way into the pictures: %s', async (_, over) => {
+    server.draft = draftOf(over);
+    open();
+    await waitFor(() => expect(requests('/api/personal-emoji')).toHaveLength(1));
+    await act(async () => undefined);
+    expect(button(ru.entryDraft)).toBeNull();
+    expect(button(ru.entry)).toBeNull();
   });
 });
