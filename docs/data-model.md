@@ -72,6 +72,15 @@ Source of truth: `prisma/schema.prisma`.
   any server instance cannot push `count` past the daily limit
 - Rows of past days are not read again and are not cleaned up automatically yet
 
+### Saves of own products
+
+- Table `own_product_saves` (migration `20261227000000_add_own_product_saves`), primary key `userId`, so one row per
+  person; deleted with the user (cascade)
+- `savedAt`: an array of times (UTC), empty by default. It is meant for the saves of own products of the last hour,
+  for a limit of 60 per person in a rolling hour that the save counts in its own transaction; the database itself does
+  not bound the array
+- It exists in the database only: `schema.prisma` has no such model, and nothing reads or writes it yet (AGE-2090)
+
 ### ImportRequest
 
 - Table `import_requests`, primary key (`userId`, `requestId`): one row per step of "Import list from
