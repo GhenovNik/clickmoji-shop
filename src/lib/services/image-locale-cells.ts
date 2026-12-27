@@ -52,7 +52,11 @@ function parseLocaleCell(input: unknown): LocaleCell {
   return { sourceRef, groupKey, locale, imageUrl };
 }
 
-export async function importImageLocaleCell(db: PrismaClient, input: unknown) {
+export async function importImageLocaleCell(
+  db: PrismaClient,
+  input: unknown,
+  { addOnly = false } = {}
+) {
   const cell = parseLocaleCell(input);
 
   return db.$transaction(
@@ -76,6 +80,11 @@ export async function importImageLocaleCell(db: PrismaClient, input: unknown) {
           current.source !== 'batch')
       ) {
         throw new ImageLocaleConflict('Эта ячейка принадлежит другому источнику, группе или языку');
+      }
+      // A bulk language addition must not replace even a manually imported batch cell.
+      // Check under the same lock as the write; the individual repair CLI can still replace it.
+      if (addOnly && current && current.imageUrl !== cell.imageUrl) {
+        throw new ImageLocaleConflict('Для ячейки уже записан другой адрес');
       }
       const group = library.filter((row) => row.groupKey === cell.groupKey);
       // Batch import stores the original row under its own group key. Only that row

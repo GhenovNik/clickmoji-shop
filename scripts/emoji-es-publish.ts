@@ -153,7 +153,7 @@ export async function writeCells(
   for (const [i, entry] of cells.entries()) {
     if (i) await pause(pauseMs);
     try {
-      const result = await importImageLocaleCell(db, localeCell(entry));
+      const result = await importImageLocaleCell(db, localeCell(entry), { addOnly: true });
       if (result.libraryChanged || result.changed.product || result.changed.variant) changed++;
     } catch (error) {
       if (!(error instanceof ImageLocaleConflict)) throw error;
@@ -197,6 +197,9 @@ async function main() {
     return;
   }
   const { cells: rows } = read(join(dir, 'check', 'report.json'));
+  if (step === 'upload' && values.execute && !process.env.UPLOADTHING_TOKEN?.trim()) {
+    throw new Error('Missing UploadThing configuration; no upload attempted');
+  }
   const upload =
     step === 'upload' && values.execute
       ? async (imageBuffer: Buffer, productName: string) => {
@@ -204,10 +207,18 @@ async function main() {
           return (await uploadNormalizedEmojiImage({ imageBuffer, productName })).imageUrl;
         }
       : undefined;
-  const { cells, errors, ...counts } = await publish(dir, sheets, rows, upload);
+  const { cells, errors, planned, ...counts } = await publish(dir, sheets, rows, upload);
   console.log(
-    JSON.stringify({ step, execute: !!values.execute, ...counts, readyToWrite: cells.length })
+    JSON.stringify({
+      step,
+      execute: !!values.execute,
+      ...counts,
+      plannedUploads: planned,
+      readyToWrite: cells.length,
+    })
   );
+  if (step === 'write' && values.execute && planned)
+    errors.push(`No upload receipt yet for ${planned} approved cells`);
   for (const error of errors) console.error(error);
   if (errors.length) process.exitCode = 1;
   if (step === 'write' && values.execute && cells.length) {

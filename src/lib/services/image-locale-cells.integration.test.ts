@@ -191,11 +191,16 @@ describe.skipIf(!fixtureUrl)('Ya5 on local PostgreSQL', () => {
       source: 'batch',
       locale: 'ru',
     });
-    const before = await db.product.findUniqueOrThrow({ where });
-    expect(before).toMatchObject({
+    const refreshed = await db.product.findUniqueOrThrow({ where });
+    expect(refreshed).toMatchObject({
       imageUrl: ruUrl,
       imageUrlEn: enUrl,
       localizedImages: { en: enUrl },
+    });
+    // A Russian dictionary override is independent of the refreshed primary column.
+    const before = await db.product.update({
+      where,
+      data: { localizedImages: { ru: ruUrl, en: enUrl } },
     });
     const run = () => writeCells(db, [{ key: 'text-301:2', imageUrl: spanish }], 0);
     expect(await run()).toMatchObject({ changed: 1, errors: [] });
@@ -203,7 +208,7 @@ describe.skipIf(!fixtureUrl)('Ya5 on local PostgreSQL', () => {
     expect(after).toEqual({
       ...before,
       updatedAt: after.updatedAt,
-      localizedImages: { en: enUrl, es: spanish },
+      localizedImages: { ru: ruUrl, en: enUrl, es: spanish },
     });
     expect(
       await db.emojiLibraryItem.findUnique({ where: { sourceRef: 'text-301#2:es' } })
@@ -213,6 +218,8 @@ describe.skipIf(!fixtureUrl)('Ya5 on local PostgreSQL', () => {
       imageUrl: spanish,
     });
     expect(await run()).toMatchObject({ changed: 0, errors: [] });
+    const different = await writeCells(db, [{ key: 'text-301:2', imageUrl: `${spanish}-other` }]);
+    expect(different.exitCode).toBe(1);
     expect(await db.product.findUnique({ where })).toEqual(after);
   });
 
