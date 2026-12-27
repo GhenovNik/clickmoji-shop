@@ -125,7 +125,7 @@ writeFileSync(
         name: 'Dairy',
         expectedImageUrl: `https://utfs.io/f/${'o'.repeat(40)}`,
         expectedIsCustom: false,
-        newImageUrl: `https://utfs.io/f/${'k'.repeat(40)}`,
+        newImageUrl: `https://3kv5vvupx6.ufs.sh/f/${'k'.repeat(40)}`,
       },
     ],
   })

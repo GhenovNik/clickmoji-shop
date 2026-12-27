@@ -28,7 +28,7 @@ const SAMPLE_ENTRY: RepairPlanEntry = {
   name: 'Сметана',
   expectedImageUrl: 'https://utfs.io/f/old-sour-cream',
   expectedIsCustom: true,
-  newImageUrl: 'https://utfs.io/f/new-sour-cream',
+  newImageUrl: 'https://3kv5vvupx6.ufs.sh/f/new-sour-cream',
 };
 
 function makeSimpleDb(expectedImageUrl = SAMPLE_ENTRY.expectedImageUrl) {
@@ -59,12 +59,6 @@ describe('catalog-image-repair', () => {
   it('validates repair plans strictly against schema and storefront CDN URL contract (B3)', () => {
     expect(parseRepairPlan({ repairs: [SAMPLE_ENTRY] })).toEqual([SAMPLE_ENTRY]);
 
-    const ufsEntry: RepairPlanEntry = {
-      ...SAMPLE_ENTRY,
-      newImageUrl: 'https://3kv5vvupx6.ufs.sh/f/new-sour-cream.webp',
-    };
-    expect(parseRepairPlan({ repairs: [ufsEntry] })).toEqual([ufsEntry]);
-
     expect(() => parseRepairPlan([])).toThrowError(SafeOperationalError);
     expect(() => parseRepairPlan({ repairs: [] })).toThrowError(SafeOperationalError);
     expect(() => parseRepairPlan({ repairs: [SAMPLE_ENTRY], extra: 1 })).toThrowError(
@@ -72,12 +66,12 @@ describe('catalog-image-repair', () => {
     );
     expect(() =>
       parseRepairPlan({
-        repairs: [{ ...SAMPLE_ENTRY, newImageUrl: SAMPLE_ENTRY.expectedImageUrl }],
+        repairs: [{ ...SAMPLE_ENTRY, expectedImageUrl: SAMPLE_ENTRY.newImageUrl }],
       })
     ).toThrowError(SafeOperationalError);
     expect(() =>
       parseRepairPlan({
-        repairs: [{ ...SAMPLE_ENTRY, newImageUrl: 'http://utfs.io/f/insecure.webp' }],
+        repairs: [{ ...SAMPLE_ENTRY, newImageUrl: 'http://3kv5vvupx6.ufs.sh/f/insecure.webp' }],
       })
     ).toThrowError(SafeOperationalError);
     expect(() =>
@@ -98,23 +92,24 @@ describe('catalog-image-repair', () => {
             name: 'Багет',
             expectedImageUrl: 'https://utfs.io/f/old-v',
             expectedIsCustom: true,
-            newImageUrl: 'https://utfs.io/f/new-v',
+            newImageUrl: 'https://3kv5vvupx6.ufs.sh/f/new-v',
           },
         ],
       })
     ).toThrowError(SafeOperationalError);
 
-    const credentialedNewUrl = new URL('https://utfs.io/f/a.webp');
+    const credentialedNewUrl = new URL('https://3kv5vvupx6.ufs.sh/f/a.webp');
     credentialedNewUrl.username = 'user';
     credentialedNewUrl.password = 'pass';
 
     const disallowedNewUrls = [
       'https://evil.example/f/a.webp',
-      'https://utfs.io/x/a.webp',
-      'https://utfs.io/f/a/b.webp',
-      'https://utfs.io/f/',
-      'https://utfs.io/f/a.webp?x=1',
-      'https://utfs.io:8443/f/a.webp',
+      'https://utfs.io/f/a.webp',
+      'https://3kv5vvupx6.ufs.sh/x/a.webp',
+      'https://3kv5vvupx6.ufs.sh/f/a/b.webp',
+      'https://3kv5vvupx6.ufs.sh/f/',
+      'https://3kv5vvupx6.ufs.sh/f/a.webp?x=1',
+      'https://3kv5vvupx6.ufs.sh:8443/f/a.webp',
       'https://other.ufs.sh/f/a.webp',
       credentialedNewUrl.toString(),
     ];
@@ -128,7 +123,7 @@ describe('catalog-image-repair', () => {
   it('rejects disallowed replacement URLs before any HTTP or DB call in dry-run and apply (B3)', async () => {
     const badEntry: RepairPlanEntry = {
       ...SAMPLE_ENTRY,
-      newImageUrl: 'https://utfs.io/x/not-allowed-route.webp',
+      newImageUrl: 'https://3kv5vvupx6.ufs.sh/x/not-allowed-route.webp',
     };
     const fetchSpy = vi.fn();
     const { db, findCategoriesSpy, updateManySpy } = makeSimpleDb();
@@ -409,7 +404,7 @@ describe('catalog-image-repair', () => {
       name: 'Творог',
       expectedImageUrl: 'https://utfs.io/f/old-curd',
       expectedIsCustom: true,
-      newImageUrl: 'https://utfs.io/f/new-curd',
+      newImageUrl: 'https://3kv5vvupx6.ufs.sh/f/new-curd',
     };
 
     const okFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {

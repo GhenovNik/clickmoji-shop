@@ -194,7 +194,7 @@ const categoryPictures = categoryManifest
       nameEn,
       emoji: '📦',
       isCustom: true,
-      imageUrl: `https://utfs.io/f/${filename}`,
+      imageUrl: `https://3kv5vvupx6.ufs.sh/f/${filename}`,
       order,
     };
   });

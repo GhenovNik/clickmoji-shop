@@ -132,7 +132,7 @@ test('a card changes to the picture of the picked variant without a gap or a jum
   page,
 }) => {
   await mockAuthenticatedShopping(page);
-  const picture = (name: string) => `https://utfs.io/f/${name}.webp`;
+  const picture = (name: string) => `https://3kv5vvupx6.ufs.sh/f/${name}.webp`;
   const variant = {
     id: 'e2e-green',
     name: 'Зелёное',

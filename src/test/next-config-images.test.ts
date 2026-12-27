@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { existsSync, readdirSync } from 'node:fs';
 import { hasLocalMatch } from 'next/dist/shared/lib/match-local-pattern';
+import { matchRemotePattern } from 'next/dist/shared/lib/match-remote-pattern';
 import { describe, expect, it } from 'vitest';
 
 import { AVATAR_KEYS, avatarPath } from '@/lib/avatars';
@@ -12,9 +13,11 @@ describe('next.config images', () => {
     expect(nextConfig.images?.minimumCacheTTL).toBe(2592000);
   });
 
-  it('keeps the base remotePatterns hosts', () => {
-    const hostnames = nextConfig.images?.remotePatterns?.map((pattern) => pattern.hostname);
-    expect(hostnames).toEqual(['utfs.io', '3kv5vvupx6.ufs.sh']);
+  it('optimizes pictures on the app host but not on the legacy host (AGE-997)', () => {
+    const patterns = nextConfig.images?.remotePatterns ?? [];
+    const allowed = (src: string) => patterns.some((p) => matchRemotePattern(p, new URL(src)));
+    expect(allowed('https://3kv5vvupx6.ufs.sh/f/apple.webp')).toBe(true);
+    expect(allowed('https://utfs.io/f/apple.webp')).toBe(false);
   });
 
   describe('what the optimizer may read of this site (AGE-2111)', () => {

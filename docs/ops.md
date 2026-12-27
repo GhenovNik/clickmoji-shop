@@ -3070,6 +3070,12 @@ Restore a backup to populate the target schema, or use
 the result from a new connection. You can then run `npx tsx scripts/db-transfer.ts import-to-local`
 or `npx tsx scripts/db-transfer.ts migrate-data` against the managed target.
 
+### Roll back the UploadThing host change (AGE-997)
+
+First restore the `https://utfs.io/f/*` entry alongside the app host in `next.config.ts`
+and deploy it. Only then revert the picture URLs or restore the database backup. Otherwise
+the optimizer will reject requests for the restored URLs.
+
 ### Primary catalog image audit and repair (AGE-1667)
 
 1. **Pre-check & encrypted backup (before any write):**
@@ -3078,7 +3084,7 @@ or `npx tsx scripts/db-transfer.ts migrate-data` against the managed target.
    - Record before-counts (`checked`, `ok_200`, `failed`, `emoji_only`) and the failing item names.
    - Take a verified encrypted production backup (`npm run db:backup:verified` / direct unpooled URL per _Database_ and _Production recovery_ above). Never store production dumps in Git or GitHub.
 2. **Dry-run & atomic apply (only with proven `old -> new` pairs):**
-   - Prepare a local `--plan <plan.json>` outside the repository containing only proven `{ target, category, name, expectedImageUrl, expectedIsCustom, newImageUrl }` entries (never commit production URLs or plans to Git). Every `newImageUrl` must match the storefront `next.config.ts` `images.remotePatterns` contract (`https://utfs.io/f/*` or `https://3kv5vvupx6.ufs.sh/f/*`).
+   - Prepare a local `--plan <plan.json>` outside the repository containing only proven `{ target, category, name, expectedImageUrl, expectedIsCustom, newImageUrl }` entries (never commit production URLs or plans to Git). Every `newImageUrl` must match the storefront `next.config.ts` `images.remotePatterns` contract (`https://3kv5vvupx6.ufs.sh/f/*`).
    - Run dry-run first (validates storefront URL contract, checks live CDN `HEAD`+`GET` status/image bytes, and verifies read-only DB preconditions):
      `vercel env run -e production -- npm run db:repair-catalog-images -- --plan /path/to/repair-plan.json`
    - Stop on any conflict, disallowed replacement URL, non-image/mismatched `GET` on new URL, still-200 old URL, or `UNKNOWN` old-URL status (`429`/`503`/timeout/mismatch).
