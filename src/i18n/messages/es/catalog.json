@@ -187,6 +187,11 @@
       "save_unconfirmed": "No llegó respuesta, así que no se sabe si el producto se guardó. Pulsa «Guardar» otra vez: no se creará un segundo producto.",
       "signed_out": "Has cerrado sesión. Vuelve a iniciar sesión para continuar.",
       "personal_draft_replaced": "Una imagen más reciente ha sustituido a esta."
-    }
+    },
+    "put": "Poner la imagen",
+    "putting": "Poniendo…",
+    "currentPicture": "Actual",
+    "newPicture": "Nueva",
+    "drawnFrom": "Dibujada a partir del nombre «{name}»"
   }
 }

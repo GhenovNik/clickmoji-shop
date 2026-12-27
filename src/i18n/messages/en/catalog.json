@@ -187,6 +187,11 @@
       "save_unconfirmed": "No answer came back, so it is not known whether the item was saved. Press “Save” again: it will not make a second item.",
       "signed_out": "You are signed out. Sign in again to continue.",
       "personal_draft_replaced": "A newer picture has replaced this one."
-    }
+    },
+    "put": "Use this picture",
+    "putting": "Setting…",
+    "currentPicture": "Current",
+    "newPicture": "New",
+    "drawnFrom": "Drawn from the name “{name}”"
   }
 }

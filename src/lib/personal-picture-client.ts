@@ -35,6 +35,8 @@ export type Problem = {
   until?: string;
   cards?: ProductCard[];
   canReject?: boolean;
+  /** The product of the press that was refused. */
+  productId?: string;
 };
 
 export type PressData = {
@@ -44,6 +46,8 @@ export type PressData = {
   name: string;
   hint: string;
   photo: Blob | null;
+  /** The own product whose picture this press is for; part of its data as the name is (AGE-2090). */
+  productId?: string;
 };
 
 export type PressAnswer =
@@ -87,6 +91,7 @@ const REFUSALS = new Set([
   'ai_unavailable',
   'personal_refused_by_rules',
   'personal_no_picture',
+  'personal_product_gone',
 ]);
 
 const SAVE_REFUSALS = new Set([
@@ -177,6 +182,7 @@ export function pressForm(data: PressData): FormData {
   form.set('id', data.id);
   form.set('form', data.form);
   form.set('categoryId', data.categoryId);
+  if (data.productId !== undefined) form.set('productId', data.productId);
   if (data.form === 'text') {
     form.set('name', data.name);
   } else {

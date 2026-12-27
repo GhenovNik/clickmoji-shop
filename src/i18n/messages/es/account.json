@@ -149,6 +149,16 @@
     "signedOut": "La sesión ha caducado. Entra de nuevo; lo escrito se conserva.",
     "signIn": "Entrar",
     "again": "Reintentar",
-    "retryIn": "Vuelve a intentarlo en {minutes} min."
+    "retryIn": "Vuelve a intentarlo en {minutes} min.",
+    "replacePicture": "Cambiar la imagen",
+    "createPicture": "Crear una imagen",
+    "pictureNewTitle": "Imagen nueva",
+    "replaceTitle": "¿Cambiar la imagen?",
+    "replaceText": "La imagen anterior se sustituirá. No se puede recuperar en la aplicación.",
+    "pictureSet": "Imagen puesta",
+    "notPut": "No se puso la imagen. Inténtalo otra vez.",
+    "unknownPicture": "No sabemos si se puso la imagen.",
+    "pictureConflict": "El producto se cambió en otra pestaña. Mira las dos imágenes y pulsa otra vez.",
+    "pairChanged": "Las imágenes han cambiado. Míralas y confirma otra vez."
   }
 }
