@@ -137,7 +137,13 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 
 - Auth: as above. The order of the checks is sign-in, guest, body, owner
 - Body: `updatedAt`, the version the person has seen, and at least one of `name` (at most 120 characters, stored
-  normalized), `categoryId` and `removeImage: true`. A new name can carry `confirmation`, as in smart-create
+  normalized), `categoryId` and `removeImage: true`; or `updatedAt` and `pictureToken` alone. A new name can carry
+  `confirmation`, as in smart-create
+- `pictureToken` puts the caller's own picture draft in place of the picture of the product, or as its first one. In one
+  transaction the former personal picture is deleted, the draft becomes the picture, every other picture column is
+  cleared and the attempt is marked as saved. It takes no attempt and no money and works while
+  `PERSONAL_EMOJI_ENABLED` is off. A product whose picture already is that of the token answers `200` without a write,
+  so a repeated request is safe
 - A new name is `name` and `nameEn`; `nameEs` is the name after a change in the Spanish interface and empty otherwise.
   Copies in the history keep the former name. `removeImage` clears every picture column and deletes the personal picture;
   files in the storage are not deleted
@@ -145,7 +151,9 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
   written
 - Errors: `400` (a body or a category that is not valid), `404` (not an own product of the caller: a product of somebody
   else, a shared one, one of a family and an unknown id answer the same), `409` with `PRODUCT_CHANGED`, `accountId` and the
-  present `product`, `409` with `PRODUCT_CHOICE_REQUIRED`, `accountId`, `productId`, `cards` and `canReject`, `413`, `429` with `Retry-After` (60 writing
+  present `product`, `409` with `PRODUCT_CHOICE_REQUIRED`, `accountId`, `productId`, `cards` and `canReject`, `409` with
+  `PICTURE_NOT_AVAILABLE` (only for `pictureToken`: the draft is expired, replaced by a newer one, already used or not
+  the caller's; the text says which of the first two, otherwise that there is no such picture), `413`, `429` with `Retry-After` (60 writing
   changes an hour), `503` with `PRODUCT_BUSY` or `PRODUCT_SEARCH_FAILED`. These have written nothing. A `500` carries no
   code: whether something is written is not known
 - The limit is counted in the database (`own_product_saves`) as the last step of the transaction of the write: a unit is
@@ -688,9 +696,12 @@ has `code` and `error` in the language of the request; `401`, the hourly `429` a
 ### `POST /api/personal-emoji`
 
 - One press of «Create». `multipart/form-data`, at most 1 MB in all, each field once and no other field: `id` (a new lowercase UUID for each
-  press), `form`, `categoryId` and
+  press), `form`, `categoryId`, optionally `productId` and
   - `form=text`: `name` (<= 120 chars);
   - `form=photo`: `photo` (JPEG, PNG or WebP), `hint?` (<= 120 chars)
+  - `productId`: the press draws a new picture for this own product of the caller. No equal card is looked for, because
+    the product exists. It is part of the digest of the press; a press without it has the digest it had before. A product
+    that is not an own one of the caller answers `404` `personal_product_gone` before any payment
 - `401` without a session, then `404` `personal_pictures_off` for everybody whom the switch does not let in; both before the body is read
 - Response: an outcome. `200` `{ outcome: 'stored', picture }`, where `picture.state` is `draft` (with `draft`), `saved` (with `token`,
   `productId`, `imageUrl`), `replaced`, `expired` or `gone` (it was saved, and the product or its picture is not there any more);

@@ -1051,6 +1051,19 @@ personal picture to other people who see the product, and leaves a broken refere
 
 The curator fills in the second row. An id or an address of a deployment does not belong into this repository; the record of the release has it.
 
+### What stays of a replaced or removed picture
+
+A person can put a new picture on an own product (AGE-2090), remove the picture or delete the product. The working
+database then has no bytes of the former personal picture.
+
+- **Backups keep it** until the copy is turned over: now two copies are kept, usually 3–6 days back, and longer when new
+  runs fail. The history of Neon keeps it for up to 6 hours
+- A database restored from a copy that was made before a replacement has the former picture again and not the new one.
+  Nothing repeats the removal after a restore
+- These terms are the present settings of the backups, not a promise. A file of UploadThing that was the former,
+  not personal, picture of a product stays in the storage
+- The screens say only that the former picture cannot be brought back in the app
+
 ### Включение копий на Mac mini
 
 Задание launchd запускает `scripts/backup/run-scheduled.sh` каждые 3 дня (интервал задаётся настройкой). Скрипт берёт адрес роли только на чтение из связки ключей macOS и запускает `npm run db:backup:verified` с `BACKUP_DIR` основной копии `~/Projects/clickmoji-shop/backups/`, без шифрования (`BACKUP_ENCRYPT=0`) и с двумя последними удачными копиями (`BACKUP_RETENTION_COUNT=2`). Адрес передаётся только в окружение этого одного процесса `npm`: не в argv, не в файл, не в журнал.
