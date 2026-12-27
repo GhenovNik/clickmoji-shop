@@ -61,7 +61,8 @@ describe('a picture language added only to the list (xx)', () => {
     expect(mergeLocalizedImages({ fr: FR, en: EN }, { xx: XX })).toEqual({
       fr: FR,
       en: EN,
-      xx: XX,
+      // A newly written address moves to the current picture host; untouched entries stay as stored.
+      xx: 'https://3kv5vvupx6.ufs.sh/f/xx.webp',
     });
 
     const [group] = groupLibraryItems([

@@ -215,6 +215,35 @@ describe('applyCatalogCleanup', () => {
     expect(childRows()).toBe(before);
   });
 
+  it.each([false, true])(
+    'copies current hosts on merge and variant transfer (existing: %s)',
+    async (existing) => {
+      const db = catalogue();
+      for (const id of ['apples', 'honeycrisp']) {
+        Object.assign(
+          db.product.rows.find((row) => row.id === id)!,
+          {
+            imageUrl: `https://utfs.io/f/${id}`,
+            imageUrlEn: `https://utfs.io/f/${id}-en`,
+            localizedImages: { xx: `https://utfs.io/f/${id}-xx` },
+          }
+        );
+      }
+      if (existing) db.productVariant.rows.push(existingVariant());
+      await run(db);
+      const expected = (id: string) => ({
+        imageUrl: `https://3kv5vvupx6.ufs.sh/f/${id}`,
+        imageUrlEn: `https://3kv5vvupx6.ufs.sh/f/${id}-en`,
+        localizedImages: {
+          en: `https://3kv5vvupx6.ufs.sh/f/${id}-en`,
+          xx: `https://3kv5vvupx6.ufs.sh/f/${id}-xx`,
+        },
+      });
+      expect(db.product.rows.find((row) => row.id === 'apple')).toMatchObject(expected('apples'));
+      expect(db.productVariant.rows[0]).toMatchObject(expected('honeycrisp'));
+    }
+  );
+
   it('reuses only an exact identity and explicitly transfers both child pictures', async () => {
     const db = catalogue();
     db.productVariant.rows.push(existingVariant());

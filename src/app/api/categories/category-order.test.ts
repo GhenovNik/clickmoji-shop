@@ -77,7 +77,7 @@ vi.mock('@/lib/prisma', () => {
       },
       create: async ({ data }: { data: Omit<Row, 'id'> }) => {
         const row = { id: 'new', name: data.name, nameEn: data.nameEn, order: Number.NaN };
-        write(row, { order: data.order });
+        write(row, data);
         state.rows.push(row);
         return row;
       },
@@ -117,7 +117,25 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 
+it('stores the current picture address on category creation', async () => {
+  const res = await POST(
+    json('POST', {
+      name: 'Фрукты',
+      nameEn: 'Fruit',
+      order: 4,
+      imageUrl: 'https://utfs.io/f/fruit',
+    })
+  );
+  expect(res.status).toBe(200);
+  expect(state.rows.at(-1)).toMatchObject({ imageUrl: 'https://3kv5vvupx6.ufs.sh/f/fruit' });
+});
+
 describe('PUT /api/categories/:categoryId', () => {
+  it('stores the current picture address on update', async () => {
+    expect((await put('a', { imageUrl: 'https://utfs.io/f/fruit' })).status).toBe(200);
+    expect(state.rows[0]).toMatchObject({ imageUrl: 'https://3kv5vvupx6.ufs.sh/f/fruit' });
+  });
+
   it('leaves the order alone when the name is taken', async () => {
     const before = structuredClone(state.rows);
 

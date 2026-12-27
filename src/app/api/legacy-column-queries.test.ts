@@ -255,7 +255,8 @@ describe('routes that serve products, variants and history rows', () => {
     // its dictionary and its rollback column, and the response above carries no legacy field.
     const created = db.calls.find(({ model, op }) => model === 'listHistory' && op === 'create')!;
     const [row] = created.args.data.items.create;
-    expect(row.localizedImages).toEqual({ en: LEGACY });
-    expect(row.productImageUrlEn).toBe(LEGACY);
+    expect(row.productImageUrl).toBe('https://3kv5vvupx6.ufs.sh/f/main');
+    expect(row.localizedImages).toEqual({ en: 'https://3kv5vvupx6.ufs.sh/f/legacy-only' });
+    expect(row.productImageUrlEn).toBe('https://3kv5vvupx6.ufs.sh/f/legacy-only');
   });
 });

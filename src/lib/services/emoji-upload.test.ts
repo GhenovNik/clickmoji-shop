@@ -27,9 +27,22 @@ describe('INV-2 a failed upload is told in our own words', () => {
     expect((error as Error).cause).toBeUndefined();
   });
 
-  it('gives the address of a stored picture', async () => {
-    const stored = await uploadWith({ data: { url: 'https://utfs.example/f/a' }, error: null });
-    expect(stored.imageUrl).toBe('https://utfs.example/f/a');
+  it('refuses a legacy address even in ufsUrl', async () => {
+    await expect(uploadWith({ data: { ufsUrl: 'https://utfs.io/f/a' } })).rejects.toThrow(
+      OperatorError
+    );
+  });
+
+  it('never falls back to the deprecated URL', async () => {
+    await expect(uploadWith({ data: { url: 'https://utfs.io/f/a' } })).rejects.toThrow(
+      OperatorError
+    );
+  });
+
+  it('uses ufsUrl even when the old URL is present', async () => {
+    const ufsUrl = 'https://3kv5vvupx6.ufs.sh/f/a';
+    const stored = await uploadWith({ data: { url: 'https://utfs.io/f/a', ufsUrl }, error: null });
+    expect(stored.imageUrl).toBe(ufsUrl);
     expect(stored.fileName).toMatch(/^ai-emoji-milk-\d+\.webp$/);
   });
 });

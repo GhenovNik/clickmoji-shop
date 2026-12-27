@@ -163,7 +163,7 @@ const { estimateEmojiPromptTokens, resolveImagePricingConfig } = await import('@
 const route = await import('./route');
 
 const api = 'http://localhost/api/admin/products/pending-emoji';
-const imageUrl = 'https://utfs.io/f/valid-generated-emoji.webp';
+const imageUrl = 'https://3kv5vvupx6.ufs.sh/f/valid-generated-emoji.webp';
 const model = 'gemini-3.1-flash-image';
 const draft = { nameRu: 'Сливки', nameEn: 'Cream', categoryId: 'dairy' };
 const confirmation = { name: 'Сливки', rejected: [], draft };
@@ -264,7 +264,7 @@ beforeEach(() => {
       },
     ],
   });
-  state.upload.mockResolvedValue({ data: { url: imageUrl } });
+  state.upload.mockResolvedValue({ data: { ufsUrl: imageUrl } });
   state.generateText.mockResolvedValue({
     text: JSON.stringify({ ...draft, categoryName: 'Dairy', emoji: '🥛', needsCustomEmoji: true }),
   });
@@ -308,6 +308,23 @@ afterEach(() => {
 });
 
 describe('pending emoji route through import and smart-create', () => {
+  it('normalizes a preview on SET and a legacy Redis value on save without generating', async () => {
+    const { storeEmojiPreview } = await import('@/lib/services/pending-emoji');
+    const { results } = await (await importList()).json();
+    const id = results.created[0].id;
+    const key = `pending-emoji:attempt:${id}`;
+    const old = 'https://utfs.io/f/valid-generated-emoji.webp';
+    state.redis.set(key, 'claimed');
+    await storeEmojiPreview(id, old);
+    expect(state.redis.get(key)).toBe(imageUrl);
+    state.redis.set(key, old);
+    const response = await save(results.emojiOffer.scope, id);
+    expect(response.status).toBe(200);
+    expect(state.products.at(-1)).toMatchObject({ imageUrl });
+    expect(await response.json()).toEqual({ imageUrl });
+    expect(state.generate).not.toHaveBeenCalled();
+  });
+
   it('starts from only new imports and reserves and dispatches once for concurrent confirmation', async () => {
     const response = await importList();
     expect(response.status).toBe(200);
