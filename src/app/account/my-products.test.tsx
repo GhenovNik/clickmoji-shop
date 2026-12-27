@@ -241,9 +241,13 @@ describe('a change', () => {
     id: 'apple',
     name: 'Яблоко',
     nameEn: 'Apple',
+    nameEs: null,
     categoryId: 'fruit',
-    category: CATEGORIES[0],
+    category: { ...CATEGORIES[0], emoji: '🍎', isCustom: false, imageUrl: null },
     imageUrl: null,
+    imageTextLocale: null,
+    localizedImages: null,
+    isCustom: false,
     variants: [],
     match: 'exact',
     matchedVariant: null,
@@ -517,9 +521,13 @@ const similar = {
   id: 'apple',
   name: 'Яблоко',
   nameEn: 'Apple',
+  nameEs: null,
   categoryId: 'fruit',
-  category: CATEGORIES[0],
+  category: { ...CATEGORIES[0], emoji: '🍎', isCustom: false, imageUrl: null },
   imageUrl: null,
+  imageTextLocale: null,
+  localizedImages: null,
+  isCustom: false,
   variants: [],
   match: 'exact',
   matchedVariant: null,
@@ -816,9 +824,7 @@ describe('a late answer', () => {
     writes = [
       onRead
         ? () => {
-            // The list on the screen reads first after the lost write; the check of it is held.
-            let readsAfter = 0;
-            reads = () => ((readsAfter += 1) === 1 ? lost() : late.answer());
+            reads = late.answer;
             return lost();
           }
         : late.answer,
@@ -872,5 +878,80 @@ describe('a late answer', () => {
     await openProduct();
     rename('Tea');
     expect(readDraft()).toMatchObject({ accountId: 'u1', name: 'Tea' });
+  });
+});
+
+// B3: an answer that the schema refuses reaches neither the screen, the draft nor the list.
+describe('a read that cannot be believed', () => {
+  const former = () =>
+    Response.json({
+      accountId: 'u1',
+      products: [product('p1', 'Sauerkraut', { updatedAt: '2026-11-01T10:00:00.000Z' })],
+    });
+
+  it('of a former version leaves the outcome unknown, the version, the form and the list', async () => {
+    writes = [
+      () => {
+        reads = former;
+        return lost();
+      },
+      lost,
+    ];
+    await openProduct();
+    rename('Tea');
+    press(texts.save);
+    expect(await screen.findByText(texts.unknownSave)).toBeTruthy();
+    expect(screen.queryByText(texts.conflict)).toBeNull();
+    expect(nameField().value).toBe('Tea');
+    expect(readDraft()).toMatchObject({ base: { updatedAt: VERSION } });
+    press(texts.save);
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1].body.updatedAt).toBe(VERSION);
+    await screen.findByText(texts.unknownSave);
+    press(messages.en.common.cancel);
+    expect(await screen.findByRole('button', { name: /^Kombucha/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Sauerkraut/ })).toBeNull();
+  });
+
+  it('of a former version leaves a deletion unknown', async () => {
+    writes = [
+      () => {
+        reads = () =>
+          Response.json({
+            accountId: 'u1',
+            products: [product('p1', 'Kombucha', { updatedAt: '2026-11-01T10:00:00.000Z' })],
+          });
+        return lost();
+      },
+    ];
+    await openProduct();
+    press(texts.delete);
+    press(texts.delete);
+    expect(await screen.findByText(texts.unknownDelete)).toBeTruthy();
+    expect(screen.queryByText(texts.notDeleted)).toBeNull();
+  });
+
+  it('with a category name that cannot be shown does not break the screen', async () => {
+    reads = () =>
+      Response.json({
+        accountId: 'u1',
+        products: [{ ...stored[0], category: { ...stored[0].category, nameEs: 7 } }],
+      });
+    await openList();
+    expect(await findButton(messages.en.common.loadState.retry)).toBeTruthy();
+    expect((await rowButton()).textContent).toBe(texts.title);
+  });
+
+  it('keeps the list that was read before, when a later read cannot be believed', async () => {
+    await openList();
+    await screen.findByRole('button', { name: /^Kombucha/ });
+    reads = () => Response.json({ accountId: 'u1', products: [{ id: 'p1' }] });
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await waitFor(() => expect(listReads()).toBeGreaterThan(1));
+    focusManager.setFocused(undefined);
+    expect(screen.getByRole('button', { name: /^Kombucha/ })).toBeTruthy();
   });
 });

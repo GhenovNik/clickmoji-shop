@@ -184,6 +184,13 @@ export function useOwnProductEditor({
   };
 
   const refresh = () => refreshQueryCache(client, changedBy.ownProduct());
+  const refreshOthers = () => {
+    const [ownList] = queryKeys.ownProducts();
+    refreshQueryCache(
+      client,
+      changedBy.ownProduct().filter(([key]) => key !== ownList)
+    );
+  };
 
   const written = (product: OwnProduct | null, sent: Sent) => {
     refresh();
@@ -210,7 +217,9 @@ export function useOwnProductEditor({
       read.status === 'read' ? read : { status: 'unknown' },
       accountId,
       productId,
-      sent
+      sent,
+      // A deletion names no version: the one the form has shown stands for it.
+      sent?.updatedAt ?? form.current?.base.updatedAt
     );
     if (result.kind === 'unknown') return tell({ kind: 'unknown', sent, checking: false }, sent);
     const { products } = result;
@@ -259,8 +268,9 @@ export function useOwnProductEditor({
       case 'signed-out':
         return tell({ kind: 'signed-out' }, sent);
       case 'reconcile':
-        // What was shown may be stale now, whatever the read will tell.
-        refresh();
+        // What other screens show may be stale now, whatever the read will tell. The list of the own
+        // products is written only by the check: a former version must not replace it.
+        refreshOthers();
         return check(sent, live);
     }
   }

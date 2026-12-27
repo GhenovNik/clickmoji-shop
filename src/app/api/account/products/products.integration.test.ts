@@ -2,6 +2,13 @@
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { newImportRequestId } from '@/lib/import-request';
+import {
+  changedAnswerSchema,
+  choiceAnswerSchema,
+  deletedAnswerSchema,
+  listAnswerSchema,
+  savedAnswerSchema,
+} from '@/lib/own-product-schema';
 import { personalPicturePath } from '@/lib/personal-picture-path';
 import {
   as,
@@ -414,6 +421,52 @@ describe.skipIf(!url)('my products', () => {
     it('refuses a body that is too large with 413', async () => {
       const answer = await patch('mine', { updatedAt: OLD.toISOString(), name: 'a'.repeat(9000) });
       expect(answer.status).toBe(413);
+    });
+  });
+
+  describe('the answers pass the schema of the screen (AGE-2090, B3)', () => {
+    const products = async () => listAnswerSchema.parse((await list()).body).products;
+
+    it('of the list, for every kind of picture and name', async () => {
+      await product('hidden', 'Скрытая', { imageUrlEn: PICTURE });
+      await product('cleared', 'Без картинки', { localizedImages: {} });
+      await product('spanish', 'С испанским', { nameEs: 'Con nombre' });
+      await h.db.category.update({ where: { id: 'fruit' }, data: { nameEs: null } });
+      const read = await products();
+      expect(Object.fromEntries(read.map((one) => [one.id, one.hasPicture]))).toEqual({
+        mine: true,
+        hidden: true,
+        bare: false,
+        cleared: false,
+        spanish: false,
+      });
+      expect(read.every((one) => one.category.nameEs === null)).toBe(true);
+    });
+
+    it('of a change, a repeat, a former version and a deletion', async () => {
+      const saved = await change({ categoryId: 'home' });
+      expect(savedAnswerSchema.safeParse(saved.body).error).toBeUndefined();
+      const repeat = await change({ categoryId: 'home' });
+      expect(savedAnswerSchema.safeParse(repeat.body).error).toBeUndefined();
+      const former = await patch('mine', { updatedAt: OLD.toISOString(), categoryId: 'fruit' });
+      expect(former.status).toBe(409);
+      expect(changedAnswerSchema.safeParse(former.body).error).toBeUndefined();
+      const cleared = await change({ removeImage: true });
+      expect(savedAnswerSchema.safeParse(cleared.body).error).toBeUndefined();
+      const gone = await remove('bare');
+      expect(deletedAnswerSchema.safeParse(gone.body).error).toBeUndefined();
+    });
+
+    it('of the cards of a product and of a variant', async () => {
+      const whole = await change({ name: 'Яблоко' });
+      expect(choiceAnswerSchema.parse(whole.body).cards[0].matchedVariant).toBeNull();
+      await h.db.productVariant.create({
+        data: { id: 'sour', productId: 'apple', name: 'Антоновка', nameEn: 'Sour', emoji: '' },
+      });
+      const one = await change({ name: 'Антоновка' });
+      expect(one.status).toBe(409);
+      const cards = choiceAnswerSchema.parse(one.body).cards;
+      expect(cards.map((card) => card.matchedVariant?.id)).toContain('sour');
     });
   });
 

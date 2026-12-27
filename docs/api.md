@@ -151,8 +151,12 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 - The limit is counted in the database (`own_product_saves`) as the last step of the transaction of the write: a unit is
   spent exactly when the change is written. A transaction that certainly rolled back is run again; when the repeats are
   used up the answer is `503` with `PRODUCT_BUSY`
-- The screen believes an answer only when it names the account and the product that were sent and agrees with what was
-  sent; otherwise it reads the list
+- The screen reads an answer of these three routes only through the schema in `src/lib/own-product-schema.ts`: a field
+  that is missing or of another type, `categoryId` beside another `category.id`, or `hasPicture: false` beside a visible
+  picture field makes the whole answer unreadable; fields it does not know are dropped. It believes a write only when the
+  answer also names the account and the product that were sent and agrees with what was sent; otherwise it reads the list.
+  A product there of a version before the sent one (for a deletion, before the one the form showed) leaves the outcome
+  unknown
 
 ### `DELETE /api/account/products/:productId`
 

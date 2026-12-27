@@ -1,26 +1,28 @@
 import type { Locale } from '@/i18n/config';
 import { localizedName } from '@/lib/catalog-name';
+import type { OwnProduct } from '@/lib/own-product-schema';
 
 // A person's own product (AGE-2090) as the server answers it and the screen shows it, and the rules
 // that both sides have to agree on. Safe for the browser: no database here.
 
-export type OwnProduct = {
-  id: string;
-  name: string;
-  nameEn: string;
-  /** The stored Spanish name, not the resolved one. */
-  nameEs: string | null;
-  categoryId: string;
-  category: { id: string; name: string; nameEn: string; nameEs: string | null };
+/** What the answers carry; its fields are those of the schema in `own-product-schema.ts`. */
+export type { OwnProduct };
+
+const isEmptyDictionary = (value: unknown) =>
+  value === null ||
+  (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0);
+
+/** No picture field that a person could see holds anything (FR-7); one empty `imageUrl` is not enough. */
+export const hasNoVisiblePicture = (picture: {
   imageUrl: string | null;
   imageTextLocale: string | null;
-  localizedImages: unknown;
+  localizedImages?: unknown;
   isCustom: boolean;
-  /** False only when the picture is cleared completely. */
-  hasPicture: boolean;
-  /** The version: a change names the one the person has seen. */
-  updatedAt: string;
-};
+}) =>
+  !picture.imageUrl &&
+  !picture.imageTextLocale &&
+  !picture.isCustom &&
+  isEmptyDictionary(picture.localizedImages);
 
 /** The name as the server stores it: composed, single spaces, no space at the ends. */
 export const normalizeProductName = (typed: string) =>
@@ -52,32 +54,12 @@ export const hasEveryValue = (
   (categoryId === undefined || product.categoryId === categoryId) &&
   (!removeImage || !product.hasPicture);
 
-const isText = (value: unknown): value is string => typeof value === 'string';
-
-/** A version as the server writes it, so that two of them can be compared. */
-const isVersion = (value: unknown) =>
-  isText(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString() === value;
-
-/** A product of an answer that the screen can rely on. */
-export function isOwnProduct(value: unknown): value is OwnProduct {
-  const product = value as OwnProduct | null;
-  return (
-    !!product &&
-    [product.id, product.name, product.nameEn, product.categoryId].every(isText) &&
-    (product.nameEs === null || isText(product.nameEs)) &&
-    isText(product.category?.name) &&
-    isText(product.category?.nameEn) &&
-    typeof product.hasPicture === 'boolean' &&
-    isVersion(product.updatedAt)
-  );
-}
-
 /** What a read of the list told after a write whose outcome is not known (FR-16). */
 export type OwnProductsRead =
   { status: 'read'; accountId: string; products: OwnProduct[] } | { status: 'unknown' };
 
 export type Reconciliation =
-  /** The read failed: nobody knows, the person may look again. */
+  /** The read failed or showed a former version: nobody knows, the person may look again. */
   | { kind: 'unknown' }
   | { kind: 'other-account'; accountId: string; products: OwnProduct[] }
   /** The product is not there. For a deletion this is its success. */
@@ -90,13 +72,15 @@ export type Reconciliation =
 
 /**
  * The one table of FR-16, for a change, for the removal of a picture and for a deletion. `sent` is
- * what the write tried to change, with the version it named; a deletion sends nothing.
+ * what the write tried to change, with the version it named; a deletion sends nothing and gives the
+ * version the form has shown. A product of an earlier version is no present one.
  */
 export function reconcile(
   read: OwnProductsRead,
   accountId: string,
   productId: string,
-  sent: { change: OwnProductChange; updatedAt: string } | null
+  sent: { change: OwnProductChange; updatedAt: string } | null,
+  shownVersion = sent?.updatedAt
 ): Reconciliation {
   if (read.status !== 'read') return { kind: 'unknown' };
   const { products } = read;
@@ -105,6 +89,9 @@ export function reconcile(
   }
   const product = products.find((one) => one.id === productId);
   if (!product) return { kind: 'gone', products };
+  if (shownVersion && Date.parse(product.updatedAt) < Date.parse(shownVersion)) {
+    return { kind: 'unknown' };
+  }
   // A deletion that left the product there has not happened, whatever its version is now.
   if (!sent) return { kind: 'not-saved', product, products };
   if (hasEveryValue(product, sent.change)) return { kind: 'saved', product, products };

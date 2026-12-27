@@ -1,6 +1,11 @@
 import { Prisma } from '@prisma/client';
 import type { Locale } from '@/i18n/config';
-import { hasEveryValue, nameIsAlready, type OwnProduct } from '@/lib/own-product';
+import {
+  hasEveryValue,
+  hasNoVisiblePicture,
+  nameIsAlready,
+  type OwnProduct,
+} from '@/lib/own-product';
 import { isPersonalPicturePath } from '@/lib/personal-picture-path';
 import { prisma } from '@/lib/prisma';
 import type { ProductCard } from '@/lib/product-card';
@@ -37,18 +42,8 @@ const ROW = {
 } satisfies Prisma.ProductSelect;
 type Row = Prisma.ProductGetPayload<{ select: typeof ROW }>;
 
-const isEmptyDictionary = (value: unknown) =>
-  value === null ||
-  (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0);
-
-/** «The picture is removed already»: one empty `imageUrl` is not enough (FR-7). */
-const isCleared = (row: Row) =>
-  !row.personalEmoji &&
-  !row.imageUrl &&
-  !row.imageUrlEn &&
-  !row.imageTextLocale &&
-  !row.isCustom &&
-  isEmptyDictionary(row.localizedImages);
+/** «The picture is removed already»: nothing to see, and nothing hidden behind it (FR-7). */
+const isCleared = (row: Row) => !row.personalEmoji && !row.imageUrlEn && hasNoVisiblePicture(row);
 
 function view(row: Row): OwnProduct {
   const { imageUrlEn: _imageUrlEn, personalEmoji: _personalEmoji, updatedAt, ...product } = row;
