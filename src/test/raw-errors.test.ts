@@ -81,6 +81,10 @@ const RAW: Record<string, [number, string]> = {
     2,
     'readFileSync() and JSON.parse() of a file of the operator, before openDatabase()',
   ],
+  'src/lib/services/own-products.ts': [
+    2,
+    'ProductSearchError and UnknownOutcomeError keep the error as their cause and have fixed texts',
+  ],
   'src/lib/services/own-variants.ts': [
     1,
     'VariantSearchError keeps the error as its cause and has a fixed text',

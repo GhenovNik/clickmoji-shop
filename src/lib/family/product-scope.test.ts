@@ -102,6 +102,20 @@ const ALLOWED: Record<string, Reasons> = {
     'product.count': [1, '`shared` names isGlobal true'],
     'productVariant.count': [1, '`shared` names isGlobal true'],
   },
+  'src/lib/services/own-link-visibility.ts': {
+    'sql products': [1, 'a lock of the rows; the next statement asks which of them are visible'],
+    'sql product_variants': [1, 'a lock of the rows; the next statement asks which are visible'],
+  },
+  'src/lib/services/own-products.ts': {
+    'sql products': [2, 'locks of the row; the next reads name the owner and no family'],
+    'sql product_variants': [2, 'locks: of the table, and of the variants of that product'],
+    'product.findMany': [1, 'own products by `ownProductWhere`: the owner, and no family'],
+    'product.findFirst': [2, 'one product by `ownProductWhere`: the owner, and no family'],
+    'product.update': [3, 'the product that the same transaction has found by `ownProductWhere`'],
+    'product.delete': [1, 'the product that the same transaction has found by `ownProductWhere`'],
+    'productVariant.findMany': [1, 'the variants of that product'],
+    'productVariant.deleteMany': [1, 'own variants of that product by their ids'],
+  },
   'src/lib/services/own-variants.ts': {
     'sql products': [1, 'locks the row; the next statements ask for the visible product'],
     'productVariant.update': [1, 'the own variant that the same transaction has found'],

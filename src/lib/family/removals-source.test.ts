@@ -115,6 +115,9 @@ const ALLOWED: Record<string, Record<string, [count: number, reason: string]>> =
     'sql insert family_removals': [1, 'the only writer of the marks'],
   },
   'src/lib/services/catalog-cleanup.ts': { 'product.delete': [2, PRODUCT] },
+  'src/lib/services/own-products.ts': {
+    'product.delete': [1, 'a product of the person, of no family, and no family row points at it'],
+  },
 };
 
 const sources = execFileSync(

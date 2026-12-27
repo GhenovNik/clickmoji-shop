@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { answerVisibleCards } from '@/test/fake-visible-cards';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Rows written before the write paths enforced product visibility can still reference another
@@ -138,7 +139,10 @@ vi.mock('@/lib/prisma', () => {
       create: doubles.createHistory,
     },
     // Row lock taken by POST /api/history before it reads the snapshot.
-    $queryRaw: async () => [{ id: LIST.id, name: LIST.name }],
+    $queryRaw: async (query: TemplateStringsArray, ...values: unknown[]) =>
+      answerVisibleCards(query, values, PRODUCTS as { id: string }[], []) ?? [
+        { id: LIST.id, name: LIST.name },
+      ],
     $transaction: async (run: (tx: unknown) => unknown) => run(prisma),
   };
   return { prisma };

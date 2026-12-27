@@ -13,6 +13,7 @@ import {
   type StoredStep,
   type WrittenLines,
 } from '@/lib/services/import-request-store';
+import { lockVisibleCards } from '@/lib/services/own-link-visibility';
 import { offerPendingEmoji } from '@/lib/services/pending-emoji';
 import { createProductFromDraft, lockProductCreation } from '@/lib/services/product-creation';
 import type { LineTask } from '@/lib/services/text-import';
@@ -68,6 +69,8 @@ export type ImportTarget = {
 };
 
 export class ImportListGoneError extends Error {}
+/** A product of a line was deleted while the step was written: nothing of the write is kept. */
+export class ImportProductGoneError extends Error {}
 
 /** Above the time of a write with a new product in each of its lines. */
 export const IMPORT_WRITE_LIMITS = { timeout: 30_000, maxWait: 10_000 } as const;
@@ -92,7 +95,22 @@ export const ownList = (
         tx,
         beforeCreation: () => lockProductCreation(tx, user),
         create: (draft) => createProductFromDraft(tx, user, draft),
-        add: async (item) => void (await tx.item.create({ data: { listId, ...item } })),
+        add: async (item) => {
+          const { productId, variantId } = item;
+          const seen = await lockVisibleCards(
+            tx,
+            user.id,
+            [productId],
+            variantId ? [variantId] : []
+          );
+          if (
+            !seen.products.has(productId) ||
+            (variantId && seen.variants.get(variantId) !== productId)
+          ) {
+            throw new ImportProductGoneError();
+          }
+          await tx.item.create({ data: { listId, ...item } });
+        },
       });
       return finishImportWrite(tx, step, written);
     }, IMPORT_WRITE_LIMITS),

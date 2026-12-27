@@ -1,5 +1,6 @@
 import type { CardMatch, CardVariant, ProductCard } from '@/lib/product-card';
 import { createFakeImportRequests } from '@/test/fake-import-requests';
+import { answerVisibleCards } from '@/test/fake-visible-cards';
 import { exactByWordOrder, productWords, sameWordSet, wordMatcher } from '@/lib/product-words';
 
 // An in-memory catalogue for the creation and import routes: only the queries they make. The real
@@ -170,6 +171,15 @@ export function createFakeCatalog() {
       if (query.join('').includes('import_requests')) {
         return steps.usage(values[0] as string, values[1] as Date);
       }
+      const cards = answerVisibleCards(
+        query,
+        values,
+        state.products,
+        state.products.flatMap(({ id: productId, variants }) =>
+          (variants ?? []).map(({ id }) => ({ id, productId }))
+        )
+      );
+      if (cards) return cards;
       // lockOwnedList.
       return state.lists.filter((list) => list.id === values[0] && list.userId === values[1]);
     },

@@ -29,7 +29,7 @@ export async function GET(request?: Request) {
 
     const history = await prisma.listHistory.findMany({
       where: { userId: session.user.id },
-      include: { items: { omit: HISTORY_ITEM_OMIT } },
+      include: { items: { omit: { ...HISTORY_ITEM_OMIT, productWasOwn: false } } },
       orderBy: { completedAt: 'desc' },
       take: 50,
     });
@@ -37,7 +37,8 @@ export async function GET(request?: Request) {
     // Snapshots copy product names but carry no provenance of their own, so a snapshot item is
     // returned only while its product exists and is visible to this user. A deleted or missing
     // product is not permission: a legacy snapshot of another user's private product would
-    // otherwise reappear once that product is deleted.
+    // otherwise reappear once that product is deleted. The one exception is a row marked while the
+    // person deleted their own product (AGE-2090): its origin is known.
     const snapshotProductIds = [
       ...new Set(
         history.flatMap((entry) =>
@@ -102,14 +103,14 @@ export async function GET(request?: Request) {
       history.map((entry) => ({
         ...entry,
         items: entry.items
-          .filter((item) => !!item.productId && visibleIds.has(item.productId))
-          .map((item) => {
+          .filter((item) => (item.productId ? visibleIds.has(item.productId) : item.productWasOwn))
+          .map(({ productWasOwn: _productWasOwn, ...item }) => {
             const kept = keepSnapshotVariant(item, visibleVariantIds);
             const variant = kept.variantId ? variantsById.get(kept.variantId) : undefined;
             return {
               ...kept,
               isOwn: variant?.isOwn ?? false,
-              productPicture: productPictures.get(item.productId!) ?? null,
+              productPicture: (item.productId && productPictures.get(item.productId)) || null,
               variantPicture: variant?.picture ?? null,
             };
           }),

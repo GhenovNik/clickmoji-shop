@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
+import { WithQueryClient } from '@/test/with-query-client';
 import { getProviders, signIn, signOut } from 'next-auth/react';
 import type { Locale } from '@/i18n/config';
 import { messages } from '@/i18n/messages';
@@ -67,9 +68,11 @@ function serve(
 
 function open(locale: Locale = 'en') {
   const wrap = (l: Locale) => (
-    <NextIntlClientProvider locale={l} messages={messages[l]} timeZone="UTC">
-      <AccountPage />
-    </NextIntlClientProvider>
+    <WithQueryClient>
+      <NextIntlClientProvider locale={l} messages={messages[l]} timeZone="UTC">
+        <AccountPage />
+      </NextIntlClientProvider>
+    </WithQueryClient>
   );
   const view = render(wrap(locale));
   return { switchTo: (l: Locale) => view.rerender(wrap(l)) };
@@ -107,17 +110,20 @@ describe('the rows of each kind of account (AC-1)', () => {
     'are exactly the ones of the specification in %s',
     async (l) => {
       const menu = messages[l].account.menu;
+      const products = messages[l].account.products.title;
       for (const [profile, expected] of [
-        [PASSWORD_ACCOUNT, [menu.editProfile, menu.access, menu.share, menu.remove]],
-        [GOOGLE_ACCOUNT, [menu.editProfile, menu.access, menu.share, menu.remove]],
-        [ONLY_ADMIN, [menu.editProfile, menu.access, menu.share]],
+        [PASSWORD_ACCOUNT, [menu.editProfile, menu.access, products, menu.share, menu.remove]],
+        [GOOGLE_ACCOUNT, [menu.editProfile, menu.access, products, menu.share, menu.remove]],
+        [ONLY_ADMIN, [menu.editProfile, menu.access, products, menu.share]],
         [GUEST, [menu.share]],
       ] as const) {
         serve(profile);
         const wrapper = render(
-          <NextIntlClientProvider locale={l} messages={messages[l]} timeZone="UTC">
-            <AccountPage />
-          </NextIntlClientProvider>
+          <WithQueryClient>
+            <NextIntlClientProvider locale={l} messages={messages[l]} timeZone="UTC">
+              <AccountPage />
+            </NextIntlClientProvider>
+          </WithQueryClient>
         );
         await row('share', l);
         // The avatar is a button for an account and only a picture for a guest (AGE-2111, PR 2).
@@ -181,9 +187,11 @@ describe('closing a sheet (AC-3)', () => {
   it('says that the account is deleted although the page is mounted again', async () => {
     serve(PASSWORD_ACCOUNT, { DELETE: () => Response.json({ success: true }) });
     const page = (key: string) => (
-      <NextIntlClientProvider locale="en" messages={messages.en} timeZone="UTC">
-        <AccountPage key={key} />
-      </NextIntlClientProvider>
+      <WithQueryClient>
+        <NextIntlClientProvider locale="en" messages={messages.en} timeZone="UTC">
+          <AccountPage key={key} />
+        </NextIntlClientProvider>
+      </WithQueryClient>
     );
     const view = render(page('before'));
     // What QueryProvider does when the identity changes.
@@ -373,9 +381,11 @@ describe('sign-in and password (FR-4)', () => {
     window.history.replaceState(null, '', '/account?google=linked');
     serve(GOOGLE_ACCOUNT);
     const { unmount } = render(
-      <NextIntlClientProvider locale="en" messages={messages.en} timeZone="UTC">
-        <AccountPage />
-      </NextIntlClientProvider>
+      <WithQueryClient>
+        <NextIntlClientProvider locale="en" messages={messages.en} timeZone="UTC">
+          <AccountPage />
+        </NextIntlClientProvider>
+      </WithQueryClient>
     );
     expect(await screen.findByText(messages.en.account.google.linked)).toBeTruthy();
     unmount();

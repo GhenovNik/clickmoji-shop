@@ -113,6 +113,19 @@ projects. `OWN_VARIANTS_E2E_SHOTS` and `OWN_VARIANTS_E2E_VIDEO` name folders for
 in Chromium; WebKit has none for tests, so there the test sends the events of a finger, and the menu of Safari itself needs
 a real iPhone. The ordinary run and CI skip `tests/e2e/own-variants.spec.ts`.
 
+«My products» (AGE-2090) has one run too: a production build, a real database and the screens at 375 px in three
+languages:
+
+```bash
+MY_PRODUCTS_E2E_DATABASE_URL=postgresql://postgres@127.0.0.1:55432/clickmoji_my_products_test \
+  npx playwright test --config playwright.my-products.config.ts
+```
+
+Give it a migrated database without a catalogue: it adds its own small one. `MY_PRODUCTS_E2E_SHOTS` names a folder for
+the pictures, `MY_PRODUCTS_E2E_REUSE_SERVER=1` keeps a server that already runs. The ordinary run and CI skip
+`tests/e2e/my-products.spec.ts`. The database tests are `src/app/api/account/products/products.integration.test.ts`
+(`INTEGRATION_DATABASE_URL`).
+
 When bundled Chromium is unavailable locally, use an installed Chrome binary:
 
 ```bash

@@ -565,6 +565,7 @@ describe(
             "userId" text PRIMARY KEY REFERENCES users ON DELETE CASCADE,
             token text NOT NULL UNIQUE, bytes bytea NOT NULL);
           CREATE TABLE import_requests (id serial PRIMARY KEY);
+          CREATE TABLE own_product_saves ("userId" text PRIMARY KEY);
           CREATE TABLE _prisma_migrations (
             migration_name varchar(255) NOT NULL, finished_at timestamptz, rolled_back_at timestamptz);
           INSERT INTO _prisma_migrations VALUES ('20261224060000_add_user_avatar_photos', now(), NULL);

@@ -6,6 +6,8 @@
 // - `hooks.afterItemsRead` runs right after a query returns the items of a list, which lets a
 //   test interleave a concurrent write at an exact point instead of sleeping.
 
+import { answerVisibleCards } from '@/test/fake-visible-cards';
+
 type Row = Record<string, unknown>;
 
 export type FakeCategory = { id: string; name: string };
@@ -298,6 +300,8 @@ export function createFakeListDb(seed: Partial<FakeState> = {}) {
     // - SELECT id FROM items WHERE "listId" = $1 FOR UPDATE
     // A single in-memory caller never waits, so the locks themselves are no-ops.
     $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const cards = answerVisibleCards(strings, values, state.products, state.variants);
+      if (cards) return cards;
       const sql = strings.join('?');
       const table = /FROM\s+(lists|items)\b/i.exec(sql)?.[1];
       if (!table || !/FOR UPDATE/i.test(sql)) {

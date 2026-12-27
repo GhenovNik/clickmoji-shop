@@ -123,6 +123,52 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 
 - Auth: signed in, not a guest (`403`, `GUEST_ACCOUNT`); downloads the caller's account data as a JSON attachment. The own photo is not in it: `image` is `null`. `createdVariants` lists the own variants; `product` is `null` for one whose product the caller cannot see any more
 
+### `GET /api/account/products`
+
+- Auth: signed in, not a guest (`403`, `GUEST_ACCOUNT`); the caller's own products: made by the caller, not in the
+  shared catalogue, not of a family
+- Response: `{ accountId, products }`, the newest first. A product is `id`, `name`, `nameEn`, `nameEs`, `categoryId`,
+  `category` (`id` and the three names), `imageUrl`, `imageTextLocale`, `localizedImages`, `isCustom`, `updatedAt` and
+  `hasPicture`, which is `false` only for a product whose picture is cleared completely. No owner, former English
+  picture or emoji
+- Every answer of this and of the two routes below is `private, no-store`. Errors: `401`, `403`, `500`
+
+### `PATCH /api/account/products/:productId`
+
+- Auth: as above. The order of the checks is sign-in, guest, body, owner
+- Body: `updatedAt`, the version the person has seen, and at least one of `name` (at most 120 characters, stored
+  normalized), `categoryId` and `removeImage: true`. A new name can carry `confirmation`, as in smart-create
+- A new name is `name` and `nameEn`; `nameEs` is the name after a change in the Spanish interface and empty otherwise.
+  Copies in the history keep the former name. `removeImage` clears every picture column and deletes the personal picture;
+  files in the storage are not deleted
+- Response: `{ accountId, product }`. When every sent field already has its value, this is the answer too, and nothing is
+  written
+- Errors: `400` (a body or a category that is not valid), `404` (not an own product of the caller: a product of somebody
+  else, a shared one, one of a family and an unknown id answer the same), `409` with `PRODUCT_CHANGED`, `accountId` and the
+  present `product`, `409` with `PRODUCT_CHOICE_REQUIRED`, `accountId`, `productId`, `cards` and `canReject`, `413`, `429` with `Retry-After` (60 writing
+  changes an hour), `503` with `PRODUCT_BUSY` or `PRODUCT_SEARCH_FAILED`. These have written nothing. A `500` carries no
+  code: whether something is written is not known
+- The limit is counted in the database (`own_product_saves`) as the last step of the transaction of the write: a unit is
+  spent exactly when the change is written. A transaction that certainly rolled back is run again; when the repeats are
+  used up the answer is `503` with `PRODUCT_BUSY`
+- The screen reads an answer of these three routes only through the schema in `src/lib/own-product-schema.ts`: a field
+  that is missing or of another type, `categoryId` beside another `category.id`, or `hasPicture: false` beside a visible
+  picture field makes the whole answer unreadable; fields it does not know are dropped. It believes a write only when the
+  answer also names the account and the product that were sent and agrees with what was sent; otherwise it reads the list.
+  Only a 200 is a success of a write or a full list. A version before the newest one the person has seen of the product
+  (in the form or in the shown list, at the press) leaves the outcome unknown and replaces nothing. Of the cards of a
+  `409 PRODUCT_CHOICE_REQUIRED` the screen offers to keep the name when no card has `match: exact`, and not when all do;
+  both kinds together, or a `matchedVariant.id` that is not in `variants` of its card, are unreadable. It does not read
+  `canReject` there
+
+### `DELETE /api/account/products/:productId`
+
+- Auth: as above. Deletes an own product with the caller's list rows, favourites and variants of it. The names in the
+  caller's history stay, without the picture and without the link to the product
+- When rows of other people or of a family point at it, it stays for them without an owner, and a personal picture is
+  cleared. No row of another person changes
+- Response: `{ success: true, accountId, productId }`. Errors: `401`, `403`, `404`, `503` with `PRODUCT_BUSY`, `500`
+
 ### `POST /api/account/password`
 
 - Auth: signed in; sets or updates the account password

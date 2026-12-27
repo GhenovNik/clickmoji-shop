@@ -889,6 +889,7 @@ describe('list of tables with a retention period (AGE-1979)', () => {
   it('AGE-2111: the list in use holds the own photos, which people remove themselves', () => {
     assert.deepEqual([...retentionTableNames(RETENTION_TABLES)].sort(), [
       'public.import_requests',
+      'public.own_product_saves',
       'public.personal_emoji_attempts',
       'public.personal_emoji_drafts',
       'public.personal_emojis',

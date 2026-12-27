@@ -1,6 +1,7 @@
 'use client';
 
 import { signOut } from 'next-auth/react';
+import { revokeDrafts } from '@/lib/own-product-draft';
 import { useTranslations } from 'next-intl';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -97,7 +98,10 @@ export default function UserMenu() {
         <span className="truncate md:hidden">{t('nav.account')}</span>
       </Link>
       <button
-        onClick={() => signOut({ callbackUrl: '/' })}
+        onClick={() => {
+          revokeDrafts();
+          void signOut({ callbackUrl: '/' });
+        }}
         // The area of a finger. It grows into the gap on the left only: on the right is the margin of
         // the page, and in landscape the notch.
         className="-ml-2 min-h-[44px] min-w-11 shrink-0 pl-2 text-right text-xs sm:text-sm text-red-600 hover:text-red-700 transition-colors whitespace-nowrap"

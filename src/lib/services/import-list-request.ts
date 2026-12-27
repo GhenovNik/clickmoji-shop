@@ -40,7 +40,11 @@ import {
   type StoredStep,
   type WrittenLines,
 } from '@/lib/services/import-request-store';
-import { ImportListGoneError, type ImportTarget } from '@/lib/services/import-target';
+import {
+  ImportListGoneError,
+  ImportProductGoneError,
+  type ImportTarget,
+} from '@/lib/services/import-target';
 import {
   type ImportContext,
   lineTasks,
@@ -344,6 +348,20 @@ async function answerWaiting({
   }
 }
 
+/**
+ * A write that met a deleted product has written nothing. It runs again from the search, where the
+ * product is one that does not exist, so the line gets the answer of such a product (AGE-2090).
+ */
+async function whileProductsGo<T>(run: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await run();
+    } catch (error) {
+      if (!(error instanceof ImportProductGoneError) || attempt === 3) throw error;
+    }
+  }
+}
+
 /** Searches for the lines and writes what may be written; the first step that can change the list. */
 async function writeStep(
   context: ImportContext,
@@ -351,9 +369,12 @@ async function writeStep(
 ): Promise<StoredStep | Response> {
   let searched = false;
   try {
-    const plan = await planLines(context, tasks);
-    searched = true;
-    const written = await writePlan(context, plan);
+    const written = await whileProductsGo(async () => {
+      searched = false;
+      const plan = await planLines(context, tasks);
+      searched = true;
+      return writePlan(context, plan);
+    });
     if (written.ownWrite) await deleteExpiredImportSteps();
     return written;
   } catch (error) {
@@ -363,7 +384,8 @@ async function writeStep(
       return null;
     });
     if (stored) return stored;
-    if (searched) throw error;
+    // A product that vanished under every attempt: nothing is written, and that is no 500.
+    if (searched && !(error instanceof ImportProductGoneError)) throw error;
     console.error('Error searching for the imported lines:', textAiErrorCode(error));
     const t = getServerTranslator(context.locale);
     return NextResponse.json(

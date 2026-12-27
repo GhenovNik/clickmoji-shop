@@ -46,4 +46,12 @@ export const RETENTION_TABLES = [
     // FR-8, FR-9
     spec: 'https://github.com/GhenovNik/knowledge-base/blob/main/projects/clickmoji-shop/specs/AGE-2098-picture-budget.md',
   },
+  {
+    // One row per person who has saved an own product, gone only with the account. While few people
+    // have one, a single deleted account is more than 20% of the table and would stop the backup.
+    table: 'public.own_product_saves',
+    deletedBy: 'user',
+    // FR-5
+    spec: 'https://github.com/GhenovNik/knowledge-base/blob/main/projects/clickmoji-shop/specs/AGE-2090-my-products.md',
+  },
 ];

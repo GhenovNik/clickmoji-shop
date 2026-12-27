@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { answerVisibleCards } from '@/test/fake-visible-cards';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { newImportRequestId } from '@/lib/import-request';
 import type { ProductCard } from '@/lib/product-card';
@@ -112,7 +113,10 @@ vi.mock('@/lib/prisma', async () => {
           where.userId === state.listOwner ? { id: where.id } : null,
       },
       // The locked list, and no stored import steps.
-      $queryRaw: async () => [{ id: 'list-1', steps: 0, bytes: 0 }],
+      $queryRaw: async (query: TemplateStringsArray, ...values: unknown[]) =>
+        answerVisibleCards(query, values, state.products as { id: string }[], []) ?? [
+          { id: 'list-1', steps: 0, bytes: 0 },
+        ],
       $executeRaw: async () => 1,
       async $transaction(run: (tx: unknown) => Promise<unknown>) {
         const before = [...state.products];

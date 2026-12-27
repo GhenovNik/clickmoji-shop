@@ -638,14 +638,19 @@ describe('the table of own photos (AGE-2111)', () => {
   const PHOTOS = 'public.user_avatar_photos';
   const USERS = 'public.users';
   // The list in use, not a copy of it: this is what the scheduled job runs with.
-  const tables = ['public.import_requests', USERS, PHOTOS];
+  // A listed table has to be in the database; the fake adds the picture tables itself.
+  const tables = ['public.import_requests', 'public.own_product_saves', USERS, PHOTOS];
   const run = (counts, options = {}) =>
     runWithFake(
       sandbox,
       db,
       {
         FAKE_IDENTITIES: tables.map((table) => `${table}\tid int4 NOT NULL`).join('\n'),
-        FAKE_COUNTS: JSON.stringify({ 'public.import_requests': 5, ...counts }),
+        FAKE_COUNTS: JSON.stringify({
+          'public.import_requests': 5,
+          'public.own_product_saves': 0,
+          ...counts,
+        }),
         ...options.extra,
       },
       options.now ?? NOW,
@@ -656,7 +661,7 @@ describe('the table of own photos (AGE-2111)', () => {
     );
   const seed = (counts) =>
     seedBackups(sandbox.backupDir, 2, {
-      counts: { 'public.import_requests': 5, ...counts },
+      counts: { 'public.import_requests': 5, 'public.own_product_saves': 0, ...counts },
       recipientFile: sandbox.recipientFile,
     });
 

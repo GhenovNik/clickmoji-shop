@@ -43,6 +43,29 @@ const LONG = {
   email: 'alexandra.konstantina.preobrazhenskaya-voskresenskaya@very-long-subdomain.example.com',
 };
 
+// The one own product of a person, so that the row of «My products» has a number to show.
+const OWN_PRODUCTS = [
+  {
+    id: 'own-1',
+    name: 'Комбуча',
+    nameEn: 'Kombucha',
+    nameEs: null,
+    categoryId: 'drinks',
+    category: { id: 'drinks', name: 'Напитки', nameEn: 'Drinks', nameEs: 'Bebidas' },
+    imageUrl: null,
+    imageTextLocale: null,
+    localizedImages: null,
+    isCustom: false,
+    hasPicture: false,
+    updatedAt: '2026-12-12T12:00:00.000Z',
+  },
+];
+/** What the row says with that number: the title, the digit, and the words for a screen reader. */
+const productsRow = (locale: Locale) => {
+  const { title, count } = messages[locale].products;
+  return `${title}11 ${/one \{# ([^}]+)\}/.exec(count)![1]}`;
+};
+
 const accounts: Record<Kind, object> = {
   password: { hasPassword: true, hasGoogle: false },
   google: { hasPassword: false, hasGoogle: true, image: GOOGLE_PICTURE },
@@ -160,14 +183,23 @@ async function openAccount(
     else if (request.method() === 'POST') await route.fulfill({ json: { success: true } });
     else await route.fulfill({ status: 400, json: { code: 'INCORRECT_PASSWORD' } });
   });
+  await page.route('**/api/account/products', (route) =>
+    route.fulfill({ json: { accountId: 'e2e-user', products: OWN_PRODUCTS } })
+  );
   await page.goto(`/account${query}`);
   await expect(row(page, 'share', locale)).toBeVisible();
+  // The number comes with its own read; what follows looks at the row as it stays.
+  if (kind !== 'guest') await expect(row(page, 'products', locale)).toContainText('1');
   return sent;
 }
 
-type Row = 'avatar' | 'editProfile' | 'access' | 'share' | 'remove';
-const rowName = (name: Row, locale: Locale) =>
-  name === 'avatar' ? messages[locale].avatar.change : messages[locale].menu[name];
+type Row = 'avatar' | 'editProfile' | 'access' | 'products' | 'share' | 'remove';
+// The name of the row of «My products» goes on with the number.
+const rowName = (name: Row, locale: Locale) => {
+  if (name === 'avatar') return messages[locale].avatar.change;
+  if (name === 'products') return new RegExp(`^${messages[locale].products.title}`);
+  return messages[locale].menu[name];
+};
 const row = (page: Page, name: Row, locale: Locale) =>
   page.getByRole('main').getByRole('button', { name: rowName(name, locale), exact: true });
 
@@ -290,7 +322,7 @@ test.describe('AGE-2111 account: layout', () => {
           test.setTimeout(90_000);
           await page.setViewportSize({ width, height: 700 });
           const sheets: Record<Kind, Row[]> = {
-            password: ['avatar', 'editProfile', 'access', 'share', 'remove'],
+            password: ['avatar', 'editProfile', 'access', 'products', 'share', 'remove'],
             google: ['avatar', 'access', 'remove'],
             admin: [],
             guest: ['share'],
@@ -364,10 +396,11 @@ test.describe('AGE-2111 account: behaviour at 375 px', () => {
   for (const locale of ['ru', 'en', 'es'] as const) {
     test(`each kind of account has its own rows in ${locale} @smoke`, async ({ page }) => {
       const menu = messages[locale].menu;
+      const products = productsRow(locale);
       const rows: Record<Kind, string[]> = {
-        password: [menu.editProfile, menu.access, menu.share, menu.remove],
-        google: [menu.editProfile, menu.access, menu.share, menu.remove],
-        admin: [menu.editProfile, menu.access, menu.share],
+        password: [menu.editProfile, menu.access, products, menu.share, menu.remove],
+        google: [menu.editProfile, menu.access, products, menu.share, menu.remove],
+        admin: [menu.editProfile, menu.access, products, menu.share],
         guest: [menu.share],
       };
       await page.addInitScript(() =>
@@ -387,7 +420,14 @@ test.describe('AGE-2111 account: behaviour at 375 px', () => {
         );
         await shoot(page, `${kind === 'password' ? 'main' : kind}-${locale}`);
         if (kind === 'password') {
-          for (const name of ['avatar', 'editProfile', 'access', 'share', 'remove'] as const) {
+          for (const name of [
+            'avatar',
+            'editProfile',
+            'access',
+            'products',
+            'share',
+            'remove',
+          ] as const) {
             await openSheet(page, name, locale);
             await shoot(page, `${name}-${locale}`);
             await page.keyboard.press('Escape');

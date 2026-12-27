@@ -276,6 +276,14 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
     call('search/route.ts GET', 200, (_me, other) => ({ query: `q=${secretName(other)}` })),
     call('account/route.ts GET', 200),
     call('account/export/route.ts GET', 200),
+    call('account/products/route.ts GET', 200),
+    call('account/products/[productId]/route.ts PATCH', 404, (_me, other) => ({
+      params: { productId: `${other}-product` },
+      body: { updatedAt: new Date(0).toISOString(), name: 'Чужой' },
+    })),
+    call('account/products/[productId]/route.ts DELETE', 404, (_me, other) => ({
+      params: { productId: `${other}-product` },
+    })),
     // The photo of a person is not closed to the family: a present member sees it next to the actions.
     call('account/photo/[token]/route.ts GET', 200, (me) => ({
       params: { token: photoToken(me) },
@@ -394,7 +402,7 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
       const text = await response.text();
       expect([route, response.status]).toEqual([route, status]);
       // The own rows of the caller are there, so an empty answer is not what passes.
-      if (/^(lists|history|favorites|account\/export)\/route.ts GET$/.test(route)) {
+      if (/^(lists|history|favorites|account\/(export|products))\/route.ts GET$/.test(route)) {
         expect(text, route).toContain(`СЕКРЕТ-${me}`);
       }
       // The import repeats the line the caller typed; everything else shows nothing at all.

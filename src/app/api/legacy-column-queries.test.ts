@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { answerVisibleCards } from '@/test/fake-visible-cards';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // AGE-1667 Ya3 review: the legacy English picture columns are a write-only rollback mirror. Every
@@ -85,7 +86,13 @@ function record(model: string, op: string, args: Record<string, any>) {
 
 function makeTx() {
   return {
-    $queryRaw: async () => [{ id: 'list-1', name: 'Покупки' }],
+    $queryRaw: async (query: TemplateStringsArray, ...values: unknown[]) =>
+      answerVisibleCards(
+        query,
+        values,
+        [{ id: 'p1', isGlobal: true }],
+        [{ id: 'v1', productId: 'p1' }]
+      ) ?? [{ id: 'list-1', name: 'Покупки' }],
     item: {
       findFirst: async (args: Row) => (
         record('item', 'findFirst', args),

@@ -37,6 +37,19 @@ vi.mock('@google/genai', () => ({
   },
 }));
 
+// A product that is deleted between the search and every one of the three writes of a step cannot be
+// staged with real deletions: while the switch is on, the check inside the write sees nothing.
+const vanished = vi.hoisted(() => ({ on: false, asked: 0 }));
+vi.mock('@/lib/services/own-link-visibility', async (original) => {
+  const actual = await original<typeof import('@/lib/services/own-link-visibility')>();
+  const lockVisibleCards: typeof actual.lockVisibleCards = async (...args) => {
+    if (!vanished.on) return actual.lockVisibleCards(...args);
+    vanished.asked += 1;
+    return { products: new Set(), variants: new Map() };
+  };
+  return { lockVisibleCards };
+});
+
 vi.mock('@/lib/auth-guards', () => ({
   requireUser: async () => ({ session: { user: { id: provider.userId, role: 'USER' } } }),
 }));
@@ -226,6 +239,7 @@ describe.skipIf(!url)('POST /api/lists/import-text on PostgreSQL', () => {
     listId = (await db.list.create({ data: { userId: provider.userId, name: 'Покупки' } })).id;
   });
   afterEach(() => {
+    vanished.on = false;
     vi.useRealTimers();
   });
 
@@ -280,6 +294,32 @@ describe.skipIf(!url)('POST /api/lists/import-text on PostgreSQL', () => {
     const list = await db.list.create({ data: { userId: stranger, name: 'Чужой' } });
     expect((await send({ text: milk, listId: list.id })).status).toBe(404);
     expect(await db.item.count({ where: { listId: list.id } })).toBe(0);
+  });
+
+  // AGE-2090, FR-15: a product that is gone is never a 500, and a repeat calls nobody again.
+  // It stands before the cases that stub a budget or a role: one that fails leaves its stub behind.
+  describe('a product that vanishes under every write of a step', () => {
+    beforeEach(() => {
+      vanished.on = true;
+      vanished.asked = 0;
+    });
+    // Only the write before the AI call adds rows; what the AI proposes waits for a press.
+    it('answers 503, keeps nothing and calls no AI; a repeat then calls it once', async () => {
+      // The second line is like no card of this file, so it goes to the AI.
+      const request = { requestId: newImportRequestId(), text: `${milk} 2 л\nЩыхфюжэ` };
+      const refused = await send(request);
+      expect([refused.status, refused.body.code]).toEqual([503, 'IMPORT_SEARCH_FAILED']);
+      expect(vanished.asked).toBe(3);
+      expect(await items()).toEqual([]);
+      expect(await steps()).toEqual([]);
+      expect(provider.prompts).toEqual([]);
+      expect(await db.aiUsageCounter.count({ where: { userId: provider.userId } })).toBe(0);
+
+      vanished.on = false;
+      expect((await send(request)).status).toBe(200);
+      expect(await items()).toEqual(milkRow);
+      expect(provider.prompts).toHaveLength(1);
+    });
   });
 
   const noRedis = { address: '', answer: undefined };

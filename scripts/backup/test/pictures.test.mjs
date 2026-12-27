@@ -348,6 +348,7 @@ describe('the list of tables that lose rows by design', () => {
     assert.equal(listed['public.personal_emoji_drafts'], 24);
     assert.equal(listed['public.personal_emojis'], 'user');
     assert.equal(listed['public.personal_emoji_attempts'], 'user');
+    assert.equal(listed['public.own_product_saves'], 'user');
     assert.equal('public.image_ai_calls' in listed, false);
     assert.equal('public.image_ai_call_place' in listed, false);
     assert.equal('public.ai_monthly_budgets' in listed, false);
