@@ -141,14 +141,18 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 - A new name is `name` and `nameEn`; `nameEs` is the name after a change in the Spanish interface and empty otherwise.
   Copies in the history keep the former name. `removeImage` clears every picture column and deletes the personal picture;
   files in the storage are not deleted
-- Response: `{ product }`. When every sent field already has its value, this is the answer too, and nothing is written
+- Response: `{ accountId, product }`. When every sent field already has its value, this is the answer too, and nothing is
+  written
 - Errors: `400` (a body or a category that is not valid), `404` (not an own product of the caller: a product of somebody
-  else, a shared one, one of a family and an unknown id answer the same), `409` with `PRODUCT_CHANGED` and the present
-  `product`, `409` with `PRODUCT_CHOICE_REQUIRED`, `cards` and `canReject`, `413`, `429` with `Retry-After` (60 writing
+  else, a shared one, one of a family and an unknown id answer the same), `409` with `PRODUCT_CHANGED`, `accountId` and the
+  present `product`, `409` with `PRODUCT_CHOICE_REQUIRED`, `accountId`, `productId`, `cards` and `canReject`, `413`, `429` with `Retry-After` (60 writing
   changes an hour), `503` with `PRODUCT_BUSY` or `PRODUCT_SEARCH_FAILED`. These have written nothing. A `500` carries no
   code: whether something is written is not known
-- The unit of the limit is taken as the last step of the transaction, so it is spent only by a written change; a commit
-  that fails after it, or a store of the limit that did not answer in time, can leave one unit spent without a write
+- The limit is counted in the database (`own_product_saves`) as the last step of the transaction of the write: a unit is
+  spent exactly when the change is written. A transaction that certainly rolled back is run again; when the repeats are
+  used up the answer is `503` with `PRODUCT_BUSY`
+- The screen believes an answer only when it names the account and the product that were sent and agrees with what was
+  sent; otherwise it reads the list
 
 ### `DELETE /api/account/products/:productId`
 
@@ -156,7 +160,7 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
   caller's history stay, without the picture and without the link to the product
 - When rows of other people or of a family point at it, it stays for them without an owner, and a personal picture is
   cleared. No row of another person changes
-- Response: `{ success: true }`. Errors: `401`, `403`, `404`, `503` with `PRODUCT_BUSY`, `500`
+- Response: `{ success: true, accountId, productId }`. Errors: `401`, `403`, `404`, `503` with `PRODUCT_BUSY`, `500`
 
 ### `POST /api/account/password`
 

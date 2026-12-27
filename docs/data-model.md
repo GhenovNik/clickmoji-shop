@@ -102,6 +102,14 @@ Source of truth: `prisma/schema.prisma`.
 - The verified backup accepts fewer rows here, but not a `User.image` without its row (`docs/ops.md`, "Tables that lose rows
   by design")
 
+### OwnProductSaves
+
+- Table `own_product_saves` (AGE-2090, FR-5): the times of the written changes of own products of one person within the
+  last hour, at most 60. `userId` is the key and goes with the account
+- A time is added, and the ones older than an hour are dropped, by one statement that is the last one of the transaction
+  of the write; with 60 times it adds nothing and the write is rolled back (`src/lib/services/own-product-limit.ts`)
+- The times are the database clock in UTC. Deletions are not counted
+
 ### ListHistoryItem
 
 - Snapshot fields for product/category/variant/name/emoji/image
