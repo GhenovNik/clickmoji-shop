@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { modalFooterDatabaseUrl } from '../../../tests/e2e/fixtures/modal-footer-db-config';
 import { writeCells } from '../../../scripts/emoji-es-publish';
 import { createPrismaPgAdapter } from '../prisma-adapter';
+import { productPictureCandidates } from '../product-image';
 import { applyCell, cellRef, loadCatalogIndex, planProduct } from './emoji-batch-import';
 import {
   auditImageLocaleCells,
@@ -306,6 +307,39 @@ describe.skipIf(!fixtureUrl)('Ya5 on local PostgreSQL', () => {
       }),
     ]);
   });
+
+  // A hand-set Spanish picture can be the main one. The dictionary entry is chosen before it.
+  it.each(['product', 'variant'] as const)(
+    'a bulk addition keeps the Spanish main picture of a linked %s',
+    async (kind) => {
+      await importImageLocaleCell(db, enInput);
+      const where = { id: kind === 'product' ? productId : variantId };
+      const put = async (imageUrl: string) => {
+        const data = { imageUrl, imageTextLocale: 'es', localizedImages: { en } };
+        if (kind === 'product') await db.product.update({ where, data });
+        else await db.productVariant.update({ where, data });
+      };
+      await put(moved);
+      const before = await getRows();
+      expect(productPictureCandidates(before[kind], 'es')[0]).toBe(moved);
+      await expect(importImageLocaleCell(db, input, { addOnly: true })).rejects.toThrow(
+        new ImageLocaleConflict(`${kind} ${where.id}: независимая картинка для языка es`)
+      );
+      expect(await getRows()).toEqual(before);
+
+      // The same address as the main picture is not a replacement.
+      await put(es);
+      await importImageLocaleCell(db, input, { addOnly: true });
+      const after = await getRows();
+      expect(after[kind]).toMatchObject({ imageUrl: es, localizedImages: { en, es } });
+      expect(productPictureCandidates(after[kind], 'es')[0]).toBe(es);
+      expect(productPictureCandidates(after[kind], 'en')[0]).toBe(en);
+
+      // The individual repair command may still replace it.
+      await put(moved);
+      expect((await importImageLocaleCell(db, input)).changed[kind]).toBe(1);
+    }
+  );
 
   it('resolves members using either the previous or the proposed address on replacement', async () => {
     await importImageLocaleCell(db, { ...input, imageUrl: old });

@@ -122,8 +122,16 @@ export async function importImageLocaleCell(
         const dictionary =
           original && typeof original === 'object' && !Array.isArray(original) ? original : {};
         const address = dictionary[cell.locale];
+        // The dictionary is chosen before the main picture, so a bulk addition would hide a main
+        // picture that already has this language.
+        const hidesMain =
+          addOnly && picture.imageTextLocale === cell.locale && !canReplace(picture.imageUrl);
         // English is also written to the rollback column. Preserve an independent URL there.
-        if (!canReplace(address) || (cell.locale === 'en' && !canReplace(picture.imageUrlEn))) {
+        if (
+          hidesMain ||
+          !canReplace(address) ||
+          (cell.locale === 'en' && !canReplace(picture.imageUrlEn))
+        ) {
           throw new ImageLocaleConflict(
             `${picture.kind} ${picture.id}: независимая картинка для языка ${cell.locale}`
           );
