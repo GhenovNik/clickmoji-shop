@@ -169,8 +169,8 @@ export function PersonalPicturePanel({
   const savedName = saved ? localizedName(saved, locale) : '';
   const announced = progress || (preparing ? t('preparing') : arrived && draft ? t('ready') : '');
 
-  // Of the save on the result, of the press or the chosen photo anywhere.
-  const shown = saveProblem && view === 'result' ? saveProblem : problem;
+  // A refused save can take the draft with it, so its reason is shown on the form too.
+  const shown = saveProblem ?? problem;
   // The banner of a used up month says it already.
   const alert = shown && !(usedUp && isUsedUp(shown.code)) ? shown : null;
   const cards: ProductCard[] = alert?.cards ?? [];

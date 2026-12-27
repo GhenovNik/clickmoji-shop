@@ -208,6 +208,7 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
     set({
       press: { data, phase: 'sending', why: null },
       problem: null,
+      saveProblem: null,
       saved: null,
       arrived: null,
     });
@@ -271,12 +272,12 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
             : state.problem,
       })),
     setHint: (hint) => set((state) => ({ form: { ...state.form, hint } })),
-    setEditing: (editing) => set({ editing, problem: null }),
+    setEditing: (editing) => set({ editing, problem: null, saveProblem: null }),
 
     async choosePhoto(file) {
       const started = epoch;
       const request = (photoRequest += 1);
-      set({ preparing: true, problem: null });
+      set({ preparing: true, problem: null, saveProblem: null });
       const reduced = await reduceModelPhoto(file);
       // The last chosen file wins.
       if (started !== epoch || request !== photoRequest) return;

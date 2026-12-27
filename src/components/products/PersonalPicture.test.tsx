@@ -1,0 +1,643 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { NextIntlClientProvider } from 'next-intl';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Locale } from '@/i18n/config';
+import { messages } from '@/i18n/messages';
+import { resetPersonalPicture, usePersonalPicture } from '@/store/personalPicture';
+import { renderWithIntl } from '@/test/intl';
+import { productCard } from '@/test/product-cards';
+import AddProductModal from './AddProductModal';
+
+// The screens of personal pictures (AGE-2098, AC-13 and the screen parts of AC-10 and AC-14). The
+// routes are faked here; what their answers mean is pinned by the route and database tests.
+
+const mocks = vi.hoisted(() => ({
+  router: { push: vi.fn(), refresh: vi.fn() },
+  session: { user: { id: 'user-1' } } as { user: { id: string } } | null,
+  reduce: vi.fn(),
+}));
+vi.mock('next/navigation', () => ({ useRouter: () => mocks.router }));
+vi.mock('next-auth/react', () => ({
+  useSession: () => ({ data: mocks.session, status: 'authenticated' }),
+}));
+vi.mock('@/hooks/useListsQuery', () => ({ useActiveList: () => ({ activeListId: 'list-1' }) }));
+vi.mock('@/lib/reduce-model-photo', () => ({ reduceModelPhoto: mocks.reduce }));
+
+const TOKEN = 'a'.repeat(43);
+const draftOf = (over: object = {}) => ({
+  token: TOKEN,
+  imageUrl: `/api/personal-emoji/${TOKEN}`,
+  name: 'Манговый соус',
+  source: 'text',
+  expiresAt: '2027-01-02T10:00:00.000Z',
+  ...over,
+});
+type Draft = ReturnType<typeof draftOf>;
+type State = {
+  enabled: boolean;
+  draft: Draft | null;
+  attempts: { limit: number; left: number } | null;
+  usedUp: { code: string; message: string; until: string } | null;
+};
+type Step = () => Response | Promise<Response>;
+
+let server: State;
+let posts: Step[];
+let outcomes: Step[];
+let saves: Step[];
+let sent: { url: string; form?: FormData; body?: Record<string, unknown> }[];
+
+const json = (body: unknown, status = 200) => Response.json(body, { status });
+const refusal =
+  (status: number, code: string, more: object = {}) =>
+  () =>
+    json({ code, error: 'server text in another language', ...more }, status);
+const stored =
+  (draft: Draft = draftOf()) =>
+  () => {
+    server.draft = draft;
+    return json({ outcome: 'stored', picture: { state: 'draft', draft } });
+  };
+const lost: Step = () => Promise.reject(new TypeError('Failed to fetch'));
+const savedProduct: Step = () => {
+  server.draft = null;
+  return json({ product: { id: 'p1', name: 'Манговый соус' }, alreadySaved: false });
+};
+/** An answer that the test sends when it wants to. */
+function held() {
+  let release!: (step: Step) => void;
+  const promise = new Promise<Response>((resolve) => {
+    release = (step) => resolve(step() as Response);
+  });
+  return { step: (() => promise) as Step, release };
+}
+const requests = (path: string) => sent.filter(({ url }) => url === path);
+const pressed = () => requests('/api/personal-emoji').filter(({ form }) => form);
+const asked = () => requests('/api/personal-emoji/outcome');
+const savedCalls = () => requests('/api/personal-emoji/save');
+
+beforeEach(() => {
+  resetPersonalPicture();
+  mocks.session = { user: { id: 'user-1' } };
+  mocks.router.refresh.mockReset();
+  mocks.reduce.mockReset().mockResolvedValue({ blob: new Blob(['photo'], { type: 'image/jpeg' }) });
+  server = { enabled: true, draft: null, attempts: { limit: 10, left: 7 }, usedUp: null };
+  posts = [];
+  outcomes = [];
+  saves = [];
+  sent = [];
+  vi.stubGlobal(
+    'URL',
+    Object.assign(URL, { createObjectURL: () => 'blob:chosen', revokeObjectURL: vi.fn() })
+  );
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      sent.push({
+        url,
+        ...(init?.body instanceof FormData && { form: init.body }),
+        ...(typeof init?.body === 'string' && { body: JSON.parse(init.body) }),
+      });
+      if (url.startsWith('/api/search')) return json([]);
+      if (url === '/api/personal-emoji') {
+        return init?.method === 'POST' ? posts.shift()!() : json(server);
+      }
+      if (url === '/api/personal-emoji/outcome') return outcomes.shift()!();
+      if (url === '/api/personal-emoji/save') return saves.shift()!();
+      if (url === '/api/lists/list-1/items') return json({ createdItems: [{ id: 'item' }] });
+      throw new Error(`unexpected fetch ${url}`);
+    })
+  );
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const onSuccess = vi.fn();
+const onClose = vi.fn();
+function view(isOpen: boolean, client: QueryClient) {
+  return (
+    <QueryClientProvider client={client}>
+      <AddProductModal
+        categoryId="dairy"
+        categoryName="Молочное"
+        isOpen={isOpen}
+        onClose={onClose}
+        onSuccess={onSuccess}
+      />
+    </QueryClientProvider>
+  );
+}
+function open(locale: Locale = 'ru') {
+  onSuccess.mockReset();
+  onClose.mockReset();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const rendered = renderWithIntl(view(true, client), { locale });
+  return {
+    close: () => rendered.rerender(view(false, client)),
+    reopen: () => rendered.rerender(view(true, client)),
+  };
+}
+
+const ru = messages.ru.catalog.personalPicture;
+const button = (name: string | RegExp) => screen.queryByRole('button', { name });
+const tap = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+const enter = async (name: string | RegExp = ru.entry) =>
+  fireEvent.click(await screen.findByRole('button', { name }));
+// By role, so that the hidden field of the form for a new item is not counted.
+const nameField = (label: string = ru.nameLabel) =>
+  screen.getByRole('textbox', { name: label }) as HTMLInputElement;
+const typeName = (value: string, label?: string) =>
+  fireEvent.change(nameField(label), { target: { value } });
+const createByName = async (value = 'Манговый соус') => {
+  await enter();
+  typeName(value);
+  tap(ru.create);
+};
+const choosePhoto = async () => {
+  tap(ru.byPhoto);
+  await act(async () => {
+    fireEvent.change(screen.getByTestId('personal-photo-file'), {
+      target: { files: [new File(['x'], 'IMG_secret_name.jpg', { type: 'image/jpeg' })] },
+    });
+  });
+};
+const later = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+const alertText = () =>
+  screen
+    .getAllByRole('alert')
+    .map((one) => one.textContent)
+    .join(' ');
+
+describe('the way into the pictures', () => {
+  it('shows nothing and leaves the window as it was while the switch is off', async () => {
+    server = { enabled: false, draft: null, attempts: null, usedUp: null };
+    open();
+    await waitFor(() => expect(requests('/api/personal-emoji')).toHaveLength(1));
+    await act(async () => undefined);
+    expect(button(ru.entry)).toBeNull();
+    expect(button(ru.entryDraft)).toBeNull();
+    expect(screen.queryByText(ru.loadFailed)).toBeNull();
+  });
+
+  it('carries the typed name into the form and sends nothing before the button', async () => {
+    open();
+    fireEvent.change(screen.getByLabelText('Название товара'), { target: { value: 'Соус' } });
+    await enter();
+    expect(nameField()).toHaveValue('Соус');
+    await choosePhoto();
+    expect(pressed()).toEqual([]);
+    expect(screen.getByText(/ClickMoji не хранит фото/)).toBeVisible();
+    expect(screen.getByRole('link', { name: 'условия платного тарифа' })).toHaveAttribute(
+      'href',
+      'https://ai.google.dev/gemini-api/terms'
+    );
+  });
+
+  it('says that the pictures could not be checked when the server answers with a failure', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => json({ code: 'personal_request_failed' }, 500))
+    );
+    open();
+    expect(await screen.findByText(ru.loadFailed)).toBeVisible();
+    expect(button(ru.retry)).toBeVisible();
+  });
+
+  it('does not ask for a signed out person', async () => {
+    mocks.session = null;
+    open();
+    await act(async () => undefined);
+    expect(requests('/api/personal-emoji')).toEqual([]);
+  });
+});
+
+describe('a press', () => {
+  it('sends the name once for a double tap and shows the draft with its attempts', async () => {
+    const answer = held();
+    posts = [answer.step];
+    open();
+    await enter();
+    typeName('Манговый соус');
+    const create = screen.getByRole('button', { name: ru.create });
+    const form = create.closest('form')!;
+    // Two taps before the screen has changed.
+    act(() => {
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    expect(pressed()).toHaveLength(1);
+    expect(screen.getAllByText(ru.drawing)).toHaveLength(2);
+    expect(nameField()).toHaveAttribute('readonly');
+    expect(button(ru.byPhoto)).toBeDisabled();
+
+    server.attempts = { limit: 10, left: 6 };
+    await act(async () => answer.release(stored()));
+    expect(await screen.findByRole('button', { name: ru.save })).toBeVisible();
+    // The picture itself, not through the image optimizer, which keeps what it has shown.
+    const source = screen.getByRole('img', { name: 'Манговый соус' }).getAttribute('src')!;
+    expect(new URL(source, 'http://localhost').pathname).toBe(`/api/personal-emoji/${TOKEN}`);
+    expect(screen.getByRole('status', { name: '' })).toHaveTextContent(ru.ready);
+    expect(await screen.findByText(/осталось: 6 из 10/)).toBeVisible();
+    expect(screen.getByText(ru.anotherCost)).toBeVisible();
+    const form0 = pressed()[0].form!;
+    expect(form0.get('form')).toBe('text');
+    expect(form0.get('categoryId')).toBe('dairy');
+    expect(form0.get('name')).toBe('Манговый соус');
+  });
+
+  it('asks for the outcome with the same id after a lost answer and never presses again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    posts = [lost];
+    outcomes = [lost, refusal(500, 'personal_request_failed'), stored()];
+    open();
+    await createByName();
+    await waitFor(() => expect(screen.getAllByText(ru.checking)).toHaveLength(2));
+    await later(1_000);
+    await later(3_000);
+    await later(8_000);
+    expect(await screen.findByRole('button', { name: ru.save })).toBeVisible();
+    expect(pressed()).toHaveLength(1);
+    expect(asked()).toHaveLength(3);
+    const id = pressed()[0].form!.get('id');
+    expect(asked().map(({ form }) => form!.get('id'))).toEqual([id, id, id]);
+    expect(asked()[0].form!.get('name')).toBe('Манговый соус');
+  });
+
+  it('keeps the fields locked while the outcome is unknown and lets the person check again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    posts = [lost];
+    outcomes = [lost, lost, lost, stored()];
+    open();
+    await createByName();
+    await later(12_000);
+    expect(await screen.findByRole('button', { name: ru.check })).toBeVisible();
+    expect(alertText()).toContain(ru.unknownOutcome);
+    expect(nameField()).toHaveAttribute('readonly');
+    expect(button(ru.create)).toBeNull();
+    tap(ru.check);
+    await later(1);
+    expect(await screen.findByRole('button', { name: ru.save })).toBeVisible();
+    expect(pressed()).toHaveLength(1);
+  });
+
+  it('uses the same id again for a press that did not reach the server, and a new one for a changed name', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const notThere = refusal(409, 'personal_press_invalid');
+    posts = [lost, lost, stored()];
+    outcomes = [notThere, notThere];
+    open();
+    await createByName();
+    await later(1_000);
+    expect(await screen.findByText(ru.errors.not_received)).toBeVisible();
+    expect(nameField()).not.toHaveAttribute('readonly');
+    tap(ru.create);
+    await later(1_000);
+    await screen.findByText(ru.errors.not_received);
+    typeName('Другой соус');
+    tap(ru.create);
+    await later(1);
+    await screen.findByRole('button', { name: ru.save });
+    const ids = pressed().map(({ form }) => form!.get('id'));
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
+  });
+
+  it('asks again while the picture is being drawn, then says what to do', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const running = () => json({ outcome: 'running' }, 202);
+    posts = [running];
+    outcomes = Array.from({ length: 31 }, () => running);
+    open();
+    await createByName();
+    await later(150_000);
+    expect(await screen.findByRole('button', { name: ru.check })).toBeVisible();
+    expect(asked()).toHaveLength(30);
+    expect(alertText()).toContain(ru.stillRunning);
+    expect(pressed()).toHaveLength(1);
+  });
+
+  it('goes on while the window is closed and shows the picture when it is opened again', async () => {
+    const answer = held();
+    posts = [answer.step];
+    const window_ = open();
+    await createByName();
+    fireEvent.click(screen.getByRole('button', { name: 'Закрыть' }));
+    expect(onClose).toHaveBeenCalled();
+    window_.close();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    window_.reopen();
+    expect(await screen.findByRole('button', { name: ru.entryRunning })).toBeVisible();
+    await act(async () => answer.release(stored()));
+    await enter(ru.entryDraft);
+    expect(screen.getByRole('button', { name: ru.save })).toBeVisible();
+    expect(pressed()).toHaveLength(1);
+  });
+
+  it('forgets everything of an account that has signed out and drops its late answers', async () => {
+    const answer = held();
+    posts = [answer.step];
+    usePersonalPicture.getState().observeOwner('user-1');
+    open();
+    await enter();
+    await choosePhoto();
+    tap(ru.create);
+    act(() => usePersonalPicture.getState().observeOwner(null));
+    const before = sent.length;
+    await act(async () => answer.release(stored()));
+    const memory = usePersonalPicture.getState();
+    expect(memory.press).toBeNull();
+    expect(memory.form.photo).toBeNull();
+    expect(memory.info).toBeNull();
+    expect(sent).toHaveLength(before);
+    expect(button(ru.save)).toBeNull();
+  });
+
+  it('says to sign in when the session is over', async () => {
+    posts = [() => json({ error: 'no' }, 401)];
+    open();
+    await createByName();
+    expect(await screen.findByText(ru.errors.signed_out)).toBeVisible();
+    expect(nameField()).toHaveValue('Манговый соус');
+    expect(asked()).toEqual([]);
+  });
+
+  it('sends a photo with its hint and a name of our own', async () => {
+    posts = [stored(draftOf({ source: 'photo', name: '' }))];
+    open();
+    await enter();
+    await choosePhoto();
+    fireEvent.change(screen.getByLabelText(ru.hintLabel), {
+      target: { value: ' красная крышка ' },
+    });
+    await act(async () => tap(ru.create));
+    const form = pressed()[0].form!;
+    expect([...form.keys()].sort()).toEqual(['categoryId', 'form', 'hint', 'id', 'photo']);
+    expect((form.get('photo') as File).name).toBe('photo.jpg');
+    expect(form.get('hint')).toBe('красная крышка');
+    // After a photo the name is typed before saving.
+    const result = await screen.findByLabelText(ru.resultNameLabel);
+    expect(result).toHaveValue('');
+    expect(screen.getByText(ru.nameNeeded)).toBeVisible();
+    expect(screen.getByRole('button', { name: ru.save })).toBeDisabled();
+    fireEvent.change(result, { target: { value: 'Соус' } });
+    expect(screen.getByRole('button', { name: ru.save })).toBeEnabled();
+  });
+
+  it('draws another variant as a new press with a new id from the same photo', async () => {
+    posts = [
+      stored(draftOf({ source: 'photo', name: '' })),
+      stored(draftOf({ source: 'photo', name: '' })),
+    ];
+    open();
+    await enter();
+    await choosePhoto();
+    await act(async () => tap(ru.create));
+    await act(async () => tap(ru.another));
+    const [first, second] = pressed().map(({ form }) => form!);
+    expect(second.get('id')).not.toBe(first.get('id'));
+    expect(second.get('photo')).toEqual(first.get('photo'));
+    expect(mocks.reduce).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for the photo again when the draft was made before this window', async () => {
+    server.draft = draftOf({ source: 'photo', name: '' });
+    open();
+    await enter(ru.entryDraft);
+    await act(async () => tap(ru.another));
+    expect(screen.getByText(ru.errors.need_photo)).toBeVisible();
+    expect(screen.getByRole('button', { name: ru.byPhoto })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    expect(pressed()).toEqual([]);
+  });
+});
+
+describe('saving', () => {
+  const openDraft = async (locale: Locale = 'ru') => {
+    server.draft = draftOf();
+    const opened = open(locale);
+    await enter(messages[locale].catalog.personalPicture.entryDraft);
+    return opened;
+  };
+
+  it('saves, shows the product in the category at once and offers the list', async () => {
+    saves = [savedProduct];
+    await openDraft();
+    await act(async () => tap(ru.save));
+    expect(screen.getByText('Товар «Манговый соус» сохранён.')).toBeVisible();
+    expect(onSuccess).toHaveBeenCalledWith({ id: 'p1', name: 'Манговый соус' });
+    expect(mocks.router.refresh).toHaveBeenCalled();
+    expect(savedCalls()[0].body).toEqual({
+      token: TOKEN,
+      name: 'Манговый соус',
+      categoryId: 'dairy',
+    });
+    await act(async () => tap(ru.addToList));
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('status').some((one) => one.textContent!.includes('добавлен в список'))
+      ).toBe(true)
+    );
+    expect(requests('/api/lists/list-1/items')[0].body).toMatchObject({
+      items: [{ productId: 'p1', variantId: null }],
+    });
+  });
+
+  it('repeats a save whose answer was lost with the same token and keeps the draft', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    saves = [lost, lost, savedProduct];
+    await openDraft();
+    // The server has saved: it shows no draft any more.
+    server.draft = null;
+    tap(ru.save);
+    await later(1_000);
+    expect(await screen.findByText(ru.errors.save_unconfirmed)).toBeVisible();
+    act(() => void usePersonalPicture.getState().load());
+    await later(1);
+    expect(screen.getByRole('button', { name: ru.save })).toBeEnabled();
+    await act(async () => tap(ru.save));
+    expect(screen.getByText('Товар «Манговый соус» сохранён.')).toBeVisible();
+    expect(savedCalls().map(({ body }) => body!.token)).toEqual([TOKEN, TOKEN, TOKEN]);
+  });
+
+  it('keeps the draft to rename it when the card exists already', async () => {
+    saves = [
+      refusal(409, 'personal_exact_card', { cards: [productCard('milk', 'Молоко', 'Milk')] }),
+      savedProduct,
+    ];
+    await openDraft();
+    await act(async () => tap(ru.save));
+    expect(alertText()).toContain('Такая карточка уже есть');
+    expect(screen.getByRole('button', { name: /^Молоко/ })).toBeVisible();
+    expect(button(ru.saveAnyway)).toBeNull();
+    fireEvent.change(screen.getByLabelText(ru.resultNameLabel), {
+      target: { value: 'Мой соус' },
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+    await act(async () => tap(ru.save));
+    expect(savedCalls()[1].body).toMatchObject({ name: 'Мой соус', token: TOKEN });
+  });
+
+  it('shows the similar cards and saves over them when the person says so', async () => {
+    const cards = [productCard('sauce', 'Соус', 'Sauce', 'words')];
+    saves = [refusal(409, 'PRODUCT_CHOICE_REQUIRED', { cards, canReject: true }), savedProduct];
+    await openDraft();
+    await act(async () => tap(ru.save));
+    expect(screen.getByRole('button', { name: /^Соус/ })).toBeVisible();
+    await act(async () => tap(ru.saveAnyway));
+    expect(savedCalls()[1].body!.confirmation).toEqual({
+      name: 'Манговый соус',
+      rejected: ['sauce'],
+    });
+  });
+
+  it.each([
+    ['personal_draft_expired', messages.ru.api.personalEmoji.draftExpired],
+    ['personal_draft_replaced', ru.errors.personal_draft_replaced],
+    ['personal_saved_gone', messages.ru.api.personalEmoji.savedGone],
+    ['personal_press_invalid', messages.ru.api.personalEmoji.pressInvalid],
+    ['personal_save_failed', messages.ru.api.personalEmoji.saveFailed],
+  ])('%s has its own text', async (code, text) => {
+    saves = [refusal(code === 'personal_save_failed' ? 500 : 409, code)];
+    await openDraft();
+    server.draft = code === 'personal_save_failed' ? server.draft : null;
+    await act(async () => tap(ru.save));
+    expect(await screen.findByText(text)).toBeVisible();
+  });
+
+  it('can still save a draft while the switch is off, with nothing new to make', async () => {
+    server = { enabled: false, draft: draftOf(), attempts: null, usedUp: null };
+    saves = [savedProduct];
+    open();
+    await enter(ru.entryDraft);
+    expect(button(ru.another)).toBeNull();
+    expect(button(ru.change)).toBeNull();
+    expect(screen.queryByText(/осталось/)).toBeNull();
+    await act(async () => tap(ru.save));
+    expect(screen.getByText('Товар «Манговый соус» сохранён.')).toBeVisible();
+  });
+});
+
+// Every code of FR-18, in three languages: its own text, the typed input kept, and the same error in
+// the new language after a switch.
+const LOCALES: Locale[] = ['ru', 'en', 'es'];
+type Case = [string, number, string, object?];
+const CASES: Case[] = [
+  ['ai_busy', 503, 'api.aiQuota.busy'],
+  ['ai_month_used_up', 503, 'api.aiQuota.monthlyUsedUp'],
+  ['personal_share_used_up', 503, 'api.aiQuota.shareUsedUp'],
+  ['personal_attempts_used_up', 503, 'api.aiQuota.attemptsUsedUp'],
+  ['ai_day_used_up', 429, 'api.aiQuota.exhausted'],
+  ['ai_off', 403, 'api.aiQuota.disabled'],
+  ['ai_unavailable', 503, 'api.aiQuota.unavailable'],
+  ['personal_google_unavailable', 503, 'api.personalEmoji.googleUnavailable', { counted: true }],
+  ['personal_refused_by_rules', 422, 'api.personalEmoji.refusedByRules', { counted: true }],
+  ['personal_no_picture', 502, 'api.personalEmoji.noPicture', { counted: true }],
+  ['PHOTO_TYPE', 415, 'account.avatar.photoIssue.PHOTO_TYPE'],
+  ['PHOTO_ANIMATED', 415, 'account.avatar.photoIssue.PHOTO_ANIMATED'],
+  ['PHOTO_UNREADABLE', 422, 'account.avatar.photoIssue.PHOTO_UNREADABLE'],
+  ['PHOTO_DIMENSIONS', 422, 'account.avatar.photoIssue.PHOTO_DIMENSIONS'],
+  ['PHOTO_TOO_LARGE', 413, 'account.avatar.photoIssue.PHOTO_TOO_LARGE'],
+  ['personal_exact_card', 409, 'api.personalEmoji.exactCard', { cards: [] }],
+  ['personal_press_invalid', 409, 'api.personalEmoji.pressInvalid'],
+  ['personal_pictures_off', 404, 'api.personalEmoji.off'],
+  ['PRODUCT_SEARCH_FAILED', 503, 'api.products.searchFailed'],
+  ['personal_category_invalid', 400, 'api.products.invalidCategoryId'],
+  ['personal_name_invalid', 400, 'api.personalEmoji.invalidName'],
+  ['personal_request_invalid', 400, 'api.personalEmoji.invalidRequest'],
+];
+
+/** The words of a message without its parameters, so that a date does not matter. */
+const textOf = (locale: Locale, key: string) =>
+  key
+    .split('.')
+    .reduce<unknown>((part, name) => (part as Record<string, unknown>)[name], messages[locale])!
+    .toString()
+    .split('{')[0]
+    .trim();
+
+describe.each(LOCALES)('errors in %s', (locale) => {
+  const words = messages[locale].catalog.personalPicture;
+  const next = LOCALES[(LOCALES.indexOf(locale) + 1) % LOCALES.length];
+  const inLocale = (language: Locale, client: QueryClient) => (
+    <NextIntlClientProvider locale={language} messages={messages[language]} timeZone="UTC">
+      {view(true, client)}
+    </NextIntlClientProvider>
+  );
+
+  it.each(CASES)('%s', async (code, status, key, more = {}) => {
+    posts = [refusal(status, code, more)];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const rendered = render(inLocale(locale, client));
+    await enter(words.entry);
+    typeName('Манговый соус', words.nameLabel);
+    await act(async () => tap(words.create));
+    await waitFor(() => expect(document.body.textContent).toContain(textOf(locale, key)));
+    const counted = messages[locale].api.personalEmoji.counted;
+    expect(document.body.textContent!.includes(counted)).toBe('counted' in more);
+    expect(nameField(words.nameLabel)).toHaveValue('Манговый соус');
+
+    rendered.rerender(inLocale(next, client));
+    expect(document.body.textContent).toContain(textOf(next, key));
+    expect(document.body.textContent).not.toContain('server text');
+    expect(nameField(messages[next].catalog.personalPicture.nameLabel)).toHaveValue(
+      'Манговый соус'
+    );
+  });
+
+  it('keeps a chosen photo and its hint through a refusal', async () => {
+    posts = [refusal(503, 'ai_busy')];
+    render(inLocale(locale, new QueryClient()));
+    await enter(words.entry);
+    fireEvent.click(screen.getByRole('button', { name: words.byPhoto }));
+    await act(async () => {
+      fireEvent.change(screen.getByTestId('personal-photo-file'), {
+        target: { files: [new File(['x'], 'a.jpg', { type: 'image/jpeg' })] },
+      });
+    });
+    fireEvent.change(screen.getByLabelText(words.hintLabel), { target: { value: 'крышка' } });
+    await act(async () => tap(words.create));
+    expect(screen.getByRole('img', { name: words.photoAlt })).toBeVisible();
+    expect(screen.getByLabelText(words.hintLabel)).toHaveValue('крышка');
+    expect(screen.getByRole('button', { name: words.create })).toBeEnabled();
+  });
+
+  it('keeps a draft savable when the share is used up', async () => {
+    const until = '2027-01-01T00:00:00.000Z';
+    server = {
+      enabled: true,
+      draft: draftOf(),
+      attempts: { limit: 10, left: 3 },
+      usedUp: { code: 'personal_share_used_up', message: 'server text', until },
+    };
+    saves = [savedProduct];
+    render(inLocale(locale, new QueryClient()));
+    await enter(words.entryDraft);
+    const date = new Intl.DateTimeFormat(locale, {
+      day: 'numeric',
+      month: 'long',
+      timeZone: 'UTC',
+    }).format(new Date(until));
+    expect(document.body.textContent).toContain(
+      messages[locale].api.aiQuota.shareUsedUp.replace('{date}', date)
+    );
+    expect(screen.getByRole('button', { name: words.another })).toBeDisabled();
+    await act(async () => tap(words.save));
+    expect(savedCalls()).toHaveLength(1);
+  });
+
+  it('says the reason of an attempt that failed and was counted', async () => {
+    posts = [() => json({ outcome: 'failed', counted: true, message: 'server text' })];
+    render(inLocale(locale, new QueryClient()));
+    await enter(words.entry);
+    typeName('Соус', words.nameLabel);
+    await act(async () => tap(words.create));
+    const api = messages[locale].api.personalEmoji;
+    expect(alertText()).toBe(`${api.failed} ${api.counted}`);
+  });
+});
