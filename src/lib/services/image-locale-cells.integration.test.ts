@@ -4,6 +4,7 @@ import { Prisma, PrismaClient } from '@prisma/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { modalFooterDatabaseUrl } from '../../../tests/e2e/fixtures/modal-footer-db-config';
 import { createPrismaPgAdapter } from '../prisma-adapter';
+import { applyCell, cellRef, loadCatalogIndex, planProduct } from './emoji-batch-import';
 import {
   auditImageLocaleCells,
   ImageLocaleConflict,
@@ -113,7 +114,12 @@ describe.skipIf(!fixtureUrl)('Ya5 on local PostgreSQL', () => {
       category: () => db.category.deleteMany({ where: { id: categoryId } }),
       images: () =>
         db.emojiLibraryItem.deleteMany({
-          where: { imageUrl: { in: [main, es, en, unrelated, unknown, old] } },
+          where: {
+            OR: [
+              { imageUrl: { in: [main, es, en, unrelated, unknown, old] } },
+              { groupKey: { in: ['text-301#2', 'text-301#3'] } },
+            ],
+          },
         }),
     });
   });
@@ -151,6 +157,96 @@ describe.skipIf(!fixtureUrl)('Ya5 on local PostgreSQL', () => {
       )
       .toBe(count);
   }
+
+  const publisher = '../../../scripts/emoji-es-publish';
+  const spanish = 'https://3kv5vvupx6.ufs.sh/f/age1465-es.webp';
+
+  it('AC-9: extends the batch group of a refreshed old product, never its previous ref', async () => {
+    const cell = {
+      cell: 2,
+      name: 'Кефир',
+      nameEn: 'Kefir',
+      category: categoryId,
+      productId,
+      action: 'update-image' as const,
+      refresh: true as const,
+      text: true,
+    };
+    const where = { id: productId };
+    await db.product.update({ where, data: { isGlobal: true, localizedImages: { ru: main } } });
+    const batch = 'text-301';
+    const ref = cellRef(batch, cell.cell);
+    const ruUrl = 'https://3kv5vvupx6.ufs.sh/f/age1465-ru.webp';
+    const enUrl = 'https://3kv5vvupx6.ufs.sh/f/age1465-en.webp';
+    const product = planProduct(cell, await loadCatalogIndex(db, [productId]));
+    const images = { ru: Buffer.from('ru'), en: Buffer.from('en') };
+    const applied = await applyCell(
+      db,
+      { ref, batch, batchKind: 'text', cell, product, images, stored: {} },
+      async (bytes) => (bytes === images.ru ? ruUrl : enUrl)
+    );
+    expect(applied.product).toBe('linked');
+    expect(await db.emojiLibraryItem.findUnique({ where: { sourceRef: ref } })).toMatchObject({
+      groupKey: 'text-301#2',
+      source: 'batch',
+      locale: 'ru',
+    });
+    const before = await db.product.findUniqueOrThrow({ where });
+    expect(before).toMatchObject({
+      imageUrl: ruUrl,
+      imageUrlEn: enUrl,
+      localizedImages: { en: enUrl },
+    });
+    const { writeCells } = await import(publisher);
+    const run = () => writeCells(db, [{ key: 'text-301:2', imageUrl: spanish }], 0);
+    expect(await run()).toMatchObject({ changed: 1, errors: [] });
+    const after = await db.product.findUniqueOrThrow({ where });
+    expect(after).toEqual({
+      ...before,
+      updatedAt: after.updatedAt,
+      localizedImages: { en: enUrl, es: spanish },
+    });
+    expect(
+      await db.emojiLibraryItem.findUnique({ where: { sourceRef: 'text-301#2:es' } })
+    ).toMatchObject({
+      groupKey: ref,
+      locale: 'es',
+      imageUrl: spanish,
+    });
+    expect(await run()).toMatchObject({ changed: 0, errors: [] });
+    expect(await db.product.findUnique({ where })).toEqual(after);
+  });
+
+  it('AC-10: reports a conflict, preserves manual ES, and writes the next group', async () => {
+    const where = { id: productId };
+    const before = await db.product.update({ where, data: { localizedImages: { es: moved } } });
+    for (const [sourceRef, groupKey] of [
+      [base, 'text-301#2'],
+      ['batch-1670#1', 'text-301#3'],
+    ]) {
+      await db.emojiLibraryItem.update({
+        where: { sourceRef },
+        data: { groupKey, sourceRef: groupKey },
+      });
+    }
+    const { writeCells } = await import(publisher);
+    const next = 'https://3kv5vvupx6.ufs.sh/f/age1465-next.webp';
+    const result = await writeCells(
+      db,
+      [
+        { key: 'text-301:2', imageUrl: spanish },
+        { key: 'text-301:3', imageUrl: next },
+      ],
+      0
+    );
+    expect(result.errors).toEqual([expect.stringContaining('text-301:2')]);
+    expect(result.exitCode).toBe(1);
+    expect(await db.product.findUnique({ where })).toEqual(before);
+    expect(
+      await db.emojiLibraryItem.findUnique({ where: { sourceRef: 'text-301#2:es' } })
+    ).toBeNull();
+    expect((await getRows()).other.localizedImages).toEqual({ es: next });
+  });
 
   it('writes only proven members, preserves JSON and primary pictures, repeats without writes, and audits controls', async () => {
     const before = await getRows();

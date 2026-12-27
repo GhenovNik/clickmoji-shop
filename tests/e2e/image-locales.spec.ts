@@ -79,8 +79,7 @@ async function downloadReport(page: Page) {
 }
 
 async function installBrowserSelector(page: Page) {
-  // Compile the exact selector used by ProductCard to browser modules. The interface
-  // locale settings only allow ru/en, so exercise an explicit es through the same selector.
+  // Check the selector on every row, independently of the current interface language.
   for (const name of ['product-image', 'image-languages']) {
     const source = await readFile(`src/lib/${name}.ts`, 'utf8');
     const { outputText } = ts.transpileModule(source, {
@@ -118,6 +117,73 @@ async function expectSpanishPictures(page: Page, translatedUrl: string) {
   });
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
 }
+
+test('@smoke AC-12: Spanish publication changes only the ES product card', async ({ page }) => {
+  const url = requireModalFooterDatabaseUrl(process.env[MODAL_FOOTER_DB_ENV]);
+  const db = new PrismaClient({ adapter: createPrismaPgAdapter(url) });
+  const id = 'age1465-card';
+  const groupKey = 'text-301#2';
+  const [ru, en, es] = ['ru', 'en', 'es'].map(
+    (lang) => `https://3kv5vvupx6.ufs.sh/f/${id}-${lang}.webp`
+  );
+  await withCleanup(
+    async () => {
+      await db.category.create({ data: { id, name: id, nameEn: id, emoji: '🥛', order: 1465 } });
+      await db.product.create({
+        data: {
+          id,
+          categoryId: id,
+          name: 'Кефир',
+          nameEn: 'Kefir',
+          nameEs: 'Kéfir',
+          emoji: '🥛',
+          isGlobal: true,
+          isCustom: true,
+          imageUrl: ru,
+          imageTextLocale: 'ru',
+          localizedImages: { en },
+        },
+      });
+      await db.emojiLibraryItem.create({
+        data: {
+          imageUrl: ru,
+          source: 'batch',
+          sourceRef: groupKey,
+          groupKey,
+          locale: 'ru',
+          name: id,
+        },
+      });
+      await mockModalAdmin(page);
+      await page.unroute('**/api/**');
+      await page.route('https://**/*', (route) => route.abort());
+      await page.route('**/_next/image?*', (route) =>
+        route.fulfill({ path: 'public/icon.svg', contentType: 'image/svg+xml' })
+      );
+      const card = page.getByTestId('product-card').getByRole('img');
+      const check = async (lang: string, expected: string) => {
+        await page.getByRole('button', { name: lang, exact: true }).click();
+        await expect(page.locator('html')).toHaveAttribute('lang', lang);
+        await expect(card).toHaveAttribute('src', new RegExp(encodeURIComponent(expected)));
+        await card.evaluate((image: HTMLImageElement) => image.decode());
+      };
+      await page.goto(`/categories/${id}/products`);
+      await check('es', en);
+      const publisher = '../../scripts/emoji-es-publish';
+      const { writeCells } = await import(publisher);
+      expect((await writeCells(db, [{ key: 'text-301:2', imageUrl: es }], 0)).errors).toEqual([]);
+      await page.reload();
+      await check('es', es);
+      await check('ru', ru);
+      await check('en', en);
+    },
+    {
+      category: () => db.category.deleteMany({ where: { id } }),
+      images: () => db.emojiLibraryItem.deleteMany({ where: { imageUrl: { in: [ru, es] } } }),
+      client: () => db.$disconnect(),
+    }
+  );
+});
 
 test('admin report, real cell import and shopper image languages on loopback fixtures', async ({
   page,
