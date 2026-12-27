@@ -288,14 +288,14 @@ export async function applyHostBackfill(db: Database, plan: Plan, file: string, 
   const gone: string[] = [];
   await mapWithConcurrency([...urls], DEFAULT_HEAD_CONCURRENCY, async ([url, old]) => {
     const probe = await probeHeadPicture(url, { fetchImpl });
-    // A file deleted long ago is missing on the old host too: the change cannot lose it. Any
-    // other answer from either host still stops the run.
-    if (
-      probe.kind === 'deleted' &&
-      (await probeHeadPicture(old, { fetchImpl })).kind === 'deleted'
-    ) {
-      gone.push(canonicalStoredImageKey(url)!);
-      return;
+    // A file deleted long ago is missing on the old host too: the change cannot lose it. Both
+    // exact addresses must say so themselves; a redirect or any other answer stops the run.
+    if (probe.kind === 'deleted' && !probe.redirected) {
+      const before = await probeHeadPicture(old, { fetchImpl });
+      if (before.kind === 'deleted' && !before.redirected) {
+        gone.push(canonicalStoredImageKey(url)!);
+        return;
+      }
     }
     if (probe.kind !== 'present' || probe.httpStatus !== 200 || probe.redirected) {
       throw new OperatorError(
