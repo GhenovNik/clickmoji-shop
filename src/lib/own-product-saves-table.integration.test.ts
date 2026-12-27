@@ -148,7 +148,7 @@ describe.skipIf(!url)('the table of the saves of own products', { timeout: 90_00
         'savedAt',
         'timestamp(3) without time zone[]',
         true,
-        'ARRAY[]::timestamp(3) without time zone[]',
+        '(ARRAY[]::timestamp without time zone[])::timestamp(3) without time zone[]',
       ],
     ],
     constraints: [
@@ -278,7 +278,8 @@ describe.skipIf(!url)('the table of the saves of own products', { timeout: 90_00
     expect(waited).toBeGreaterThan(4_000);
     expect(waited).toBeLessThan(10_000);
     expect(failed.status).toBe(1);
-    expect(failed.output).toContain('lock timeout');
+    // Prisma hides the lock timeout behind the next statement that it sends itself.
+    expect(failed.output).toContain('current transaction is aborted');
     expect(await tableOf(watcher)).toEqual(ABSENT);
     expect(await stateOf(watcher)).toEqual(before);
 
