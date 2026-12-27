@@ -10,6 +10,7 @@ const usage = `Usage: DATABASE_URL=... npx tsx scripts/uploadthing-host-backfill
   (no arguments)           Dry run: counts, unknowns, collisions and unavailable keys
   --apply --backup FILE    Check each image with HEAD, then write and verify in one transaction
   --revert FILE            Restore only if every new value is still in place
+A picture already deleted on both hosts does not stop --apply: its key is listed in "gone".
 Use a new backup file outside any checkout. The file alone does not prove a commit.
 Revert only after confirming successful "committed" output for this run and database.
 legacyPictureRefs includes nonPlainLegacy pictures even when planned is zero.
@@ -39,8 +40,8 @@ async function main() {
   const { changes, activeKeys: _activeKeys, ...report } = plan;
   console.log(JSON.stringify({ ...report, planned: changes.length }));
   if (apply) {
-    await applyHostBackfill(db, plan, file!);
-    console.log(JSON.stringify({ committed: changes.length }));
+    const { gone } = await applyHostBackfill(db, plan, file!);
+    console.log(JSON.stringify({ committed: changes.length, gone }));
   }
 }
 
