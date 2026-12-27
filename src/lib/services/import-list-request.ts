@@ -334,9 +334,7 @@ async function answerWaiting({
   try {
     const shownIds = new Set(parsed.parse.shownIds);
     return {
-      issues: await whileProductsGo(() =>
-        proposeParsed(context, tasks, parsed.parse.products, shownIds)
-      ),
+      issues: await proposeParsed(context, tasks, parsed.parse.products, shownIds),
       final: parsed.saved,
     };
   } catch (error) {
@@ -386,7 +384,8 @@ async function writeStep(
       return null;
     });
     if (stored) return stored;
-    if (searched) throw error;
+    // A product that vanished under every attempt: nothing is written, and that is no 500.
+    if (searched && !(error instanceof ImportProductGoneError)) throw error;
     console.error('Error searching for the imported lines:', textAiErrorCode(error));
     const t = getServerTranslator(context.locale);
     return NextResponse.json(
