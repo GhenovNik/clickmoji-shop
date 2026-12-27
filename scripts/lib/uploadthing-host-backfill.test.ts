@@ -36,6 +36,7 @@ it.each([
       ],
       collisions: [],
       blocked: [],
+      activeKeys: [],
     };
     await expect(applyHostBackfill(db, plan, file, head)).rejects.toThrow(/HEAD/);
     expect(head).toHaveBeenCalledWith(

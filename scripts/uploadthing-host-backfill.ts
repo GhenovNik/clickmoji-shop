@@ -10,7 +10,10 @@ const usage = `Usage: DATABASE_URL=... npx tsx scripts/uploadthing-host-backfill
   (no arguments)           Dry run: counts, unknowns, collisions and unavailable keys
   --apply --backup FILE    Check each image with HEAD, then write and verify in one transaction
   --revert FILE            Restore only if every new value is still in place
-Use a new backup file outside any checkout. Keep it only for a confirmed commit.
+Use a new backup file outside any checkout. The file alone does not prove a commit.
+Revert only after confirming successful "committed" output for this run and database.
+legacyPictureRefs includes nonPlainLegacy pictures even when planned is zero.
+legacyEmojiRefs counts the old host in emoji separately. foreign counts other hosts.
 Counts for emoji are informational only; localizedImages includes all its locale counts.`;
 
 async function main() {
@@ -33,7 +36,7 @@ async function main() {
     return;
   }
   const plan = await planHostBackfill(db);
-  const { changes, ...report } = plan;
+  const { changes, activeKeys: _activeKeys, ...report } = plan;
   console.log(JSON.stringify({ ...report, planned: changes.length }));
   if (apply) {
     await applyHostBackfill(db, plan, file!);

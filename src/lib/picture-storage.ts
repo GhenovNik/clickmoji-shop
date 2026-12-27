@@ -65,6 +65,16 @@ export function legacyEnglishOf(pictures: LocalizedImages): string | null {
   return pictures.en ?? null;
 }
 
+// A new owner or snapshot gets current URLs for every language, not just editable ones.
+// localizedImagesOf makes a fresh dictionary: never change the source of a copy.
+export function currentPictureLanguages(raw: unknown): LocalizedImages {
+  const pictures = localizedImagesOf(raw);
+  for (const [language, url] of Object.entries(pictures)) {
+    if (url) pictures[language] = currentPictureUrl(url);
+  }
+  return pictures;
+}
+
 // The picture fields a history row keeps from its product when a list is completed: the main
 // picture, its text language and a copy of the whole dictionary (plus the legacy English column).
 export function historyPictureFields(product: {
@@ -72,9 +82,9 @@ export function historyPictureFields(product: {
   imageTextLocale: string | null;
   localizedImages: unknown;
 }) {
-  const pictures = localizedImagesOf(product.localizedImages);
+  const pictures = currentPictureLanguages(product.localizedImages);
   return {
-    productImageUrl: product.imageUrl,
+    productImageUrl: currentPictureUrl(product.imageUrl),
     imageTextLocale: product.imageTextLocale,
     localizedImages: localizedImagesForStorage(pictures),
     productImageUrlEn: legacyEnglishOf(pictures),

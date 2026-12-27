@@ -25,6 +25,7 @@ type Database = Pick<PrismaClient, '$transaction'>;
 type Change = { table: string; column: string; locale: string | null; id: string; old: string };
 type Plan = {
   changes: Change[];
+  activeKeys: string[];
   collisions: string[];
   blocked: { key: string; state: string }[];
 };
@@ -44,12 +45,48 @@ function pictureEntries(column: string, value: unknown): [string | null, unknown
   return Object.entries(value);
 }
 
+// Reporting is broader than rewriting: signed, escaped and otherwise non-plain URLs still
+// depend on their actual host. Do not mistake a query parameter or a lookalike for that host.
+function pictureHost(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  try {
+    const text = value.trim();
+    const url = new URL(text.startsWith('//') ? `https:${text}` : text);
+    return url.hostname.toLowerCase().replace(/\.$/, '') || null;
+  } catch {
+    return null;
+  }
+}
+
+// Only claimed keys have rows (migration 20261130000000). Distinguish an unclaimed key
+// from a previously registered active key that disappears between planning and writing.
+async function storageState(tx: Prisma.TransactionClient, keys: Set<string>) {
+  const rows = await tx.storedImageFile.findMany({
+    where: { key: { in: ['', ...keys] } },
+    select: { key: true, state: true },
+    orderBy: { key: 'asc' },
+  });
+  if (!rows.some((row) => row.key === '' && row.state === 'active')) {
+    throw new OperatorError('Missing or inactive stored image guard');
+  }
+  return {
+    activeKeys: rows
+      .filter((row) => row.key !== '' && row.state === 'active')
+      .map((row) => row.key),
+    blocked: rows.filter((row) => row.state !== 'active'),
+  };
+}
+
 export function planHostBackfill(db: Database) {
   return db.$transaction(
     async (tx) => {
       await tx.$executeRaw`SET TRANSACTION READ ONLY`;
       const counts: Record<string, number> = {};
       const unknown: Record<string, number> = {};
+      const nonPlainLegacy: Record<string, number> = {};
+      const foreign: Record<string, number> = {};
+      let legacyPictureRefs = 0;
+      let legacyEmojiRefs = 0;
       const changes: Change[] = [];
       const keys = new Set<string>();
       const library = new Set<string>();
@@ -63,7 +100,17 @@ export function planHostBackfill(db: Database) {
       ) {
         if (old === null || old === '') return;
         const field = label(table, column, locale);
-        if (typeof old === 'string' && currentPictureUrl(old) !== old) {
+        const plainLegacy = typeof old === 'string' && currentPictureUrl(old) !== old;
+        const host = plainLegacy ? 'utfs.io' : pictureHost(old);
+        if (host === 'utfs.io') {
+          if (column === 'emoji') legacyEmojiRefs++;
+          else legacyPictureRefs++;
+          if (!plainLegacy) {
+            nonPlainLegacy[field] = (nonPlainLegacy[field] ?? 0) + 1;
+            return;
+          }
+        }
+        if (plainLegacy) {
           counts[field] = (counts[field] ?? 0) + 1;
           if (locale !== null) counts[`${table}.${column}`]++;
           if (column === 'emoji') return; // report only
@@ -82,7 +129,8 @@ export function planHostBackfill(db: Database) {
           return;
         }
         // Never print unknown URL text (it could include a signature).
-        unknown[field] = (unknown[field] ?? 0) + 1;
+        const bucket = host && host !== CURRENT_PICTURE_HOST ? foreign : unknown;
+        bucket[field] = (bucket[field] ?? 0) + 1;
       }
 
       for (const [table, columns] of Object.entries(fields)) {
@@ -106,14 +154,17 @@ export function planHostBackfill(db: Database) {
         .filter((c) => c.table === 'emoji_library_items')
         .map((c) => canonicalStoredImageKey(c.old)!)
         .filter((key) => library.has(key));
-      const blocked = (
-        await tx.storedImageFile.findMany({
-          where: { state: { not: 'active' } },
-          select: { key: true, state: true },
-          orderBy: { key: 'asc' },
-        })
-      ).filter((row) => keys.has(row.key));
-      return { changes, counts, unknown, collisions, blocked };
+      return {
+        changes,
+        counts,
+        legacyPictureRefs,
+        legacyEmojiRefs,
+        nonPlainLegacy,
+        foreign,
+        unknown,
+        collisions,
+        ...(await storageState(tx, keys)),
+      };
     },
     { isolationLevel: 'RepeatableRead', timeout: 60_000 }
   );
@@ -159,17 +210,40 @@ function groupsOf(changes: Change[]) {
 
 // One parameterized batch per field/language, not a network round trip per picture. Raw SQL
 // preserves updatedAt. A locale edit guards and replaces only that entry, not its neighbours.
-async function writeChanges(db: Database, changes: Change[], backup?: string) {
+async function writeChanges(
+  db: Database,
+  changes: Change[],
+  apply?: { backup: string; activeKeys: string[] }
+) {
   const groups = groupsOf(changes);
   await db.$transaction(
     async (tx) => {
+      // First lock, before any catalog row. Deletion updates the guard before claiming keys;
+      // its second phase locks pending rows before updating them. SHARE excludes both writes
+      // and inserts for absent keys. NOWAIT and plain reads avoid waiting on their row locks.
+      try {
+        await tx.$executeRaw`LOCK TABLE stored_image_files IN SHARE MODE NOWAIT`;
+      } catch {
+        throw new OperatorError('Cannot acquire storage lock; no writes');
+      }
+      const keys = new Set(changes.map(({ old }) => canonicalStoredImageKey(old)!));
+      const { activeKeys, blocked } = await storageState(tx, keys);
+      if (blocked.length)
+        throw new OperatorError(`Unavailable storage key: ${blocked[0].key} (${blocked[0].state})`);
+      if (
+        apply &&
+        (activeKeys.length !== apply.activeKeys.length ||
+          activeKeys.some((key, i) => key !== apply.activeKeys[i]))
+      ) {
+        throw new OperatorError('Storage key registration changed; make a new plan');
+      }
       for (const [field, group] of groups) {
         const { table, column, locale } = group[0];
         const target = identifier(table);
         const col = identifier(column);
         const pairs = group.map(({ id, old }) => {
           const next = currentPictureUrl(old);
-          return backup ? { id, src: old, dst: next } : { id, src: next, dst: old };
+          return apply ? { id, src: old, dst: next } : { id, src: next, dst: old };
         });
         const batch = Prisma.sql`jsonb_to_recordset(${JSON.stringify(pairs)}::jsonb) AS b(id text, src text, dst text)`;
         const value =
@@ -188,9 +262,9 @@ async function writeChanges(db: Database, changes: Change[], backup?: string) {
         if (read.n !== group.length) throw new OperatorError(`Verification failed in ${field}`);
       }
       // Fail the transaction if the private, exclusive file cannot be flushed before commit.
-      if (backup) {
+      if (apply) {
         try {
-          writeFileSync(backup, JSON.stringify({ version: 1, changes }), {
+          writeFileSync(apply.backup, JSON.stringify({ version: 1, changes }), {
             flag: 'wx',
             mode: 0o600,
             flush: true,
@@ -219,7 +293,7 @@ export async function applyHostBackfill(db: Database, plan: Plan, file: string, 
       );
     }
   });
-  await writeChanges(db, plan.changes, backup);
+  await writeChanges(db, plan.changes, { backup, activeKeys: plan.activeKeys });
 }
 
 export async function revertHostBackfill(db: Database, file: string) {

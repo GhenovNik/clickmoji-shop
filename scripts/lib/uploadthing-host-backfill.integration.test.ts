@@ -137,12 +137,21 @@ describe.skipIf(!template)('UploadThing hosts on disposable PostgreSQL', () => {
       'categories.emoji': 1,
       'list_history_items.localizedImages.other': 1,
     });
-    expect(report.unknown['products.imageUrlEn']).toBe(1);
+    expect(report.nonPlainLegacy).toEqual({ 'products.imageUrlEn': 1 });
+    expect(report.foreign).toEqual({
+      'products.localizedImages.de': 1,
+      'product_variants.localizedImages.de': 1,
+      'list_history_items.localizedImages.de': 1,
+    });
+    expect(report.unknown).toEqual({});
+    expect(report.legacyPictureRefs).toBe(18);
+    expect(report.legacyEmojiRefs).toBe(3);
     expect(result.stdout).not.toContain('signed?');
     expect(await snapshot()).toEqual(before);
   });
 
   it('AC-5/6/10, INV-1: changes only hosts, once, and reverts exactly', async () => {
+    await db.storedImageFile.create({ data: { key: 'Main', state: 'active' } });
     const before = await snapshot();
     const head = vi.fn(image);
     const plan = await planHostBackfill(db);
@@ -168,6 +177,7 @@ describe.skipIf(!template)('UploadThing hosts on disposable PostgreSQL', () => {
     }
     const second = await planHostBackfill(db);
     expect(second.changes).toEqual([]);
+    expect(second.legacyPictureRefs).toBe(1); // The signed URL still needs the old host.
     await applyHostBackfill(db, second, join(dir, 'empty.json'), head);
     expect(await snapshot()).toEqual(after);
     const result = cli('--revert', file);
@@ -209,6 +219,117 @@ describe.skipIf(!template)('UploadThing hosts on disposable PostgreSQL', () => {
     );
     expect(head).not.toHaveBeenCalled();
     expect(await snapshot()).toEqual(before);
+  });
+
+  it('N1: distinguishes the actual host from lookalikes and never logs URL text', async () => {
+    await db.category.update({ where: { id: 'c' }, data: { emoji: 'https://utfs.io/f/icon#tag' } });
+    await db.product.update({
+      where: { id: 'private' },
+      data: {
+        localizedImages: {
+          xx: 'https://UTFS.IO:443/f/Key#secret',
+          yy: 'https://utfs.io.example/f/Key',
+          zz: 'https://example.org/f/Key?origin=utfs.io',
+          aa: 'https://utfs.io./unknown',
+          bb: 'not a URL',
+          cc: '//utfs.io/f/Key',
+        },
+      },
+    });
+    const result = cli();
+    expect(result.status, result.stderr).toBe(0);
+    const report = JSON.parse(result.stdout);
+    expect(report.nonPlainLegacy).toEqual({
+      'products.imageUrlEn': 1,
+      'categories.emoji': 1,
+      'products.localizedImages.xx': 1,
+      'products.localizedImages.aa': 1,
+      'products.localizedImages.cc': 1,
+    });
+    expect(report.foreign).toMatchObject({
+      'products.localizedImages.yy': 1,
+      'products.localizedImages.zz': 1,
+    });
+    expect(report.unknown).toEqual({ 'products.localizedImages.bb': 1 });
+    expect(report.legacyPictureRefs).toBe(21);
+    expect(report.legacyEmojiRefs).toBe(3);
+    expect(result.stdout).not.toMatch(/utfs|example|secret|signed|personal-emoji|not a URL/);
+  });
+
+  it('N2: explains why a file alone does not authorize revert', () => {
+    const help = cli('--help');
+    expect(help.status).toBe(0);
+    expect(help.stdout).toMatch(/file alone.*not.*commit/i);
+    expect(help.stdout).toMatch(/revert only.*committed/i);
+  });
+
+  it.each(['pending', 'deleted'] as const)(
+    'B2: refuses late %s when another field already holds the destination',
+    async (state) => {
+      // The trigger checks NEW urls EXCEPT OLD urls. This copy adds no new raw URL.
+      await db.product.update({
+        where: { id: 'private' },
+        data: {
+          imageUrlEn: old('Late'),
+          localizedImages: { en: current('Late') },
+        },
+      });
+      if (state === 'deleted')
+        await db.storedImageFile.create({ data: { key: 'Late', state: 'active' } });
+      const plan = await planHostBackfill(db);
+      expect(plan.blocked).toEqual([]);
+      let afterHead: Awaited<ReturnType<typeof snapshot>> | undefined;
+      const head = async (url: string | URL | Request) => {
+        const response = await image();
+        if (url === current('Late')) {
+          await db.storedImageFile.upsert({
+            where: { key: 'Late' },
+            create: { key: 'Late', state },
+            update: { state },
+          });
+          afterHead = await snapshot();
+        }
+        return response;
+      };
+      await expect(applyHostBackfill(db, plan, file, head)).rejects.toThrow(/unavailable.*Late/i);
+      expect(afterHead).toBeDefined();
+      expect(await snapshot()).toEqual(afterHead);
+      expect(existsSync(file)).toBe(false);
+    }
+  );
+
+  it('B2: a previously registered active key disappearing is not a fresh unclaimed key', async () => {
+    await db.storedImageFile.create({ data: { key: 'Cat', state: 'active' } });
+    const plan = await planHostBackfill(db);
+    await db.storedImageFile.delete({ where: { key: 'Cat' } });
+    const before = await snapshot();
+    await expect(applyHostBackfill(db, plan, file, image)).rejects.toThrow(/changed/i);
+    expect(await snapshot()).toEqual(before);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it('B2: refuses a competing storage writer instead of waiting with catalog locks', async () => {
+    const plan = await planHostBackfill(db);
+    const before = await snapshot();
+    await db.$transaction(async (writer) => {
+      await writer.$executeRaw`LOCK TABLE stored_image_files IN ROW EXCLUSIVE MODE`;
+      await expect(applyHostBackfill(db, plan, file, image)).rejects.toThrow(/storage lock/i);
+    });
+    expect(await snapshot()).toEqual(before);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it('B2: refuses an unknown guard state before any change or backup', async () => {
+    const plan = await planHostBackfill(db);
+    await db.storedImageFile.delete({ where: { key: '' } });
+    try {
+      const before = await snapshot();
+      await expect(applyHostBackfill(db, plan, file, image)).rejects.toThrow(/guard/i);
+      expect(await snapshot()).toEqual(before);
+      expect(existsSync(file)).toBe(false);
+    } finally {
+      await db.storedImageFile.create({ data: { key: '' } });
+    }
   });
 
   it('AC-9: rolls back earlier fields if a locale changes during HEAD', async () => {
