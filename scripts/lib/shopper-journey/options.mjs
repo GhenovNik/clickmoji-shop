@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { PHASES, STEPS } from './plan.mjs';
 
-/** A refusal: said before anything is created, exit code 2. */
+/** A refusal, including loss of the output volume before publication: exit code 2. */
 export class Refusal extends Error {}
 
 const VOLUME = '/Volumes/980proData';
@@ -35,15 +35,21 @@ function directoryDevice(path) {
   return info.dev;
 }
 
-export function shotsPrefix(device = directoryDevice) {
+function volumeDevice(device, path, expected) {
   try {
     const disk = device(VOLUME);
     if (disk === device(dirname(VOLUME))) throw new Error(`${VOLUME} is not mounted`);
-    if (device(dirname(TEMP)) !== disk || device(TEMP) !== disk)
+    if (expected !== undefined && disk !== expected) throw new Error(`${VOLUME} changed devices`);
+    if (isInside(path, TEMP) && (device(dirname(TEMP)) !== disk || device(TEMP) !== disk))
       throw new Error(`${TEMP} is on a different volume`);
+    return disk;
   } catch (error) {
     throw new Refusal(`Connect the 980 Pro or specify --output: ${firstLine(error)}`);
   }
+}
+
+export function shotsPrefix(device = directoryDevice) {
+  volumeDevice(device, TEMP);
   return SHOTS;
 }
 
@@ -85,7 +91,34 @@ export function parseOptions(argv, { cwd = process.cwd(), device = directoryDevi
     if (extra) throw new Refusal(`${extra} belongs to a run; --check runs nothing`);
   }
   if (!options.help && !seen.has('--output')) options.output = defaultOutput(device);
+  if (!options.help && !options.check && isInside(options.output, VOLUME)) {
+    options.volume = { device, disk: volumeDevice(device, options.output) };
+  }
   return options;
+}
+
+/** Pin the nearest existing directory before the walk, including the guide's mktemp directory. */
+export function guardOutput(output, volume) {
+  if (!volume && !isInside(output, VOLUME)) return;
+  const { device, disk } = volume ?? {
+    device: directoryDevice,
+    disk: volumeDevice(directoryDevice, output),
+  };
+  let root;
+  let inode;
+  return (path) => {
+    volumeDevice(device, output, disk);
+    try {
+      root ??= realLocation(output).existing;
+      const info = lstatSync(root);
+      inode ??= info.ino;
+      if (info.ino !== inode || device(root) !== disk || (path && device(path) !== disk))
+        throw new Error('the output directory changed');
+      return root;
+    } catch (error) {
+      throw new Refusal(`Lost the 980 Pro output at ${output}: ${firstLine(error)}`);
+    }
+  };
 }
 
 function splitOption(argument) {

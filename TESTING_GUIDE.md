@@ -191,7 +191,10 @@ Put options after `--`, for example `npm run shopper-journey -- --break history`
 Each run gets a new `/Volumes/980proData/devdisk/tmp/shots-AGE-2024-<random>` directory. The
 scheduled sweep removes it after more than two days of inactivity. If the 980 Pro is not mounted
 or its temporary directory is missing, the command refuses to run rather than using the system
-disk. Use `--output <dir>` to choose a different parent, including on machines without the drive.
+disk. The command rechecks the volume and output location through publication, including for an
+explicit `--output` under `/Volumes/980proData` such as the automation example below. It stops if
+the volume changes or the original directory disappears. Use `--output <dir>` elsewhere to run
+without the drive.
 Results are in `<parent>/<SHA>/<run>/`. Never commit them or upload them to GitHub.
 
 - `journey.mp4`: H.264, opens on an iPhone. It also exists when a step failed.
@@ -203,9 +206,9 @@ Results are in `<parent>/<SHA>/<run>/`. Never commit them or upload them to GitH
 
 The exit code is 0 only when all steps passed, the database holds exactly what the shopper did, and
 the recording and all snapshots exist. It is 1 for a red run (the last line names the step or the
-phase), 2 for a refusal before anything was created, and 128 plus the signal number for a cancelled
-run. A negative control is always red; the last lines and `negativeControl.noticed` say whether the
-step itself noticed.
+phase), 2 for a refusal at startup or loss of the output location, and 128 plus the signal number
+for a cancelled run. A negative control is always red; the last lines and `negativeControl.noticed`
+say whether the step itself noticed.
 
 The visitor's navigation is an observation and does not change the result. After each of the two
 reloads of a signed-in page (steps `shop` and `history`) it says whether the bottom navigation of a
