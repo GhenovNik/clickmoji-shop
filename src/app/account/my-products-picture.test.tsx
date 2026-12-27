@@ -728,3 +728,74 @@ describe('the product of a press (AC-22)', () => {
     expect(two).toEqual(one);
   });
 });
+
+describe('what an unknown press of one product means at another (FR-17, FR-22)', () => {
+  const fields = (form: FormData) => Object.fromEntries(form.entries());
+  /** From the screen of one product back to the list and into the screen of another. */
+  const goTo = async (name: string, opener: string) => {
+    press(panel.back);
+    press(messages.en.common.cancel);
+    fireEvent.click(await findButton(new RegExp(`^${name}`)));
+    fireEvent.click(await findButton(opener));
+  };
+  const loseAPress = async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    presses = [lost];
+    outcomes = [lost, lost, lost];
+    open();
+    await openPictures('Kombucha');
+    fireEvent.change(nameField(), { target: { value: 'Sour drink' } });
+    press(panel.create);
+    await later(20_000);
+  };
+
+  it('promises a free repeat only where the press would be the same one', async () => {
+    await loseAPress();
+    press(panel.changeOrRetry);
+    expect(screen.getByText(panel.lastUnknown)).toBeTruthy();
+
+    await goTo('Peanut', texts.createPicture);
+    expect(screen.queryByText(panel.lastUnknown)).toBeNull();
+    expect(screen.getByText(panel.lastUnknownElsewhere)).toBeTruthy();
+    expect(nameField().value).toBe('Peanut');
+
+    await goTo('Kombucha', texts.replacePicture);
+    expect(screen.getByText(panel.lastUnknown)).toBeTruthy();
+    expect(nameField().value).toBe('Sour drink');
+    presses = [drawn()];
+    press(panel.create);
+    await waitFor(() => expect(pressed()).toHaveLength(2));
+    expect(fields(pressed()[1].form!)).toEqual(fields(pressed()[0].form!));
+  });
+
+  it('keeps the words of its own product when the person goes on from it elsewhere', async () => {
+    await loseAPress();
+    await goTo('Peanut', texts.createPicture);
+    press(panel.changeOrRetry);
+    expect(nameField().value).toBe('Peanut');
+    expect(screen.getByText(panel.lastUnknownElsewhere)).toBeTruthy();
+    expect(button(panel.create).getAttribute('aria-describedby')).toBe(
+      screen.getByText(panel.lastUnknownElsewhere).id
+    );
+  });
+
+  it('says so about a press of the window of a new item too', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    presses = [lost];
+    outcomes = [lost, lost, lost];
+    open();
+    await openProduct();
+    act(() => {
+      usePersonalPicture.getState().setName('Jelly');
+      void usePersonalPicture.getState().startPress('fruit');
+    });
+    await later(20_000);
+    act(() => usePersonalPicture.getState().changeOrRetry());
+    fireEvent.click(await findButton(texts.replacePicture));
+    expect(screen.getByText(panel.lastUnknownElsewhere)).toBeTruthy();
+    expect(nameField().value).toBe('Kombucha');
+    // And back in that window its own words are there, for the free repeat.
+    press(panel.back);
+    expect(usePersonalPicture.getState().form.name).toBe('Jelly');
+  });
+});

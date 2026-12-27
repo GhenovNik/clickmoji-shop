@@ -171,6 +171,8 @@ export function PersonalPicturePanel({
   const complete = form.mode === 'text' ? !isBlank(form.name) : !!form.photo;
   // Said next to what would send again, only while something can be sent.
   const doubt = outcomeUnknown && !press && enabled && view !== 'saved';
+  // A press from here would carry another product, or none: it gets its own id and is paid.
+  const doubtElsewhere = !!state.retry && state.retry.productId !== productId;
   // «Another variant» draws the draft, which may be other data than the unknown press had.
   const anotherRepeats =
     doubt && repeatsPress(state.retry, variantOf(state, categoryId, productId));
@@ -255,7 +257,7 @@ export function PersonalPicturePanel({
           role="alert"
           className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900"
         >
-          {t('lastUnknown')}
+          {t(doubtElsewhere ? 'lastUnknownElsewhere' : 'lastUnknown')}
         </p>
       )}
       {alert && (
@@ -349,19 +351,17 @@ export function PersonalPicturePanel({
 
   return (
     <form ref={root} onSubmit={submit} noValidate className="modal-form">
-      <ModalBody className="space-y-4">
+      {/* Under the title of the window of an own product, as close as its other views are. */}
+      <ModalBody className={cn('space-y-4', replace && 'pt-2')}>
         <p role="status" className="sr-only">
           {announced}
         </p>
-        <div>
+        {/* That window has its title already: nothing here takes room, the focus still comes. */}
+        <div className={cn(replace && 'sr-only')}>
           <h3
             ref={heading}
             tabIndex={-1}
-            // The window of an own product has its title already; the focus still comes here.
-            className={cn(
-              'text-center text-xl font-bold text-gray-900 outline-none',
-              replace && 'sr-only'
-            )}
+            className="text-center text-xl font-bold text-gray-900 outline-none"
           >
             {t('title')}
           </h3>

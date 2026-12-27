@@ -1064,6 +1064,10 @@ for (const locale of ['ru', 'en', 'es'] as const) {
     await replace.click();
     await expect(nameField(page, t)).toHaveValue('Kvass');
     await state('03-screen', create);
+    // No empty band under the title of the window.
+    const cross = (await button(dialog(page), t.common.close).boundingBox())!;
+    const modes = (await dialog(page).getByRole('group', { name: w.modeLabel }).boundingBox())!;
+    expect(modes.y - (cross.y + cross.height)).toBeLessThanOrEqual(24);
 
     // A press that never reaches the server.
     await page.route('**/api/personal-emoji', (route) =>

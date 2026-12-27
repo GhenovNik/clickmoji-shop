@@ -1349,3 +1349,34 @@ describe.each(LOCALES)('errors in %s', (locale) => {
     expect(alertText()).toBe(`${api.failed} ${api.counted}`);
   });
 });
+
+describe('after a screen of an own product (AGE-2090)', () => {
+  it('has none of its words when the wait ended after the screen was left', async () => {
+    let answer = () => {};
+    posts = [
+      () =>
+        new Promise<Response>(
+          (resolve) =>
+            (answer = () => resolve(refusal(503, 'personal_google_unavailable')() as Response))
+        ),
+    ];
+    let wait: Promise<void>;
+    act(() => {
+      const state = usePersonalPicture.getState();
+      state.openFor('own-1', 'Чайный гриб');
+      wait = usePersonalPicture.getState().startPress('dairy', 'own-1');
+      usePersonalPicture.getState().closeFor();
+    });
+    await act(async () => {
+      answer();
+      await wait;
+    });
+    expect(usePersonalPicture.getState().form.name).toBe('');
+    open();
+    fireEvent.change(document.querySelector('#productName')!, {
+      target: { value: 'Кефир домашний' },
+    });
+    await enter();
+    expect(nameField().value).toBe('Кефир домашний');
+  });
+});

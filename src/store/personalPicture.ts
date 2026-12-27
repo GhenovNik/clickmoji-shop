@@ -69,6 +69,8 @@ type State = {
   saved: SavedProduct | null;
   /** A picture that this window has just drawn, to announce it. */
   arrived: string | null;
+  /** The own product whose screen is open; null in the window of a new item. */
+  screen: { productId: string; name: string } | null;
 };
 
 type Actions = {
@@ -116,6 +118,7 @@ const initial = (): State => ({
   saveProblem: null,
   saved: null,
   arrived: null,
+  screen: null,
 });
 
 /** The account the memory belongs to; nothing of one account is shown to the next. */
@@ -200,7 +203,39 @@ const revoke = (form: Form) => {
   if (form.photo) URL.revokeObjectURL(form.photo.url);
 };
 
+/** The fields show what was sent, so that it can be sent again as it was. */
+function showing(form: Form, data: PressData): Form {
+  let { photo } = form;
+  if (data.photo && photo?.blob !== data.photo) {
+    revoke(form);
+    photo = { blob: data.photo, url: URL.createObjectURL(data.photo) };
+  }
+  return {
+    mode: data.form,
+    name: data.form === 'text' ? data.name : form.name,
+    hint: data.form === 'photo' ? data.hint : form.hint,
+    photo,
+  };
+}
+
+/**
+ * The fields of a screen that has not sent what is at hand (AGE-2090): what may be sent again from
+ * this very screen, else the name of its product, else nothing. The words of one product are never
+ * left for another one.
+ */
+function fieldsOf({ form, retry, screen }: Pick<State, 'form' | 'retry' | 'screen'>): Form {
+  revoke(form);
+  const empty = { ...emptyForm(), name: screen?.name ?? '' };
+  return retry && retry.productId === screen?.productId ? showing(empty, retry) : empty;
+}
+
 export const usePersonalPicture = create<State & Actions>((set, get) => {
+  /** A press that was waited for may belong to a screen that has been left. */
+  function settled(data: PressData) {
+    const state = get();
+    if (state.screen?.productId !== data.productId) set({ form: fieldsOf(state) });
+  }
+
   function settle(data: PressData, answer: Exclude<PressAnswer, { kind: 'lost' | 'running' }>) {
     const over = { press: null, retry: null, outcomeUnknown: false };
     switch (answer.kind) {
@@ -288,6 +323,7 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
         return;
       }
       settle(data, answer);
+      settled(data);
       return get().load();
     }
     set({ press: { data, phase: 'unconfirmed', why: kind } });
@@ -316,6 +352,7 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
     if (answer.kind === 'lost') return follow(started, data, 'lost');
     if (answer.kind === 'running') return follow(started, data, 'running');
     settle(data, answer);
+    settled(data);
     return get().load();
   }
 
@@ -441,23 +478,17 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
       // What is known to be running is waited for.
       if (press?.phase !== 'unconfirmed' || press.why !== 'lost' || saving) return;
       const { data } = press;
-      // The fields show what was sent, so that it can be sent again as it was.
-      let { photo } = form;
-      if (data.photo && photo?.blob !== data.photo) {
-        revoke(form);
-        photo = { blob: data.photo, url: URL.createObjectURL(data.photo) };
-      }
+      const { screen } = get();
       set({
         press: null,
         retry: data,
         outcomeUnknown: true,
         problem: null,
-        form: {
-          mode: data.form,
-          name: data.form === 'text' ? data.name : form.name,
-          hint: data.form === 'photo' ? data.hint : form.hint,
-          photo,
-        },
+        // On the screen of another product the press is left, and its words stay with it.
+        form:
+          screen?.productId === data.productId
+            ? showing(form, data)
+            : fieldsOf({ form, retry: data, screen }),
       });
     },
 
@@ -528,24 +559,21 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
     dismissSaved: () => set({ saved: null }),
 
     openFor(productId, name) {
-      const { press, retry, form, problem } = get();
+      const { press, problem } = get();
       set({
+        screen: { productId, name },
         editing: false,
         saveProblem: null,
         // A product that was found gone is still to be told.
         problem: problem?.code === 'personal_product_gone' ? problem : null,
       });
-      // What is being sent, or may be sent again as it was, stays in the fields.
-      if (press || retry?.productId === productId) return;
-      revoke(form);
-      set({ form: { ...emptyForm(), name } });
+      // What is being sent stays in the fields.
+      if (!press) set({ form: fieldsOf(get()) });
     },
 
     closeFor() {
-      const { press, retry, form } = get();
-      if (press || retry) return;
-      revoke(form);
-      set({ form: emptyForm() });
+      set({ screen: null });
+      if (!get().press) set({ form: fieldsOf(get()) });
     },
 
     forgetDraft(token) {

@@ -166,6 +166,7 @@
     "check": "Check again",
     "changeOrRetry": "Change or try again",
     "lastUnknown": "It is not known how your last attempt ended. Trying again without changes will not use a second attempt. If you change the name, the hint or the category, or choose the photo again, one more may be used.",
+    "lastUnknownElsewhere": "It is not known how your last attempt, made for another product, ended. A new picture here uses one more attempt.",
     "ready": "The picture is ready.",
     "resultAlt": "New picture",
     "resultNameLabel": "Name",
