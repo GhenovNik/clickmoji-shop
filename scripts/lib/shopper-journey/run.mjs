@@ -16,7 +16,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { markCategoryId } from './catalogue.mjs';
 import { configurationFiles, createEnvironments } from './environment.mjs';
-import { firstLine, gitEnvironment, guardOutput, Refusal } from './options.mjs';
+import { firstLine, gitEnvironment } from './options.mjs';
 import {
   NETWORK_SCOPE,
   PHONE,
@@ -53,15 +53,13 @@ export class Phases {
   #logs;
   #cancelled;
   #say;
-  #verify;
 
-  constructor({ ledger, limits, logs, cancelled, say = () => {}, verify }) {
+  constructor({ ledger, limits, logs, cancelled, say = () => {} }) {
     this.#ledger = ledger;
     this.#limits = limits;
     this.#logs = logs;
     this.#cancelled = cancelled;
     this.#say = say;
-    this.#verify = verify;
   }
 
   async run(name, work) {
@@ -92,7 +90,6 @@ export class Phases {
       context.over = true;
       phase.seconds = Math.round((performance.now() - started) / 100) / 10;
       this.#say(`${name}: ${phase.status} in ${phase.seconds} s`);
-      this.#verify?.();
     }
   }
 
@@ -133,8 +130,6 @@ function lastLines(file, count = 40) {
  * `cancelled` is { signal, promise }: the promise rejects with Cancelled on the first signal.
  */
 export async function runJourney({ options, commit, output, temporary, tools, cancelled, say }) {
-  const verify = guardOutput(output, options.volume);
-  verify?.();
   const startedAt = new Date();
   const mark = randomBytes(8).toString('hex');
   const run =
@@ -151,7 +146,6 @@ export async function runJourney({ options, commit, output, temporary, tools, ca
     logs: join(home, 'logs'),
     cancelled,
     say,
-    verify,
   });
   const facts = { video: { status: 'none', reason: 'the browser did not start' }, database: null };
   const out = join(home, 'out');
@@ -169,12 +163,11 @@ export async function runJourney({ options, commit, output, temporary, tools, ca
     try {
       await walkPhases({ home, out, mark, npmCache, commit, options, tools, phases, facts });
     } catch (error) {
-      if (error instanceof Cancelled || error instanceof Refusal) throw error;
+      if (error instanceof Cancelled) throw error;
       failure = error;
     }
     // The server and the database are not needed any more; what survives is named at the end.
     await ledger.stopAll();
-    verify?.();
 
     const walk = readWalk(out, phases, failure);
     if (walk.events.length) {
@@ -193,7 +186,7 @@ export async function runJourney({ options, commit, output, temporary, tools, ca
           })),
         };
       } catch (error) {
-        if (error instanceof Cancelled || error instanceof Refusal) throw error;
+        if (error instanceof Cancelled) throw error;
         facts.video = { status: 'failed', reason: firstLine(error) };
         failure ??= error;
       }
@@ -204,7 +197,7 @@ export async function runJourney({ options, commit, output, temporary, tools, ca
     if (cancelled.signal) throw new Cancelled();
     const network = readNetwork(home);
     const diagnosis = failure ? lastLines(failure.log) : '';
-    staged = stage({ output, sha: commit.sha, run, out, video: facts.video, verify });
+    staged = stage({ output, sha: commit.sha, run, out, video: facts.video });
     const verdictBefore = verdictOf({ options, facts, failure, walk, network, cleanup: [] });
     let visualCheck = verdictBefore
       ? null
@@ -222,10 +215,8 @@ export async function runJourney({ options, commit, output, temporary, tools, ca
             }),
           (error) => lastLines(error.log, 1)
         );
-    verify?.(staged.directory);
     const cleanup = await cleanUp(ledger, home);
     if (cancelled.signal) throw new Cancelled();
-    verify?.(staged.directory);
 
     const result = buildResult({
       run,
@@ -251,46 +242,30 @@ export async function runJourney({ options, commit, output, temporary, tools, ca
     // is written beside the first one, so that there is always a whole one.
     if (visualCheck?.status === 'made') {
       const place = join(staged.directory, VISUAL_CHECK.directory);
-      verify?.(staged.directory);
       visualCheck = await optional(
         () => addVisualCheck(visualCheck, place),
-        () => {
-          verify?.(staged.directory);
-          rmSync(place, { recursive: true, force: true });
-        }
+        () => rmSync(place, { recursive: true, force: true })
       );
     }
     if (visualCheck) {
-      verify?.(staged.directory);
       const next = `${report}.next`;
       const failed = await optional(
         () => {
           writeFileSync(next, renderReport(result, visualCheck));
-          verify?.(staged.directory);
           renameSync(next, report);
         },
-        () => {
-          verify?.(staged.directory);
-          rmSync(next, { force: true });
-        }
+        () => rmSync(next, { force: true })
       );
       // The first failure is the one to tell.
       if (failed && visualCheck.status === 'made') visualCheck.untold = failed.reason;
     }
-    verify?.(staged.directory);
     renameSync(staged.directory, staged.final);
     return { ...result, visualCheck, directory: staged.final, diagnosis };
   } catch (error) {
     const cancelledRun = error instanceof Cancelled;
     if (cancelledRun) say(`${cancelled.signal}: stopping and removing this run`);
+    if (staged) unstage(staged);
     const left = await cleanUp(ledger, home);
-    // Never remove files on a replacement volume.
-    if (staged && !(error instanceof Refusal)) {
-      verify?.(staged.directory);
-      unstage(staged);
-    }
-    if (left.length && error instanceof Refusal)
-      throw new Refusal(`${error.message}; could not remove: ${left.join(', ')}`, { cause: error });
     if (left.length) throw new Error(`Could not remove: ${left.join(', ')}`, { cause: error });
     if (cancelledRun) return null;
     throw error;
@@ -301,13 +276,14 @@ export async function runJourney({ options, commit, output, temporary, tools, ca
 
 /**
  * All work that a passed run can do without goes through here. An error becomes a `failed` with its
- * first line; `after` tidies up or returns more words. Cancellation and storage loss are fatal.
+ * first line; `after` tidies up or returns more words, and its own error is dropped. Only Cancelled
+ * gets out.
  */
 async function optional(work, after) {
   try {
     return await work();
   } catch (error) {
-    if (error instanceof Cancelled || error instanceof Refusal) throw error;
+    if (error instanceof Cancelled) throw error;
     const more = after && (await optional(() => after(error)));
     const words = typeof more === 'string' && more ? ` (${more})` : '';
     return { status: 'failed', reason: firstLine(error) + words };
@@ -484,37 +460,17 @@ function readWalk(out, phases, failure) {
 }
 
 /** Copies the evidence next to its final place; it gets the final name when it is complete. */
-function stage({ output, sha, run, out, video, verify }) {
+function stage({ output, sha, run, out, video }) {
   const parent = join(output, sha);
   const staged = { directory: join(parent, `.${run}.partial`), final: join(parent, run) };
-  if (!verify) staged.firstCreated = mkdirSync(staged.directory, { recursive: true });
+  staged.firstCreated = mkdirSync(staged.directory, { recursive: true });
   try {
-    if (verify) {
-      const root = verify();
-      const missing = [staged.directory];
-      for (let path = parent; path !== root && !existsSync(path); path = dirname(path))
-        missing.unshift(path);
-      for (const path of missing) {
-        verify(dirname(path));
-        mkdirSync(path);
-        staged.firstCreated ??= path;
-      }
-      verify(staged.directory);
-    }
     // A recording that did not pass its checks could be a cut-off file; it is not evidence.
     const evidence = readdirSync(out).filter(
       (name) => name.endsWith('.png') || (video.status === 'made' && name === video.file)
     );
-    for (const name of evidence) {
-      verify?.(staged.directory);
-      copyFileSync(join(out, name), join(staged.directory, name));
-    }
+    for (const name of evidence) copyFileSync(join(out, name), join(staged.directory, name));
   } catch (error) {
-    if (error instanceof Refusal) throw error;
-    if (verify) {
-      verify();
-      if (!staged.firstCreated) throw error;
-    }
     unstage(staged);
     throw error;
   }

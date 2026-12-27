@@ -227,8 +227,7 @@ describe('a whole run', () => {
     fault: '' | 'fail' | 'hang' = '',
     breakStep: string | null = null,
     full = '',
-    broken = /^$/,
-    loss = ''
+    broken = /^$/
   ) => {
     const repo = join(base, 'repo');
     const git = (...args: string[]) =>
@@ -287,37 +286,8 @@ describe('a whole run', () => {
         reject(new Cancelled());
       }));
       cancelled.promise.catch(() => {});
-      import { parseOptions, Refusal } from ${moduleUrl('options')};
-      import disk from 'node:fs';
-      import { syncBuiltinESMExports as sync } from 'node:module';
-      const input = ${JSON.stringify(input)};
-      const loss = ${JSON.stringify(loss)};
-      let lost = false;
-      const device = path => {
-        if (lost && loss === 'video') throw new Error('volume gone');
-        return path === '/Volumes' ? 1 : lost && loss !== 'root' ? 3 : 2;
-      };
-      if (loss) {
-        // The logical CLI path selects the policy; all physical writes stay in this fixture.
-        const guide = loss !== 'video';
-        if (guide) disk.mkdirSync(input.output);
-        const args = guide ? ['--output', '/Volumes/980proData/devdisk/tmp/shots-AGE-2024-abc123'] : [];
-        input.options = parseOptions(['--cold', ...args], { device });
-        const rename = disk.renameSync;
-        disk.renameSync = (from, to) => {
-          rename(from, to);
-          if (loss === 'publish' && from.endsWith('result.md.next')) lost = true;
-        };
-        sync();
-      }
-      const say = line => {
-        if (loss === 'root' && line.startsWith('video: passed')) {
-          disk.renameSync(input.output, input.output + '-gone');
-          lost = true;
-        } else if (loss && line.startsWith(loss + ': passed')) lost = true;
-      };
-      const result = await runJourney({ ...input, cancelled, say })
-        .catch((error) => ({ error: error.message, refused: error instanceof Refusal, lost }));
+      const result = await runJourney({ ...${JSON.stringify(input)}, cancelled, say: () => {} })
+        .catch((error) => ({ error: error.message }));
       console.log('RESULT ' + JSON.stringify(result));
       process.exit(0);`;
     const child = spawn(process.execPath, ['--input-type=module', '-e', code], {
@@ -335,27 +305,6 @@ describe('a whole run', () => {
   const EVIDENCE = [...STEPS.map(snapshotName), 'journey.mp4', 'result.json', 'result.md'];
   const facts = (directory: string) =>
     JSON.parse(readFileSync(join(directory, 'result.json'), 'utf8'));
-
-  it.each(['video', 'root', 'visual-check', 'publish'])(
-    'refuses lost storage without publishing: %s',
-    async (loss) => {
-      const run = start('', null, '', /^$/, loss);
-      expect(await run.result()).toMatchObject({
-        lost: true,
-        refused: true,
-        error: expect.stringMatching(/980 Pro/),
-      });
-      expect(run.check().problem).not.toBeNull();
-      const files = readdirSync(join(base, 'results'), { recursive: true, encoding: 'utf8' });
-      if (loss === 'video') expect(files).toEqual([]);
-      if (loss === 'root') expect(files).toEqual(['new-gone']);
-      if (loss === 'visual-check')
-        expect(files.some((name) => name.endsWith('result.json'))).toBe(false);
-      if (loss === 'publish') expect(files.some((name) => name.endsWith('.partial'))).toBe(true);
-      expect(readdirSync(join(base, 'tmp'))).toEqual([]);
-    },
-    60_000
-  );
 
   it('that passed holds the frames and the filled task of the commit', async () => {
     const run = start();
