@@ -1,4 +1,5 @@
 import { withCleanup } from '../../src/test/disposable-cleanup';
+import { writeCells } from '../../scripts/emoji-es-publish';
 import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -169,8 +170,6 @@ test('@smoke AC-12: Spanish publication changes only the ES product card', async
       };
       await page.goto(`/categories/${id}/products`);
       await check('es', en);
-      const publisher = '../../scripts/emoji-es-publish';
-      const { writeCells } = await import(publisher);
       expect((await writeCells(db, [{ key: 'text-301:2', imageUrl: es }], 0)).errors).toEqual([]);
       await page.reload();
       await check('es', es);

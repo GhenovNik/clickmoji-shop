@@ -1,12 +1,15 @@
 // @vitest-environment node
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { normalizeEmojiImage } from '../../src/lib/services/emoji-image-normalize';
 import { sliceSheet } from '../../src/lib/services/emoji-batch-import';
+import { publish as processCells } from '../emoji-es-publish';
+import { check, labelStatus, type Checked } from './emoji-es-check';
+import * as vision from './emoji-acceptance-ocr';
 
 const url = 'https://3kv5vvupx6.ufs.sh/f/test-es.webp';
 const key = 'text-710:2';
@@ -21,7 +24,6 @@ let dir: string;
 let image: Buffer;
 let sha256: string;
 const upload = vi.fn(async () => url);
-const publisher = '../emoji-es-publish';
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'publish-es-'));
@@ -41,10 +43,12 @@ beforeEach(async () => {
   sha256 = createHash('sha256').update(crop).digest('hex');
 });
 
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => {
+  vi.restoreAllMocks();
+  rmSync(dir, { recursive: true, force: true });
+});
 
-it('AC-6 accepts case, NFC and line breaks, but not missing accents, ñ or extra words', async () => {
-  const { labelStatus } = await import(publisher);
+it('AC-6 accepts case, NFC and line breaks, but not missing accents, ñ or extra words', () => {
   expect(labelStatus(label, ['PIÑA', 'Y CAFÉ'])).toBe('ok');
   expect(labelStatus(label, ['Piña y cafe'])).toBe('accent');
   expect(labelStatus(label, ['Pina y café'])).toBe('review');
@@ -52,9 +56,33 @@ it('AC-6 accepts case, NFC and line breaks, but not missing accents, ñ or extra
   expect(labelStatus(label, [])).toBe('review');
 });
 
-async function publish(status = 'ok', execute = true, hash = sha256) {
-  const { publish } = await import(publisher);
-  return publish(
+it('AC-6/7: sparse sheet keeps the hole, flags a face and a changed object, lists absent sheets', async () => {
+  const en = join(dir, 'import-sheets');
+  mkdirSync(en);
+  writeFileSync(join(en, 'text-710-en.jpg'), await sharp(image).negate().png().toBuffer());
+  vi.spyOn(vision, 'visionOcrRecognizer').mockImplementation(({ layout }) => async (items) => {
+    expect(items.map((item) => item.ref)).toEqual([key]);
+    layout!.pictures.set(key, { boxes: [], faces: layout!.language === 'es' ? 1 : 0 });
+    return new Map([[key, [label]]]);
+  });
+  const summary = await check(dir, [
+    { ...sheet, folder: dir },
+    { ...sheet, batch: 'text-707' },
+  ]);
+  expect(summary).toMatchObject({
+    review: 1,
+    missing: 1,
+    missingSheets: ['text-707'],
+    disputes: [key],
+  });
+  const report = JSON.parse(readFileSync(join(dir, 'check/report.json'), 'utf8'));
+  expect(report.blanks['text-710:1']).toBe(true);
+  expect(report.cells[0]).toMatchObject({ key, sha256, reasons: ['face', 'object'] });
+  expect(existsSync(join(summary.run, 'review/001.png'))).toBe(true);
+});
+
+async function publish(status: Checked['status'] = 'ok', execute = true, hash = sha256) {
+  return processCells(
     dir,
     [sheet],
     [{ key, label, status, sha256: hash }],
@@ -92,6 +120,32 @@ it('AC-8 binds review and report to the current crop; a rejection overrides OCR'
   );
   expect(upload).not.toHaveBeenCalled();
   await publish('accent');
+  expect(upload).toHaveBeenCalledTimes(1);
+});
+
+it('AC-8: a crash before receipt or an occupied blank never causes a fresh upload', async () => {
+  const folder = join(dir, 'uploads/text-710-2');
+  mkdirSync(folder, { recursive: true });
+  expect((await publish()).errors).toContainEqual(expect.stringContaining('uncertain'));
+  rmSync(folder, { recursive: true });
+  writeFileSync(join(dir, 'text-710-es.jpg'), await sharp(image).negate().png().toBuffer());
+  expect((await publish()).errors).toContainEqual(expect.stringContaining('blank'));
+  expect(upload).not.toHaveBeenCalled();
+});
+
+it('INV-2 checks a reused receipt before write, not just the original upload response', async () => {
+  await publish();
+  const path = join(dir, 'uploads/text-710-2/cell.json');
+  const receipt = JSON.parse(readFileSync(path, 'utf8'));
+  expect(receipt).toEqual({
+    sourceRef: 'text-710#2:es',
+    groupKey: 'text-710#2',
+    locale: 'es',
+    imageUrl: url,
+    sha256,
+  });
+  writeFileSync(path, JSON.stringify({ ...receipt, imageUrl: 'https://utfs.io/f/old.webp' }));
+  expect(await publish()).toMatchObject({ cells: [], errors: [expect.stringContaining(key)] });
   expect(upload).toHaveBeenCalledTimes(1);
 });
 

@@ -3,6 +3,7 @@ import { useDisposableDatabase } from '@/test/own-database';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { modalFooterDatabaseUrl } from '../../../tests/e2e/fixtures/modal-footer-db-config';
+import { writeCells } from '../../../scripts/emoji-es-publish';
 import { createPrismaPgAdapter } from '../prisma-adapter';
 import { applyCell, cellRef, loadCatalogIndex, planProduct } from './emoji-batch-import';
 import {
@@ -158,7 +159,6 @@ describe.skipIf(!fixtureUrl)('Ya5 on local PostgreSQL', () => {
       .toBe(count);
   }
 
-  const publisher = '../../../scripts/emoji-es-publish';
   const spanish = 'https://3kv5vvupx6.ufs.sh/f/age1465-es.webp';
 
   it('AC-9: extends the batch group of a refreshed old product, never its previous ref', async () => {
@@ -197,7 +197,6 @@ describe.skipIf(!fixtureUrl)('Ya5 on local PostgreSQL', () => {
       imageUrlEn: enUrl,
       localizedImages: { en: enUrl },
     });
-    const { writeCells } = await import(publisher);
     const run = () => writeCells(db, [{ key: 'text-301:2', imageUrl: spanish }], 0);
     expect(await run()).toMatchObject({ changed: 1, errors: [] });
     const after = await db.product.findUniqueOrThrow({ where });
@@ -229,7 +228,6 @@ describe.skipIf(!fixtureUrl)('Ya5 on local PostgreSQL', () => {
         data: { groupKey, sourceRef: groupKey },
       });
     }
-    const { writeCells } = await import(publisher);
     const next = 'https://3kv5vvupx6.ufs.sh/f/age1465-next.webp';
     const result = await writeCells(
       db,

@@ -328,6 +328,7 @@ const SCRIPTS = [
   'scripts/db-target.ts',
   'scripts/db-transfer.ts',
   'scripts/db-users.ts',
+  'scripts/emoji-es-publish.ts',
   'scripts/emoji-import.ts',
   'scripts/emoji-legacy-ru-locales.ts',
   'scripts/guest-cleanup.ts',
