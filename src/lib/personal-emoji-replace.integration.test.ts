@@ -407,6 +407,7 @@ describe.skipIf(!url)('a new picture for an own product', { timeout: 30_000 }, (
       ['one of another person', GONE, () => makeDraft('boris')],
       ['an invented one', GONE, async () => 'z'.repeat(43)],
       ['one of no form', GONE, async () => '../x'],
+      ['an empty one', GONE, async () => ''],
     ])('does not put %s', async (_what, error, tokenOf) => {
       await bare();
       const pictureToken = await tokenOf();

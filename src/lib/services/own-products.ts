@@ -283,7 +283,8 @@ export async function saveEdit(edit: EditRequest): Promise<EditOutcome> {
         const { write } = decision;
         let version = decision.version;
         let row: Row | null = null;
-        if (write.replacement) {
+        // An empty token is a token too: it is no draft of anybody.
+        if (write.replacement !== undefined) {
           const token = write.replacement;
           const draft = await lockDraft(tx, userId, token);
           if (draft.state !== 'ready') {
