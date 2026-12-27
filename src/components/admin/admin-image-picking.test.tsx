@@ -493,7 +493,14 @@ describe('AC-5 new picture from AI and library', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /библиотека/i }));
     // The fixture name mixes Cyrillic with a Latin "EN", so the matcher must use Latin letters too.
-    fireEvent.click(await screen.findByRole('button', { name: /толькоen/i }));
+    const tile = await screen.findByRole('button', { name: /толькоen/i });
+    const image = within(tile).getByRole('img') as HTMLImageElement;
+    expect(new URL(image.src).searchParams.get('url')).toBe(
+      'https://3kv5vvupx6.ufs.sh/f/en-only.webp'
+    );
+    fireEvent.error(image);
+    expect(within(tile).queryByRole('img')).toBeNull();
+    fireEvent.click(tile);
 
     fireEvent.click(await screen.findByRole('button', { name: /вернуть прежнюю/i }));
 

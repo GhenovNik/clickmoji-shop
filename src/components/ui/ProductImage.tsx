@@ -4,6 +4,7 @@ import { useState } from 'react';
 import Image from 'next/image';
 import { ProductPlaceholder } from '@/components/ui/ProductPlaceholder';
 import { isPersonalPicturePath } from '@/lib/personal-picture-path';
+import { pictureSrc } from '@/lib/picture-src';
 import { cn } from '@/lib/utils';
 
 export type ProductImageProps = {
@@ -86,7 +87,7 @@ function ProductImageLoader({
  * one and it loads, otherwise our own placeholder drawing. No broken image and no font emoji.
  */
 export function ProductImage({ src, ...props }: ProductImageProps) {
-  const url = typeof src === 'string' && src.trim() ? src : null;
+  const url = pictureSrc(src);
   // The last address that has loaded or failed, so the one on the screen.
   const [shown, setShown] = useState<string | null>(null);
   if (!url) {

@@ -4,6 +4,7 @@ import { useState } from 'react';
 import Image from 'next/image';
 import { ShoppingBasket, type LucideIcon } from 'lucide-react';
 import { categoryPicture, isMissingCategoryPicture } from './category-pictures';
+import { pictureSrc } from '@/lib/picture-src';
 import { cn } from '@/lib/utils';
 
 interface CategoryIconProps {
@@ -32,25 +33,19 @@ export function CategoryIcon({
   // Remember the URL that failed rather than a boolean so a new URL retries automatically.
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const [failedPicture, setFailedPicture] = useState<ReturnType<typeof categoryPicture>>();
-  const trimmedUrl = category.imageUrl?.trim() ?? '';
+  const url = category.isCustom ? pictureSrc(category.imageUrl) : null;
 
   const picture = Icon === ShoppingBasket ? categoryPicture(category.nameEn) : undefined;
-  if (
-    category.isCustom &&
-    category.imageUrl &&
-    trimmedUrl &&
-    failedUrl !== trimmedUrl &&
-    !(picture && isMissingCategoryPicture(trimmedUrl))
-  ) {
+  if (url && failedUrl !== url && !(picture && isMissingCategoryPicture(url))) {
     return (
       <Image
-        src={category.imageUrl}
-        key={trimmedUrl}
+        src={url}
+        key={url}
         alt={label}
         width={size}
         height={size}
         loading="lazy"
-        onError={() => setFailedUrl(trimmedUrl)}
+        onError={() => setFailedUrl(url)}
         className={imageClassName}
       />
     );

@@ -17,7 +17,7 @@ import {
 
 const categoryId = 'age1667-browser';
 const group = 'batch-1667#5';
-const pictureUrl = (label: string) => `https://utfs.io/f/age1667-browser-${label}.webp`;
+const pictureUrl = (label: string) => `https://3kv5vvupx6.ufs.sh/f/age1667-browser-${label}.webp`;
 const primary = pictureUrl('primary');
 const english = pictureUrl('english');
 const spanish = pictureUrl('spanish');
@@ -266,7 +266,7 @@ test('admin report, real cell import and shopper image languages on loopback fix
     await page.route('https://**/*', (route) => route.abort());
     const imageMock = (route: Route) =>
       route.fulfill({ path: 'public/icon.svg', contentType: 'image/svg+xml' });
-    await page.route('https://utfs.io/f/age1667-browser-*', imageMock);
+    await page.route('https://3kv5vvupx6.ufs.sh/f/age1667-browser-*', imageMock);
     await page.route('**/_next/image?*', imageMock);
     await page.goto('/admin');
     await page.getByRole('link', { name: 'Языки картинок каталога' }).click();
