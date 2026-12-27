@@ -1,6 +1,7 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { replaceEqualDeep, useQuery } from '@tanstack/react-query';
+import { keepNewest, type OwnProductList } from '@/lib/own-product';
 import { readOwnProducts } from '@/lib/own-product-client';
 import { queryKeys } from '@/lib/query-keys';
 
@@ -19,6 +20,13 @@ export function useOwnProducts() {
       if (read.status !== 'read') throw new OwnProductsReadError(read.status === 'signed-out');
       return { accountId: read.accountId, products: read.products };
     },
+    // Every writer of this list goes through here, a read in the background and the check of a
+    // write alike: a product never goes back to a former version.
+    structuralSharing: (shown, read) =>
+      replaceEqualDeep(
+        shown,
+        keepNewest(shown as OwnProductList | undefined, read as OwnProductList)
+      ),
     staleTime: 0,
     retry: false,
   });

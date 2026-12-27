@@ -4,11 +4,14 @@ import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocale } from 'next-intl';
 import {
+  isFormer,
+  newestVersion,
   normalizeProductName,
   reconcile,
   shownName,
   type OwnProduct,
   type OwnProductChange,
+  type OwnProductList,
 } from '@/lib/own-product';
 import {
   deleteOwnProduct,
@@ -166,6 +169,15 @@ export function useOwnProductEditor({
   const adopt = (product: OwnProduct) => {
     const current = form.current;
     if (!current) return false;
+    // It is on the screen now, so the list holds it too, also after this form is closed.
+    client.setQueryData<OwnProductList>(queryKeys.ownProducts(), (list) =>
+      list?.accountId === accountId
+        ? {
+            accountId,
+            products: list.products.map((one) => (one.id === product.id ? product : one)),
+          }
+        : list
+    );
     const base = {
       name: shownName(product, locale),
       categoryId: product.categoryId,
@@ -181,6 +193,21 @@ export function useOwnProductEditor({
     remember(next);
     update(next);
     return base.name !== current.base.name || base.categoryId !== current.base.categoryId;
+  };
+
+  /**
+   * The newest version of the product of the form that the person has seen: in the form or in the
+   * shown list. Asked at the press; no answer and no read of a former version is believed after it.
+   */
+  const knownVersion = () => {
+    const current = form.current;
+    if (!current) return '';
+    const list = client.getQueryData<OwnProductList>(queryKeys.ownProducts());
+    const shown =
+      list?.accountId === accountId
+        ? list.products.find((one) => one.id === current.productId)
+        : undefined;
+    return newestVersion(current.base.updatedAt, shown?.updatedAt);
   };
 
   const refresh = () => refreshQueryCache(client, changedBy.ownProduct());
@@ -207,7 +234,7 @@ export function useOwnProductEditor({
     setMessage(next);
   };
 
-  async function check(sent: Sent, live: () => boolean) {
+  async function check(sent: Sent, known: string, live: () => boolean) {
     const productId = form.current?.productId;
     if (!productId) return;
     tell({ kind: 'unknown', sent, checking: true }, sent);
@@ -218,8 +245,7 @@ export function useOwnProductEditor({
       accountId,
       productId,
       sent,
-      // A deletion names no version: the one the form has shown stands for it.
-      sent?.updatedAt ?? form.current?.base.updatedAt
+      known
     );
     if (result.kind === 'unknown') return tell({ kind: 'unknown', sent, checking: false }, sent);
     const { products } = result;
@@ -245,7 +271,17 @@ export function useOwnProductEditor({
   }
 
   /** `live` was asked right before: the answer belongs to the form of now. */
-  async function handle(answer: OwnProductAnswer, sent: Sent, live: () => boolean, name?: string) {
+  async function handle(
+    received: OwnProductAnswer,
+    sent: Sent,
+    known: string,
+    live: () => boolean,
+    name?: string
+  ) {
+    // An answer with a version before the known one proves nothing, as one that cannot be read.
+    const former =
+      'product' in received && !!received.product && isFormer(received.product.updatedAt, known);
+    const answer: OwnProductAnswer = former ? { kind: 'reconcile' } : received;
     switch (answer.kind) {
       case 'done':
         return written(answer.product, sent);
@@ -271,7 +307,7 @@ export function useOwnProductEditor({
         // What other screens show may be stale now, whatever the read will tell. The list of the own
         // products is written only by the check: a former version must not replace it.
         refreshOthers();
-        return check(sent, live);
+        return check(sent, known, live);
     }
   }
 
@@ -296,6 +332,7 @@ export function useOwnProductEditor({
       const current = form.current;
       if (!current) return;
       const sent = { change, updatedAt: current.base.updatedAt };
+      const known = knownVersion();
       setMessage(null);
       const answer = await editOwnProduct(accountId, current.productId, {
         ...change,
@@ -303,7 +340,7 @@ export function useOwnProductEditor({
         ...(change.name !== undefined &&
           rejected && { confirmation: { name: change.name, rejected: rejected.map(cardId) } }),
       });
-      if (live()) await handle(answer, sent, live, change.name);
+      if (live()) await handle(answer, sent, known, live, change.name);
     });
 
   /** The fields that differ from what they showed; null when there is nothing to save. */
@@ -337,11 +374,12 @@ export function useOwnProductEditor({
       void run(async (live) => {
         const current = form.current;
         if (!current) return;
+        const known = knownVersion();
         setMessage(null);
         const answer = await deleteOwnProduct(accountId, current.productId);
-        if (live()) await handle(answer, null, live);
+        if (live()) await handle(answer, null, known, live);
       }),
-    checkAgain: (sent: Sent) => void run((live) => check(sent, live)),
+    checkAgain: (sent: Sent) => void run((live) => check(sent, knownVersion(), live)),
   };
 }
 

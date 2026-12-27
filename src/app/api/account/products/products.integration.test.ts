@@ -467,6 +467,10 @@ describe.skipIf(!url)('my products', () => {
       expect(one.status).toBe(409);
       const cards = choiceAnswerSchema.parse(one.body).cards;
       expect(cards.map((card) => card.matchedVariant?.id)).toContain('sour');
+      // The variant the screen names is a row of its own card (FR-16).
+      for (const { matchedVariant, variants } of cards) {
+        if (matchedVariant) expect(variants.map(({ id }) => id)).toContain(matchedVariant.id);
+      }
     });
   });
 
@@ -504,6 +508,7 @@ describe.skipIf(!url)('my products', () => {
       expect(taken.status).toBe(409);
       expect(taken.body).toMatchObject({ code: 'PRODUCT_CHOICE_REQUIRED', canReject: false });
       expect(taken.body.cards.map((card: { id: string }) => card.id)).toEqual(['apple']);
+      expect(taken.body.cards.map((card: { match: string }) => card.match)).toEqual(['exact']);
       const again = await change({
         name: 'Яблоко',
         confirmation: { name: 'Яблоко', rejected: ['apple'] },
@@ -516,6 +521,7 @@ describe.skipIf(!url)('my products', () => {
       const asked = await change({ name: 'Яблок' });
       expect(asked.status).toBe(409);
       expect(asked.body).toMatchObject({ code: 'PRODUCT_CHOICE_REQUIRED', canReject: true });
+      expect(asked.body.cards.map((card: { match: string }) => card.match)).not.toContain('exact');
       const rejected = asked.body.cards.map((card: { id: string }) => card.id);
       const kept = await change({
         name: 'Яблок',

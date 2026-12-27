@@ -285,3 +285,52 @@ describe('a read of a former version', () => {
     expect(reconcile(read(later), 'me', 'p1', null, AFTER).kind).toBe('not-saved');
   });
 });
+
+describe('the status of an answer', () => {
+  it.each([201, 202, 203, 206])('%i with a whole list is not read', async (status) => {
+    for (const products of [[], [product]]) {
+      answering({ accountId: 'me', products }, status);
+      expect(await readOwnProducts()).toEqual({ status: 'unknown' });
+    }
+  });
+
+  it.each(
+    ENVELOPES.filter((one) => one.status === 200 && one.title !== 'GET').flatMap((one) =>
+      [201, 202, 203, 206].map((status) => [one.title, status, one] as const)
+    )
+  )('%s as %i is no success', async (_title, status, { body, run }) => {
+    answering(body, status);
+    expect(await run()).toEqual({ kind: 'reconcile' });
+  });
+});
+
+describe('the cards of a choice', () => {
+  const offered = async (...cards: object[]) => {
+    answering({ ...ENVELOPES[3].body, cards }, 409);
+    return change();
+  };
+  const of = (match: string, id = 'c1') => ({ ...card, id, match });
+
+  it.each([
+    ['exact', 'exact', false],
+    ['words', 'fuzzy', true],
+    ['fuzzy', 'fuzzy', true],
+  ])('%s and %s: may the name be kept is %s', async (first, second, canReject) => {
+    expect(await offered(of(first), of(second, 'c2'))).toMatchObject({
+      kind: 'choice',
+      canReject,
+    });
+  });
+
+  it.each(['words', 'fuzzy'])('exact beside %s is no choice', async (other) => {
+    expect(await offered(of('exact'), of(other, 'c2'))).toEqual({ kind: 'reconcile' });
+  });
+
+  it('takes the found variant from the list of the card, by its id', async () => {
+    const answer = await offered({ ...card, matchedVariant: { id: 'v1', name: 'Другое' } });
+    expect(answer.kind === 'choice' && answer.cards[0].matchedVariant).toEqual(variant);
+    expect(await offered({ ...card, matchedVariant: { id: 'v9' } })).toEqual({
+      kind: 'reconcile',
+    });
+  });
+});

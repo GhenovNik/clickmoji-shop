@@ -60,20 +60,35 @@ export const cardCategorySchema = z.object({
   imageUrl: z.nullable(z.string()),
 });
 
-export const productCardSchema = z.object({
-  ...names,
-  ...pictures,
-  isCustom: z.boolean(),
-  category: cardCategorySchema,
-  variants: z.array(cardVariantSchema),
-  match: z.enum(['exact', 'words', 'fuzzy']),
-  matchedVariant: z.nullable(cardVariantSchema),
-  ofFamily: z.optional(z.literal(true)),
+export const productCardSchema = z
+  .object({
+    ...names,
+    ...pictures,
+    isCustom: z.boolean(),
+    category: cardCategorySchema,
+    variants: z.array(cardVariantSchema),
+    match: z.enum(['exact', 'words', 'fuzzy']),
+    // Only the id is read: the variant itself is the row of the card.
+    matchedVariant: z.nullable(z.object({ id })),
+    ofFamily: z.optional(z.literal(true)),
+  })
+  .check(
+    z.refine(
+      ({ variants, matchedVariant }) =>
+        !matchedVariant || variants.some((variant) => variant.id === matchedVariant.id),
+      'the found variant is not of the card'
+    )
+  );
+
+/** The card as the screen shows it, with the found variant taken from its own list. */
+export const withFoundVariant = (card: z.infer<typeof productCardSchema>) => ({
+  ...card,
+  matchedVariant: card.variants.find((variant) => variant.id === card.matchedVariant?.id) ?? null,
 });
 
 // The compiler keeps the schema and the shared card type together: what passes is a card, and no
 // field of the card, of its category, of a variant or of its classes is left out of the schema.
-type Card = z.infer<typeof productCardSchema>;
+type Card = ReturnType<typeof withFoundVariant>;
 type Holds<T extends true> = T;
 type NoneLeft<T extends never> = [T] extends [never] ? true : false;
 export type CardAgreement = [
@@ -109,8 +124,14 @@ export const choiceAnswerSchema = z.object({
   code: z.literal('PRODUCT_CHOICE_REQUIRED'),
   accountId: id,
   productId: id,
-  cards: z.array(productCardSchema).check(z.minLength(1)),
-  canReject: z.boolean(),
+  // The kind of the cards tells whether they can be turned down: all of the name itself, or none.
+  cards: z.array(productCardSchema).check(
+    z.minLength(1),
+    z.refine(
+      (cards) => new Set(cards.map((card) => card.match === 'exact')).size <= 1,
+      'cards of the name and similar ones together'
+    )
+  ),
 });
 
 export const deletedAnswerSchema = z.object({

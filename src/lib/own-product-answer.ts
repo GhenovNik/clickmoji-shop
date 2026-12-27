@@ -8,6 +8,7 @@ import {
   choiceAnswerSchema,
   deletedAnswerSchema,
   savedAnswerSchema,
+  withFoundVariant,
   type OwnProduct,
 } from '@/lib/own-product-schema';
 import type { ProductCard } from '@/lib/product-card';
@@ -59,5 +60,9 @@ export function provenChoice(
   const answer = choiceAnswerSchema.safeParse(data).data;
   if (sent.edit?.name === undefined || !answer) return null;
   if (!isSent(sent, answer.accountId, answer.productId)) return null;
-  return { cards: answer.cards, canReject: answer.canReject };
+  return {
+    cards: answer.cards.map(withFoundVariant),
+    // «Keep my name» turns down similar cards; a card of the name itself cannot be turned down.
+    canReject: answer.cards.every((card) => card.match !== 'exact'),
+  };
 }

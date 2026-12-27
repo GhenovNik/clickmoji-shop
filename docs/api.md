@@ -155,8 +155,11 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
   that is missing or of another type, `categoryId` beside another `category.id`, or `hasPicture: false` beside a visible
   picture field makes the whole answer unreadable; fields it does not know are dropped. It believes a write only when the
   answer also names the account and the product that were sent and agrees with what was sent; otherwise it reads the list.
-  A product there of a version before the sent one (for a deletion, before the one the form showed) leaves the outcome
-  unknown
+  Only a 200 is a success of a write or a full list. A version before the newest one the person has seen of the product
+  (in the form or in the shown list, at the press) leaves the outcome unknown and replaces nothing. Of the cards of a
+  `409 PRODUCT_CHOICE_REQUIRED` the screen offers to keep the name when no card has `match: exact`, and not when all do;
+  both kinds together, or a `matchedVariant.id` that is not in `variants` of its card, are unreadable. It does not read
+  `canReject` there
 
 ### `DELETE /api/account/products/:productId`
 

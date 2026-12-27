@@ -75,7 +75,8 @@ export async function readOwnProducts(): Promise<OwnProductsRead | { status: 'si
   try {
     const response = await fetch('/api/account/products', { cache: 'no-store' });
     if (response.status === 401) return { status: 'signed-out' };
-    if (!response.ok) return { status: 'unknown' };
+    // Only a 200 is the full list: another 2xx does not prove that a product is gone.
+    if (response.status !== 200) return { status: 'unknown' };
     const read = listAnswerSchema.safeParse(await response.json()).data;
     return read ? { status: 'read', ...read } : { status: 'unknown' };
   } catch {

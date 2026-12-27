@@ -264,7 +264,8 @@ describe('a change', () => {
           error: 'x',
           accountId: 'u1',
           productId: 'p1',
-          cards: [card],
+          // The screen reads the kind of the card; `canReject` of the server says the same.
+          cards: [{ ...card, match: can ? 'words' : 'exact' }],
           canReject: can,
         },
         409
@@ -1026,4 +1027,284 @@ describe('a read that cannot be believed', () => {
       expect(sent).toHaveLength(1);
     }
   );
+});
+
+// FR-16, the closed list: the status of an answer, the newest version the person has seen, and what
+// the cards say. V1 is the version of the form, V2 and V3 are later ones.
+describe('the closed list of FR-16', () => {
+  const V2 = LATER;
+  const V3 = '2026-12-03T10:00:00.000Z';
+  const listOf =
+    (name: string, updatedAt: string, status = 200) =>
+    () =>
+      Response.json(
+        {
+          accountId: 'u1',
+          products: [product('p1', name, { hasPicture: true, updatedAt })],
+        },
+        { status }
+      );
+  const v1 = listOf('Kombucha', VERSION);
+  const v2 = listOf('New tea', V2);
+  /** A write whose answer is lost; the reads after it give `next`. */
+  const lostThen = (next: Answer) => () => {
+    reads = next;
+    return lost();
+  };
+
+  /** The list is read in the background, as on a return to the window. */
+  async function refetch(next: Answer) {
+    reads = next;
+    const before = listReads();
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await waitFor(() => expect(listReads()).toBeGreaterThan(before));
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    focusManager.setFocused(undefined);
+  }
+
+  async function open1() {
+    stored = [product('p1', 'Kombucha', { hasPicture: true })];
+    await openProduct();
+    rename('Tea');
+  }
+  const save = () => press(texts.save);
+  const removePicture = () => {
+    press(texts.removePicture);
+    press(texts.removePicture);
+  };
+  const remove = () => {
+    press(texts.delete);
+    press(texts.delete);
+  };
+  const PRESSES = [
+    ['an edit', save, texts.unknownSave],
+    ['«Remove the picture»', removePicture, texts.unknownSave],
+    ['a deletion', remove, texts.unknownDelete],
+  ] as const;
+
+  /** What the person typed stands, and the list behind the form holds `row`. */
+  async function keeps(row: string, typed = 'Tea', base = VERSION) {
+    expect(readDraft()).toMatchObject({ name: typed, base: { updatedAt: base } });
+    if (!screen.queryByLabelText(texts.nameLabel)) press(messages.en.common.cancel);
+    expect(nameField().value).toBe(typed);
+    press(messages.en.common.cancel);
+    expect(await screen.findByRole('button', { name: new RegExp(`^${row}`) })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Kombucha/ })).toBeNull();
+  }
+
+  it('a deletion, then V2, then V1: unknown, V2 shown, the draft whole', async () => {
+    writes = [lostThen(v2), lostThen(v1)];
+    await open1();
+    remove();
+    expect(await screen.findByText(texts.notDeleted)).toBeTruthy();
+    expect(screen.getByText('New tea')).toBeTruthy();
+    press(texts.delete);
+    expect(await screen.findByText(texts.unknownDelete)).toBeTruthy();
+    expect(screen.queryByText(texts.notDeleted)).toBeNull();
+    expect(screen.getByText('New tea')).toBeTruthy();
+    expect(sent.map((one) => one.method)).toEqual(['DELETE', 'DELETE']);
+    await keeps('New tea');
+  });
+
+  it.each([
+    ['an edit', save],
+    ['«Remove the picture»', removePicture],
+  ])('%s twice, V2 then V1: unknown, the typed text whole', async (_title, write) => {
+    writes = [lostThen(v2), lostThen(v1)];
+    await open1();
+    write();
+    expect(await screen.findByText(texts.conflict)).toBeTruthy();
+    write();
+    expect(await screen.findByText(texts.unknownSave)).toBeTruthy();
+    expect(sent.map((one) => one.body.updatedAt)).toEqual([VERSION, V2]);
+    await keeps('New tea', 'Tea', V2);
+  });
+
+  it('an edit after a check that showed V2 sends the version of the form, and V1 is unknown', async () => {
+    writes = [lostThen(v2), lostThen(v1)];
+    await open1();
+    remove();
+    await screen.findByText(texts.notDeleted);
+    press(messages.en.common.cancel);
+    save();
+    expect(await screen.findByText(texts.unknownSave)).toBeTruthy();
+    expect(sent[1].body.updatedAt).toBe(VERSION);
+    expect(sent).toHaveLength(2);
+    await keeps('New tea');
+  });
+
+  it('a conflict that showed V2 counts after the form is closed and the list is not read', async () => {
+    writes = [
+      () => {
+        reads = lost;
+        return changed({ product: product('p1', 'New tea', { updatedAt: V2 }) })();
+      },
+      lostThen(v1),
+    ];
+    await open1();
+    save();
+    await screen.findByText(texts.conflict);
+    press(messages.en.common.cancel);
+    fireEvent.click(await screen.findByRole('button', { name: /^New tea/ }));
+    remove();
+    expect(await screen.findByText(texts.unknownDelete)).toBeTruthy();
+  });
+
+  it.each(PRESSES)(
+    'V2 read in the background, then %s and a check that reads V1: unknown',
+    async (_title, write, unknown) => {
+      writes = [lostThen(v1)];
+      await open1();
+      await refetch(v2);
+      write();
+      expect(await screen.findByText(unknown)).toBeTruthy();
+      expect(screen.queryByText(texts.notSaved)).toBeNull();
+      expect(screen.queryByText(texts.notDeleted)).toBeNull();
+      expect(sent).toHaveLength(1);
+      if (sent[0].method === 'PATCH') expect(sent[0].body.updatedAt).toBe(VERSION);
+      await keeps('New tea');
+    }
+  );
+
+  it('a check that showed V2, then V1 read in the background: the list stays at V2', async () => {
+    writes = [lostThen(v2)];
+    await open1();
+    remove();
+    await screen.findByText(texts.notDeleted);
+    await refetch(v1);
+    expect(screen.getByText('New tea')).toBeTruthy();
+    expect(sent).toHaveLength(1);
+    await keeps('New tea');
+  });
+
+  it('V2 read while the check of V1 is under way: V1 does not replace it', async () => {
+    const late = held();
+    writes = [lostThen(late.answer)];
+    await open1();
+    save();
+    await waitFor(() => expect(listReads()).toBe(2));
+    await refetch(v2);
+    await late.release(v1);
+    // The boundary was taken at the press, so this check still answers by the table.
+    expect(await screen.findByText(texts.notSaved)).toBeTruthy();
+    expect(sent).toHaveLength(1);
+    // The next press knows V2: the same former read proves nothing now.
+    writes = [lostThen(v1)];
+    save();
+    expect(await screen.findByText(texts.unknownSave)).toBeTruthy();
+    await keeps('New tea');
+  });
+
+  it.each([
+    ['200', 200, { accountId: 'u1', product: patched() }],
+    ['409 changed', 409, null],
+  ])(
+    'PATCH %s with a version before the one in the list: the list is read',
+    async (_title, status, body) => {
+      writes = [
+        () => {
+          reads = v1;
+          return body
+            ? Response.json(body, { status })
+            : changed({ product: patched({ name: 'Sauerkraut' }) })();
+        },
+      ];
+      await open1();
+      await refetch(listOf('New tea', V3));
+      save();
+      expect(await screen.findByText(texts.unknownSave)).toBeTruthy();
+      expect(screen.queryByText(texts.saved)).toBeNull();
+      expect(screen.queryByText(texts.conflict)).toBeNull();
+      await keeps('New tea');
+    }
+  );
+
+  const empty206: Answer = () => Response.json({ accountId: 'u1', products: [] }, { status: 206 });
+  const partial: [string, Answer][] = [
+    ['an empty', empty206],
+    ['a non-empty', listOf('Sauerkraut', V3, 206)],
+  ];
+
+  describe.each(partial)('a 206 with %s list', (_title, answer) => {
+    it.each(PRESSES)('after %s leaves the outcome unknown', async (_what, write, unknown) => {
+      writes = [lostThen(answer)];
+      await open1();
+      write();
+      expect(await screen.findByText(unknown)).toBeTruthy();
+      expect(screen.queryByText(texts.gone)).toBeNull();
+      expect(screen.queryByText(texts.deleted)).toBeNull();
+      expect(sent).toHaveLength(1);
+      expect(readDraft()).toMatchObject({ name: 'Tea', base: { updatedAt: VERSION } });
+      if (!screen.queryByLabelText(texts.nameLabel)) press(messages.en.common.cancel);
+      expect(nameField().value).toBe('Tea');
+      press(messages.en.common.cancel);
+      expect(await screen.findByRole('button', { name: /^Kombucha/ })).toBeTruthy();
+    });
+
+    it('is no list to show', async () => {
+      reads = answer;
+      await openList();
+      expect(await findButton(messages.en.common.loadState.retry)).toBeTruthy();
+      expect(screen.queryByText(texts.empty)).toBeNull();
+      expect(screen.queryByRole('list', { name: texts.title })).toBeNull();
+    });
+  });
+
+  const variant = (id: string, name: string) => ({
+    id,
+    name,
+    nameEn: name,
+    nameEs: null,
+    imageUrl: null,
+    imageTextLocale: null,
+    localizedImages: null,
+    isOwn: false,
+  });
+  const offered = (cards: object[]) => async () => {
+    writes = [choice({ cards })];
+    await open1();
+    save();
+  };
+  const two = (first: string, second: string) => [
+    { ...similar, match: first },
+    { ...similar, id: 'pear', name: 'Груша', nameEn: 'Pear', match: second },
+  ];
+
+  it.each([
+    ['all of the name itself', two('exact', 'exact'), false],
+    ['all similar', two('words', 'fuzzy'), true],
+  ])('cards %s: «Keep my name» follows them', async (_title, cards, button_) => {
+    await offered(cards)();
+    expect(await screen.findByRole('list', { name: texts.cards })).toBeTruthy();
+    expect(!!screen.queryByRole('button', { name: texts.keepMine })).toBe(button_);
+  });
+
+  it.each([
+    ['cards of the name and similar ones together', two('exact', 'fuzzy')],
+    [
+      'a found variant that is not of its card',
+      [{ ...similar, variants: [variant('v1', 'Gala')], matchedVariant: { id: 'v2' } }],
+    ],
+  ])('%s: the list is read', async (_title, cards) => {
+    await offered(cards)();
+    expect(await screen.findByText(texts.notSaved)).toBeTruthy();
+    expect(screen.queryByRole('list', { name: texts.cards })).toBeNull();
+    expect(sent).toHaveLength(1);
+  });
+
+  it('shows the found variant as the list of its card has it', async () => {
+    await offered([
+      {
+        ...similar,
+        variants: [variant('v1', 'Gala')],
+        matchedVariant: variant('v1', 'Fuji'),
+      },
+    ])();
+    const cards = await screen.findByRole('list', { name: texts.cards });
+    expect(cards.textContent).toContain('Gala');
+    expect(cards.textContent).not.toContain('Fuji');
+  });
 });

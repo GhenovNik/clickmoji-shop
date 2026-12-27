@@ -70,17 +70,40 @@ export type Reconciliation =
   /** Somebody else has changed it: both values are shown. */
   | { kind: 'conflict'; product: OwnProduct; products: OwnProduct[] };
 
+/** The own products of one account, as the list holds them. */
+export type OwnProductList = { accountId: string; products: OwnProduct[] };
+
+/** FR-16: a version before the known one proves nothing and replaces nothing. */
+export const isFormer = (version: string, known: string) => Date.parse(version) < Date.parse(known);
+
+export const newestVersion = (version: string, other: string = version) =>
+  isFormer(version, other) ? other : version;
+
+/** A read of the list, where no product goes back behind the version that is shown. */
+export function keepNewest(
+  shown: OwnProductList | undefined,
+  read: OwnProductList
+): OwnProductList {
+  if (shown?.accountId !== read.accountId) return read;
+  const known = new Map(shown.products.map((one) => [one.id, one]));
+  const products = read.products.map((one) => {
+    const before = known.get(one.id);
+    return before && isFormer(one.updatedAt, before.updatedAt) ? before : one;
+  });
+  return { accountId: read.accountId, products };
+}
+
 /**
  * The one table of FR-16, for a change, for the removal of a picture and for a deletion. `sent` is
- * what the write tried to change, with the version it named; a deletion sends nothing and gives the
- * version the form has shown. A product of an earlier version is no present one.
+ * what the write tried to change, with the version it named; a deletion sends nothing. `known` is
+ * the newest version the person has seen: a product of an earlier one is no present one.
  */
 export function reconcile(
   read: OwnProductsRead,
   accountId: string,
   productId: string,
   sent: { change: OwnProductChange; updatedAt: string } | null,
-  shownVersion = sent?.updatedAt
+  known = sent?.updatedAt
 ): Reconciliation {
   if (read.status !== 'read') return { kind: 'unknown' };
   const { products } = read;
@@ -89,9 +112,7 @@ export function reconcile(
   }
   const product = products.find((one) => one.id === productId);
   if (!product) return { kind: 'gone', products };
-  if (shownVersion && Date.parse(product.updatedAt) < Date.parse(shownVersion)) {
-    return { kind: 'unknown' };
-  }
+  if (known && isFormer(product.updatedAt, known)) return { kind: 'unknown' };
   // A deletion that left the product there has not happened, whatever its version is now.
   if (!sent) return { kind: 'not-saved', product, products };
   if (hasEveryValue(product, sent.change)) return { kind: 'saved', product, products };
