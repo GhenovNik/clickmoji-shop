@@ -1,6 +1,7 @@
 import type { Locale } from '@/i18n/config';
 import { localizedName } from '@/lib/catalog-name';
 import type { OwnProduct } from '@/lib/own-product-schema';
+import { personalPicturePath } from '@/lib/personal-picture-path';
 
 // A person's own product (AGE-2090) as the server answers it and the screen shows it, and the rules
 // that both sides have to agree on. Safe for the browser: no database here.
@@ -42,17 +43,26 @@ export const shownName = (
   locale: string
 ) => localizedName(product, locale as Locale);
 
-/** What one press of «Save» or «Remove the picture» sends, besides the version. */
-export type OwnProductChange = { name?: string; categoryId?: string; removeImage?: true };
+/**
+ * What one press of «Save», «Remove the picture» or «Put the picture» sends, besides the version.
+ * A `pictureToken` comes alone.
+ */
+export type OwnProductChange = {
+  name?: string;
+  categoryId?: string;
+  removeImage?: true;
+  pictureToken?: string;
+};
 
 /** Whether the product already has every value that was sent. */
 export const hasEveryValue = (
   product: OwnProduct,
-  { name, categoryId, removeImage }: OwnProductChange
+  { name, categoryId, removeImage, pictureToken }: OwnProductChange
 ) =>
   (name === undefined || nameIsAlready(product, name)) &&
   (categoryId === undefined || product.categoryId === categoryId) &&
-  (!removeImage || !product.hasPicture);
+  (!removeImage || !product.hasPicture) &&
+  (pictureToken === undefined || product.imageUrl === personalPicturePath(pictureToken));
 
 /** What a read of the list told after a write whose outcome is not known (FR-16). */
 export type OwnProductsRead =

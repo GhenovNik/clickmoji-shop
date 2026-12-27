@@ -5,17 +5,13 @@
 import * as z from 'zod/mini';
 import { hasNoVisiblePicture } from '@/lib/own-product';
 import type { ProductCard } from '@/lib/product-card';
+import { isServerDate } from '@/lib/server-date';
 
 /** A JSON column: the server answers whatever it holds, so only its presence can be asked. */
 const storedJson = z.custom<unknown>((value) => value !== undefined);
 
 /** A version as the server writes it, so that two of them can be compared. */
-const version = z.string().check(
-  z.refine((value) => {
-    const time = Date.parse(value);
-    return !Number.isNaN(time) && new Date(time).toISOString() === value;
-  })
-);
+const version = z.string().check(z.refine(isServerDate));
 
 const id = z.string().check(z.minLength(1));
 const names = { id, name: z.string(), nameEn: z.string(), nameEs: z.nullable(z.string()) };

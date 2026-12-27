@@ -149,6 +149,16 @@
     "signedOut": "Your sign-in has expired. Sign in again; what you typed stays.",
     "signIn": "Sign in",
     "again": "Try again",
-    "retryIn": "Try again in {minutes} min."
+    "retryIn": "Try again in {minutes} min.",
+    "replacePicture": "Replace the picture",
+    "createPicture": "Create a picture",
+    "pictureNewTitle": "New picture",
+    "replaceTitle": "Replace the picture?",
+    "replaceText": "The old picture will be replaced. It cannot be brought back in the app.",
+    "pictureSet": "Picture set",
+    "notPut": "The picture was not set. Try again.",
+    "unknownPicture": "We do not know whether the picture was set.",
+    "pictureConflict": "The product was changed in another tab. Look at both pictures and press again.",
+    "pairChanged": "The product or the picture has changed. Look again and confirm."
   }
 }

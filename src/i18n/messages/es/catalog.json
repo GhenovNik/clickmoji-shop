@@ -166,6 +166,7 @@
     "check": "Comprobar de nuevo",
     "changeOrRetry": "Cambiar o repetir",
     "lastUnknown": "No se sabe cómo terminó el último intento. Repetir sin cambios no gastará un segundo intento. Si cambias el nombre, la pista o la categoría, o vuelves a elegir la foto, puede gastarse otro.",
+    "lastUnknownElsewhere": "No se sabe cómo terminó el último intento, hecho para otro producto. Una imagen nueva aquí gasta un intento más.",
     "ready": "La imagen está lista.",
     "resultAlt": "Imagen nueva",
     "resultNameLabel": "Nombre",
@@ -187,6 +188,11 @@
       "save_unconfirmed": "No llegó respuesta, así que no se sabe si el producto se guardó. Pulsa «Guardar» otra vez: no se creará un segundo producto.",
       "signed_out": "Has cerrado sesión. Vuelve a iniciar sesión para continuar.",
       "personal_draft_replaced": "Una imagen más reciente ha sustituido a esta."
-    }
+    },
+    "put": "Poner la imagen",
+    "putting": "Poniendo…",
+    "currentPicture": "Actual",
+    "newPicture": "Nueva",
+    "drawnFrom": "Dibujada a partir del nombre «{name}»"
   }
 }

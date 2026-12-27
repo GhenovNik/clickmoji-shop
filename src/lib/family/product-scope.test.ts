@@ -111,7 +111,7 @@ const ALLOWED: Record<string, Reasons> = {
     'sql product_variants': [2, 'locks: of the table, and of the variants of that product'],
     'product.findMany': [1, 'own products by `ownProductWhere`: the owner, and no family'],
     'product.findFirst': [2, 'one product by `ownProductWhere`: the owner, and no family'],
-    'product.update': [3, 'the product that the same transaction has found by `ownProductWhere`'],
+    'product.update': [4, 'the product that the same transaction has found by `ownProductWhere`'],
     'product.delete': [1, 'the product that the same transaction has found by `ownProductWhere`'],
     'productVariant.findMany': [1, 'the variants of that product'],
     'productVariant.deleteMany': [1, 'own variants of that product by their ids'],
@@ -129,6 +129,9 @@ const ALLOWED: Record<string, Reasons> = {
   },
   'src/lib/personal-picture-rows.ts': {
     'sql products': [1, '"createdById" is one of the people; a family product has none'],
+  },
+  'src/lib/services/personal-emoji-request.ts': {
+    'product.count': [1, 'one product by `ownProductWhere`: the owner, and no family'],
   },
   'src/lib/services/product-creation.ts': { 'product.create': [1, CREATES] },
   'src/lib/services/product-search.ts': { 'product.findMany': [1, BY_ID] },

@@ -6,13 +6,15 @@ import {
   nameIsAlready,
   type OwnProduct,
 } from '@/lib/own-product';
-import { isPersonalPicturePath } from '@/lib/personal-picture-path';
+import { lockDraft, markSaved, moveDraft } from '@/lib/personal-emoji';
+import { isPersonalPicturePath, personalPicturePath } from '@/lib/personal-picture-path';
 import { prisma } from '@/lib/prisma';
 import type { ProductCard } from '@/lib/product-card';
 import type { Confirmation } from '@/lib/product-choice';
 import { keepSnapshotVariant, visibleVariantProductIds } from '@/lib/product-visibility';
 import { isLockRefusal } from '@/lib/services/own-variants';
 import { countSave, HourlyLimitReached } from '@/lib/services/own-product-limit';
+import { savedPicture } from '@/lib/services/pending-emoji-request';
 import { decideByName, lockProductCreation } from '@/lib/services/product-creation';
 
 // «My products» (AGE-2090): a person reads, renames, moves to another category, clears the picture
@@ -80,11 +82,13 @@ export type EditRequest = {
   name?: string;
   categoryId?: string;
   removeImage?: true;
+  /** The draft to put on the product; it comes alone. */
+  pictureToken?: string;
   confirmation?: Confirmation;
   locale: Locale;
 };
 
-type Write = { name: boolean; category: boolean; picture: boolean };
+type Write = { name: boolean; category: boolean; picture: boolean; replacement?: string };
 
 export type EditDecision =
   | { status: 'not-found' }
@@ -100,14 +104,15 @@ export type EditDecision =
  * statements of its own: whatever changed meanwhile decides again.
  */
 export async function decideEdit(edit: EditRequest, db: Tx = prisma): Promise<EditDecision> {
-  const { userId, productId, name, categoryId, removeImage, confirmation, locale } = edit;
+  const { userId, productId, name, categoryId, removeImage, pictureToken } = edit;
+  const { confirmation, locale } = edit;
   const row = await db.product.findFirst({
     where: { id: productId, ...ownProductWhere(userId) },
     select: ROW,
   });
   if (!row) return { status: 'not-found' };
   const product = view(row);
-  if (hasEveryValue(product, { name, categoryId, removeImage })) {
+  if (hasEveryValue(product, { name, categoryId, removeImage, pictureToken })) {
     return { status: 'same', product };
   }
   if (row.updatedAt.getTime() !== edit.updatedAt.getTime()) return { status: 'changed', product };
@@ -116,6 +121,9 @@ export async function decideEdit(edit: EditRequest, db: Tx = prisma): Promise<Ed
     name: name !== undefined && !nameIsAlready(product, name),
     category: categoryId !== undefined && categoryId !== product.categoryId,
     picture: Boolean(removeImage) && product.hasPicture,
+    // Whether the draft may be used is asked only under its locks, in `saveEdit`: a look without
+    // them would take the draft that a twin of this request has just put for a gone one.
+    replacement: pictureToken,
   };
   if (write.category) {
     // Locked, so that the category cannot go between this look and the write.
@@ -167,6 +175,32 @@ async function clearPicture(tx: Tx, productId: string, version: Date) {
   });
 }
 
+/**
+ * The former personal picture goes, the draft takes its place under its own token, and a former
+ * picture of the storage is left there (FR-19). The draft is locked by the caller.
+ */
+async function replacePicture(
+  tx: Tx,
+  productId: string,
+  draft: { token: string; attemptId: string },
+  version: Date
+) {
+  await tx.personalEmoji.deleteMany({ where: { productId } });
+  await moveDraft(tx, draft.token, productId);
+  const row = await tx.product.update({
+    where: { id: productId },
+    data: {
+      ...savedPicture(personalPicturePath(draft.token)),
+      imageUrlEn: null,
+      localizedImages: Prisma.DbNull,
+      updatedAt: nextVersion(version),
+    },
+    select: ROW,
+  });
+  await markSaved(tx, draft.token, draft.attemptId);
+  return row;
+}
+
 const ATTEMPTS = 3;
 
 /** The list changed between the lock of the lists and the lock of the product: start again. */
@@ -187,6 +221,8 @@ export class UnknownOutcomeError extends Error {
 export type EditOutcome =
   | Exclude<EditDecision, { status: 'write' }>
   | { status: 'no-account' }
+  /** The draft of the token cannot be put: nothing is written. */
+  | { status: 'picture-unavailable'; reason: 'expired' | 'replaced' | 'gone' }
   | { status: 'limit'; resetAt: number }
   | { status: 'saved'; product: OwnProduct };
 
@@ -247,6 +283,17 @@ export async function saveEdit(edit: EditRequest): Promise<EditOutcome> {
         const { write } = decision;
         let version = decision.version;
         let row: Row | null = null;
+        // An empty token is a token too: it is no draft of anybody.
+        if (write.replacement !== undefined) {
+          const token = write.replacement;
+          const draft = await lockDraft(tx, userId, token);
+          if (draft.state !== 'ready') {
+            const reason =
+              draft.state === 'expired' || draft.state === 'replaced' ? draft.state : 'gone';
+            return { status: 'picture-unavailable', reason };
+          }
+          row = await replacePicture(tx, productId, { token, attemptId: draft.attemptId }, version);
+        }
         if (write.picture) {
           row = await clearPicture(tx, productId, version);
           version = row.updatedAt;

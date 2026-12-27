@@ -1,5 +1,7 @@
-import { isPersonalPicturePath } from '@/lib/personal-picture-path';
+import type { AiUsedUpCode } from '@/lib/ai-refusal';
+import { personalPicturePath } from '@/lib/personal-picture-path';
 import type { ProductCard } from '@/lib/product-card';
+import { isServerDate } from '@/lib/server-date';
 
 // The browser's side of the routes of personal pictures (AGE-2098, docs/api.md). It sends and it reads
 // answers; what to do with them is decided in src/store/personalPicture.ts. An answer that is not
@@ -35,6 +37,8 @@ export type Problem = {
   until?: string;
   cards?: ProductCard[];
   canReject?: boolean;
+  /** The product of the press that was refused. */
+  productId?: string;
 };
 
 export type PressData = {
@@ -44,6 +48,8 @@ export type PressData = {
   name: string;
   hint: string;
   photo: Blob | null;
+  /** The own product whose picture this press is for; part of its data as the name is (AGE-2090). */
+  productId?: string;
 };
 
 export type PressAnswer =
@@ -87,6 +93,7 @@ const REFUSALS = new Set([
   'ai_unavailable',
   'personal_refused_by_rules',
   'personal_no_picture',
+  'personal_product_gone',
 ]);
 
 const SAVE_REFUSALS = new Set([
@@ -105,6 +112,24 @@ type Body = Record<string, unknown>;
 
 const isObject = (value: unknown): value is Body =>
   !!value && typeof value === 'object' && !Array.isArray(value);
+
+/** 32 random bytes in base64url, as the server makes a token (src/lib/image-ai-account.ts). */
+const TOKEN = /^[A-Za-z0-9_-]{43}$/;
+
+const USED_UP = new Set<unknown>([
+  'ai_month_used_up',
+  'personal_share_used_up',
+  'personal_attempts_used_up',
+] satisfies AiUsedUpCode[]);
+
+const isCount = (value: unknown): value is number => Number.isInteger(value) && Number(value) >= 0;
+
+/** The numbers of the month, only when they can be true: otherwise no number is said. */
+function readAttempts(value: unknown): PictureInfo['attempts'] {
+  if (!isObject(value)) return null;
+  const { limit, left } = value;
+  return isCount(limit) && isCount(left) && left <= limit ? { limit, left } : null;
+}
 
 /** `offline`: no answer came. `null`: an answer that is not one of ours. */
 async function exchange(
@@ -132,19 +157,44 @@ const isSignedOut = (status: number, body: Body) =>
 function readDraft(value: unknown): PictureDraft | null {
   if (!isObject(value)) return null;
   const { token, imageUrl, name, source, expiresAt } = value;
+  // The picture of the address is shown and the token is put, so they have to be of one draft. The
+  // time is not compared with the clock of the browser: the server says when a draft has expired.
   if (
     typeof token !== 'string' ||
-    !isPersonalPicturePath(imageUrl) ||
+    !TOKEN.test(token) ||
+    imageUrl !== personalPicturePath(token) ||
     typeof name !== 'string' ||
     (source !== 'text' && source !== 'photo') ||
-    typeof expiresAt !== 'string'
+    typeof expiresAt !== 'string' ||
+    !isServerDate(expiresAt)
   ) {
     return null;
   }
   return { token, imageUrl, name, source, expiresAt };
 }
 
-const readCards = (body: Body) => (Array.isArray(body.cards) ? (body.cards as ProductCard[]) : []);
+const isName = (value: unknown) =>
+  value === undefined || value === null || typeof value === 'string';
+
+/** What a list reads of a product, a variant or a category to name it. */
+const isNamed = (value: unknown): value is Body =>
+  isObject(value) && typeof value.name === 'string' && isName(value.nameEn) && isName(value.nameEs);
+
+const hasId = (value: unknown): value is Body =>
+  isNamed(value) && typeof value.id === 'string' && !!value.id;
+
+const isCard = (card: unknown) =>
+  hasId(card) &&
+  isNamed(card.category) &&
+  (card.imageUrl === null || typeof card.imageUrl === 'string') &&
+  (card.matchedVariant === null || hasId(card.matchedVariant));
+
+/**
+ * The cards of a refusal, all or none: "save anyway" turns down the ones that are shown, so a part of
+ * them must not stand for the whole.
+ */
+const readCards = ({ cards }: Body) =>
+  Array.isArray(cards) && cards.every(isCard) ? (cards as ProductCard[]) : [];
 
 /** `GET /api/personal-emoji`; `offline` when no answer came, null when it could not be read. */
 export async function fetchInfo(): Promise<PictureInfo | 'signed_out' | 'offline' | null> {
@@ -160,13 +210,10 @@ export async function fetchInfo(): Promise<PictureInfo | 'signed_out' | 'offline
   return {
     enabled: body.enabled,
     draft,
-    attempts:
-      isObject(attempts) && typeof attempts.limit === 'number' && typeof attempts.left === 'number'
-        ? { limit: attempts.limit, left: attempts.left }
-        : null,
+    attempts: readAttempts(attempts),
     usedUp:
-      isObject(usedUp) && typeof usedUp.code === 'string' && typeof usedUp.until === 'string'
-        ? { code: usedUp.code, until: usedUp.until }
+      isObject(usedUp) && USED_UP.has(usedUp.code) && typeof usedUp.until === 'string'
+        ? { code: usedUp.code as AiUsedUpCode, until: usedUp.until }
         : null,
   };
 }
@@ -177,6 +224,7 @@ export function pressForm(data: PressData): FormData {
   form.set('id', data.id);
   form.set('form', data.form);
   form.set('categoryId', data.categoryId);
+  if (data.productId !== undefined) form.set('productId', data.productId);
   if (data.form === 'text') {
     form.set('name', data.name);
   } else {
@@ -261,7 +309,7 @@ export async function sendSave(save: {
   if (isSignedOut(status, body)) return { kind: 'signed_out' };
   const { product, code } = body;
   if (status === 200) {
-    return isObject(product) && typeof product.id === 'string' && typeof product.name === 'string'
+    return hasId(product)
       ? { kind: 'saved', product: product as Extract<SaveAnswer, { kind: 'saved' }>['product'] }
       : { kind: 'lost' };
   }

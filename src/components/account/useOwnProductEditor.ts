@@ -27,13 +27,22 @@ import {
   type FormInstance,
   type OwnProductDraft,
 } from '@/lib/own-product-draft';
+import { usePersonalPicture } from '@/store/personalPicture';
 import { cardId, type ProductCard } from '@/lib/product-card';
 import { changedBy, queryKeys } from '@/lib/query-keys';
 import { refreshQueryCache } from '@/lib/refresh-query-cache';
 
+/**
+ * The pair that a confirmation speaks of (FR-25): the version of the product with the picture that
+ * was shown as the old one, and the token of the new one. A press sends exactly these.
+ */
+export type ShownPair = { accountId: string; version: string; token: string };
+
 /** The form of one product: what stands in its fields and what they showed before the typing. */
 export type Editing = Omit<OwnProductDraft, 'accountId' | 'instance'> & {
   confirm: 'picture' | 'delete' | null;
+  /** The screen of a new picture, when it is open, with its confirmation. */
+  drawing: { confirm: ShownPair | null } | null;
 };
 
 type Sent = { change: OwnProductChange; updatedAt: string } | null;
@@ -45,10 +54,15 @@ export type EditorMessage =
   | { kind: 'choice'; name: string; cards: ProductCard[]; canReject: boolean }
   /** Somebody else has changed the product: the present values stand beside the typed ones. */
   | { kind: 'conflict'; product: OwnProduct }
-  | { kind: 'not-saved'; deletion: boolean }
+  | { kind: 'not-saved'; deletion: boolean; picture: boolean }
   /** Nobody knows whether it was written. `checking` while the list is read. */
   | { kind: 'unknown'; sent: Sent; checking: boolean }
-  | { kind: 'picture-removed' };
+  | { kind: 'picture-removed' }
+  | { kind: 'picture-put' }
+  /** The draft cannot be put any more; the server says why. */
+  | { kind: 'no-picture'; message: string }
+  /** What was shown to confirm has changed, so it was not sent. */
+  | { kind: 'pair-changed' };
 
 /** How a form was left, for the list to tell. */
 export type Left = { notice: 'saved' | 'deleted' | 'gone' | null; productId: string };
@@ -68,7 +82,7 @@ export function useOwnProductEditor({
   const [editing, setEditing] = useState<Editing | null>(() => {
     if (!draft) return null;
     const { productId, name, categoryId, base } = draft;
-    return { productId, name, categoryId, base, confirm: null };
+    return { productId, name, categoryId, base, confirm: null, drawing: null };
   });
   const [message, setMessage] = useState<EditorMessage | null>(null);
   const [busy, setBusy] = useState(false);
@@ -131,6 +145,7 @@ export function useOwnProductEditor({
       categoryId,
       base: { name, categoryId, updatedAt },
       confirm: null,
+      drawing: null,
     });
   };
 
@@ -160,6 +175,27 @@ export function useOwnProductEditor({
     if (!form.current || pending.current) return;
     setMessage(null);
     update({ ...form.current, confirm });
+  };
+
+  /** Opens or leaves the screen of a new picture; nothing is sent. */
+  const draw = (open: boolean) => {
+    if (!form.current || pending.current) return;
+    setMessage(null);
+    update({ ...form.current, drawing: open ? { confirm: null } : null });
+  };
+
+  /** Asks before an old picture gives way, or closes the question. */
+  const confirmPicture = (pair: ShownPair | null) => {
+    if (!form.current?.drawing || pending.current) return;
+    setMessage(null);
+    update({ ...form.current, drawing: { confirm: pair } });
+  };
+
+  /** The shown pair is not the one of the question any more: it has to be asked again. */
+  const dropConfirmation = () => {
+    if (!form.current?.drawing?.confirm || pending.current) return;
+    update({ ...form.current, drawing: { confirm: null } });
+    setMessage({ kind: 'pair-changed' });
   };
 
   /**
@@ -222,16 +258,32 @@ export function useOwnProductEditor({
   const written = (product: OwnProduct | null, sent: Sent) => {
     refresh();
     if (!sent) return leave('deleted');
-    if (!sent.change.removeImage || !product) return leave('saved');
+    const { removeImage, pictureToken } = sent.change;
+    if ((!removeImage && pictureToken === undefined) || !product) return leave('saved');
     const changed = adopt(product);
-    if (form.current) update({ ...form.current, confirm: null });
-    setMessage(changed ? { kind: 'conflict', product } : { kind: 'picture-removed' });
+    if (form.current) update({ ...form.current, confirm: null, drawing: null });
+    if (pictureToken !== undefined) {
+      const { forgetDraft, load } = usePersonalPicture.getState();
+      forgetDraft(pictureToken);
+      // What is left of the month is read anew.
+      void load();
+    }
+    const done = pictureToken === undefined ? 'picture-removed' : 'picture-put';
+    setMessage(changed ? { kind: 'conflict', product } : { kind: done });
   };
 
   /** A message about a change stands by the fields, one about a deletion under its question. */
   const tell = (next: EditorMessage, sent: Sent) => {
     if (sent && form.current?.confirm) update({ ...form.current, confirm: null });
+    if (sent && form.current?.drawing?.confirm) {
+      update({ ...form.current, drawing: { confirm: null } });
+    }
     setMessage(next);
+  };
+
+  /** After a change by another or a refused picture: the draft and what is left are read anew. */
+  const reloadPicture = (sent: Sent) => {
+    if (sent?.change.pictureToken !== undefined) void usePersonalPicture.getState().load();
   };
 
   async function check(sent: Sent, known: string, live: () => boolean) {
@@ -262,10 +314,18 @@ export function useOwnProductEditor({
       case 'saved':
         return written(result.product, sent);
       case 'not-saved':
-        return tell({ kind: 'not-saved', deletion: !sent }, sent);
+        return tell(
+          {
+            kind: 'not-saved',
+            deletion: !sent,
+            picture: sent?.change.pictureToken !== undefined,
+          },
+          sent
+        );
       case 'conflict':
         refresh();
         adopt(result.product);
+        reloadPicture(sent);
         return tell({ kind: 'conflict', product: result.product }, sent);
     }
   }
@@ -288,7 +348,11 @@ export function useOwnProductEditor({
       case 'changed':
         refresh();
         adopt(answer.product);
+        reloadPicture(sent);
         return tell({ kind: 'conflict', product: answer.product }, sent);
+      case 'no-picture':
+        reloadPicture(sent);
+        return tell({ kind: 'no-picture', message: answer.message }, sent);
       case 'choice':
         return tell(
           {
@@ -327,11 +391,11 @@ export function useOwnProductEditor({
     }
   };
 
-  const send = (change: OwnProductChange, rejected?: ProductCard[]) =>
+  const send = (change: OwnProductChange, rejected?: ProductCard[], shown?: string) =>
     run(async (live) => {
       const current = form.current;
       if (!current) return;
-      const sent = { change, updatedAt: current.base.updatedAt };
+      const sent = { change, updatedAt: shown ?? current.base.updatedAt };
       const known = knownVersion();
       setMessage(null);
       const answer = await editOwnProduct(accountId, current.productId, {
@@ -364,6 +428,12 @@ export function useOwnProductEditor({
     leave,
     type,
     ask,
+    draw,
+    confirmPicture,
+    dropConfirmation,
+    /** Puts the draft in place of the picture of the version that was shown. */
+    putPicture: (pictureToken: string, version: string) =>
+      void send({ pictureToken }, undefined, version),
     /** `rejected` are the similar cards the person has seen and turned down. */
     save: (rejected?: ProductCard[]) => {
       const change = changes();

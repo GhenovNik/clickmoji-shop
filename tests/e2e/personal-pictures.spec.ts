@@ -965,3 +965,413 @@ test('the keyboard reaches every control and the focus goes back', async ({ page
   await button(dialog(page), words.back).click();
   await expect(button(dialog(page), words.entry)).toBeFocused();
 });
+
+// AGE-2090, AC-28: a new picture for an own product, from «Account → My products».
+
+/** An own product whose picture, when it has one, is an ordinary one of an invented food. */
+const ownProduct = async (
+  db: PrismaClient,
+  shop: Shop,
+  person: Person,
+  name: string,
+  old?: ProductPicture
+) =>
+  db.product.create({
+    data: {
+      name,
+      nameEn: name,
+      emoji: '',
+      categoryId: shop.categoryId,
+      createdById: person.id,
+      isGlobal: false,
+      isCustom: !!old,
+      imageUrl: old ? await dataUrl(old) : null,
+    },
+  });
+
+/** The form of one own product. The page is loaded when it is another one. */
+async function openOwn(page: Page, name: string, t = ru) {
+  await page.goto('/account');
+  await button(page, new RegExp(`^${t.account.products.title}`)).click();
+  await button(dialog(page), new RegExp(`^${name}`)).click();
+  await expect(dialog(page).getByLabel(t.account.products.nameLabel)).toBeVisible();
+}
+
+const storedImage = async (db: PrismaClient, id: string) =>
+  (await db.product.findUniqueOrThrow({ where: { id }, select: { imageUrl: true } })).imageUrl;
+const PRODUCT_URL = '**/api/account/products/*';
+const isPut = (route: { request: () => { method: () => string } }) =>
+  route.request().method() === 'PATCH';
+
+for (const locale of ['ru', 'en', 'es'] as const) {
+  test(`own product: every state of a new picture, ${locale} at 375 px`, async ({
+    page,
+    context,
+    db,
+    shop,
+    google,
+    shopper,
+  }) => {
+    test.setTimeout(300_000);
+    const t = ALL[locale];
+    const own = t.account.products;
+    const w = t.catalog.personalPicture;
+    await context.addCookies([{ name: LOCALE_COOKIE, value: locale, url: ON }]);
+    const honey = await ownProduct(db, shop, shopper, 'Kvass', 'bread');
+    const bare = await ownProduct(db, shop, shopper, 'Ayran');
+    const doomed = await ownProduct(db, shop, shopper, 'Kefir', 'milk');
+    const old = honey.imageUrl!;
+
+    const state = async (name: string, control: Locator, text?: string) => {
+      if (text) await expect(dialog(page)).toContainText(text);
+      if (text) await dialog(page).getByText(text).first().scrollIntoViewIfNeeded();
+      await shoot(page, `own-${locale}-${name}`);
+      await expectFits(page, `${locale}-${name}`);
+      await expectReachable(page, control, `${locale}-${name}`);
+    };
+    const replace = button(dialog(page), own.replacePicture);
+    const put = button(dialog(page), w.put);
+    const back = button(dialog(page), w.back);
+    const create = button(dialog(page), w.create);
+    const cancel = button(dialog(page), t.common.cancel);
+    /** The next put is answered by the test and never reaches the server. */
+    const answer = (status: number, json: object, headers?: Record<string, string>) =>
+      page.route(
+        PRODUCT_URL,
+        (route) => (isPut(route) ? route.fulfill({ status, json, headers }) : route.fallback()),
+        { times: 1 }
+      );
+    const confirm = async () => {
+      await put.click();
+      await expect(dialog(page).getByText(own.replaceText)).toBeVisible();
+      await replace.click();
+    };
+
+    await openOwn(page, 'Kvass', t);
+    await expect(replace).toBeVisible();
+    await state('01-form', replace);
+
+    // It was offered before and cannot be asked now.
+    await page.route('**/api/personal-emoji', (route) =>
+      route.fulfill({ status: 500, json: { error: 'x' } })
+    );
+    await cancel.click();
+    await button(dialog(page), /^Kvass/).click();
+    await state('02-load-failed', button(dialog(page), w.retry), w.loadFailed);
+    await page.unroute('**/api/personal-emoji');
+    await button(dialog(page), w.retry).click();
+
+    await replace.click();
+    await expect(nameField(page, t)).toHaveValue('Kvass');
+    await state('03-screen', create);
+    // No empty band under the title of the window.
+    const cross = (await button(dialog(page), t.common.close).boundingBox())!;
+    const modes = (await dialog(page).getByRole('group', { name: w.modeLabel }).boundingBox())!;
+    expect(modes.y - (cross.y + cross.height)).toBeLessThanOrEqual(24);
+
+    // A press that never reaches the server.
+    await page.route('**/api/personal-emoji', (route) =>
+      route.request().method() === 'POST' ? route.abort('connectionreset') : route.fallback()
+    );
+    await create.click();
+    const change = button(dialog(page), w.changeOrRetry);
+    await expect(change).toBeVisible({ timeout: 30_000 });
+    await state('04-press-lost', change, w.unknownOutcome);
+    await page.unroute('**/api/personal-emoji');
+    await change.click();
+
+    // At another product a press would be another one: no free repeat is promised there.
+    await back.click();
+    await cancel.click();
+    await button(dialog(page), /^Ayran/).click();
+    await button(dialog(page), own.createPicture).click();
+    await expect(nameField(page, t)).toHaveValue('Ayran');
+    await expect(dialog(page).getByText(w.lastUnknown)).toHaveCount(0);
+    await state('04b-unknown-elsewhere', create, w.lastUnknownElsewhere);
+    await back.click();
+    await cancel.click();
+    await button(dialog(page), /^Kvass/).click();
+    await replace.click();
+    await expect(dialog(page).getByText(w.lastUnknown)).toBeVisible();
+    await expect(nameField(page, t)).toHaveValue('Kvass');
+
+    // A refusal of a press. No call is made, so no attempt is spent on the picture of this state.
+    await page.route(
+      '**/api/personal-emoji',
+      (route) =>
+        route.request().method() === 'POST'
+          ? route.fulfill({
+              status: 503,
+              json: { code: 'personal_google_unavailable', error: 'x' },
+            })
+          : route.fallback(),
+      { times: 1 }
+    );
+    await create.click();
+    await state('05-press-refused', create, t.api.personalEmoji.googleUnavailable);
+
+    // Closed during the drawing: the wait is where it was left.
+    const release = held(google);
+    await create.click();
+    await expect(dialog(page).getByText(w.drawingClose)).toBeVisible();
+    await state('06-drawing', back, w.drawingClose);
+    // The cross is one step back here, to the form.
+    await button(dialog(page), t.common.close).click();
+    await replace.click();
+    await expect(dialog(page).getByText(w.drawingClose)).toBeVisible();
+    release();
+    await expect(put).toBeEnabled(DRAWN);
+    await loaded(picture(page));
+    await state('07-result', put);
+
+    // Cancelled: the old picture stays and the new one waits.
+    await put.click();
+    await expect(dialog(page).getByText(own.replaceText)).toBeVisible();
+    await state('08-confirm', replace);
+    await cancel.click();
+    await expect(put).toBeFocused();
+    expect(await storedImage(db, honey.id)).toBe(old);
+
+    // The product gets a new version while the question is open, and the list is read again.
+    await put.click();
+    await expect(dialog(page).getByText(own.replaceText)).toBeVisible();
+    await db.product.update({ where: { id: honey.id }, data: { updatedAt: new Date() } });
+    await context.setOffline(true);
+    await context.setOffline(false);
+    await state('08b-pair-changed', put, own.pairChanged);
+    expect(await storedImage(db, honey.id)).toBe(old);
+
+    // Another window makes a newer picture between the showing and the confirmation.
+    await put.click();
+    const other = await context.newPage();
+    await openOwn(other, 'Kvass', t);
+    await button(dialog(other), own.replacePicture).click();
+    const first = await picture(other).getAttribute('src');
+    google.picture = 'zucchini';
+    await button(dialog(other), w.another).click();
+    await expect(picture(other)).not.toHaveAttribute('src', first!, DRAWN);
+    await expect(button(dialog(other), w.put)).toBeEnabled(DRAWN);
+    await replace.click();
+    await state('09-picture-not-available', put, t.api.ownProducts.pictureReplaced);
+    expect(await storedImage(db, honey.id)).toBe(old);
+
+    // Another tab renames the product.
+    await button(dialog(other), w.back).click();
+    await dialog(other).getByLabel(own.nameLabel).fill('Kvass 2');
+    await button(dialog(other), own.save).click();
+    await expect(dialog(other).getByText(own.saved)).toBeVisible();
+    await other.close();
+    await confirm();
+    await state('10-conflict', put, own.pictureConflict);
+    expect(await storedImage(db, honey.id)).toBe(old);
+
+    await answer(503, { code: 'PRODUCT_BUSY', error: t.api.ownProducts.busy });
+    await confirm();
+    await state('11-busy', button(dialog(page), own.again), t.api.ownProducts.busy);
+    await answer(429, { error: t.api.rateLimited }, { 'Retry-After': '1800' });
+    await confirm();
+    await state('12-limit', put, t.api.rateLimited);
+    await answer(401, { error: 'x' });
+    await confirm();
+    await state('13-signed-out', button(dialog(page), own.signIn), own.signedOut);
+
+    // Neither the put nor the reading of the list gets through.
+    await page.route(PRODUCT_URL, (route) =>
+      isPut(route) ? route.abort('connectionreset') : route.fallback()
+    );
+    await page.route('**/api/account/products', (route) => route.abort('connectionreset'));
+    await confirm();
+    await state('14-unknown', button(dialog(page), own.checkAgain), own.unknownPicture);
+    await page.unroute('**/api/account/products');
+    await page.unroute(PRODUCT_URL);
+    await button(dialog(page), own.checkAgain).click();
+    await state('15-not-put', put, own.notPut);
+
+    // Held on its way: nothing else can be done and a second tap sends nothing.
+    let puts = 0;
+    let go = () => {};
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    await page.route(PRODUCT_URL, async (route) => {
+      if (!isPut(route)) return route.fallback();
+      puts += 1;
+      await gate;
+      return route.fallback();
+    });
+    await put.click();
+    await replace.dblclick();
+    const busy = button(dialog(page), w.putting);
+    await state('16-putting', busy);
+    await busy.click({ force: true });
+    await expect(cancel).toBeDisabled();
+    await expect(button(dialog(page), t.common.close)).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(dialog(page).getByText(own.replaceText)).toBeVisible();
+    go();
+    await state('17-put', replace, own.pictureSet);
+    expect(puts).toBe(1);
+    await page.unroute(PRODUCT_URL);
+    const now = await storedImage(db, honey.id);
+    expect(now).toContain('/api/personal-emoji/');
+    await loaded(picture(page));
+
+    // The first picture of a product, with the last attempt of the month: nothing to confirm.
+    await openOwn(page, 'Ayran', t);
+    const first_ = button(dialog(page), own.createPicture);
+    await state('18-no-picture', first_);
+    await first_.click();
+    await create.click();
+    await expect(put).toBeEnabled(DRAWN);
+    await loaded(picture(page));
+    await state('19-used-up-ready', put);
+    await expect(button(dialog(page), w.another)).toBeDisabled();
+    await put.click();
+    await expect(dialog(page).getByText(own.pictureSet)).toBeVisible();
+    expect(await storedImage(db, bare.id)).toContain('/api/personal-emoji/');
+    await button(dialog(page), own.replacePicture).click();
+    await state('20-used-up-form', back);
+    await expect(create).toBeDisabled();
+
+    // The product is deleted while its screen is open.
+    await openOwn(page, 'Kefir', t);
+    await button(dialog(page), own.replacePicture).click();
+    await db.product.delete({ where: { id: doomed.id } });
+    await db.user.update({ where: { id: shopper.id }, data: { role: 'ADMIN' } });
+    await page.route('**/api/personal-emoji', (route) =>
+      route.request().method() === 'POST'
+        ? route.fulfill({
+            status: 404,
+            json: { code: 'personal_product_gone', error: t.api.personalEmoji.productGone },
+          })
+        : route.fulfill({
+            json: {
+              enabled: true,
+              draft: null,
+              attempts: { limit: 3, left: 1 },
+              usedUp: null,
+            },
+          })
+    );
+    await button(dialog(page), w.back).click();
+    await button(dialog(page), own.replacePicture).click();
+    await create.click();
+    await expect(dialog(page)).toContainText(own.gone);
+    await shoot(page, `own-${locale}-21-gone`);
+    await expectFits(page, `${locale}-gone`);
+  });
+}
+
+test('own product: a lost answer, a reload while it is sent and a new sign-in', async ({
+  page,
+  db,
+  shop,
+  google,
+  shopper,
+}) => {
+  const own = ru.account.products;
+  const product = await ownProduct(db, shop, shopper, 'Тархун', 'bread');
+  const replace = button(dialog(page), own.replacePicture);
+  const put = button(dialog(page), words.put);
+  const draw = async () => {
+    await replace.click();
+    if (!(await put.isVisible())) await button(dialog(page), words.create).click();
+    await expect(put).toBeEnabled(DRAWN);
+  };
+  const before = google.asked;
+
+  // The answer is lost after the server has done all of its work.
+  await openOwn(page, 'Тархун');
+  await draw();
+  await page.route(
+    PRODUCT_URL,
+    async (route) => {
+      if (!isPut(route)) return route.fallback();
+      await route.fetch();
+      await route.abort('connectionreset');
+    },
+    { times: 1 }
+  );
+  await put.click();
+  await replace.click();
+  await expect(dialog(page).getByText(own.pictureSet)).toBeVisible();
+  const first = await storedImage(db, product.id);
+  expect(first).toContain('/api/personal-emoji/');
+
+  // The page is loaded again while the put is on its way: what was written is read and shown.
+  google.picture = 'zucchini';
+  await draw();
+  let written = () => {};
+  const done = new Promise<void>((resolve) => (written = resolve));
+  await page.route(
+    PRODUCT_URL,
+    async (route) => {
+      if (!isPut(route)) return route.fallback();
+      // The server does its work; the page never hears of it.
+      await route.fetch();
+      written();
+    },
+    { times: 1 }
+  );
+  await put.click();
+  await replace.click();
+  await done;
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await openOwn(page, 'Тархун');
+  const second = await storedImage(db, product.id);
+  expect(second).not.toBe(first);
+  await expect(dialog(page).locator(`img[src*="${second}"]`)).toBeVisible();
+  await replace.click();
+  await expect(button(dialog(page), words.create)).toBeVisible();
+  await expect(put).toHaveCount(0);
+  await button(dialog(page), words.back).click();
+
+  // The sign-in ends; after the next one the ready picture is still there and can be put.
+  google.picture = 'honey';
+  await draw();
+  await page.context().clearCookies({ name: /session-token/ });
+  await put.click();
+  await replace.click();
+  await expect(dialog(page).getByText(own.signedOut)).toBeVisible();
+  await button(dialog(page), own.signIn).click();
+  await expect(page).toHaveURL(/\/login/);
+  await signIn(page.context(), shopper.email);
+  await openOwn(page, 'Тархун');
+  await replace.click();
+  await put.click();
+  await replace.click();
+  await expect(dialog(page).getByText(own.pictureSet)).toBeVisible();
+  expect(await storedImage(db, product.id)).not.toBe(second);
+  expect(google.asked - before).toBe(3);
+});
+
+test('own product: a photo and the keyboard alone', async ({ page, db, shop, shopper }) => {
+  const own = ru.account.products;
+  const product = await ownProduct(db, shop, shopper, 'Морс');
+  const press = async (control: Locator) => {
+    // Reached by Tab, from wherever the focus is inside the window.
+    for (let step = 0; step < 30; step += 1) {
+      if (await control.evaluate((element) => element === document.activeElement)) break;
+      await page.keyboard.press('Tab');
+    }
+    await expect(control).toBeFocused();
+    await page.keyboard.press('Enter');
+  };
+  await openOwn(page, 'Морс');
+  await press(button(dialog(page), own.createPicture));
+  await press(button(dialog(page), words.byPhoto));
+  await page.getByTestId('personal-photo-file').setInputFiles({
+    name: 'a.jpg',
+    mimeType: 'image/jpeg',
+    buffer: await sharp(pictureFile('honey')).flatten({ background: '#fff' }).jpeg().toBuffer(),
+  });
+  await expect(dialog(page).getByRole('img', { name: words.photoAlt })).toBeVisible();
+  await press(button(dialog(page), words.create));
+  await expect(button(dialog(page), words.put)).toBeEnabled(DRAWN);
+  await press(button(dialog(page), words.put));
+  await expect(dialog(page).getByText(own.pictureSet)).toBeVisible();
+  expect(await storedImage(db, product.id)).toContain('/api/personal-emoji/');
+
+  // Escape goes back one step at a time, to the button that opened it.
+  await press(button(dialog(page), own.replacePicture));
+  await page.keyboard.press('Escape');
+  await expect(button(dialog(page), own.replacePicture)).toBeFocused();
+});
