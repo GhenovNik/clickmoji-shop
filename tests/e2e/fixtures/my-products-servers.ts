@@ -1,0 +1,2 @@
+export const MY_PRODUCTS_DB_ENV = 'MY_PRODUCTS_E2E_DATABASE_URL';
+export const MY_PRODUCTS_ORIGIN = 'http://127.0.0.1:3219';

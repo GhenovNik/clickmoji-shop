@@ -15,6 +15,8 @@ import EditProfileSheet from '@/components/account/EditProfileSheet';
 import ShareSheet from '@/components/account/ShareSheet';
 import FamilyAccountRow from '@/components/family/FamilyAccountRow';
 import FamilySheet from '@/components/family/FamilySheet';
+import MyProductsRow from '@/components/account/MyProductsRow';
+import MyProductsSheet from '@/components/account/MyProductsSheet';
 import {
   readAccountError,
   useAccountErrorText,
@@ -23,11 +25,12 @@ import {
 import type { AccountProfile } from '@/components/account/account-profile';
 import { Avatar } from '@/components/ui/Avatar';
 import { openModalFromTrigger } from '@/components/ui/Modal';
+import { eraseDraft, readDraft } from '@/lib/own-product-draft';
 import { cn } from '@/lib/utils';
 import { useFamilySwitch } from '@/providers/FamilySwitch';
 import { useRefreshSession } from '@/providers/SessionRefresh';
 
-type SheetName = 'avatar' | 'edit' | 'access' | 'share' | 'delete' | 'family';
+type SheetName = 'avatar' | 'edit' | 'access' | 'share' | 'delete' | 'family' | 'products';
 type SavedNotice = 'avatar' | 'name' | 'password';
 const SAVED_TEXTS = {
   avatar: 'avatar.saved',
@@ -43,6 +46,9 @@ const GOOGLE_REFUSALS = {
   conflict: 'conflict',
   failed: 'failed',
 } as const;
+
+/** A sign-in that returns to the form that is half typed comes back to this page. */
+const signInAddress = () => (readDraft() ? '/login?callbackUrl=%2Faccount' : '/login');
 
 // The end of the session gives the providers a new key, so the page is mounted again during the
 // deletion and its state is lost. This says to the new copy why nobody is signed in.
@@ -85,7 +91,7 @@ export default function AccountPage() {
     try {
       const res = await fetch('/api/account', { cache: 'no-store' });
       if (res.status === 401) {
-        routerRef.current.push('/login');
+        routerRef.current.push(signInAddress());
         return;
       }
       if (!res.ok) {
@@ -98,6 +104,8 @@ export default function AccountPage() {
         return;
       }
       setProfile(data.user);
+      // What was typed before a new sign-in is shown again, to its own account only.
+      if (!data.user.isGuest && readDraft()?.accountId === data.user.id) setSheet('products');
     } catch {
       setProfileError({ code: 'LOAD_FAILED' });
     } finally {
@@ -125,7 +133,7 @@ export default function AccountPage() {
   useEffect(() => {
     if (accountDeleted) return;
     if (status === 'unauthenticated') {
-      routerRef.current.push(accountWasDeleted ? '/login?deleted=true' : '/login');
+      routerRef.current.push(accountWasDeleted ? '/login?deleted=true' : signInAddress());
       return;
     }
     if (status === 'authenticated') {
@@ -137,6 +145,7 @@ export default function AccountPage() {
   async function handleDeleted() {
     setSheet(null);
     setAccountDeleted(true);
+    eraseDraft();
     accountWasDeleted = true;
     try {
       await signOut({ redirect: false });
@@ -304,6 +313,7 @@ export default function AccountPage() {
         )}
 
         <RowGroup>
+          {!profile.isGuest && <MyProductsRow onOpen={() => setSheet('products')} />}
           {hasFamily && !profile.isGuest && <FamilyAccountRow onOpen={() => setSheet('family')} />}
           <AccountRow
             icon={Share2}
@@ -339,6 +349,9 @@ export default function AccountPage() {
 
       {hasFamily && !profile.isGuest && sheet === 'family' && <FamilySheet onClose={closeSheet} />}
       {sheet === 'share' && <ShareSheet onClose={closeSheet} />}
+      {!profile.isGuest && sheet === 'products' && (
+        <MyProductsSheet accountId={profile.id} onClose={closeSheet} />
+      )}
       {!profile.isGuest && sheet === 'avatar' && (
         <AvatarSheet
           profile={profile}

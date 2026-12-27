@@ -1,0 +1,285 @@
+'use client';
+
+import { useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useLocale } from 'next-intl';
+import {
+  normalizeProductName,
+  reconcile,
+  shownName,
+  type OwnProduct,
+  type OwnProductChange,
+} from '@/lib/own-product';
+import {
+  deleteOwnProduct,
+  editOwnProduct,
+  readOwnProducts,
+  type OwnProductAnswer,
+} from '@/lib/own-product-client';
+import { eraseDraft, keepDraft, type OwnProductDraft } from '@/lib/own-product-draft';
+import { cardId, type ProductCard } from '@/lib/product-card';
+import { changedBy, queryKeys } from '@/lib/query-keys';
+import { refreshQueryCache } from '@/lib/refresh-query-cache';
+
+/** The form of one product: what stands in its fields and what they showed before the typing. */
+export type Editing = Omit<OwnProductDraft, 'accountId'> & { confirm: 'picture' | 'delete' | null };
+
+type Sent = { change: OwnProductChange; updatedAt: string } | null;
+
+/** What the form has to tell after a press. */
+export type EditorMessage =
+  | { kind: 'refused'; message: string; retry: boolean; minutes: number | null; sent: Sent }
+  | { kind: 'signed-out' }
+  | { kind: 'choice'; name: string; cards: ProductCard[]; canReject: boolean }
+  /** Somebody else has changed the product: the present values stand beside the typed ones. */
+  | { kind: 'conflict'; product: OwnProduct }
+  | { kind: 'not-saved'; deletion: boolean }
+  /** Nobody knows whether it was written. `checking` while the list is read. */
+  | { kind: 'unknown'; sent: Sent; checking: boolean }
+  | { kind: 'picture-removed' };
+
+/** How a form was left, for the list to tell. */
+export type Left = { notice: 'saved' | 'deleted' | 'gone' | null; productId: string };
+
+export function useOwnProductEditor({
+  accountId,
+  draft,
+  onLeft,
+}: {
+  accountId: string;
+  /** What was typed before the page was replaced. */
+  draft: OwnProductDraft | null;
+  onLeft: (left: Left) => void;
+}) {
+  const locale = useLocale();
+  const client = useQueryClient();
+  const [editing, setEditing] = useState<Editing | null>(
+    draft && { ...draft, confirm: null as Editing['confirm'] }
+  );
+  const [message, setMessage] = useState<EditorMessage | null>(null);
+  const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
+  // The answer comes after renders, so it reads the form of now and not the one of the press.
+  const form = useRef(editing);
+  form.current = editing;
+
+  const update = (next: Editing | null) => {
+    form.current = next;
+    setEditing(next);
+  };
+
+  /** Written at once: nothing tells a page that the sign-in is about to replace it. */
+  const remember = ({ productId, name, categoryId, base }: Editing) => {
+    if (name === base.name && categoryId === base.categoryId) eraseDraft();
+    else keepDraft({ accountId, productId, name, categoryId, base });
+  };
+
+  const open = (product: OwnProduct) => {
+    const name = shownName(product, locale);
+    const { id: productId, categoryId, updatedAt } = product;
+    setMessage(null);
+    update({
+      productId,
+      name,
+      categoryId,
+      base: { name, categoryId, updatedAt },
+      confirm: null,
+    });
+  };
+
+  const leave = (notice: Left['notice']) => {
+    const productId = form.current?.productId;
+    eraseDraft();
+    setMessage(null);
+    update(null);
+    if (productId) onLeft({ notice, productId });
+  };
+
+  const type = (values: Partial<Pick<Editing, 'name' | 'categoryId'>>) => {
+    if (!form.current) return;
+    const next = { ...form.current, ...values };
+    remember(next);
+    update(next);
+    // The cards answer one name; the other messages answer one press.
+    if (message && (values.name !== undefined || message.kind !== 'choice')) {
+      if (message.kind !== 'conflict') setMessage(null);
+    }
+  };
+
+  const ask = (confirm: Editing['confirm']) => {
+    if (!form.current || pending.current) return;
+    setMessage(null);
+    update({ ...form.current, confirm });
+  };
+
+  /**
+   * The present product becomes what the fields are compared with. A field that was not typed in
+   * takes the present value; a typed one stays. Returns whether the name or the category differ.
+   */
+  const adopt = (product: OwnProduct) => {
+    const current = form.current;
+    if (!current) return false;
+    const base = {
+      name: shownName(product, locale),
+      categoryId: product.categoryId,
+      updatedAt: product.updatedAt,
+    };
+    const next: Editing = {
+      ...current,
+      name: current.name === current.base.name ? base.name : current.name,
+      categoryId:
+        current.categoryId === current.base.categoryId ? base.categoryId : current.categoryId,
+      base,
+    };
+    remember(next);
+    update(next);
+    return base.name !== current.base.name || base.categoryId !== current.base.categoryId;
+  };
+
+  const refresh = () => refreshQueryCache(client, changedBy.ownProduct());
+
+  const written = (product: OwnProduct | null, sent: Sent) => {
+    refresh();
+    if (!sent) return leave('deleted');
+    if (!sent.change.removeImage || !product) return leave('saved');
+    const changed = adopt(product);
+    if (form.current) update({ ...form.current, confirm: null });
+    setMessage(changed ? { kind: 'conflict', product } : { kind: 'picture-removed' });
+  };
+
+  /** A message about a change stands by the fields, one about a deletion under its question. */
+  const tell = (next: EditorMessage, sent: Sent) => {
+    if (sent && form.current?.confirm) update({ ...form.current, confirm: null });
+    setMessage(next);
+  };
+
+  async function check(sent: Sent) {
+    const productId = form.current?.productId;
+    if (!productId) return;
+    tell({ kind: 'unknown', sent, checking: true }, sent);
+    const read = await readOwnProducts();
+    const result = reconcile(
+      read.status === 'read' ? read : { status: 'unknown' },
+      accountId,
+      productId,
+      sent
+    );
+    if (result.kind === 'unknown') return tell({ kind: 'unknown', sent, checking: false }, sent);
+    const { products } = result;
+    client.setQueryData(queryKeys.ownProducts(), {
+      accountId: result.kind === 'other-account' ? result.accountId : accountId,
+      products,
+    });
+    switch (result.kind) {
+      case 'other-account':
+        return leave(null);
+      case 'gone':
+        refresh();
+        return leave(sent ? 'gone' : 'deleted');
+      case 'saved':
+        return written(result.product, sent);
+      case 'not-saved':
+        return tell({ kind: 'not-saved', deletion: !sent }, sent);
+      case 'conflict':
+        refresh();
+        adopt(result.product);
+        return tell({ kind: 'conflict', product: result.product }, sent);
+    }
+  }
+
+  async function handle(answer: OwnProductAnswer, sent: Sent, name?: string) {
+    switch (answer.kind) {
+      case 'done':
+        return written(answer.product, sent);
+      case 'changed':
+        refresh();
+        adopt(answer.product);
+        return tell({ kind: 'conflict', product: answer.product }, sent);
+      case 'choice':
+        return tell(
+          {
+            kind: 'choice',
+            name: name ?? '',
+            cards: answer.cards,
+            canReject: answer.canReject,
+          },
+          sent
+        );
+      case 'refused':
+        return tell({ ...answer, sent }, sent);
+      case 'signed-out':
+        return tell({ kind: 'signed-out' }, sent);
+      case 'reconcile':
+        // What was shown may be stale now, whatever the read will tell.
+        refresh();
+        return check(sent);
+    }
+  }
+
+  /** One request at a time: a second press while one runs sends nothing. */
+  const run = async (action: () => Promise<void>) => {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    try {
+      await action();
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  };
+
+  const send = (change: OwnProductChange, rejected?: ProductCard[]) =>
+    run(async () => {
+      const current = form.current;
+      if (!current) return;
+      const sent = { change, updatedAt: current.base.updatedAt };
+      setMessage(null);
+      const answer = await editOwnProduct(current.productId, {
+        ...change,
+        updatedAt: sent.updatedAt,
+        ...(change.name !== undefined &&
+          rejected && { confirmation: { name: change.name, rejected: rejected.map(cardId) } }),
+      });
+      await handle(answer, sent, change.name);
+    });
+
+  /** The fields that differ from what they showed; null when there is nothing to save. */
+  const changes = (): OwnProductChange | null => {
+    if (!editing) return null;
+    const name = normalizeProductName(editing.name);
+    if (!name) return null;
+    const change: OwnProductChange = {
+      ...(name !== editing.base.name && { name }),
+      ...(editing.categoryId !== editing.base.categoryId && { categoryId: editing.categoryId }),
+    };
+    return Object.keys(change).length ? change : null;
+  };
+
+  return {
+    editing,
+    message,
+    busy,
+    changes: changes(),
+    open,
+    leave,
+    type,
+    ask,
+    /** `rejected` are the similar cards the person has seen and turned down. */
+    save: (rejected?: ProductCard[]) => {
+      const change = changes();
+      if (change) void send(change, rejected);
+    },
+    removePicture: () => void send({ removeImage: true }),
+    remove: () =>
+      void run(async () => {
+        const current = form.current;
+        if (!current) return;
+        setMessage(null);
+        await handle(await deleteOwnProduct(current.productId), null);
+      }),
+    checkAgain: (sent: Sent) => void run(() => check(sent)),
+  };
+}
+
+export type OwnProductEditor = ReturnType<typeof useOwnProductEditor>;

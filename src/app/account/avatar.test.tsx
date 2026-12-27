@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
+import { WithQueryClient } from '@/test/with-query-client';
 import type { Locale } from '@/i18n/config';
 import { messages } from '@/i18n/messages';
 import { AVATAR_KEYS, avatarPath, derivedAvatar } from '@/lib/avatars';
@@ -52,9 +53,11 @@ function open(profile: object = {}, locale: Locale = 'en') {
     })
   );
   const wrap = (l: Locale) => (
-    <NextIntlClientProvider locale={l} messages={messages[l]} timeZone="UTC">
-      <AccountPage />
-    </NextIntlClientProvider>
+    <WithQueryClient>
+      <NextIntlClientProvider locale={l} messages={messages[l]} timeZone="UTC">
+        <AccountPage />
+      </NextIntlClientProvider>
+    </WithQueryClient>
   );
   const view = render(wrap(locale));
   return { ...view, switchTo: (l: Locale) => view.rerender(wrap(l)) };

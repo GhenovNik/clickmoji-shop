@@ -6,6 +6,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useState } from 
 import type { MutableRefObject } from 'react';
 import { useSession } from 'next-auth/react';
 import { purchaseIntentStore } from '@/hooks/purchaseIntent';
+import { eraseDraftOfOthers } from '@/lib/own-product-draft';
 import { queryKeys } from '@/lib/query-keys';
 import { refreshQueryCache } from '@/lib/refresh-query-cache';
 import { usePersonalPicture } from '@/store/personalPicture';
@@ -101,6 +102,8 @@ export function QueryProvider({
     holder.current = selected;
     // Nothing of one account, a chosen photo included, is left for the next one (AGE-2098).
     usePersonalPicture.getState().observeOwner(identity);
+    // An expired sign-in keeps the typed text for its return; another account does not see it.
+    if (typeof identity === 'string') eraseDraftOfOthers(identity);
     const store = purchaseIntentStore(selected.client);
     store.retainProvider();
     store.observeSession(status, identity);

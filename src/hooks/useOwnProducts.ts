@@ -1,0 +1,25 @@
+'use client';
+
+import { useQuery } from '@tanstack/react-query';
+import { readOwnProducts } from '@/lib/own-product-client';
+import { queryKeys } from '@/lib/query-keys';
+
+export class OwnProductsReadError extends Error {
+  constructor(readonly signedOut: boolean) {
+    super('The own products were not read');
+  }
+}
+
+/** The person's own products. They are read again every time they are shown. */
+export function useOwnProducts() {
+  return useQuery({
+    queryKey: queryKeys.ownProducts(),
+    queryFn: async () => {
+      const read = await readOwnProducts();
+      if (read.status !== 'read') throw new OwnProductsReadError(read.status === 'signed-out');
+      return { accountId: read.accountId, products: read.products };
+    },
+    staleTime: 0,
+    retry: false,
+  });
+}

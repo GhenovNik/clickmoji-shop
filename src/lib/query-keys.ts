@@ -9,6 +9,7 @@ export const queryKeys = {
   history: () => ['history'] as const,
   favorites: () => ['favorites'] as const,
   categories: () => ['categories'] as const,
+  ownProducts: () => ['own-products'] as const,
   products: () => ['products'] as const,
   categoryProducts: (categoryId: string) => ['products', categoryId] as const,
   // The server sorts by the interface language, so a fetched order belongs to one language.
@@ -66,6 +67,18 @@ export const changedBy = {
     queryKeys.search(),
     queryKeys.favorites(),
     queryKeys.listPrefix(),
+  ],
+  // Its name, category and picture are shown everywhere a product is; a deletion also takes the
+  // person's rows of lists and favorites and their pictures in the history.
+  ownProduct: (): QueryKey[] => [
+    queryKeys.ownProducts(),
+    queryKeys.products(),
+    queryKeys.search(),
+    queryKeys.favorites(),
+    queryKeys.categories(),
+    queryKeys.lists(),
+    queryKeys.listPrefix(),
+    queryKeys.history(),
   ],
   // A new list exists; the history entry itself is unchanged.
   restoreHistory: (): QueryKey[] => [queryKeys.lists()],

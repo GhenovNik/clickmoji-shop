@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
+import { WithQueryClient } from '@/test/with-query-client';
 import { getProviders } from 'next-auth/react';
 import { renderWithIntl } from '@/test/intl';
 import { messages } from '@/i18n/messages';
@@ -112,7 +113,12 @@ describe('AccountPage', () => {
     'renders profile, password form and deletion on request, without export or documents, in %s',
     async (locale) => {
       vi.stubGlobal('fetch', mockProfileFetch(true));
-      renderWithIntl(<AccountPage />, { locale });
+      renderWithIntl(
+        <WithQueryClient>
+          <AccountPage />
+        </WithQueryClient>,
+        { locale }
+      );
 
       const headingText = locale === 'ru' ? /Аккаунт/ : /Account/;
       expect(await screen.findByRole('heading', { name: headingText })).toBeTruthy();
@@ -136,7 +142,12 @@ describe('AccountPage', () => {
     'explains Google sign-in without local password and uses confirmation phrase in %s',
     async (locale) => {
       vi.stubGlobal('fetch', mockProfileFetch(false));
-      renderWithIntl(<AccountPage />, { locale });
+      renderWithIntl(
+        <WithQueryClient>
+          <AccountPage />
+        </WithQueryClient>,
+        { locale }
+      );
 
       await openSheet('access', locale);
       expect(screen.getByText(messages[locale].account.password.googleNoticeBody)).toBeTruthy();
@@ -152,7 +163,12 @@ describe('AccountPage', () => {
     'labels a server guest as Guest and hides password change and deletion in %s',
     async (locale) => {
       vi.stubGlobal('fetch', mockProfileFetch(false, true));
-      renderWithIntl(<AccountPage />, { locale });
+      renderWithIntl(
+        <WithQueryClient>
+          <AccountPage />
+        </WithQueryClient>,
+        { locale }
+      );
 
       expect(
         await screen.findByText(messages[locale].account.profile.signInMethodGuest)
@@ -173,7 +189,12 @@ describe('AccountPage', () => {
 
   it('keeps a supplied guest name visible', async () => {
     vi.stubGlobal('fetch', mockProfileFetch(false, true, 'Alice'));
-    renderWithIntl(<AccountPage />, { locale: 'en' });
+    renderWithIntl(
+      <WithQueryClient>
+        <AccountPage />
+      </WithQueryClient>,
+      { locale: 'en' }
+    );
     expect(await screen.findByText('Alice')).toBeTruthy();
     expect(screen.getByText(messages.en.guest.account.subtitle)).toBeTruthy();
   });
@@ -182,7 +203,12 @@ describe('AccountPage', () => {
     'keeps a passwordless Google user on Google, with the notice and phrase deletion, in %s',
     async (locale) => {
       vi.stubGlobal('fetch', mockProfileFetch(false, false));
-      renderWithIntl(<AccountPage />, { locale });
+      renderWithIntl(
+        <WithQueryClient>
+          <AccountPage />
+        </WithQueryClient>,
+        { locale }
+      );
 
       expect(await screen.findByText('user@example.com')).toBeTruthy();
       expect(screen.queryByText(messages[locale].account.profile.signInMethodGuest)).toBeNull();
@@ -199,7 +225,12 @@ describe('AccountPage', () => {
   it('submits password change and shows server feedback', async () => {
     const fetchMock = mockProfileFetch(true);
     vi.stubGlobal('fetch', fetchMock);
-    renderWithIntl(<AccountPage />, { locale: 'en' });
+    renderWithIntl(
+      <WithQueryClient>
+        <AccountPage />
+      </WithQueryClient>,
+      { locale: 'en' }
+    );
 
     await openSheet('access', 'en');
     fireEvent.change(document.getElementById('currentPassword')!, {
@@ -227,7 +258,12 @@ describe('AccountPage', () => {
   it('signs out and redirects after account deletion', async () => {
     const fetchMock = mockProfileFetch(true);
     vi.stubGlobal('fetch', fetchMock);
-    renderWithIntl(<AccountPage />, { locale: 'en' });
+    renderWithIntl(
+      <WithQueryClient>
+        <AccountPage />
+      </WithQueryClient>,
+      { locale: 'en' }
+    );
 
     await openSheet('remove', 'en');
     fireEvent.change(document.getElementById('deletePassword')!, {
@@ -247,7 +283,12 @@ describe('AccountPage guest and upgraded views (AGE-1667)', () => {
     async (locale) => {
       window.history.replaceState({}, '', '/account');
       vi.stubGlobal('fetch', mockProfileFetch(false, true, null));
-      renderWithIntl(<AccountPage />, { locale });
+      renderWithIntl(
+        <WithQueryClient>
+          <AccountPage />
+        </WithQueryClient>,
+        { locale }
+      );
 
       const cta = await screen.findByRole('link', {
         name: messages[locale].guest.offer.create,
@@ -260,7 +301,12 @@ describe('AccountPage guest and upgraded views (AGE-1667)', () => {
 
   it('shows the email and no save-account action after the account is upgraded', async () => {
     vi.stubGlobal('fetch', mockProfileFetch(false, false, 'Alice'));
-    renderWithIntl(<AccountPage />, { locale: 'en' });
+    renderWithIntl(
+      <WithQueryClient>
+        <AccountPage />
+      </WithQueryClient>,
+      { locale: 'en' }
+    );
 
     expect(await screen.findByText('user@example.com')).toBeTruthy();
     expect(screen.queryByRole('link', { name: messages.en.guest.offer.create })).toBeNull();
@@ -372,9 +418,11 @@ function accountFetch(
 
 function renderSwitchable(ui: ReactElement, locale: Locale) {
   const wrap = (l: Locale) => (
-    <NextIntlClientProvider locale={l} messages={messages[l]} timeZone="UTC">
-      {ui}
-    </NextIntlClientProvider>
+    <WithQueryClient>
+      <NextIntlClientProvider locale={l} messages={messages[l]} timeZone="UTC">
+        {ui}
+      </NextIntlClientProvider>
+    </WithQueryClient>
   );
   const view = render(wrap(locale));
   return { ...view, switchTo: (l: Locale) => view.rerender(wrap(l)) };
@@ -390,7 +438,12 @@ describe('AccountPage: the only administrator (AGE-1977)', () => {
     'replaces the deletion row with an explanation in %s',
     async (locale) => {
       vi.stubGlobal('fetch', accountFetch({ role: 'ADMIN', isOnlyAdmin: true, hasPassword: true }));
-      renderWithIntl(<AccountPage />, { locale });
+      renderWithIntl(
+        <WithQueryClient>
+          <AccountPage />
+        </WithQueryClient>,
+        { locale }
+      );
 
       expect(await screen.findByText(ONLY_ADMIN_TEXT[locale])).toBeTruthy();
       expect(
@@ -415,7 +468,12 @@ describe('AccountPage: the only administrator (AGE-1977)', () => {
         'fetch',
         accountFetch({ role: 'ADMIN', isOnlyAdmin: true, hasPassword: true, hasGoogle })
       );
-      renderWithIntl(<AccountPage />, { locale });
+      renderWithIntl(
+        <WithQueryClient>
+          <AccountPage />
+        </WithQueryClient>,
+        { locale }
+      );
 
       const google = messages[locale].account.google;
       expect(await screen.findByText(ONLY_ADMIN_TEXT[locale])).toBeTruthy();
@@ -433,7 +491,12 @@ describe('AccountPage: the only administrator (AGE-1977)', () => {
 
   it('keeps the deletion form for an administrator when another one exists', async () => {
     vi.stubGlobal('fetch', accountFetch({ role: 'ADMIN', isOnlyAdmin: false, hasPassword: true }));
-    renderWithIntl(<AccountPage />, { locale: 'en' });
+    renderWithIntl(
+      <WithQueryClient>
+        <AccountPage />
+      </WithQueryClient>,
+      { locale: 'en' }
+    );
 
     await openSheet('remove', 'en');
     expect(screen.getByText(messages.en.account.delete.description)).toBeTruthy();
@@ -595,7 +658,12 @@ describe('AccountPage: confirmation word hint (AGE-1977)', () => {
     ['es', 'eliminar', 'ELIMINAR'],
   ] as const)('asks for the word without capitals in %s', async (locale, word, capitals) => {
     vi.stubGlobal('fetch', accountFetch({ role: 'USER', isOnlyAdmin: false, hasPassword: false }));
-    renderWithIntl(<AccountPage />, { locale });
+    renderWithIntl(
+      <WithQueryClient>
+        <AccountPage />
+      </WithQueryClient>,
+      { locale }
+    );
 
     await openSheet('remove', locale);
     const input = screen.getByPlaceholderText(word) as HTMLInputElement;
@@ -611,7 +679,12 @@ describe('AccountPage: confirmation word hint (AGE-1977)', () => {
       { del: () => Response.json({ success: true }) }
     );
     vi.stubGlobal('fetch', fetchMock);
-    renderWithIntl(<AccountPage />, { locale: 'ru' });
+    renderWithIntl(
+      <WithQueryClient>
+        <AccountPage />
+      </WithQueryClient>,
+      { locale: 'ru' }
+    );
 
     await openSheet('remove', 'ru');
     const input = screen.getByPlaceholderText('удалить');

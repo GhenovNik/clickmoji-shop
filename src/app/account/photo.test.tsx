@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
+import { WithQueryClient } from '@/test/with-query-client';
 import type { Locale } from '@/i18n/config';
 import { messages } from '@/i18n/messages';
 import { PHOTO_ISSUES } from '@/lib/avatar-photo-format';
@@ -55,9 +56,11 @@ function open(image: string | null = '/avatars/apple.webp') {
     })
   );
   const wrap = (l: Locale) => (
-    <NextIntlClientProvider locale={l} messages={messages[l]} timeZone="UTC">
-      <AccountPage />
-    </NextIntlClientProvider>
+    <WithQueryClient>
+      <NextIntlClientProvider locale={l} messages={messages[l]} timeZone="UTC">
+        <AccountPage />
+      </NextIntlClientProvider>
+    </WithQueryClient>
   );
   const view = render(wrap('en'));
   return { ...view, switchTo: (l: Locale) => view.rerender(wrap(l)) };
