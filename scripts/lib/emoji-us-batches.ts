@@ -688,7 +688,8 @@ const slotOf = (item: FingerprintCell, index: number) =>
  */
 export function batchFingerprint(
   kind: 'universal' | 'text',
-  items: readonly FingerprintCell[]
+  items: readonly FingerprintCell[],
+  former = false
 ): string {
   const cells = items.map((item, index) => ({
     productId: item.productId ?? null,
@@ -701,7 +702,12 @@ export function batchFingerprint(
     refresh: item.refresh === true,
     ...slotOf(item, index),
   }));
-  const prompt = batchMarkdown({ id: 'FINGERPRINT', kind, items: items as Candidate[] });
+  const prompt = batchMarkdown({
+    id: 'FINGERPRINT',
+    kind,
+    items: items as Candidate[],
+    former,
+  });
   return createHash('sha256').update(JSON.stringify({ kind, cells, prompt })).digest('hex');
 }
 
@@ -714,7 +720,8 @@ export function batchFingerprint(
  */
 export function sheetFingerprint(
   kind: 'universal' | 'text',
-  items: readonly FingerprintCell[]
+  items: readonly FingerprintCell[],
+  former = false
 ): string {
   const cells = items.map((item, index) => ({
     category: item.category,
@@ -727,9 +734,23 @@ export function sheetFingerprint(
   const asCandidates = items as Candidate[];
   const prompts =
     kind === 'text'
-      ? [textPrompt(asCandidates), englishFollowUpPrompt(asCandidates)]
-      : [universalPrompt(asCandidates)];
+      ? [textPrompt(asCandidates, undefined, former), englishFollowUpPrompt(asCandidates)]
+      : [universalPrompt(asCandidates, undefined, former)];
   return createHash('sha256').update(JSON.stringify({ kind, cells, prompts })).digest('hex');
+}
+
+/**
+ * Marks the planned sheets that keep the former text: those whose fingerprint saved at issuance is
+ * that of the same cells in the former wording. Changed cells match neither wording, stay unmarked
+ * and are refused by changedUsBatches.
+ */
+export function withIssuedWording(planned: PlannedBatch[], registry: UsRegistry): PlannedBatch[] {
+  const issued = new Map(registry.issued.map((entry) => [entry.batch, entry.fingerprint]));
+  return planned.map((batch) =>
+    issued.get(batch.id) === sheetFingerprint(batch.kind, batch.items, true)
+      ? { ...batch, former: true }
+      : batch
+  );
 }
 
 /**
@@ -757,7 +778,10 @@ export function changedUsBatches(
       const reference =
         issued.get(batch.id) ??
         (old === undefined ? undefined : sheetFingerprint(old.kind, old.cells));
-      return reference !== undefined && reference !== sheetFingerprint(batch.kind, batch.items);
+      return (
+        reference !== undefined &&
+        reference !== sheetFingerprint(batch.kind, batch.items, batch.former)
+      );
     })
     .map((batch) => batch.id);
 }
@@ -801,7 +825,9 @@ export function parseUsRegistry(raw: unknown): UsRegistry {
 export function nextUsRegistry(registry: UsRegistry, planned: PlannedBatch[]): UsRegistry {
   const known = new Map(registry.issued.map((entry) => [entry.batch, entry.fingerprint]));
   for (const batch of planned) {
-    if (!known.has(batch.id)) known.set(batch.id, sheetFingerprint(batch.kind, batch.items));
+    if (!known.has(batch.id)) {
+      known.set(batch.id, sheetFingerprint(batch.kind, batch.items, batch.former));
+    }
   }
   return { issued: [...known].map(([batch, fingerprint]) => ({ batch, fingerprint })) };
 }

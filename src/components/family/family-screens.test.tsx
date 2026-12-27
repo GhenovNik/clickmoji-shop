@@ -251,7 +251,8 @@ describe('the switch is off', () => {
     answers['GET /api/family'] = () => refusal('FAMILY_OFF', 503);
     await act(() => client.invalidateQueries({ queryKey: familyKeys.mine }));
     await waitFor(() => expect(screen.queryByRole('link', { name: 'Семья' })).toBeNull());
-    expect(kept().filter(([, data]) => data !== undefined)).toEqual([]);
+    // The link leaves with the render, the memory is emptied by an effect after it.
+    await waitFor(() => expect(kept().filter(([, data]) => data !== undefined)).toEqual([]));
 
     await act(async () => {
       answerRead([summary]);

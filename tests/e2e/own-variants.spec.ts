@@ -45,7 +45,104 @@ const own = ru.catalog.ownVariants;
 const shots = process.env.OWN_VARIANTS_E2E_SHOTS;
 const videos = process.env.OWN_VARIANTS_E2E_VIDEO;
 
-const picture = (name: string) => `/avatars/${name}.webp`;
+// The pictures of the products are drawn here, plain objects: only the avatar of a profile has a
+// face. No file and no outside address stands behind them, the browser is answered by the test.
+// An `.svg` address is shown as it is: next/image does not send it to the optimizer.
+const leaf = '<path d="M33 14q4-10 16-9-3 11-16 9z" fill="#4c9a2a"/>';
+const round = (fill: string, cx: number, cy: number, r: number) =>
+  `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${fill}"/>`;
+const DRAWINGS = {
+  grapes:
+    leaf +
+    [
+      [22, 22],
+      [34, 22],
+      [46, 22],
+      [28, 33],
+      [40, 33],
+      [34, 44],
+      [23, 32],
+      [45, 32],
+      [34, 55],
+    ]
+      .map(([x, y]) => round('#7b4397', x, y, 7))
+      .join(''),
+  apple:
+    '<path d="M32 18c8-7 24-2 24 14 0 14-10 28-17 28-3 0-4-2-7-2s-4 2-7 2C18 60 8 46 8 32c0-16 16-21 24-14z" fill="#d63a2f"/>' +
+    leaf,
+  avocado:
+    '<path d="M32 4c9 0 11 12 15 21 7 9 9 13 9 20a24 17 0 0 1-48 0c0-7 2-11 9-20 4-9 6-21 15-21z" fill="#35682d"/>' +
+    '<path d="M32 10c6 0 8 11 11 18 6 8 8 11 8 17a19 13 0 0 1-38 0c0-6 2-9 8-17 3-7 5-18 11-18z" fill="#d8e59a"/>' +
+    round('#7a4a24', 32, 43, 9),
+  orange: round('#f28c18', 32, 36, 25) + leaf,
+  strawberry:
+    '<path d="M32 62C18 52 8 38 10 26c2-10 14-12 22-8 8-4 20-2 22 8 2 12-8 26-22 36z" fill="#d6273b"/>' +
+    '<path d="M16 16l12 2 4-12 4 12 12-2-10 9H26z" fill="#4c9a2a"/>' +
+    [
+      [22, 30],
+      [42, 30],
+      [32, 38],
+      [25, 45],
+      [39, 45],
+      [32, 52],
+    ]
+      .map(([x, y]) => round('#ffd86b', x, y, 1.5))
+      .join(''),
+  carrot:
+    '<path d="M20 22q12-8 24 0L32 62z" fill="#f07c1f"/>' +
+    '<path d="M32 20L20 6l10 6 2-10 2 10 10-6z" fill="#4c9a2a"/>',
+  broccoli:
+    '<path d="M27 34h10l4 26H23z" fill="#8fb75a"/>' +
+    [
+      [20, 30],
+      [32, 20],
+      [44, 30],
+      [32, 32],
+    ]
+      .map(([x, y]) => round('#2f7d32', x, y, 12))
+      .join(''),
+  milk:
+    '<path d="M18 22l8-14h12l8 14v40H18z" fill="#eef4fb" stroke="#4a78b5" stroke-width="2"/>' +
+    '<path d="M18 34h28v16H18z" fill="#4a78b5"/>',
+  cheese:
+    '<path d="M6 36l40-22 12 22v20H6z" fill="#f4bc2c"/><path d="M6 36h52v20H6z" fill="#fbd45c"/>' +
+    [
+      [18, 46],
+      [36, 50],
+      [48, 43],
+    ]
+      .map(([x, y]) => round('#d99a14', x, y, 4))
+      .join(''),
+  egg: '<path d="M32 6c12 0 22 20 22 34a22 20 0 0 1-44 0C10 26 20 6 32 6z" fill="#ecd3ae" stroke="#b8905c" stroke-width="2"/>',
+  croissant:
+    '<path d="M4 46c4-18 16-30 28-30s24 12 28 30c-8 4-13 0-14-6-8-7-20-7-28 0-1 6-6 10-14 6z" fill="#d68a32"/>' +
+    '<path d="M22 20l-4 18M32 16v19M42 20l4 18" stroke="#9c5a17" stroke-width="3" fill="none"/>',
+};
+const PICTURES = '/test-drawings/';
+const picture = (name: keyof typeof DRAWINGS) => `${PICTURES}${name}.svg`;
+const isPicture = (url: URL) => url.pathname.startsWith(PICTURES);
+
+/** Answers for the drawings; a context without it shows the placeholder of the site. */
+const drawPictures = (context: BrowserContext) =>
+  context.route(isPicture, (route) => {
+    const name = path.basename(new URL(route.request().url()).pathname, '.svg');
+    const drawing = DRAWINGS[name as keyof typeof DRAWINGS];
+    if (!drawing) return route.fulfill({ status: 404 });
+    return route.fulfill({
+      contentType: 'image/svg+xml',
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">${drawing}</svg>`,
+    });
+  });
+
+/** The picture on the card is the drawing and it has loaded, not the placeholder. */
+async function expectDrawn(page: Page, productId: string, name: keyof typeof DRAWINGS) {
+  const image = card(page, productId).locator('img');
+  // next/image writes the address back as a full one.
+  await expect(image).toHaveAttribute('src', new RegExp(`${picture(name)}$`));
+  await expect
+    .poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth))
+    .toBeGreaterThan(0);
+}
 const LONG = {
   name: 'Таблетки для посудомоечной машины',
   nameEn: 'Dishwasher detergent tablets',
@@ -157,6 +254,7 @@ const test = base.extend<{ shopper: Shopper }, { db: PrismaClient; shop: Shop }>
       (url) => ![ON, OFF].includes(url.origin) && url.protocol.startsWith('http'),
       (route) => route.abort()
     );
+    await drawPictures(context);
     expect(isMobile ?? false).toBe(info.project.name.startsWith('phone'));
     await use(context);
     await context.close();
@@ -311,6 +409,7 @@ test('recorded: the form «Добавить товар» makes an own variant', 
   shop,
 }) => {
   await page.goto(shopper.address);
+  await expectDrawn(page, shop.grapes, 'grapes');
   const add = page.getByRole('button', { name: ru.catalog.products.addOwn });
   await press(add);
   const modal = dialog(page, ru.catalog.addProduct.title);
@@ -782,6 +881,8 @@ test('the switch goes off while the form is open', async ({ page, db, shopper, s
   await expect(form(page).locator('button[type="submit"]')).toBeEnabled();
   // From now on the page talks to the server that has the switch off.
   await page.route(`${ON}/**`, async (route) => {
+    // The drawings are the test's own: the server with the switch off does not have them either.
+    if (isPicture(new URL(route.request().url()))) return route.fallback();
     const url = route.request().url().replace(ON, OFF);
     await route.fulfill({ response: await route.fetch({ url }) });
   });
@@ -896,6 +997,7 @@ test('nobody else has the entries', async ({
   // A visitor, and a guest.
   const other = await browser.newContext({ ...contextOptions, baseURL: ON, locale: 'ru' });
   await other.addCookies([{ name: LOCALE_COOKIE, value: 'ru', url: ON }]);
+  await drawPictures(other);
   const visitor = await other.newPage();
   await visitor.goto(`/categories/${shop.categoryId}/products`);
   await expectClosed(visitor);
@@ -904,6 +1006,7 @@ test('nobody else has the entries', async ({
   await expect(visitor).toHaveURL(/\/categories$/);
   await visitor.goto(`/categories/${shop.categoryId}/products`);
   await expect(tile(visitor, shop.grapes).getByTitle(ru.catalog.shared.addFavorite)).toBeVisible();
+  await expectDrawn(visitor, shop.grapes, 'grapes');
   await expectClosed(visitor);
   await other.close();
 });
