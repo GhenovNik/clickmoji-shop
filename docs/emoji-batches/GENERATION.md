@@ -1,6 +1,6 @@
 # Генератор сеток AGE-1465
 
-`scripts/with-gemini-key.sh` обрабатывает только `docs/emoji-batches/manifest.json` и промпты из
+Без `--locale` скрипт `scripts/with-gemini-key.sh` обрабатывает `docs/emoji-batches/manifest.json` и промпты из
 `batches/`, с четырьмя образцами `style-refs/`. Выход по умолчанию —
 `~/Projects/clickmoji-batches`; `--dir` задаёт другую папку. `--only batch-014,text-005`
 выбирает конкретные ID, `--limit N` ограничивает число неполных пачек, а не число запросов.
@@ -43,3 +43,27 @@ scripts/with-gemini-key.sh --execute --only text-005 --limit 1
 функцию с параметрами `GenerateContentParameters`, возвращающую `GenerateContentResponse`.
 `parseArgs` и `parsePrompts` экспортированы отдельно. Тесты должны использовать временный `dir` и
 подменный генератор, не настоящий SDK.
+
+## Испанские упаковки AGE-1465
+
+В режиме `--locale es` каталог `--dir` — корень с принятыми комплектами (по умолчанию
+`~/Projects/clickmoji-batches`). Все новые файлы лежат только в `age-1465-es/` внутри него.
+Сборка списка берёт ячейки из четырёх `import-manifest.json`, названия из `catalog-es.json`
+и двух `ES-labels-pending.tsv`. Для длинных названий рядом со списком хранится редакторский
+словарь `short-labels.json` (полное ES → надпись). Сборка не заменяет изменённый `labels.tsv`.
+Генератор читает именно последний столбец TSV, сверяя первые пять с источниками.
+
+```sh
+./node_modules/.bin/tsx scripts/emoji-es-labels.ts
+scripts/with-gemini-key.sh --locale es
+scripts/with-gemini-key.sh --locale es --only text-707
+```
+
+Без выбора листов выводится оценка. С `--only` проверяются также принятые JPEG и диалоги
+`gemini-nano-banana-3`. Для `text-301` вместо истории используется принятый EN JPEG.
+`text-710:1` остаётся пустой. Для оплаты нужно указать ровно один лист и `--execute`.
+Куратор запускает только `text-707` и показывает девять образцов оператору до остальных листов.
+
+Ответ хранится в `.emoji-generate-private/<лист>-es.json`. При `es-ready` повторный запуск
+публикует `<лист>-es.jpg` без повторной генерации. При `es-pending` исход оплаты неизвестен:
+остановитесь и проверьте его вручную. Не удаляйте файл состояния.

@@ -2,9 +2,8 @@
 // (`localizedImages`). It is separate from the interface languages: a picture language may exist
 // before its interface translation does.
 //
-// Adding a picture language is one line here (and, when it needs a stand-in, one line in
-// IMAGE_FALLBACK). The selector, the saved dictionary, the admin form, the library picker and the
-// batch import follow the list; nothing outside this file names a language.
+// The selector, admin form and library picker use this list and IMAGE_FALLBACK below.
+// Batch import has its own RU/EN contract; adding a language here does not extend it.
 //
 // The list says which languages the ADMIN may edit and which the LIBRARY fills. It never decides
 // which dictionary entries are kept: entries of a language that is not (or no longer) listed stay
