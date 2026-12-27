@@ -1018,15 +1018,19 @@ Then:
 2. **Write down the row of the boundary below, before the setting is changed.**
 3. `admin` for Production in Vercel and a new deployment, because a deployment keeps the values it was built with. An administrator sees
    `"enabled": true` in `GET /api/personal-emoji`, and another account `false`. Any other answer means that the state is unknown.
-4. One live picture, saved, and `paid_ai_state "$OWNER_URL"` before and after it. Look at it on a phone:
+4. Choosing a photo, **free**: on a real phone, an iPhone among them, open the form «By photo» and choose a photo from the
+   gallery and one from the camera, a HEIC one among them. **Do not press «Create»**: nothing is sent and nothing is paid.
+   The chosen photo is shown, or the window says why the file cannot be used (a file that is not JPEG, PNG or WebP, such as a
+   raw HEIC, is refused in the browser). No test did this on a real phone.
+5. One live picture, **paid, only on a separate word of the curator**, and every further one needs a word of its own. Save it,
+   and run `paid_ai_state "$OWNER_URL"` before and after it. Look at it on a phone:
    - it shows the thing that was named, on a clean background, cut out, with no text, logo or packaging brand that was not asked for;
    - **it has no face**, no eyes and no mouth: a picture of a product never has one. A face, or anything else of the above, stops here:
      remove the value and write down the name that was typed;
    - the product is in its category at once, and its card, the list and favorites show the same picture;
    - another account gets an empty `404` for the address of the picture;
    - the recorded cost grew by the cost of one picture, and the number of attempts left is one less.
-5. `1` in the same way. Before that, try a photo from a real phone too, an iPhone among them: no test did that.
-   A file that is not JPEG, PNG or WebP (a raw HEIC) is refused in the browser and nothing is sent.
+6. `1` in the same way.
 
 Setting `admin` or `1` reaches the boundary below. It is **still not reached**: nothing in the screens changes that.
 

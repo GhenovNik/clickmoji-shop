@@ -668,6 +668,9 @@ has `code` and `error` in the language of the request; `401`, the hourly `429` a
 
 - The same body as the press whose answer was lost; works while the switch is off. **It never starts a call**
 - Response: as above. An `id` that no call has is refused exactly like a foreign one, `409` `personal_press_invalid`
+- That `409` does not prove that the request never arrived: it may not have reserved yet. A client may take it as final
+  only for a question sent after the `POST` can no longer run (`maxDuration` is 60 s; the screens wait 90 s from the loss
+  of the answer), and must not make a new `id` before that.
 
 ### `POST /api/personal-emoji/save`
 
