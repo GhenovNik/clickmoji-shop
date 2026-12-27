@@ -658,7 +658,8 @@ has `code` and `error` in the language of the request; `401`, the hourly `429` a
   `ai_unavailable` (`503`)
 - **A known outcome comes before every refusal of that list after the `id`.** The first press may be accepted while the second one is being
   checked. So before any of these refusals, or a `500` of these checks, the `id` is asked for again: an accepted press gives its outcome (or `409`
-  `personal_press_invalid` to another account or request), and the refusal stands only for an `id` that no call has
+  `personal_press_invalid` to another account or request), and the refusal stands only for an `id` that no call has.
+  When this question fails too, the answer is `500` `personal_request_failed`: it is not known whether the `id` was accepted, so press again with the same one
 - After a call: `422` `personal_refused_by_rules`, `502` `personal_no_picture`, `503` `personal_google_unavailable`, each with `counted` when it
   is known. The text says that the attempt was counted only when it was
 

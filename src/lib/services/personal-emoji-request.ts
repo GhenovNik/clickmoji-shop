@@ -74,6 +74,7 @@ function answers(locale: Locale) {
         canReject: true,
       }),
     searchFailed: () => refuse(503, 'PRODUCT_SEARCH_FAILED', t('api.products.searchFailed')),
+    requestFailed: () => refuse(500, 'personal_request_failed', text('requestFailed')),
     failed: (counted: boolean, key: Text = 'failed') =>
       counted ? `${text(key)} ${text('counted')}` : text(key),
   };
@@ -99,8 +100,9 @@ async function safely(
     return await work(locale, say);
   } catch (error) {
     logFailure('Personal picture request failed:', error);
-    const code = otherwise === 'saveFailed' ? 'personal_save_failed' : 'personal_request_failed';
-    return say.refuse(500, code, say.text(otherwise));
+    return otherwise === 'saveFailed'
+      ? say.refuse(500, 'personal_save_failed', say.text('saveFailed'))
+      : say.requestFailed();
   }
 }
 
@@ -230,7 +232,8 @@ async function preparePress(
  *
  * The first press with this id may be accepted at any moment after the first question about it. So
  * whatever ends this one before a call of its own, a refusal or an error, the outcome of the id comes
- * first (FR-12).
+ * first (FR-12). Each answer about the id is either given to the person or not asked for. When it cannot
+ * be read, `safely` answers 500: any refusal would say that nobody has the id, and a new one may pay.
  */
 export const answerPress = (request: Request) =>
   safely(request, 'requestFailed', async (locale, say) => {
@@ -250,12 +253,6 @@ export const answerPress = (request: Request) =>
       if (outcome === 'unknown') return null;
       return outcome === 'refused' ? say.invalidPress() : outcomeAnswer(outcome, say);
     };
-    /** After an error. A second one does not take the place of the first. */
-    const knownInSpite = () =>
-      known().catch((error) => {
-        logFailure('The outcome of a press was not read:', error);
-        return null;
-      });
     const before = await known();
     if (before) return before;
 
@@ -263,10 +260,8 @@ export const answerPress = (request: Request) =>
     try {
       prepared = await preparePress(press, user.id, locale, say);
     } catch (error) {
-      const outcome = await knownInSpite();
-      if (!outcome) throw error;
       logFailure('Personal picture request failed:', error);
-      return outcome;
+      return (await known()) ?? say.requestFailed();
     }
     if (prepared instanceof Response) return (await known()) ?? prepared;
     const { referenceJpeg } = prepared;
@@ -297,9 +292,15 @@ export const answerPress = (request: Request) =>
       );
       if (made instanceof Response) refused = made;
     } catch (error) {
+      if (!taken) {
+        logFailure('Personal picture failed before its call:', error);
+        return (await known()) ?? failureAnswer(error, locale, say);
+      }
       console.error('Personal picture failed:', summarizeEmojiGenerationFailure(error));
-      const outcome = taken ? null : await knownInSpite();
-      return outcome ?? (await failureAnswer(error, { user, press, locale, say }));
+      return failureAnswer(error, locale, say, async () => {
+        const own = await outcomeOfPress(user.id, press.callId, press.digest).catch(() => null);
+        return typeof own === 'object' && own?.outcome === 'failed' ? own.counted : undefined;
+      });
     }
     if (refused) refused = await withCode(refused);
     if (refused && taken) return refused;
@@ -337,22 +338,20 @@ async function exactCards(name: string, userId: string, locale: Locale) {
   }
 }
 
-/** Why a call that was made gave no picture. It says «counted» only when the attempt says so. */
+/**
+ * Why there is no picture. Only a press that made its own call has an attempt that may be counted:
+ * `readCounted` asks for it, and the text says «counted» only when the attempt says so.
+ */
 async function failureAnswer(
   error: unknown,
-  {
-    user,
-    press,
-    locale,
-    say,
-  }: { user: User; press: PersonalEmojiPress; locale: Locale; say: Answers }
+  locale: Locale,
+  say: Answers,
+  readCounted?: () => Promise<boolean | undefined>
 ): Promise<Response> {
   if (error instanceof MonthlyBudgetAccountingError) {
     return withCode(aiUnavailableResponse(locale));
   }
-  const outcome = await outcomeOfPress(user.id, press.callId, press.digest).catch(() => null);
-  const counted =
-    typeof outcome === 'object' && outcome?.outcome === 'failed' ? outcome.counted : undefined;
+  const counted = await readCounted?.();
   const refuse = (status: number, code: string, key: Text) =>
     say.refuse(status, code, say.failed(counted === true, key), {
       ...(counted !== undefined && { counted }),
