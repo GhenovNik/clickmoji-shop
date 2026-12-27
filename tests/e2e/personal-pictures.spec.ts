@@ -1113,6 +1113,15 @@ for (const locale of ['ru', 'en', 'es'] as const) {
     await expect(put).toBeFocused();
     expect(await storedImage(db, honey.id)).toBe(old);
 
+    // The product gets a new version while the question is open, and the list is read again.
+    await put.click();
+    await expect(dialog(page).getByText(own.replaceText)).toBeVisible();
+    await db.product.update({ where: { id: honey.id }, data: { updatedAt: new Date() } });
+    await context.setOffline(true);
+    await context.setOffline(false);
+    await state('08b-pair-changed', put, own.pairChanged);
+    expect(await storedImage(db, honey.id)).toBe(old);
+
     // Another window makes a newer picture between the showing and the confirmation.
     await put.click();
     const other = await context.newPage();

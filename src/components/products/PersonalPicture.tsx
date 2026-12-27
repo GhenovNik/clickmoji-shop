@@ -357,7 +357,11 @@ export function PersonalPicturePanel({
           <h3
             ref={heading}
             tabIndex={-1}
-            className="text-center text-xl font-bold text-gray-900 outline-none"
+            // The window of an own product has its title already; the focus still comes here.
+            className={cn(
+              'text-center text-xl font-bold text-gray-900 outline-none',
+              replace && 'sr-only'
+            )}
           >
             {t('title')}
           </h3>
