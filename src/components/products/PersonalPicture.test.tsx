@@ -3,13 +3,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { NextIntlClientProvider } from 'next-intl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Locale } from '@/i18n/config';
-import { maxDuration } from '@/app/api/personal-emoji/route';
 import { messages } from '@/i18n/messages';
-import {
-  PRESS_SETTLED_MS,
-  resetPersonalPicture,
-  usePersonalPicture,
-} from '@/store/personalPicture';
+import { resetPersonalPicture, usePersonalPicture } from '@/store/personalPicture';
 import { renderWithIntl } from '@/test/intl';
 import { productCard } from '@/test/product-cards';
 import AddProductModal from './AddProductModal';
@@ -416,21 +411,28 @@ describe('a press', () => {
   });
 });
 
-/** No record of the press: the answer of /outcome that says nothing until it is late enough. */
+/** No record of the press: the answer of /outcome that says nothing about the first request. */
 const notThere = refusal(409, 'personal_press_invalid');
 const stillDrawn: Step = () => json({ outcome: 'running' }, 202);
+const signedOut: Step = () => json({ error: 'no' }, 401);
 const many = (step: Step, times = 40) => Array.from({ length: times }, () => step);
 const idsOf = (calls: typeof sent) => calls.map(({ form }) => form!.get('id'));
+const ids = () => idsOf(pressed());
+const warning = () => screen.queryByText(ru.lastUnknown);
+const back = () => button(ru.changeOrRetry);
 const locked = () => {
   expect(nameField()).toHaveAttribute('readonly');
   expect(button(ru.byPhoto)).toBeDisabled();
   expect(button(ru.byName)).toBeDisabled();
-  expect(screen.queryByText(ru.errors.not_received)).toBeNull();
+  expect(warning()).toBeNull();
 };
-const released = () => {
-  expect(screen.getByText(ru.errors.not_received)).toBeVisible();
-  expect(nameField()).not.toHaveAttribute('readonly');
-  expect(button(ru.create)).toBeEnabled();
+/** To the end of the questions about a press whose answer was lost. */
+const patience = () => later(12_000);
+const closeAndOpen = async (opened: ReturnType<typeof open>, category: string, entry: string) => {
+  fireEvent.click(screen.getByRole('button', { name: 'Закрыть' }));
+  opened.close();
+  opened.reopen(category);
+  await enter(entry);
 };
 
 describe('a press whose answer was lost', () => {
@@ -438,10 +440,18 @@ describe('a press whose answer was lost', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     posts = [lost];
   });
-
-  it('counts no record as final only after the route can no longer write one', () => {
-    expect(PRESS_SETTLED_MS).toBeGreaterThanOrEqual((maxDuration + 30) * 1_000);
-  });
+  const giveUp = async () => {
+    outcomes = many(notThere, 3);
+    const opened = open();
+    await createByName();
+    await patience();
+    return opened;
+  };
+  const turnBack = async () => {
+    const opened = await giveUp();
+    tap(ru.changeOrRetry);
+    return opened;
+  };
 
   it('goes on asking while the reservation is still on its way, with one press and one id', async () => {
     outcomes = [notThere, notThere, stillDrawn, stored()];
@@ -451,138 +461,80 @@ describe('a press whose answer was lost', () => {
     expect(await screen.findByRole('button', { name: ru.save })).toBeVisible();
     expect(pressed()).toHaveLength(1);
     expect(asked()).toHaveLength(4);
-    expect(new Set([...idsOf(pressed()), ...idsOf(asked())]).size).toBe(1);
+    expect(new Set([...ids(), ...idsOf(asked())]).size).toBe(1);
   });
 
-  it('keeps the name locked through early answers of no record and opens it after them', async () => {
-    outcomes = many(notThere);
-    open();
-    await createByName();
-    await later(80_000);
-    locked();
-    expect(button(ru.create)).toBeDisabled();
-    // Nothing says that a picture is on its way.
-    expect(screen.queryByText(ru.drawingClose)).toBeNull();
-    await later(20_000);
-    released();
-    expect(pressed()).toHaveLength(1);
-    // Every question sends the form again, so there are few of them.
-    expect(asked().length).toBeLessThanOrEqual(12);
-  });
-
-  it('keeps the photo, its hint and the tabs locked until then', async () => {
-    outcomes = many(notThere);
-    open();
-    await enter();
-    await choosePhoto();
-    tap(ru.create);
-    await later(80_000);
-    expect(screen.getByLabelText(ru.hintLabel)).toHaveAttribute('readonly');
-    expect(button(ru.changePhoto)).toBeDisabled();
-    expect(button(ru.byName)).toBeDisabled();
-    await later(20_000);
-    expect(screen.getByLabelText(ru.hintLabel)).not.toHaveAttribute('readonly');
-    expect(button(ru.changePhoto)).toBeEnabled();
-    expect(button(ru.byName)).toBeEnabled();
-  });
-
-  it('judges an answer by the time its question was sent', async () => {
-    const first = held();
-    const second = held();
-    outcomes = [lost, lost, lost, first.step, second.step];
-    open();
-    await createByName();
-    await later(PRESS_SETTLED_MS - 5_000);
-    tap(ru.check);
-    await later(10_000);
-    await act(async () => first.release(notThere));
-    locked();
-    await later(1_000);
-    expect(asked()).toHaveLength(5);
-    await act(async () => second.release(notThere));
-    released();
-  });
-
-  it('needs one answer of no record when the person checks after the wait', async () => {
-    outcomes = [lost, lost, lost, notThere];
-    open();
-    await createByName();
-    await later(PRESS_SETTLED_MS);
-    locked();
-    tap(ru.check);
-    await later(1);
-    released();
-    expect(asked()).toHaveLength(4);
-    expect(pressed()).toHaveLength(1);
-  });
-
-  it('goes on asking when the person checks before the wait is over', async () => {
-    outcomes = [lost, lost, lost, ...many(notThere)];
-    open();
-    await createByName();
-    await later(12_000);
-    tap(ru.check);
-    await later(10_000);
-    locked();
-    await later(80_000);
-    released();
-  });
-
-  it('uses the same id again for the same words and a new one for others', async () => {
-    posts = [lost, lost, stored()];
-    outcomes = many(notThere);
-    open();
-    await createByName();
-    await later(PRESS_SETTLED_MS + 10_000);
-    released();
-    tap(ru.create);
-    // The wait is counted again from the loss of this send.
-    await later(80_000);
-    locked();
-    await later(20_000);
-    released();
-    typeName('Другой соус');
-    tap(ru.create);
-    await later(1);
-    await screen.findByRole('button', { name: ru.save });
-    const ids = idsOf(pressed());
-    expect(ids[1]).toBe(ids[0]);
-    expect(ids[2]).not.toBe(ids[0]);
-  });
-
-  it('keeps the press through a closed window, opened again from another category', async () => {
-    const answer = held();
-    posts = [answer.step];
-    outcomes = [lost, lost, lost, ...many(notThere)];
-    const window_ = open();
-    await createByName();
-    const again = async (category: string, name: string) => {
-      fireEvent.click(screen.getByRole('button', { name: 'Закрыть' }));
-      window_.close();
-      window_.reopen(category);
-      await enter(name);
-    };
-    await again('sauces', ru.entryRunning);
-    locked();
-    await act(async () => answer.release(lost));
-    await again('dairy', ru.title);
-    locked();
-    await later(12_000);
-    await again('sauces', ru.title);
+  it('asks as after a lost answer and opens nothing by itself', async () => {
+    await giveUp();
+    expect(asked()).toHaveLength(3);
+    expect(alertText()).toContain(ru.unknownOutcome);
     expect(screen.getByRole('button', { name: ru.check })).toBeEnabled();
+    expect(back()).toBeEnabled();
     locked();
+  });
+
+  it.each([120_000, -120_000])('takes no time for a proof, clock moved by %i ms', async (by) => {
+    outcomes = many(notThere);
+    open();
+    await createByName();
+    // The answer is lost already when the clock moves.
+    await later(10);
+    vi.setSystemTime(Date.now() + by);
+    await later(1_000);
+    locked();
+    await patience();
+    locked();
+    expect(pressed()).toHaveLength(1);
+  });
+
+  it('keeps the press for as long as the person only checks', async () => {
+    outcomes = many(notThere, 100);
+    open();
+    await createByName();
+    for (let round = 0; round < 20; round += 1) {
+      await later(3 * 60_000);
+      tap(ru.check);
+    }
+    await patience();
+    locked();
+    expect(pressed()).toHaveLength(1);
+  });
+
+  it('never goes back from running', async () => {
+    posts = [stillDrawn];
+    outcomes = [...many(stillDrawn, 18), ...many(notThere, 12)];
+    open();
+    await createByName();
+    await later(150_000);
+    expect(alertText()).toContain(ru.stillRunning);
+    expect(back()).toBeNull();
+    locked();
+  });
+
+  it('stays running through no record, a lost and a refused question and a closed window', async () => {
+    outcomes = [stillDrawn, notThere, lost, signedOut];
+    const opened = open();
+    await createByName();
+    await later(20_000);
+    const running = () => {
+      expect(alertText()).toContain(ru.stillRunning);
+      expect(screen.queryByText(ru.unknownOutcome)).toBeNull();
+      expect(back()).toBeNull();
+      locked();
+    };
+    expect(screen.getByText(ru.errors.signed_out)).toBeVisible();
+    running();
+    outcomes = [notThere, lost, ...many(notThere, 30)];
     tap(ru.check);
-    await later(10_000);
-    await again('dairy', ru.title);
-    locked();
-    await later(80_000);
-    await again('sauces', ru.entry);
-    released();
+    await later(150_000);
+    running();
+    await closeAndOpen(opened, 'sauces', ru.title);
+    running();
     expect(pressed()).toHaveLength(1);
   });
 
   it.each([
-    ['401', () => json({ error: 'no' }, 401)],
+    ['401', signedOut],
     ['403 of a guest', refusal(403, 'GUEST_ACCOUNT')],
   ])('keeps the press when a question gets %s', async (_, answer) => {
     outcomes = [answer, stored()];
@@ -597,6 +549,214 @@ describe('a press whose answer was lost', () => {
     expect(await screen.findByRole('button', { name: ru.save })).toBeVisible();
     expect(screen.queryByText(ru.errors.signed_out)).toBeNull();
     expect(pressed()).toHaveLength(1);
+  });
+
+  it('opens the fields on request, sends nothing and says what is not known', async () => {
+    await giveUp();
+    const before = sent.length;
+    screen.getByRole('button', { name: ru.changeOrRetry }).focus();
+    tap(ru.changeOrRetry);
+    expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement);
+    expect(nameField()).not.toHaveAttribute('readonly');
+    expect(button(ru.byPhoto)).toBeEnabled();
+    expect(button(ru.create)).toBeEnabled();
+    expect(button(ru.check)).toBeNull();
+    expect(warning()).toBeVisible();
+    await later(60_000);
+    expect(sent).toHaveLength(before);
+  });
+
+  it.each([
+    ['stored', stored()],
+    ['running', stillDrawn],
+  ])('repeats the same data with the same id when the first request is %s', async (_, answer) => {
+    posts = [lost, answer];
+    await turnBack();
+    outcomes = [stored()];
+    tap(ru.create);
+    await later(5_000);
+    expect(await screen.findByRole('button', { name: ru.save })).toBeVisible();
+    expect(ids()).toEqual([ids()[0], ids()[0]]);
+    expect(warning()).toBeNull();
+  });
+
+  it('gives other words a new id, after the warning', async () => {
+    posts = [lost, stored()];
+    await turnBack();
+    typeName('Другой соус');
+    expect(warning()).toBeVisible();
+    await act(async () => tap(ru.create));
+    expect(ids()[1]).not.toBe(ids()[0]);
+    expect(warning()).toBeNull();
+  });
+
+  it('gives another category a new id, after a warning that stayed with the window closed', async () => {
+    posts = [lost, stored()];
+    const opened = await turnBack();
+    await closeAndOpen(opened, 'sauces', ru.entry);
+    expect(warning()).toBeVisible();
+    await act(async () => tap(ru.create));
+    expect(ids()[1]).not.toBe(ids()[0]);
+  });
+
+  it.each([
+    ['the same photo chosen again', 'photo', 'крышка', true],
+    ['another photo', 'other', 'крышка', false],
+    ['another hint', null, 'банка', false],
+    ['nothing changed', null, 'крышка', true],
+  ])('by a photo: %s', async (_, chosen, hint, same) => {
+    const hintField = () => screen.getByLabelText(ru.hintLabel);
+    posts = [lost, stored(draftOf({ source: 'photo', name: '' }))];
+    outcomes = many(notThere, 3);
+    open();
+    await enter();
+    await choosePhoto();
+    fireEvent.change(hintField(), { target: { value: 'крышка' } });
+    tap(ru.create);
+    await patience();
+    tap(ru.changeOrRetry);
+    if (chosen) {
+      // A new file object, as a browser makes one for every choice.
+      mocks.reduce.mockResolvedValueOnce({ blob: new Blob([chosen], { type: 'image/jpeg' }) });
+      await act(async () => {
+        fireEvent.change(screen.getByTestId('personal-photo-file'), {
+          target: { files: [new File(['x'], 'a.jpg', { type: 'image/jpeg' })] },
+        });
+      });
+      await later(10);
+    }
+    fireEvent.change(hintField(), { target: { value: hint } });
+    await act(async () => tap(ru.create));
+    expect(ids()[1] === ids()[0]).toBe(same);
+  });
+
+  it('gives the other form a new id', async () => {
+    posts = [lost, stored(draftOf({ source: 'photo', name: '' }))];
+    await turnBack();
+    await choosePhoto();
+    await act(async () => tap(ru.create));
+    expect(ids()[1]).not.toBe(ids()[0]);
+  });
+
+  it.each([
+    ['busy', refusal(503, 'ai_busy')],
+    ['an exact card', refusal(409, 'personal_exact_card', { cards: [] })],
+    ['the hourly limit', () => json({ error: 'Too many' }, 429)],
+    ['signed out', signedOut],
+    ['no key', refusal(503, 'personal_google_unavailable')],
+    ['no longer valid', refusal(409, 'personal_press_invalid')],
+  ])('keeps the warning and the id when the repeat is refused: %s', async (_, answer) => {
+    posts = [lost, answer, stored()];
+    await turnBack();
+    await act(async () => tap(ru.create));
+    expect(warning()).toBeVisible();
+    await act(async () => tap(ru.create));
+    expect(new Set(ids()).size).toBe(1);
+    expect(ids()).toHaveLength(3);
+  });
+
+  it.each([
+    ['a counted refusal', refusal(422, 'personal_refused_by_rules', { counted: true })],
+    [
+      'a failure that was not counted',
+      refusal(503, 'personal_google_unavailable', { counted: false }),
+    ],
+    ['a failed call', () => json({ outcome: 'failed', counted: true })],
+  ])('forgets the unknown press after %s', async (_, answer) => {
+    posts = [lost, answer, stored()];
+    await turnBack();
+    await act(async () => tap(ru.create));
+    expect(warning()).toBeNull();
+    await act(async () => tap(ru.create));
+    expect(ids()[2]).not.toBe(ids()[0]);
+  });
+
+  it.each([
+    ['stored', stored()],
+    ['failed', () => json({ outcome: 'failed', counted: false })],
+  ])('frees the fields and forgets the doubt when a check says %s', async (_, answer) => {
+    await giveUp();
+    outcomes = [answer];
+    tap(ru.check);
+    await later(1);
+    expect(warning()).toBeNull();
+    expect(back()).toBeNull();
+    expect(button(ru.check)).toBeNull();
+  });
+
+  it('keeps the data for the repeat when the old draft is saved first', async () => {
+    server.draft = draftOf();
+    posts = [lost, stored()];
+    saves = [savedProduct];
+    outcomes = many(notThere, 3);
+    const opened = open();
+    await enter(ru.entryDraft);
+    tap(ru.another);
+    await patience();
+    await act(async () => tap(ru.save));
+    tap(ru.done);
+    await closeAndOpen(opened, 'dairy', ru.title);
+    tap(ru.changeOrRetry);
+    expect(nameField()).toHaveValue('Манговый соус');
+    expect(warning()).toBeVisible();
+    await act(async () => tap(ru.create));
+    expect(ids()[1]).toBe(ids()[0]);
+  });
+
+  it('keeps the form when a draft is saved after the fields were opened', async () => {
+    server.draft = draftOf();
+    posts = [lost, stored()];
+    saves = [savedProduct];
+    outcomes = many(notThere, 3);
+    const opened = open();
+    await enter(ru.entryDraft);
+    tap(ru.another);
+    await patience();
+    tap(ru.changeOrRetry);
+    expect(warning()).toBeVisible();
+    expect(screen.queryByText(ru.anotherCost)).toBeNull();
+    await act(async () => tap(ru.save));
+    tap(ru.done);
+    await closeAndOpen(opened, 'dairy', ru.entry);
+    expect(warning()).toBeVisible();
+    await act(async () => tap(ru.create));
+    expect(ids()[1]).toBe(ids()[0]);
+  });
+
+  it('repeats another variant of the draft with the same id', async () => {
+    server.draft = draftOf();
+    posts = [lost, stored()];
+    outcomes = many(notThere, 3);
+    open();
+    await enter(ru.entryDraft);
+    tap(ru.another);
+    await patience();
+    tap(ru.changeOrRetry);
+    expect(button(ru.save)).toBeEnabled();
+    expect(warning()).toBeVisible();
+    await act(async () => tap(ru.another));
+    expect(ids()[1]).toBe(ids()[0]);
+    expect(warning()).toBeNull();
+  });
+
+  it.each([
+    ['the switch is off', { enabled: false, attempts: null }],
+    ['no attempt is left', { attempts: { limit: 10, left: 0 } }],
+    [
+      'the share is used up',
+      { usedUp: { code: 'personal_share_used_up', message: 'no', until: '2027-01-01T00:00:00Z' } },
+    ],
+  ])('offers no way back while %s', async (_, state) => {
+    outcomes = many(notThere, 3);
+    server.draft = draftOf();
+    open();
+    await enter(ru.entryDraft);
+    tap(ru.another);
+    server = { ...server, ...state };
+    await patience();
+    expect(back()).toBeNull();
+    expect(button(ru.check)).toBeEnabled();
+    expect(button(ru.save)).toBeEnabled();
   });
 });
 

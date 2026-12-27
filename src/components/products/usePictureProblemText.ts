@@ -93,7 +93,6 @@ export function usePictureProblemText(usedUp: PictureInfo['usedUp']) {
         return server('saveFailed');
       case 'personal_draft_replaced':
       case 'need_photo':
-      case 'not_received':
       case 'save_unconfirmed':
       case 'signed_out':
         return own(code);

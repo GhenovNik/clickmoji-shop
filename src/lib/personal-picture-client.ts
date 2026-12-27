@@ -24,7 +24,7 @@ export type PictureInfo = {
 
 /**
  * Why something did not happen, as a code, so that the text follows the language of the screen. The
- * codes are the server's, and `rate_limited`, `not_received`, `signed_out`, `failed`,
+ * codes are the server's, and `rate_limited`, `signed_out`, `failed`,
  * `save_unconfirmed` of the screen, and the codes of a chosen file.
  */
 export type Problem = {
@@ -51,8 +51,6 @@ export type PressAnswer =
   | { kind: 'stored'; state: 'saved' | 'replaced' | 'expired' | 'gone' }
   | { kind: 'failed'; counted: boolean }
   | { kind: 'running' }
-  /** The outcome was asked for and no call has this id: the press did not reach the money. */
-  | { kind: 'unknown_id' }
   | { kind: 'refused'; problem: Problem }
   | { kind: 'signed_out' }
   | { kind: 'lost' };
@@ -206,12 +204,9 @@ function readPress([status, body]: [number, Body], asked: boolean): PressAnswer 
   }
   if (status === 202 && body.outcome === 'running') return { kind: 'running' };
 
-  if (asked) {
-    // The question refuses an id that no call has exactly like a foreign one.
-    return status === 409 && body.code === 'personal_press_invalid'
-      ? { kind: 'unknown_id' }
-      : { kind: 'lost' };
-  }
+  // A question is never refused for good: "no call has this id" is told exactly like a foreign one,
+  // and the request of the press may still be on its way.
+  if (asked) return { kind: 'lost' };
   // The hourly limit has a text only.
   if (status === 429 && body.code === undefined && typeof body.error === 'string') {
     return { kind: 'refused', problem: { code: 'rate_limited' } };

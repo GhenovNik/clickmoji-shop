@@ -119,6 +119,7 @@ export function PersonalPicturePanel({
     saving,
     typedName,
     arrived,
+    outcomeUnknown,
   } = state;
   const usedUp = info?.usedUp ?? null;
   const problemText = usePictureProblemText(usedUp);
@@ -136,6 +137,8 @@ export function PersonalPicturePanel({
   const attempts = info?.attempts ?? null;
   const exhausted = !!usedUp || attempts?.left === 0;
   const complete = form.mode === 'text' ? !!form.name.trim() : !!form.photo;
+  // Said next to what would send again, only while something can be sent.
+  const doubt = outcomeUnknown && !press && enabled && view !== 'saved';
 
   const root = useRef<HTMLFormElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -143,6 +146,7 @@ export function PersonalPicturePanel({
   const fileInput = useRef<HTMLInputElement>(null);
   const alertRef = useRef<HTMLDivElement>(null);
   const photoRef = useRef<HTMLImageElement>(null);
+  const doubtRef = useRef<HTMLParagraphElement>(null);
 
   // A control that was pressed may be gone after the answer; the focus stays in the window.
   useEffect(() => {
@@ -156,6 +160,9 @@ export function PersonalPicturePanel({
   useEffect(() => {
     if (problem || saveProblem) alertRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, [problem, saveProblem]);
+  useEffect(() => {
+    if (doubt) doubtRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [doubt]);
   useEffect(() => {
     if (form.photo) photoRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, [form.photo]);
@@ -198,6 +205,16 @@ export function PersonalPicturePanel({
       {unconfirmed && (
         <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
           {t(press.why === 'running' ? 'stillRunning' : 'unknownOutcome')}
+        </p>
+      )}
+      {doubt && (
+        <p
+          ref={doubtRef}
+          id={`${ids}doubt`}
+          role="alert"
+          className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900"
+        >
+          {t('lastUnknown')}
         </p>
       )}
       {alert && (
@@ -274,6 +291,18 @@ export function PersonalPicturePanel({
       className={primaryButton}
     >
       {t('check')}
+    </button>
+  );
+
+  // Not for what is known to be running, and not when nothing new can be sent.
+  const changeButton = unconfirmed && press.why === 'lost' && enabled && !exhausted && (
+    <button
+      type="button"
+      disabled={saving}
+      onClick={state.changeOrRetry}
+      className={secondaryButton}
+    >
+      {t('changeOrRetry')}
     </button>
   );
 
@@ -358,7 +387,10 @@ export function PersonalPicturePanel({
             {enabled && (
               <div className="space-y-1 text-center">
                 {attemptsLine}
-                {!exhausted && <p className="text-sm text-gray-600">{t('anotherCost')}</p>}
+                {/* The warning speaks of the cost instead. */}
+                {!exhausted && !doubt && (
+                  <p className="text-sm text-gray-600">{t('anotherCost')}</p>
+                )}
               </div>
             )}
             {enabled && !locked && (
@@ -538,10 +570,12 @@ export function PersonalPicturePanel({
               {saving && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
               <span>{t(saving ? 'saving' : 'save')}</span>
             </button>
+            {changeButton}
             {enabled && !unconfirmed && (
               <button
                 type="button"
                 disabled={locked || exhausted}
+                aria-describedby={doubt ? `${ids}doubt` : undefined}
                 onClick={() => void state.another(categoryId)}
                 className={secondaryButton}
               >
@@ -552,17 +586,23 @@ export function PersonalPicturePanel({
           </>
         )}
         {view === 'form' &&
-          (unconfirmed
-            ? checkButton
-            : enabled && (
-                <button
-                  type="submit"
-                  disabled={locked || preparing || exhausted || !complete}
-                  className={primaryButton}
-                >
-                  {t('create')}
-                </button>
-              ))}
+          (unconfirmed ? (
+            <>
+              {checkButton}
+              {changeButton}
+            </>
+          ) : (
+            enabled && (
+              <button
+                type="submit"
+                aria-describedby={doubt ? `${ids}doubt` : undefined}
+                disabled={locked || preparing || exhausted || !complete}
+                className={primaryButton}
+              >
+                {t('create')}
+              </button>
+            )
+          ))}
       </ModalFooter>
     </form>
   );

@@ -632,40 +632,40 @@ test('lost answers of a press and of a save make one payment and one product', a
   expect(await db.product.count({ where: { createdById: shopper.id } })).toBe(1);
 });
 
-test('a press lost on its way stays until no record of it can appear', async ({
+test('a press lost on its way stays until the person goes on from it', async ({
   page,
   google,
   shopper,
 }) => {
-  // The wait is a minute and a half; the clock of the page is moved, not waited for.
-  await page.clock.install();
   await page.goto(shopper.address);
   await openPictures(page);
   const before = google.asked;
-  let cut = 0;
+  const ids: string[] = [];
   await page.route('**/api/personal-emoji', async (route) => {
-    if (route.request().method() !== 'POST' || cut) return route.fallback();
-    cut += 1;
-    // The server never gets it.
-    await route.abort('connectionreset');
+    if (route.request().method() !== 'POST') return route.fallback();
+    ids.push(/name="id"\r\n\r\n([^\r]+)/.exec(route.request().postData()!)![1]);
+    // The server never gets the first one.
+    return ids.length === 1 ? route.abort('connectionreset') : route.fallback();
   });
-  const noRecord = () =>
-    page.waitForResponse(
-      (response) => response.url().endsWith('/outcome') && response.status() === 409
-    );
-  const first = noRecord();
   await createByName(page, 'Мёд луговой');
-  await first;
-  await noRecord();
+  // Every question is answered "no record" until the patience ends.
+  const check = button(dialog(page), words.check);
+  await expect(check).toBeVisible({ timeout: 30_000 });
   await expect(nameField(page)).toHaveAttribute('readonly', '');
-  await expect(dialog(page).getByText(words.errors.not_received)).toHaveCount(0);
   await expect(button(dialog(page), words.byPhoto)).toBeDisabled();
-  await shoot(page, 'ru-375-100-27-no-record-yet');
-  await page.clock.fastForward(100_000);
-  await expect(dialog(page).getByText(words.errors.not_received)).toBeVisible();
+  await check.focus();
+  await page.keyboard.press('Tab');
+  await expect(button(dialog(page), words.changeOrRetry)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog(page).getByText(words.lastUnknown)).toBeVisible();
   await expect(nameField(page)).not.toHaveAttribute('readonly', '');
+  expect(await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))).toBe(
+    true
+  );
+  expect(ids).toHaveLength(1);
   await button(dialog(page), words.create).click();
   await drawnResult(page);
+  expect(ids).toEqual([ids[0], ids[0]]);
   expect(google.asked - before).toBe(1);
 });
 
@@ -726,11 +726,18 @@ for (const [locale, width] of (['ru', 'en', 'es'] as const).flatMap((locale) =>
     // Main screens for EN and ES and for 320 and 430; every state for RU at 375.
     const all = locale === 'ru' && width === 375;
     const main = all || width === 375 || locale === 'ru';
-    const check = async (state: string, control: Locator, photographed = main) => {
+    const check = async (
+      state: string,
+      control: Locator,
+      photographed = main,
+      /** What must be on the screenshot, when the window has to be scrolled to it. */
+      shown?: Locator
+    ) => {
       for (const percent of [100, 200]) {
         await textSize(page, percent);
         const label = `${locale}-${width}-${percent}-${state}`;
         // Before the checks, so that a failed one leaves the picture of what was wrong.
+        await shown?.scrollIntoViewIfNeeded();
         if (photographed) await shoot(page, label);
         await expectFits(page, label);
         await expectReachable(page, control, label);
@@ -758,6 +765,20 @@ for (const [locale, width] of (['ru', 'en', 'es'] as const).flatMap((locale) =>
     await expect(dialog(page).getByRole('img', { name: w.photoAlt })).toBeVisible();
     await check('42-form-photo', create);
     await button(dialog(page), w.byName).click();
+
+    // A press that never reaches the server: the way on from it, and the warning after it.
+    await page.route('**/api/personal-emoji', (route) =>
+      route.request().method() === 'POST' ? route.abort('connectionreset') : route.fallback()
+    );
+    await create.click();
+    const change = button(dialog(page), w.changeOrRetry);
+    await expect(change).toBeVisible({ timeout: 30_000 });
+    await check('48-unconfirmed', change, width < 400);
+    await page.unroute('**/api/personal-emoji');
+    await change.click();
+    await expect(dialog(page).getByText(w.lastUnknown)).toBeVisible();
+    const doubt = dialog(page).getByText(w.lastUnknown);
+    await check('49-after-unknown', create, width < 400, doubt);
 
     // An exact card stops the press before any payment.
     const before = google.asked;
@@ -800,7 +821,6 @@ for (const [locale, width] of (['ru', 'en', 'es'] as const).flatMap((locale) =>
 
 test('states that need an answer the server rarely gives', async ({ page, google, shopper }) => {
   test.setTimeout(240_000);
-  await page.clock.install();
   await page.goto(shopper.address);
   await openPictures(page);
   const refuse = (status: number, code: string, more: object = {}) =>
@@ -854,10 +874,8 @@ test('states that need an answer the server rarely gives', async ({ page, google
   await expect(button(dialog(page), words.check)).toBeVisible({ timeout: 30_000 });
   await state('20-unknown', words.unknownOutcome);
   await page.unroute('**/api/personal-emoji/outcome');
-  // Past the time in which the press could still have been recorded.
-  await page.clock.fastForward(100_000);
-  await button(dialog(page), words.check).click();
-  await state('21-not-received', words.errors.not_received);
+  await button(dialog(page), words.changeOrRetry).click();
+  await state('21-outcome-unknown-form', words.lastUnknown);
   await page.unroute('**/api/personal-emoji');
 
   await button(dialog(page), words.create).click();

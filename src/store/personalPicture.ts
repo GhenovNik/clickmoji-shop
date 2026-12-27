@@ -21,26 +21,13 @@ import {
 export const LOST_PAUSES_MS = [1_000, 3_000, 8_000];
 /** While a picture is drawn: past the two minutes after which the server records a silent call. */
 export const RUNNING_PAUSES_MS = Array<number>(30).fill(5_000);
-/** While there is no record yet and there may still be one; the last pause is repeated. */
-export const NO_RECORD_PAUSES_MS = [1_000, 3_000, 8_000, 15_000];
 export const SAVE_REPEAT_PAUSE_MS = 1_000;
-/**
- * How long after the loss of the last answer a press may still write its record: the 60 s its route
- * can run, and 30 s to spare. Only a question asked after this may take "no record" as final.
- */
-export const PRESS_SETTLED_MS = 90_000;
 
 /** After these the attempt exists, so the next press is a new one with a new id. */
 const AFTER_A_CALL = new Set(['personal_refused_by_rules', 'personal_no_picture']);
 
 export type PressPhase = 'sending' | 'checking' | 'unconfirmed';
-export type ActivePress = {
-  data: PressData;
-  phase: PressPhase;
-  why: 'lost' | 'running' | null;
-  /** When the last request of this id was learned to have no answer. */
-  lostAt: number;
-};
+export type ActivePress = { data: PressData; phase: PressPhase; why: 'lost' | 'running' | null };
 export type SavedProduct = Extract<SaveAnswer, { kind: 'saved' }>['product'];
 
 type Form = {
@@ -65,6 +52,11 @@ type State = {
   press: ActivePress | null;
   /** A press that no call may have: the same data goes out again with the same id. */
   retry: PressData | null;
+  /**
+   * The person went on from a press of `retry` whose outcome is not known. Only an answer about that
+   * id, a press with another id or another account ends it.
+   */
+  outcomeUnknown: boolean;
   /** The press that made the draft, for «Another variant». */
   madeFrom: { token: string; data: PressData } | null;
   problem: Problem | null;
@@ -91,6 +83,8 @@ type Actions = {
   startPress: (categoryId: string) => Promise<void>;
   another: (categoryId: string) => Promise<void>;
   check: () => Promise<void>;
+  /** Opens the fields again after a lost press. It sends nothing. */
+  changeOrRetry: () => void;
   save: (categoryId: string, rejected?: string[]) => Promise<SavedProduct | null>;
   dismissSaved: () => void;
 };
@@ -106,6 +100,7 @@ const initial = (): State => ({
   editing: false,
   press: null,
   retry: null,
+  outcomeUnknown: false,
   madeFrom: null,
   problem: null,
   typedName: null,
@@ -132,13 +127,21 @@ const sameData = (a: PressData, b: Omit<PressData, 'id'>) =>
   a.hint === b.hint &&
   a.photo === b.photo;
 
+/** The same picture chosen twice is two objects with the same bytes. */
+async function sameBytes(a: Blob, b: Blob) {
+  if (a.size !== b.size) return false;
+  const [one, two] = await Promise.all([a.arrayBuffer(), b.arrayBuffer()]);
+  const other = new Uint8Array(two);
+  return new Uint8Array(one).every((byte, index) => byte === other[index]);
+}
+
 const revoke = (form: Form) => {
   if (form.photo) URL.revokeObjectURL(form.photo.url);
 };
 
 export const usePersonalPicture = create<State & Actions>((set, get) => {
   function settle(data: PressData, answer: Exclude<PressAnswer, { kind: 'lost' | 'running' }>) {
-    const over = { press: null, retry: null };
+    const over = { press: null, retry: null, outcomeUnknown: false };
     switch (answer.kind) {
       case 'stored':
         if (answer.state === 'draft') {
@@ -173,16 +176,16 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
       case 'refused': {
         const { code, counted } = answer.problem;
         const called = counted !== undefined || AFTER_A_CALL.has(code);
+        // A refusal of a repeat that made no call says nothing about the request before it.
+        const unknown = get().outcomeUnknown && !called;
         set({
           press: null,
-          retry: called || code === 'personal_press_invalid' ? null : data,
+          retry: called || (code === 'personal_press_invalid' && !unknown) ? null : data,
+          outcomeUnknown: unknown,
           problem: answer.problem,
         });
         break;
       }
-      case 'unknown_id':
-        set({ press: null, retry: data, problem: { code: 'not_received' } });
-        break;
       case 'signed_out':
         set({ press: null, retry: data, problem: { code: 'signed_out' } });
         break;
@@ -190,55 +193,35 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
   }
 
   /**
-   * Asks what became of a press until it is known or the patience ends. It never pays. A press leaves
-   * the memory only with an answer about it: "no record" asked before PRESS_SETTLED_MS says nothing,
-   * since its request may still write one, and a second id would then pay twice.
+   * Asks what became of a press until it is known or the patience ends. It never pays. Only an answer
+   * about the press takes it out of the memory. "No record" is not one, at any time: its request may
+   * still write it, so it counts as no answer and the person decides (changeOrRetry). And what was
+   * once heard to be running stays running.
    */
-  async function follow(
-    started: number,
-    data: PressData,
-    why: 'lost' | 'running',
-    lostAt: number,
-    atOnce = false
-  ) {
+  async function follow(started: number, data: PressData, why: 'lost' | 'running', atOnce = false) {
     let kind = why;
-    let noRecord = false;
     let asked = 0;
     let first = atOnce;
     for (;;) {
-      const press = { data, why: kind, lostAt };
-      set({ press: { ...press, phase: 'checking' } });
-      // These end with the time itself, not with a number of questions.
-      const wait = noRecord
-        ? Math.max(
-            NO_RECORD_PAUSES_MS[0],
-            Math.min(
-              NO_RECORD_PAUSES_MS[Math.min(asked, NO_RECORD_PAUSES_MS.length - 1)],
-              lostAt + PRESS_SETTLED_MS - Date.now()
-            )
-          )
-        : (kind === 'running' ? RUNNING_PAUSES_MS : LOST_PAUSES_MS)[asked];
-      if (wait === undefined) break;
-      await pause(first ? 0 : wait);
+      set({ press: { data, phase: 'checking', why: kind } });
+      const pauses = kind === 'running' ? RUNNING_PAUSES_MS : LOST_PAUSES_MS;
+      if (asked >= pauses.length) break;
+      await pause(first ? 0 : pauses[asked]);
       first = false;
       asked += 1;
       if (started !== epoch) return;
-      const sentAt = Date.now();
       const answer = await askOutcome(data);
       if (started !== epoch) return;
-      const early = answer.kind === 'unknown_id' && sentAt - lostAt < PRESS_SETTLED_MS;
-      if (answer.kind === 'lost' || answer.kind === 'running' || early) {
-        const next = answer.kind === 'running' ? 'running' : early ? 'lost' : kind;
-        // Another kind of answer starts its own patience.
-        if (early !== noRecord || next !== kind) asked = 0;
-        noRecord = early;
-        kind = next;
+      if (answer.kind === 'lost') continue;
+      if (answer.kind === 'running') {
+        if (kind !== 'running') asked = 0;
+        kind = 'running';
         continue;
       }
       if (answer.kind === 'signed_out') {
         // The question was not let in, which says nothing about the press.
         set({
-          press: { ...press, phase: 'unconfirmed' },
+          press: { data, phase: 'unconfirmed', why: kind },
           problem: { code: 'signed_out' },
         });
         return;
@@ -246,21 +229,21 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
       settle(data, answer);
       return get().load();
     }
-    set({ press: { data, phase: 'unconfirmed', why: kind, lostAt } });
+    set({ press: { data, phase: 'unconfirmed', why: kind } });
     return get().load();
   }
 
   async function send(wanted: Omit<PressData, 'id'>) {
     // Before the first await, so that a second tap finds the press of the first one.
     if (get().press || get().saving) return;
-    const { retry } = get();
-    const data = {
-      ...wanted,
-      id: retry && sameData(retry, wanted) ? retry.id : crypto.randomUUID(),
-    };
+    const { retry, outcomeUnknown } = get();
+    const repeated = retry && sameData(retry, wanted) ? retry.id : null;
+    const data = { ...wanted, id: repeated ?? crypto.randomUUID() };
     const started = epoch;
     set({
-      press: { data, phase: 'sending', why: null, lostAt: 0 },
+      press: { data, phase: 'sending', why: null },
+      // A new id is a new press that the person made knowing the warning.
+      outcomeUnknown: outcomeUnknown && !!repeated,
       problem: null,
       saveProblem: null,
       saved: null,
@@ -268,9 +251,8 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
     });
     const answer = await sendPress(data);
     if (started !== epoch) return;
-    if (answer.kind === 'lost' || answer.kind === 'running') {
-      return follow(started, data, answer.kind, Date.now());
-    }
+    if (answer.kind === 'lost') return follow(started, data, 'lost');
+    if (answer.kind === 'running') return follow(started, data, 'running');
     settle(data, answer);
     return get().load();
   }
@@ -341,11 +323,15 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
         set({ preparing: false, problem: { code: reduced.issue } });
         return;
       }
+      // The photo of an earlier press keeps its id when it is chosen again.
+      const sent = get().retry?.photo;
+      const blob = sent && (await sameBytes(sent, reduced.blob)) ? sent : reduced.blob;
+      if (started !== epoch || request !== photoRequest) return;
       const { form } = get();
       revoke(form);
       set({
         preparing: false,
-        form: { ...form, photo: { blob: reduced.blob, url: URL.createObjectURL(reduced.blob) } },
+        form: { ...form, photo: { blob, url: URL.createObjectURL(blob) } },
       });
     },
 
@@ -396,7 +382,32 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
       const { press, saving } = get();
       if (press?.phase !== 'unconfirmed' || saving) return;
       set({ problem: null });
-      await follow(epoch, press.data, press.why ?? 'lost', press.lostAt, true);
+      await follow(epoch, press.data, press.why ?? 'lost', true);
+    },
+
+    changeOrRetry() {
+      const { press, saving, form } = get();
+      // What is known to be running is waited for.
+      if (press?.phase !== 'unconfirmed' || press.why !== 'lost' || saving) return;
+      const { data } = press;
+      // The fields show what was sent, so that it can be sent again as it was.
+      let { photo } = form;
+      if (data.photo && photo?.blob !== data.photo) {
+        revoke(form);
+        photo = { blob: data.photo, url: URL.createObjectURL(data.photo) };
+      }
+      set({
+        press: null,
+        retry: data,
+        outcomeUnknown: true,
+        problem: null,
+        form: {
+          mode: data.form,
+          name: data.form === 'text' ? data.name : form.name,
+          hint: data.form === 'photo' ? data.hint : form.hint,
+          photo,
+        },
+      });
     },
 
     async save(categoryId, rejected) {
@@ -417,19 +428,21 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
       if (started !== epoch) return null;
 
       if (answer.kind === 'saved') {
-        revoke(get().form);
+        // While the outcome of a press is not known, what it sent is kept to be sent again.
+        const pending = get().outcomeUnknown;
+        if (!pending) revoke(get().form);
         const now = get().info;
         set({
           saving: false,
           unsavedToken: null,
           saved: answer.product,
           problem: null,
-          retry: null,
+          retry: pending ? get().retry : null,
           madeFrom: null,
           typedName: null,
           editing: false,
           arrived: null,
-          form: emptyForm(),
+          form: pending ? get().form : emptyForm(),
           info: now && { ...now, draft: null },
         });
         void get().load();
