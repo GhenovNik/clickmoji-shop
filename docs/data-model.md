@@ -202,7 +202,7 @@ How the application works with them:
 Added by the migration `20261225230000_add_picture_budget` (AGE-2098). `src/lib/image-ai-account.ts` writes the money, the attempts and the
 drafts, through the one door of all picture calls ([ai.md](ai.md#the-one-door-of-picture-calls)). `src/lib/personal-emoji.ts` moves a draft
 to `personal_emojis`, sets `savedAt` of its attempt and deletes expired drafts. Nothing writes the last three tables while
-`PERSONAL_EMOJI_ENABLED` has never been on. The tables are in `schema.prisma`; its triggers, checks and functions
+`PERSONAL_EMOJI_ENABLED` has never been on; in Production it is on since 2026-12-26 (Pacific Time). The tables are in `schema.prisma`; its triggers, checks and functions
 are only in the migration.
 
 - `image_ai_calls`: the lasting record, one row per paid picture call of any route. `callId`; `number`, 1, 2, 3 without a gap;

@@ -54,7 +54,7 @@ OPENAI_API_KEY="your-openai-api-key"
 # empty = 10 and $6.00; "0" = none; malformed = refused. See docs/ai.md.
 # PERSONAL_EMOJI_ATTEMPTS_PER_MONTH="10"
 # PERSONAL_EMOJI_MONTHLY_BUDGET_USD="6"
-# Who may make personal pictures: "admin" or "1"; absent or anything else = nobody. Absent in every deployment.
+# Who may make personal pictures: "admin" or "1"; absent or anything else = nobody. "1" in Production.
 # See "Personal pictures: the switch and the rollback" before you set it anywhere.
 # PERSONAL_EMOJI_ENABLED="admin"
 
@@ -973,8 +973,8 @@ commit must show no number of 900 or more. Every route that can reach a picture 
   instant rollback of Vercel: the fence leaves an older site without any paid AI, texts included. The rest of such a site works.
 - **This boundary is reached.** `paid_ai_open` was run in Production, and pictures are accepted since 2026-12-26T16:57:15Z. The lowest
   version of the site is the merge of PR C (#288), commit `8459be101961ee75b4a78bee275d6856ee63ea7b`.
-- The next boundary, [that of the personal pictures](#personal-pictures-the-switch-and-the-rollback-age-2098), is **not reached**. Until then
-  their code may be reverted, but only to a version that still has #288.
+- The next boundary, [that of the personal pictures](#personal-pictures-the-switch-and-the-rollback-age-2098), **is reached** too: the lowest version of
+  the site is now the merge of #290, commit `e574fde6ed6a0475b3723bbbbfecbb85b6ffff88`.
 - The fence is never taken away, not by `paid_ai_close` either. So an older version that comes back by mistake cannot pay, and
   `paid_ai_open` after `paid_ai_close` proves the refusal anew.
 - The lowest version of the family lists (#272) is older than PR C and stays as it is.
@@ -1011,7 +1011,8 @@ In every state the pictures that are there are shown to their owners, a draft of
 can be asked for, and each deletion takes its pictures along. Picture calls of the other routes do not depend on it, and neither do
 own variants (`OWN_VARIANTS_ENABLED`): each switch may be on without the other. The code needs no new `paid_ai_open` and no other setting.
 
-**It is absent in every deployment and stays so** until the curator says so. The screens are in the window «Add your own item» of a category.
+**It is `1` in Production since 2026-12-26 (Pacific Time)**, by the word of the owner: for every signed-in person at once, without the
+step `admin`. Steps 4 and 5 below were not done before that. The screens are in the window «Add your own item» of a category.
 Then:
 
 1. The production address serves a version that contains the merge of the personal pictures (PR D1) and of the screens.
@@ -1032,7 +1033,7 @@ Then:
    - the recorded cost grew by the cost of one picture, and the number of attempts left is one less.
 6. `1` in the same way.
 
-Setting `admin` or `1` reaches the boundary below. It is **still not reached**: nothing in the screens changes that.
+Setting `admin` or `1` reaches the boundary below. It **is reached**.
 
 **The rollback is the switch, then a correction forward.** Remove the value and make a new deployment; an earlier deployment that was built with the
 value still has it, so it must not serve. This stops new personal pictures only. No row is changed or deleted by hand.
@@ -1042,10 +1043,10 @@ when that is not known. Before it PR D1 may be reverted to a version that still 
 the merge of PR D1**, also for the instant rollback of Vercel and also when the switch is off again. An older site gives the address of a
 personal picture to other people who see the product, and leaves a broken reference when it deletes an account, which stops the next copies.
 
-| Boundary                 | Reached                          | Lowest version of the site                                           |
-| ------------------------ | -------------------------------- | -------------------------------------------------------------------- |
-| the first `paid_ai_open` | yes, before 2026-12-26T16:57:15Z | #288, commit `8459be101961ee75b4a78bee275d6856ee63ea7b`              |
-| the first `admin` or `1` | **not reached**                  | the merge of PR D1; time (UTC): ____, commit of the deployment: ____ |
+| Boundary                 | Reached                                | Lowest version of the site                                                                                                                         |
+| ------------------------ | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the first `paid_ai_open` | yes, before 2026-12-26T16:57:15Z       | #288, commit `8459be101961ee75b4a78bee275d6856ee63ea7b`                                                                                            |
+| the first `admin` or `1` | yes, `1`, not before 2026-12-27T06:30Z | the merge of PR D1 (#290), commit `e574fde6ed6a0475b3723bbbbfecbb85b6ffff88`; commit of the deployment: `b3295199d0d632e25087571fa397ed86b48060d6` |
 
 The curator fills in the second row. An id or an address of a deployment does not belong into this repository; the record of the release has it.
 
