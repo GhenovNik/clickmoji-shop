@@ -24,6 +24,26 @@ vi.mock('next/image', () => ({
 
 const PERSONAL = `/api/personal-emoji/${'a'.repeat(43)}`;
 
+it('uses the app host even for an unoptimized preview cached before the migration', () => {
+  given.length = 0;
+  render(<ProductImage src="https://utfs.io/f/pear.webp" alt="Pear" size={56} unoptimized />);
+  expect(given).toEqual([{ src: 'https://3kv5vvupx6.ufs.sh/f/pear.webp', unoptimized: true }]);
+});
+
+it('shows the placeholder without sending a signed legacy URL to next/image', () => {
+  given.length = 0;
+  render(
+    <ProductImage
+      src="https://utfs.io/f/apple.webp?signature=old"
+      alt="Apple"
+      size={48}
+      placeholderLabel="No picture"
+    />
+  );
+  expect(given).toEqual([]);
+  expect(screen.getByLabelText('No picture')).toBeInTheDocument();
+});
+
 describe('ProductImage and a personal picture (AGE-2098, FR-15)', () => {
   it('AC-10 leaves it to the browser, which has the session, and the others to the optimizer', () => {
     given.length = 0;

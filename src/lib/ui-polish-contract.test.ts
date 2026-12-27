@@ -26,13 +26,6 @@ describe('UI polish contract', () => {
     const expectedRemotePatterns = [
       {
         protocol: 'https',
-        hostname: 'utfs.io',
-        port: '',
-        pathname: '/f/*',
-        search: '',
-      },
-      {
-        protocol: 'https',
         hostname: '3kv5vvupx6.ufs.sh',
         port: '',
         pathname: '/f/*',
@@ -41,27 +34,23 @@ describe('UI polish contract', () => {
     ];
     const remotePatterns = nextConfig.images?.remotePatterns;
     expect(remotePatterns).toEqual(expectedRemotePatterns);
-    if (!remotePatterns) throw new Error('expected exactly two remotePatterns');
+    if (!remotePatterns) throw new Error('expected an UploadThing app pattern');
     const matches = (src: string) =>
       remotePatterns.some((pattern) => matchRemotePattern(pattern, new URL(src)));
 
     const allowed = [
-      'https://utfs.io/f/abc123.png',
       'https://3kv5vvupx6.ufs.sh/f/abc123.png',
-      'https://utfs.io/f/abc123.png/',
-      'https://utfs.io:443/f/abc123.png',
-      'https://utfs.io/f/abc123.png?',
-      'https://utfs.io/f/abc123.png#x',
-      'https://utfs.io/f/a%2Fb',
+      'https://3kv5vvupx6.ufs.sh/f/abc123.png/',
+      'https://3kv5vvupx6.ufs.sh:443/f/abc123.png',
+      'https://3kv5vvupx6.ufs.sh/f/abc123.png?',
+      'https://3kv5vvupx6.ufs.sh/f/abc123.png#x',
+      'https://3kv5vvupx6.ufs.sh/f/a%2Fb',
     ];
     const denied = [
-      'http://utfs.io/f/a',
-      'https://utfs.io:8443/f/a',
-      'https://utfs.io/f/a?x=1',
-      'https://utfs.io/x/a',
-      'https://utfs.io/f/a/b',
-      'https://utfs.io/f/',
-      'https://utfs.io/',
+      'https://utfs.io/f/abc123.png',
+      'https://3kv5vvupx6.ufs.sh/f/a/b',
+      'https://3kv5vvupx6.ufs.sh/f/',
+      'https://3kv5vvupx6.ufs.sh/',
       'https://abc.ufs.sh/f/a',
       'https://ufs.sh/f/a',
       'https://x.3kv5vvupx6.ufs.sh/f/a',
@@ -69,7 +58,7 @@ describe('UI polish contract', () => {
       'https://3kv5vvupx6.ufs.sh:8443/f/a',
       'https://3kv5vvupx6.ufs.sh/f/a?x=1',
       'http://3kv5vvupx6.ufs.sh/f/a',
-      'https://utfsXio/f/a',
+      'https://3kv5vvupx6Xufs.sh/f/a',
       'https://evil.example/f/a',
     ];
     for (const src of allowed) {
@@ -96,7 +85,8 @@ describe('UI polish contract', () => {
 
     const categoryIcon = read('src/components/catalog/CategoryIcon.tsx');
     expect(categoryIcon).toContain("import Image from 'next/image'");
-    expect(categoryIcon).toMatch(/<Image\b\s+src=\{category\.imageUrl\}/);
+    expect(categoryIcon).toContain('pictureSrc(category.imageUrl)');
+    expect(categoryIcon).toMatch(/<Image\b\s+src=\{url\}/);
     expect(categoryIcon).not.toContain('<img');
 
     // Every surface where a shopper sees a product goes through the one ProductImage (AGE-2088),

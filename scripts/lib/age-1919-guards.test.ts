@@ -74,7 +74,7 @@ const cells = manifest.flatMap(({ batch, cells: items }) =>
 );
 const dsn = 'postgresql://ep-fixture-pooler.region.aws.neon.tech/fixture';
 const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
-const image = (key: string) => `https://utfs.io/f/${key}`;
+const image = (key: string) => `https://3kv5vvupx6.ufs.sh/f/${key}`;
 const tag = 'age-1919-retained';
 const databaseSha256 = sha256(
   JSON.stringify([
@@ -668,7 +668,7 @@ it('never requests a redirect outside the allowed UploadThing origins', async ()
   await expect(runVerify()).rejects.toThrow(/новая картинка.*NETWORK_ERROR/);
   expect(
     http.mock.calls.every(
-      ([input, init]) => String(input).startsWith('https://utfs.io/') && init?.redirect === 'manual'
+      ([input, init]) => String(input).startsWith(image('')) && init?.redirect === 'manual'
     )
   ).toBe(true);
 });

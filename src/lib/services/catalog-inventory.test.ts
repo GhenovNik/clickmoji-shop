@@ -891,11 +891,10 @@ describe('UploadThing-only hosts for the inventory probe (AGE-1465 #27)', () => 
     }
   });
 
-  it('keeps the fixed list in step with the storefront remotePatterns (no wider, no narrower)', () => {
-    const hosts = (nextConfig.images?.remotePatterns ?? [])
-      .map((pattern) => pattern.hostname)
-      .sort();
-    expect(hosts).toEqual([...UPLOADTHING_PICTURE_HOSTS].sort());
+  it('recognizes legacy pictures even though the storefront no longer optimizes them', () => {
+    const hosts = nextConfig.images?.remotePatterns?.map((pattern) => pattern.hostname);
+    expect(hosts).toEqual(['3kv5vvupx6.ufs.sh']);
+    expect(UPLOADTHING_PICTURE_HOSTS).toContain('utfs.io');
   });
 
   it('refuses a redirect to a host outside the list, and to a look-alike, before requesting the target', async () => {
