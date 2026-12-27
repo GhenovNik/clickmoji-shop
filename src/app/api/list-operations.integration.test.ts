@@ -309,17 +309,18 @@ describe.skipIf(!url)('list operations on PostgreSQL', () => {
     expect(snapshot).toMatchObject({ note: '3 л', isPurchased: true });
   });
 
-  it('leaves no list behind when a restored product disappears before the insert', async () => {
+  /** A history of milk and of one more product, the one a test stands in the way of. */
+  async function purchaseWith(name: string) {
     const [milk] = productIds;
-    const doomed = await other.product.create({
-      data: { name: `doomed-${suffix}`, nameEn: 'doomed', emoji: '🛒', categoryId },
+    const extra = await other.product.create({
+      data: { name: `${name}-${suffix}`, nameEn: name, emoji: '🛒', categoryId },
     });
     const history = await other.listHistory.create({
       data: {
         userId: hooks.userId,
         listName: 'Покупки',
         items: {
-          create: [milk, doomed.id].map((productId) => ({
+          create: [milk, extra.id].map((productId) => ({
             productId,
             productName: productId,
             productEmoji: '🛒',
@@ -329,17 +330,51 @@ describe.skipIf(!url)('list operations on PostgreSQL', () => {
         },
       },
     });
+    const restore = () =>
+      routes.restore.POST(post({}), { params: Promise.resolve({ historyId: history.id }) });
+    return { milk, extra, restore };
+  }
+  const listIds = async () =>
+    (await other.list.findMany({ where: { userId: hooks.userId }, select: { id: true } })).map(
+      (list) => list.id
+    );
+
+  it('skips a restored product that disappears before the insert', async () => {
+    const { milk, extra: doomed, restore } = await purchaseWith('doomed');
     hooks.afterProductLookup = async () => {
       hooks.afterProductLookup = undefined;
       await other.product.delete({ where: { id: doomed.id } });
     };
-    const listsBefore = await other.list.count({ where: { userId: hooks.userId } });
+    const before = await listIds();
 
-    const response = await routes.restore.POST(post({}), {
-      params: Promise.resolve({ historyId: history.id }),
-    });
+    const response = await restore();
 
-    expect(response.status).toBe(500);
-    expect(await other.list.count({ where: { userId: hooks.userId } })).toBe(listsBefore);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body).toMatchObject({ createdCount: 1, skippedCount: 1 });
+    expect((await listIds()).filter((id) => !before.includes(id))).toEqual([body.listId]);
+    expect(
+      await other.item.findMany({ where: { listId: body.listId }, select: { productId: true } })
+    ).toEqual([{ productId: milk }]);
+  });
+
+  it('leaves no list behind when the insert of the restored items fails', async () => {
+    const { extra: broken, restore } = await purchaseWith('broken');
+    // The database refuses the insert itself, after the list row of the same transaction.
+    await other.$executeRawUnsafe(`CREATE FUNCTION zz_refuse_${suffix}() RETURNS trigger
+      LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'broken on purpose'; END $$`);
+    try {
+      await other.$executeRawUnsafe(`CREATE TRIGGER zz_refuse_${suffix} BEFORE INSERT ON items
+        FOR EACH ROW WHEN (NEW."productId" = '${broken.id}')
+        EXECUTE FUNCTION zz_refuse_${suffix}()`);
+      const before = await listIds();
+
+      const response = await restore();
+
+      expect(response.status).toBe(500);
+      expect(await listIds()).toEqual(before);
+    } finally {
+      await other.$executeRawUnsafe(`DROP FUNCTION zz_refuse_${suffix}() CASCADE`);
+    }
   });
 });
