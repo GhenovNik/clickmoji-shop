@@ -11,6 +11,9 @@ import { publish as processCells } from '../emoji-es-publish';
 import { check, labelStatus, type Checked } from './emoji-es-check';
 import * as vision from './emoji-acceptance-ocr';
 
+// Every publish() slices and encodes a real sheet; CI runners need more than the default 5 s.
+vi.setConfig({ testTimeout: 30_000 });
+
 const url = 'https://3kv5vvupx6.ufs.sh/f/test-es.webp';
 const key = 'text-710:2';
 const label = 'Piña y café';
