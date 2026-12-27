@@ -188,8 +188,12 @@ Put options after `--`, for example `npm run shopper-journey -- --break history`
 
 ### Result
 
-Results go to `~/.local/share/dev-harness/artifacts/AGE-2024/<SHA>/<run>/`. Never commit them or
-upload them to GitHub.
+Each run gets a new `/Volumes/980proData/devdisk/tmp/shots-AGE-2024-<random>` directory. The
+scheduled sweep removes it after more than two days of inactivity. If the 980 Pro is not mounted
+or its temporary directory is missing, the command refuses to run rather than using the system
+disk. A drive lost during the run makes the run fail: macOS lets only root create a directory in
+`/Volumes`. Use `--output <dir>` to choose a different parent, including on machines without the drive.
+Results are in `<parent>/<SHA>/<run>/`. Never commit them or upload them to GitHub.
 
 - `journey.mp4`: H.264, opens on an iPhone. It also exists when a step failed.
 - `1-register.png` … `6-history.png`: one snapshot for each step reached.
@@ -222,9 +226,11 @@ output directory. The run counts as green only after the check of its result:
 
 ```bash
 journey() { env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" node scripts/shopper-journey.mjs "$@"; }
-results="$HOME/.local/share/dev-harness/artifacts/AGE-2024"
-mkdir -p "$results"
-output="$(mktemp -d "$results/attempt-XXXXXX")"
+prefix="$(env -i PATH="$PATH" node --input-type=module -e '
+  import { shotsPrefix } from "./scripts/lib/shopper-journey/options.mjs";
+  console.log(shotsPrefix());
+')" || exit 2
+output="$(mktemp -d "${prefix}XXXXXX")" || exit 2
 journey --output "$output" && journey --check --output "$output"
 ```
 
