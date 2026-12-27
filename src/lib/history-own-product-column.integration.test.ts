@@ -39,7 +39,8 @@ const ROWS_OF_MASTER = `
       "categoryName", "variantName", "productImageUrl", "localizedImages", note, "isPurchased", "addedAt")
     VALUES
       ('shared', 'history', 'apple', 'gala', 'Яблоко', '🍏', 'Фрукты', 'Гала', 'https://utfs.io/f/apple.webp',
-        '{"en": "https://utfs.io/f/apple-en.webp"}', '2 кг', true, now()),
+        '{"en": "https://utfs.io/f/apple-en.webp"}',
+        '2 кг', true, now()),
       ('own', 'history', 'quince', NULL, 'Айва', '', 'Фрукты', NULL, NULL, NULL, NULL, false, now()),
       ('gone', 'history', NULL, NULL, 'Груша', '', 'Фрукты', NULL, NULL, NULL, NULL, false, now());`;
 
