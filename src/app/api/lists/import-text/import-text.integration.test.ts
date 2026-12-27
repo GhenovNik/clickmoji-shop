@@ -296,6 +296,32 @@ describe.skipIf(!url)('POST /api/lists/import-text on PostgreSQL', () => {
     expect(await db.item.count({ where: { listId: list.id } })).toBe(0);
   });
 
+  // AGE-2090, FR-15: a product that is gone is never a 500, and a repeat calls nobody again.
+  // It stands before the cases that stub a budget or a role: one that fails leaves its stub behind.
+  describe('a product that vanishes under every write of a step', () => {
+    beforeEach(() => {
+      vanished.on = true;
+      vanished.asked = 0;
+    });
+    // Only the write before the AI call adds rows; what the AI proposes waits for a press.
+    it('answers 503, keeps nothing and calls no AI; a repeat then calls it once', async () => {
+      // The second line is like no card of this file, so it goes to the AI.
+      const request = { requestId: newImportRequestId(), text: `${milk} 2 л\nЩыхфюжэ` };
+      const refused = await send(request);
+      expect([refused.status, refused.body.code]).toEqual([503, 'IMPORT_SEARCH_FAILED']);
+      expect(vanished.asked).toBe(3);
+      expect(await items()).toEqual([]);
+      expect(await steps()).toEqual([]);
+      expect(provider.prompts).toEqual([]);
+      expect(await db.aiUsageCounter.count({ where: { userId: provider.userId } })).toBe(0);
+
+      vanished.on = false;
+      expect((await send(request)).status).toBe(200);
+      expect(await items()).toEqual(milkRow);
+      expect(provider.prompts).toHaveLength(1);
+    });
+  });
+
   const noRedis = { address: '', answer: undefined };
   const setups = [
     { name: 'one instance without Redis', instances: 1, ...noRedis },
@@ -767,31 +793,6 @@ describe.skipIf(!url)('POST /api/lists/import-text on PostgreSQL', () => {
       vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
       vi.unstubAllGlobals();
     }
-  });
-
-  // AGE-2090, FR-15: a product that is gone is never a 500, and a repeat calls nobody again.
-  describe('a product that vanishes under every write of a step', () => {
-    beforeEach(() => {
-      vanished.on = true;
-      vanished.asked = 0;
-    });
-    // Only the write before the AI call adds rows; what the AI proposes waits for a press.
-    it('answers 503, keeps nothing and calls no AI; a repeat then calls it once', async () => {
-      // The second line is like no card of this file, so it goes to the AI.
-      const request = { requestId: newImportRequestId(), text: `${milk} 2 л\nЩыхфюжэ` };
-      const refused = await send(request);
-      expect([refused.status, refused.body.code]).toEqual([503, 'IMPORT_SEARCH_FAILED']);
-      expect(vanished.asked).toBe(3);
-      expect(await items()).toEqual([]);
-      expect(await steps()).toEqual([]);
-      expect(provider.prompts).toEqual([]);
-      expect(await db.aiUsageCounter.count({ where: { userId: provider.userId } })).toBe(0);
-
-      vanished.on = false;
-      expect((await send(request)).status).toBe(200);
-      expect(await items()).toEqual(milkRow);
-      expect(provider.prompts).toHaveLength(1);
-    });
   });
 
   describe('the table', () => {
