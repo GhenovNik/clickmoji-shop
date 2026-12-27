@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Prisma, type EmojiLibraryItem, type PrismaClient } from '@prisma/client';
 import sharp from 'sharp';
+import { currentPictureUrl } from '@/lib/http-url';
 import { localizedImagesForStorage } from '@/lib/picture-storage';
 import { localizedImagesOf } from '@/lib/product-image';
 import { SHARED_VARIANTS } from '@/lib/product-visibility';
@@ -651,6 +652,11 @@ export function ownsLibraryItem(
   return item.name === cell.name && sameTags(item.tags, libraryTags(cell, ownerProductId));
 }
 
+// The library and the catalogue can move to the new host at different times. Compare the
+// picture, but keep the exact stored spelling for optimistic write predicates.
+const samePicture = (a: string | null, b: string | null) =>
+  currentPictureUrl(a) === currentPictureUrl(b);
+
 // The one transition from a record without an owner tag to an owned one (a create cell wrote the
 // record, and the next plan turned the same cell into a refresh of the product it created): the
 // record is adopted only while the linked product shows exactly the picture the record holds. A
@@ -666,7 +672,7 @@ export function adoptableLibraryItem(
     ownerProductId !== undefined &&
     item.name === cell.name &&
     sameTags(item.tags, libraryTags(cell)) &&
-    productPictures.has(item.imageUrl)
+    [...productPictures].some((url) => samePicture(url, item.imageUrl))
   );
 }
 
@@ -772,8 +778,8 @@ function holdsIntent(
 ) {
   return (
     current !== null &&
-    current.imageUrl === intent.imageUrl &&
-    (intent.english === undefined || englishOf(current) === intent.english) &&
+    samePicture(current.imageUrl, intent.imageUrl) &&
+    (intent.english === undefined || samePicture(englishOf(current), intent.english)) &&
     (intent.russian === undefined || russianOf(current) === null) &&
     holds(current, flat)
   );
@@ -886,11 +892,11 @@ async function writeQueuePicture(
   } else if (
     english &&
     stagedRu !== undefined &&
-    current.imageUrl === stagedRu &&
+    samePicture(current.imageUrl, stagedRu) &&
     intent.imageUrl === stagedRu &&
     englishOf(current) === null
   ) {
-    slot = stagedRu;
+    slot = current.imageUrl;
   }
   if (slot === undefined) {
     return { changed: false, conflict: 'уже есть картинка, которую эта пачка не записывает' };
@@ -967,7 +973,7 @@ function appliedHere(
     ownsLibraryItem(library, cell) &&
     category.isCustom &&
     category.imageUrl !== null &&
-    category.imageUrl === library.imageUrl
+    samePicture(category.imageUrl, library.imageUrl)
   );
 }
 
@@ -1159,20 +1165,29 @@ export async function applyCell(
       groupKey: ref,
     };
     if (existing !== undefined && sameLibraryItem(current, { ...meta, imageUrl: existing })) {
-      return { imageUrl: existing };
+      return { imageUrl: currentPictureUrl(existing) };
     }
     if (queue && current !== null) {
       // The owner was checked before any upload; this write keeps the reference bound to it.
+      const imageUrl = currentPictureUrl(current.imageUrl);
       const { count } = await prisma.emojiLibraryItem.updateMany({
-        where: { id: current.id, name: cell.name, tags: { equals: meta.tags } },
-        data: { ...meta, imageUrl: current.imageUrl },
+        where: {
+          id: current.id,
+          name: cell.name,
+          tags: { equals: meta.tags },
+          imageUrl: current.imageUrl,
+        },
+        data: { ...meta, imageUrl },
       });
       if (count !== 1) return { conflict: `картинка ${sourceRef} изменилась во время записи` };
       changed = true;
-      return { imageUrl: current.imageUrl };
+      return { imageUrl };
     }
 
-    const imageUrl = existing ?? (await upload(image, locale === 'en' ? cell.nameEn : cell.name));
+    const imageUrl =
+      existing === undefined
+        ? await upload(image, locale === 'en' ? cell.nameEn : cell.name)
+        : currentPictureUrl(existing);
     if (existing === undefined) uploaded++;
     const data: LibraryData = { ...meta, imageUrl };
     // A failed write leaves a fresh upload in place: no record proves this run owns its URL, and
@@ -1198,7 +1213,7 @@ export async function applyCell(
       if (!ownsLibraryItem(winner, cell)) {
         return { conflict: `картинка ${sourceRef} записана для другой цели («${winner.name}»)` };
       }
-      return { imageUrl: winner.imageUrl };
+      return { imageUrl: currentPictureUrl(winner.imageUrl) };
     }
   };
 
@@ -1386,7 +1401,11 @@ export async function applyCell(
       }
       const after = await readCategory();
       const library = await prisma.emojiLibraryItem.findUnique({ where: { sourceRef: ref } });
-      if (after !== null && after.imageUrl === imageUrl && appliedHere(after, library, cell)) {
+      if (
+        after !== null &&
+        samePicture(after.imageUrl, imageUrl) &&
+        appliedHere(after, library, cell)
+      ) {
         return {
           ref,
           name: cell.name,

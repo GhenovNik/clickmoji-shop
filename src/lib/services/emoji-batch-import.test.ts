@@ -752,9 +752,9 @@ describe('applyCell', () => {
       where: { id: 'p1', ...KEFIR_ROW, imageUrl: null, localizedImages: { equals: Prisma.DbNull } },
       data: {
         isCustom: true,
-        imageUrl: 'https://utfs.io/f/ru.webp',
-        localizedImages: { en: 'https://utfs.io/f/en.webp' },
-        imageUrlEn: 'https://utfs.io/f/en.webp',
+        imageUrl: 'https://3kv5vvupx6.ufs.sh/f/ru.webp',
+        localizedImages: { en: 'https://3kv5vvupx6.ufs.sh/f/en.webp' },
+        imageUrlEn: 'https://3kv5vvupx6.ufs.sh/f/en.webp',
       },
     });
   });
@@ -1579,7 +1579,10 @@ describe('queue writes are conditional on the state at write time (AGE-1667 B2)'
       const second = await applyCell(prisma, run(true), upload);
       expect(second).toMatchObject({ product: path.kind, changed: true, uploaded: 1 });
       expect(second.conflict).toBeUndefined();
-      expect(data).toMatchObject({ imageUrl: RU, localizedImages: { en: EN } });
+      expect(data).toMatchObject({
+        imageUrl: 'https://3kv5vvupx6.ufs.sh/f/staged-ru.webp',
+        localizedImages: { en: EN },
+      });
       expect(row.updateMany).toHaveBeenLastCalledWith({
         where: {
           id: path.start.id,
@@ -1588,7 +1591,10 @@ describe('queue writes are conditional on the state at write time (AGE-1667 B2)'
           localizedImages: { equals: Prisma.DbNull },
           imageUrlEn: null,
         },
-        data: expect.objectContaining({ imageUrl: RU, localizedImages: { en: EN } }),
+        data: expect.objectContaining({
+          imageUrl: 'https://3kv5vvupx6.ufs.sh/f/staged-ru.webp',
+          localizedImages: { en: EN },
+        }),
       });
       expect(library.rows.get('queue-001#1')).toMatchObject({ imageUrl: RU, locale: 'ru' });
       expect(library.rows.get('queue-001#1:en')).toMatchObject({ imageUrl: EN, locale: 'en' });
@@ -1767,7 +1773,11 @@ describe('library reuse is bound to the target that wrote it (AGE-1667 B3)', () 
         localizedImages: { equals: Prisma.DbNull },
         imageUrlEn: null,
       },
-      data: { isCustom: true, imageUrl: APPLE, imageUrlEn: null },
+      data: {
+        isCustom: true,
+        imageUrl: 'https://3kv5vvupx6.ufs.sh/f/apple.webp',
+        imageUrlEn: null,
+      },
     });
   });
 });
@@ -2179,7 +2189,10 @@ describe('an RU-only and an RU+EN cell of one target race (AGE-1667 B2, round 4)
         changed: true,
         conflict: undefined,
       });
-      expect(row).toMatchObject({ imageUrl: RU_WON, localizedImages: { en: EN } });
+      expect(row).toMatchObject({
+        imageUrl: 'https://3kv5vvupx6.ufs.sh/f/ru-won.webp',
+        localizedImages: { en: EN },
+      });
       expect(library.rows.get(REF)).toMatchObject({ imageUrl: RU_WON });
       expect(library.rows.get(`${REF}:en`)).toMatchObject({ imageUrl: EN });
     }
@@ -3459,7 +3472,11 @@ describe('a queue write keeps an English address only the previous release holds
         const result = await applyCell(prisma, second(), upload());
 
         expect(result).toMatchObject({ changed: true, conflict: undefined });
-        expect(row).toMatchObject({ imageUrl: RU, localizedImages: { en: EN }, imageUrlEn: EN });
+        expect(row).toMatchObject({
+          imageUrl: 'https://3kv5vvupx6.ufs.sh/f/ru.webp',
+          localizedImages: { en: EN },
+          imageUrlEn: EN,
+        });
       });
     }
   );
@@ -3557,7 +3574,7 @@ describe('refresh cells, catalogue ids and the scoped catalogue read (AGE-1465 r
     expect(result).toMatchObject({ product: 'linked', uploaded: 0 });
     expect(prisma.product.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ imageUrl: 'https://utfs.io/f/carrot.webp' }),
+        data: expect.objectContaining({ imageUrl: 'https://3kv5vvupx6.ufs.sh/f/carrot.webp' }),
       })
     );
   });

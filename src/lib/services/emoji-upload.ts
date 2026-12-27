@@ -1,4 +1,5 @@
 import { UTApi } from 'uploadthing/server';
+import { CURRENT_PICTURE_HOST, isUploadthingPictureUrl } from '@/lib/http-url';
 import { OperatorError } from '@/lib/operator-error';
 import { NORMALIZED_EMOJI_MIME } from '@/lib/services/emoji-image-normalize';
 
@@ -28,9 +29,16 @@ export async function uploadNormalizedEmojiImage({
     throw new OperatorError('Failed to upload image to storage');
   }
 
-  const imageUrl = uploadResult.data?.url;
+  const imageUrl = uploadResult.data?.ufsUrl;
   if (!imageUrl) {
     throw new OperatorError('Upload succeeded but no URL returned');
+  }
+
+  if (
+    !isUploadthingPictureUrl(imageUrl) ||
+    !imageUrl.startsWith(`https://${CURRENT_PICTURE_HOST}/f/`)
+  ) {
+    throw new OperatorError('Unexpected UploadThing picture URL');
   }
 
   return {

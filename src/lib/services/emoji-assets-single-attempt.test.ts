@@ -71,7 +71,7 @@ vi.mock('uploadthing/server', () => ({
   UTApi: class UploadThingDouble {
     async uploadFiles(file: File) {
       sdk.uploadFilesCalls.push(file);
-      return { data: { url: 'https://utfs.io/f/synthetic.png' } };
+      return { data: { ufsUrl: 'https://3kv5vvupx6.ufs.sh/f/synthetic.png' } };
     }
   },
 }));
@@ -181,7 +181,7 @@ describe('AC-6 returned model id and unchanged metadata', () => {
     setEnv({ IMAGEN_MODEL: 'gemini-3.1-flash-image' });
     const asset = await generateAndUploadEmojiAsset(ASSET_INPUT);
 
-    expect(asset.imageUrl).toBe('https://utfs.io/f/synthetic.png');
+    expect(asset.imageUrl).toBe('https://3kv5vvupx6.ufs.sh/f/synthetic.png');
     expect(asset.model).toBe('gemini-3.1-flash-image');
     expectUnchangedMetadata(asset, 'gemini');
     expect(sdk.uploadFilesCalls).toHaveLength(1);
@@ -190,7 +190,7 @@ describe('AC-6 returned model id and unchanged metadata', () => {
   it('keeps generateAndUploadEmojiAsset metadata for the default generateContent path', async () => {
     const asset = await generateAndUploadEmojiAsset(ASSET_INPUT);
 
-    expect(asset.imageUrl).toBe('https://utfs.io/f/synthetic.png');
+    expect(asset.imageUrl).toBe('https://3kv5vvupx6.ufs.sh/f/synthetic.png');
     expect(asset.model).toBe('gemini-3.1-flash-lite-image');
     expectUnchangedMetadata(asset, 'gemini');
     expect(sdk.uploadFilesCalls).toHaveLength(1);
@@ -201,7 +201,7 @@ describe('AC-6 returned model id and unchanged metadata', () => {
 
     const asset = await generateAndUploadEmojiAsset(ASSET_INPUT);
 
-    expect(asset.imageUrl).toBe('https://utfs.io/f/synthetic.png');
+    expect(asset.imageUrl).toBe('https://3kv5vvupx6.ufs.sh/f/synthetic.png');
     expect(asset.model).toBe('gemini-3.1-flash-image');
     expectUnchangedMetadata(asset, 'gemini');
     expect(sdk.uploadFilesCalls).toHaveLength(1);
@@ -314,7 +314,7 @@ describe('AC-8 exactly one adapter attempt per generation', () => {
     expect(sdk.uploadFilesCalls).toHaveLength(1);
     const bytes = Buffer.from(await sdk.uploadFilesCalls[0].arrayBuffer());
     expect(bytes.equals(TINY_PNG_BYTES)).toBe(true);
-    expect(asset.imageUrl).toBe('https://utfs.io/f/synthetic.png');
+    expect(asset.imageUrl).toBe('https://3kv5vvupx6.ufs.sh/f/synthetic.png');
   });
 
   it('performs a single generateContent attempt for the default model when the call rejects', async () => {

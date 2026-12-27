@@ -36,7 +36,7 @@ const ask = (name = JAM.nameRu, rejected: string[] = []) => ({
   productName: name,
   confirmation: { name, rejected },
 });
-const PICTURE = 'https://utfs.io/f/family-jam.webp';
+const PICTURE = 'https://3kv5vvupx6.ufs.sh/f/family-jam.webp';
 
 // AGE-2097, FR-10, FR-11, FR-12 and AC-8, on real PostgreSQL and through the real routes.
 describe.skipIf(!url)('the products of a family', () => {

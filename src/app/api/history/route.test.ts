@@ -160,6 +160,8 @@ describe('POST /api/history (complete a list)', () => {
 describe('POST /api/history: legacy-only English picture (rollout window)', () => {
   const LEGACY = 'https://utfs.io/f/milk-en-legacy';
   const MAIN = 'https://utfs.io/f/milk-main-ru';
+  const SNAPSHOT_EN = 'https://3kv5vvupx6.ufs.sh/f/milk-en-legacy';
+  const SNAPSHOT_MAIN = 'https://3kv5vvupx6.ufs.sh/f/milk-main-ru';
 
   const snapshotOf = (productId: string) =>
     holder.db.state.historyItems.find((row) => row.productId === productId)!;
@@ -186,10 +188,10 @@ describe('POST /api/history: legacy-only English picture (rollout window)', () =
     expect(response.status).toBe(200);
 
     const row = snapshotOf('milk');
-    expect(row.localizedImages).toEqual({ en: LEGACY });
-    expect(row.productImageUrl).toBe(MAIN);
+    expect(row.localizedImages).toEqual({ en: SNAPSHOT_EN });
+    expect(row.productImageUrl).toBe(SNAPSHOT_MAIN);
     expect(row.imageTextLocale).toBe('ru');
-    expect(productImageUrl(row as never, 'en')).toBe(LEGACY);
+    expect(productImageUrl(row as never, 'en')).toBe(SNAPSHOT_EN);
 
     // The catalogue moves on: another picture, the dictionary filled, the legacy column cleared.
     holder.db.state.products = holder.db.state.products.map((candidate) =>
@@ -204,7 +206,7 @@ describe('POST /api/history: legacy-only English picture (rollout window)', () =
     );
 
     const stored = snapshotOf('milk');
-    expect(productImageUrl(stored as never, 'en')).toBe(LEGACY);
+    expect(productImageUrl(stored as never, 'en')).toBe(SNAPSHOT_EN);
     expect(JSON.stringify(stored)).not.toContain('later');
   });
 
@@ -213,7 +215,7 @@ describe('POST /api/history: legacy-only English picture (rollout window)', () =
 
     await complete();
 
-    expect(snapshotOf('milk').productImageUrlEn).toBe(LEGACY);
+    expect(snapshotOf('milk').productImageUrlEn).toBe(SNAPSHOT_EN);
   });
 
   // After the first backfill both places hold A. The previous release then writes the legacy
@@ -227,8 +229,8 @@ describe('POST /api/history: legacy-only English picture (rollout window)', () =
     await complete();
 
     const row = snapshotOf('milk');
-    expect(row.localizedImages).toEqual({ en: LEGACY, ru: MAIN, xx: 'https://x' });
-    expect(row.productImageUrlEn).toBe(LEGACY);
+    expect(row.localizedImages).toEqual({ en: SNAPSHOT_EN, ru: SNAPSHOT_MAIN, xx: 'https://x' });
+    expect(row.productImageUrlEn).toBe(SNAPSHOT_EN);
   });
 
   it('keeps no English address when an old writer cleared the legacy column', async () => {
@@ -240,7 +242,7 @@ describe('POST /api/history: legacy-only English picture (rollout window)', () =
     await complete();
 
     const row = snapshotOf('milk');
-    expect(row.localizedImages).toEqual({ ru: MAIN });
+    expect(row.localizedImages).toEqual({ ru: SNAPSHOT_MAIN });
     expect(row.productImageUrlEn).toBeNull();
   });
 
@@ -250,7 +252,7 @@ describe('POST /api/history: legacy-only English picture (rollout window)', () =
     await complete();
 
     const row = snapshotOf('milk');
-    expect(row.localizedImages).toEqual({ ru: MAIN });
+    expect(row.localizedImages).toEqual({ ru: SNAPSHOT_MAIN });
     expect(row.productImageUrlEn).toBeNull();
   });
 
@@ -337,7 +339,7 @@ describe('GET /api/history: the picture history shows (AGE-2088)', () => {
 
     const row = await historyItem('milk');
 
-    expect(row.productImageUrl).toBe('https://utfs.io/f/milk-old-removed');
+    expect(row.productImageUrl).toBe('https://3kv5vvupx6.ufs.sh/f/milk-old-removed');
     expect((row.productPicture as { imageUrl: string }).imageUrl).toBe(
       'https://utfs.io/f/milk-new'
     );

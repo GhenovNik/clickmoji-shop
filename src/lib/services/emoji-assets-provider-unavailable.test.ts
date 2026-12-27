@@ -68,7 +68,7 @@ vi.mock('uploadthing/server', () => ({
   UTApi: class {
     uploadFiles = async (file: File) => {
       counters.uploads.push(file);
-      return { data: { url: 'https://utfs.io/f/synthetic-age-347.png' } };
+      return { data: { ufsUrl: 'https://3kv5vvupx6.ufs.sh/f/synthetic-age-347.png' } };
     };
   },
 }));

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
+import { currentPictureUrl } from '@/lib/http-url';
 import { prisma } from '@/lib/prisma';
 import { AI_INPUT_LIMITS } from '@/lib/ai-input-validation';
 import { spanishEdit, validSpanishEdits } from '@/lib/spanish-edit';
@@ -89,7 +90,7 @@ export async function POST(request: Request) {
           emoji,
           order,
           isCustom: isCustom || false,
-          imageUrl: imageUrl || null,
+          imageUrl: currentPictureUrl(imageUrl) || null,
         },
       });
     });

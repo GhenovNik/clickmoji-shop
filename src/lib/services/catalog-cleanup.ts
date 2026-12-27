@@ -1,6 +1,11 @@
 import type { Prisma } from '@prisma/client';
+import { currentPictureUrl } from '../http-url';
 import { OperatorError } from '../operator-error';
-import { legacyEnglishOf, localizedImagesForStorage } from '../picture-storage';
+import {
+  currentPictureLanguages,
+  legacyEnglishOf,
+  localizedImagesForStorage,
+} from '../picture-storage';
 import { type LocalizedImages } from '../product-image';
 import { SHARED_VARIANTS } from '../product-visibility';
 import { withLegacyEnglish } from '../../../scripts/lib/legacy-picture-transition';
@@ -183,12 +188,15 @@ export async function applyCatalogCleanup(
     if (takesMain || takesLanguages) {
       // The singular product's own languages stay (read through the same rule, so its legacy-only
       // English address is not erased when the mirror is rewritten); the duplicate's join them.
-      const merged = { ...keepLanguages, ...dropLanguages };
+      const merged = currentPictureLanguages({ ...keepLanguages, ...dropLanguages });
       await tx.product.update({
         where: { id: keep.id },
         data: {
           isCustom: true,
-          ...(takesMain && { imageUrl: dropMain, imageTextLocale: drop.imageTextLocale }),
+          ...(takesMain && {
+            imageUrl: currentPictureUrl(dropMain),
+            imageTextLocale: drop.imageTextLocale,
+          }),
           localizedImages: localizedImagesForStorage(merged),
           imageUrlEn: legacyEnglishOf(merged),
         },
@@ -253,12 +261,15 @@ export async function applyCatalogCleanup(
     // The main address and each language are decided apart: a language only one side has moves.
     const conflict = conflictingLanguage(existingLocalized, pictures.localized);
     if (conflict) throw new OperatorError(`Conflicting variant ${step.name}: ${conflict}`);
-    const mergedLocalized = { ...existingLocalized, ...pictures.localized };
+    const mergedLocalized = currentPictureLanguages({
+      ...existingLocalized,
+      ...pictures.localized,
+    });
     const variant = existing
       ? await tx.productVariant.update({
           where: { id: existing.id },
           data: {
-            imageUrl: pictures.imageUrl ?? existing.imageUrl,
+            imageUrl: currentPictureUrl(pictures.imageUrl ?? existing.imageUrl),
             imageTextLocale: pictures.imageUrl
               ? pictures.imageTextLocale
               : existing.imageTextLocale,
@@ -272,10 +283,10 @@ export async function applyCatalogCleanup(
             name: step.name,
             nameEn: step.nameEn,
             emoji: child.emoji,
-            imageUrl: pictures.imageUrl,
+            imageUrl: currentPictureUrl(pictures.imageUrl),
             imageTextLocale: pictures.imageTextLocale,
-            localizedImages: localizedImagesForStorage(pictures.localized),
-            imageUrlEn: legacyEnglishOf(pictures.localized),
+            localizedImages: localizedImagesForStorage(mergedLocalized),
+            imageUrlEn: legacyEnglishOf(mergedLocalized),
           },
         });
     const moved = { productId: parent.id, variantId: variant.id };

@@ -29,7 +29,20 @@ export function parseSafeHttpUrl(raw: string, requireHttps = false): URL | null 
 // The storefront allows the same two hosts (next.config.ts). The residual risk that DNS resolves
 // these trusted CDN names to a private address is accepted (AGE-1465 #27): the hosts are the
 // project's own UploadThing CDN and the connection is not pinned to an IP.
-export const UPLOADTHING_PICTURE_HOSTS: readonly string[] = ['utfs.io', '3kv5vvupx6.ufs.sh'];
+export const CURRENT_PICTURE_HOST = '3kv5vvupx6.ufs.sh';
+export const UPLOADTHING_PICTURE_HOSTS: readonly string[] = ['utfs.io', CURRENT_PICTURE_HOST];
+
+// Cleanup also recognizes signed or escaped references. Never rewrite those: only replace
+// the host when the original text matches the plain address byte for byte.
+export function currentPictureUrl(url: string): string;
+export function currentPictureUrl(url: string | null): string | null;
+export function currentPictureUrl(url: string | null): string | null {
+  if (typeof url !== 'string' || !url.startsWith('https://utfs.io/f/')) return url;
+  const key = canonicalStoredImageKey(url);
+  return key && url === `https://utfs.io/f/${key}`
+    ? `https://${CURRENT_PICTURE_HOST}/f/${key}`
+    : url;
+}
 
 /**
  * True only for an https URL on one of the fixed UploadThing hosts, with no port other than the
