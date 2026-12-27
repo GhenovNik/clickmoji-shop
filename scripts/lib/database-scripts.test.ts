@@ -112,6 +112,7 @@ const SCRIPTS: { file: string; args?: string[]; what: string }[] = [
   { file: 'scripts/emoji-legacy-ru-locales.ts', what: 'emoji-legacy-ru-locales failed' },
   { file: 'scripts/guest-cleanup.ts', what: 'Guest cleanup failed' },
   { file: 'scripts/localized-pictures-backfill.ts', what: 'localized-pictures-backfill failed' },
+  { file: 'scripts/uploadthing-host-backfill.ts', what: 'uploadthing-host-backfill failed' },
 ];
 
 const PLAN = join(OUT, 'plan.json');
