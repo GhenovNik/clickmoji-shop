@@ -105,7 +105,7 @@ export default function ProductCard({
         {...longPress}
         className={`
           ${longPress ? 'select-none [-webkit-touch-callout:none]' : ''}
-          w-full h-[116px] md:h-[156px] bg-white rounded-2xl px-1.5 py-2.5 md:p-3 shadow-md transition-all
+          w-full min-h-[116px] md:min-h-[156px] bg-white rounded-2xl px-1.5 py-2.5 md:p-3 shadow-md transition-all
           ${isSelected ? 'ring-4 ring-green-500 scale-95' : 'hover:shadow-lg hover:scale-105'}
         `}
       >
@@ -122,7 +122,7 @@ export default function ProductCard({
               placeholderUntilLoaded
             />
           </div>
-          <div className="h-[44px] md:h-[48px] flex items-center justify-center">
+          <div className="min-h-[44px] md:min-h-[48px] flex items-center justify-center">
             <LocalizedName
               names={namesOf(product)}
               locale={locale}

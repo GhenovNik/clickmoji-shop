@@ -381,9 +381,15 @@ export default function ImportListModal({
   const isLost =
     lostRequest !== null && (!!report || lostRequest === JSON.stringify(stepOf(toSend)));
 
-  // With large text on a narrow screen the buttons go one below the other. This and the class of the
-  // panel below are of a family window only: the personal one keeps its look.
-  const footer = place ? 'flex flex-wrap gap-3 [&>button]:basis-auto' : 'flex gap-3';
+  // Keep the personal footer's equal halves while they fit. With large text both
+  // windows use a row per action, leaving room for the input above them.
+  const form = cn('modal-form', !place && '@min-[18rem]:overflow-hidden');
+  const footer = cn(
+    'flex gap-3 @max-[18rem]:flex-wrap @max-[18rem]:[&>button]:basis-auto @max-[18rem]:[&>button]:p-1 @max-[18rem]:[&>button]:flex-wrap @max-[18rem]:[&>button]:gap-1',
+    place
+      ? 'flex-wrap [&>button]:basis-auto'
+      : '@min-[18rem]:sticky @min-[18rem]:wrap-normal @min-[18rem]:[&>button]:min-w-auto'
+  );
   const targetNote = place && <p className="text-sm text-gray-700 wrap-anywhere">{place.target}</p>;
 
   return (
@@ -391,24 +397,26 @@ export default function ImportListModal({
       label={t('importModal.title')}
       onClose={handleClose}
       closeDisabled={isImporting}
-      className={cn('max-w-2xl', place && 'modal-panel-large-text')}
+      className="@container max-w-2xl modal-panel-large-text"
     >
       <div className="modal-header flex justify-between items-center">
-        <h2 className="text-2xl font-bold text-gray-900">{t('importModal.title')}</h2>
+        <h2 className="text-2xl @max-[18rem]:text-base font-bold text-gray-900">
+          {t('importModal.title')}
+        </h2>
         <button
           onClick={handleClose}
           disabled={isImporting}
           aria-label={tCommon('close')}
           // The area of a finger; the margins give back the room, so the sign and the header stay.
-          className="-my-1.5 -mr-[15px] flex h-11 w-11 shrink-0 items-center justify-center text-gray-400 hover:text-gray-600 text-2xl leading-none"
+          className="-my-1.5 -mr-[15px] flex h-11 w-11 @max-[18rem]:w-[44px] shrink-0 items-center justify-center text-gray-400 hover:text-gray-600 text-2xl leading-none"
         >
           ×
         </button>
       </div>
 
       {!report && rows ? (
-        <form key="preview" onSubmit={handleImport} className="modal-form">
-          <ModalBody className="space-y-3">
+        <form key="preview" onSubmit={handleImport} className={form}>
+          <ModalBody className="space-y-3 @max-[18rem]:min-h-[160px]">
             {error && (
               <p role="alert" className="text-red-600 text-sm">
                 {error}
@@ -468,8 +476,8 @@ export default function ImportListModal({
           </ModalFooter>
         </form>
       ) : !report ? (
-        <form key="text" onSubmit={handleReview} className="modal-form">
-          <ModalBody>
+        <form key="text" onSubmit={handleReview} className={form}>
+          <ModalBody className="@max-[18rem]:min-h-[160px]">
             <div className="mb-4">
               <label htmlFor="listText" className="block text-sm font-medium text-gray-700 mb-2">
                 {t('importModal.textLabel')}
@@ -497,7 +505,7 @@ export default function ImportListModal({
                 onLanguage={setChosenLanguage}
                 onFile={readPicture}
                 onCancel={picture.cancel}
-                wraps={!!place}
+                wraps
               />
               {error && (
                 <p role="alert" className="text-red-500 text-sm mt-2">

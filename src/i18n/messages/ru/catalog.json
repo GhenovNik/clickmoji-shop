@@ -102,7 +102,7 @@
   },
   "ownVariants": {
     "menuButton": "Действия: {name}",
-    "addVariant": "Добавить разновидность",
+    "addVariant": "Добавить разно\u00adвидность",
     "kindLabel": "Что добавить",
     "kindProduct": "Новый товар",
     "kindVariant": "Разновидность товара",

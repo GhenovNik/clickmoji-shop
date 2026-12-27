@@ -29,7 +29,7 @@ import {
 // recordings of the tests of the three entries and of the purchase.
 base.skip(!process.env[OWN_VARIANTS_DB_ENV], 'Needs playwright.own-variants.config.ts');
 
-const PARTS = ['api', 'catalog', 'common', 'home', 'lists'] as const;
+const PARTS = ['api', 'catalog', 'common', 'home', 'lists', 'nav'] as const;
 const messagesOf = (locale: Locale) =>
   Object.fromEntries(
     PARTS.map((part) => [
@@ -1216,7 +1216,195 @@ test('«⋯» covers nothing at any text size', async ({ page, db, shopper, shop
   ).toBeVisible();
 });
 
+// Include soft hyphens in the range: the browser paints a hyphen as an extra
+// rect at the end of the line, unlike a forced break from overflow-wrap.
+const labelProblems = (labels: Locator) =>
+  labels.evaluateAll((elements) => {
+    const problems: string[] = [];
+    const range = document.createRange();
+    for (const element of elements) {
+      if (element.matches('h1, h2, .modal-footer button')) {
+        const body =
+          element.closest('[role="dialog"]')?.querySelector('.modal-body') ?? document.body;
+        const size = getComputedStyle(element).fontSize;
+        const base = getComputedStyle(body).fontSize;
+        if (parseFloat(size) < parseFloat(base))
+          problems.push(`${element.textContent}: ${size} < ${base}`);
+      }
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const node = walker.currentNode as Text;
+        for (const { 0: word, index } of node.data.matchAll(/[\p{L}\u00ad]+/gu)) {
+          range.setStart(node, index);
+          range.setEnd(node, index + word.length);
+          const rects = [...range.getClientRects()];
+          for (let i = 1; i < rects.length; i++) {
+            const end = rects[i - 1];
+            if (Math.abs(rects[i].top - end.top) < 1) continue;
+            const hyphen = i > 1 && Math.abs(rects[i - 2].top - end.top) < 1 && end.width > 0;
+            if (!hyphen) problems.push(`${word} split without a hyphen`);
+          }
+        }
+      }
+    }
+    return problems;
+  });
+
+// A star (or the remove button in favourites) straddles its own corner, never another
+// tile. Measuring just the grid tracks misses pictures and labels spilling out of a button.
+const gridLayout = (cards: Locator) =>
+  cards.evaluateAll((elements) => {
+    const overlaps = (a: DOMRect, b: DOMRect) =>
+      a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    const tiles = elements.map((card) => ({
+      box: card.getBoundingClientRect(),
+      corner: card.parentElement!.querySelector('button[title]')!.getBoundingClientRect(),
+      picture: card.querySelector('img, svg')!.getBoundingClientRect(),
+      names: Array.from(card.querySelectorAll('span[lang]'), (name) =>
+        name.getBoundingClientRect()
+      ),
+    }));
+    const problems: string[] = [];
+    for (const [i, { box, corner, picture, names }] of tiles.entries()) {
+      if (overlaps(corner, picture)) problems.push(`corner over picture ${i}`);
+      for (const part of [picture, ...names]) {
+        if (
+          part.left < box.left ||
+          part.right > box.right ||
+          part.top < box.top ||
+          part.bottom > box.bottom
+        )
+          problems.push(`content outside card ${i}`);
+      }
+      for (const [j, other] of tiles.entries()) {
+        if (i === j) continue;
+        if (
+          overlaps(box, other.box) ||
+          overlaps(corner, other.box) ||
+          overlaps(corner, other.corner)
+        )
+          problems.push(`tiles ${i} and ${j} overlap`);
+      }
+    }
+    return { columns: new Set(tiles.map(({ box }) => box.left)).size, problems };
+  });
+
 for (const locale of ['ru', 'en', 'es'] as const) {
+  test(`large text: catalogue, favourites and personal import (${locale})`, async ({
+    page,
+    context,
+    db,
+    shop,
+    shopper,
+  }) => {
+    test.skip(!isPhone(), 'Phone widths');
+    const t = messagesOf(locale);
+    await context.addCookies([{ name: LOCALE_COOKIE, value: locale, url: ON }]);
+    const products = await db.product.findMany({
+      where: { categoryId: shop.categoryId, isGlobal: true },
+      orderBy: { name: 'asc' },
+      take: 6,
+    });
+    await db.favorite.createMany({
+      data: products.map(({ id }) => ({ userId: shopper.id, productId: id })),
+    });
+
+    for (const [width, scale] of [
+      [375, 100],
+      [320, 200],
+    ]) {
+      const state = `${locale}-${width}-text${scale}`;
+      await page.setViewportSize({ width, height: 740 });
+      const visit = async (url: string) => {
+        await page.goto(url);
+        await page.evaluate(
+          (size) => (document.documentElement.style.fontSize = size),
+          `${scale}%`
+        );
+        await expect(button(page.locator('header'), t.nav.logout)).toBeVisible();
+        await page.evaluate(() => document.fonts.ready);
+      };
+      const checkGrid = async (name: string, cards: Locator) => {
+        await expect(cards.nth(5)).toBeVisible();
+        const label = `${state}-${name}`;
+        expect
+          .soft(await page.evaluate(() => document.documentElement.scrollWidth), label)
+          .toBe(width);
+        const { columns, problems } = await gridLayout(cards);
+        if (scale === 100) expect.soft(columns, label).toBe(3);
+        else {
+          expect.soft(columns, label).toBeLessThan(3);
+          expect.soft(problems, label).toEqual([]);
+        }
+        await cards.first().evaluate((card) => card.scrollIntoView({ block: 'center' }));
+        await shoot(page, label);
+      };
+      const checkDialog = async (panel: Locator, name: string) => {
+        await expect(panel.locator('h2')).toBeVisible();
+        await expect(panel.locator('.modal-footer button').first()).toBeVisible();
+        const labels = panel.locator('h2, button:visible');
+        expect.soft(await labelProblems(labels), `${state}-${name}`).toEqual([]);
+      };
+      const heading = async (title: string, name: string) => {
+        const h2 = dialog(page, title).getByRole('heading', { name: title });
+        await expect(h2).toBeVisible();
+        await checkDialog(dialog(page, title), name);
+        await h2.evaluate((node) => node.scrollIntoView({ block: 'nearest' }));
+        await shoot(page, `${state}-${name}`);
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+      };
+
+      await visit(shopper.address);
+      await expect(page.getByTitle(t.catalog.shared.removeFavorite).first()).toBeVisible();
+      await checkGrid('products', page.getByTestId('product-card'));
+      await expect
+        .soft(button(page.locator('header'), t.nav.logout), state)
+        .toBeInViewport({ ratio: 1 });
+      const addProduct = page.getByRole('button', { name: t.catalog.products.addOwn });
+      expect.soft(await labelProblems(addProduct), `${state}-add-own`).toEqual([]);
+      await press(addProduct);
+      await heading(t.catalog.addProduct.title, 'add-product');
+      await tile(page, shop.grapes).locator('.card-actions').press('Enter');
+      await press(button(page.getByRole('dialog'), t.catalog.ownVariants.addVariant));
+      await heading(t.catalog.ownVariants.addVariant, 'add-variant');
+
+      await visit('/categories/favorites');
+      const remove = page.getByTitle(t.catalog.shared.removeFavorite);
+      await expect(remove).toHaveCount(products.length);
+      const favoritesTitle = page.getByRole('heading', { name: t.catalog.favoritesPage.title });
+      await expect(favoritesTitle).toBeVisible();
+      expect.soft(await labelProblems(favoritesTitle), `${state}-favorites`).toEqual([]);
+      if (scale === 200) await shoot(page, `${state}-favorites-title`);
+      await checkGrid('favorites', remove.locator('..').locator('button:first-child'));
+
+      await visit(`/lists/${shopper.listId}`);
+      await press(button(page, t.lists.emptyState.importFromText));
+      const labels = t.lists.importModal;
+      const panel = dialog(page, labels.title);
+      const footer = panel.locator('.modal-footer');
+      await expect(footer).toBeVisible();
+      await shoot(page, `${state}-import`);
+      // Measure before any click can scroll a missing action back into view.
+      const checkButtons = async (action: string) => {
+        await checkDialog(panel, action);
+        const bounds = await boxOf(panel);
+        for (const text of [labels.cancel, action]) {
+          const box = await boxOf(button(footer, text));
+          expect.soft(box.left, text).toBeGreaterThanOrEqual(Math.max(0, bounds.left));
+          expect.soft(box.right, text).toBeLessThanOrEqual(Math.min(width, bounds.right));
+          expect.soft(box.top, text).toBeGreaterThanOrEqual(Math.max(0, bounds.top));
+          expect.soft(box.bottom, text).toBeLessThanOrEqual(Math.min(740, bounds.bottom));
+        }
+      };
+      await checkButtons(labels.review);
+      await panel.getByRole('textbox').fill('Milk');
+      await press(button(footer, labels.review));
+      await expect(button(footer, labels.import)).toBeVisible();
+      await checkButtons(labels.import);
+    }
+  });
+
   test(`every window fits at 320 and 375 px and with large text (${locale})`, async ({
     page,
     db,
