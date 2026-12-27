@@ -1,7 +1,7 @@
 'use client';
 
 import { Sparkles, Loader2 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -13,8 +13,9 @@ import { useCatalogCategories } from '@/hooks/useCatalogCategories';
 import { useActiveList } from '@/hooks/useListsQuery';
 import { localizedName } from '@/lib/catalog-name';
 import { cn } from '@/lib/utils';
+import type { NamedCard, ProductCard } from '@/lib/product-card';
 import type { PendingEmojiOffer } from '@/lib/pending-emoji-offer';
-import { cardName, type ProductCard } from '@/lib/product-card';
+import { cardName } from '@/lib/product-card';
 import type { ProductDraft } from '@/lib/product-choice';
 import {
   draftFormKey,
@@ -23,7 +24,9 @@ import {
   type CreateChoice,
   type CreatedProduct,
 } from '@/lib/smart-create';
+import { usePersonalPicture } from '@/store/personalPicture';
 import { PendingEmojiActions } from './PendingEmojiActions';
+import { PersonalPictureEntry, PersonalPicturePanel } from './PersonalPicture';
 import { ProductCardList } from './ProductCardList';
 import { ProductCreateDraftForm } from './ProductCreateDraftForm';
 import VariantParentPicker from './VariantParentPicker';
@@ -51,6 +54,9 @@ export default function AddProductModal({
   onPickParent,
 }: AddProductModalProps) {
   const [kind, setKind] = useState<'product' | 'variant'>('product');
+  // The screens of the person's own picture (AGE-2098) take the place of the form in this window.
+  const [picture, setPicture] = useState(false);
+  const savingPicture = usePersonalPicture((state) => state.saving);
   const [productName, setProductName] = useState('');
   const [busy, setBusy] = useState<'draft' | 'create' | 'add' | null>(null);
   const [error, setError] = useState('');
@@ -81,6 +87,12 @@ export default function AddProductModal({
     : cards.some(({ match }) => match === 'exact');
   const hasDraftForm = Boolean(choice?.draft && !hasExact);
   const categoriesQuery = useCatalogCategories({ enabled: isOpen && hasDraftForm });
+
+  // A draft outlives the switch (FR-19), so it is asked for each time the window opens by an account.
+  const account = !!session?.user && !session.user.isGuest;
+  useEffect(() => {
+    if (isOpen && account) void usePersonalPicture.getState().load();
+  }, [isOpen, account]);
 
   if (!isOpen) return null;
 
@@ -221,7 +233,7 @@ export default function AddProductModal({
     setError('');
   };
 
-  const handlePick = (card: ProductCard) => {
+  const handlePick = (card: NamedCard) => {
     if (!session?.user) {
       router.push('/login');
       return;
@@ -253,6 +265,8 @@ export default function AddProductModal({
     setAnswer(null);
     setEmojiTarget(null);
     setKind('product');
+    setPicture(false);
+    usePersonalPicture.getState().dismissSaved();
     onClose();
   };
 
@@ -261,12 +275,33 @@ export default function AddProductModal({
     onPickParent?.(parent);
   };
 
+  const openPicture = () => {
+    const { form, press, info, setName } = usePersonalPicture.getState();
+    // What is typed here already is the name of the picture too.
+    if (name && !form.name && !press && !info?.draft) setName(name);
+    setError('');
+    setStatus('');
+    setAddedToList(null);
+    setPicture(true);
+  };
+
+  const closePicture = () => {
+    flushSync(() => {
+      setPicture(false);
+      setError('');
+      setStatus('');
+      setAddedToList(null);
+    });
+    usePersonalPicture.getState().dismissSaved();
+    document.querySelector<HTMLElement>('[data-personal-entry]')?.focus();
+  };
+
   return (
     <Modal
       label={t('addProduct.title')}
       onClose={handleClose}
-      closeDisabled={!!busy}
-      className={cn('max-w-md', onPickParent && 'modal-panel-large-text')}
+      closeDisabled={!!busy || savingPicture}
+      className={cn('max-w-md', (onPickParent || picture) && 'modal-panel-large-text')}
     >
       <div className="modal-header @container flex justify-between items-center px-[24px]">
         <h2 className="text-2xl @max-[15rem]:text-base font-bold text-gray-900">
@@ -274,7 +309,7 @@ export default function AddProductModal({
         </h2>
         <button
           onClick={handleClose}
-          disabled={!!busy}
+          disabled={!!busy || savingPicture}
           aria-label={tCommon('close')}
           // The area of a finger; the margins give back the room, so the sign and the header stay.
           className="-my-1.5 -mr-[15px] flex h-11 w-11 @max-[15rem]:w-[44px] shrink-0 items-center justify-center text-gray-400 hover:text-gray-600 text-2xl leading-none"
@@ -283,7 +318,7 @@ export default function AddProductModal({
         </button>
       </div>
 
-      {onPickParent && (
+      {onPickParent && !picture && (
         <div className="modal-body min-h-0! shrink-0 pt-0">
           <div
             role="group"
@@ -313,7 +348,25 @@ export default function AddProductModal({
         <VariantParentPicker onPick={handlePickParent} onCancel={handleClose} />
       )}
 
-      <form onSubmit={handleSubmit} hidden={kind === 'variant'} className="modal-form">
+      {picture && (
+        <PersonalPicturePanel
+          categoryId={categoryId}
+          onBack={closePicture}
+          onDone={handleClose}
+          onSaved={refreshCatalog}
+          onPick={handlePick}
+          adding={busy === 'add'}
+          addStatus={status}
+          addError={error}
+          addedToList={addedToList}
+        />
+      )}
+
+      <form
+        onSubmit={handleSubmit}
+        hidden={kind === 'variant' || picture}
+        className={cn('modal-form', picture && 'hidden!')}
+      >
         <ModalBody>
           <p className="text-gray-600 mb-4">
             {t.rich('addProduct.category', {
@@ -321,6 +374,8 @@ export default function AddProductModal({
               name: (chunks) => <span className="font-semibold">{chunks}</span>,
             })}
           </p>
+
+          {!picture && <PersonalPictureEntry onOpen={openPicture} />}
 
           <div className="mb-4">
             <label htmlFor="productName" className="block text-sm font-medium text-gray-700 mb-2">

@@ -8,6 +8,7 @@ import { useSession } from 'next-auth/react';
 import { purchaseIntentStore } from '@/hooks/purchaseIntent';
 import { queryKeys } from '@/lib/query-keys';
 import { refreshQueryCache } from '@/lib/refresh-query-cache';
+import { usePersonalPicture } from '@/store/personalPicture';
 
 const SessionVerificationPending = createContext(false);
 
@@ -98,6 +99,8 @@ export function QueryProvider({
       previous.client.clear();
     }
     holder.current = selected;
+    // Nothing of one account, a chosen photo included, is left for the next one (AGE-2098).
+    usePersonalPicture.getState().observeOwner(identity);
     const store = purchaseIntentStore(selected.client);
     store.retainProvider();
     store.observeSession(status, identity);

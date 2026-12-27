@@ -1,0 +1,552 @@
+'use client';
+
+import { Loader2, RefreshCw, Sparkles } from 'lucide-react';
+import { useEffect, useId, useRef, type FormEvent } from 'react';
+import Link from 'next/link';
+import { useLocale, useTranslations } from 'next-intl';
+import { ModalBody, ModalFooter } from '@/components/ui/Modal';
+import { ProductImage } from '@/components/ui/ProductImage';
+import { AI_INPUT_LIMITS } from '@/lib/ai-input-validation';
+import { localizedName } from '@/lib/catalog-name';
+import { cardId, type NamedCard, type ProductCard } from '@/lib/product-card';
+import { cn } from '@/lib/utils';
+import { usePersonalPicture, type SavedProduct } from '@/store/personalPicture';
+import { ProductCardList } from './ProductCardList';
+import { isUsedUp, usePictureProblemText } from './usePictureProblemText';
+
+const GOOGLE_TERMS_URL = 'https://ai.google.dev/gemini-api/terms';
+
+const primaryButton =
+  'flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3 font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50';
+const secondaryButton =
+  'flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 py-2 font-semibold text-primary transition-colors hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50';
+const textField =
+  'w-full rounded-lg border-2 border-gray-300 px-4 py-3 text-gray-900 focus:border-blue-500 focus:outline-none read-only:bg-gray-100';
+const errorText = 'text-sm text-red-700';
+
+/** The way into the pictures from the window of a new item; nothing while there is nothing to offer. */
+export function PersonalPictureEntry({ onOpen }: { onOpen: () => void }) {
+  const t = useTranslations('catalog.personalPicture');
+  const info = usePersonalPicture((state) => state.info);
+  const failed = usePersonalPicture((state) => state.infoFailed);
+  const press = usePersonalPicture((state) => state.press);
+  const load = usePersonalPicture((state) => state.load);
+  const drawing = !!press && press.phase !== 'unconfirmed';
+  const draft = info?.draft ?? null;
+
+  if (failed && !draft && !press) {
+    return (
+      <div className="mb-4 text-sm text-gray-700">
+        <p role="status">{t('loadFailed')}</p>
+        <button type="button" onClick={() => void load()} className={secondaryButton}>
+          {t('retry')}
+        </button>
+      </div>
+    );
+  }
+  if (!press && !draft && !info?.enabled) return null;
+
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      data-personal-entry=""
+      className="mb-4 flex min-h-14 w-full items-center gap-3 rounded-xl border-2 border-primary/30 bg-primary/5 px-3 py-2 text-left font-semibold text-primary hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+    >
+      {draft && !drawing ? (
+        <ProductImage src={draft.imageUrl} alt="" size={40} className="size-[40px] shrink-0" />
+      ) : drawing ? (
+        <Loader2 className="size-[24px] shrink-0 animate-spin" aria-hidden="true" />
+      ) : (
+        <Sparkles className="size-[24px] shrink-0" aria-hidden="true" />
+      )}
+      <span className="min-w-0 flex-1 wrap-anywhere">
+        {drawing ? t('entryRunning') : draft ? t('entryDraft') : press ? t('title') : t('entry')}
+      </span>
+    </button>
+  );
+}
+
+type PanelProps = {
+  categoryId: string;
+  onBack: () => void;
+  onDone: () => void;
+  /** The new product is in the catalogue now. */
+  onSaved: (product: SavedProduct) => void;
+  /** Puts a card into the list, as the window of a new item does. */
+  onPick: (card: NamedCard) => void;
+  adding: boolean;
+  /** What became of that: the words of the window, with a link to the list. */
+  addStatus: string;
+  addError: string;
+  addedToList: string | null;
+};
+
+export function PersonalPicturePanel({
+  categoryId,
+  onBack,
+  onDone,
+  onSaved,
+  onPick,
+  adding,
+  addStatus,
+  addError,
+  addedToList,
+}: PanelProps) {
+  const t = useTranslations('catalog.personalPicture');
+  const tCatalog = useTranslations('catalog');
+  const locale = useLocale();
+  const ids = useId();
+  const state = usePersonalPicture();
+  const {
+    info,
+    form,
+    press,
+    preparing,
+    editing,
+    problem,
+    saveProblem,
+    saved,
+    saving,
+    typedName,
+    arrived,
+  } = state;
+  const usedUp = info?.usedUp ?? null;
+  const problemText = usePictureProblemText(usedUp);
+
+  const draft = info?.draft ?? null;
+  const enabled = info?.enabled ?? false;
+  const drawing = !!press && press.phase !== 'unconfirmed';
+  const unconfirmed = press?.phase === 'unconfirmed';
+  const locked = !!press || saving;
+  const view = saved ? 'saved' : draft && (!editing || !enabled) ? 'result' : 'form';
+  const name = draft ? (typedName?.token === draft.token ? typedName.value : draft.name) : '';
+  const attempts = info?.attempts ?? null;
+  const exhausted = !!usedUp || attempts?.left === 0;
+  const complete = form.mode === 'text' ? !!form.name.trim() : !!form.photo;
+
+  const root = useRef<HTMLFormElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const alertRef = useRef<HTMLDivElement>(null);
+  const photoRef = useRef<HTMLImageElement>(null);
+
+  // A control that was pressed may be gone after the answer; the focus stays in the window.
+  useEffect(() => {
+    const dialog = root.current?.closest('[role="dialog"]');
+    const focused = document.activeElement;
+    if (!dialog || (focused && focused !== dialog && dialog.contains(focused))) return;
+    heading.current?.focus({ preventScroll: true });
+  }, [view, drawing, unconfirmed, saving]);
+
+  // With large text the error or the chosen photo can be out of sight.
+  useEffect(() => {
+    if (problem || saveProblem) alertRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [problem, saveProblem]);
+  useEffect(() => {
+    if (form.photo) photoRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [form.photo]);
+
+  const save = async (rejected?: string[]) => {
+    const product = await state.save(categoryId, rejected);
+    if (product) onSaved(product);
+  };
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (press) return;
+    if (view === 'result') void save();
+    else if (view === 'form' && enabled && !exhausted && complete)
+      void state.startPress(categoryId);
+  };
+
+  const progress = drawing
+    ? press.phase === 'checking'
+      ? t(press.why === 'running' ? 'stillRunning' : 'checking')
+      : t('drawing')
+    : '';
+  const savedName = saved ? localizedName(saved, locale) : '';
+  const announced = progress || (preparing ? t('preparing') : arrived && draft ? t('ready') : '');
+
+  // Of the save on the result, of the press or the chosen photo anywhere.
+  const shown = saveProblem && view === 'result' ? saveProblem : problem;
+  // The banner of a used up month says it already.
+  const alert = shown && !(usedUp && isUsedUp(shown.code)) ? shown : null;
+  const cards: ProductCard[] = alert?.cards ?? [];
+
+  const notices = (
+    <div ref={alertRef} className="space-y-3">
+      {usedUp && enabled && (
+        <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+          {problemText({ code: usedUp.code })}
+        </p>
+      )}
+      {unconfirmed && (
+        <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+          {t(press.why === 'running' ? 'stillRunning' : 'unknownOutcome')}
+        </p>
+      )}
+      {alert && (
+        <p role="alert" className={errorText}>
+          {problemText(alert)}
+        </p>
+      )}
+      <ProductCardList
+        cards={cards}
+        label={tCatalog('shared.existingCards')}
+        disabled={adding || saving}
+        onPick={onPick}
+      />
+      {view === 'result' && alert?.canReject && cards.length > 0 && (
+        <button
+          type="button"
+          disabled={saving || drawing}
+          onClick={() => void save(cards.map(cardId))}
+          className={secondaryButton}
+        >
+          {t('saveAnyway')}
+        </button>
+      )}
+      {addError && (
+        <p role="alert" className={errorText}>
+          {addError}
+        </p>
+      )}
+      {addStatus && (
+        <p role="status" className="rounded-lg bg-green-50 p-3 text-sm text-green-800">
+          {addStatus}
+          {addedToList && (
+            <Link
+              href={`/lists/${addedToList}`}
+              className="flex min-h-11 w-fit items-center underline"
+            >
+              {tCatalog('search.openList')}
+            </Link>
+          )}
+        </p>
+      )}
+    </div>
+  );
+
+  const waiting = drawing && (
+    <div className="flex items-start gap-3 rounded-lg bg-primary/5 p-3 text-sm text-gray-800">
+      <Loader2
+        className="size-[20px] shrink-0 animate-spin text-primary motion-reduce:animate-none"
+        aria-hidden="true"
+      />
+      <div className="min-w-0 wrap-anywhere">
+        <p>{progress}</p>
+        <p className="mt-1 text-gray-600">{t('drawingClose')}</p>
+      </div>
+    </div>
+  );
+
+  const attemptsLine = enabled && attempts && (
+    <p className="text-sm text-gray-600">
+      {t('attemptsLeft', { left: attempts.left, limit: attempts.limit })}
+    </p>
+  );
+
+  const checkButton = (
+    <button type="button" onClick={() => void state.check()} className={primaryButton}>
+      {t('check')}
+    </button>
+  );
+
+  return (
+    <form ref={root} onSubmit={submit} noValidate className="modal-form">
+      <ModalBody className="space-y-4">
+        <p role="status" className="sr-only">
+          {announced}
+        </p>
+        <div>
+          <h3
+            ref={heading}
+            tabIndex={-1}
+            className="text-center text-xl font-bold text-gray-900 outline-none"
+          >
+            {t('title')}
+          </h3>
+        </div>
+
+        {view === 'saved' && saved && (
+          <>
+            <p role="status" className="rounded-lg bg-green-50 p-4 text-center text-green-800">
+              {t('saved', { name: savedName })}
+            </p>
+            {notices}
+          </>
+        )}
+
+        {view === 'result' && draft && (
+          <>
+            <div className="flex flex-col items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+              <ProductImage
+                src={draft.imageUrl}
+                alt={name ? name : t('resultAlt')}
+                size={160}
+                className={cn('size-[160px] max-w-full', drawing && 'opacity-40')}
+                placeholderLabel={name || t('resultAlt')}
+              />
+              <div className="w-full">
+                <label
+                  htmlFor={`${ids}result`}
+                  className="mb-1 block text-center text-sm font-medium text-gray-700"
+                >
+                  {t('resultNameLabel')}
+                </label>
+                {/* A textarea, so that a long name is seen whole. */}
+                <textarea
+                  id={`${ids}result`}
+                  value={name}
+                  rows={2}
+                  maxLength={AI_INPUT_LIMITS.MAX_PRODUCT_NAME_LENGTH}
+                  readOnly={saving || drawing}
+                  aria-describedby={name.trim() ? undefined : `${ids}needed`}
+                  onChange={(event) => state.setTypedName(event.target.value.replace(/\n/g, ' '))}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter') return;
+                    event.preventDefault();
+                    event.currentTarget.form?.requestSubmit();
+                  }}
+                  className={cn(
+                    textField,
+                    'field-sizing-content resize-none text-center font-bold'
+                  )}
+                />
+                {!name.trim() && (
+                  <p id={`${ids}needed`} className="mt-1 text-center text-sm text-gray-600">
+                    {t('nameNeeded')}
+                  </p>
+                )}
+              </div>
+              <p className="text-center text-xs text-gray-500">
+                {t('keptUntil', {
+                  date: new Intl.DateTimeFormat(locale, {
+                    dateStyle: 'medium',
+                    timeStyle: 'short',
+                  }).format(new Date(draft.expiresAt)),
+                })}
+              </p>
+            </div>
+            {waiting}
+            {notices}
+            {enabled && (
+              <div className="space-y-1 text-center">
+                {attemptsLine}
+                {!exhausted && <p className="text-sm text-gray-600">{t('anotherCost')}</p>}
+              </div>
+            )}
+            {enabled && !locked && (
+              <button
+                type="button"
+                onClick={() => state.setEditing(true)}
+                className={secondaryButton}
+              >
+                {t('change')}
+              </button>
+            )}
+          </>
+        )}
+
+        {view === 'form' && (
+          <>
+            {enabled && (
+              <div
+                role="group"
+                aria-label={t('modeLabel')}
+                className="flex flex-wrap rounded-xl border border-slate-200 bg-white p-1"
+              >
+                {(['text', 'photo'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={form.mode === mode}
+                    disabled={locked}
+                    onClick={() => state.setMode(mode)}
+                    className={cn(
+                      'flex min-h-11 flex-[1_1_7rem] items-center justify-center rounded-lg px-2 text-center font-semibold leading-tight focus-visible:outline-2 focus-visible:outline-primary',
+                      form.mode === mode ? 'bg-primary/10 text-primary' : 'text-slate-600'
+                    )}
+                  >
+                    {t(mode === 'text' ? 'byName' : 'byPhoto')}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {enabled && form.mode === 'text' && (
+              <div>
+                <label
+                  htmlFor={`${ids}name`}
+                  className="mb-2 block text-sm font-medium text-gray-700"
+                >
+                  {t('nameLabel')}
+                </label>
+                <input
+                  ref={nameInput}
+                  id={`${ids}name`}
+                  type="text"
+                  value={form.name}
+                  maxLength={AI_INPUT_LIMITS.MAX_PRODUCT_NAME_LENGTH}
+                  readOnly={locked}
+                  autoComplete="off"
+                  onChange={(event) => state.setName(event.target.value)}
+                  className={textField}
+                />
+              </div>
+            )}
+
+            {enabled && form.mode === 'photo' && (
+              <div className="space-y-3">
+                {form.photo && (
+                  // A picture of this device only, which the optimizer cannot read.
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    ref={photoRef}
+                    src={form.photo.url}
+                    alt={t('photoAlt')}
+                    className="mx-auto max-h-48 max-w-full rounded-lg object-contain"
+                  />
+                )}
+                <button
+                  type="button"
+                  disabled={locked}
+                  aria-busy={preparing}
+                  onClick={() => fileInput.current?.click()}
+                  className={cn(secondaryButton, 'border-2 border-primary/30')}
+                >
+                  {t(preparing ? 'preparing' : form.photo ? 'changePhoto' : 'choosePhoto')}
+                </button>
+                <input
+                  ref={fileInput}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  hidden
+                  data-testid="personal-photo-file"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    // The same file can be chosen again after an error.
+                    event.target.value = '';
+                    if (file) void state.choosePhoto(file);
+                  }}
+                />
+                <div>
+                  <label
+                    htmlFor={`${ids}hint`}
+                    className="mb-2 block text-sm font-medium text-gray-700"
+                  >
+                    {t('hintLabel')}
+                  </label>
+                  <input
+                    id={`${ids}hint`}
+                    type="text"
+                    value={form.hint}
+                    maxLength={AI_INPUT_LIMITS.MAX_PRODUCT_NAME_LENGTH}
+                    placeholder={t('hintPlaceholder')}
+                    readOnly={locked}
+                    autoComplete="off"
+                    onChange={(event) => state.setHint(event.target.value)}
+                    className={textField}
+                  />
+                </div>
+                <p className="text-sm text-gray-600">
+                  {t.rich('photoNote', {
+                    terms: (chunks) => (
+                      <a
+                        href={GOOGLE_TERMS_URL}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="underline"
+                      >
+                        {chunks}
+                      </a>
+                    ),
+                  })}
+                </p>
+              </div>
+            )}
+
+            {waiting}
+            {notices}
+            {attemptsLine}
+            {draft && (
+              <button
+                type="button"
+                onClick={() => state.setEditing(false)}
+                className={secondaryButton}
+              >
+                {t('entryDraft')}
+              </button>
+            )}
+          </>
+        )}
+
+        {view !== 'saved' && (
+          <button type="button" onClick={onBack} className={secondaryButton}>
+            {t('back')}
+          </button>
+        )}
+      </ModalBody>
+
+      <ModalFooter className="space-y-2">
+        {view === 'saved' && saved && (
+          <>
+            {!addedToList && (
+              <button
+                type="button"
+                disabled={adding}
+                onClick={() =>
+                  onPick({ ...saved, nameEn: saved.nameEn ?? null, matchedVariant: null })
+                }
+                className={primaryButton}
+              >
+                {t('addToList')}
+              </button>
+            )}
+            <button type="button" onClick={onDone} className={secondaryButton}>
+              {t('done')}
+            </button>
+          </>
+        )}
+        {view === 'result' && (
+          <>
+            {unconfirmed && checkButton}
+            <button
+              type="submit"
+              disabled={saving || drawing || !name.trim()}
+              className={primaryButton}
+            >
+              {saving && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
+              <span>{t(saving ? 'saving' : 'save')}</span>
+            </button>
+            {enabled && !unconfirmed && (
+              <button
+                type="button"
+                disabled={locked || exhausted}
+                onClick={() => void state.another(categoryId)}
+                className={secondaryButton}
+              >
+                <RefreshCw className="size-4 shrink-0" aria-hidden="true" />
+                <span>{t('another')}</span>
+              </button>
+            )}
+          </>
+        )}
+        {view === 'form' &&
+          (unconfirmed
+            ? checkButton
+            : enabled && (
+                <button
+                  type="submit"
+                  disabled={locked || preparing || exhausted || !complete}
+                  className={primaryButton}
+                >
+                  {t('create')}
+                </button>
+              ))}
+      </ModalFooter>
+    </form>
+  );
+}
