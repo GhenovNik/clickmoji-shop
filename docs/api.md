@@ -629,7 +629,8 @@ email.
 
 ### `GET /api/personal-emoji`
 
-The personal pictures (AGE-2098) are for signed-in people, not for guests (`403`, `GUEST_ACCOUNT`). No screen calls these routes yet.
+The personal pictures (AGE-2098) are for signed-in people, not for guests (`403`, `GUEST_ACCOUNT`). The window of a new item in a category calls them: its first request is `GET`, when a signed-in person opens it,
+and it shows nothing of the pictures while `enabled` is `false` and there is no draft.
 Every answer of theirs is `Cache-Control: private, no-store`, and a refusal
 has `code` and `error` in the language of the request; `401`, the hourly `429` and a malformed JSON body have `error` only.
 
