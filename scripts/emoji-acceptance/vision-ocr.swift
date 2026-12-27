@@ -8,6 +8,8 @@ import Vision
 struct PictureText: Codable {
     let file: String
     let texts: [String]
+    let boxes: [[CGFloat]]?
+    let faces: Int?
 }
 
 func fail(_ message: String) -> Never {
@@ -15,7 +17,11 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
-let files = Array(CommandLine.arguments.dropFirst())
+// Only the ES comparison asks for the layout. Preserve the original request and JSON otherwise.
+var files = Array(CommandLine.arguments.dropFirst())
+let layout = files.first == "--es" || files.first == "--en-layout"
+let spanish = files.first == "--es"
+if layout { files.removeFirst() }
 if files.isEmpty {
     fail("usage: vision-ocr.swift <png> [<png> ...]")
 }
@@ -29,20 +35,25 @@ for path in files {
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = .accurate
     request.usesLanguageCorrection = false
-    request.recognitionLanguages = ["ru-RU", "en-US"]
+    request.recognitionLanguages = spanish ? ["es-ES"] : ["ru-RU", "en-US"]
+    let faces = VNDetectFaceRectanglesRequest()
     let handler = VNImageRequestHandler(cgImage: image, options: [:])
     do {
-        try handler.perform([request])
+        try handler.perform(layout ? [request, faces] : [request])
     } catch {
         fail("OCR failed for \(path): \(error.localizedDescription)")
     }
     var texts: [String] = []
+    var boxes: [[CGFloat]] = []
     for observation in request.results ?? [] {
         if let candidate = observation.topCandidates(1).first {
             texts.append(candidate.string)
+            let box = observation.boundingBox
+            boxes.append([box.minX, 1 - box.maxY, box.maxX, 1 - box.minY])
         }
     }
-    results.append(PictureText(file: path, texts: texts))
+    results.append(PictureText(file: path, texts: texts, boxes: layout ? boxes : nil,
+                               faces: layout ? faces.results?.count : nil))
 }
 
 do {

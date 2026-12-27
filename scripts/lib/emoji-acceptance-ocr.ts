@@ -8,6 +8,8 @@ const execFileAsync = promisify(execFile);
 
 export const VISION_OCR_SCRIPT = resolve('scripts/emoji-acceptance/vision-ocr.swift');
 
+export type PictureLayout = { boxes: number[][]; faces: number };
+
 export type VisionOcrOptions = {
   // The swift interpreter; a missing binary is the "Swift is absent" case and fails closed.
   swiftBin?: string;
@@ -16,6 +18,7 @@ export type VisionOcrOptions = {
   workDir: string;
   timeoutMs?: number;
   platform?: NodeJS.Platform;
+  layout?: { language: 'es' | 'en'; pictures: Map<string, PictureLayout> };
 };
 
 const CHUNK = 60;
@@ -25,7 +28,11 @@ async function runSwift(options: VisionOcrOptions, files: string[]): Promise<unk
   try {
     ({ stdout } = await execFileAsync(
       options.swiftBin ?? 'swift',
-      [options.script ?? VISION_OCR_SCRIPT, ...files],
+      [
+        options.script ?? VISION_OCR_SCRIPT,
+        ...(options.layout ? [options.layout.language === 'es' ? '--es' : '--en-layout'] : []),
+        ...files,
+      ],
       { timeout: options.timeoutMs ?? 900_000, maxBuffer: 64 * 1024 * 1024 }
     ));
   } catch (error) {
@@ -73,7 +80,23 @@ export function visionOcrRecognizer(options: VisionOcrOptions): OcrRecognizer {
         if (!Array.isArray(texts) || !texts.every((text) => typeof text === 'string')) {
           throw new Error('OCR вернул неверную структуру');
         }
-        result.set(chunk[index].ref, texts as string[]);
+        const ref = chunk[index].ref;
+        if (options.layout) {
+          const { boxes, faces } = entry as PictureLayout;
+          if (
+            entry.file !== files[index] ||
+            !Number.isSafeInteger(faces) ||
+            faces < 0 ||
+            !Array.isArray(boxes) ||
+            boxes.length !== texts.length ||
+            boxes.some(
+              (box) => !Array.isArray(box) || box.length !== 4 || !box.every(Number.isFinite)
+            )
+          )
+            throw new Error(`Incomplete Vision layout: ${ref}`);
+          options.layout.pictures.set(ref, { boxes, faces });
+        }
+        result.set(ref, texts as string[]);
       });
     }
     return result;
