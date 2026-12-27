@@ -471,20 +471,18 @@ export function PersonalPicturePanel({
                     className={textField}
                   />
                 </div>
-                <p className="text-sm text-gray-600">
-                  {t.rich('photoNote', {
-                    terms: (chunks) => (
-                      <a
-                        href={GOOGLE_TERMS_URL}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="underline"
-                      >
-                        {chunks}
-                      </a>
-                    ),
-                  })}
-                </p>
+                <div>
+                  <p className="text-sm text-gray-600">{t('photoNote')}</p>
+                  {/* On its own line, so that a finger can hit it. */}
+                  <a
+                    href={GOOGLE_TERMS_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex min-h-11 w-fit items-center text-sm text-gray-600 underline"
+                  >
+                    {t('photoTerms')}
+                  </a>
+                </div>
               </div>
             )}
 

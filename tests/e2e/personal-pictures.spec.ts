@@ -264,7 +264,7 @@ async function expectFits(page: Page, state: string) {
       const clips =
         style.overflowX !== 'visible' && !['INPUT', 'TEXTAREA'].includes(element.tagName);
       if (clips && element.scrollWidth > element.clientWidth + 1) found.push(`cut: ${name}`);
-      if (element.matches('button, input:not([type="file"]), textarea') && box.height < 43.5) {
+      if (element.matches('a, button, input:not([type="file"]), textarea') && box.height < 43.5) {
         found.push(`small (${Math.round(box.height)}px): ${name}`);
       }
     }
@@ -632,6 +632,43 @@ test('lost answers of a press and of a save make one payment and one product', a
   expect(await db.product.count({ where: { createdById: shopper.id } })).toBe(1);
 });
 
+test('a press lost on its way stays until no record of it can appear', async ({
+  page,
+  google,
+  shopper,
+}) => {
+  // The wait is a minute and a half; the clock of the page is moved, not waited for.
+  await page.clock.install();
+  await page.goto(shopper.address);
+  await openPictures(page);
+  const before = google.asked;
+  let cut = 0;
+  await page.route('**/api/personal-emoji', async (route) => {
+    if (route.request().method() !== 'POST' || cut) return route.fallback();
+    cut += 1;
+    // The server never gets it.
+    await route.abort('connectionreset');
+  });
+  const noRecord = () =>
+    page.waitForResponse(
+      (response) => response.url().endsWith('/outcome') && response.status() === 409
+    );
+  const first = noRecord();
+  await createByName(page, 'Мёд луговой');
+  await first;
+  await noRecord();
+  await expect(nameField(page)).toHaveAttribute('readonly', '');
+  await expect(dialog(page).getByText(words.errors.not_received)).toHaveCount(0);
+  await expect(button(dialog(page), words.byPhoto)).toBeDisabled();
+  await shoot(page, 'ru-375-100-27-no-record-yet');
+  await page.clock.fastForward(100_000);
+  await expect(dialog(page).getByText(words.errors.not_received)).toBeVisible();
+  await expect(nameField(page)).not.toHaveAttribute('readonly', '');
+  await button(dialog(page), words.create).click();
+  await drawnResult(page);
+  expect(google.asked - before).toBe(1);
+});
+
 test('a sign-out in another tab leaves nothing for the next account', async ({
   page,
   db,
@@ -763,6 +800,7 @@ for (const [locale, width] of (['ru', 'en', 'es'] as const).flatMap((locale) =>
 
 test('states that need an answer the server rarely gives', async ({ page, google, shopper }) => {
   test.setTimeout(240_000);
+  await page.clock.install();
   await page.goto(shopper.address);
   await openPictures(page);
   const refuse = (status: number, code: string, more: object = {}) =>
@@ -816,6 +854,8 @@ test('states that need an answer the server rarely gives', async ({ page, google
   await expect(button(dialog(page), words.check)).toBeVisible({ timeout: 30_000 });
   await state('20-unknown', words.unknownOutcome);
   await page.unroute('**/api/personal-emoji/outcome');
+  // Past the time in which the press could still have been recorded.
+  await page.clock.fastForward(100_000);
   await button(dialog(page), words.check).click();
   await state('21-not-received', words.errors.not_received);
   await page.unroute('**/api/personal-emoji');
@@ -868,11 +908,29 @@ test('the keyboard reaches every control and the focus goes back', async ({ page
     await page.keyboard.press('Tab');
     expect(await inside()).toBe(true);
   }
+  const tabTo = async (control: Locator) => {
+    for (let step = 0; step < 12; step += 1) {
+      await page.keyboard.press('Tab');
+      if (await control.evaluate((element) => element === document.activeElement)) break;
+    }
+    await expect(control).toBeFocused();
+  };
+  // The form of a photo, down to the link under its note.
+  await button(dialog(page), words.byPhoto).focus();
+  await page.keyboard.press('Enter');
+  await tabTo(button(dialog(page), words.choosePhoto));
+  await tabTo(dialog(page).getByRole('link', { name: words.photoTerms }));
+  await button(dialog(page), words.byName).focus();
+  await page.keyboard.press('Enter');
+
   await nameField(page).focus();
   await page.keyboard.type('Мёд клеверный');
   await page.keyboard.press('Enter');
   await drawnResult(page);
   await expect.poll(inside).toBe(true);
+  await resultName(page).focus();
+  // On to the button itself, then back to save from the name.
+  await tabTo(button(dialog(page), words.save));
   await resultName(page).focus();
   await page.keyboard.press('Enter');
   await expect(

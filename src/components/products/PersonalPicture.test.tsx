@@ -196,7 +196,7 @@ describe('the way into the pictures', () => {
     await choosePhoto();
     expect(pressed()).toEqual([]);
     expect(screen.getByText(/ClickMoji не хранит фото/)).toBeVisible();
-    expect(screen.getByRole('link', { name: 'условия платного тарифа' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Условия платного тарифа Google' })).toHaveAttribute(
       'href',
       'https://ai.google.dev/gemini-api/terms'
     );
