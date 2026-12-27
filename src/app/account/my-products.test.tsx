@@ -954,4 +954,76 @@ describe('a read that cannot be believed', () => {
     focusManager.setFocused(undefined);
     expect(screen.getByRole('button', { name: /^Kombucha/ })).toBeTruthy();
   });
+
+  // FR-16: «a version before the known one» is asked before «the fields are already so».
+  const FORMER = '2026-11-01T10:00:00.000Z';
+  const answerOf = (values: Partial<OwnProduct>) => () =>
+    Response.json({ accountId: 'u1', products: [product('p1', 'Kombucha', values)] });
+  const edit = async () => {
+    await openProduct();
+    rename('Tea');
+    press(texts.save);
+  };
+  const removePicture = async () => {
+    stored = [product('p1', 'Kombucha', { hasPicture: true })];
+    await openProduct();
+    rename('Tea');
+    press(texts.removePicture);
+    press(texts.removePicture);
+  };
+  const remove = async () => {
+    await openProduct();
+    rename('Tea');
+    press(texts.delete);
+    press(texts.delete);
+  };
+
+  it.each([
+    [
+      'an edit, the fields already so',
+      edit,
+      { name: 'Tea', nameEn: 'Tea' },
+      { name: 'Tea', nameEn: 'Tea', updatedAt: LATER },
+      texts.saved,
+    ],
+    [
+      'an edit, other fields',
+      edit,
+      { name: 'Sauerkraut', nameEn: 'Sauerkraut' },
+      {},
+      texts.notSaved,
+    ],
+    [
+      '«Remove the picture», the picture already gone',
+      removePicture,
+      {},
+      { updatedAt: LATER },
+      texts.pictureRemoved,
+    ],
+    ['a deletion', remove, {}, {}, texts.notDeleted],
+  ])(
+    'of a former version after %s holds the draft and the version until a later read',
+    async (_title, act_, former, present, told) => {
+      writes = [
+        () => {
+          reads = answerOf({ ...former, updatedAt: FORMER });
+          return lost();
+        },
+      ];
+      await act_();
+      const unknown = act_ === remove ? texts.unknownDelete : texts.unknownSave;
+      expect(await screen.findByText(unknown)).toBeTruthy();
+      press(texts.checkAgain);
+      expect(await screen.findByText(unknown)).toBeTruthy();
+      expect(screen.queryByText(told)).toBeNull();
+      // The question of a deletion stands in the place of the fields: the draft tells what they hold.
+      if (act_ !== remove) expect(nameField().value).toBe('Tea');
+      expect(readDraft()).toMatchObject({ name: 'Tea', base: { updatedAt: VERSION } });
+      reads = answerOf(present);
+      fireEvent.click(await findButton(texts.checkAgain));
+      expect(await screen.findByText(told)).toBeTruthy();
+      expect(screen.queryByText(unknown)).toBeNull();
+      expect(sent).toHaveLength(1);
+    }
+  );
 });
