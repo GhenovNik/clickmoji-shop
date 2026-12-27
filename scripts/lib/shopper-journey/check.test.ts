@@ -275,6 +275,6 @@ describe('the command --check', () => {
       check: true,
       output: '/x',
     });
-    expect(parseOptions([]).check).toBe(false);
+    expect(parseOptions(['--output', '/x']).check).toBe(false);
   });
 });

@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { catalogueRows, shoppingPlan } from './catalogue.mjs';
+import { USAGE } from './options.mjs';
 import {
   DOWNLOAD_HOSTS,
   NETWORK_SCOPE,
@@ -81,7 +82,8 @@ describe('contract of the shopper journey', () => {
       read('TESTING_GUIDE.md')
     )!;
     expect(block).toMatch(/env -i [^\n]*node scripts\/shopper-journey\.mjs "\$@"/);
-    expect(block).toMatch(/mktemp -d/);
+    expect(block).toContain('shotsPrefix()');
+    expect(block).toContain('mktemp -d "${prefix}XXXXXX"');
     expect(block).toMatch(/journey --output "\$output" && journey --check --output "\$output"/);
     expect(block).not.toMatch(/npm|NODE_OPTIONS/);
   });
@@ -101,6 +103,10 @@ describe('contract of the shopper journey', () => {
     expect(Object.keys(STEP_REQUESTS)).toEqual(STEPS);
     const guide = read('TESTING_GUIDE.md');
     expect(guide).toContain('npm run shopper-journey');
+    for (const text of [guide, USAGE]) {
+      expect(text).toContain('/Volumes/980proData/devdisk/tmp/shots-AGE-2024-');
+      expect(text).not.toContain('artifacts/AGE-2024');
+    }
     for (const word of [...STEPS, ...Object.keys(PHASES)]) expect(guide).toContain(`\`${word}\``);
     expect(JSON.parse(read('package.json')).scripts['shopper-journey']).toBe(
       'node scripts/shopper-journey.mjs'

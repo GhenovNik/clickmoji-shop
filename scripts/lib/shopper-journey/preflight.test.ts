@@ -50,15 +50,33 @@ afterEach(() => rmSync(base, { recursive: true, force: true }));
 
 describe('options', () => {
   it('has defaults, and accepts every option in both spellings', () => {
-    const plain = parseOptions([], { home: '/home/me' });
+    const mounted = { device: (path: string) => (path === '/Volumes' ? 1 : 2) };
+    const plain = parseOptions([], mounted);
     expect(plain).toMatchObject({ breakStep: null, cold: false });
-    expect(plain.output).toBe('/home/me/.local/share/dev-harness/artifacts/AGE-2024');
+    const next = parseOptions([], mounted);
+    for (const { output } of [plain, next])
+      expect(output).toMatch(/^\/Volumes\/980proData\/devdisk\/tmp\/shots-AGE-2024-[^/]+$/);
+    expect(next.output).not.toBe(plain.output);
     const options = parseOptions(
       ['--output=out', '--break', 'shop', '--limit', 'build=5', '--limit=walk=7', '--cold'],
       { cwd: '/work' }
     );
     expect(options).toMatchObject({ output: '/work/out', breakStep: 'shop', cold: true });
     expect(options.limits).toMatchObject({ build: 5, walk: 7, install: plain.limits.install });
+  });
+
+  it('refuses a missing 980 Pro or an ordinary directory standing in for the mount', () => {
+    const missing = () => {
+      throw new Error('ENOENT');
+    };
+    for (const device of [missing, () => 1]) {
+      expect(() => parseOptions([], { device })).toThrow(Refusal);
+      expect(() => parseOptions([], { device })).toThrow(/980 Pro.*--output/);
+    }
+    expect(parseOptions(['--output', 'out'], { device: missing, cwd: '/work' }).output).toBe(
+      '/work/out'
+    );
+    expect(parseOptions(['--help'], { device: missing }).help).toBe(true);
   });
 
   it.each([
@@ -169,11 +187,11 @@ describe('the commit and the place of the results', () => {
   });
 
   it.each([
-    ['uncommitted changes', [], /Uncommitted changes/],
+    ['uncommitted changes', ['--output', '../out'], /Uncommitted changes/],
     ['an output inside the repository', ['--output', 'inside'], /outside the repository/],
     ['an output that only looks outside', ['--output', '..evidence'], /outside the repository/],
     ['an unknown step', ['--break', 'pay'], /Unknown step/],
-    ['missing tools', [], /Missing on this machine[\s\S]*ffmpeg and ffprobe/],
+    ['missing tools', ['--output', '../out'], /Missing on this machine[\s\S]*ffmpeg and ffprobe/],
   ])('the command refuses %s with exit code 2 and creates nothing', (what, args, message) => {
     if (what.startsWith('uncommitted')) writeFileSync(join(repo, 'file.txt'), 'two\n');
     const temporary = join(base, 'tmp');

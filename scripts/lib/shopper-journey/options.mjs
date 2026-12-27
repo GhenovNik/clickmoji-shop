@@ -1,11 +1,16 @@
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { accessSync, constants, lstatSync, realpathSync, statSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { PHASES, STEPS } from './plan.mjs';
 
 /** A refusal: said before anything is created, exit code 2. */
 export class Refusal extends Error {}
+
+const VOLUME = '/Volumes/980proData';
+const TEMP = join(VOLUME, 'devdisk/tmp');
+const SHOTS = join(TEMP, 'shots-AGE-2024-');
 
 export const USAGE = `Usage: npm run shopper-journey -- [options]
 
@@ -14,7 +19,7 @@ writes a recording, one snapshot per step and a step list. An automatic reader s
 directly and checks the result afterwards; see TESTING_GUIDE.md.
 
   --output <dir>              parent directory of the results
-                              (default ~/.local/share/dev-harness/artifacts/AGE-2024)
+                              (default ${SHOTS}<random>, new per run on the 980 Pro)
   --break <step>              negative control: make the request of one step fail
                               (${STEPS.join(', ')})
   --limit <phase>=<seconds>   change the time limit of a phase; may be repeated
@@ -24,13 +29,31 @@ directly and checks the result afterwards; see TESTING_GUIDE.md.
                               exactly one run of HEAD, and that run is complete and passed
   --help                      show this text`;
 
-export function defaultOutput(home = homedir()) {
-  return join(home, '.local/share/dev-harness/artifacts/AGE-2024');
+function directoryDevice(path) {
+  const info = lstatSync(path);
+  if (!info.isDirectory()) throw new Error(`${path} is not a directory`);
+  return info.dev;
 }
 
-export function parseOptions(argv, { home = homedir(), cwd = process.cwd() } = {}) {
+export function shotsPrefix(device = directoryDevice) {
+  try {
+    const disk = device(VOLUME);
+    if (disk === device(dirname(VOLUME))) throw new Error(`${VOLUME} is not mounted`);
+    if (device(dirname(TEMP)) !== disk || device(TEMP) !== disk)
+      throw new Error(`${TEMP} is on a different volume`);
+  } catch (error) {
+    throw new Refusal(`Connect the 980 Pro or specify --output: ${firstLine(error)}`);
+  }
+  return SHOTS;
+}
+
+export function defaultOutput(device = directoryDevice) {
+  return shotsPrefix(device) + randomUUID();
+}
+
+export function parseOptions(argv, { cwd = process.cwd(), device = directoryDevice } = {}) {
   const options = {
-    output: defaultOutput(home),
+    output: '',
     breakStep: null,
     limits: { ...PHASES },
     cold: false,
@@ -61,6 +84,7 @@ export function parseOptions(argv, { home = homedir(), cwd = process.cwd() } = {
     const extra = [...seen].find((name) => !['--check', '--output'].includes(name));
     if (extra) throw new Refusal(`${extra} belongs to a run; --check runs nothing`);
   }
+  if (!options.help && !seen.has('--output')) options.output = defaultOutput(device);
   return options;
 }
 
