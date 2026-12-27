@@ -586,6 +586,8 @@ test('a photo is reduced in the browser and nothing but the request gets it', as
   await button(dialog(page), words.another).click();
   await loaded(picture(page));
   await expect.poll(() => google.asked - before).toBe(2);
+  // The name stays locked until the new picture has come.
+  await expect(resultName(page)).toBeEditable(DRAWN);
   await resultName(page).fill('Кабачок');
   await button(dialog(page), words.save).click();
   await expect(dialog(page).getByText(words.saved.replace('{name}', 'Кабачок'))).toBeVisible();
