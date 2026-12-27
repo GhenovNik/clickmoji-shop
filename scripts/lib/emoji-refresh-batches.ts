@@ -179,7 +179,12 @@ export function planRefreshBatches(
   });
 
   // Universal batches first, then text batches; inside each, the order of the source.
-  const drafts: { kind: 'universal' | 'text'; items: RefreshCandidate[]; id?: string }[] = [
+  const drafts: {
+    kind: 'universal' | 'text';
+    items: RefreshCandidate[];
+    id?: string;
+    former?: boolean;
+  }[] = [
     ...chunk(
       candidates.filter((item) => !item.text),
       REFRESH_BATCH_SIZE
@@ -212,10 +217,14 @@ export function planRefreshBatches(
   }
   const claimed = new Set<string>();
   for (const draft of drafts) {
-    const id = previousByFingerprint.get(batchFingerprint(draft.kind, draft.items));
-    if (id !== undefined && !claimed.has(id)) {
+    // An ID issued before OBJECT_ONLY_LINE is found by the former wording, and keeps it.
+    for (const former of [false, true]) {
+      const id = previousByFingerprint.get(batchFingerprint(draft.kind, draft.items, former));
+      if (id === undefined || claimed.has(id)) continue;
       draft.id = id;
+      draft.former = former;
       claimed.add(id);
+      break;
     }
   }
 
@@ -237,7 +246,12 @@ export function planRefreshBatches(
     draft.id = `${prefix}-${String(number).padStart(3, '0')}`;
   }
 
-  return drafts.map(({ kind, items, id }): PlannedBatch => ({ id: id!, kind, items }));
+  return drafts.map(({ kind, items, id, former }): PlannedBatch => ({
+    id: id!,
+    kind,
+    items,
+    ...(former && { former }),
+  }));
 }
 
 /** The labelled products and the prompt descriptions of the historical manifest (IDs below the refresh range). */
@@ -336,7 +350,9 @@ export function nextRefreshRegistry(
 ): RefreshRegistry {
   const known = new Map(registry.issued.map((entry) => [entry.batch, entry.fingerprint]));
   for (const batch of planned) {
-    if (!known.has(batch.id)) known.set(batch.id, batchFingerprint(batch.kind, batch.items));
+    if (!known.has(batch.id)) {
+      known.set(batch.id, batchFingerprint(batch.kind, batch.items, batch.former));
+    }
   }
   return {
     schema_version: 1,

@@ -212,9 +212,14 @@ ${rows.join('\n')}`;
 const SAMPLES =
   'Приложить все четыре образца из `docs/emoji-batches/style-refs/` (`zucchini.webp`, `lentils.webp`, `honey.webp`, `kefir.webp`)';
 
+// The last sheets issued before OBJECT_ONLY_LINE. The queue keeps no fingerprints, so the number
+// says which text a sheet has.
+const ISSUED_LAST = { universal: 11, text: 6 } as const;
+
 export function queueMarkdown(batch: PlannedQueueBatch) {
   const { id, kind, items } = batch;
   const candidates = items.map(asCandidate);
+  const former = Number(id.slice(id.lastIndexOf('-') + 1)) <= ISSUED_LAST[kind];
   if (kind === 'text') {
     return `# ${id} — с надписями (две версии)
 
@@ -227,7 +232,7 @@ ${table(items)}
 ## Русская версия
 
 \`\`\`text
-${textPrompt(candidates, CATEGORY_RULE_EXACTLY_THREE)}
+${textPrompt(candidates, CATEGORY_RULE_EXACTLY_THREE, former)}
 \`\`\`
 
 ## Английская версия (в том же чате)
@@ -247,7 +252,7 @@ ${table(items)}
 ## Промпт
 
 \`\`\`text
-${universalPrompt(candidates, CATEGORY_RULE_EXACTLY_THREE)}
+${universalPrompt(candidates, CATEGORY_RULE_EXACTLY_THREE, former)}
 \`\`\`
 `;
 }
