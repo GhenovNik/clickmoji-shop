@@ -55,11 +55,12 @@ const PRODUCT = 'Milk';
 const DESCRIPTION = 'cold carton';
 const GENERATION_INPUT = { productName: PRODUCT, description: DESCRIPTION };
 
-// Snapshot of the template the Google path used before this change; FR-8 keeps it verbatim.
+// Snapshot of the template of the Google path (FR-8); the line about a face came with version 2.
 const GOOGLE_PROMPT_SNAPSHOT = [
   'Vector illustration icon of Milk.',
   'Product description/context: cold carton.',
   'Use this only as visual context for the icon shape/details.',
+  'Draw only the object itself: no face, eyes, mouth, arms, legs or character look.',
   'Style: 3D emoji style, semi-flat look with soft volume.',
   'MUST BE:',
   'smooth rounded shapes,',
@@ -81,6 +82,7 @@ const SHARED_PROMPT_LINES = [
   'Vector illustration icon of Milk.',
   'Product description/context: cold carton.',
   'Use this only as visual context for the icon shape/details.',
+  'Draw only the object itself: no face, eyes, mouth, arms, legs or character look.',
   'Style: 3D emoji style, semi-flat look with soft volume.',
   'MUST BE:',
   'smooth rounded shapes,',
@@ -96,8 +98,8 @@ const SHARED_PROMPT_LINES = [
   'Minimalist but detailed enough to look appetizing.',
 ];
 
-const GOOGLE_CACHE_KEY = 'emoji-image-v1:milk:cold carton';
-const OPENAI_CACHE_KEY = 'emoji-image-v1-transparent:milk:cold carton';
+const GOOGLE_CACHE_KEY = 'emoji-image-v2:milk:cold carton';
+const OPENAI_CACHE_KEY = 'emoji-image-v2-transparent:milk:cold carton';
 
 const envSnapshot = snapshotEnv();
 
@@ -120,14 +122,14 @@ afterEach(() => {
 });
 
 describe('AC-14 Google prompt variant', () => {
-  it('keeps the previous template byte for byte on the default generateContent path', async () => {
+  it('sends the template byte for byte on the default generateContent path', async () => {
     await generateEmojiImage(GENERATION_INPUT);
 
     expect(sdk.generateContentCalls).toHaveLength(1);
     expect(sdk.generateContentCalls[0]?.contents).toBe(GOOGLE_PROMPT_SNAPSHOT);
   });
 
-  it('keeps the previous template on the IMAGEN_MODEL synonym path with proven gemini-3.1-flash-image', async () => {
+  it('sends the template on the IMAGEN_MODEL synonym path with proven gemini-3.1-flash-image', async () => {
     setEnv({ IMAGEN_MODEL: 'gemini-3.1-flash-image' });
 
     await generateEmojiImage(GENERATION_INPUT);
@@ -136,10 +138,10 @@ describe('AC-14 Google prompt variant', () => {
     expect(sdk.generateContentCalls[0]?.contents).toBe(GOOGLE_PROMPT_SNAPSHOT);
   });
 
-  it('reports promptVersion emoji-image-v1 and the previous cacheKey on the Gemini path', async () => {
+  it('reports promptVersion emoji-image-v2 and its cacheKey on the Gemini path', async () => {
     const result = await generateEmojiImage(GENERATION_INPUT);
 
-    expect(result.promptVersion).toBe('emoji-image-v1');
+    expect(result.promptVersion).toBe('emoji-image-v2');
     expect(result.cacheKey).toBe(GOOGLE_CACHE_KEY);
   });
 
@@ -193,7 +195,7 @@ describe('AC-14 OpenAI prompt variant for a transparent background', () => {
     }
   });
 
-  it('builds cacheKey with emoji-image-v1-transparent and fails closed before OpenAI dispatch', async () => {
+  it('builds cacheKey with emoji-image-v2-transparent and fails closed before OpenAI dispatch', async () => {
     expect(
       getEmojiGenerationCacheKey(PRODUCT, DESCRIPTION, EMOJI_GENERATION_TRANSPARENT_PROMPT_VERSION)
     ).toBe(OPENAI_CACHE_KEY);

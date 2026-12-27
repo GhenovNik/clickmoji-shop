@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { OWNED_VARIANT_OMIT, PRODUCT_OMIT } from '@/lib/catalog-omit';
 import { requireUser } from '@/lib/auth-guards';
 import { markVariant, variantOfItemProduct, visibleItemsWhere } from '@/lib/product-visibility';
+import { logFailure } from '@/lib/log-failure';
 
 // GET /api/lists/[listId] - fetch a shopping list.
 export async function GET(request: Request, { params }: { params: Promise<{ listId: string }> }) {
@@ -59,7 +60,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ list
 
     return NextResponse.json({ ...list, items });
   } catch (error) {
-    console.error('Error fetching list:', error);
+    logFailure('Error fetching list:', error);
     return NextResponse.json({ error: await apiText(request, 'fetchListFailed') }, { status: 500 });
   }
 }
@@ -133,7 +134,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ list
 
     return NextResponse.json(list);
   } catch (error) {
-    console.error('Error updating list:', error);
+    logFailure('Error updating list:', error);
     return NextResponse.json(
       { error: await apiText(request, 'updateListFailed') },
       { status: 500 }
@@ -200,7 +201,7 @@ export async function DELETE(
 
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error('Error deleting list:', error);
+    logFailure('Error deleting list:', error);
     return NextResponse.json(
       { error: await apiText(request, 'deleteListFailed') },
       { status: 500 }

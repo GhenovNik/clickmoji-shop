@@ -24,10 +24,11 @@ const ALLOWED: Record<string, Reasons> = {
   'scripts/db-categories.ts': { 'relation products': [1, CREATES] },
   'scripts/db-products.ts': { 'product.create': [1, CREATES] },
   'scripts/db-transfer.ts': {
-    'relation products': [4, 'two selects that readCatalogue scopes, two questions "is any left"'],
+    'relation products': [3, 'a select that readCatalogue scopes, two questions "is any left"'],
     'product.findMany': [1, 'ids of the export; it refuses, and never writes, what it finds'],
     'product.findFirst': [1, '`omitted` names familyId null'],
     'product.deleteMany': [1, '`omitted` names familyId null'],
+    'product.count': [1, 'ids of the export; it refuses, and never writes, what it finds'],
     'product.upsert': [1, 'ids of the export; the guard refuses the id of a family product'],
   },
   'scripts/lib/import-plan-binding.ts': { 'product.create': [1, CREATES] },
@@ -106,6 +107,14 @@ const ALLOWED: Record<string, Reasons> = {
     'productVariant.update': [1, 'the own variant that the same transaction has found'],
     'productVariant.delete': [1, 'the own variant that the same transaction has found'],
     'productVariant.create': [1, VARIANTS],
+  },
+  'src/lib/personal-emoji.ts': {
+    'sql products': [1, 'the picture of its owner; a family product has none'],
+    'product.findFirst': [1, '`createdById` is the person; a family product has none'],
+    'product.create': [1, CREATES],
+  },
+  'src/lib/personal-picture-rows.ts': {
+    'sql products': [1, '"createdById" is one of the people; a family product has none'],
   },
   'src/lib/services/product-creation.ts': { 'product.create': [1, CREATES] },
   'src/lib/services/product-search.ts': { 'product.findMany': [1, BY_ID] },

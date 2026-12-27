@@ -1,8 +1,11 @@
+import { SUPPORTED_GOOGLE_IMAGE_MODELS, SUPPORTED_OPENAI_IMAGE_MODELS } from '@/lib/ai-pricing';
 import { safeErrorName } from '../log-failure';
 
-export type EmojiProvider = 'gemini' | 'gpt-image';
+const EMOJI_PROVIDERS = ['gemini', 'gpt-image'] as const;
+export type EmojiProvider = (typeof EMOJI_PROVIDERS)[number];
 
-export type EmojiProviderUnavailableReason = 'missing-key' | 'quota' | 'auth';
+const UNAVAILABLE_REASONS = ['missing-key', 'quota', 'auth'] as const;
+export type EmojiProviderUnavailableReason = (typeof UNAVAILABLE_REASONS)[number];
 
 export const IMAGE_PROVIDER_UNAVAILABLE_CODE = 'image_provider_unavailable';
 
@@ -196,11 +199,15 @@ export class AiCostUnboundedError extends EmojiImageGenerationError {
 
 export type EmojiGenerationLogRecord = {
   errorClass: string;
-  reason?: EmojiProviderUnavailableReason;
+  reason?: string;
   status?: number;
-  provider?: EmojiProvider;
+  provider?: string;
   model?: string;
 };
+
+/** A value of a closed list, or `unknown`: the types do not hold what comes at run time (AGE-2125). */
+const listed = (value: unknown, list: readonly string[]) =>
+  list.find((known) => known === value) ?? 'unknown';
 
 /**
  * FR-10: the only record a route may log for a generation failure. Fields come from the typed error
@@ -212,16 +219,20 @@ export function summarizeEmojiGenerationFailure(error: unknown): EmojiGeneration
   if (error instanceof EmojiProviderUnavailableError) {
     return {
       errorClass: error.name,
-      reason: error.reason,
-      provider: error.provider,
-      model: error.model,
+      reason: listed(error.reason, UNAVAILABLE_REASONS),
+      provider: listed(error.provider, EMOJI_PROVIDERS),
+      // Read here and not when the module loads: ai-pricing imports the errors above.
+      model: listed(error.model, [
+        ...SUPPORTED_GOOGLE_IMAGE_MODELS,
+        ...SUPPORTED_OPENAI_IMAGE_MODELS,
+      ]),
     };
   }
 
   if (error instanceof AiCostUnboundedError) {
     return {
       errorClass: 'unbounded_configuration',
-      provider: error.provider,
+      provider: listed(error.provider, EMOJI_PROVIDERS),
     };
   }
 

@@ -1,11 +1,7 @@
-import { PrismaClient } from '@prisma/client';
-import { createPrismaPgAdapter } from '../src/lib/prisma-adapter';
-
-const prisma = new PrismaClient({
-  adapter: createPrismaPgAdapter(),
-});
+import { openDatabase, runDatabaseScript } from '../scripts/lib/database-script';
 
 async function main() {
+  const prisma = await openDatabase();
   console.log('🌱 Starting seed...');
 
   // Avoid creating duplicate catalog data when the seed is run again.
@@ -363,11 +359,4 @@ async function main() {
   console.log(`📊 Created ${totalProducts} products`);
 }
 
-main()
-  .catch((e) => {
-    console.error('❌ Error seeding database:', e);
-    process.exit(1);
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+void runDatabaseScript('❌ Error seeding database:', main);

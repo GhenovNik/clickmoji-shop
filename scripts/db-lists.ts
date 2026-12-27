@@ -1,9 +1,8 @@
-import { PrismaClient } from '@prisma/client';
-import { createPrismaPgAdapter } from '../src/lib/prisma-adapter';
+import type { PrismaClient } from '@prisma/client';
+import { logFailure } from '../src/lib/log-failure';
+import { openDatabase, runDatabaseScript } from './lib/database-script';
 
-const prisma = new PrismaClient({
-  adapter: createPrismaPgAdapter(),
-});
+let prisma: PrismaClient;
 
 type Command = 'check-lists' | 'check-duplicates' | 'remove-duplicate-items' | 'check-constraint';
 
@@ -178,16 +177,14 @@ async function checkConstraint() {
       if (isPrismaError(error) && error.code === 'P2002') {
         console.log('✓ Unique constraint is working! Duplicate was rejected.');
       } else {
-        const message = isPrismaError(error) ? error.message : 'Unknown error';
-        console.log('✗ Unexpected error:', message);
+        logFailure('✗ Unexpected error:', error);
       }
     }
 
     await prisma.item.delete({ where: { id: item1.id } });
     console.log('✓ Test item cleaned up');
   } catch (error: unknown) {
-    const message = isPrismaError(error) ? error.message : 'Unknown error';
-    console.error('Error during test:', message);
+    logFailure('Error during test:', error);
   }
 }
 
@@ -198,6 +195,7 @@ async function main() {
     usage();
     process.exit(command ? 1 : 0);
   }
+  prisma = await openDatabase();
 
   if (command === 'check-lists') {
     await checkLists();
@@ -210,11 +208,4 @@ async function main() {
   }
 }
 
-main()
-  .catch((error) => {
-    console.error('DB lists error:', error);
-    process.exit(1);
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+void runDatabaseScript('DB lists error:', main);

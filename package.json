@@ -34,6 +34,7 @@
     "test:category-sections-postgres": "tsx scripts/test-category-sections-postgres.ts",
     "test:queue-replace-postgres": "tsx scripts/test-emoji-queue-replace-postgres.ts",
     "test:items-postgres": "tsx scripts/test-item-duplicates-postgres.ts",
+    "test:personal-emoji-postgres": "tsx scripts/test-personal-emoji-postgres.ts",
     "test:repair-postgres": "tsx scripts/test-item-repair-postgres.ts",
     "test:watch": "vitest",
     "test:ui": "vitest --ui",

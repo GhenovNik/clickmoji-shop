@@ -13,6 +13,7 @@ import {
   EmptyEmojiImageError,
 } from '@/lib/services/emoji-image-normalize';
 import { recordEmojiLibraryItem, type EmojiLibrarySource } from '@/lib/services/emoji-library';
+import { logFailure } from '@/lib/log-failure';
 
 // Vercel caps a request body at 4.5 MB; a 3 MiB picture is about 4 MB as base64.
 const MAX_BASE64_LENGTH = Math.ceil((3 * 1024 * 1024 * 4) / 3) + 64;
@@ -78,7 +79,7 @@ export async function POST(request: Request) {
         { status: 422 }
       );
     }
-    console.error('Error uploading emoji:', error);
+    logFailure('Error uploading emoji:', error);
     return NextResponse.json(
       { error: await apiText(request, 'uploadEmojiFailed') },
       { status: 500 }

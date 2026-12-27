@@ -72,7 +72,7 @@ function createFakeDb(seed: FakeUser[], hooks?: { beforeDelete?: (users: FakeUse
     },
   };
   // The batch locks its candidate rows with a raw statement; the in-memory rows need no lock.
-  Object.assign(db, { $queryRaw: async () => [] });
+  Object.assign(db, { $queryRaw: async () => [], $executeRaw: async () => 0 });
   return { db, users };
 }
 

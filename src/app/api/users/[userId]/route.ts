@@ -10,6 +10,7 @@ import { FamilyConsentError } from '@/lib/family/errors';
 import { familyErrorResponse } from '@/lib/family/http';
 import { deleteUserAsAdministrator } from '@/lib/family/membership';
 import { logFailure } from '@/lib/log-failure';
+import { isPersonalPicturePath } from '@/lib/personal-picture-path';
 
 export async function PUT(request: Request, { params }: { params: Promise<{ userId: string }> }) {
   try {
@@ -52,7 +53,8 @@ export async function PUT(request: Request, { params }: { params: Promise<{ user
     if (role !== undefined) updateData.role = role;
     if (image !== undefined) {
       // The path of a photo belongs to the row of that photo; only its owner's upload writes it.
-      if (typeof image === 'string' && isPhotoPath(image)) {
+      // The address of a personal picture belongs to its product, and others see this field.
+      if (typeof image === 'string' && (isPhotoPath(image) || isPersonalPicturePath(image))) {
         return NextResponse.json(
           { error: await apiText(request, 'invalidRequest') },
           { status: 400 }

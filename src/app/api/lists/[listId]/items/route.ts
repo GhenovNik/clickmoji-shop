@@ -7,6 +7,7 @@ import { visibleProductsWhere, visibleVariantsWhere } from '@/lib/product-visibi
 import { lockOwnedList } from '@/lib/list-lock';
 import { getRequestLocale, getServerTranslator } from '@/lib/auth-security';
 import { getGuestIdFromRequest, recordFunnelEvent } from '@/lib/funnel';
+import { logFailure } from '@/lib/log-failure';
 
 // Upper bound for one request; the largest category has far fewer products than this.
 const MAX_ITEMS_PER_BATCH = 100;
@@ -149,7 +150,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ lis
       }),
     });
   } catch (error) {
-    console.error('Error adding items to list:', error);
+    logFailure('Error adding items to list:', error);
     return NextResponse.json({ error: await apiText(request, 'addItemsFailed') }, { status: 500 });
   }
 }

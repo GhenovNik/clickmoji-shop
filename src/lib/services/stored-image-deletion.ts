@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient, type StoredImageFile } from '@prisma/client';
+import { OperatorError } from '../operator-error';
 import {
   isClaimableStoredFileKey,
   namedStoredFileKeys,
@@ -44,7 +45,7 @@ const DEFAULT_STORAGE_TIMEOUT_MS = 20_000;
 
 // The claim refused before it changed anything: no tombstone was written and no storage request was
 // sent. `guard-missing`: the guard row (key '') is not exactly one row, so writers are not held back.
-export class StoredImageDeletionRefused extends Error {
+export class StoredImageDeletionRefused extends OperatorError {
   readonly reason: 'guard-missing';
 
   constructor(message: string) {
@@ -159,7 +160,7 @@ async function deleteTombstonedBatch(
       if (files.length === 0) return 0;
       const deleting = files.map(({ key }) => key);
       const response = await withDeadline(storage.deleteFiles(deleting), storageTimeoutMs);
-      if (!response.success) throw new Error('UploadThing did not confirm deletion');
+      if (!response.success) throw new OperatorError('UploadThing did not confirm deletion');
       await tx.storedImageFile.updateMany({
         where: { key: { in: deleting } },
         data: { state: 'deleted' },
@@ -175,7 +176,10 @@ async function deleteTombstonedBatch(
 function withDeadline<T>(request: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`UploadThing did not answer within ${ms} ms`)), ms);
+    timer = setTimeout(
+      () => reject(new OperatorError(`UploadThing did not answer within ${ms} ms`)),
+      ms
+    );
   });
   return Promise.race([request, deadline]).finally(() => clearTimeout(timer));
 }

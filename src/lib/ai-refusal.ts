@@ -25,15 +25,19 @@ export function aiBusyResponse(locale: Locale): Response {
   );
 }
 
-/** Used up until `resetAt`, the first moment of the next UTC month; the text names that day. */
-export function aiUsedUpResponse(locale: Locale, code: AiUsedUpCode, resetAt: number): Response {
+export function usedUpText(locale: Locale, code: AiUsedUpCode, resetAt: number): string {
   const date = new Intl.DateTimeFormat(locale, {
     day: 'numeric',
     month: 'long',
     timeZone: 'UTC',
   }).format(resetAt);
+  return getServerTranslator(locale)(USED_UP_TEXT[code], { date });
+}
+
+/** Used up until `resetAt`, the first moment of the next UTC month; the text names that day. */
+export function aiUsedUpResponse(locale: Locale, code: AiUsedUpCode, resetAt: number): Response {
   return NextResponse.json(
-    { error: getServerTranslator(locale)(USED_UP_TEXT[code], { date }), code },
+    { error: usedUpText(locale, code, resetAt), code },
     { status: 503, headers: { 'Retry-After': retryAfterSeconds(resetAt) } }
   );
 }

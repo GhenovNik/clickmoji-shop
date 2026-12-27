@@ -1,7 +1,8 @@
-import { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '@prisma/client';
 import { pathToFileURL } from 'node:url';
 import { UTApi } from 'uploadthing/server';
-import { createPrismaPgAdapter } from '../src/lib/prisma-adapter';
+import { logFailure } from '../src/lib/log-failure';
+import { OperatorError } from '../src/lib/operator-error';
 import {
   deleteUnreferencedStoredImages,
   StoredImageDeletionRefused,
@@ -12,6 +13,7 @@ import {
   opaqueStoredImageReferences,
   type OpaqueReference,
 } from '../src/lib/services/stored-image-references';
+import { openDatabase, reportFailure, runDatabaseScript } from './lib/database-script';
 import {
   listAllStoredFiles,
   selectUnusedUploads,
@@ -64,7 +66,7 @@ export async function cleanupStoredImages(
     files = await listAllStoredFiles(storage);
   } catch (error) {
     listingError = error;
-    console.error('Listing UploadThing files failed:', errorText(error));
+    reportFailure('Listing UploadThing files failed:', error);
   }
 
   const listedKeys = files.map(({ key }) => key);
@@ -135,7 +137,7 @@ export async function cleanupStoredImages(
     );
   }
   if (totals.failed.length > 0 || listingError !== null) {
-    throw new Error(
+    throw new OperatorError(
       [
         totals.failed.length > 0
           ? `Deletion not confirmed for ${totals.failed.length} key(s). Rerun to retry.`
@@ -176,7 +178,7 @@ async function claimGroups(
       if (error instanceof StoredImageDeletionRefused) throw error;
       totals.failed.push(...group);
       totals.errors.push(error);
-      console.error(`Deletion batch (${label}) failed:`, errorText(error));
+      logFailure(`Deletion batch (${label}) failed:`, error);
       continue;
     }
     totals.deleted += result.deleted;
@@ -190,7 +192,7 @@ async function claimGroups(
     if (result.unconfirmed.length > 0) {
       totals.failed.push(...result.unconfirmed);
       if (result.error !== undefined) totals.errors.push(result.error);
-      console.error(`Deletion not confirmed (${label}): ${errorText(result.error)}`);
+      reportFailure(`Deletion not confirmed (${label}):`, result.error);
     }
   }
 }
@@ -242,41 +244,24 @@ function printPlan({
   }
 }
 
-function errorText(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return String(error);
-}
-
 async function main() {
   const [command, ...flags] = process.argv.slice(2);
   if (command === '--help' || command === '-h' || flags.includes('--help')) {
     usage();
-    return 0;
+    return;
   }
   if (!commands.includes(command as Command) || flags.some((flag) => flag !== '--dry-run')) {
     usage();
-    return command ? 1 : 0;
+    process.exitCode = command ? 1 : 0;
+    return;
   }
 
-  const db = new PrismaClient({ adapter: createPrismaPgAdapter() });
-  try {
-    await cleanupStoredImages(db, new UTApi(), {
-      dryRun: flags.includes('--dry-run'),
-      gracePeriodMs: command === 'cleanup-orphaned-files' ? 5000 : 0,
-    });
-    return 0;
-  } finally {
-    await db.$disconnect();
-  }
+  await cleanupStoredImages(await openDatabase(), new UTApi(), {
+    dryRun: flags.includes('--dry-run'),
+    gracePeriodMs: command === 'cleanup-orphaned-files' ? 5000 : 0,
+  });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main()
-    .then((code) => {
-      process.exitCode = code;
-    })
-    .catch((error) => {
-      console.error('DB files error:', error);
-      process.exitCode = 1;
-    });
+  void runDatabaseScript('DB files error:', main);
 }

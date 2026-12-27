@@ -75,9 +75,11 @@ describe('public/sw.js', () => {
     expect(worker.network).toHaveBeenCalledTimes(2);
   });
 
-  it('never keeps an own photo, asked for by a page or opened as one (AGE-2111)', async () => {
+  it.each([
+    ['an own photo (AGE-2111)', '/api/account/photo/token'],
+    ['a personal picture (AC-10 of AGE-2098)', '/api/personal-emoji/token'],
+  ])('never keeps %s, asked for by a page or opened as one', async (_what, photo) => {
     const worker = loadWorker();
-    const photo = '/api/account/photo/token';
 
     await worker.request(photo, 'no-cors');
     await worker.request(photo, 'navigate');

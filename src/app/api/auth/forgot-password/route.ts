@@ -11,6 +11,7 @@ import {
   normalizeEmail,
   rateLimitResponse,
 } from '@/lib/auth-security';
+import { logFailure } from '@/lib/log-failure';
 
 export async function POST(request: Request) {
   const locale = getRequestLocale(request);
@@ -62,7 +63,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ message: t('api.auth.emailSentIfExists') });
   } catch (error) {
-    console.error('Forgot password error:', error);
+    logFailure('Forgot password error:', error);
     return NextResponse.json({ error: t('api.auth.emailSendFailed') }, { status: 500 });
   }
 }

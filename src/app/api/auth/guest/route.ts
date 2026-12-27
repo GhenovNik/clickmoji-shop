@@ -23,6 +23,7 @@ import {
   shouldUseSecureSessionCookies,
 } from '@/lib/guest';
 import { starterListData } from '@/lib/starter-lists';
+import { logFailure } from '@/lib/log-failure';
 
 /**
  * POST /api/auth/guest - ensures a real User-backed NextAuth session for anonymous shoppers.
@@ -179,7 +180,7 @@ export async function POST(request: Request) {
 
     return response;
   } catch (error) {
-    console.error('Guest session creation error:', error);
+    logFailure('Guest session creation error:', error);
     return NextResponse.json(
       { error: await apiText(request, 'guestSessionFailed') },
       { status: 500 }

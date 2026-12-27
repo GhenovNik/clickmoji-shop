@@ -1,3 +1,4 @@
+import type { Locale } from '@/i18n/config';
 import { AI_INPUT_LIMITS, AiInputTooLargeError } from '@/lib/ai-input-validation';
 import {
   generateWithGoogleImage,
@@ -16,8 +17,13 @@ type GenerateEmojiImageOptions = {
   productName: string;
   description?: string;
   branded?: boolean;
-  /** Always Google and always the model of personal pictures, whatever the settings say. */
+  /**
+   * Always Google, always the model of personal pictures and its own prompt, whatever the settings say.
+   * `productName` is then what the person wrote: a name, or the hint of a photo, which may be empty.
+   */
   personal?: boolean;
+  /** The language of the prompt of a personal picture by name; the other prompts have one. */
+  locale?: Locale;
   referenceJpeg?: string;
   provider?: string;
   clients?: EmojiImageClientFactory;
@@ -37,6 +43,7 @@ export async function generateEmojiImage({
   description,
   branded,
   personal,
+  locale,
   referenceJpeg,
   provider: providerInput = process.env.AI_PROVIDER,
   clients,
@@ -62,7 +69,7 @@ export async function generateEmojiImage({
 
   const apiKey = process.env.GOOGLE_GENAI_API_KEY ?? '';
   const generated = await generateWithGoogleImage(
-    { productName, description, branded, personal, referenceJpeg, apiKey },
+    { productName, description, branded, personal, locale, referenceJpeg, apiKey },
     clients
   );
   return {

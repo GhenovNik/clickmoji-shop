@@ -40,3 +40,21 @@ export const safeTarget = (target: unknown): string => matching(target, TARGET, 
 export function logFailure(what: string, error: unknown): void {
   console.error(what, { errorName: safeErrorName(error), code: safeErrorCode(error) });
 }
+
+/** Writes the failure down and gives an error to throw instead, with nothing but our own words. */
+export function hiddenFailure(what: string, error: unknown): Error {
+  logFailure(`${what}:`, error);
+  return new Error(what);
+}
+
+/**
+ * For a query whose error leaves our code. Next prints all of what it catches, and NextAuth also puts
+ * the text into the address of its error page (AGE-2098).
+ */
+export async function hideFailure<T>(what: string, run: () => PromiseLike<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    throw hiddenFailure(what, error);
+  }
+}

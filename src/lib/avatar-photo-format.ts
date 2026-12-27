@@ -17,6 +17,15 @@ export const PHOTO_ISSUES = [
   'PHOTO_UNREADABLE',
 ] as const;
 export type PhotoIssue = (typeof PHOTO_ISSUES)[number];
+/** The HTTP status with which the server refuses such a photo. */
+export const PHOTO_ISSUE_STATUS = {
+  PHOTO_TYPE: 415,
+  PHOTO_ANIMATED: 415,
+  PHOTO_FILE_TOO_LARGE: 413,
+  PHOTO_TOO_LARGE: 413,
+  PHOTO_DIMENSIONS: 422,
+  PHOTO_UNREADABLE: 422,
+} as const satisfies Record<PhotoIssue, number>;
 export type PhotoFormat = 'jpeg' | 'png' | 'webp';
 
 const PNG_SIGNATURE = '\x89PNG\r\n\x1a\n';

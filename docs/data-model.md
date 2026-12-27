@@ -199,9 +199,10 @@ How the application works with them:
 
 ## The account of picture calls
 
-Added by the migration `20261225230000_add_picture_budget` (AGE-2098). Only `src/lib/image-ai-account.ts` writes these five tables, through the one
-door of all picture calls ([ai.md](ai.md#the-one-door-of-picture-calls)). `personal_emojis` has no writer yet, and attempts and drafts are
-written only for calls of the kind `personal`, which no route makes yet. The tables are in `schema.prisma`; its triggers, checks and functions
+Added by the migration `20261225230000_add_picture_budget` (AGE-2098). `src/lib/image-ai-account.ts` writes the money, the attempts and the
+drafts, through the one door of all picture calls ([ai.md](ai.md#the-one-door-of-picture-calls)). `src/lib/personal-emoji.ts` moves a draft
+to `personal_emojis`, sets `savedAt` of its attempt and deletes expired drafts. Nothing writes the last three tables while
+`PERSONAL_EMOJI_ENABLED` has never been on. The tables are in `schema.prisma`; its triggers, checks and functions
 are only in the migration.
 
 - `image_ai_calls`: the lasting record, one row per paid picture call of any route. `callId`; `number`, 1, 2, 3 without a gap;
@@ -210,8 +211,8 @@ are only in the migration.
   of the id of the account; `accountDeleted`. It has no key to a user, so deleting an account never frees money that was spent
 - `image_ai_call_place`: one row for the whole site. `callId` and `expiresAt`: the call that runs and its term; `acceptFrom`: from when
   picture calls are accepted, null is never; `fenced`: a writer must name itself; `openedFor`: the one database in which paid AI is allowed
-- `personal_emoji_attempts`: one press of a person; `id` is the `callId`; `requestDigest` is a lowercase hexadecimal SHA-256; `outcome` is
-  `running`, `stored`, `failed` or `not_billed`
+- `personal_emoji_attempts`: one press of a person; `id` is the `callId`; `requestDigest` is a lowercase hexadecimal SHA-256 of
+  everything that was sent, the id included; `outcome` is `running`, `stored`, `failed` or `not_billed`
 - `personal_emoji_drafts`: at most one draft per person; `personal_emojis`: the saved picture, one per product. `bytes`: 1 to 307200 (300 KB)
 
 What the database enforces for every writer:
@@ -238,6 +239,70 @@ backup refuses such a copy. It checks all of these rules on every copy and again
 ([ops.md](ops.md#the-check-of-the-picture-budget-in-the-backup-age-2098)). `stop` and `allow` of paid AI are in
 [ops.md](ops.md#paid-ai-on-a-restored-database) too, and `open`, `close` and the query of the owner in
 [Opening and closing of picture calls](ops.md#opening-and-closing-of-picture-calls-age-2098).
+
+## Personal pictures
+
+A picture that a person made with paid AI (AGE-2098). It is a draft of at most 24 hours in `personal_emoji_drafts`, or the saved picture of
+one own private product in `personal_emojis`. The product has the address in `imageUrl`, exactly `/api/personal-emoji/<token>`; the token is
+256 random bits (43 characters). Only the owner may read the picture or see the address, an administrator included.
+
+- `imageUrl` has the token of the row of `personal_emojis`, or there is no row. Both change in one transaction that locks the `users` row
+  of the owner first, `FOR KEY SHARE`: a deletion of the account waits, the creation of another product does not
+- The picture is served only when the row, the owner and the present `imageUrl` of the product agree
+- `photo` as the `source` of a draft says only how it was made. The photo itself is nowhere
+- An expired draft is not served or saved. There is no scheduled job: each request for the state, a press, an outcome
+  or a save deletes at most 100 expired rows, whoever they belong to. The route of the picture deletes nothing
+
+### Every reader and writer of `products.imageUrl`
+
+Made from `master` 8459be10 before the first line of code. A new reader or writer gets a line here.
+
+The text of an error of Prisma, its adapter or `pg` goes into no log, wherever it comes from: it can quote the row, and so the
+address. `logFailure` (`src/lib/log-failure.ts`) writes the class and the code. An error that leaves our code, for Next or NextAuth to
+print, goes through `hideFailure` first. A script opens and ends through `scripts/lib/database-script.ts`; only an `OperatorError`
+(`src/lib/operator-error.ts`), or an error from before the database is opened, is printed in words. `src/test/raw-errors.test.ts`
+holds the rule for the site and for every script that works with a database, with the reason of each place that prints a text.
+
+Shows a personal address to its owner only, because it reads products in the scope of the person (`visibleProductsWhere`):
+
+| Place                                                            | What it does                                                                                                            |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/products`, `/api/search`, `services/product-search.ts` | the cards of the person                                                                                                 |
+| `/api/lists/:listId`, items of a list, `GET/POST /api/favorites` | the product of a line                                                                                                   |
+| `GET /api/history`                                               | the current picture of a visible product; the address in the snapshot is only the fallback of a visible product         |
+| `POST /api/history`                                              | copies the address into the person's own `list_history_items.productImageUrl` (`services/legacy-picture-transition.ts`) |
+| history restore                                                  | copies ids, no address                                                                                                  |
+| `smart-create`, import, own variants                             | the cards of the person; an own variant shows the picture of its product to its owner                                   |
+
+Changed by AGE-2098, because the address or the file would otherwise get out, stay behind or break:
+
+| Place                                                                                                                          | What it does                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/products`, `PUT /api/products/:id`                                                                                  | refuse a personal address in the body, also in `localizedImages`                                                                             |
+| `PUT /api/users/:id`                                                                                                           | refuses a personal address in `image`: the family and administrators see it; no other writer of `User.image` takes an address from a request |
+| `POST /api/categories`, `PUT /api/categories/:id`                                                                              | refuse a personal address in `imageUrl`: everybody gets the categories                                                                       |
+| `PUT /api/products/:id`                                                                                                        | an administrator who is not the owner gets null and may send null back; a real replacement deletes the saved picture in the same transaction |
+| `DELETE /api/products/:id`                                                                                                     | the saved picture goes with its product; the owner is locked first                                                                           |
+| `GET /api/account/export`                                                                                                      | null in products, favorites, lists and history                                                                                               |
+| the four deletions of a user: `lib/account.ts`, `lib/family/membership.ts`, `lib/guest-cleanup.ts`, `lib/registration-undo.ts` | a private product that stays loses the address in the same transaction                                                                       |
+| `components/ui/ProductImage.tsx`                                                                                               | not through the image optimizer; the placeholder when the picture does not load                                                              |
+| `scripts/db-transfer.ts`                                                                                                       | such products are not exported, a file with such an address is refused, and in the target they are neither replaced nor removed              |
+| `scripts/db-products.ts` `remove-duplicate-products`                                                                           | leaves such products alone                                                                                                                   |
+
+Never meet a personal address, or read it without giving it out:
+
+| Place                                                                                                                                          | Why                                                                                                          |
+| ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| bulk import, `services/import-plan-binding.ts`                                                                                                 | create shared products                                                                                       |
+| catalog cleanup, repair, inventory and image audit, image locale and missing pictures reports, `emoji-batch-import`, the tools of own variants | read `isGlobal: true` only; a product with a personal picture is private                                     |
+| pending emoji                                                                                                                                  | takes only products with `emojiPending: true` and `imageUrl: null`                                           |
+| family lists and products                                                                                                                      | have the scope of the family, never private products of a person                                             |
+| emoji library, upload and deletion of files                                                                                                    | work with addresses of UploadThing                                                                           |
+| `GET /api/categories`, `move-category`, `db-products` reassign, `db-lists`, `db-users`                                                         | neither read nor write the address                                                                           |
+| `services/image-locale-membership.ts`, `image-locale-cells.ts`, `localized-pictures-backfill`                                                  | a personal address is in no group of the library, so nothing is changed                                      |
+| `db-files`, `stored_image_opaque_references()`                                                                                                 | name the id of the row, not the address                                                                      |
+| `services/catalog-export.ts`                                                                                                                   | reads files of `db-transfer`, which have no such address                                                     |
+| offline copies                                                                                                                                 | the service worker keeps `/_next/static/` and the precached files only; lists live in the memory of the page |
 
 ## Indexes and constraints
 

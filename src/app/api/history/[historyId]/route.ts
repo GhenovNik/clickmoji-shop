@@ -3,6 +3,7 @@ import { apiText } from '@/lib/api-messages';
 import { prisma } from '@/lib/prisma';
 import { requireUser } from '@/lib/auth-guards';
 import { guestRefusal } from '@/lib/guest-refusal';
+import { logFailure } from '@/lib/log-failure';
 
 export async function DELETE(
   request: Request,
@@ -33,7 +34,7 @@ export async function DELETE(
 
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error('Error deleting history:', error);
+    logFailure('Error deleting history:', error);
     return NextResponse.json(
       { error: await apiText(request, 'deleteHistoryFailed') },
       { status: 500 }

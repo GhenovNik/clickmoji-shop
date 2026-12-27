@@ -3,6 +3,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { namesPersonalPicture, personalPicturePath } from '../src/lib/personal-picture-path';
 import { legacyEnglishOf } from '../src/lib/picture-storage';
 import { createPrismaPgAdapter } from '../src/lib/prisma-adapter';
 import { LocalTargetError, withLocalTarget } from './db-target';
@@ -45,6 +46,11 @@ type Product = Omit<SourceProduct, 'localizedImages'> & {
 };
 type Catalogue = (Omit<SourceCategory, 'products'> & { products: Product[] })[];
 
+// `NOT contains` alone would also leave out every product without a picture.
+const WITHOUT_PERSONAL_PICTURE = {
+  OR: [{ imageUrl: null }, { NOT: { imageUrl: { contains: personalPicturePath('') } } }],
+} satisfies Prisma.ProductWhereInput;
+
 class TransferError extends Error {}
 
 const commands = ['export-neon', 'import-to-local', 'migrate-data'];
@@ -64,8 +70,12 @@ async function readCatalogue(source: PrismaClient): Promise<SourceCategory[]> {
       ...categoryFields,
       ...(has('categories') && { nameEs: true }),
       products: {
-        // The products of a family belong to its members and never leave their database.
-        ...(has('products', 'familyId') && { where: { familyId: null } }),
+        // The products of a family belong to its members and never leave their database, and neither
+        // does a product with a personal picture: the picture is only there.
+        where: {
+          ...(has('products', 'familyId') && { familyId: null }),
+          ...WITHOUT_PERSONAL_PICTURE,
+        },
         select: { ...productFields, ...(has('products') && { nameEs: true }) },
       },
     },
@@ -117,7 +127,10 @@ function isLocalizedImageMap(value: unknown): value is Record<string, string> {
 }
 
 function imageMetadata(product: Record<string, unknown>) {
-  const { imageTextLocale, localizedImages, imageUrlEn } = product;
+  const { imageTextLocale, localizedImages, imageUrlEn, imageUrl } = product;
+  if (namesPersonalPicture(imageUrl, localizedImages)) {
+    throw new TransferError('The export has the address of a personal picture. Export again.');
+  }
   if (
     (imageTextLocale !== null && typeof imageTextLocale !== 'string') ||
     (localizedImages !== null && !isLocalizedImageMap(localizedImages)) ||
@@ -229,8 +242,15 @@ async function replaceCatalogue(target: PrismaClient, categories: Catalogue) {
       ) {
         throw new TransferError('Replacement would expose retained private variant images');
       }
-      // The products of the families in the target are neither replaced nor removed.
-      const omitted = { id: { notIn: productIds }, familyId: null };
+      const personal = await tx.product.count({
+        where: { id: { in: productIds }, NOT: WITHOUT_PERSONAL_PICTURE },
+      });
+      if (personal > 0) {
+        throw new TransferError('Replacement would overwrite a product with a personal picture');
+      }
+      // The products of the families in the target, and those with a personal picture, are neither
+      // replaced nor removed.
+      const omitted = { id: { notIn: productIds }, familyId: null, AND: WITHOUT_PERSONAL_PICTURE };
       const referenced = await tx.product.findFirst({
         where: {
           ...omitted,
@@ -317,14 +337,17 @@ async function replaceCatalogue(target: PrismaClient, categories: Catalogue) {
         }
       }
       // Every other product was moved or removed above, so only a category that a family product
-      // uses is left. It stays as it was: a replacement that needs its name is refused instead.
+      // or one with a personal picture uses is left. It stays as it was: a replacement that needs its
+      // name is refused instead.
       await tx.category.deleteMany({ where: { ...obsolete, products: { none: {} } } });
       const retained = existing.filter(({ id }) => !categoryIds.includes(id));
       const last = Math.max(0, ...existing.map(({ order }) => order), ...finalOrderOwners.keys());
       for (const [index, { id, name, order }] of retained.entries()) {
         if ((await tx.category.count({ where: { id } })) === 0) continue;
         if (finalNameOwners.has(name)) {
-          throw new TransferError('Replacement would rename a category that a family product uses');
+          throw new TransferError(
+            'Replacement would rename a category that a family product uses, or one with a personal picture'
+          );
         }
         const free = finalOrderOwners.has(order) ? last + 1 + index : order;
         await tx.category.update({ where: { id }, data: { name, order: free } });

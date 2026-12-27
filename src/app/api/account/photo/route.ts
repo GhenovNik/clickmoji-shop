@@ -7,19 +7,14 @@ import {
   rateLimitResponse,
 } from '@/lib/auth-security';
 import { saveAvatarPhoto } from '@/lib/avatar-photo';
-import { PHOTO_BODY_MAX_BYTES, type PhotoIssue } from '@/lib/avatar-photo-format';
+import {
+  PHOTO_BODY_MAX_BYTES,
+  PHOTO_ISSUE_STATUS,
+  type PhotoIssue,
+} from '@/lib/avatar-photo-format';
 import { normalizePhoto } from '@/lib/avatar-photo-image';
 import { readBodyWithinLimit } from '@/lib/bounded-body';
 import { logFailure } from '@/lib/log-failure';
-
-const STATUS = {
-  PHOTO_TYPE: 415,
-  PHOTO_ANIMATED: 415,
-  PHOTO_FILE_TOO_LARGE: 413,
-  PHOTO_TOO_LARGE: 413,
-  PHOTO_DIMENSIONS: 422,
-  PHOTO_UNREADABLE: 422,
-} as const satisfies Record<PhotoIssue, number>;
 
 // Replaces the own photo of the caller. The body is the picture itself, so there is no field that
 // could name another account; the owner is always the account of the session. Each check stands
@@ -30,7 +25,7 @@ export async function PUT(request: Request) {
   const refusal = (issue: PhotoIssue) =>
     NextResponse.json(
       { error: t(`account.avatar.photoIssue.${issue}`), code: issue },
-      { status: STATUS[issue] }
+      { status: PHOTO_ISSUE_STATUS[issue] }
     );
   try {
     const guard = await requireUser();

@@ -1,5 +1,3 @@
-import { PrismaClient } from '@prisma/client';
-import { createPrismaPgAdapter } from '../src/lib/prisma-adapter';
 import {
   applyLegacyRussianLocales,
   assertApprovedLegacyRussianTargets,
@@ -7,9 +5,9 @@ import {
   loadLegacyRussianTargets,
   parseCliArgs,
   planLegacyRussianLocales,
-  sanitizeDatabaseErrorMessage,
   type LegacyRussianPlan,
 } from '../src/lib/services/emoji-legacy-ru-locales';
+import { openDatabase, runDatabaseScript } from './lib/database-script';
 
 // Sets locale="ru" (and aligns groupKey with any existing English twin) on the legacy batch-NNN
 // library pictures marked as redrawn in text batches in
@@ -98,23 +96,15 @@ async function main() {
     throw new Error('DATABASE_URL is not set in the environment');
   }
 
-  const prisma = new PrismaClient({ adapter: createPrismaPgAdapter() });
-  try {
-    if (options.apply) {
-      const result = await applyLegacyRussianLocales(prisma, targets);
-      printPlan(result.plan, true, result.appliedUpdates);
-      console.log(`[APPLY] Library row count after: ${result.totalLibraryCountAfter}`);
-    } else {
-      const plan = await planLegacyRussianLocales(prisma, targets);
-      printPlan(plan, false);
-    }
-  } finally {
-    await prisma.$disconnect();
+  const prisma = await openDatabase();
+  if (options.apply) {
+    const result = await applyLegacyRussianLocales(prisma, targets);
+    printPlan(result.plan, true, result.appliedUpdates);
+    console.log(`[APPLY] Library row count after: ${result.totalLibraryCountAfter}`);
+  } else {
+    const plan = await planLegacyRussianLocales(prisma, targets);
+    printPlan(plan, false);
   }
 }
 
-main().catch((error: unknown) => {
-  const rawMessage = error instanceof Error ? error.message : String(error);
-  console.error(`emoji-legacy-ru-locales failed: ${sanitizeDatabaseErrorMessage(rawMessage)}`);
-  process.exitCode = 1;
-});
+void runDatabaseScript('emoji-legacy-ru-locales failed:', main);

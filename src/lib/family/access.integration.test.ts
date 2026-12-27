@@ -577,9 +577,10 @@ describe.skipIf(!url)('what one person of a family sees of the other', () => {
     const elsewhere =
       /^(admin|auth|categories|emoji|uploadthing|users)\/|^products\/(\[productId\]|bulk-import|move-category)\/|^products\/route.ts POST/;
     // The own account and the membership itself: membership.integration.test.ts. The upload of a
-    // photo names no account but the one of the session: photo.integration.test.ts.
+    // photo names no account but the one of the session: photo.integration.test.ts. The personal
+    // pictures know no family: src/lib/personal-emoji.integration.test.ts.
     const membership =
-      /^account\/(password\/route.ts POST|photo\/route.ts PUT|route.ts (PATCH|DELETE))|^family\/(invitation|join|leave|members)\/|^family\/(lists\/)?route.ts POST/;
+      /^personal-emoji\/|^account\/(password\/route.ts POST|photo\/route.ts PUT|route.ts (PATCH|DELETE))|^family\/(invitation|join|leave|members)\/|^family\/(lists\/)?route.ts POST/;
     const covered = new Set([...calls.map(({ route }) => route), 'favorites/route.ts DELETE']);
     expect(
       routes.filter(

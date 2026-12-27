@@ -7,6 +7,7 @@ import { localizedImagesOf } from '@/lib/product-image';
 import { SHARED_VARIANTS } from '@/lib/product-visibility';
 import { normalizeEmojiImage } from '@/lib/services/emoji-image-normalize';
 import { LEGACY_ENGLISH_UNSET } from '../../../scripts/lib/legacy-picture-transition';
+import { OperatorError } from '../operator-error';
 
 // Batch import (AGE-1465 item 2): the operator's Gemini sheets (3 columns, cells left to right,
 // top to bottom) plus docs/emoji-batches/manifest.json and queue-manifest.json → normalized emoji
@@ -984,15 +985,15 @@ export async function applyCell(
   const queue = cell.target !== undefined;
   // A category has no English picture, so a label on its picture cannot be shown anywhere.
   if (textBatch && plan.product.kind === 'category') {
-    throw new Error(`${ref}: a category picture must be text-free`);
+    throw new OperatorError(`${ref}: a category picture must be text-free`);
   }
   // A replacement is refused before any read or upload when its old URL was not authorised.
   const replacing = cell.action === 'replace' && plan.product.kind === 'category';
   if (cell.action === 'replace' && !queue) {
-    throw new Error(`${ref}: only a queue cell can replace a picture`);
+    throw new OperatorError(`${ref}: only a queue cell can replace a picture`);
   }
   if (replacing && plan.replacement === undefined) {
-    throw new Error(
+    throw new OperatorError(
       `${ref}: replacing the picture of «${cell.name}» needs its authorised old URL (--replace-auth)`
     );
   }
@@ -1316,7 +1317,7 @@ export async function applyCell(
       // An index never names an own variant of a person, so a plan with its id is a wrong one. An
       // owner never changes: a row that passes here is still shared when it is written.
       if (row?.createdById)
-        throw new Error('The variant of the plan is not in the shared catalogue');
+        throw new OperatorError('The variant of the plan is not in the shared catalogue');
       return row;
     };
     const current = await readVariant();

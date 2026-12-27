@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { requireAdmin } from '@/lib/auth-guards';
 import { getRequestLocale } from '@/lib/auth-security';
 import { localizedName } from '@/lib/catalog-name';
+import { logFailure } from '@/lib/log-failure';
 
 export async function POST(request: Request) {
   try {
@@ -59,7 +60,7 @@ export async function POST(request: Request) {
       targetCategory: localizedName(targetCategory, getRequestLocale(request)),
     });
   } catch (error) {
-    console.error('Error moving products to new category:', error);
+    logFailure('Error moving products to new category:', error);
     return NextResponse.json(
       { error: await apiText(request, 'moveProductsFailed') },
       { status: 500 }

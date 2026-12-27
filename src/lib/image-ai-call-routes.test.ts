@@ -47,13 +47,15 @@ describe('the longest time of a picture call', () => {
       'src/app/api/admin/products/pending-emoji/route.ts',
       'src/app/api/emoji/generate/route.ts',
       'src/app/api/family/products/picture/route.ts',
+      'src/app/api/personal-emoji/route.ts',
     ]);
     for (const route of routes)
       expect(readFileSync(route, 'utf8'), route).toMatch(/^export const maxDuration = 60;$/m);
   });
 });
 
-describe('docs/ops.md: the limit read right before open', () => {
+// Up to 12 starts of bash and node in one test.
+describe('docs/ops.md: the limit read right before open', { timeout: 30_000 }, () => {
   const parts = readFileSync('docs/ops.md', 'utf8').split('```sh\n# picture call function limit\n');
   let bin: string;
   beforeAll(() => {

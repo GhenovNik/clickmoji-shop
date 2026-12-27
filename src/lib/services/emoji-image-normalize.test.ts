@@ -54,6 +54,33 @@ describe('normalizeEmojiImage', { timeout: 30_000 }, () => {
     }
   });
 
+  it('AGE-2098 keeps a white label inside a pack, on which the name of a personal picture stands', async () => {
+    // The very white of the field, and lettering in the colour of the pack around it.
+    const input = await svg(
+      1024,
+      1024,
+      `<rect x="262" y="82" width="500" height="860" rx="40" fill="#c62828"/>
+       <rect x="312" y="382" width="400" height="260" fill="#ffffff"/>
+       <rect x="362" y="482" width="300" height="60" fill="#c62828"/>`
+    );
+    for (const size of [NORMALIZED_EMOJI_SIZE, 512]) {
+      const { data, info } = await sharp(await normalizeEmojiImage(input, { size }))
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const at = (x: number, y: number) => {
+        const start = (Math.round(y * size) * info.width + Math.round(x * size)) * 4;
+        return [...data.subarray(start, start + 4)];
+      };
+      const [red, green, blue, alpha] = at(0.5, 0.42);
+      expect(Math.min(red, green, blue)).toBeGreaterThan(240);
+      expect(alpha).toBe(255);
+      const [, letterGreen, , letterAlpha] = at(0.5, 0.5);
+      expect(letterGreen).toBeLessThan(90);
+      expect(letterAlpha).toBe(255);
+      expect(at(0.05, 0.5)[3]).toBe(0);
+    }
+  });
+
   it('crops an off-centre object on white and centres it in a transparent 256 WebP', async () => {
     const input = await svg(600, 400, '<circle cx="120" cy="300" r="60" fill="#e53935"/>');
 

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { decode, encode } from 'next-auth/jwt';
 import type { Prisma } from '@prisma/client';
+import { hideFailure } from '@/lib/log-failure';
 import { prisma } from '@/lib/prisma';
 import { isUniqueConstraintViolation } from '@/lib/google-account';
 import {
@@ -102,10 +103,13 @@ async function resolveGuestClaims(
     return { kind: 'anonymous' };
   }
 
-  const row = await prisma.user.findUnique({
-    where: { id: claims.id },
-    select: { id: true, isGuest: true, createdAt: true },
-  });
+  const id = claims.id;
+  const row = await hideFailure('The guest was not read', () =>
+    prisma.user.findUnique({
+      where: { id },
+      select: { id: true, isGuest: true, createdAt: true },
+    })
+  );
   if (!row) return { kind: 'stale' };
   if (!row.isGuest) return { kind: 'promoted' };
   if (!isSessionTokenFreshForUser(claims.sessionIssuedAt, row.createdAt)) {

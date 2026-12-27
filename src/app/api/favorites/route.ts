@@ -11,6 +11,7 @@ import {
   variantsOfVisibleProductsWhere,
   visibleProductsWhere,
 } from '@/lib/product-visibility';
+import { logFailure } from '@/lib/log-failure';
 
 // The product of a favorite: its pictures come from the dictionary (the legacy column is omitted).
 const productArgs = {
@@ -91,7 +92,7 @@ export async function GET(request?: Request) {
 
     return NextResponse.json(favorites);
   } catch (error) {
-    console.error('Error fetching favorites:', error);
+    logFailure('Error fetching favorites:', error);
     return NextResponse.json(
       { error: await apiText(request, 'fetchFavoritesFailed') },
       { status: 500 }
@@ -191,7 +192,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ ...favorite, variant: null });
   } catch (error) {
-    console.error('Error adding to favorites:', error);
+    logFailure('Error adding to favorites:', error);
     return NextResponse.json(
       { error: await apiText(request, 'addFavoriteFailed') },
       { status: 500 }
@@ -236,7 +237,7 @@ export async function DELETE(request: Request) {
 
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error('Error removing from favorites:', error);
+    logFailure('Error removing from favorites:', error);
     return NextResponse.json(
       { error: await apiText(request, 'removeFavoriteFailed') },
       { status: 500 }

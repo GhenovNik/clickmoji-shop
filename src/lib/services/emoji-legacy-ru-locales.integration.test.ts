@@ -363,7 +363,9 @@ describe.skipIf(!url)('legacy Russian image locales CLI on disposable PostgreSQL
     try {
       const res = runCli(['--apply'], { databaseUrl: url! });
       expect(res.status).toBe(1);
-      expect(res.stderr).toContain('simulated mid-apply write failure');
+      // The class of the error, never the text of PostgreSQL (AGE-2098, INV-2).
+      expect(res.stderr).toMatch(/errorName: '\w+'/);
+      expect(res.stderr).not.toContain('simulated mid-apply write failure');
     } finally {
       await db.$executeRawUnsafe(
         'DROP TRIGGER IF EXISTS test_fail_second_locale_update ON emoji_library_items'

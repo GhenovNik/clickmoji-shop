@@ -90,8 +90,8 @@ function expectUnchangedMetadata(
 ) {
   expect(result.provider).toBe(provider);
   if (provider === 'gpt-image') {
-    expect(result.promptVersion).toBe('emoji-image-v1-transparent');
-    expect(result.cacheKey).toBe('emoji-image-v1-transparent:milk:cold carton');
+    expect(result.promptVersion).toBe('emoji-image-v2-transparent');
+    expect(result.cacheKey).toBe('emoji-image-v2-transparent:milk:cold carton');
     return;
   }
   expect(result.promptVersion).toBe(EMOJI_GENERATION_PROMPT_VERSION);

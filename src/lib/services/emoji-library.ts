@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { logFailure } from '@/lib/log-failure';
 
 export type EmojiLibrarySource = 'generated' | 'upload' | 'batch';
 
@@ -40,7 +41,7 @@ export async function recordEmojiLibraryItem(input: EmojiLibraryInput) {
       update: data,
     });
   } catch (error) {
-    console.error('Failed to record emoji library item:', error);
+    logFailure('Failed to record emoji library item:', error);
     return null;
   }
 }

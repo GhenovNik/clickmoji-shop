@@ -103,10 +103,12 @@ vi.mock('@/lib/prisma', () => {
   const client: {
     user: typeof user;
     $queryRaw: () => Promise<unknown[]>;
+    $executeRaw: () => Promise<number>;
     $transaction: (run: (tx: unknown) => Promise<unknown>) => Promise<unknown>;
   } = {
     user,
     $queryRaw: async () => [],
+    $executeRaw: async () => 0,
     $transaction: async (run) => run(client),
   };
   return { prisma: client };
