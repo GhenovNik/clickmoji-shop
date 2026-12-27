@@ -19,10 +19,13 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import type { Content, GenerateContentParameters, GenerateContentResponse } from '@google/genai';
 import { decodeGeneratedImage } from '../src/lib/services/emoji-image-format';
+import { esDirectory, esSheets, type EsSheet } from './emoji-es-labels';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const BATCHES = join(ROOT, 'docs/emoji-batches');
 const MODEL = 'gemini-nano-banana-2.1';
+// The accepted AGE-1465 chats were made with this model, not today's RU/EN default.
+const ES_MODEL = 'gemini-nano-banana-3';
 const REFS = ['zucchini.webp', 'lentils.webp', 'honey.webp', 'kefir.webp'];
 const EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp'];
 
@@ -39,7 +42,13 @@ type State = {
   enHash?: string;
 };
 export type Generator = (request: GenerateContentParameters) => Promise<GenerateContentResponse>;
-export type Options = { execute: boolean; dir: string; only?: string[]; limit?: number };
+export type Options = {
+  execute: boolean;
+  dir: string;
+  only?: string[];
+  limit?: number;
+  locale?: 'es';
+};
 const hash = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
 
 export function parseArgs(args: string[]): Options {
@@ -51,6 +60,9 @@ export function parseArgs(args: string[]): Options {
       if (mode) throw new Error('Specify exactly one execution mode');
       mode = flag;
       result.execute = flag === '--execute';
+    } else if (flag === '--locale') {
+      if (result.locale || args[++i] !== 'es') throw new Error('Expected --locale es');
+      result.locale = 'es';
     } else if (flag === '--only' || flag === '--limit' || flag === '--dir') {
       const value = args[++i];
       if (!value || value.startsWith('--')) throw new Error(`${flag} requires a value`);
@@ -86,7 +98,7 @@ export function parsePrompts(markdown: string, kind: Entry['kind']): string[] {
 function existing(dir: string, id: string) {
   return EXTENSIONS.map((ext) => join(dir, id + ext)).filter(existsSync);
 }
-function saveState(path: string, state: State) {
+function saveState(path: string, state: State | EsState) {
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(state), { mode: 0o600, flag: 'wx' });
   renameSync(tmp, path);
@@ -98,10 +110,15 @@ async function jpeg(png: Buffer) {
     .toBuffer();
 }
 async function generateBatchImage(generator: Generator, contents: Content[]) {
+  return checkedModelImage(await requestImage(generator, contents, MODEL));
+}
+
+async function requestImage(generator: Generator, contents: Content[], model: string) {
   const response = await generator({
-    model: MODEL,
+    model,
     contents,
     config: {
+      ...(model === ES_MODEL && { httpOptions: { retryOptions: { attempts: 1 } } }),
       responseModalities: ['TEXT', 'IMAGE'],
       candidateCount: 1,
       imageConfig: { aspectRatio: '1:1', imageSize: '1K' },
@@ -114,7 +131,7 @@ async function generateBatchImage(generator: Generator, contents: Content[]) {
     !candidate.content?.parts?.length
   )
     throw new Error('Generation did not complete successfully');
-  return checkedModelImage(candidate.content);
+  return candidate.content;
 }
 
 async function checkedModelImage(content: Content) {
@@ -182,12 +199,167 @@ async function output(dir: string, id: string, data: Buffer, expectedHash?: stri
   }
 }
 
+// No private chat exists for text-301. Pin both accepted exports independently of the input directory.
+const text301 = {
+  ruHash: 'cf261c88bc5d0f6f94f225bf3e1754bc47af30fe151350d640b2bb9f087c5e56',
+  enHash: '6c6cd20cb5c15185eeb0e8418d4a6593e4fb752e7c8dd7d140b306cedbc10d16',
+};
+
+async function spanishRequest({ batch, folder, source, cells }: EsSheet): Promise<Content[]> {
+  const ru = readFileSync(join(folder, 'import-sheets', `${batch}.jpg`));
+  const en = readFileSync(join(folder, 'import-sheets', `${batch}-en.jpg`));
+  const state: State | undefined =
+    batch === 'text-301'
+      ? undefined
+      : JSON.parse(
+          readFileSync(
+            join(source, 'attempts', batch, '1', '.emoji-generate-private', `${batch}.json`),
+            'utf8'
+          )
+        );
+  if (batch !== 'text-301' && !state) throw new Error(`${batch}: missing source conversation`);
+  const expected = state ?? text301;
+  if (hash(ru) !== expected.ruHash) throw new Error(`${batch}: RU differs from accepted image`);
+  if (hash(en) !== expected.enHash) throw new Error(`${batch}: EN differs from accepted image`);
+  const labels = Array.from({ length: 9 }, (_, i) => {
+    const item = cells.find((c) => c.cell === i + 1);
+    return `${i + 1}) ${item ? JSON.stringify(item.label) : 'blank'}`;
+  });
+  const text = [
+    'Reproduce the English sheet exactly: same products, drawings, scale, colours, layout and white background.',
+    'No faces, eyes, mouths or mascots, even on packaging.',
+    'Replace only the package labels with Mexican Spanish. Copy accents and ñ exactly.',
+    'No extra text, quotation marks, cell numbers or logos. Use a 3 by 3 grid in reading order.',
+    'Leave every blank cell completely white, even if previously occupied.',
+    labels.join('; '),
+  ].join('\n');
+  if (!state)
+    return [
+      {
+        role: 'user',
+        parts: [{ text }, { inlineData: { mimeType: 'image/jpeg', data: en.toString('base64') } }],
+      },
+    ];
+
+  const prompts = parsePrompts(
+    readFileSync(join(source, 'plan/batches', `${batch}.md`), 'utf8'),
+    'text'
+  );
+  const refs = REFS.map((ref) => readFileSync(join(BATCHES, 'style-refs', ref)));
+  const fingerprint = hash(JSON.stringify({ model: ES_MODEL, prompts, refs: refs.map(hash) }));
+  if (
+    state.version !== 1 ||
+    state.id !== batch ||
+    state.phase !== 'done' ||
+    state.fingerprint !== fingerprint
+  )
+    throw new Error(`${batch}: incomplete or changed source conversation`);
+  const history = state.contents;
+  if (
+    !Array.isArray(history) ||
+    history.length !== 4 ||
+    history.some((turn, i) => turn?.role !== (i % 2 ? 'model' : 'user'))
+  )
+    throw new Error(`${batch}: invalid source history`);
+  const originalRefs = history[0].parts?.slice(1);
+  if (
+    history[0].parts?.[0]?.text !== prompts[0] ||
+    history[2].parts?.length !== 1 ||
+    history[2].parts[0].text !== prompts[1] ||
+    originalRefs?.length !== refs.length ||
+    refs.some((ref, i) => originalRefs[i].inlineData?.data !== ref.toString('base64'))
+  )
+    throw new Error(`${batch}: source prompts or references changed`);
+  for (const [index, accepted] of [
+    [1, ru],
+    [3, en],
+  ] as const) {
+    const { png } = await checkedModelImage(history[index]);
+    if (!(await jpeg(png)).equals(accepted))
+      throw new Error(`${batch}: saved answer differs from accepted image`);
+  }
+  return [...history, { role: 'user', parts: [{ text }] }];
+}
+
+type EsState = { version: 1; id: string; requestHash: string } & (
+  { phase: 'es-pending' } | { phase: 'es-ready'; answer: Content; answerHash: string }
+);
+
+async function runSpanish(
+  options: Options,
+  generator: Generator | undefined,
+  log: (message: string) => void
+) {
+  if (options.execute && options.only?.length !== 1)
+    throw new Error('ES execution requires --only with one sheet');
+  const dir = esDirectory(options.dir);
+  const privateDir = join(dir, '.emoji-generate-private');
+  if (existsSync(privateDir) && !lstatSync(privateDir).isDirectory())
+    throw new Error('Expected a real private directory');
+  const sheets = esSheets(options.dir, 'read').filter(
+    (s) => !options.only || options.only.includes(s.batch)
+  );
+  if (options.only && sheets.length !== options.only.length)
+    throw new Error('Unknown ES batch in --only');
+  const jobs = sheets.slice(0, options.limit).map((sheet) => {
+    const id = `${sheet.batch}-es`;
+    const path = join(privateDir, `${id}.json`);
+    const tracked = existsSync(path);
+    const saved: EsState | undefined = tracked ? JSON.parse(readFileSync(path, 'utf8')) : undefined;
+    if (saved?.phase === 'es-pending')
+      throw new Error(`${id}: pending payment; inspect before retrying`);
+    if (
+      tracked &&
+      (saved?.version !== 1 ||
+        saved.id !== id ||
+        saved.phase !== 'es-ready' ||
+        saved.answerHash !== hash(JSON.stringify(saved.answer)))
+    )
+      throw new Error(`${id}: invalid ES state`);
+    if (!saved && existing(dir, id).length) throw new Error(`${id}: untracked ES image; refusing`);
+    return { sheet, id, path, saved };
+  });
+  const requests = jobs.filter((job) => !job.saved).length;
+  log(
+    `ES sheets: ${jobs.length}; planned requests: ${requests}; image-output estimate $${(requests * 0.0336).toFixed(4)} (historical, excludes input and thinking; not a cap)`
+  );
+  // A full inventory is a cheap estimate. A named preview also verifies the actual chat and both images.
+  if (!options.only) return;
+  for (const { sheet, id, path, saved } of jobs) {
+    const contents = await spanishRequest(sheet);
+    const requestHash = hash(JSON.stringify({ model: ES_MODEL, contents }));
+    if (saved && saved.requestHash !== requestHash)
+      throw new Error(`${id}: request changed; refusing`);
+    log(`${id}: ${saved ? 'reuse' : 'generate'} (${sheet.cells.length} labels)`);
+    if (!options.execute) continue;
+    let state = saved;
+    if (!state) {
+      if (!generator) throw new Error('Generator required for --execute');
+      mkdirSync(privateDir, { recursive: true, mode: 0o700 });
+      if (!lstatSync(privateDir).isDirectory())
+        throw new Error('Expected a real private directory');
+      chmodSync(privateDir, 0o700);
+      // Exclusive claim before payment. An ambiguous attempt must never be retried automatically.
+      const pending = { version: 1, id, requestHash, phase: 'es-pending' } as const;
+      writeFileSync(path, JSON.stringify(pending), { flag: 'wx', mode: 0o600, flush: true });
+      const answer = await requestImage(generator, contents, ES_MODEL);
+      state = { ...pending, phase: 'es-ready', answer, answerHash: hash(JSON.stringify(answer)) };
+      saveState(path, state); // Persist the answer before even trying to decode or publish it.
+    }
+    if (state.phase !== 'es-ready') throw new Error(`${id}: pending`);
+    const data = await jpeg((await checkedModelImage(state.answer)).png);
+    await output(dir, id, data, hash(data));
+    log(`${id}: saved`);
+  }
+}
+
 /** Injection point: generator is only called in execute mode. No automatic retries. */
 export async function run(
   options: Options,
   generator?: Generator,
   log: (message: string) => void = console.log
 ) {
+  if (options.locale === 'es') return runSpanish(options, generator, log);
   const manifest = JSON.parse(readFileSync(join(BATCHES, 'manifest.json'), 'utf8')) as Entry[];
   let entries = manifest.filter((entry) => !options.only || options.only.includes(entry.batch));
   if (options.only && entries.length !== options.only.length)
