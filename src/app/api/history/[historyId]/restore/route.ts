@@ -7,6 +7,7 @@ import { requireUser } from '@/lib/auth-guards';
 import { guestRefusal } from '@/lib/guest-refusal';
 import { visibleProductsWhere, visibleVariantsWhere } from '@/lib/product-visibility';
 import { getGuestIdFromRequest, recordFunnelEvent } from '@/lib/funnel';
+import { lockVisibleCards } from '@/lib/services/own-link-visibility';
 import { logFailure } from '@/lib/log-failure';
 
 export async function POST(
@@ -83,7 +84,7 @@ export async function POST(
 
     // The list and its items are created together: if an insert fails (for example a product
     // deleted after the lookup above), no empty or half-filled list is left behind.
-    const list = await prisma.$transaction(async (tx) => {
+    const { list, added } = await prisma.$transaction(async (tx) => {
       const created = await tx.list.create({
         data: {
           userId: session.user.id,
@@ -92,16 +93,29 @@ export async function POST(
         },
       });
 
-      if (itemsToCreate.length > 0) {
-        await tx.item.createMany({
-          data: itemsToCreate.map((item) => ({
-            ...item,
-            listId: created.id,
-          })),
-        });
+      // Asked again where nothing can go any more: what was deleted meanwhile is skipped.
+      const seen = await lockVisibleCards(
+        tx,
+        session.user.id,
+        itemsToCreate.map((item) => item.productId),
+        itemsToCreate.flatMap((item) => (item.variantId ? [item.variantId] : []))
+      );
+      const rows = itemsToCreate
+        .filter((item) => seen.products.has(item.productId))
+        .map((item) => ({
+          ...item,
+          variantId:
+            item.variantId && seen.variants.get(item.variantId) === item.productId
+              ? item.variantId
+              : null,
+          listId: created.id,
+        }));
+
+      if (rows.length > 0) {
+        await tx.item.createMany({ data: rows });
       }
 
-      return created;
+      return { list: created, added: rows.length };
     });
 
     const guestId = getGuestIdFromRequest(request);
@@ -110,7 +124,7 @@ export async function POST(
       userId: session.user.id,
       guestId,
     });
-    if (itemsToCreate.length > 0) {
+    if (added > 0) {
       await recordFunnelEvent({
         type: 'ITEM_ADD',
         userId: session.user.id,
@@ -120,8 +134,8 @@ export async function POST(
 
     return NextResponse.json({
       listId: list.id,
-      createdCount: itemsToCreate.length,
-      skippedCount: history.items.length - itemsToCreate.length,
+      createdCount: added,
+      skippedCount: history.items.length - added,
     });
   } catch (error) {
     logFailure('Error restoring history:', error);

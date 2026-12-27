@@ -77,6 +77,7 @@ export async function decideByName({
   confirmation,
   locale,
   db,
+  excludeProductId,
   ...scope
 }: {
   name: string;
@@ -84,11 +85,14 @@ export async function decideByName({
   confirmation?: Confirmation;
   locale: CatalogLocale;
   db?: Pick<PrismaClient, '$queryRaw' | 'product'>;
+  /** As in `searchManyProducts`: for a rename, the renamed product itself. */
+  excludeProductId?: string;
 } & ProductScope): Promise<Decision> {
   const [cards, draftRu, draftEn]: ProductCard[][] = await searchManyProducts({
     terms: draft ? [name, draft.nameRu, draft.nameEn] : [name],
     locale,
     db,
+    excludeProductId,
     ...scope,
   });
   return decide({

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { answerVisibleCards } from '@/test/fake-visible-cards';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { newImportRequestId } from '@/lib/import-request';
 import { createFakeCatalog } from '@/test/fake-catalog-db';
@@ -97,7 +98,10 @@ vi.mock('@/lib/prisma', async () => ({
         Promise.all(data.map((row) => doubles.createItem({ data: row }))),
     },
     // List row lock taken before items are inserted (lockOwnedList), and no stored import steps.
-    $queryRaw: async () => [{ id: 'list-b', name: 'Покупки', steps: 0, bytes: 0 }],
+    $queryRaw: async (query: TemplateStringsArray, ...values: unknown[]) =>
+      answerVisibleCards(query, values, PRODUCTS, []) ?? [
+        { id: 'list-b', name: 'Покупки', steps: 0, bytes: 0 },
+      ],
     $executeRaw: async () => 1,
     $transaction: async (run: (tx: unknown) => unknown) => {
       const { prisma } = await import('@/lib/prisma');

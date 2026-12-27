@@ -79,6 +79,11 @@ const ALLOWED: Record<string, Reasons> = {
     update: [1, FOUND],
     delete: [1, FOUND],
   },
+  'src/lib/services/own-link-visibility.ts': { sql: [1, LOCK] },
+  'src/lib/services/own-products.ts': {
+    sql: [3, 'locks: of the table, and of the variants of a product the person may delete'],
+    findMany: [1, 'every variant of the own product that is deleted; ids, owners and references'],
+  },
   'src/lib/services/product-creation.ts': { 'relation variants': [1, 'a product just created'] },
   'src/lib/services/spanish-names-report.ts': {
     findMany: [1, 'counts the rows with an owner apart from the shared ones; prints numbers only'],
@@ -107,6 +112,8 @@ const RULED: Register = {
   'src/lib/services/emoji-batch-import.ts': { findMany: 1 },
   'src/lib/services/image-locale-membership.ts': { findMany: 1 },
   'src/lib/services/missing-pictures-report.ts': { count: 1, 'relation variants': 1 },
+  'src/lib/services/own-link-visibility.ts': { sql: 1 },
+  'src/lib/services/own-products.ts': { deleteMany: 1 },
   'src/lib/services/own-variants.ts': { findFirst: 1 },
   'src/lib/services/product-search.ts': { sql: 1, 'relation variants': 1 },
 };

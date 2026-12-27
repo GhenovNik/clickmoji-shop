@@ -21,4 +21,6 @@ export const HISTORY_ITEM_OMIT = {
   productImageUrlEn: true,
   productEmoji: true,
   variantEmoji: true,
+  // The mark of a row about a deleted own product (AGE-2090); it only decides what is shown.
+  productWasOwn: true,
 } as const;

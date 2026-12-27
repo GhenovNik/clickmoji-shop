@@ -100,6 +100,9 @@ const METHODS_OF_GUEST: Record<string, Row> = {
   'POST /api/favorites': 'closed',
   'DELETE /api/favorites': 'closed',
   'GET /api/account/export': 'closed',
+  'GET /api/account/products': 'closed',
+  'PATCH /api/account/products/[productId]': 'closed',
+  'DELETE /api/account/products/[productId]': 'closed',
   'GET /api/personal-emoji': 'closed',
   'POST /api/personal-emoji': 'closed',
   'POST /api/personal-emoji/outcome': 'closed',
@@ -319,6 +322,7 @@ describe('the methods of a guest (AGE-2113)', () => {
     currentPassword: 'Shopping-2113',
     newPassword: 'Shopping-2114',
     confirmation: 'DELETE',
+    updatedAt: '2026-01-01T00:00:00.000Z',
   });
 
   it.each(LET_IN)('lets %s past the guard of %s', async (role, key) => {

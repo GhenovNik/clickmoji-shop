@@ -123,6 +123,41 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 
 - Auth: signed in, not a guest (`403`, `GUEST_ACCOUNT`); downloads the caller's account data as a JSON attachment. The own photo is not in it: `image` is `null`. `createdVariants` lists the own variants; `product` is `null` for one whose product the caller cannot see any more
 
+### `GET /api/account/products`
+
+- Auth: signed in, not a guest (`403`, `GUEST_ACCOUNT`); the caller's own products: made by the caller, not in the
+  shared catalogue, not of a family
+- Response: `{ accountId, products }`, the newest first. A product is `id`, `name`, `nameEn`, `nameEs`, `categoryId`,
+  `category` (`id` and the three names), `imageUrl`, `imageTextLocale`, `localizedImages`, `isCustom`, `updatedAt` and
+  `hasPicture`, which is `false` only for a product whose picture is cleared completely. No owner, former English
+  picture or emoji
+- Every answer of this and of the two routes below is `private, no-store`. Errors: `401`, `403`, `500`
+
+### `PATCH /api/account/products/:productId`
+
+- Auth: as above. The order of the checks is sign-in, guest, body, owner
+- Body: `updatedAt`, the version the person has seen, and at least one of `name` (at most 120 characters, stored
+  normalized), `categoryId` and `removeImage: true`. A new name can carry `confirmation`, as in smart-create
+- A new name is `name` and `nameEn`; `nameEs` is the name after a change in the Spanish interface and empty otherwise.
+  Copies in the history keep the former name. `removeImage` clears every picture column and deletes the personal picture;
+  files in the storage are not deleted
+- Response: `{ product }`. When every sent field already has its value, this is the answer too, and nothing is written
+- Errors: `400` (a body or a category that is not valid), `404` (not an own product of the caller: a product of somebody
+  else, a shared one, one of a family and an unknown id answer the same), `409` with `PRODUCT_CHANGED` and the present
+  `product`, `409` with `PRODUCT_CHOICE_REQUIRED`, `cards` and `canReject`, `413`, `429` with `Retry-After` (60 writing
+  changes an hour), `503` with `PRODUCT_BUSY` or `PRODUCT_SEARCH_FAILED`. These have written nothing. A `500` carries no
+  code: whether something is written is not known
+- The unit of the limit is taken as the last step of the transaction, so it is spent only by a written change; a commit
+  that fails after it, or a store of the limit that did not answer in time, can leave one unit spent without a write
+
+### `DELETE /api/account/products/:productId`
+
+- Auth: as above. Deletes an own product with the caller's list rows, favourites and variants of it. The names in the
+  caller's history stay, without the picture and without the link to the product
+- When rows of other people or of a family point at it, it stays for them without an owner, and a personal picture is
+  cleared. No row of another person changes
+- Response: `{ success: true }`. Errors: `401`, `403`, `404`, `503` with `PRODUCT_BUSY`, `500`
+
 ### `POST /api/account/password`
 
 - Auth: signed in; sets or updates the account password

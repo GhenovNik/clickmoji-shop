@@ -107,9 +107,9 @@ Source of truth: `prisma/schema.prisma`.
 - Snapshot fields for product/category/variant/name/emoji/image
 - Keeps historical data even when source products change later
 - `productWasOwn` (boolean, `false` by default; migration `20261226000000_add_history_own_product`): the row was about
-  a product of the person who owns the history, kept for after that product is deleted and `productId` is empty. It
-  exists in the database only: `schema.prisma` has no such field, nothing reads or writes it yet, and every row is
-  `false` (AGE-2090)
+  a product of the person who owns the history, kept for after that product is deleted and `productId` is empty. Only
+  the deletion of an own product in «My products» sets it (`src/lib/services/own-products.ts`); `GET /api/history`
+  shows a row with an empty `productId` only when it is set. No answer and no export carries it (AGE-2090)
 - Relation: `history`
 
 ### Item

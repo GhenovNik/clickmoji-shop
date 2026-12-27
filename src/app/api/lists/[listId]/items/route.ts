@@ -5,6 +5,7 @@ import { PRODUCT_OMIT } from '@/lib/catalog-omit';
 import { requireUser } from '@/lib/auth-guards';
 import { visibleProductsWhere, visibleVariantsWhere } from '@/lib/product-visibility';
 import { lockOwnedList } from '@/lib/list-lock';
+import { lockVisibleCards } from '@/lib/services/own-link-visibility';
 import { getRequestLocale, getServerTranslator } from '@/lib/auth-security';
 import { getGuestIdFromRequest, recordFunnelEvent } from '@/lib/funnel';
 import { logFailure } from '@/lib/log-failure';
@@ -113,6 +114,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ lis
     // list lock shared by every change to the list's items (see lockOwnedList).
     const createdItems = await prisma.$transaction(async (tx) => {
       if (!(await lockOwnedList(tx, listId, session.user.id))) return null;
+      // Asked again where nothing can go any more: the product may have been deleted meanwhile.
+      const seen = await lockVisibleCards(tx, session.user.id, productIds, variantIds);
+      if (!productIds.every((id) => seen.products.has(id))) return 'no-product' as const;
+      if (
+        batch.some((item) => item.variantId && seen.variants.get(item.variantId) !== item.productId)
+      ) {
+        return 'no-variant' as const;
+      }
       return tx.item.createManyAndReturn({
         data: batch.map((item) => ({
           listId,
@@ -133,6 +142,18 @@ export async function POST(request: Request, { params }: { params: Promise<{ lis
 
     if (!createdItems) {
       return NextResponse.json({ error: await apiText(request, 'listNotFound') }, { status: 404 });
+    }
+    if (createdItems === 'no-product') {
+      return NextResponse.json(
+        { error: await apiText(request, 'productNotFound') },
+        { status: 404 }
+      );
+    }
+    if (createdItems === 'no-variant') {
+      return NextResponse.json(
+        { error: await apiText(request, 'variantMismatch') },
+        { status: 400 }
+      );
     }
 
     if (createdItems.length > 0) {

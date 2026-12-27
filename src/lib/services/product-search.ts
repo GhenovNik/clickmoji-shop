@@ -397,11 +397,14 @@ export async function searchManyProducts({
   terms,
   locale,
   db = prisma,
+  excludeProductId,
   ...scope
 }: {
   terms: string[];
   locale: CatalogLocale;
   db?: SearchDb;
+  /** A product that is left out with its variants before the ranking, so it takes nobody's place. */
+  excludeProductId?: string;
 } & ProductScope): Promise<ProductCard[][]> {
   const cleaned = terms.map((term) => term.normalize('NFC').toLowerCase().trim());
   const unique = [...new Set(cleaned)].filter(Boolean);
@@ -416,6 +419,7 @@ export async function searchManyProducts({
     );
     const byTerm = new Map<number, Candidate[]>();
     for (const candidate of candidates) {
+      if (candidate.productId === excludeProductId) continue;
       const list = byTerm.get(candidate.term);
       if (list) list.push(candidate);
       else byTerm.set(candidate.term, [candidate]);

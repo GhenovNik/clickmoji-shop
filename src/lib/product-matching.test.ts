@@ -461,6 +461,19 @@ describe('AC-3: priority matrix for direct exact by the user words', () => {
   const draftCard = makeCard('draft-hit', 'Другой', 'Other', 'exact');
   const draft = { nameRu: 'Другой', nameEn: 'Other', categoryId: 'cat-dairy' };
 
+  // The card the search returns is a product of the catalog: an item is made only for a product
+  // that is there and visible.
+  beforeEach(() => {
+    doubles.catalog.state.products.push({
+      id: 'direct',
+      name: 'Товар',
+      nameEn: 'Item',
+      categoryId: 'cat-dairy',
+      isGlobal: true,
+      createdById: null,
+    });
+  });
+
   it('primary search: smart-create and import-text take direct exact before AI and draft', async () => {
     doubles.searchOverride = (term) => (term === 'Товар' ? [directCard] : [draftCard]);
 

@@ -205,6 +205,14 @@
     "guestActivityFailed": "No se pudo guardar la actividad del invitado. Inténtalo de nuevo.",
     "categoryInUse": "La categoría se usa en un producto de una familia y no se puede eliminar"
   },
+  "ownProducts": {
+    "busy": "El producto está ocupado. Inténtalo de nuevo.",
+    "changed": "El producto se cambió en otro lugar.",
+    "loadFailed": "No se pudieron cargar tus productos",
+    "saveFailed": "No se pudo guardar el producto",
+    "deleteFailed": "No se pudo eliminar el producto",
+    "noCategory": "Esta categoría ya no existe"
+  },
   "ownVariants": {
     "busy": "No se ha podido hacer ahora, inténtalo de nuevo.",
     "saveFailed": "No se pudo guardar la variante",

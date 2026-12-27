@@ -205,6 +205,14 @@
     "guestActivityFailed": "Could not save guest activity. Please try again.",
     "categoryInUse": "The category is used by a product of a family and cannot be deleted"
   },
+  "ownProducts": {
+    "busy": "The product is busy right now. Try again.",
+    "changed": "The product was changed somewhere else.",
+    "loadFailed": "Could not load your products",
+    "saveFailed": "Could not save the product",
+    "deleteFailed": "Could not delete the product",
+    "noCategory": "This category is not there any more"
+  },
   "ownVariants": {
     "busy": "That did not work just now, please try again.",
     "saveFailed": "Failed to save the variant",
