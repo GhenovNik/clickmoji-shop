@@ -185,6 +185,18 @@ describe.skipIf(!template)('UploadThing hosts on disposable PostgreSQL', () => {
     expect(await snapshot()).toEqual(before);
   });
 
+  it('changes a picture deleted on both hosts and names its key', async () => {
+    const gone = vi.fn(async (url: Parameters<typeof fetch>[0]) =>
+      String(url).endsWith('/Cat') ? new Response(null, { status: 404 }) : image()
+    );
+    const plan = await planHostBackfill(db);
+    expect(await applyHostBackfill(db, plan, file, gone)).toEqual({ gone: ['Cat'] });
+    expect((await db.category.findUniqueOrThrow({ where: { id: 'c' } })).imageUrl).toBe(
+      current('Cat')
+    );
+    expect((await planHostBackfill(db)).changes).toEqual([]);
+  });
+
   it('AC-7: reports a unique library collision and exits nonzero without writes', async () => {
     await db.emojiLibraryItem.create({
       data: { name: 'Duplicate', source: 'batch', imageUrl: current('Main') },
