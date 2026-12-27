@@ -16,10 +16,11 @@ import { isUsedUp, usePictureProblemText } from './usePictureProblemText';
 
 const GOOGLE_TERMS_URL = 'https://ai.google.dev/gemini-api/terms';
 
+// The sides are in pixels: with 200 % text on a narrow phone a word of a button stays whole.
 const primaryButton =
-  'flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3 font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50';
+  'flex min-h-11 w-full items-center justify-center gap-[8px] rounded-xl bg-primary px-[12px] py-3 font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50';
 const secondaryButton =
-  'flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 py-2 font-semibold text-primary transition-colors hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50';
+  'flex min-h-11 w-full items-center justify-center gap-[8px] rounded-xl px-[12px] py-2 font-semibold text-primary transition-colors hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50';
 const textField =
   'w-full rounded-lg border-2 border-gray-300 px-4 py-3 text-gray-900 focus:border-blue-500 focus:outline-none read-only:bg-gray-100';
 const errorText = 'text-sm text-red-700';
@@ -51,7 +52,7 @@ export function PersonalPictureEntry({ onOpen }: { onOpen: () => void }) {
       type="button"
       onClick={onOpen}
       data-personal-entry=""
-      className="mb-4 flex min-h-14 w-full items-center gap-3 rounded-xl border-2 border-primary/30 bg-primary/5 px-3 py-2 text-left font-semibold text-primary hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+      className="mb-4 flex min-h-14 w-full items-center gap-[12px] rounded-xl border-2 border-primary/30 bg-primary/5 px-[12px] py-2 text-left font-semibold text-primary hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
     >
       {draft && !drawing ? (
         <ProductImage src={draft.imageUrl} alt="" size={40} className="size-[40px] shrink-0" />
@@ -197,6 +198,8 @@ export function PersonalPicturePanel({
         label={tCatalog('shared.existingCards')}
         disabled={adding || saving}
         onPick={onPick}
+        // As on the buttons: what is around a name does not grow with the text.
+        className="[&_button]:gap-[12px] [&_button]:px-[12px] [&_button>:first-child]:size-[40px]"
       />
       {view === 'result' && alert?.canReject && cards.length > 0 && (
         <button

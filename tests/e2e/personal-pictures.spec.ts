@@ -1,0 +1,887 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import sharp from 'sharp';
+import {
+  expect,
+  test as base,
+  type Browser,
+  type BrowserContext,
+  type Locator,
+  type Page,
+} from '@playwright/test';
+import { PrismaClient } from '../../src/test/playwright-prisma';
+import { LOCALE_COOKIE, type Locale } from '../../src/i18n/config';
+import type { Messages } from '../../src/i18n/messages';
+import { createPrismaPgAdapter } from '../../src/lib/prisma-adapter';
+import {
+  createPerson,
+  disposableDatabaseUrl,
+  FAMILY_PASSWORD as PASSWORD,
+} from './fixtures/family-db';
+import {
+  ADMIN_ONLY,
+  OFF,
+  ON,
+  OTHER_VALUE,
+  PICTURES_DB_ENV,
+  pictureFile,
+  startFakeGoogle,
+  type ProductPicture,
+} from './fixtures/personal-pictures-servers';
+
+// AGE-2098, AC-10, AC-13, AC-14 and INV-3 in a browser with real sessions, real servers, a real
+// database and a fake Google. Started by playwright.personal-pictures.config.ts only.
+// PERSONAL_PICTURES_E2E_SHOTS names a folder for the screenshots, PERSONAL_PICTURES_E2E_VIDEO one
+// for the recording of the journey.
+base.skip(!process.env[PICTURES_DB_ENV], 'Needs playwright.personal-pictures.config.ts');
+
+const PARTS = ['account', 'api', 'catalog', 'common', 'nav'] as const;
+const messagesOf = (locale: Locale) =>
+  Object.fromEntries(
+    PARTS.map((part) => [
+      part,
+      JSON.parse(
+        readFileSync(path.join(process.cwd(), `src/i18n/messages/${locale}/${part}.json`), 'utf8')
+      ),
+    ])
+  ) as Pick<Messages, (typeof PARTS)[number]>;
+const ALL = { ru: messagesOf('ru'), en: messagesOf('en'), es: messagesOf('es') };
+const ru = ALL.ru;
+const words = ru.catalog.personalPicture;
+
+const shots = process.env.PERSONAL_PICTURES_E2E_SHOTS;
+const videos = process.env.PERSONAL_PICTURES_E2E_VIDEO;
+
+type Google = Awaited<ReturnType<typeof startFakeGoogle>>;
+type Shop = { categoryId: string };
+type Person = { id: string; email: string; listId: string; address: string };
+
+const dataUrl = async (name: ProductPicture) =>
+  `data:image/webp;base64,${readFileSync(pictureFile(name)).toString('base64')}`;
+
+const test = base.extend<{ shopper: Person }, { db: PrismaClient; shop: Shop; google: Google }>({
+  db: [
+    async ({}, use) => {
+      const db = new PrismaClient({
+        adapter: createPrismaPgAdapter(
+          disposableDatabaseUrl(PICTURES_DB_ENV, process.env[PICTURES_DB_ENV])
+        ),
+      });
+      await use(db);
+      await db.$disconnect();
+    },
+    { scope: 'worker' },
+  ],
+  google: [
+    async ({}, use) => {
+      const google = await startFakeGoogle();
+      await use(google);
+      await google.close();
+    },
+    { scope: 'worker' },
+  ],
+  shop: [
+    async ({ db }, use) => {
+      // Paid AI is allowed in this disposable database, as some time after `open`.
+      await db.$executeRaw`
+        INSERT INTO image_ai_call_place (id, fenced, "acceptFrom", "openedFor")
+        VALUES (1, true, now() AT TIME ZONE 'UTC' - interval '1 minute', ai_database_identity())
+        ON CONFLICT (id) DO UPDATE SET fenced = true, "acceptFrom" = EXCLUDED."acceptFrom",
+          "openedFor" = EXCLUDED."openedFor", "callId" = NULL, "expiresAt" = NULL`;
+      let category = await db.category.findFirst({ where: { name: 'Продукты' } });
+      category ??= await db.category.create({
+        data: {
+          name: 'Продукты',
+          nameEn: 'Groceries',
+          nameEs: 'Comestibles',
+          emoji: '',
+          order: 1,
+          products: {
+            create: await Promise.all(
+              (
+                [
+                  ['Яблоко', 'Apple', 'Manzana', 'apple'],
+                  ['Хлеб', 'Bread', 'Pan', 'bread'],
+                  ['Молоко', 'Milk', 'Leche', 'milk'],
+                ] as const
+              ).map(async ([name, nameEn, nameEs, picture]) => ({
+                name,
+                nameEn,
+                nameEs,
+                emoji: '',
+                isGlobal: true,
+                imageUrl: await dataUrl(picture),
+              }))
+            ),
+          },
+        },
+      });
+      await use({ categoryId: category.id });
+    },
+    { scope: 'worker' },
+  ],
+  context: async ({ browser }, use, info) => {
+    const recorded = videos && info.title.startsWith('recorded:');
+    const context = await newContext(browser, recorded ? videos : undefined);
+    await use(context);
+    await context.close();
+  },
+  shopper: async ({ db, shop, context, google }, use) => {
+    Object.assign(google, { answer: 'picture', picture: 'honey', hold: null });
+    // The whole site has one place for a picture call, and the test before may have left its call
+    // running: a press made meanwhile is answered «busy».
+    await expect
+      .poll(async () => {
+        const [place] = await db.$queryRaw<{ callId: string | null }[]>`
+          SELECT "callId" FROM image_ai_call_place WHERE id = 1`;
+        return place?.callId ?? null;
+      }, DRAWN)
+      .toBeNull();
+    await use(await signedIn(db, shop, context));
+  },
+});
+
+async function newContext(browser: Browser, video?: string, serviceWorkers?: 'allow') {
+  const context = await browser.newContext({
+    viewport: { width: 375, height: 812 },
+    screen: { width: 375, height: 812 },
+    isMobile: true,
+    hasTouch: true,
+    baseURL: ON,
+    locale: 'ru',
+    serviceWorkers: serviceWorkers ?? 'block',
+    ...(video && { recordVideo: { dir: video, size: { width: 375, height: 812 } } }),
+  });
+  await context.addCookies([{ name: LOCALE_COOKIE, value: 'ru', url: ON }]);
+  // Nothing outside this machine.
+  await context.route(
+    (url) =>
+      ![ON, OFF, ADMIN_ONLY, OTHER_VALUE].includes(url.origin) && url.protocol.startsWith('http'),
+    (route) => route.abort()
+  );
+  return context;
+}
+
+async function signIn(context: BrowserContext, email: string) {
+  // From an address of their own, as people do: the sign-ins of one address are limited.
+  const digits = randomUUID().replace(/\D/g, '1');
+  const headers = { 'x-forwarded-for': `198.18.${+digits.slice(0, 2)}.${+digits.slice(2, 4)}` };
+  const { csrfToken } = await (await context.request.get('/api/auth/csrf')).json();
+  const answer = await context.request.post('/api/auth/callback/credentials', {
+    form: { csrfToken, email, password: PASSWORD, json: 'true' },
+    headers,
+  });
+  expect(answer.ok()).toBe(true);
+}
+
+async function signedIn(
+  db: PrismaClient,
+  shop: Shop,
+  context: BrowserContext,
+  role: 'USER' | 'ADMIN' = 'USER'
+): Promise<Person> {
+  const person = await createPerson(db, 'Анна');
+  if (role === 'ADMIN') await db.user.update({ where: { id: person.id }, data: { role } });
+  const list = await db.list.create({ data: { userId: person.id, name: 'Дом', isActive: true } });
+  await signIn(context, person.email);
+  return {
+    id: person.id,
+    email: person.email,
+    listId: list.id,
+    address: `/categories/${shop.categoryId}/products?listId=${list.id}`,
+  };
+}
+
+/** A wait that the test ends. */
+function held(google: Google) {
+  let release = () => {};
+  google.hold = new Promise<void>((resolve) => {
+    release = () => {
+      google.hold = null;
+      resolve();
+    };
+  });
+  return release;
+}
+
+const dialog = (page: Page) => page.getByRole('dialog');
+const button = (scope: Page | Locator, name: string | RegExp) =>
+  scope.getByRole('button', { name, exact: typeof name === 'string' });
+const nameField = (page: Page, t = ru) =>
+  dialog(page).getByRole('textbox', { name: t.catalog.personalPicture.nameLabel, exact: true });
+const resultName = (page: Page, t = ru) =>
+  dialog(page).getByRole('textbox', {
+    name: t.catalog.personalPicture.resultNameLabel,
+    exact: true,
+  });
+const picture = (page: Page) => dialog(page).locator('img[src*="/api/personal-emoji/"]');
+
+async function openWindow(page: Page, t = ru) {
+  // The page is mounted again when the session is known, which closes a window opened before.
+  await expect(button(page, t.nav.logout)).toBeVisible();
+  await button(page, new RegExp(`${t.catalog.products.addOwn}$`)).click();
+  await expect(dialog(page)).toBeVisible();
+}
+async function openPictures(page: Page, t = ru, entry = t.catalog.personalPicture.entry) {
+  await openWindow(page, t);
+  await button(dialog(page), entry).click();
+}
+async function createByName(page: Page, name: string, t = ru) {
+  await nameField(page, t).fill(name);
+  await button(dialog(page), t.catalog.personalPicture.create).click();
+}
+/** The server takes seconds to make the stored picture, more on a cold start. */
+const DRAWN = { timeout: 60_000 };
+const loaded = (image: Locator) =>
+  expect
+    .poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth))
+    .toBeGreaterThan(0);
+const drawnResult = (page: Page) => expect(picture(page)).toBeVisible(DRAWN);
+
+async function shoot(page: Page, name: string) {
+  if (!shots) return;
+  mkdirSync(shots, { recursive: true });
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: path.join(shots, `${name}.png`), animations: 'disabled' });
+}
+
+/** Nothing of the window goes sideways, and every control of it is as large as a finger. */
+async function expectFits(page: Page, state: string) {
+  const bad = await page.evaluate(() => {
+    const found: string[] = [];
+    const root = document.documentElement;
+    if (root.scrollWidth > root.clientWidth) found.push('the page scrolls sideways');
+    const window_ = document.querySelector('[role="dialog"]')!;
+    const edge = window_.getBoundingClientRect();
+    for (const element of [window_, ...window_.querySelectorAll('*')]) {
+      if (element.closest('.sr-only, [hidden]')) continue;
+      const box = element.getBoundingClientRect();
+      if (!box.width || !box.height) continue;
+      const name = `${element.tagName} ${element.textContent?.slice(0, 30)}`;
+      if (box.right > edge.right + 1 || box.left < edge.left - 1) found.push(`outside: ${name}`);
+      const style = getComputedStyle(element);
+      const clips =
+        style.overflowX !== 'visible' && !['INPUT', 'TEXTAREA'].includes(element.tagName);
+      if (clips && element.scrollWidth > element.clientWidth + 1) found.push(`cut: ${name}`);
+      if (element.matches('button, input:not([type="file"]), textarea') && box.height < 43.5) {
+        found.push(`small (${Math.round(box.height)}px): ${name}`);
+      }
+    }
+    return found;
+  });
+  expect(bad, state).toEqual([]);
+}
+
+/** The main button can be reached and nothing covers it. */
+async function expectReachable(page: Page, control: Locator, state: string) {
+  // Scrolled again on every try: the window may still be moving into its place.
+  await expect(async () => {
+    await control.scrollIntoViewIfNeeded();
+    await expect(control, state).toBeInViewport({ ratio: 1, timeout: 500 });
+  }).toPass({ timeout: 15_000 });
+  const covered = await control.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    return !element.contains(top);
+  });
+  expect(covered, state).toBe(false);
+}
+
+const textSize = (page: Page, percent: number) =>
+  page.evaluate((size) => {
+    document.documentElement.style.fontSize = size;
+  }, `${percent}%`);
+
+test('recorded: a picture by a name, closed during the wait, saved and seen', async ({
+  page,
+  db,
+  google,
+  shopper,
+}) => {
+  await page.goto(shopper.address);
+  await openWindow(page);
+  await expect(button(dialog(page), words.entry)).toBeVisible();
+  await shoot(page, 'ru-375-100-01-window');
+  await button(dialog(page), words.entry).click();
+  await nameField(page).fill('Мёд акациевый');
+  await expect(
+    dialog(page).getByText(words.attemptsLeft.replace('{left}', '3').replace('{limit}', '3'))
+  ).toBeVisible();
+  await expect(picture(page)).toHaveCount(0);
+  expect(google.asked).toBe(0);
+  await shoot(page, 'ru-375-100-02-form-name');
+
+  const release = held(google);
+  const before = google.asked;
+  await button(dialog(page), words.create).click();
+  await expect(dialog(page).getByText(words.drawingClose)).toBeVisible();
+  await expect(nameField(page)).toHaveAttribute('readonly', '');
+  await shoot(page, 'ru-375-100-03-drawing');
+  await button(dialog(page), ru.common.close).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await openWindow(page);
+  await expect(button(dialog(page), words.entryRunning)).toBeVisible();
+  await shoot(page, 'ru-375-100-04-window-drawing');
+  release();
+  await button(dialog(page), words.entryDraft).click(DRAWN);
+  await loaded(picture(page));
+  await expect(resultName(page)).toHaveValue('Мёд акациевый');
+  expect(google.asked - before).toBe(1);
+  await shoot(page, 'ru-375-100-05-result');
+
+  await button(dialog(page), words.save).click();
+  await expect(
+    dialog(page).getByText(words.saved.replace('{name}', 'Мёд акациевый'))
+  ).toBeVisible();
+  await shoot(page, 'ru-375-100-06-saved');
+  await button(dialog(page), words.addToList).click();
+  await expect(dialog(page).getByRole('link', { name: ru.catalog.search.openList })).toBeVisible();
+  await shoot(page, 'ru-375-100-07-added');
+  await button(dialog(page), words.done).click();
+  await expect(dialog(page)).toHaveCount(0);
+
+  const [product, ...more] = await db.product.findMany({ where: { createdById: shopper.id } });
+  expect(more).toEqual([]);
+  expect(product.isGlobal).toBe(false);
+  const card = page.locator(`[data-product-id="${product.id}"]`);
+  await expect(card.locator(`img[src*="${product.imageUrl}"]`)).toBeVisible();
+  await loaded(card.locator('img'));
+  await shoot(page, 'ru-375-100-08-category');
+
+  await card.locator('..').getByTitle(ru.catalog.shared.addFavorite).click();
+  await expect.poll(() => db.favorite.count({ where: { userId: shopper.id } })).toBe(1);
+  await page.goto('/categories/favorites');
+  await loaded(page.locator(`img[src*="${product.imageUrl}"]`));
+  await shoot(page, 'ru-375-100-09-favorites');
+  await page.goto(`/lists/${shopper.listId}`);
+  await loaded(page.locator(`img[src*="${product.imageUrl}"]`).first());
+  await shoot(page, 'ru-375-100-10-list');
+});
+
+/** A draft that is saved through the screen, for the tests of who may see it. */
+async function savePicture(page: Page, db: PrismaClient, person: Person, name: string) {
+  await page.goto(person.address);
+  await openPictures(page);
+  await createByName(page, name);
+  await drawnResult(page);
+  await button(dialog(page), words.save).click();
+  await expect(dialog(page).getByText(words.saved.replace('{name}', name))).toBeVisible();
+  return db.product.findFirstOrThrow({ where: { createdById: person.id, name } });
+}
+
+test('a picture is given to its owner only and is kept by no cache', async ({
+  browser,
+  page,
+  db,
+  shop,
+  shopper,
+}) => {
+  const product = await savePicture(page, db, shopper, 'Мёд липовый');
+  const address = product.imageUrl!;
+  const token = address.split('/').at(-1)!;
+  const favorite = await db.favorite.create({
+    data: { userId: shopper.id, productId: product.id },
+  });
+  expect(favorite.productId).toBe(product.id);
+
+  const owned = await page.context().request.get(address);
+  expect(owned.status()).toBe(200);
+  expect(owned.headers()['content-type']).toBe('image/webp');
+  expect(owned.headers()['cache-control']).toBe('private, no-store');
+  expect((await owned.body()).length).toBeGreaterThan(100);
+
+  const answers = (context: BrowserContext) =>
+    Promise.all(
+      [
+        `/api/products?categoryId=${shop.categoryId}`,
+        `/api/search?q=${encodeURIComponent('Мёд липовый')}&locale=ru`,
+        '/api/favorites',
+        '/api/account/export',
+        `/categories/${shop.categoryId}/products`,
+      ].map(async (url) => (await context.request.get(url)).text())
+    );
+  // The owner is told the address, so the requests below would show it to the others.
+  expect((await answers(page.context())).join('')).toContain(token);
+
+  const other = await newContext(browser);
+  await signedIn(db, shop, other);
+  const admin = await newContext(browser);
+  await signedIn(db, shop, admin, 'ADMIN');
+  const guest = await newContext(browser);
+  expect((await guest.request.post('/api/auth/guest')).ok()).toBe(true);
+  const nobody = await newContext(browser);
+  for (const [who, context] of Object.entries({ other, admin, guest, nobody })) {
+    const refused = await context.request.get(address);
+    expect(refused.status(), who).toBe(404);
+    expect((await refused.body()).length, who).toBe(0);
+    expect((await answers(context)).join(''), who).not.toContain(token);
+  }
+  for (const context of [page.context(), other, nobody]) {
+    const optimized = await context.request.get(
+      `/_next/image?url=${encodeURIComponent(address)}&w=64&q=75`
+    );
+    expect(optimized.status()).toBeGreaterThanOrEqual(400);
+  }
+  await Promise.all([other, admin, guest, nobody].map((context) => context.close()));
+
+  // With the service worker that the site installs.
+  const phone = await newContext(browser, undefined, 'allow');
+  await signIn(phone, shopper.email);
+  const tab = await phone.newPage();
+  tab.on('console', (message) => console.log(message.text()));
+  await tab.goto(shopper.address);
+  // The site registers it on `load`, which may have passed before the page was hydrated, so the
+  // test registers the same file itself.
+  await tab.evaluate(async () => {
+    console.log('REGISTERED BY SITE', (await navigator.serviceWorker.getRegistrations()).length);
+    await navigator.serviceWorker.register('/sw.js');
+    await navigator.serviceWorker.ready;
+  });
+  await tab.reload();
+  await loaded(tab.locator(`img[src*="${address}"]`));
+  const cached = await tab.evaluate(async () => {
+    const urls: string[] = [];
+    for (const key of await caches.keys()) {
+      for (const request of await (await caches.open(key)).keys()) urls.push(request.url);
+    }
+    return urls;
+  });
+  expect(cached.length).toBeGreaterThan(0);
+  expect(cached.filter((url) => url.includes('personal-emoji'))).toEqual([]);
+  await expect(tab.locator(`img[src*="/_next/image"][src*="personal-emoji"]`)).toHaveCount(0);
+  await phone.close();
+});
+
+test('the switch stops new pictures only', async ({ browser, page, db, shop, shopper }) => {
+  await savePicture(page, db, shopper, 'Мёд гречишный');
+  await page.goto(shopper.address);
+  await openPictures(page);
+  await createByName(page, 'Мёд цветочный');
+  await drawnResult(page);
+  await expect(resultName(page)).toHaveValue('Мёд цветочный');
+
+  // The same person on the servers where the switch is absent.
+  await page.goto(`${OFF}${shopper.address}`);
+  await loaded(page.locator('img[src*="/api/personal-emoji/"]').first());
+  await openPictures(page, ru, words.entryDraft);
+  await expect(button(dialog(page), words.another)).toHaveCount(0);
+  await expect(button(dialog(page), words.change)).toHaveCount(0);
+  await loaded(picture(page));
+  await shoot(page, 'ru-375-100-30-switch-off-draft');
+  await button(dialog(page), words.save).click();
+  await expect(
+    dialog(page).getByText(words.saved.replace('{name}', 'Мёд цветочный'))
+  ).toBeVisible();
+  await button(dialog(page), words.done).click();
+  await openWindow(page);
+  await expect(dialog(page).getByRole('button', { name: words.entry })).toHaveCount(0);
+  await expect(dialog(page).getByRole('button', { name: words.entryDraft })).toHaveCount(0);
+  await shoot(page, 'ru-375-100-31-switch-off-window');
+
+  const admin = await newContext(browser);
+  const boss = await signedIn(db, shop, admin, 'ADMIN');
+  const seen = async (context: BrowserContext, origin: string, person: Person) => {
+    const tab = await context.newPage();
+    const asked = tab.waitForResponse((response) => response.url().endsWith('/api/personal-emoji'));
+    await tab.goto(`${origin}${person.address}`);
+    await openWindow(tab);
+    const { enabled } = await (await asked).json();
+    await expect(dialog(tab).getByRole('button', { name: words.entry })).toHaveCount(
+      enabled ? 1 : 0
+    );
+    await tab.close();
+    return enabled;
+  };
+  expect(await seen(page.context(), ADMIN_ONLY, shopper)).toBe(false);
+  expect(await seen(admin, ADMIN_ONLY, boss)).toBe(true);
+  expect(await seen(page.context(), OTHER_VALUE, shopper)).toBe(false);
+  expect(await seen(admin, OTHER_VALUE, boss)).toBe(false);
+  expect(await seen(admin, OFF, boss)).toBe(false);
+  expect(await seen(page.context(), ON, shopper)).toBe(true);
+  await admin.close();
+});
+
+test('a photo is reduced in the browser and nothing but the request gets it', async ({
+  page,
+  db,
+  google,
+  shopper,
+}) => {
+  // As a phone held upright stores it: the pixels lie on their side and EXIF turns them.
+  const photo = await sharp(pictureFile('zucchini'))
+    .flatten({ background: '#ffffff' })
+    .resize(2000, 1500, { fit: 'contain', background: '#ffffff' })
+    .jpeg()
+    .withMetadata({ orientation: 6 })
+    .toBuffer();
+  await page.addInitScript(() => {
+    const original = window.fetch;
+    window.fetch = async (input, init) => {
+      const file = init?.body instanceof FormData ? init.body.get('photo') : null;
+      if (file instanceof File) {
+        const { width, height } = await createImageBitmap(file, { imageOrientation: 'none' });
+        const text = await file.text();
+        Object.assign(window, {
+          sent: {
+            width,
+            height,
+            size: file.size,
+            type: file.type,
+            name: file.name,
+            exif: text.includes('Exif'),
+          },
+        });
+      }
+      return original(input, init);
+    };
+  });
+  const tracked: string[] = [];
+  page.on('request', (request) => tracked.push(request.url()));
+  await page.goto(shopper.address);
+  await openPictures(page);
+  await button(dialog(page), words.byPhoto).click();
+  await expect(dialog(page).getByText(/ClickMoji не хранит фото/)).toBeVisible();
+  await shoot(page, 'ru-375-100-11-form-photo-empty');
+  await page.getByTestId('personal-photo-file').setInputFiles({
+    name: 'IMG_secret_name.jpg',
+    mimeType: 'image/jpeg',
+    buffer: photo,
+  });
+  await expect(dialog(page).getByRole('img', { name: words.photoAlt })).toBeVisible();
+  await dialog(page).getByLabel(words.hintLabel).fill('секретная подсказка');
+  await shoot(page, 'ru-375-100-12-form-photo-chosen');
+  const before = google.asked;
+  const seen = google.photos.length;
+  google.picture = 'zucchini';
+  await button(dialog(page), words.create).click();
+  await expect(resultName(page)).toHaveValue('', DRAWN);
+  expect(google.asked - before).toBe(1);
+  const sent = await page.evaluate(() => (window as unknown as { sent: object }).sent);
+  expect(sent).toMatchObject({
+    width: 768,
+    height: 1024,
+    type: 'image/jpeg',
+    name: 'photo.jpg',
+    exif: false,
+  });
+  expect((sent as { size: number }).size).toBeLessThan(900_000);
+  const arrived = await sharp(google.photos[seen]).metadata();
+  expect([arrived.width, arrived.height]).toEqual([768, 1024]);
+  await expect(button(dialog(page), words.save)).toBeDisabled();
+  await expect(dialog(page).getByText(words.nameNeeded)).toBeVisible();
+  await shoot(page, 'ru-375-100-13-result-photo');
+
+  const kept = await page.evaluate(() =>
+    JSON.stringify([{ ...localStorage }, { ...sessionStorage }])
+  );
+  expect(kept).not.toContain('секретная');
+  expect(kept).not.toContain('IMG_secret');
+  expect(tracked.join(' ')).not.toContain('IMG_secret');
+  const posts = tracked.filter((url) => new URL(url).pathname.startsWith('/api/funnel'));
+  expect(posts).toEqual([]);
+
+  // Another variant is the same photo again, as a new press.
+  google.picture = 'honey';
+  await button(dialog(page), words.another).click();
+  await loaded(picture(page));
+  await expect.poll(() => google.asked - before).toBe(2);
+  await resultName(page).fill('Кабачок');
+  await button(dialog(page), words.save).click();
+  await expect(dialog(page).getByText(words.saved.replace('{name}', 'Кабачок'))).toBeVisible();
+  expect(await db.personalEmojiAttempt.count({ where: { userId: shopper.id } })).toBe(2);
+});
+
+test('lost answers of a press and of a save make one payment and one product', async ({
+  page,
+  db,
+  google,
+  shopper,
+}) => {
+  await page.goto(shopper.address);
+  await openPictures(page);
+  const before = google.asked;
+  let cut = 0;
+  await page.route('**/api/personal-emoji', async (route) => {
+    if (route.request().method() !== 'POST' || cut) return route.fallback();
+    cut += 1;
+    // The server does all of its work; only the answer is lost.
+    await route.fetch();
+    await route.abort('connectionreset');
+  });
+  await createByName(page, 'Мёд горный');
+  await drawnResult(page);
+  await loaded(picture(page));
+  expect(cut).toBe(1);
+  expect(google.asked - before).toBe(1);
+
+  let lostSaves = 0;
+  await page.route('**/api/personal-emoji/save', async (route) => {
+    if (lostSaves >= 2) return route.fallback();
+    lostSaves += 1;
+    await route.fetch();
+    await route.abort('connectionreset');
+  });
+  await button(dialog(page), words.save).click();
+  await expect(dialog(page).getByText(words.errors.save_unconfirmed)).toBeVisible();
+  await shoot(page, 'ru-375-100-22-save-unconfirmed');
+  await button(dialog(page), words.save).click();
+  await expect(dialog(page).getByText(words.saved.replace('{name}', 'Мёд горный'))).toBeVisible();
+  expect(await db.product.count({ where: { createdById: shopper.id } })).toBe(1);
+});
+
+test('a sign-out in another tab leaves nothing for the next account', async ({
+  page,
+  db,
+  google,
+  shop,
+  shopper,
+}) => {
+  await page.goto(shopper.address);
+  await openPictures(page);
+  await button(dialog(page), words.byPhoto).click();
+  await page.getByTestId('personal-photo-file').setInputFiles({
+    name: 'a.jpg',
+    mimeType: 'image/jpeg',
+    buffer: await sharp(pictureFile('honey')).flatten({ background: '#fff' }).jpeg().toBuffer(),
+  });
+  const release = held(google);
+  await button(dialog(page), words.create).click();
+  await expect(dialog(page).getByText(words.drawingClose)).toBeVisible();
+
+  const other = await page.context().newPage();
+  await other.goto('/categories');
+  await other.getByRole('button', { name: ru.nav.logout }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  release();
+
+  const next = await signedIn(db, shop, page.context());
+  await page.goto(next.address);
+  await openWindow(page);
+  await expect(button(dialog(page), words.entry)).toBeVisible();
+  await expect(dialog(page).getByRole('button', { name: words.entryDraft })).toHaveCount(0);
+  await button(dialog(page), words.entry).click();
+  await button(dialog(page), words.byPhoto).click();
+  await expect(dialog(page).getByRole('img', { name: words.photoAlt })).toHaveCount(0);
+  await other.close();
+});
+
+const LONG_NAME =
+  'Домашнее сверхдлинноеназваниевареньяизайвысимбирёмикорицей по рецепту бабушки из деревни у речки, большая банка на зиму.';
+
+for (const [locale, width] of (['ru', 'en', 'es'] as const).flatMap((locale) =>
+  [320, 375, 430].map((width) => [locale, width] as const)
+)) {
+  test(`every state fits: ${locale} at ${width} px, text 100 % and 200 %`, async ({
+    page,
+    context,
+    google,
+    shopper,
+  }) => {
+    const t = ALL[locale];
+    const w = t.catalog.personalPicture;
+    await context.addCookies([{ name: LOCALE_COOKIE, value: locale, url: ON }]);
+    await page.setViewportSize({ width, height: 812 });
+    await page.goto(shopper.address);
+    expect(LONG_NAME.length).toBe(120);
+    // Main screens for EN and ES and for 320 and 430; every state for RU at 375.
+    const all = locale === 'ru' && width === 375;
+    const main = all || width === 375 || locale === 'ru';
+    const check = async (state: string, control: Locator, photographed = main) => {
+      for (const percent of [100, 200]) {
+        await textSize(page, percent);
+        const label = `${locale}-${width}-${percent}-${state}`;
+        // Before the checks, so that a failed one leaves the picture of what was wrong.
+        if (photographed) await shoot(page, label);
+        await expectFits(page, label);
+        await expectReachable(page, control, label);
+        // A phone with its keyboard open.
+        await page.setViewportSize({ width, height: 440 });
+        await expectReachable(page, control, `${label}, keyboard`);
+        await page.setViewportSize({ width, height: 812 });
+      }
+      await textSize(page, 100);
+    };
+    const create = button(dialog(page), w.create);
+    const save = button(dialog(page), w.save);
+
+    await openWindow(page, t);
+    await check('40-entry', button(dialog(page), w.entry));
+    await button(dialog(page), w.entry).click();
+    await nameField(page, t).fill(LONG_NAME);
+    await check('41-form-name', create);
+    await button(dialog(page), w.byPhoto).click();
+    await page.getByTestId('personal-photo-file').setInputFiles({
+      name: 'a.jpg',
+      mimeType: 'image/jpeg',
+      buffer: await sharp(pictureFile('honey')).flatten({ background: '#fff' }).jpeg().toBuffer(),
+    });
+    await expect(dialog(page).getByRole('img', { name: w.photoAlt })).toBeVisible();
+    await check('42-form-photo', create);
+    await button(dialog(page), w.byName).click();
+
+    // An exact card stops the press before any payment.
+    const before = google.asked;
+    await nameField(page, t).fill(
+      locale === 'ru' ? 'Яблоко' : locale === 'es' ? 'Manzana' : 'Apple'
+    );
+    await create.click();
+    await expect(dialog(page).getByRole('alert')).toContainText(t.api.personalEmoji.exactCard);
+    await check('43-exact-card', create);
+    expect(google.asked).toBe(before);
+
+    await nameField(page, t).fill(LONG_NAME);
+    const release = held(google);
+    await create.click();
+    await expect(dialog(page).getByText(w.drawingClose)).toBeVisible();
+    await check('44-drawing', button(dialog(page), w.back), all);
+    release();
+    await expect(save).toBeEnabled(DRAWN);
+    await loaded(picture(page));
+    await check('45-result', save);
+
+    // A refusal keeps the draft and says that it was counted.
+    google.answer = 'blocked';
+    await button(dialog(page), w.another).click();
+    await expect(dialog(page).getByRole('alert')).toHaveText(
+      `${t.api.personalEmoji.refusedByRules} ${t.api.personalEmoji.counted}`
+    );
+    await check('46-refused', save);
+    google.answer = 'empty';
+    await button(dialog(page), w.another).click();
+    await expect(dialog(page).getByRole('alert')).toHaveText(
+      `${t.api.personalEmoji.noPicture} ${t.api.personalEmoji.counted}`
+    );
+    // The third attempt was the last one of this person.
+    await expect(button(dialog(page), w.another)).toBeDisabled();
+    await expect(resultName(page, t)).toHaveValue(LONG_NAME);
+    await check('47-used-up', save);
+  });
+}
+
+test('states that need an answer the server rarely gives', async ({ page, google, shopper }) => {
+  test.setTimeout(240_000);
+  await page.goto(shopper.address);
+  await openPictures(page);
+  const refuse = (status: number, code: string, more: object = {}) =>
+    page.route(
+      '**/api/personal-emoji',
+      (route) =>
+        route.request().method() === 'POST'
+          ? route.fulfill({ status, json: { code, error: code, ...more } })
+          : route.fallback(),
+      { times: 1 }
+    );
+  const state = async (name: string, text: string) => {
+    await expect(dialog(page)).toContainText(text);
+    for (const percent of [100, 200]) {
+      await textSize(page, percent);
+      await expectFits(page, name);
+      await dialog(page).getByText(text).first().scrollIntoViewIfNeeded();
+      await shoot(page, `ru-375-${percent}-${name}`);
+    }
+    await textSize(page, 100);
+  };
+  await nameField(page).fill('Мёд');
+  await refuse(503, 'ai_busy');
+  await button(dialog(page), words.create).click();
+  await state('14-busy', ru.api.aiQuota.busy);
+  await refuse(503, 'personal_google_unavailable', { counted: true });
+  await button(dialog(page), words.create).click();
+  await state('15-google-unavailable', ru.api.personalEmoji.googleUnavailable);
+  await refuse(429, 'ai_day_used_up');
+  await button(dialog(page), words.create).click();
+  await state('16-day-used-up', ru.api.aiQuota.exhausted);
+  await refuse(503, 'ai_month_used_up');
+  await button(dialog(page), words.create).click();
+  await state('17-month-used-up', ru.api.aiQuota.monthlyUsedUp.split('{')[0]);
+  await page.getByTestId('personal-photo-file').count();
+  await button(dialog(page), words.byPhoto).click();
+  await page.getByTestId('personal-photo-file').setInputFiles({
+    name: 'a.heic',
+    mimeType: 'image/heic',
+    buffer: Buffer.from('....ftypheic....'),
+  });
+  await state('18-heic', ru.account.avatar.photoIssue.PHOTO_TYPE);
+  await button(dialog(page), words.byName).click();
+
+  await page.route('**/api/personal-emoji', (route) =>
+    route.request().method() === 'POST' ? route.abort('connectionreset') : route.fallback()
+  );
+  await page.route('**/api/personal-emoji/outcome', (route) => route.abort('connectionreset'));
+  await button(dialog(page), words.create).click();
+  await state('19-checking', words.checking);
+  await expect(button(dialog(page), words.check)).toBeVisible({ timeout: 30_000 });
+  await state('20-unknown', words.unknownOutcome);
+  await page.unroute('**/api/personal-emoji/outcome');
+  await button(dialog(page), words.check).click();
+  await state('21-not-received', words.errors.not_received);
+  await page.unroute('**/api/personal-emoji');
+
+  await button(dialog(page), words.create).click();
+  await drawnResult(page);
+  await resultName(page).fill('Яблоко зелёное');
+  await button(dialog(page), words.save).click();
+  await state('23-similar-cards', ru.api.products.choiceRequired);
+  await resultName(page).fill('Яблоко');
+  await button(dialog(page), words.save).click();
+  await state('24-exact-on-save', ru.api.personalEmoji.exactCard);
+
+  await page.route('**/api/personal-emoji/save', (route) =>
+    route.fulfill({ status: 409, json: { code: 'personal_draft_expired', error: 'x' } })
+  );
+  await page.route(
+    '**/api/personal-emoji',
+    (route) =>
+      route.fulfill({ json: { enabled: true, draft: null, attempts: null, usedUp: null } }),
+    { times: 1 }
+  );
+  await button(dialog(page), words.save).click();
+  await state('25-draft-expired', ru.api.personalEmoji.draftExpired);
+  await page.unroute('**/api/personal-emoji/save');
+  await page.route('**/api/personal-emoji', (route) =>
+    route.request().method() === 'POST'
+      ? route.fulfill({ status: 401, json: { error: 'x' } })
+      : route.fallback()
+  );
+  await nameField(page).fill('Мёд');
+  await button(dialog(page), words.create).click();
+  await state('26-signed-out', words.errors.signed_out);
+  expect(google.asked).toBeGreaterThan(0);
+});
+
+test('the keyboard reaches every control and the focus goes back', async ({ page, shopper }) => {
+  await page.goto(shopper.address);
+  const add = button(page, new RegExp(`${ru.catalog.products.addOwn}$`));
+  await add.focus();
+  await page.keyboard.press('Enter');
+  const entry = button(dialog(page), words.entry);
+  await entry.focus();
+  await page.keyboard.press('Enter');
+  const inside = () => page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'));
+  await expect.poll(inside).toBe(true);
+  for (let step = 0; step < 8; step += 1) {
+    await page.keyboard.press('Tab');
+    expect(await inside()).toBe(true);
+  }
+  await nameField(page).focus();
+  await page.keyboard.type('Мёд клеверный');
+  await page.keyboard.press('Enter');
+  await drawnResult(page);
+  await expect.poll(inside).toBe(true);
+  await resultName(page).focus();
+  await page.keyboard.press('Enter');
+  await expect(
+    dialog(page).getByText(words.saved.replace('{name}', 'Мёд клеверный'))
+  ).toBeVisible();
+  await expect.poll(inside).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(add).toBeFocused();
+
+  // Back from the pictures, the focus is on the way into them.
+  await page.keyboard.press('Enter');
+  await button(dialog(page), words.entry).click();
+  await button(dialog(page), words.back).click();
+  await expect(button(dialog(page), words.entry)).toBeFocused();
+});

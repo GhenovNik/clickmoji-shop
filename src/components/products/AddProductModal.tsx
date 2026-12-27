@@ -56,6 +56,11 @@ export default function AddProductModal({
   const [kind, setKind] = useState<'product' | 'variant'>('product');
   // The screens of the person's own picture (AGE-2098) take the place of the form in this window.
   const [picture, setPicture] = useState(false);
+  // Whether this window shows anything of them, the way into them included. Without it the window
+  // is laid out as it always was.
+  const pictureOffered = usePersonalPicture(
+    (state) => !!(state.press || state.infoFailed || state.info?.enabled || state.info?.draft)
+  );
   const savingPicture = usePersonalPicture((state) => state.saving);
   const [productName, setProductName] = useState('');
   const [busy, setBusy] = useState<'draft' | 'create' | 'add' | null>(null);
@@ -301,7 +306,10 @@ export default function AddProductModal({
       label={t('addProduct.title')}
       onClose={handleClose}
       closeDisabled={!!busy || savingPicture}
-      className={cn('max-w-md', (onPickParent || picture) && 'modal-panel-large-text')}
+      className={cn(
+        'max-w-md',
+        (onPickParent || picture || pictureOffered) && 'modal-panel-large-text'
+      )}
     >
       <div className="modal-header @container flex justify-between items-center px-[24px]">
         <h2 className="text-2xl @max-[15rem]:text-base font-bold text-gray-900">
