@@ -10,7 +10,13 @@ import { AI_INPUT_LIMITS } from '@/lib/ai-input-validation';
 import { localizedName } from '@/lib/catalog-name';
 import { cardId, type NamedCard, type ProductCard } from '@/lib/product-card';
 import { cn } from '@/lib/utils';
-import { usePersonalPicture, type SavedProduct } from '@/store/personalPicture';
+import {
+  isBlank,
+  repeatsPress,
+  usePersonalPicture,
+  variantOf,
+  type SavedProduct,
+} from '@/store/personalPicture';
 import { ProductCardList } from './ProductCardList';
 import { isUsedUp, usePictureProblemText } from './usePictureProblemText';
 
@@ -136,9 +142,11 @@ export function PersonalPicturePanel({
   const canSave = !!draft && !!name.trim() && !saving && !drawing;
   const attempts = info?.attempts ?? null;
   const exhausted = !!usedUp || attempts?.left === 0;
-  const complete = form.mode === 'text' ? !!form.name.trim() : !!form.photo;
+  const complete = form.mode === 'text' ? !isBlank(form.name) : !!form.photo;
   // Said next to what would send again, only while something can be sent.
   const doubt = outcomeUnknown && !press && enabled && view !== 'saved';
+  // «Another variant» draws the draft, which may be other data than the unknown press had.
+  const anotherRepeats = doubt && repeatsPress(state.retry, variantOf(state, categoryId));
 
   const root = useRef<HTMLFormElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -387,8 +395,8 @@ export function PersonalPicturePanel({
             {enabled && (
               <div className="space-y-1 text-center">
                 {attemptsLine}
-                {/* The warning speaks of the cost instead. */}
-                {!exhausted && !doubt && (
+                {/* Where it repeats the unknown press, the warning speaks of the cost instead. */}
+                {!exhausted && !anotherRepeats && (
                   <p className="text-sm text-gray-600">{t('anotherCost')}</p>
                 )}
               </div>

@@ -165,7 +165,7 @@
     "unknownOutcome": "Aún no se sabe qué pasó con tu imagen. Revisa la conexión y vuelve a comprobar. Comprobar no gasta ningún intento.",
     "check": "Comprobar de nuevo",
     "changeOrRetry": "Cambiar o repetir",
-    "lastUnknown": "No se sabe cómo terminó el último intento. Repetir con el mismo nombre, o la misma foto y pista, en la misma categoría no gastará un segundo intento. Si cambias algo, puede gastarse otro.",
+    "lastUnknown": "No se sabe cómo terminó el último intento. Repetir sin cambios no gastará un segundo intento. Si cambias el nombre, la pista o la categoría, o vuelves a elegir la foto, puede gastarse otro.",
     "ready": "La imagen está lista.",
     "resultAlt": "Imagen nueva",
     "resultNameLabel": "Nombre",

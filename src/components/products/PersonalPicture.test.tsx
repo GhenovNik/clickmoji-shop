@@ -110,10 +110,28 @@ beforeEach(() => {
     })
   );
 });
-afterEach(() => {
+/** Everything a request of a press carried, the bytes of the photo too. */
+const fieldsOf = async (form: FormData) =>
+  JSON.stringify(
+    await Promise.all(
+      [...form.entries()].map(async ([key, value]) => [
+        key,
+        typeof value === 'string' ? value : [...new Uint8Array(await value.arrayBuffer())],
+      ])
+    )
+  );
+afterEach(async () => {
+  // In every test of this file: the server pays an id once, so it never goes out with other fields.
+  const byId = new Map<unknown, Set<string>>();
+  for (const { form } of sent) {
+    if (!form) continue;
+    const id = form.get('id');
+    byId.set(id, (byId.get(id) ?? new Set()).add(await fieldsOf(form)));
+  }
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  for (const [id, bodies] of byId) expect([...bodies], `bodies of the id ${id}`).toHaveLength(1);
 });
 
 const onSuccess = vi.fn();
@@ -580,6 +598,14 @@ describe('a press whose answer was lost', () => {
     expect(warning()).toBeNull();
   });
 
+  it('takes the same words with other blanks for the same words', async () => {
+    posts = [lost, stored()];
+    await turnBack();
+    typeName('  Манговый \u00a0 соус ');
+    await act(async () => tap(ru.create));
+    expect(ids()[1]).toBe(ids()[0]);
+  });
+
   it('gives other words a new id, after the warning', async () => {
     posts = [lost, stored()];
     await turnBack();
@@ -604,6 +630,7 @@ describe('a press whose answer was lost', () => {
     ['another photo', 'other', 'крышка', false],
     ['another hint', null, 'банка', false],
     ['nothing changed', null, 'крышка', true],
+    ['the same hint with other blanks', null, ' \u00a0крышка  ', true],
   ])('by a photo: %s', async (_, chosen, hint, same) => {
     const hintField = () => screen.getByLabelText(ru.hintLabel);
     posts = [lost, stored(draftOf({ source: 'photo', name: '' }))];
@@ -626,6 +653,7 @@ describe('a press whose answer was lost', () => {
       await later(10);
     }
     fireEvent.change(hintField(), { target: { value: hint } });
+    expect(warning()).toBeVisible();
     await act(async () => tap(ru.create));
     expect(ids()[1] === ids()[0]).toBe(same);
   });
@@ -757,6 +785,195 @@ describe('a press whose answer was lost', () => {
     expect(back()).toBeNull();
     expect(button(ru.check)).toBeEnabled();
     expect(button(ru.save)).toBeEnabled();
+  });
+});
+
+// The same words written with other blanks are the same words: the screen shows them as one.
+describe('the same data goes again with the same id', () => {
+  const RAW = ' \u00a0Манговый  \u00a0\n соус  ';
+  const HINT = '  красная \u00a0 крышка ';
+  const NEWER = 'b'.repeat(43);
+  const oldDraft = draftOf({ name: 'Старый соус' });
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+
+  const onDraftScreen = () => {
+    if (!button(ru.change) && button(ru.entryDraft)) tap(ru.entryDraft);
+  };
+  const onForm = () => {
+    if (button(ru.change)) tap(ru.change);
+  };
+  const loseAndGoOn = async () => {
+    outcomes = many(notThere, 3);
+    await patience();
+    tap(ru.changeOrRetry);
+  };
+
+  it('after «Another variant» of a name with two spaces and a look at the form (Poco)', async () => {
+    server.draft = draftOf();
+    posts = [lost, stored()];
+    open();
+    await enter(ru.entryDraft);
+    typeName('Манговый  соус', ru.resultNameLabel);
+    tap(ru.another);
+    await loseAndGoOn();
+    onForm();
+    await act(async () => tap(ru.create));
+    expect(ids()[1]).toBe(ids()[0]);
+    expect(pressed()[1].form!.get('name')).toBe(pressed()[0].form!.get('name'));
+    expect(pressed()[0].form!.get('name')).toBe('Манговый соус');
+  });
+
+  it('counts a name of blanks only as no name', async () => {
+    open();
+    await enter();
+    typeName(' \u00a0 ');
+    expect(button(ru.create)).toBeDisabled();
+    fireEvent.submit(screen.getByRole('button', { name: ru.create }).closest('form')!);
+    await later(1);
+    expect(pressed()).toEqual([]);
+  });
+
+  type From = 'name' | 'photo' | 'another' | 'another, typed' | 'another, photo';
+  const firstPress: Record<From, () => Promise<unknown>> = {
+    name: async () => {
+      server.draft = oldDraft;
+      posts = [lost];
+      const opened = open();
+      await enter(ru.entryDraft);
+      tap(ru.change);
+      typeName(RAW);
+      tap(ru.create);
+      return opened;
+    },
+    photo: async () => {
+      server.draft = oldDraft;
+      posts = [lost];
+      const opened = open();
+      await enter(ru.entryDraft);
+      tap(ru.change);
+      await choosePhoto();
+      fireEvent.change(screen.getByLabelText(ru.hintLabel), { target: { value: HINT } });
+      tap(ru.create);
+      return opened;
+    },
+    another: async () => {
+      server.draft = draftOf({ name: RAW });
+      posts = [lost];
+      const opened = open();
+      await enter(ru.entryDraft);
+      tap(ru.another);
+      return opened;
+    },
+    'another, typed': async () => {
+      server.draft = oldDraft;
+      posts = [lost];
+      const opened = open();
+      await enter(ru.entryDraft);
+      typeName(RAW, ru.resultNameLabel);
+      tap(ru.another);
+      return opened;
+    },
+    'another, photo': async () => {
+      posts = [stored(draftOf({ source: 'photo', name: '' })), lost];
+      const opened = open();
+      await enter();
+      await choosePhoto();
+      fireEvent.change(screen.getByLabelText(ru.hintLabel), { target: { value: HINT } });
+      await act(async () => tap(ru.create));
+      tap(ru.another);
+      return opened;
+    },
+  };
+
+  type Between =
+    | 'nothing'
+    | 'result and form'
+    | 'the window closed'
+    | 'the old draft saved'
+    | 'the tabs'
+    | 'a refused repeat'
+    | 'another draft arrives';
+  const between: Record<Between, (opened: ReturnType<typeof open>) => Promise<unknown>> = {
+    nothing: async () => {},
+    'result and form': async () => {
+      onForm();
+      onDraftScreen();
+      onForm();
+      onDraftScreen();
+    },
+    'the window closed': (opened) => closeAndOpen(opened, 'dairy', ru.entryDraft),
+    'the old draft saved': async (opened) => {
+      onDraftScreen();
+      // A draft from a photo has no name yet.
+      if (!nameField(ru.resultNameLabel).value) typeName('Соус', ru.resultNameLabel);
+      saves = [savedProduct];
+      await act(async () => tap(ru.save));
+      tap(ru.done);
+      await closeAndOpen(opened, 'dairy', ru.entry);
+    },
+    'the tabs': async () => {
+      onForm();
+      const photo = button(ru.byPhoto)!.getAttribute('aria-pressed') === 'true';
+      tap(photo ? ru.byName : ru.byPhoto);
+      tap(photo ? ru.byPhoto : ru.byName);
+    },
+    'a refused repeat': async () => {
+      onForm();
+      posts.unshift(refusal(503, 'ai_busy'));
+      await act(async () => tap(ru.create));
+    },
+    'another draft arrives': async (opened) => {
+      const { source } = server.draft!;
+      server.draft = draftOf({ token: NEWER, name: 'Чужой соус', source });
+      await closeAndOpen(opened, 'dairy', ru.entryDraft);
+      await later(1);
+    },
+  };
+
+  const FROM = Object.keys(firstPress) as From[];
+  const BETWEEN = Object.keys(between) as Between[];
+  const CASES = FROM.flatMap((from) =>
+    BETWEEN.flatMap((step) =>
+      (['Create', 'Another'] as const)
+        // A saved draft has no «Another variant».
+        .filter((via) => via === 'Create' || step !== 'the old draft saved')
+        .map((via) => [from, step, via] as const)
+    )
+  );
+
+  it.each(CASES)('first by %s, then %s, again by %s', async (from, step, via) => {
+    const opened = (await firstPress[from]()) as ReturnType<typeof open>;
+    await loseAndGoOn();
+    const first = pressed().at(-1)!.form!;
+    // What went out is the one writing already, whatever was typed.
+    for (const key of ['name', 'hint']) {
+      const words = first.get(key) as string | null;
+      if (words !== null) expect(words).toBe(words.replace(/\s+/g, ' ').trim());
+    }
+    posts = [stored()];
+    await between[step](opened);
+    const before = pressed().length;
+
+    if (via === 'Create') {
+      onForm();
+      await act(async () => tap(ru.create));
+      expect(await fieldsOf(pressed().at(-1)!.form!)).toBe(await fieldsOf(first));
+      return;
+    }
+    onDraftScreen();
+    // «Another variant» draws the draft on the screen, which is the lost press only if it was one.
+    const repeats = from.startsWith('another') && step !== 'another draft arrives';
+    expect(!!screen.queryByText(ru.anotherCost)).toBe(!repeats);
+    await act(async () => tap(ru.another));
+    if (from === 'another, photo' && step === 'another draft arrives') {
+      // The photo of a draft that came from elsewhere is not here.
+      expect(pressed()).toHaveLength(before);
+      expect(screen.getByText(ru.errors.need_photo)).toBeVisible();
+    } else if (repeats) {
+      expect(await fieldsOf(pressed().at(-1)!.form!)).toBe(await fieldsOf(first));
+    } else {
+      expect(pressed().at(-1)!.form!.get('id')).not.toBe(first.get('id'));
+    }
   });
 });
 

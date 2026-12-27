@@ -120,12 +120,50 @@ let photoRequest = 0;
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const sameData = (a: PressData, b: Omit<PressData, 'id'>) =>
+type Wanted = Omit<PressData, 'id'>;
+
+/** Words with their blanks folded: what the screen shows as the same is sent as the same. */
+const oneLine = (value: string) => value.replace(/\s+/g, ' ').trim();
+export const isBlank = (value: string) => !oneLine(value);
+
+/**
+ * The one writing of what a press sends, applied in `send` only. The server pays an id once and its
+ * digest covers every byte, so the same data has to be the same bytes, from whichever screen it goes.
+ */
+const canonical = ({ form, categoryId, name, hint, photo }: Wanted): Wanted =>
+  form === 'text'
+    ? { form, categoryId, name: oneLine(name), hint: '', photo: null }
+    : { form, categoryId, name: '', hint: oneLine(hint), photo };
+
+/** Both in the canonical writing. */
+const sameData = (a: PressData, b: Wanted) =>
   a.form === b.form &&
   a.categoryId === b.categoryId &&
   a.name === b.name &&
   a.hint === b.hint &&
   a.photo === b.photo;
+
+/** Whether `wanted` is what `sent` carried, so that it would go with its id. */
+export const repeatsPress = (sent: PressData | null, wanted: Wanted | null) =>
+  !!sent && !!wanted && sameData(sent, canonical(wanted));
+
+/** What «Another variant» would send; null without a draft, or without the photo it was made from. */
+export function variantOf(
+  { info, madeFrom, typedName }: Pick<State, 'info' | 'madeFrom' | 'typedName'>,
+  categoryId: string
+): Wanted | null {
+  const draft = info?.draft;
+  if (!draft) return null;
+  if (draft.source === 'text') {
+    const typed = typedName?.token === draft.token ? typedName.value : '';
+    const name = isBlank(typed) ? draft.name : typed;
+    return { form: 'text', categoryId, name, hint: '', photo: null };
+  }
+  const source = madeFrom?.token === draft.token ? madeFrom.data : null;
+  return source?.photo
+    ? { form: 'photo', categoryId, name: '', hint: source.hint, photo: source.photo }
+    : null;
+}
 
 /** The same picture chosen twice is two objects with the same bytes. */
 async function sameBytes(a: Blob, b: Blob) {
@@ -233,10 +271,11 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
     return get().load();
   }
 
-  async function send(wanted: Omit<PressData, 'id'>) {
+  async function send(asWritten: Wanted) {
     // Before the first await, so that a second tap finds the press of the first one.
     if (get().press || get().saving) return;
     const { retry, outcomeUnknown } = get();
+    const wanted = canonical(asWritten);
     const repeated = retry && sameData(retry, wanted) ? retry.id : null;
     const data = { ...wanted, id: repeated ?? crypto.randomUUID() };
     const started = epoch;
@@ -342,37 +381,25 @@ export const usePersonalPicture = create<State & Actions>((set, get) => {
 
     async startPress(categoryId) {
       const { form, preparing } = get();
-      const name = form.name.replace(/\s+/g, ' ').trim();
-      if (preparing || (form.mode === 'text' ? !name : !form.photo)) return;
+      if (preparing || (form.mode === 'text' ? isBlank(form.name) : !form.photo)) return;
       await send(
         form.mode === 'text'
-          ? { form: 'text', categoryId, name, hint: '', photo: null }
-          : { form: 'photo', categoryId, name: '', hint: form.hint.trim(), photo: form.photo!.blob }
+          ? { form: 'text', categoryId, name: form.name, hint: '', photo: null }
+          : { form: 'photo', categoryId, name: '', hint: form.hint, photo: form.photo!.blob }
       );
     },
 
     async another(categoryId) {
-      const { info, madeFrom, typedName, form } = get();
-      const draft = info?.draft;
-      if (!draft) return;
-      const source = madeFrom?.token === draft.token ? madeFrom.data : null;
-      const typed = typedName?.token === draft.token ? typedName.value.trim() : '';
-      if (draft.source === 'text') {
-        const name = typed || draft.name;
-        await send({ form: 'text', categoryId, name, hint: '', photo: null });
-      } else if (source?.photo) {
-        await send({
-          form: 'photo',
-          categoryId,
-          name: '',
-          hint: source.hint,
-          photo: source.photo,
-        });
+      const state = get();
+      if (!state.info?.draft) return;
+      const variant = variantOf(state, categoryId);
+      if (variant) {
+        await send(variant);
       } else {
         // The photo of this draft is not kept anywhere, so it has to be chosen again.
         set({
           editing: true,
-          form: { ...form, mode: 'photo' },
+          form: { ...state.form, mode: 'photo' },
           problem: { code: 'need_photo' },
         });
       }
