@@ -242,7 +242,9 @@ describe('a refresh record belongs to the product it was written for (OCR r2 #7)
 
     expect(upload).not.toHaveBeenCalled();
     expect(result).toMatchObject({ product: 'linked', uploaded: 0 });
-    expect(prisma.product.updateMany.mock.calls[0][0].data).toMatchObject({ imageUrl: OLD });
+    expect(prisma.product.updateMany.mock.calls[0][0].data).toMatchObject({
+      imageUrl: 'https://3kv5vvupx6.ufs.sh/f/old.webp',
+    });
   });
 
   it('does not reuse the picture of a product that was deleted and created again under a new id', async () => {
@@ -275,7 +277,7 @@ describe('a refresh record belongs to the product it was written for (OCR r2 #7)
     expect(upload).not.toHaveBeenCalled();
     expect(result).toMatchObject({ product: 'linked', uploaded: 0 });
     expect(lib.rows.get(REF)).toMatchObject({
-      imageUrl: OLD,
+      imageUrl: 'https://3kv5vvupx6.ufs.sh/f/old.webp',
       tags: [CATEGORY_TAG, 'product:p1'],
     });
   });
@@ -301,6 +303,11 @@ describe('a refresh record belongs to the product it was written for (OCR r2 #7)
     const row = { name: 'Кефир', tags: [CATEGORY_TAG], imageUrl: OLD };
     const shown = new Set([OLD]);
     expect(adoptableLibraryItem(row, refreshCell(), 'p1', shown)).toBe(true);
+    const migrated = 'https://3kv5vvupx6.ufs.sh/f/old.webp';
+    expect(adoptableLibraryItem(row, refreshCell(), 'p1', new Set([migrated]))).toBe(true);
+    expect(adoptableLibraryItem({ ...row, imageUrl: migrated }, refreshCell(), 'p1', shown)).toBe(
+      true
+    );
     expect(adoptableLibraryItem(row, refreshCell(), undefined, shown)).toBe(false);
     expect(adoptableLibraryItem({ ...row, name: 'Груша' }, refreshCell(), 'p1', shown)).toBe(false);
     expect(

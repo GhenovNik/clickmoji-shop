@@ -9,9 +9,9 @@ import {
   pictureEditOf,
 } from './picture-storage';
 
-const EN = 'https://utfs.io/f/kefir-en.webp';
-const RU = 'https://utfs.io/f/kefir-ru.webp';
-const ES = 'https://utfs.io/f/kefir-es.webp';
+const EN = 'https://3kv5vvupx6.ufs.sh/f/kefir-en.webp';
+const RU = 'https://3kv5vvupx6.ufs.sh/f/kefir-ru.webp';
+const ES = 'https://3kv5vvupx6.ufs.sh/f/kefir-es.webp';
 
 describe('localizedImagesForStorage', () => {
   it.each([
@@ -38,7 +38,7 @@ describe('mergeLocalizedImages', () => {
   it('sets the languages the edit names and removes the ones it nulls', () => {
     expect(mergeLocalizedImages({ en: EN, ru: RU }, { ru: 'https://utfs.io/f/new.webp' })).toEqual({
       en: EN,
-      ru: 'https://utfs.io/f/new.webp',
+      ru: 'https://3kv5vvupx6.ufs.sh/f/new.webp',
     });
     expect(mergeLocalizedImages({ en: EN, ru: RU }, { en: null })).toEqual({ ru: RU });
     // A blank string is a removal too, never a stored empty address.

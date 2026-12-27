@@ -20,7 +20,7 @@ const fake = vi.hoisted(() => ({
   stored: async (): Promise<unknown> => undefined,
   uploads: 0,
 }));
-const PICTURE = 'https://utfs.io/f/family-jam.webp';
+const PICTURE = 'https://3kv5vvupx6.ufs.sh/f/family-jam.webp';
 vi.mock('@/lib/auth', async () => (await import('@/test/family-harness')).authMock);
 vi.mock('@/lib/auth-security', async (original) =>
   (await import('@/test/family-harness')).rateLimitMock(original as () => Promise<object>)
@@ -43,7 +43,7 @@ vi.mock('uploadthing/server', () => ({
     async uploadFiles() {
       fake.uploads += 1;
       await fake.stored();
-      return { data: { url: PICTURE } };
+      return { data: { ufsUrl: PICTURE } };
     }
   },
 }));

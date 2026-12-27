@@ -91,7 +91,7 @@ vi.mock('uploadthing/server', () => ({
   UTApi: class {
     uploadFiles = async () => {
       doubles.uploadCalls += 1;
-      return { data: { url: 'https://utfs.io/f/generated.webp' }, error: null };
+      return { data: { ufsUrl: 'https://3kv5vvupx6.ufs.sh/f/generated.webp' }, error: null };
     };
   },
 }));

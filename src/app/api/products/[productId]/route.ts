@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
+import { currentPictureUrl } from '@/lib/http-url';
 import { prisma } from '@/lib/prisma';
 import { AI_INPUT_LIMITS } from '@/lib/ai-input-validation';
 import { spanishEdit, validSpanishEdits } from '@/lib/spanish-edit';
@@ -127,7 +128,7 @@ export async function PUT(
             return null;
           mainImageData = {
             isCustom,
-            imageUrl: keepsPersonal ? personal : imageUrl,
+            imageUrl: keepsPersonal ? personal : currentPictureUrl(imageUrl),
             imageTextLocale: imageUrl ? imageTextLocale || null : null,
             // A second editor with the same version must lose even in the same millisecond.
             updatedAt: new Date(Math.max(Date.now(), stored.updatedAt.getTime() + 1)),
@@ -142,7 +143,8 @@ export async function PUT(
           if (changesImage) {
             mainImageData = {
               ...(isCustom !== undefined && { isCustom }),
-              ...(imageUrl !== undefined && !keepsPersonal && { imageUrl }),
+              ...(imageUrl !== undefined &&
+                !keepsPersonal && { imageUrl: currentPictureUrl(imageUrl) }),
             };
           }
         }

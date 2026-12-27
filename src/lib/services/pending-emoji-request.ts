@@ -8,6 +8,7 @@ import {
   rateLimitResponse,
 } from '@/lib/auth-security';
 import { FamilyError } from '@/lib/family/errors';
+import { currentPictureUrl } from '@/lib/http-url';
 import { runImageAiCall } from '@/lib/image-ai-call';
 import { prisma } from '@/lib/prisma';
 import { generateEmojiImage, uploadEmojiImage } from '@/lib/services/emoji-assets';
@@ -118,7 +119,9 @@ export async function changePendingEmoji(
     if (!product) return pendingEmojiFailure(request, 'notFound', 404);
     const waits = async () => (await target.waits?.(productId)) ?? true;
 
-    const { imageUrl } = (await readEmojiPreviews([productId]))[productId] ?? {};
+    // Pre-deploy previews can survive in Redis for eight days.
+    const previewUrl = (await readEmojiPreviews([productId]))[productId]?.imageUrl;
+    const imageUrl = previewUrl && currentPictureUrl(previewUrl);
     if (!(await waits())) return pendingEmojiFailure(request, 'notFound', 404);
     if (action === 'save') {
       if (!imageUrl || !canonicalStoredImageKey(imageUrl))

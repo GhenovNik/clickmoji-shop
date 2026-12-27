@@ -27,6 +27,7 @@ const state = vi.hoisted(() => ({
   queries: [] as Array<{ op: string; args: Record<string, unknown> }>,
 }));
 
+vi.mock('@/lib/auth', () => ({ auth: async () => null }));
 vi.mock('@/lib/auth-guards', () => ({
   requireAdmin: async () => ({ session: { user: { id: 'admin-1', role: 'ADMIN' } } }),
 }));
@@ -41,6 +42,12 @@ vi.mock('uploadthing/server', () => ({
 
 vi.mock('@/lib/prisma', () => ({
   prisma: {
+    product: {
+      create: async ({ data }: { data: Pictures }) => {
+        state.products.set('created', data);
+        return { ...data, variants: [] };
+      },
+    },
     // A transaction that really rolls back: what the work wrote is undone when it throws.
     $transaction: async (work: (tx: unknown) => Promise<unknown>) => {
       const before = new Map([...state.products].map(([id, row]) => [id, { ...row }]));
@@ -112,13 +119,51 @@ beforeEach(() => {
 });
 
 describe('product picture files', () => {
+  it('creates a product with current main, localized and mirror addresses', async () => {
+    const { POST } = await import('./route');
+    const res = await POST(
+      new Request('http://localhost/api/products', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'Яблоко',
+          nameEn: 'Apple',
+          categoryId: 'c',
+          imageUrl: X,
+          localizedImages: { en: 'https://utfs.io/f/en', es: 'https://utfs.io/f/es' },
+        }),
+      })
+    );
+    expect(res.status).toBe(200);
+    expect(state.products.get('created')).toMatchObject({
+      imageUrl: 'https://3kv5vvupx6.ufs.sh/f/legacy-X',
+      imageUrlEn: 'https://3kv5vvupx6.ufs.sh/f/en',
+      localizedImages: {
+        en: 'https://3kv5vvupx6.ufs.sh/f/en',
+        es: 'https://3kv5vvupx6.ufs.sh/f/es',
+      },
+    });
+  });
+
+  it('checks the original baseline but writes the current address on a versioned PUT', async () => {
+    const baseline = { imageUrl: X, imageTextLocale: 'ru', isCustom: true, updatedAt: new Date() };
+    state.products.set('a', baseline);
+    const response = await put('a', {
+      mainImageBaseline: baseline,
+      imageUrl: 'https://utfs.io/f/replaced',
+      imageTextLocale: 'en',
+      isCustom: true,
+    });
+    expect(response.status).toBe(200);
+    expect(state.products.get('a')?.imageUrl).toBe('https://3kv5vvupx6.ufs.sh/f/replaced');
+  });
+
   it('keeps a replaced file that a stale form attaches to another product', async () => {
     // A replaces X; B, from a form opened earlier, saves X as its picture.
     expect((await put('a', { imageUrl: 'https://utfs.io/f/new' })).status).toBe(200);
     expect((await put('b', { imageUrl: X })).status).toBe(200);
 
     expect(state.deleted).toEqual([]);
-    expect(state.products.get('b')?.imageUrl).toBe(X);
+    expect(state.products.get('b')?.imageUrl).toBe('https://3kv5vvupx6.ufs.sh/f/legacy-X');
   });
 
   it('does not delete files when a product loses both pictures', async () => {
@@ -140,9 +185,12 @@ describe('product picture files', () => {
     });
 
     expect(state.products.get('b')).toEqual({
-      imageUrl: X,
-      imageUrlEn: 'https://utfs.io/f/x-en',
-      localizedImages: { en: 'https://utfs.io/f/x-en', ru: 'https://utfs.io/f/x-ru' },
+      imageUrl: 'https://3kv5vvupx6.ufs.sh/f/legacy-X',
+      imageUrlEn: 'https://3kv5vvupx6.ufs.sh/f/x-en',
+      localizedImages: {
+        en: 'https://3kv5vvupx6.ufs.sh/f/x-en',
+        ru: 'https://3kv5vvupx6.ufs.sh/f/x-ru',
+      },
       emojiPending: false,
     });
   });
@@ -158,7 +206,10 @@ describe('product picture files', () => {
     });
     state.failVariants = false;
     expect((await put('b', { imageUrl: X, isCustom: true, variants: [] })).status).toBe(200);
-    expect(state.products.get('b')).toMatchObject({ imageUrl: X, emojiPending: false });
+    expect(state.products.get('b')).toMatchObject({
+      imageUrl: 'https://3kv5vvupx6.ufs.sh/f/legacy-X',
+      emojiPending: false,
+    });
   });
 
   it('keeps the entries of a language outside the list when English is removed', async () => {
@@ -275,11 +326,11 @@ describe('a product whose English picture only the legacy column holds', () => {
 
     expect(state.products.get('a')).toMatchObject({
       imageUrlEn: LEGACY_EN,
-      localizedImages: { ru: 'https://utfs.io/f/x-ru-new' },
+      localizedImages: { ru: 'https://3kv5vvupx6.ufs.sh/f/x-ru-new' },
     });
     expect(state.writes[0]).not.toHaveProperty('imageUrlEn');
     expect(backfillWouldWrite('a')).toMatchObject({
-      localizedImages: { ru: 'https://utfs.io/f/x-ru-new', en: LEGACY_EN },
+      localizedImages: { ru: 'https://3kv5vvupx6.ufs.sh/f/x-ru-new', en: LEGACY_EN },
     });
   });
 
@@ -323,8 +374,8 @@ describe('a product whose English picture only the legacy column holds', () => {
     await put('a', { localizedImages: { en: 'https://utfs.io/f/new-en' } });
 
     expect(state.products.get('a')).toMatchObject({
-      imageUrlEn: 'https://utfs.io/f/new-en',
-      localizedImages: { ru: 'https://utfs.io/f/x-ru', en: 'https://utfs.io/f/new-en' },
+      imageUrlEn: 'https://3kv5vvupx6.ufs.sh/f/new-en',
+      localizedImages: { ru: 'https://utfs.io/f/x-ru', en: 'https://3kv5vvupx6.ufs.sh/f/new-en' },
     });
     expect(backfillWouldWrite('a')).toBeNull();
   });

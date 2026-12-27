@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { currentPictureUrl } from './http-url';
 import { IMAGE_LANGUAGES } from './image-languages';
 import { localizedImagesOf, type LocalizedImages } from './product-image';
 
@@ -44,7 +45,7 @@ export function mergeLocalizedImages(existing: unknown, edit: unknown): Localize
   const pictures = { ...localizedImagesOf(existing) };
   for (const [language, value] of Object.entries(pictureEditOf(edit) ?? {})) {
     if (value === null || value === undefined) delete pictures[language];
-    else pictures[language] = value;
+    else pictures[language] = currentPictureUrl(value);
   }
   return pictures;
 }

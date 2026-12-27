@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { activeImageModelSelection, resolveImagePricingConfig } from '@/lib/ai-pricing';
+import { currentPictureUrl } from '@/lib/http-url';
 import { prisma } from '@/lib/prisma';
 import { visibleProductsWhere } from '@/lib/product-visibility';
 import { canonicalStoredImageKey } from './stored-image-references';
@@ -136,7 +137,7 @@ export async function releaseUnusedEmojiAttempt(id: string) {
 
 export async function storeEmojiPreview(id: string, imageUrl: string) {
   if (!canonicalStoredImageKey(imageUrl)) throw new Error('Invalid stored emoji address');
-  if ((await redis('SET', attemptKey(id), imageUrl, 'KEEPTTL', 'XX')) !== 'OK') {
+  if ((await redis('SET', attemptKey(id), currentPictureUrl(imageUrl), 'KEEPTTL', 'XX')) !== 'OK') {
     throw new Error('Emoji attempt was lost');
   }
 }

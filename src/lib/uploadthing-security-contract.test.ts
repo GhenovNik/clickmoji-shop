@@ -54,12 +54,12 @@ describe('UploadThing security contract', () => {
       utapi: {
         uploadFiles: async (file: File) => {
           uploadedFiles.push(file);
-          return { data: { url: 'https://utfs.io/f/test-file.png' } };
+          return { data: { ufsUrl: 'https://3kv5vvupx6.ufs.sh/f/test-file.png' } };
         },
       } as never,
     });
 
-    expect(result.imageUrl).toBe('https://utfs.io/f/test-file.png');
+    expect(result.imageUrl).toBe('https://3kv5vvupx6.ufs.sh/f/test-file.png');
     expect(result.fileName).toMatch(/^ai-emoji-test-milk-\d+\.webp$/);
     expect(uploadedFiles).toHaveLength(1);
     expect(uploadedFiles[0].type).toBe('image/webp');
