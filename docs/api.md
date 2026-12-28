@@ -122,6 +122,7 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 ### `GET /api/account/export`
 
 - Auth: signed in, not a guest (`403`, `GUEST_ACCOUNT`); downloads the caller's account data as a JSON attachment. The own photo is not in it: `image` is `null`. `createdVariants` lists the own variants; `product` is `null` for one whose product the caller cannot see any more
+- Purchases follow the same [snapshot visibility rules](#get-apihistory) as `GET /api/history`.
 
 ### `GET /api/account/products`
 
@@ -171,8 +172,9 @@ All endpoints are implemented as Next.js Route Handlers under `src/app/api`.
 
 ### `DELETE /api/account/products/:productId`
 
-- Auth: as above. Deletes an own product with the caller's list rows, favourites and variants of it. The names in the
-  caller's history stay, without the picture and without the link to the product
+- Auth: as above. Deletes an own product with the caller's list rows, favourites and variants of it. The caller's history
+  keeps the product name without its picture or link. A variant name stays visible if this deletion verified and
+  detached the variant. This applies in both deletion outcomes.
 - When rows of other people or of a family point at it, it stays for them without an owner, and a personal picture is
   cleared. No row of another person changes
 - Response: `{ success: true, accountId, productId }`. Errors: `401`, `403`, `404`, `503` with `PRODUCT_BUSY`, `500`
@@ -477,8 +479,9 @@ email.
 ### `DELETE /api/products/:productId/variants/:variantId`
 
 - Auth: signed in; the owner of the variant. Works with the switch off too
-- Response: `{ success: true }`. Items of the own lists stay as the plain product, the star is removed, the history keeps the
-  name it stored. `404` and `503` `variant_busy` as above
+- Response: `{ success: true }`. Items of the own lists stay as the plain product, the star is removed. The stored
+  variant name remains in the snapshot but is hidden: deleting just a variant does not verify it for history.
+  `404` and `503` `variant_busy` as above
 
 ### `POST /api/products/bulk-import`
 
@@ -609,6 +612,11 @@ email.
 
 - Auth: signed in, not a guest (`403`, `GUEST_ACCOUNT`)
 - Response: recent list completion snapshots with items; the mark `isOwn` of the variant stands on the item itself
+- A missing product link leaves the purchase in history. Only `productWasOwn` preserves its product name; otherwise
+  the name is `—`. This says nothing about the variant. A linked variant must be visible and match the product if
+  present. A missing, foreign or mismatched target hides the variant even if `variantWasVisible` is true. Only with
+  `variantId: null` does that mark preserve the variant name, without a live picture or link. Neither internal mark
+  is returned here, at completion or in the account export.
 
 ### `POST /api/history`
 

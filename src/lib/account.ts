@@ -341,6 +341,7 @@ export async function exportAccountData(userId: string) {
               productId: true,
               productWasOwn: true,
               variantId: true,
+              variantWasVisible: true,
               productName: true,
               productNameEn: true,
               productNameEs: true,

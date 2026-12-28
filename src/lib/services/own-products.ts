@@ -428,20 +428,22 @@ async function detachHistory(tx: Tx, userId: string, productId: string, variantI
   >();
   for (const row of rows) {
     const hidden = row.variantId !== null && !isVisibleSnapshotVariant(row, visible);
-    const unlink = !!row.variantId && gone.has(row.variantId);
+    // A link already lost to SET NULL cannot be verified by deleting the product now.
+    const verified = !!row.variantId && gone.has(row.variantId) && !hidden;
     const own = row.productId === productId;
-    const key = `${hidden}${unlink}${own}`;
+    const key = `${hidden}${verified}${own}`;
     const group = groups.get(key) ?? {
       ids: [],
       data: {
         ...(hidden && {
           variantId: null,
+          variantWasVisible: false,
           variantName: null,
           variantNameEn: null,
           variantNameEs: null,
           variantEmoji: null,
         }),
-        ...(unlink && { variantId: null }),
+        ...(verified && { variantId: null, variantWasVisible: true }),
         ...(own && {
           productWasOwn: true,
           productId: null,

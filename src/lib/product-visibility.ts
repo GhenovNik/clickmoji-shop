@@ -171,34 +171,39 @@ export function isVisibleSnapshotVariant(
   return productId !== undefined && (item.productId === null || productId === item.productId);
 }
 
-/** History and export keep the purchase, not an unverified catalogue identity. SET NULL alone
- * proves neither shared nor personal origin. Only the own-product deletion records that proof, and
- * only for the product: the link to a variant could have gone earlier, with nobody judging it. */
-export function visibleSnapshotItems<T extends SnapshotLinks & { productWasOwn: boolean }>(
+type SnapshotProofs = { productWasOwn: boolean; variantWasVisible: boolean };
+
+/** History and export keep the purchase. Each proof applies only to its own missing link;
+ * a non-null link must still pass the live visibility check. Neither proof leaves this function. */
+export function visibleSnapshotItems<T extends SnapshotLinks & SnapshotProofs>(
   items: T[],
   products: ReadonlySet<string>,
   variants: ReadonlyMap<string, string>
 ) {
   return items
     .filter(({ productId }) => productId === null || products.has(productId))
-    .map(({ productWasOwn, ...item }) => ({
-      ...item,
-      ...(item.productId === null &&
-        !productWasOwn && {
-          productName: '—',
-          productNameEn: null,
-          productNameEs: null,
-          productImageUrl: null,
-          imageTextLocale: null,
-          localizedImages: null,
-          ...('productEmoji' in item && { productEmoji: '' }),
+    .map(({ productWasOwn, variantWasVisible, ...item }) => {
+      const showVariant =
+        item.variantId === null ? variantWasVisible : isVisibleSnapshotVariant(item, variants);
+      return {
+        ...item,
+        ...(item.productId === null &&
+          !productWasOwn && {
+            productName: '—',
+            productNameEn: null,
+            productNameEs: null,
+            productImageUrl: null,
+            imageTextLocale: null,
+            localizedImages: null,
+            ...('productEmoji' in item && { productEmoji: '' }),
+          }),
+        ...(!showVariant && {
+          variantId: null,
+          variantName: null,
+          variantNameEn: null,
+          variantNameEs: null,
+          ...('variantEmoji' in item && { variantEmoji: null }),
         }),
-      ...(!isVisibleSnapshotVariant(item, variants) && {
-        variantId: null,
-        variantName: null,
-        variantNameEn: null,
-        variantNameEs: null,
-        ...('variantEmoji' in item && { variantEmoji: null }),
-      }),
-    }));
+      };
+    });
 }
