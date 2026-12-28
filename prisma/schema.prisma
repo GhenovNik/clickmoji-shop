@@ -431,6 +431,8 @@ model ListHistoryItem {
   // True: the row was about a product of the person who owns the history, kept after that product is
   // deleted (AGE-2090). It never leaves the database in an answer.
   productWasOwn Boolean @default(false)
+  // The variant was visible when own-product deletion detached it (AGE-2159). Internal only.
+  variantWasVisible Boolean @default(false)
 
   note        String?
   isPurchased Boolean  @default(false)

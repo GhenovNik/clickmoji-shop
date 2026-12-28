@@ -100,6 +100,7 @@ type HistoryRow = {
 type HistoryItemRow = {
   id: string;
   productWasOwn?: boolean;
+  variantWasVisible?: boolean;
   historyId: string;
   productId: string | null;
   variantId: string | null;
@@ -1464,6 +1465,27 @@ describe('GET /api/account/export', () => {
     }
   });
 
+  it('exports the verified variant name without either internal mark', async () => {
+    const own = db.historyItems.find((item) => item.id === 'hi-a-own')!;
+    own.productId = null;
+    own.productWasOwn = true;
+    own.variantWasVisible = true;
+    own.variantName = 'Крупный';
+    own.variantNameEn = 'Large';
+    db.historyItems.push({ ...own, id: 'earlier', variantWasVisible: false });
+
+    const response = await exportRoute.GET(
+      jsonRequest('http://localhost/api/account/export', 'GET', undefined, 'en')
+    );
+    expect(response.status).toBe(200);
+    const payload = await response.json();
+    expect(payload.history[0].items).toMatchObject([
+      { variantName: 'Крупный', variantNameEn: 'Large' },
+      { variantName: null, variantNameEn: null },
+    ]);
+    expect(JSON.stringify(payload)).not.toMatch(/productWasOwn|variantWasVisible/);
+  });
+
   it('retains detached rows but names only the one marked as mine', async () => {
     const now = new Date('2026-11-20T10:00:00.000Z');
     db.historyItems.push({
@@ -1787,6 +1809,7 @@ describe('GET /api/account/export: variant must belong to the item product and s
       }),
       snapshot('hi-a-foreign-variant', {
         productId: 'prod-global-by-a',
+        variantWasVisible: true,
         variantId: 'var-private-b',
         variantName: 'Секретный вариант Боба',
         variantNameEn: 'Bob secret variant',
@@ -1794,6 +1817,7 @@ describe('GET /api/account/export: variant must belong to the item product and s
       }),
       snapshot('hi-a-inconsistent-variant', {
         productId: 'prod-global-by-a',
+        variantWasVisible: true,
         variantId: 'var-private-a',
         variantName: 'Секретный вариант Алисы',
         variantNameEn: 'Alice secret variant',

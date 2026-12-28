@@ -225,6 +225,18 @@ scalar columns immediately, including from existing queries. Use this order for 
 The SQL-only stage can intentionally put compatible additive migrations ahead of the Prisma
 schema. Keep checks for unrelated drift and verify the complete schema once the follow-up lands.
 
+#### History variant visibility (AGE-2159)
+
+Merge the SQL-only PR first. The curator applies `20261228000000_add_history_variant_proof` following the steps
+above and verifies `list_history_items."variantWasVisible"` is `BOOLEAN NOT NULL DEFAULT false` before merging
+the Prisma and application PR. The migration waits up to five seconds for its table lock. On timeout stop and
+verify the database and migration status before retrying. Do not release the reader while the column is absent.
+
+Do not backfill from `productWasOwn`: a variant link may have disappeared earlier. Only an own-product deletion
+that checks and detaches a visible variant records this proof. History and export use it only for a null `variantId`.
+Roll back the application and its Prisma client first; leave the column and its default in place. The previous
+release ignores it and new rows default to false.
+
 #### The proof of the production database (AGE-2098)
 
 A migration cannot tell in which database it runs. So the first step of **Production migration** that has the address

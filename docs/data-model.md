@@ -124,8 +124,12 @@ Source of truth: `prisma/schema.prisma`.
 - Keeps historical data even when source products change later
 - `productWasOwn` (boolean, `false` by default; migration `20261226000000_add_history_own_product`): the row was about
   a product of the person who owns the history, kept for after that product is deleted and `productId` is empty. Only
-  the deletion of an own product in «My products» sets it (`src/lib/services/own-products.ts`); `GET /api/history`
-  shows a row with an empty `productId` only when it is set. No answer and no export carries it (AGE-2090)
+  the deletion of an own product in «My products» sets it (`src/lib/services/own-products.ts`). Without this mark,
+  history and export keep the purchase but replace the name of a detached product with `—` (AGE-2090)
+- `variantWasVisible` (boolean, `false` by default; migration `20261228000000_add_history_variant_proof`): the same
+  deletion verified a visible, compatible variant and cleared its `variantId` in that operation. Only when `variantId`
+  is null does this mark allow the snapshot's variant name to be shown. A non-null link must pass the live check.
+  An earlier `SET NULL` earns no mark. Neither mark implies the other or appears in an API response or export (AGE-2159)
 - Relation: `history`
 
 ### Item

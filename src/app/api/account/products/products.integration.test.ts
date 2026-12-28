@@ -664,8 +664,7 @@ describe.skipIf(!url)('my products', () => {
       expect(list.items).toHaveLength(1);
       expect(list.items[0]).toMatchObject({
         productName: 'row',
-        // Hidden until the row records that its variant was judged (AGE-2156, D3).
-        variantName: null,
+        variantName: 'Крупный',
         productId: null,
         variantId: null,
         productImageUrl: null,
@@ -675,8 +674,11 @@ describe.skipIf(!url)('my products', () => {
         variantPicture: null,
       });
       expect(list.items[0]).not.toHaveProperty('productWasOwn');
-      expect(JSON.stringify((await exported()).body.history)).not.toContain('personal-emoji');
-      expect(JSON.stringify((await exported()).body)).not.toContain('productWasOwn');
+      expect(list.items[0]).not.toHaveProperty('variantWasVisible');
+      const file = (await exported()).body;
+      expect(file.history[0].items[0].variantName).toBe('Крупный');
+      expect(JSON.stringify(file.history)).not.toContain('personal-emoji');
+      expect(JSON.stringify(file)).not.toMatch(/productWasOwn|variantWasVisible/);
 
       // «Buy again» skips the row.
       const again = await as('anna', async () => {
@@ -710,13 +712,14 @@ describe.skipIf(!url)('my products', () => {
       await product('second', 'Другой мой');
       await variant('second-variant', 'second', 'Второй', 'anna');
       await variant('hidden-variant', 'mine', 'Тайный', 'boris');
+      await variant('earlier', 'mine', 'Чужой', 'boris');
       await completed('done', 'anna', [
         // A former row without a product, with a visible variant of this product and without one.
         { id: 'empty-visible', productId: null, variantId: 'own-variant', variantName: 'Крупный' },
         { id: 'empty-bare', productId: null, variantName: 'Старый' },
         // This product with its own variant, and with a variant that was gone before.
         { id: 'mine-own', productId: 'mine', variantId: 'own-variant', variantName: 'Крупный' },
-        { id: 'mine-gone', productId: 'mine', variantId: null, variantName: 'Чужой' },
+        { id: 'mine-gone', productId: 'mine', variantId: 'earlier', variantName: 'Чужой' },
         // This product with the variant of another one, another one with a variant of this.
         {
           id: 'mine-crossed',
@@ -744,6 +747,8 @@ describe.skipIf(!url)('my products', () => {
           variantName: 'Тайный',
         },
       ]);
+      // SET NULL leaves the name in storage before the product is removed.
+      await h.db.productVariant.delete({ where: { id: 'earlier' } });
     }
 
     it.each(['deleted', 'kept'] as const)('%s', async (branch) => {
@@ -772,20 +777,34 @@ describe.skipIf(!url)('my products', () => {
       ]) {
         for (const name of Object.keys(before)) {
           for (const field of VARIANT_FIELDS) {
-            const detached = before[name].variantId && !after[name].variantId;
-            const expected = detached ? null : before[name][field];
-            expect(after[name][field] ?? null, `${name}.${field}`).toEqual(expected ?? null);
+            expect(after[name][field] ?? null, `${name}.${field}`).toEqual(
+              before[name][field] ?? null
+            );
           }
           expect(after[name]).not.toHaveProperty('productWasOwn');
+          expect(after[name]).not.toHaveProperty('variantWasVisible');
         }
       }
       for (const rows of [shownAfter, exportAfter]) {
         for (const name of ['mine-own', 'mine-gone']) {
           expect(rows[name]).toMatchObject({ productName: name, variantId: null });
-          expect(rows[name].variantName).toBeNull();
         }
+        expect(rows['mine-own'].variantName).toBe('Крупный');
+        expect(rows['mine-gone'].variantName).toBeNull();
+        expect(rows['empty-visible'].variantName).toBe('Крупный');
       }
-      // The names are only hidden: the stored rows keep them.
+      // Only the links visible at this deletion earn the proof, including a shared variant.
+      const verified = await h.db.listHistoryItem.findMany({
+        where: { variantWasVisible: true },
+        select: { id: true },
+        orderBy: { id: 'asc' },
+      });
+      expect(verified.map(({ id }) => id)).toEqual(
+        branch === 'deleted'
+          ? ['empty-visible', 'mine-hidden', 'mine-own']
+          : ['empty-visible', 'mine-own']
+      );
+      // Both names remain in storage, even though the earlier one must stay hidden.
       expect(
         await h.db.listHistoryItem.findMany({
           where: { id: { in: ['mine-own', 'mine-gone'] } },

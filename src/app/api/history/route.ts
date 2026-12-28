@@ -29,7 +29,9 @@ export async function GET(request?: Request) {
 
     const history = await prisma.listHistory.findMany({
       where: { userId: session.user.id },
-      include: { items: { omit: { ...HISTORY_ITEM_OMIT, productWasOwn: false } } },
+      include: {
+        items: { omit: { ...HISTORY_ITEM_OMIT, productWasOwn: false, variantWasVisible: false } },
+      },
       orderBy: { completedAt: 'desc' },
       take: 50,
     });
@@ -59,8 +61,7 @@ export async function GET(request?: Request) {
     // as the catalogue does, and keeps the snapshot only as the fallback.
     const productPictures = new Map(visibleProducts.map(({ id, ...picture }) => [id, picture]));
 
-    // A snapshot's variant fields are returned only while the variant is visible through its own
-    // product and agrees with the snapshot product (the same check the account export applies).
+    // A live link always needs a fresh check. Only a detached variant can use the stored proof.
     const snapshotVariantIds = [
       ...new Set(
         history.flatMap((entry) =>

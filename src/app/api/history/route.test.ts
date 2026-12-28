@@ -303,6 +303,29 @@ describe('POST /api/history: legacy-only English picture (rollout window)', () =
   });
 });
 
+it('shows a verified detached variant but never trusts the mark over a live link', async () => {
+  await complete();
+  const [verified, earlier] = holder.db.state.historyItems;
+  Object.assign(verified, {
+    productId: null,
+    productWasOwn: true,
+    variantWasVisible: true,
+    variantName: 'Крупный',
+  });
+  Object.assign(earlier, { ...verified, id: earlier.id, variantWasVisible: false });
+  holder.db.state.historyItems.push({ ...verified, id: 'missing', variantId: 'missing' });
+
+  const response = await GET();
+  expect(response.status).toBe(200);
+  const [entry] = await response.json();
+  expect(entry.items).toMatchObject([
+    { variantId: null, variantName: 'Крупный', variantPicture: null, isOwn: false },
+    { variantId: null, variantName: null },
+    { variantId: null, variantName: null },
+  ]);
+  expect(JSON.stringify(entry)).not.toContain('variantWasVisible');
+});
+
 describe('GET /api/history: the picture history shows (AGE-2088)', () => {
   const setMilkPicture = (imageUrl: string | null) => {
     holder.db.state.products = holder.db.state.products.map((row) =>
