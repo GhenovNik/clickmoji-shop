@@ -105,6 +105,16 @@ function isRunning(pid: number | undefined): boolean {
   }
 }
 
+/**
+ * A pid file exists before its content does, and `Number('')` is 0: signal 0 to pid 0 always
+ * succeeds and SIGKILL to it hits the test's own process group. Only a complete pid is returned.
+ */
+function readPid(file: string): number | null {
+  if (!existsSync(file)) return null;
+  const pid = Number(readFileSync(file, 'utf8'));
+  return Number.isInteger(pid) && pid > 0 ? pid : null;
+}
+
 function settleDeadline(timeoutMs: number): Promise<never> {
   return new Promise<never>((_resolve, reject) => {
     const timer = setTimeout(
@@ -588,9 +598,13 @@ describe('AC-9 npm process failures', () => {
       });
 
       try {
-        await waitFor(() => existsSync(pidFile) && existsSync(grandchildPidFile), 20_000);
-        const npmPid = Number(readFileSync(pidFile, 'utf8'));
-        const grandchildPid = Number(readFileSync(grandchildPidFile, 'utf8'));
+        await waitFor(
+          () => readPid(pidFile) !== null && readPid(grandchildPidFile) !== null,
+          20_000,
+          'the fake npm and its grandchild reporting their pids'
+        );
+        const npmPid = readPid(pidFile)!;
+        const grandchildPid = readPid(grandchildPidFile)!;
         const configDirectory = readFileSync(configFile, 'utf8');
         expect(existsSync(path.join(configDirectory, 'user.npmrc'))).toBe(true);
         expect(existsSync(path.join(configDirectory, 'global.npmrc'))).toBe(true);
@@ -610,8 +624,8 @@ describe('AC-9 npm process failures', () => {
       } finally {
         // Also bounded when a mutation breaks forwarding or startup assertions fail.
         for (const file of [pidFile, grandchildPidFile]) {
-          if (existsSync(file)) {
-            const pid = Number(readFileSync(file, 'utf8'));
+          const pid = readPid(file);
+          if (pid !== null) {
             try {
               process.kill(-pid, 'SIGKILL');
             } catch {
