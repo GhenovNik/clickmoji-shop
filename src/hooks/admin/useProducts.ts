@@ -79,9 +79,20 @@ const createProductAPI = async (data: ProductInput, imageUrl?: string) => {
       variants: data.variants || [],
     }),
   });
-  if (!res.ok) throw new Error('Failed to create product');
+  await requireSuccess(res, 'Failed to create product');
   return res.json();
 };
+
+export class ProductRefusal extends Error {}
+
+async function requireSuccess(res: Response, fallback: string) {
+  if (res.ok) return;
+  if (res.status === 409 || res.status === 404) {
+    const body = await res.json().catch(() => null);
+    if (typeof body?.error === 'string' && body.error) throw new ProductRefusal(body.error);
+  }
+  throw new Error(fallback);
+}
 
 const updateProductAPI = async (id: string, data: ProductInput, imageUrl?: string) => {
   const {
@@ -108,7 +119,7 @@ const updateProductAPI = async (id: string, data: ProductInput, imageUrl?: strin
       variants: data.variants || [],
     }),
   });
-  if (!res.ok) throw new Error('Failed to update product');
+  await requireSuccess(res, 'Failed to update product');
   return res.json();
 };
 
@@ -116,7 +127,7 @@ const deleteProductAPI = async (id: string) => {
   const res = await fetch(`/api/products/${id}`, {
     method: 'DELETE',
   });
-  if (!res.ok) throw new Error('Failed to delete product');
+  await requireSuccess(res, 'Failed to delete product');
   return res.json();
 };
 

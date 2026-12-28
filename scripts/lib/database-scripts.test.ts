@@ -20,6 +20,8 @@ afterAll(() => rmSync(OUT, { recursive: true, force: true }));
 
 type Step = 'adapter' | 'client' | 'query' | 'disconnect';
 const world = vi.hoisted(() => ({
+  products: [] as { id: string; name: string; nameEn: string }[],
+  writes: [] as string[],
   refuses: [] as string[],
   /** Thrown by a step that refuses. */
   failure: (() => undefined) as () => unknown,
@@ -70,6 +72,13 @@ vi.mock('@prisma/client', async (importOriginal) => {
             };
           }
           if (String(name).startsWith('$')) return query;
+          if (name === 'product' && world.products.length) {
+            return {
+              findMany: async () => world.products,
+              deleteMany: async () => world.writes.push('deleteMany'),
+              count: query,
+            };
+          }
           return new Proxy({}, { get: () => query });
         },
       });
@@ -180,6 +189,8 @@ async function run(file: string, args: string[] = []) {
 }
 
 beforeEach(() => {
+  world.products = [];
+  world.writes = [];
   Object.assign(world, { refuses: [], failure: knownError, created: 0, disconnected: 0 });
   written = [];
   vi.stubEnv('DATABASE_URL', 'postgresql://nobody@127.0.0.1:1/none');
@@ -209,6 +220,21 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+});
+
+it('reports name matches but never deletes products, even without a dry-run flag', async () => {
+  world.products = [
+    { id: 'one', name: 'Чай', nameEn: 'Tea' },
+    { id: 'two', name: 'Чай', nameEn: 'Chai' },
+    { id: 'three', name: 'Напиток', nameEn: 'Tea' },
+  ];
+  const { code, raw } = await run('scripts/db-products.ts', ['remove-duplicate-products']);
+  expect(raw).toEqual([]);
+  expect(code ?? 0).toBe(0);
+  expect(world.writes).toEqual([]);
+  expect(all()).toContain('Чай');
+  expect(all()).toContain('Tea');
+  expect(all()).toContain('Deletion by name is disabled');
 });
 
 const REFUSALS: [string, Step[]][] = [

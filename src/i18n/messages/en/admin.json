@@ -249,7 +249,7 @@
     "confirmDelete": "Are you sure?"
   },
   "useCategories": {
-    "confirmDelete": "Delete the category? All its products will be deleted too."
+    "confirmDelete": "Delete the empty category?"
   },
   "ownerRefusal": {
     "title": "Administration is closed",

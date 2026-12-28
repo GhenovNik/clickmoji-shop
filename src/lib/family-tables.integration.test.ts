@@ -31,20 +31,6 @@ vi.mock('@/lib/email', async (original) => ({
   isEmailVerificationRequired: () => true,
   sendVerificationEmail: (request: { email: string }) => mail.send(request),
 }));
-// The routes of the account and the users keep the text of an error out of the log (log-failure.ts), and
-// only that text names the refusing key. So the errors that they hand over are read here.
-const failures = vi.hoisted((): unknown[] => []);
-vi.mock('@/lib/log-failure', async (original) => {
-  const real = await original<typeof import('@/lib/log-failure')>();
-  return {
-    ...real,
-    logFailure: (what: string, error: unknown) => {
-      failures.push(error);
-      real.logFailure(what, error);
-    },
-  };
-});
-
 const REFUSED = {
   product: 'a family product is written only by its family',
   family: 'the family of a product never changes',
@@ -200,21 +186,6 @@ describe.skipIf(!url)('family tables on disposable PostgreSQL', () => {
       return `${String(error)} ${JSON.stringify(error)}`;
     }
     return 'NOT REFUSED';
-  }
-  // The routes answer 500 and log the reason: a refusal for another reason must not pass for this one.
-  async function routeRefuses(run: () => Promise<Response>, reason: string) {
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    failures.length = 0;
-    try {
-      const response = await run();
-      const logged = [...log.mock.calls.flat(), ...failures]
-        .map((part) => `${String(part)} ${JSON.stringify(part)}`)
-        .join('\n');
-      expect(logged).toContain(reason);
-      expect(response.status).toBe(500);
-    } finally {
-      log.mockRestore();
-    }
   }
   // Since PR B the service names the reason itself, with a typed answer.
   async function routeAnswers(run: () => Promise<Response>, status: number, code: string) {
@@ -477,25 +448,24 @@ describe.skipIf(!url)('family tables on disposable PostgreSQL', () => {
       ['a picture language', { localizedImages: { en: 'https://utfs.io/f/new.webp' } }],
       ['a variant', { variants: [{ name: 'Большая', nameEn: 'Large' }] }],
     ])('product PUT of %s is refused', async (_name, body) => {
-      await routeRefuses(() => put('fam-jam', body), 'P2025');
+      expect((await put('fam-jam', body)).status).toBe(404);
       await unchanged();
     });
 
     it('product DELETE is refused', async () => {
       const { DELETE } = await import('@/app/api/products/[productId]/route');
       const params = Promise.resolve({ productId: 'fam-jam' });
-      await routeRefuses(() => DELETE(json('DELETE'), { params }), 'P2025');
+      expect((await DELETE(json('DELETE'), { params })).status).toBe(404);
       await unchanged();
     });
 
-    it('a move to another category takes the other products of the request only', async () => {
+    it('refuses the entire move when a family product is selected', async () => {
       const { POST } = await import('@/app/api/products/move-category/route');
       const response = await POST(
         json('POST', { productIds: ['soap', 'fam-jam'], newCategoryId: 'fruit' })
       );
-      expect(response.status).toBe(200);
-      expect((await response.json()).movedCount).toBe(1);
-      expect(familyOf(await stateOf())).toEqual(familyOf(before));
+      expect(response.status).toBe(404);
+      await unchanged();
     });
 
     it('the delete of its category is refused as a whole', async () => {
@@ -828,7 +798,7 @@ describe.skipIf(!url)('family tables on disposable PostgreSQL', () => {
       expect(await found(await list(at('products?categoryId=home')))).toEqual(['soap']);
     });
 
-    it('ordinary products, variants and categories are written as before', async () => {
+    it('writes shared products and variants and removes only empty categories', async () => {
       const family = familyOf(before);
       const variants = [
         { id: 'gala', name: 'Гала', nameEn: 'Gala' },
@@ -853,6 +823,9 @@ describe.skipIf(!url)('family tables on disposable PostgreSQL', () => {
 
       const { DELETE: removeCategory } = await import('@/app/api/categories/[categoryId]/route');
       const categoryParams = Promise.resolve({ categoryId: 'empty' });
+      expect((await removeCategory(json('DELETE'), { params: categoryParams })).status).toBe(409);
+      const createdParams = Promise.resolve({ productId: id });
+      expect((await removeProduct(json('DELETE'), { params: createdParams })).status).toBe(200);
       expect((await removeCategory(json('DELETE'), { params: categoryParams })).status).toBe(200);
       expect(
         (await db.product.findMany({ select: { id: true } })).map((row) => row.id).sort()

@@ -457,7 +457,7 @@ describe.skipIf(!url)('a kept personal picture', { timeout: 30_000 }, () => {
       return { updatedAt: updatedAt.toISOString(), imageUrl, imageTextLocale, isCustom };
     };
 
-    it('AC-10 another administrator sees null, may send it back, and changes only the rest', async () => {
+    it('AC-10 a catalogue edit cannot reach a private card even with an empty picture', async () => {
       const { id, token, imageUrl } = await makeProduct('anna');
       for (const body of [
         { name: 'New name' },
@@ -476,8 +476,8 @@ describe.skipIf(!url)('a kept personal picture', { timeout: 30_000 }, () => {
             ? { ...body, mainImageBaseline: await baselineOf(id, null) }
             : body;
         const { status, text } = await edit('admin', id, fresh);
-        expect([status, text]).toEqual([200, expect.not.stringContaining(token)]);
-        expect((await productOf(id))!).toMatchObject({ name: body.name, imageUrl });
+        expect([status, text]).toEqual([404, expect.not.stringContaining(token)]);
+        expect((await productOf(id))!).toMatchObject({ name: NAME, imageUrl });
       }
       expect((await pictureFor('anna', token)).status).toBe(200);
     });
@@ -575,27 +575,18 @@ describe.skipIf(!url)('a kept personal picture', { timeout: 30_000 }, () => {
       expect(JSON.stringify([made.body, changed.body, red, rows])).not.toContain('personal-emoji');
     });
 
-    it('AC-10 a replacement by an administrator deletes the saved picture', async () => {
-      const { id, token } = await makeProduct('anna');
-      const other = 'https://utfs.io/f/other.webp';
-      expect((await edit('admin', id, { imageUrl: other })).status).toBe(200);
-      expect((await productOf(id))!.imageUrl).toBe(other);
-      expect(await h.db.personalEmoji.count()).toBe(0);
-      expect((await pictureFor('anna', token)).status).toBe(404);
-      expect((await keep('anna', token)).body.code).toBe('personal_saved_gone');
-    });
-
-    it('AC-10 an administrator who is the owner sees it, keeps it and may remove it', async () => {
+    it('AC-10 even the owner cannot replace a private picture via the catalogue', async () => {
       const { id, token, imageUrl } = await makeProduct('admin');
-      const kept = await edit('admin', id, { name: 'New name', imageUrl });
-      expect([kept.status, kept.body.imageUrl]).toEqual([200, imageUrl]);
+      for (const address of [null, 'https://utfs.io/f/other.webp']) {
+        const answer = await edit('admin', id, { imageUrl: address });
+        expect(answer.status).toBe(404);
+        expect(answer.text).not.toContain(token);
+      }
+      expect((await productOf(id))!.imageUrl).toBe(imageUrl);
       expect((await pictureFor('admin', token)).status).toBe(200);
-      expect((await edit('admin', id, { imageUrl: null })).status).toBe(200);
-      expect((await productOf(id))!.imageUrl).toBeNull();
-      expect(await h.db.personalEmoji.count()).toBe(0);
     });
 
-    it('AC-10 a product deleted by an administrator takes the picture and the own variant', async () => {
+    it('AC-10 a refused catalogue deletion leaves the picture and the own variant', async () => {
       const { id, token } = await makeProduct('anna');
       await h.db.productVariant.create({
         data: {
@@ -609,13 +600,13 @@ describe.skipIf(!url)('a kept personal picture', { timeout: 30_000 }, () => {
       const { status } = await call('admin', 'products/[productId] DELETE', {
         params: { productId: id },
       });
-      expect(status).toBe(200);
-      expect(await h.db.personalEmoji.count()).toBe(0);
-      expect(await h.db.productVariant.count({ where: { createdById: 'anna' } })).toBe(0);
-      expect((await pictureFor('anna', token)).status).toBe(404);
+      expect(status).toBe(404);
+      expect(await h.db.personalEmoji.count()).toBe(1);
+      expect(await h.db.productVariant.count({ where: { createdById: 'anna' } })).toBe(1);
+      expect((await pictureFor('anna', token)).status).toBe(200);
     });
 
-    it('AC-10 the script that removes duplicates leaves it alone', async () => {
+    it('AC-10 the report lists only the two shared matches and removes nothing', async () => {
       const { id } = await makeProduct('anna');
       const card = { name: NAME, nameEn: NAME, emoji: '', categoryId: 'home' };
       const old = new Date('2020-01-01T00:00:00Z');
@@ -625,40 +616,20 @@ describe.skipIf(!url)('a kept personal picture', { timeout: 30_000 }, () => {
           { ...card, id: 'twin' },
         ],
       });
-      await promisify(execFile)(process.execPath, [
+      const { stdout } = await promisify(execFile)(process.execPath, [
         'node_modules/tsx/dist/cli.mjs',
         'scripts/db-products.ts',
         'remove-duplicate-products',
       ]);
       const left = await h.db.product.findMany({ where: { name: NAME }, orderBy: { id: 'asc' } });
-      expect(left.map((row) => row.id).sort()).toEqual(['card', id].sort());
+      expect(stdout).toContain('card');
+      expect(stdout).toContain('twin');
+      expect(stdout).not.toContain(id);
+      expect(left.map((row) => row.id).sort()).toEqual(['card', 'twin', id].sort());
     });
 
-    it.each(['replacement', 'deletion'])(
-      'AC-10 a %s of the product locks its owner first and only then the product',
-      async (change) => {
-        const { id } = await makeProduct('anna');
-        const { running } = await h.db.$transaction(
-          async (tx) => {
-            await tx.$queryRaw`SELECT id FROM users WHERE id = 'anna' FOR UPDATE`;
-            const running =
-              change === 'replacement'
-                ? edit('admin', id, { imageUrl: 'https://utfs.io/f/other.webp' })
-                : call('admin', 'products/[productId] DELETE', { params: { productId: id } });
-            await h.waitForLocks(1);
-            // It waits without holding the product, so whoever has the owner can go on.
-            await tx.$queryRaw`SELECT id FROM products WHERE id = ${id} FOR UPDATE NOWAIT`;
-            return { running };
-          },
-          { timeout: 20_000 }
-        );
-        expect((await running).status).toBe(200);
-        expect(await h.db.personalEmoji.count()).toBe(0);
-      }
-    );
-
     it.each(['first', 'second'])(
-      'AC-10 a replacement %s and the deletion of the account wait for each other',
+      'AC-10 a private edit %s is refused even during account deletion',
       async (place) => {
         const { id } = await makeProduct('anna');
         const replace = () => edit('admin', id, { imageUrl: 'https://utfs.io/f/other.webp' });
@@ -668,7 +639,9 @@ describe.skipIf(!url)('a kept personal picture', { timeout: 30_000 }, () => {
           'anna',
           ...(place === 'first' ? [replace, remove] : [remove, replace])
         );
-        expect(answers.map(({ status }) => status)).toEqual([200, 200]);
+        expect(answers.map(({ status }) => status)).toEqual(
+          place === 'first' ? [404, 200] : [200, 404]
+        );
         expect(await h.db.personalEmoji.count()).toBe(0);
       }
     );

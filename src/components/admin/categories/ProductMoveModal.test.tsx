@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderWithIntl } from '@/test/intl';
+import { visibleProductsWhere } from '@/lib/product-visibility';
 
 // The modal's request goes to the real route handler: a payload field the route does not read
 // must surface as a failed move, not only as a changed status code.
@@ -8,6 +9,7 @@ import { renderWithIntl } from '@/test/intl';
 type UpdateManyArgs = { where: unknown; data: Record<string, unknown> };
 
 const state = vi.hoisted(() => ({
+  matched: 2,
   updated: [] as UpdateManyArgs[],
   status: 0,
   body: null as Record<string, unknown> | null,
@@ -23,12 +25,15 @@ vi.mock('@/lib/prisma', () => ({
       findUnique: async ({ where }: { where: { id: string } }) =>
         where.id === 'drinks' ? { id: 'drinks', name: 'Напитки', nameEn: 'Drinks' } : null,
     },
-    product: {
-      updateMany: async (args: UpdateManyArgs) => {
-        state.updated.push(args);
-        return { count: 2 };
-      },
-    },
+    $transaction: async (run: (tx: unknown) => unknown) =>
+      run({
+        product: {
+          updateMany: async (args: UpdateManyArgs) => {
+            state.updated.push(args);
+            return { count: state.matched };
+          },
+        },
+      }),
   },
 }));
 
@@ -81,7 +86,8 @@ beforeEach(() => {
 });
 
 describe('ProductMoveModal -> POST /api/products/move-category', () => {
-  it('moves the selected products into the selected category', async () => {
+  it.each([1, 2])('moves only a complete selection (%i matches)', async (matched) => {
+    state.matched = matched;
     const onMoveComplete = vi.fn();
     const onClose = vi.fn();
 
@@ -100,11 +106,21 @@ describe('ProductMoveModal -> POST /api/products/move-category', () => {
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'drinks' } });
     fireEvent.click(screen.getByRole('button', { name: /Переместить/ }));
 
+    if (matched === 1) {
+      await waitFor(() => expect(window.alert).toHaveBeenCalledWith('Товар не найден'));
+      expect(state.status).toBe(404);
+      expect(onMoveComplete).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+      return;
+    }
     await waitFor(() => expect(state.status).toBe(200));
     expect(onMoveComplete).toHaveBeenCalledTimes(1);
     expect(state.body).toEqual({ productIds: ['milk', 'cheese'], newCategoryId: 'drinks' });
     expect(state.updated).toEqual([
-      { where: { id: { in: ['milk', 'cheese'] }, familyId: null }, data: { categoryId: 'drinks' } },
+      {
+        where: { id: { in: ['milk', 'cheese'] }, ...visibleProductsWhere({ userId: null }) },
+        data: { categoryId: 'drinks' },
+      },
     ]);
     expect(onClose).toHaveBeenCalledTimes(1);
   });

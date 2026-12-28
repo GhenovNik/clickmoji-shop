@@ -49,7 +49,7 @@ const ALLOWED: Record<string, Reasons> = {
   'src/app/api/history/route.ts': { 'relation variant': [1, ONE] },
   'src/app/api/lists/[listId]/items/[itemId]/route.ts': { 'relation variant': [1, ONE] },
   'src/app/api/lists/[listId]/route.ts': { 'relation variant': [1, ONE] },
-  'src/app/api/products/[productId]/route.ts': { create: [1, NEW], delete: [1, FOUND] },
+  'src/app/api/products/[productId]/route.ts': { create: [1, NEW] },
   'src/app/api/products/route.ts': {
     'relation variants': [
       4,
@@ -59,6 +59,9 @@ const ALLOWED: Record<string, Reasons> = {
   'src/lib/account.ts': {
     'relation variant': [3, 'one through variantOfItemProduct; two are the rule and its select'],
     sql: [1, 'locks every variant of the private products that the deletion removes'],
+  },
+  'src/lib/services/admin-catalog.ts': {
+    'relation variants': [1, 'any own variant or reference blocks deletion; no data is returned'],
   },
   'src/lib/services/catalog-cleanup.ts': {
     sql: [2, 'a lock of the table and a question about its keys'],
@@ -99,12 +102,14 @@ const RULED: Register = {
   'src/app/api/lists/[listId]/items/route.ts': { findMany: 1 },
   'src/app/api/products/[productId]/route.ts': {
     findMany: 1,
+    delete: 1,
     updateMany: 1,
     'relation variants': 1,
   },
   'src/lib/account.ts': { findMany: 1, 'relation variants': 1 },
   'src/lib/family/lists.ts': { sql: 2 },
   'src/lib/product-visibility.ts': { findMany: 1 },
+  'src/lib/services/admin-catalog.ts': { sql: 1, findFirst: 1 },
   'src/lib/services/catalog-cleanup.ts': { findMany: 1 },
   'src/lib/services/catalog-image-audit.ts': { findMany: 1 },
   'src/lib/services/catalog-image-repair.ts': { findMany: 1, updateMany: 1 },

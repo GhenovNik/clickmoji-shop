@@ -37,8 +37,8 @@ function renderPage() {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method === 'PUT') {
-        return edits(url, JSON.parse(String(init.body)));
+      if (init?.method === 'PUT' || init?.method === 'DELETE') {
+        return edits(url, init.body ? JSON.parse(String(init.body)) : null);
       }
       switch (url) {
         case '/api/products':
@@ -82,6 +82,23 @@ afterEach(() => {
 });
 
 describe('switching product records on the admin catalog page', () => {
+  it.each(['save', 'delete'])('shows the server refusal on %s', async (action) => {
+    const { edits, confirm } = renderPage();
+    const alert = vi.spyOn(window, 'alert').mockImplementation(() => undefined);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const error = 'Эту запись используют в списке.';
+    edits.mockResolvedValueOnce(Response.json({ error }, { status: 409 }));
+    if (action === 'save') {
+      fireEvent.click(await tableEdit(plum));
+      fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
+    } else {
+      confirm.mockReturnValue(true);
+      const row = await screen.findByRole('row', { name: new RegExp(plum.name) });
+      fireEvent.click(within(row).getByRole('button', { name: 'Удалить' }));
+    }
+    await waitFor(() => expect(alert).toHaveBeenCalledWith(error));
+  });
+
   it.each([false, true])(
     'uses the second pending product snapshot when the main image changed: %s',
     async (changesImage) => {

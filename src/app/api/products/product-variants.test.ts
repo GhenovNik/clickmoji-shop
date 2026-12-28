@@ -23,7 +23,7 @@ vi.mock('@/lib/prisma', () => {
   const tx = {
     $queryRaw: async (strings: TemplateStringsArray) => {
       state.log.push(strings.join('?'));
-      return [];
+      return [{ id: 'p1' }];
     },
     product: {
       update: async () => ({ id: 'p1' }),
@@ -32,11 +32,9 @@ vi.mock('@/lib/prisma', () => {
         variants: state.variants.filter(({ productId }) => productId === 'p1'),
       }),
     },
-    item: {
-      count: async ({ where }: { where: { variantId: string } }) =>
-        state.used.has(where.variantId) ? 1 : 0,
-    },
     productVariant: {
+      findFirst: async ({ where }: { where: { id: { in: string[] } } }) =>
+        where.id.in.find((id) => state.used.has(id)) ?? null,
       findMany: async ({ where }: { where: { productId: string } }) => {
         state.log.push('read variants');
         return state.variants
@@ -68,7 +66,7 @@ vi.mock('@/lib/prisma', () => {
 
 const { PUT } = await import('./[productId]/route');
 
-async function save(variants: unknown[]) {
+async function save(variants: unknown[], status = 200) {
   const response = await PUT(
     new Request('http://localhost/api/products/p1', {
       method: 'PUT',
@@ -76,7 +74,7 @@ async function save(variants: unknown[]) {
     }),
     { params: Promise.resolve({ productId: 'p1' }) }
   );
-  expect(response.status).toBe(200);
+  expect(response.status).toBe(status);
 }
 const rows = () => state.variants.map(({ id, name }) => [id, name]);
 const gold = { name: 'Голд', nameEn: 'Gold' };
@@ -153,13 +151,13 @@ describe('PUT /api/products/:productId variants', () => {
     ]);
   });
 
-  it('deletes a variant left out of the body unless a list uses it', async () => {
+  it('refuses the entire omission if a list uses even one removed variant', async () => {
     state.variants = [stored('v1'), stored('v2', green)];
     state.used.add('v2');
 
-    await save([]);
-
-    expect(rows()).toEqual([['v2', 'Зелёный']]);
+    const before = rows();
+    await save([], 409);
+    expect(rows()).toEqual(before);
   });
 
   it('never writes the stored emoji of an existing variant', async () => {
@@ -176,7 +174,7 @@ describe('PUT /api/products/:productId variants', () => {
   it('locks the product before it reads the variants, even when only they are sent', async () => {
     await save([gold]);
 
-    expect(state.log[0]).toMatch(/FROM products WHERE id = \? FOR UPDATE/);
+    expect(state.log[0]).toMatch(/FROM products p WHERE p\.id = \? AND [\s\S]*FOR UPDATE/);
     expect(state.log.indexOf('read variants')).toBeGreaterThan(0);
   });
 });

@@ -62,7 +62,7 @@ const updateCategoryAPI = async (id: string, data: CategoryInput, imageUrl?: str
   return res.json();
 };
 
-/** The server names the reason: a product of a family uses the category (AGE-2097). */
+/** The server names the reason: the category is not empty. */
 export class CategoryInUseError extends Error {}
 
 const deleteCategoryAPI = async (id: string) => {

@@ -54,9 +54,10 @@ vi.mock('@/lib/prisma', () => ({
       const tx = {
         $queryRaw: async (strings: TemplateStringsArray) => {
           state.locks.push(strings.join('?'));
-          return [];
+          return [{ id: 'a' }];
         },
         product: {
+          findFirst: async () => null,
           delete: async ({ where }: { where: { id: string } }) => state.products.delete(where.id),
           update: async (args: { where: { id: string }; data: Partial<Pictures> }) => {
             const { where, data } = args;
@@ -255,7 +256,7 @@ describe('product picture files', () => {
       imageUrlEn: 'https://utfs.io/f/x-en',
       localizedImages: { en: 'https://utfs.io/f/x-en', es: 'https://utfs.io/f/x-es' },
     });
-    expect(state.locks).toEqual([]);
+    expect(state.locks).toHaveLength(1);
   });
 
   it('stores SQL NULL when the edit empties the dictionary', async () => {
@@ -397,7 +398,7 @@ describe('a product whose English picture only the legacy column holds', () => {
     await put('a', { localizedImages: { ru: 'https://utfs.io/f/x-ru-2' } });
 
     expect(state.locks).toHaveLength(1);
-    expect(state.locks[0]).toMatch(/FROM products WHERE id = \? FOR UPDATE/);
+    expect(state.locks[0]).toMatch(/FROM products p WHERE p\.id = \? AND [\s\S]*FOR UPDATE/);
   });
 
   it('saves nothing of the picture edit when a later step of the same save fails', async () => {

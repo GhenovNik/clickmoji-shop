@@ -412,7 +412,7 @@ describe.skipIf(!url)('family lists on disposable PostgreSQL', () => {
   });
 
   describe('the public catalogue next to a product of a family (FR-8a, AC-1a)', () => {
-    it('counts, lists and deletes categories as if the family product were not there', async () => {
+    it('keeps public counts and rejects deletion of either nonempty category', async () => {
       const family = await makeFamily('anna', 'boris');
       await h.familyProduct(family);
       const before = await h.stateOf();
@@ -438,7 +438,8 @@ describe.skipIf(!url)('family lists on disposable PostgreSQL', () => {
         body: { code: 'CATEGORY_IN_USE' },
       });
       expect(await h.stateOf()).toEqual(before);
-      expect((await remove('fruit')).status).toBe(200);
+      expect((await remove('fruit')).status).toBe(409);
+      expect(await h.stateOf()).toEqual(before);
     });
 
     it('accepts and shows the product in a list of this family only', async () => {

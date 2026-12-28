@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
 import { currentPictureUrl } from '@/lib/http-url';
@@ -173,6 +174,12 @@ export async function POST(request: Request) {
       variants: markVariants(product.variants, guard.session.user.id),
     });
   } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+      return NextResponse.json(
+        { error: await apiText(request, 'targetCategoryNotFound') },
+        { status: 404 }
+      );
+    }
     logFailure('Error creating product:', error);
     return NextResponse.json(
       { error: await apiText(request, 'createProductFailed') },
