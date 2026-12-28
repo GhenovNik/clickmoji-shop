@@ -664,7 +664,8 @@ describe.skipIf(!url)('my products', () => {
       expect(list.items).toHaveLength(1);
       expect(list.items[0]).toMatchObject({
         productName: 'row',
-        variantName: 'Крупный',
+        // Hidden until the row records that its variant was judged (AGE-2156, D3).
+        variantName: null,
         productId: null,
         variantId: null,
         productImageUrl: null,
@@ -713,8 +714,9 @@ describe.skipIf(!url)('my products', () => {
         // A former row without a product, with a visible variant of this product and without one.
         { id: 'empty-visible', productId: null, variantId: 'own-variant', variantName: 'Крупный' },
         { id: 'empty-bare', productId: null, variantName: 'Старый' },
-        // This product with its own variant: its name stays.
+        // This product with its own variant, and with a variant that was gone before.
         { id: 'mine-own', productId: 'mine', variantId: 'own-variant', variantName: 'Крупный' },
+        { id: 'mine-gone', productId: 'mine', variantId: null, variantName: 'Чужой' },
         // This product with the variant of another one, another one with a variant of this.
         {
           id: 'mine-crossed',
@@ -770,18 +772,31 @@ describe.skipIf(!url)('my products', () => {
       ]) {
         for (const name of Object.keys(before)) {
           for (const field of VARIANT_FIELDS) {
-            // Only a row of an unknown origin loses the name together with the link.
-            const unknown = name === 'empty-visible';
-            const expected = unknown ? null : before[name][field];
+            const detached = before[name].variantId && !after[name].variantId;
+            const expected = detached ? null : before[name][field];
             expect(after[name][field] ?? null, `${name}.${field}`).toEqual(expected ?? null);
           }
           expect(after[name]).not.toHaveProperty('productWasOwn');
         }
       }
       for (const rows of [shownAfter, exportAfter]) {
-        expect(rows['mine-own']).toMatchObject({ variantId: null, variantName: 'Крупный' });
+        for (const name of ['mine-own', 'mine-gone']) {
+          expect(rows[name]).toMatchObject({ productName: name, variantId: null });
+          expect(rows[name].variantName).toBeNull();
+        }
       }
-      for (const name of ['mine-own', 'mine-crossed', 'mine-hidden']) {
+      // The names are only hidden: the stored rows keep them.
+      expect(
+        await h.db.listHistoryItem.findMany({
+          where: { id: { in: ['mine-own', 'mine-gone'] } },
+          select: { id: true, variantName: true, productWasOwn: true },
+          orderBy: { id: 'asc' },
+        })
+      ).toEqual([
+        { id: 'mine-gone', variantName: 'Чужой', productWasOwn: true },
+        { id: 'mine-own', variantName: 'Крупный', productWasOwn: true },
+      ]);
+      for (const name of ['mine-own', 'mine-gone', 'mine-crossed', 'mine-hidden']) {
         expect(shownAfter[name]).toMatchObject({ productId: null, productImageUrl: null });
         expect(exportAfter[name]).toMatchObject({ productImageUrl: null, localizedImages: null });
       }

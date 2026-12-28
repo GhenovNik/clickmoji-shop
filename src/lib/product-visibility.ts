@@ -172,8 +172,8 @@ export function isVisibleSnapshotVariant(
 }
 
 /** History and export keep the purchase, not an unverified catalogue identity. SET NULL alone
- * proves neither shared nor personal origin. Only the own-product deletion records that proof: it
- * marks the row, erases a variant the person could not see and keeps the names of the others. */
+ * proves neither shared nor personal origin. Only the own-product deletion records that proof, and
+ * only for the product: the link to a variant could have gone earlier, with nobody judging it. */
 export function visibleSnapshotItems<T extends SnapshotLinks & { productWasOwn: boolean }>(
   items: T[],
   products: ReadonlySet<string>,
@@ -193,13 +193,12 @@ export function visibleSnapshotItems<T extends SnapshotLinks & { productWasOwn: 
           localizedImages: null,
           ...('productEmoji' in item && { productEmoji: '' }),
         }),
-      ...(!(productWasOwn && item.productId === null && item.variantId === null) &&
-        !isVisibleSnapshotVariant(item, variants) && {
-          variantId: null,
-          variantName: null,
-          variantNameEn: null,
-          variantNameEs: null,
-          ...('variantEmoji' in item && { variantEmoji: null }),
-        }),
+      ...(!isVisibleSnapshotVariant(item, variants) && {
+        variantId: null,
+        variantName: null,
+        variantNameEn: null,
+        variantNameEs: null,
+        ...('variantEmoji' in item && { variantEmoji: null }),
+      }),
     }));
 }

@@ -197,10 +197,10 @@ describe.skipIf(!url)('personal purchases on disposable PostgreSQL', () => {
         note: 'two',
       });
       expect(rows.own.productName).toBe('own');
-      // The deletion of an own product has judged the variant already; a link is judged now.
-      expect(rows.marked).toMatchObject({ productName: 'marked', variantName: 'Gala' });
+      // The mark speaks for the product only: a variant with no link could be anybody's.
+      expect(rows.marked.productName).toBe('marked');
       expect(rows['marked-foreign'].productName).toBe('marked-foreign');
-      for (const item of [rows.unknown, rows.own, rows['marked-foreign']]) {
+      for (const item of [rows.unknown, rows.own, rows.marked, rows['marked-foreign']]) {
         expect(item).toMatchObject({ variantName: null, variantNameEn: null, variantNameEs: null });
         expect(item.variantEmoji ?? null).toBeNull();
       }
