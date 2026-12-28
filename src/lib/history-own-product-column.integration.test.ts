@@ -10,14 +10,16 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createPrismaPgAdapter } from '@/lib/prisma-adapter';
 import { disposableDatabases } from '@/test/disposable-databases';
 
-// AGE-2090, PR A (FR-1, AC-0): the mark "this history row was about the person's own product" exists in the
-// database only.
+// Each proof ships in SQL before the Prisma client knows about it (AGE-2090, AGE-2159).
 // Opt-in: INTEGRATION_DATABASE_URL names a database on 127.0.0.1 of a disposable PostgreSQL 17 server.
 // That database is not read or written: the test makes databases of its own beside it and removes them, so
 // the user needs CREATEDB.
 const url = process.env.INTEGRATION_DATABASE_URL;
 const repo = process.cwd();
-const MIGRATION = '20261226000000_add_history_own_product';
+const COLUMNS = [
+  { column: 'productWasOwn', migration: '20261226000000_add_history_own_product' },
+  { column: 'variantWasVisible', migration: '20261228000000_add_history_variant_proof' },
+];
 
 type Row = Record<string, unknown>;
 type State = Record<string, Row[]>;
@@ -44,8 +46,8 @@ const ROWS_OF_MASTER = `
       ('own', 'history', 'quince', NULL, 'Айва', '', 'Фрукты', NULL, NULL, NULL, NULL, false, now()),
       ('gone', 'history', NULL, NULL, 'Груша', '', 'Фрукты', NULL, NULL, NULL, NULL, false, now());`;
 
-describe.skipIf(!url)('the own-product mark of a history row', { timeout: 90_000 }, () => {
-  const prefix = `history_own_product_${randomUUID().slice(0, 8)}`;
+describe.skipIf(!url).each(COLUMNS)('$column', { timeout: 90_000 }, ({ column, migration }) => {
+  const prefix = `history_proof_${randomUUID().slice(0, 8)}`;
   const clients: Client[] = [];
   let server: Client;
   const databases = disposableDatabases({ query: (sql) => server.query(sql) }, prefix);
@@ -137,14 +139,15 @@ describe.skipIf(!url)('the own-product mark of a history row', { timeout: 90_000
       await client.query({
         text: `SELECT format_type(a.atttypid, a.atttypmod), a.attnotnull, pg_get_expr(d.adbin, d.adrelid)
           FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-          WHERE a.attrelid = 'list_history_items'::regclass AND a.attname = 'productWasOwn' AND NOT a.attisdropped`,
+          WHERE a.attrelid = 'list_history_items'::regclass AND a.attname = $1 AND NOT a.attisdropped`,
+        values: [column],
         rowMode: 'array',
       })
     ).rows;
   const ADDED = [['boolean', true, 'false']];
   const marked = (state: State): State => ({
     ...state,
-    list_history_items: state.list_history_items.map((row) => ({ ...row, productWasOwn: false })),
+    list_history_items: state.list_history_items.map((row) => ({ ...row, [column]: false })),
   });
   /** The file of the table and the transaction of each row: both change if a row is written again. */
   const writtenBy = async (client: Client) =>
@@ -158,9 +161,9 @@ describe.skipIf(!url)('the own-product mark of a history row', { timeout: 90_000
     if (new URL(url!).hostname !== '127.0.0.1') {
       throw new Error('This fixture creates and drops databases: only a server on 127.0.0.1');
     }
-    work = mkdtempSync(join(tmpdir(), 'history-own-product-'));
-    migrationsUpTo('before', (name) => name < MIGRATION);
-    migrationsUpTo('after', (name) => name <= MIGRATION);
+    work = mkdtempSync(join(tmpdir(), 'history-proof-'));
+    migrationsUpTo('before', (name) => name < migration);
+    migrationsUpTo('after', (name) => name <= migration);
     server = new Client({ connectionString: url });
     await server.connect();
     expect((await server.query('SHOW server_version_num')).rows[0].server_version_num).toMatch(
@@ -171,6 +174,11 @@ describe.skipIf(!url)('the own-product mark of a history row', { timeout: 90_000
     await deploy(old, 'before');
     const client = await connect(old);
     await client.query(ROWS_OF_MASTER);
+    if (column === 'variantWasVisible') {
+      // A product mark on an old row cannot vouch for its unlinked variant.
+      await client.query(`UPDATE list_history_items SET "productWasOwn" = true,
+        "variantName" = 'Крупный' WHERE id = 'gone'`);
+    }
     await closeClients();
   }, 120_000);
 
@@ -214,11 +222,11 @@ describe.skipIf(!url)('the own-product mark of a history row', { timeout: 90_000
     expect(await writtenBy(client)).toEqual(written);
   });
 
-  // The client here is generated from the schema.prisma of the repository, which in this PR has no such field:
-  // it is the client that runs in Production while the column is already there.
+  // The SQL-only PR runs this with the pre-deploy client. Apply all migrations here, since
+  // the repository client will later read columns that did not exist at this migration.
   it('lets the present Prisma client write and read a history', async () => {
     const database = await databases.create(old);
-    await deploy(database, 'after');
+    await deploy(database);
     const client = await connect(database);
     const prismaClient = new PrismaClient({ adapter: createPrismaPgAdapter(urlOf(database)) });
     try {
@@ -249,7 +257,7 @@ describe.skipIf(!url)('the own-product mark of a history row', { timeout: 90_000
       });
       expect(read).toEqual(created.items);
       const { rows } = await client.query(
-        `SELECT id, "productWasOwn" AS mark FROM list_history_items WHERE "historyId" = $1`,
+        `SELECT id, "${column}" AS mark FROM list_history_items WHERE "historyId" = $1`,
         [created.id]
       );
       expect(rows).toEqual([{ id: created.items[0].id, mark: false }]);
@@ -296,7 +304,7 @@ describe.skipIf(!url)('the own-product mark of a history row', { timeout: 90_000
     expect(refused.output).toContain('P3009');
     expect(await columnOf(watcher)).toEqual([]);
 
-    const resolved = await prisma(database, ['resolve', '--rolled-back', MIGRATION], 'after');
+    const resolved = await prisma(database, ['resolve', '--rolled-back', migration], 'after');
     expect(resolved.status, resolved.output).toBe(0);
     await deploy(database, 'after');
     expect(await columnOf(watcher)).toEqual(ADDED);
