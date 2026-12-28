@@ -85,6 +85,19 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('stored image integrity',
     await sql(`UPDATE products SET "imageUrl"=NULL`);
     await refuses(`UPDATE products SET "imageUrl"='https://utfs.io/f/new'`, '55P03');
   });
+  it.each(targets)(
+    'serializes $table with a concurrent deletion claim',
+    async ({ table, columns, names, values }) => {
+      await other(`SELECT FROM stored_image_files WHERE key='' FOR UPDATE;
+      INSERT INTO stored_image_files (key,state) VALUES ('race','pending')`);
+      const insert = `INSERT INTO ${table} (id,${names},"${columns[0]}") VALUES ('new',${values},'https://utfs.io/f/race')`;
+      await sql(`SET LOCAL lock_timeout='250ms'`);
+      await refuses(insert, '55P03');
+      await other('ROLLBACK');
+      await sql(insert);
+      expect(await rows(`SELECT id FROM ${table} WHERE id='new'`)).toEqual([{ id: 'new' }]);
+    }
+  );
   it('requires the guard row for new references', async () => {
     await sql(`DELETE FROM stored_image_files WHERE key=''`);
     await refuses(`UPDATE products SET "imageUrl"='https://utfs.io/f/new'`);

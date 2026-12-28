@@ -15,12 +15,16 @@ export const catalog = `
 
 // Copy the migrated database as supplied, including any regression. Replaying migrations
 // from disk here would silently repair a broken constraint in the integration fixture.
-export function ruleDatabase(seed: string) {
-  const own = ownDatabase();
+export function ruleDatabase(seed: string, scope: 'file' | 'test' = 'file') {
+  // A real COMMIT (including a missing rejection) cannot be undone by afterEach.
+  const setup = scope === 'test' ? beforeEach : beforeAll;
+  const teardown = scope === 'test' ? afterEach : afterAll;
+  let own: ReturnType<typeof ownDatabase>;
   let db: Client;
   let peer: Client;
-  afterAll(() => own.remove({ main: () => db?.end(), peer: () => peer?.end() }));
-  beforeAll(async () => {
+  teardown(() => own.remove({ main: () => db?.end(), peer: () => peer?.end() }));
+  setup(async () => {
+    own = ownDatabase();
     const connectionString = await own.create();
     db = new Client({ connectionString });
     peer = new Client({ connectionString });
@@ -32,9 +36,11 @@ export function ruleDatabase(seed: string) {
     await db.query("BEGIN; SET LOCAL lock_timeout = '2s'");
     await peer.query("BEGIN; SET LOCAL lock_timeout = '2s'");
   });
-  afterEach(async () => {
-    await Promise.all([db.query('ROLLBACK'), peer.query('ROLLBACK')]);
-  });
+  if (scope === 'file') {
+    afterEach(async () => {
+      await Promise.all([db.query('ROLLBACK'), peer.query('ROLLBACK')]);
+    });
+  }
 
   const sql = (text: string, values?: unknown[]) => db.query(text, values);
   const other = (text: string) => peer.query(text);

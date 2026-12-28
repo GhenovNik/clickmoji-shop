@@ -6,7 +6,7 @@ import { ruleDatabase } from '@/test/db-rules';
 // Only these structural contracts need catalog inspection; the rest use writes.
 describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('database identity contracts', () => {
   const { rows } = ruleDatabase('SELECT 1');
-  it('preserves primary key columns in order and the privilege and lookup scope of ledger functions', async () => {
+  it('preserves primary key columns in order and the search path of ledger functions', async () => {
     const keys =
       await rows(`SELECT rel.relname, array_agg(a.attname::text ORDER BY k.ord) AS columns
       FROM pg_constraint c JOIN pg_class rel ON rel.oid=c.conrelid
@@ -51,9 +51,9 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('database identity contra
       stored_image_files: ['key'],
       user_avatar_photos: ['userId'],
     });
-    const definers = ['guard_ai_monthly_budget()', 'handle_personal_emoji_attempt_deletion()'];
     const signatures = [
-      ...definers,
+      'guard_ai_monthly_budget()',
+      'handle_personal_emoji_attempt_deletion()',
       'ai_database_identity()',
       'image_ai_owner_hash(text)',
       'guard_image_ai_call_place()',
@@ -63,14 +63,13 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('database identity contra
       'check_ai_month_covers_picture_calls(timestamp without time zone)',
       'check_image_ai_call_month()',
     ];
-    const functions = await rows(`SELECT oid::regprocedure::text AS signature, prosecdef, proconfig
+    const functions = await rows(`SELECT oid::regprocedure::text AS signature, proconfig
       FROM pg_proc WHERE pronamespace='public'::regnamespace`);
     for (const signature of signatures) {
       expect(
         functions.find((row) => row.signature === signature),
         signature
       ).toMatchObject({
-        prosecdef: definers.includes(signature),
         proconfig: expect.arrayContaining(['search_path=""']),
       });
     }

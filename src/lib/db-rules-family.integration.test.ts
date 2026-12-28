@@ -56,6 +56,15 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('family integrity', () =>
     expect(await rows(`SELECT id FROM families WHERE id='f'`)).toEqual([{ id: 'f' }]);
   });
 
+  it('keeps the published list itself when the author, assignee and finisher are deleted', async () => {
+    // No dependent items or events: their own foreign keys could mask the lost list.
+    await sql(`${leave}; DELETE FROM family_items; DELETE FROM family_notifications;
+      DELETE FROM family_events; ${remove}`);
+    expect(
+      await rows(`SELECT id FROM family_lists WHERE "publishedAt" IS NOT NULL ORDER BY id`)
+    ).toEqual([{ id: 'done' }, { id: 'open' }]);
+  });
+
   it('requires departure before account deletion and anonymizes the surviving records', async () => {
     await refuses(remove, '23503');
     await sql(
@@ -147,6 +156,13 @@ describe.skipIf(!process.env.INTEGRATION_DATABASE_URL)('family integrity', () =>
     await refuses(`UPDATE products SET "familyId"='second' WHERE id='private'`);
     await refuses(`UPDATE products SET "isGlobal"=true WHERE id='private'`);
     await refuses(`UPDATE product_variants SET "productId"='private' WHERE id='v'`);
+  });
+
+  it('rejects cleanup of another family’s private product', async () => {
+    await sql(`SET LOCAL clickmoji.family_product_write='f'; ${familyProduct};
+      SET LOCAL clickmoji.family_product_write='second'`);
+    await refuses(`DELETE FROM products WHERE id='private'`);
+    expect(await rows(`SELECT id FROM products WHERE id='private'`)).toEqual([{ id: 'private' }]);
   });
 
   it('waits for an in-flight join before deciding that the last member left', async () => {
