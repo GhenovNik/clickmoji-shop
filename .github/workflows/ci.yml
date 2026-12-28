@@ -200,7 +200,7 @@ jobs:
       - run: npm ci --no-audit
       - name: Check restore with Docker and historical writers
         env:
-          CLICKMOJI_BACKUP_INTEGRATION: '0'
+          CLICKMOJI_BACKUP_INTEGRATION: '1'
         run: |
           docker version --format '{{.Server.Version}}'
           test "$(git rev-parse --is-shallow-repository)" = false

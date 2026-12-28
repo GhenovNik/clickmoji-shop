@@ -8,10 +8,12 @@ import { check, restoreSuites } from './integration-file.mjs';
 const backup = 'scripts/backup/test/paid-ai-restore.test.mjs';
 let passed = 0;
 for await (const { type, data } of run({ files: [backup] })) {
+  if (type !== 'test:pass' && type !== 'test:fail') continue;
   if (type === 'test:fail' || data.skip || data.todo) {
     console.error(backup, data.name, data.skip || data.todo || data.details.error);
     process.exitCode = 1;
-  } else if (type === 'test:pass' && data.details.type === 'test') {
+  } else if (data.nesting > 0 && data.details.type !== 'suite') {
+    // Only actual cases in the suite, not an empty file reported as a passing test.
     passed++;
   }
 }
