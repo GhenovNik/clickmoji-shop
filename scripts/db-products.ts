@@ -81,7 +81,7 @@ async function reassignProducts() {
     }
 
     const existingProducts = await prisma.product.findMany({
-      where: { name: { in: rule.productNames }, familyId: null },
+      where: { name: { in: rule.productNames }, isGlobal: true, familyId: null },
       select: { name: true },
     });
 
@@ -89,7 +89,7 @@ async function reassignProducts() {
     const missingNames = rule.productNames.filter((name) => !foundNames.has(name));
 
     const updateResult = await prisma.product.updateMany({
-      where: { name: { in: rule.productNames }, familyId: null },
+      where: { name: { in: rule.productNames }, isGlobal: true, familyId: null },
       data: { categoryId: category.id },
     });
 

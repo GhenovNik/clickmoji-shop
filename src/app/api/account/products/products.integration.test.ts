@@ -664,7 +664,7 @@ describe.skipIf(!url)('my products', () => {
       expect(list.items).toHaveLength(1);
       expect(list.items[0]).toMatchObject({
         productName: 'row',
-        variantName: null,
+        variantName: 'Крупный',
         productId: null,
         variantId: null,
         productImageUrl: null,
@@ -713,6 +713,8 @@ describe.skipIf(!url)('my products', () => {
         // A former row without a product, with a visible variant of this product and without one.
         { id: 'empty-visible', productId: null, variantId: 'own-variant', variantName: 'Крупный' },
         { id: 'empty-bare', productId: null, variantName: 'Старый' },
+        // This product with its own variant: its name stays.
+        { id: 'mine-own', productId: 'mine', variantId: 'own-variant', variantName: 'Крупный' },
         // This product with the variant of another one, another one with a variant of this.
         {
           id: 'mine-crossed',
@@ -768,14 +770,18 @@ describe.skipIf(!url)('my products', () => {
       ]) {
         for (const name of Object.keys(before)) {
           for (const field of VARIANT_FIELDS) {
-            const detached = before[name].variantId && !after[name].variantId;
-            const expected = detached ? null : before[name][field];
+            // Only a row of an unknown origin loses the name together with the link.
+            const unknown = name === 'empty-visible';
+            const expected = unknown ? null : before[name][field];
             expect(after[name][field] ?? null, `${name}.${field}`).toEqual(expected ?? null);
           }
           expect(after[name]).not.toHaveProperty('productWasOwn');
         }
       }
-      for (const name of ['mine-crossed', 'mine-hidden']) {
+      for (const rows of [shownAfter, exportAfter]) {
+        expect(rows['mine-own']).toMatchObject({ variantId: null, variantName: 'Крупный' });
+      }
+      for (const name of ['mine-own', 'mine-crossed', 'mine-hidden']) {
         expect(shownAfter[name]).toMatchObject({ productId: null, productImageUrl: null });
         expect(exportAfter[name]).toMatchObject({ productImageUrl: null, localizedImages: null });
       }

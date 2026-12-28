@@ -131,6 +131,16 @@ describe.skipIf(!url)('personal purchases on disposable PostgreSQL', () => {
 
   it('applies the same provenance and variant rules in both reads', async () => {
     await privateProducts();
+    await h.db.productVariant.create({
+      data: {
+        id: 'foreign-variant',
+        productId: 'cherry',
+        name: 'Gala',
+        nameEn: 'Gala en',
+        emoji: '*',
+        createdById: 'boris',
+      },
+    });
     const row = (id: string, productId: string | null, variantId: string | null = null) => ({
       id,
       productId,
@@ -160,6 +170,7 @@ describe.skipIf(!url)('personal purchases on disposable PostgreSQL', () => {
             row('unknown', null),
             row('linked', null, 'gala'),
             { ...row('marked', null), productWasOwn: true },
+            { ...row('marked-foreign', null, 'foreign-variant'), productWasOwn: true },
           ],
         },
       },
@@ -169,7 +180,14 @@ describe.skipIf(!url)('personal purchases on disposable PostgreSQL', () => {
     expect([shown.status, file.status]).toEqual([200, 200]);
     for (const [entry] of [await shown.json(), (await file.json()).history]) {
       const rows = Object.fromEntries(entry.items.map((item: { id: string }) => [item.id, item]));
-      expect(Object.keys(rows).sort()).toEqual(['linked', 'marked', 'own', 'shared', 'unknown']);
+      expect(Object.keys(rows).sort()).toEqual([
+        'linked',
+        'marked',
+        'marked-foreign',
+        'own',
+        'shared',
+        'unknown',
+      ]);
       expect(rows.shared).toMatchObject({ productName: 'shared', variantName: 'Gala' });
       expect(rows.linked).toMatchObject({ productName: '—', variantName: 'Gala' });
       expect(rows.unknown).toMatchObject({
@@ -179,12 +197,14 @@ describe.skipIf(!url)('personal purchases on disposable PostgreSQL', () => {
         note: 'two',
       });
       expect(rows.own.productName).toBe('own');
-      expect(rows.marked.productName).toBe('marked');
-      for (const item of [rows.unknown, rows.own, rows.marked]) {
+      // The deletion of an own product has judged the variant already; a link is judged now.
+      expect(rows.marked).toMatchObject({ productName: 'marked', variantName: 'Gala' });
+      expect(rows['marked-foreign'].productName).toBe('marked-foreign');
+      for (const item of [rows.unknown, rows.own, rows['marked-foreign']]) {
         expect(item).toMatchObject({ variantName: null, variantNameEn: null, variantNameEs: null });
         expect(item.variantEmoji ?? null).toBeNull();
-        expect(item).not.toHaveProperty('productWasOwn');
       }
+      for (const item of entry.items) expect(item).not.toHaveProperty('productWasOwn');
     }
   });
 });
