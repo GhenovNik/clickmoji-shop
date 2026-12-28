@@ -626,6 +626,29 @@ describe.skipIf(!url || !isLocal)('guest upgrade on PostgreSQL', () => {
       });
     });
 
+    it('a Google promotion that starts after another one committed reports already-registered', async () => {
+      const guest = await insertGuest('gg-late');
+      const promote = (subject: string) =>
+        promoteGuestWithGoogleIdentity({
+          userId: guest.id,
+          guestId: null,
+          email: uniqueEmail(subject),
+          googleSubject: `race-google-${tag}-${subject}`,
+          name: null,
+          image: null,
+        });
+
+      expect((await promote('late-1')).status).toBe('promoted');
+      expect((await promote('late-2')).status).toBe('already-registered');
+      expect(await prisma.user.findUniqueOrThrow({ where: { id: guest.id } })).toMatchObject({
+        isGuest: false,
+        googleSubject: `race-google-${tag}-late-1`,
+      });
+
+      await prisma.user.delete({ where: { id: guest.id } });
+      expect((await promote('late-3')).status).toBe('expired');
+    });
+
     it('two Google promotions of one guest at once: exactly one promotion commits', async () => {
       const guest = await insertGuest('gg-same');
       const email = uniqueEmail('gg-same');
