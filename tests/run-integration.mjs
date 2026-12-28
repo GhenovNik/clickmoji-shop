@@ -86,13 +86,19 @@ const env = {
   STORED_IMAGE_GUARD_TEST_DATABASE_URL: address('stored_image_delete_r2_test'),
 };
 
-// Never migrate, reuse or drop a pre-existing database. Keep the migrated template idle.
-function withDatabase(name, options, run) {
+// A clone inherits the source OID in image_ai_call_place.openedFor. Migrate in place
+// so direct users get the correct identity; ownDatabase can copy the idle DB itself.
+function withDatabase(name, run) {
   const server = ['-h', template.hostname, '-p', port, '-U', template.username, '-w'];
-  execFileSync('createdb', [...server, ...options, name], { env });
+  execFileSync('createdb', [...server, name], { env });
   try {
     const url = address(name);
-    return run({ ...env, DATABASE_URL: url, DIRECT_URL: url, INTEGRATION_DATABASE_URL: url });
+    const testEnv = { ...env, DATABASE_URL: url, DIRECT_URL: url, INTEGRATION_DATABASE_URL: url };
+    execFileSync(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy'], {
+      env: testEnv,
+      stdio: ['ignore', 'ignore', 'inherit'],
+    });
+    return run(testEnv);
   } finally {
     execFileSync('dropdb', [...server, name], { env });
   }
@@ -134,27 +140,19 @@ function check(file, testEnv, report) {
 const start = Date.now();
 let passed = 0;
 let tests = 0;
-withDatabase(MODAL_FOOTER_DB.database, [], (migrationEnv) => {
-  execFileSync(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy'], {
-    env: migrationEnv,
-    stdio: 'inherit',
-  });
-  const dir = mkdtempSync(join(tmpdir(), 'integrations-'));
-  try {
-    for (const [i, { file }] of selected.entries()) {
-      console.log(`Running ${file}`);
-      const count = withDatabase(
-        databases.get(file) ?? 'integration_test',
-        ['-T', MODAL_FOOTER_DB.database],
-        (testEnv) => check(file, testEnv, join(dir, `${i}.json`))
-      );
-      if (count) passed++;
-      tests += count;
-    }
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+const dir = mkdtempSync(join(tmpdir(), 'integrations-'));
+try {
+  for (const [i, { file }] of selected.entries()) {
+    console.log(`Running ${file}`);
+    const count = withDatabase(databases.get(file) ?? MODAL_FOOTER_DB.database, (testEnv) =>
+      check(file, testEnv, join(dir, `${i}.json`))
+    );
+    if (count) passed++;
+    tests += count;
   }
-});
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}
 console.log(
   `PostgreSQL ${shard}: ${passed} files, ${tests} tests, ${selected.length - passed} exceptions, ${(Date.now() - start) / 1000}s`
 );

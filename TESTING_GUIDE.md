@@ -296,13 +296,14 @@ initdb -U modal_footer_fixture -A trust --encoding=UTF8 --locale=en_US.UTF-8
 pg_ctl -o "-F -p 55451 -h 127.0.0.1 -k ''" -l "$PGDATA/server.log" -w start
 trap 'pg_ctl -m immediate -w stop' EXIT
 export INTEGRATION_DATABASE_URL=postgresql://modal_footer_fixture@127.0.0.1:55451/clickmoji_modal_footer_test
-node tests/run-integration.mjs 1/6
+node tests/run-integration.mjs 1/10
 ```
 
-Change the port in both places if needed. Run `2/6` through `6/6` in turn or omit the
+Change the port in both places if needed. Run `2/10` through `10/10` in turn or omit the
 argument for all files. Use a separate cluster per concurrent run. The script creates
-the named database, applies migrations once, then runs one file per clone. It refuses
-pre-existing databases and drops only databases it created. Discard the cluster after use.
+and migrates a fresh database per file (some fixtures require a specific name). This
+keeps the AI budget tied to the correct database identity. It refuses pre-existing
+databases and drops only databases it created. Discard the cluster after use.
 
 Git supplies `*.integration.test.*` independently of Vitest, including new untracked
 files. Shards take turns in decreasing file size order. A missing file, zero tests or
