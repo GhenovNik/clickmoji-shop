@@ -170,7 +170,13 @@ describe.skipIf(!url)('personal purchases on disposable PostgreSQL', () => {
             row('unknown', null),
             row('linked', null, 'gala'),
             { ...row('marked', null), productWasOwn: true },
-            { ...row('marked-foreign', null, 'foreign-variant'), productWasOwn: true },
+            { ...row('verified', null), variantWasVisible: true },
+            { ...row('crossed', 'plum', 'gala'), variantWasVisible: true },
+            {
+              ...row('marked-foreign', null, 'foreign-variant'),
+              productWasOwn: true,
+              variantWasVisible: true,
+            },
           ],
         },
       },
@@ -181,13 +187,21 @@ describe.skipIf(!url)('personal purchases on disposable PostgreSQL', () => {
     for (const [entry] of [await shown.json(), (await file.json()).history]) {
       const rows = Object.fromEntries(entry.items.map((item: { id: string }) => [item.id, item]));
       expect(Object.keys(rows).sort()).toEqual([
+        'crossed',
         'linked',
         'marked',
         'marked-foreign',
         'own',
         'shared',
         'unknown',
+        'verified',
       ]);
+      expect(rows.verified).toMatchObject({
+        productName: '—',
+        variantName: 'Gala',
+        variantNameEn: 'Gala en',
+        variantNameEs: 'Gala es',
+      });
       expect(rows.shared).toMatchObject({ productName: 'shared', variantName: 'Gala' });
       expect(rows.linked).toMatchObject({ productName: '—', variantName: 'Gala' });
       expect(rows.unknown).toMatchObject({
@@ -200,11 +214,15 @@ describe.skipIf(!url)('personal purchases on disposable PostgreSQL', () => {
       // The mark speaks for the product only: a variant with no link could be anybody's.
       expect(rows.marked.productName).toBe('marked');
       expect(rows['marked-foreign'].productName).toBe('marked-foreign');
-      for (const item of [rows.unknown, rows.own, rows.marked, rows['marked-foreign']]) {
+      for (const id of ['unknown', 'own', 'marked', 'marked-foreign', 'crossed']) {
+        const item = rows[id];
         expect(item).toMatchObject({ variantName: null, variantNameEn: null, variantNameEs: null });
         expect(item.variantEmoji ?? null).toBeNull();
       }
-      for (const item of entry.items) expect(item).not.toHaveProperty('productWasOwn');
+      for (const item of entry.items) {
+        expect(item).not.toHaveProperty('productWasOwn');
+        expect(item).not.toHaveProperty('variantWasVisible');
+      }
     }
   });
 });
