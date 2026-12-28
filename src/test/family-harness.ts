@@ -212,7 +212,7 @@ export function openFamilyDatabase(target = url!) {
    * order of the test. Returns the results in the same order.
    */
   async function inOrder<T extends (() => Promise<unknown>)[]>(
-    table: 'families' | 'users',
+    table: 'families' | 'users' | 'categories' | 'products' | 'product_variants',
     id: string,
     ...queue: T
   ): Promise<{ [K in keyof T]: Awaited<ReturnType<T[K]>> }> {
