@@ -282,6 +282,35 @@ pass covers only tests tagged `@smoke` in Chromium. Keep optional external integ
 
 ## Database-backed Vitest suites
 
+### Run the CI integration matrix locally
+
+Use Node 24, `npm ci` and PostgreSQL 17 server and client tools on `PATH`. Start a new
+cluster as a non-root user on a free port. Use trust only on an isolated machine: tests
+create roles, databases and local clusters as a superuser. Never reuse an application
+or Playwright server. From the repository root, in a fresh shell:
+
+```bash
+set -e
+export PGDATA="$(mktemp -d)/pg17"
+initdb -U modal_footer_fixture -A trust --encoding=UTF8 --locale=en_US.UTF-8
+pg_ctl -o "-F -p 55451 -h 127.0.0.1 -k ''" -l "$PGDATA/server.log" -w start
+trap 'pg_ctl -m immediate -w stop' EXIT
+export INTEGRATION_DATABASE_URL=postgresql://modal_footer_fixture@127.0.0.1:55451/clickmoji_modal_footer_test
+node tests/run-integration.mjs 1/6
+```
+
+Change the port in both places if needed. Run `2/6` through `6/6` in turn or omit the
+argument for all files. Use a separate cluster per concurrent run. The script creates
+the named database, applies migrations once, then runs one file per clone. It refuses
+pre-existing databases and drops only databases it created. Discard the cluster after use.
+
+Git supplies `*.integration.test.*` independently of Vitest, including new untracked
+files. Shards take turns in decreasing file size order. A missing file, zero tests or
+even one skipped test fails the run. Only the two Docker/full-history budget suites
+listed below may be fully skipped; stale exceptions fail too.
+
+### Run individual suites manually
+
 Use a separate disposable PostgreSQL database with migrations applied. The test processes
 write rows and exercise locks and rollback. Use a fresh database for each independent run.
 Do not point this at your application database or at the Playwright fixture.
@@ -399,8 +428,8 @@ and stops its own local clusters via
 [The workflow](.github/workflows/ci.yml) targets pulls and pushes to `master` and `develop`.
 It installs locked dependencies, checks formatting, runs the dependency audit, typecheck,
 lint, Vitest, a production build, Chromium smoke and the WebKit modal regression.
-`verify:full` omits the audit and WebKit. Database-backed Vitest suites need a separate run.
-The final CI job depends on validation.
+`verify:full` omits the audit, WebKit and the PostgreSQL integration matrix.
+The required `CI` job checks that both `validate` and the parallel matrix succeeded.
 
 ## Expected baseline
 
