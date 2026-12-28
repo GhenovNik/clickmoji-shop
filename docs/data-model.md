@@ -29,18 +29,24 @@ Source of truth: `prisma/schema.prisma`.
 
 - `name`, `nameEn`, `emoji`, `isCustom`, `imageUrl`, `order`
 - Relations: `products`
+- Admin deletion requires an empty category, including personal and family products.
 
 ### Product
 
 - `name`, `nameEn`, `emoji`, `isCustom`, `imageUrl`, `isGlobal`, `createdById`, `familyId` (see [Families](#families))
-- Relations: `category`, `variants`, `items`, `favorites`
+- Relations: `category`, `variants`, `items`, `familyItems`, `favorites`, `historyItems`, `personalEmoji`
 - Admin-created products are global; signed-in user smart-created products are scoped through
   `createdById`
+- The catalogue administrator edits, moves and deletes only shared products. A private variant, a saved personal
+  picture, or a list, family list, favorite or history reference to the product or any variant blocks deletion.
+  Removing a referenced shared variant from the form refuses the entire save. In a READ COMMITTED transaction,
+  the route locks the category or the product and its shared variants FOR UPDATE before checking references in a
+  separate statement. The foreign keys and the deletion rules for customers have not changed.
 
 ### ProductVariant
 
 - `name`, `nameEn`, `emoji`
-- Relation: `product`
+- Relations: `product`, `items`, `familyItems`, `favorites`, `historyItems`
 - Used in admin product forms and product selection flows
 - `createdById`: the person whose own variant the row is; null is a shared variant. The key deletes an own variant with its
   owner. A person sees the shared variants and their own ones of the products they see; a visitor, a family list and every tool
@@ -302,13 +308,13 @@ Changed by AGE-2098, because the address or the file would otherwise get out, st
 | `POST /api/products`, `PUT /api/products/:id`                                                                                  | refuse a personal address in the body, also in `localizedImages`                                                                             |
 | `PUT /api/users/:id`                                                                                                           | refuses a personal address in `image`: the family and administrators see it; no other writer of `User.image` takes an address from a request |
 | `POST /api/categories`, `PUT /api/categories/:id`                                                                              | refuse a personal address in `imageUrl`: everybody gets the categories                                                                       |
-| `PUT /api/products/:id`                                                                                                        | an administrator who is not the owner gets null and may send null back; a real replacement deletes the saved picture in the same transaction |
-| `DELETE /api/products/:id`                                                                                                     | the saved picture goes with its product; the owner is locked first                                                                           |
+| `PUT /api/products/:id`                                                                                                        | the catalogue editor cannot change a private product or its saved picture                                                                    |
+| `DELETE /api/products/:id`                                                                                                     | a private product is not found; a saved picture also prevents deleting a shared product                                                      |
 | `GET /api/account/export`                                                                                                      | null in products, favorites, lists and history                                                                                               |
 | the four deletions of a user: `lib/account.ts`, `lib/family/membership.ts`, `lib/guest-cleanup.ts`, `lib/registration-undo.ts` | a private product that stays loses the address in the same transaction                                                                       |
 | `components/ui/ProductImage.tsx`                                                                                               | not through the image optimizer; the placeholder when the picture does not load                                                              |
 | `scripts/db-transfer.ts`                                                                                                       | such products are not exported, a file with such an address is refused, and in the target they are neither replaced nor removed              |
-| `scripts/db-products.ts` `remove-duplicate-products`                                                                           | leaves such products alone                                                                                                                   |
+| `scripts/db-products.ts` `remove-duplicate-products`                                                                           | reports matching names of shared products only; never deletes                                                                                |
 
 Never meet a personal address, or read it without giving it out:
 

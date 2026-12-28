@@ -12,7 +12,8 @@ vi.mock('@/lib/prisma', () => ({
     category: {
       findUnique: async () => ({ id: 'drinks', name: 'Напитки', nameEn: 'Drinks' }),
     },
-    product: { updateMany: async () => ({ count: 2 }) },
+    $transaction: async (run: (tx: unknown) => unknown) =>
+      run({ product: { updateMany: async () => ({ count: 2 }) } }),
   },
 }));
 

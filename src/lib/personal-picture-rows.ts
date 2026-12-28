@@ -17,20 +17,3 @@ export async function forgetPersonalPictures(
     WHERE "createdById" = ANY(${userIds}::text[])
       AND strpos("imageUrl", ${personalPicturePath('')}) > 0`;
 }
-
-/**
- * Before a change of a product: its owner is locked first, as in a save, in a replacement of its
- * picture and in a deletion of the account. Every product with an owner, not only one with a personal
- * picture: a picture can be put on it after this look (AGE-2090, FR-20).
- */
-export async function lockOwnerOfPersonalPicture(
-  tx: Prisma.TransactionClient,
-  productId: string
-): Promise<void> {
-  const product = await tx.product.findUnique({
-    where: { id: productId, familyId: null },
-    select: { createdById: true },
-  });
-  if (!product?.createdById) return;
-  await tx.$queryRaw`SELECT id FROM users WHERE id = ${product.createdById} FOR KEY SHARE`;
-}

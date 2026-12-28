@@ -161,6 +161,7 @@ const CASES: Case[] = [
     what: 'Error updating product:',
     at: 'product.update',
     error: failed('updateProductFailed'),
+    answers: { $queryRaw: [{ id: 'p1' }] },
     body: PRODUCT,
   },
   {
@@ -168,7 +169,7 @@ const CASES: Case[] = [
     what: 'Error deleting product:',
     at: 'product.delete',
     error: failed('deleteProductFailed'),
-    answers: { $queryRaw: [], 'product.findUnique': null },
+    answers: { $queryRaw: [{ id: 'p1' }], 'product.findFirst': null },
   },
   {
     route: 'POST products/move-category',
@@ -303,7 +304,7 @@ const CASES: Case[] = [
     what: 'Error deleting category:',
     at: 'category.delete',
     error: failed('deleteCategoryFailed'),
-    answers: { 'product.count': 0 },
+    answers: { $queryRaw: [{ id: 'home' }], 'product.count': 0 },
   },
   {
     route: 'DELETE emoji/delete',

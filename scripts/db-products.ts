@@ -1,7 +1,7 @@
-import type { Prisma, PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '@prisma/client';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { personalPicturePath } from '../src/lib/personal-picture-path';
+import { visibleProductsWhere } from '../src/lib/product-visibility';
 import { logFailure } from '../src/lib/log-failure';
 import { runMonthlyBudgetedTextAiCall } from '../src/lib/text-ai-call';
 import { generateGoogleText } from '../src/lib/services/google-text-generation';
@@ -101,70 +101,26 @@ async function reassignProducts() {
   }
 }
 
-async function removeDuplicateProducts() {
-  console.log('🔍 Searching for duplicate products...\n');
-
-  // A product with a personal picture (AGE-2098) belongs to one person and may have the name of a card.
-  const noPersonalPicture = {
-    OR: [{ imageUrl: null }, { NOT: { imageUrl: { contains: personalPicturePath('') } } }],
-  } satisfies Prisma.ProductWhereInput;
-  const allProducts = await prisma.product.findMany({
-    where: { familyId: null, ...noPersonalPicture },
-    orderBy: { createdAt: 'asc' },
+async function reportDuplicateProducts() {
+  console.log('Deletion by name is disabled. Reporting shared catalogue matches only.');
+  const products = await prisma.product.findMany({
+    where: visibleProductsWhere({ userId: null }),
+    select: { id: true, name: true, nameEn: true },
+    orderBy: { id: 'asc' },
   });
-
-  console.log(`📊 Total products in database: ${allProducts.length}\n`);
-
-  const seenByNameRu = new Map<string, string>();
-  const seenByNameEn = new Map<string, string>();
-  const toDelete: string[] = [];
-
-  for (const product of allProducts) {
-    let isDuplicate = false;
-
-    if (seenByNameRu.has(product.name)) {
-      const originalId = seenByNameRu.get(product.name)!;
-      console.log(`❌ Duplicate found (by Russian name):`);
-      console.log(`   Original: ${product.name} (ID: ${originalId})`);
-      console.log(`   Duplicate: ${product.name} (ID: ${product.id})`);
-      toDelete.push(product.id);
-      isDuplicate = true;
+  for (const field of ['name', 'nameEn'] as const) {
+    const groups = new Map<string, string[]>();
+    for (const product of products) {
+      const name = product[field];
+      if (!name) continue;
+      const ids = groups.get(name) ?? [];
+      ids.push(product.id);
+      groups.set(name, ids);
     }
-
-    if (seenByNameEn.has(product.nameEn)) {
-      const originalId = seenByNameEn.get(product.nameEn)!;
-      if (!isDuplicate) {
-        console.log(`❌ Duplicate found (by English name):`);
-        console.log(`   Original: ${product.nameEn} (ID: ${originalId})`);
-        console.log(`   Duplicate: ${product.nameEn} (ID: ${product.id})`);
-        toDelete.push(product.id);
-        isDuplicate = true;
-      }
-    }
-
-    if (!isDuplicate) {
-      seenByNameRu.set(product.name, product.id);
-      seenByNameEn.set(product.nameEn, product.id);
+    for (const [name, ids] of groups) {
+      if (ids.length > 1) console.log(`${field}: ${JSON.stringify(name)} (${ids.join(', ')})`);
     }
   }
-
-  console.log(`\n📊 Found ${toDelete.length} duplicate products\n`);
-
-  if (toDelete.length === 0) {
-    console.log('✅ No duplicates found. Database is clean!');
-    return;
-  }
-
-  console.log('🗑️  Deleting duplicates...\n');
-
-  const deleteResult = await prisma.product.deleteMany({
-    where: { id: { in: toDelete }, familyId: null, ...noPersonalPicture },
-  });
-
-  console.log(`✅ Deleted ${deleteResult.count} duplicate products\n`);
-  const remainingProducts = await prisma.product.count({ where: { familyId: null } });
-  console.log(`📊 Remaining products: ${remainingProducts}`);
-  console.log('🎉 Done!');
 }
 
 async function importProducts() {
@@ -329,7 +285,7 @@ async function main() {
   if (command === 'reassign') {
     await reassignProducts();
   } else if (command === 'remove-duplicate-products') {
-    await removeDuplicateProducts();
+    await reportDuplicateProducts();
   } else if (command === 'import') {
     await importProducts();
   }

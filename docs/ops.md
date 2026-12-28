@@ -2968,6 +2968,9 @@ Execute using `tsx`:
 
 - Users: `npx tsx scripts/db-users.ts --help`
 - Products: `npx tsx scripts/db-products.ts --help`
+  - `remove-duplicate-products` only reports matching Russian and English names in the shared catalogue.
+    Deletion by name is disabled. In the admin UI only empty categories and unused shared products or variants
+    can be deleted. A 409 leaves the whole form unchanged; do not remove customer references to force a deletion.
 - Categories: `npx tsx scripts/db-categories.ts --help`
   - `add-age-2039-categories` adds the AGE-2039 sections (Автотовары, Сад и двор, Праздники,
     Спорт и фитнес; Unicode emoji icons). A plan places them right after the highest order of the

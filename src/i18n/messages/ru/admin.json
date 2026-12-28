@@ -249,7 +249,7 @@
     "confirmDelete": "Вы уверены?"
   },
   "useCategories": {
-    "confirmDelete": "Удалить категорию? Все продукты в ней также будут удалены."
+    "confirmDelete": "Удалить пустую категорию?"
   },
   "ownerRefusal": {
     "title": "Вход в админку закрыт",

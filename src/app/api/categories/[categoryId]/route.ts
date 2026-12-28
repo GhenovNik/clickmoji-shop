@@ -85,18 +85,26 @@ export async function DELETE(
 
     const { categoryId } = await params;
 
-    // Delete category from database (cascade will delete products)
-    try {
-      await prisma.category.delete({
-        where: { id: categoryId },
-      });
-    } catch (error) {
-      // The database refuses the whole deletion when it would take a product of a family with it.
-      // The reason is looked up after the refusal, so a product that appears meanwhile is seen too.
-      const usedByFamily = await prisma.product.count({
-        where: { categoryId, familyId: { not: null } },
-      });
-      if (usedByFamily === 0) throw error;
+    const result = await prisma.$transaction(
+      async (tx) => {
+        // An insert or move takes KEY SHARE on this same row for the foreign key.
+        const rows = await tx.$queryRaw<
+          { id: string }[]
+        >`SELECT id FROM categories WHERE id = ${categoryId} FOR UPDATE`;
+        if (!rows.length) return 'not-found';
+        if (await tx.product.count({ where: { categoryId } })) return 'in-use';
+        await tx.category.delete({ where: { id: categoryId } });
+        return 'deleted';
+      },
+      { isolationLevel: 'ReadCommitted' }
+    );
+    if (result === 'not-found') {
+      return NextResponse.json(
+        { error: await apiText(request, 'targetCategoryNotFound') },
+        { status: 404 }
+      );
+    }
+    if (result === 'in-use') {
       return NextResponse.json(
         { code: 'CATEGORY_IN_USE', error: await apiText(request, 'categoryInUse') },
         { status: 409 }

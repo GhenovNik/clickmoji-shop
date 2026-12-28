@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { modalFooterDatabaseUrl } from '../../../../tests/e2e/fixtures/modal-footer-db-config';
 import { as, openFamilyDatabase, request } from '@/test/family-harness';
 import { useDisposableDatabase } from '@/test/own-database';
 import { DELETE as removeCategory } from '../categories/[categoryId]/route';
@@ -13,7 +14,8 @@ vi.mock('@/lib/auth', async () => (await import('@/test/family-harness')).authMo
 
 // Use only the server of the loopback PostgreSQL 17 fixture. Our own database starts at template0.
 const source =
-  process.env.ADMIN_DELETE_TEST_DATABASE_URL ?? process.env.MODAL_FOOTER_TEST_DATABASE_URL;
+  process.env.ADMIN_DELETE_TEST_DATABASE_URL ??
+  modalFooterDatabaseUrl(process.env.MODAL_FOOTER_TEST_DATABASE_URL);
 
 describe.skipIf(!source)('admin catalogue deletion on PostgreSQL', () => {
   const fresh = useDisposableDatabase();
@@ -23,7 +25,7 @@ describe.skipIf(!source)('admin catalogue deletion on PostgreSQL', () => {
     if (!['/admin_delete_test', '/clickmoji_modal_footer_test'].includes(path)) {
       throw new Error('Expected the disposable admin deletion or CI fixture');
     }
-    h = openFamilyDatabase(await fresh(source));
+    h = openFamilyDatabase(await fresh(source!));
     const [v] = await h.db.$queryRaw<{ major: number }[]>`
       SELECT current_setting('server_version_num')::int / 10000 AS major`;
     expect(v.major).toBe(17);
@@ -100,6 +102,35 @@ describe.skipIf(!source)('admin catalogue deletion on PostgreSQL', () => {
       data: { name: 'Mine', nameEn: 'Mine', emoji: '', productId: 'apple', createdById: 'anna' },
     });
     await refused(remove);
+  });
+
+  it('protects a saved picture even on an inconsistent shared card', async () => {
+    await h.db.personalEmoji.create({
+      data: { token: 'x'.repeat(43), userId: 'anna', productId: 'apple', bytes: Buffer.from('x') },
+    });
+    await refused(remove);
+  });
+
+  it('explains a single star in each locale and never partially saves the form', async () => {
+    await h.db.variantFavorite.create({ data: { userId: 'anna', variantId: 'gala' } });
+    for (const [locale, text] of [
+      ['ru', /избранном/],
+      ['en', /favorites/],
+      ['es', /favoritos/],
+    ] as const) {
+      const headers = { 'accept-language': locale };
+      const target = params('apple');
+      const edit = { name: 'Other', categoryId: 'empty', variants: [] };
+      const product = await refused(() =>
+        admin(() => DELETE(request('DELETE', undefined, { headers }), target))
+      );
+      const variant = await refused(() =>
+        admin(() => PUT(request('PUT', edit, { headers }), target))
+      );
+      expect(product).toMatch(text);
+      expect(variant).toMatch(text);
+      expect(variant).not.toBe(product);
+    }
   });
 
   async function link(kind: string, variant: boolean) {

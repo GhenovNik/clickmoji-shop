@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { useSearchParams } from 'next/navigation';
-import { useProducts } from '@/hooks/admin/useProducts';
+import { ProductRefusal, useProducts } from '@/hooks/admin/useProducts';
 import ProductForm, {
   type FormData,
   type ProductFormHandle,
@@ -172,7 +172,7 @@ function CatalogProducts() {
       }
     } catch (error) {
       console.error('Error saving product:', error);
-      alert(t('productsPage.saveFailed'));
+      alert(error instanceof ProductRefusal ? error.message : t('productsPage.saveFailed'));
     }
   };
 
@@ -193,7 +193,7 @@ function CatalogProducts() {
       await deleteProduct(id);
     } catch (error) {
       console.error('Error deleting product:', error);
-      alert(t('productsPage.deleteFailed'));
+      alert(error instanceof ProductRefusal ? error.message : t('productsPage.deleteFailed'));
     }
   };
 

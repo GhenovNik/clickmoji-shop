@@ -43,7 +43,6 @@ const ALLOWED: Record<string, Reasons> = {
     'productVariant.findMany': [1, 'accepted only with the visible product of the same item'],
   },
   'src/app/api/products/[productId]/route.ts': {
-    'sql products': [1, 'locks the row; the next statement asks for familyId null'],
     'productVariant.findMany': [1, BY_ID],
     'productVariant.delete': [1, BY_ID],
     'productVariant.updateMany': [1, BY_ID],
@@ -74,7 +73,11 @@ const ALLOWED: Record<string, Reasons> = {
     'sql products': [1, 'counts the products of the one family of the mark'],
   },
   'src/app/api/categories/[categoryId]/route.ts': {
-    'product.count': [1, 'counts family products on purpose, to name the refusal'],
+    'product.count': [1, 'any product blocks category deletion, including family products'],
+  },
+  'src/lib/services/admin-catalog.ts': {
+    'sql product_variants': [1, BY_ID],
+    'productVariant.findFirst': [1, BY_ID],
   },
   'src/lib/services/catalog-cleanup.ts': {
     'productVariant.updateMany': [1, BY_ID],

@@ -107,7 +107,6 @@ const ALLOWED: Record<string, Record<string, [count: number, reason: string]>> =
     'sql delete families': [1, 'the departure trigger; the mark is written before the departure'],
     'sql delete family_lists': [1, 'the departure trigger; the mark counts the same drafts'],
   },
-  'scripts/db-products.ts': { 'product.deleteMany': [1, PRODUCT] },
   'scripts/db-transfer.ts': { 'product.deleteMany': [1, PRODUCT] },
   'src/app/api/products/[productId]/route.ts': { 'product.delete': [1, PRODUCT] },
   'src/lib/account.ts': { 'product.deleteMany': [1, PRODUCT] },

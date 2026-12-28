@@ -203,7 +203,9 @@
     "guestAccountRequired": "Para esto necesitas una cuenta. Créala y tu lista se conservará.",
     "guestSessionFailed": "No se pudo iniciar la sesión de invitado. Inténtalo de nuevo.",
     "guestActivityFailed": "No se pudo guardar la actividad del invitado. Inténtalo de nuevo.",
-    "categoryInUse": "La categoría se usa en un producto de una familia y no se puede eliminar"
+    "categoryInUse": "No se puede eliminar la categoría mientras contenga productos.",
+    "productInUse": "El producto tiene una variante o imagen personal, o el producto o una variante se usa en una lista, en favoritos o en el historial.",
+    "variantInUse": "Una variante se usa en una lista, en favoritos o en el historial. Vuelve a incluirla en el formulario. No se guardaron los cambios."
   },
   "ownProducts": {
     "busy": "El producto está ocupado. Inténtalo de nuevo.",

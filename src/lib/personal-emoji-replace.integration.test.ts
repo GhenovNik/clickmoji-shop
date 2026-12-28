@@ -3,7 +3,6 @@ import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { savePersonalPicture } from '@/lib/personal-emoji';
 import { personalPicturePath } from '@/lib/personal-picture-path';
-import { lockOwnerOfPersonalPicture } from '@/lib/personal-picture-rows';
 import { prisma } from '@/lib/prisma';
 import { ownPictures } from '@/lib/services/pending-emoji-request';
 import { familyApi, makeFamily, openFamilyDatabase, url } from '@/test/family-harness';
@@ -539,28 +538,18 @@ describe.skipIf(!url)('a new picture for an own product', { timeout: 30_000 }, (
       /** Where the writer is stopped when it goes first. */
       at: [table: string, event: string];
     };
-    it('takes the owner of a product that has no personal picture yet', async () => {
-      await prisma.$transaction(async (tx) => {
-        await lockOwnerOfPersonalPicture(tx, 'bare');
-        await expect(
-          gate.query("SELECT id FROM users WHERE id = 'anna' FOR UPDATE NOWAIT")
-        ).rejects.toMatchObject({ code: '55P03' });
-      });
-    });
-
     const json = async (viewer: Viewer, route: string, body?: unknown) =>
       call(viewer, route, { params: { productId: 'bare' }, body });
+    it('catalogue requests refuse even while the owner and private product are locked', async () => {
+      await h.db.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM users WHERE id = 'anna' FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM products WHERE id = 'bare' FOR UPDATE`;
+        const edit = await json('admin', 'products/[productId] PUT', { imageUrl: FORMER });
+        const remove = await json('admin', 'products/[productId] DELETE');
+        expect([edit.status, remove.status]).toEqual([404, 404]);
+      });
+    });
     const writers: Writer[] = [
-      {
-        name: 'the administrator changes the picture',
-        run: () => json('admin', 'products/[productId] PUT', { imageUrl: FORMER }),
-        at: ['products', 'UPDATE'],
-      },
-      {
-        name: 'the administrator deletes the product',
-        run: () => json('admin', 'products/[productId] DELETE'),
-        at: ['products', 'DELETE'],
-      },
       {
         name: 'the person deletes the product',
         run: () => json('anna', 'account/products/[productId] DELETE'),

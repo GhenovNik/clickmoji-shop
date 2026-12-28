@@ -203,7 +203,9 @@
     "guestAccountRequired": "You need an account for this. Create one and your list stays with you.",
     "guestSessionFailed": "Could not start a guest session. Please try again.",
     "guestActivityFailed": "Could not save guest activity. Please try again.",
-    "categoryInUse": "The category is used by a product of a family and cannot be deleted"
+    "categoryInUse": "Only empty categories can be deleted. Move the products first.",
+    "productInUse": "This product has a personal variant or picture, or the product or a variant is in a list, favorites or history.",
+    "variantInUse": "A variant is in a list, favorites or history. Restore it in the form. No changes were saved."
   },
   "ownProducts": {
     "busy": "The product is busy right now. Try again.",

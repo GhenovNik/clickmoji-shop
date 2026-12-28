@@ -82,7 +82,8 @@ export default function ProductMoveModal({
         onMoveComplete();
         onClose();
       } else {
-        alert(t('productMoveModal.moveFailed'));
+        const body = res.status === 404 ? await res.json() : null;
+        alert(typeof body?.error === 'string' ? body.error : t('productMoveModal.moveFailed'));
       }
     } catch (error) {
       console.error('Error moving products:', error);
