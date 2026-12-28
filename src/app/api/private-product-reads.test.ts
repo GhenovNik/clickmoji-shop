@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // own private products and global products stay visible.
 
 type Row = Record<string, unknown>;
+type CategoryCount = { _count: { select: { products: { where: Row } } } };
 
 const PRODUCTS: Row[] = [
   { id: 'global-1', name: 'Молоко', isGlobal: true, createdById: null, category: { name: 'C' } },
@@ -44,7 +45,15 @@ const HISTORY_ITEMS: Row[] = [
   { id: 'h-legacy', productId: 'private-a', variantId: null, productName: 'Сыр бабушки Ани' },
   { id: 'h-own', productId: 'private-b', variantId: null, productName: 'Мой хлеб' },
   { id: 'h-deleted', productId: 'deleted-product', variantId: null, productName: 'Старый' },
-  { id: 'h-null', productId: null, variantId: null, productName: 'Без ссылки' },
+  {
+    id: 'h-null',
+    productId: null,
+    variantId: null,
+    productName: 'Без ссылки',
+    productNameEs: 'Privado',
+    localizedImages: { es: 'private.jpg' },
+    note: 'two',
+  },
 ];
 
 const productOf = (row: Row) => PRODUCTS.find((product) => product.id === row.productId) ?? null;
@@ -123,6 +132,13 @@ vi.mock('@/lib/prisma', () => {
         FAVORITES.filter((favorite) => matches(favorite, where)).map(withProduct),
     },
     variantFavorite: { findMany: async () => [] },
+    category: {
+      findMany: async ({ include }: { include: CategoryCount }) => {
+        const { where } = include._count.select.products;
+        const visible = PRODUCTS.filter((row) => matches({ familyId: null, ...row }, where));
+        return [{ _count: { products: visible.length } }];
+      },
+    },
     product: {
       findMany: async ({ where }: { where: Row }) =>
         PRODUCTS.filter((product) => matches(product, where)).map(({ id }) => ({ id })),
@@ -244,13 +260,16 @@ describe('POST /api/history (complete a list)', () => {
   });
 });
 
+it('counts only the shared product in the public category', async () => {
+  const { GET } = await import('./categories/route');
+  expect(await (await GET()).json()).toEqual([{ _count: { products: 1 } }]);
+});
+
 describe('GET /api/history', () => {
-  // A snapshot item carries no provenance of its own, so access is only confirmed while its
-  // product exists and is visible. A missing product is not treated as permission.
   it("hides snapshot items of another user's private product", async () => {
     const body = await (await historyRoute.GET()).json();
 
-    expect(productIds(body[0].items)).toEqual(['global-1', 'private-b']);
+    expect(productIds(body[0].items)).toEqual(['global-1', 'private-b', null]);
     expect(JSON.stringify(body)).not.toContain('Сыр бабушки Ани');
   });
 
@@ -260,15 +279,21 @@ describe('GET /api/history', () => {
     try {
       const body = await (await historyRoute.GET()).json();
 
-      expect(productIds(body[0].items)).toEqual(['global-1', 'private-b']);
+      expect(productIds(body[0].items)).toEqual(['global-1', 'private-b', null]);
       expect(JSON.stringify(body)).not.toContain('Сыр бабушки Ани');
     } finally {
       PRODUCTS.splice(index, 0, deleted);
     }
   });
 
-  it('hides snapshot items without a product or with a deleted product', async () => {
+  it('keeps a detached purchase without disclosing an unverified name or picture', async () => {
     const body = await (await historyRoute.GET()).json();
+    expect(body[0].items.find((item: Row) => item.id === 'h-null')).toMatchObject({
+      productName: '—',
+      productNameEs: null,
+      localizedImages: null,
+      note: 'two',
+    });
     const names = body[0].items.map((item: Row) => item.productName);
 
     expect(names).not.toContain('Старый');
@@ -279,7 +304,7 @@ describe('GET /api/history', () => {
     const body = await (await historyRoute.GET()).json();
     const names = body[0].items.map((item: Row) => item.productName);
 
-    expect(names).toEqual(['Молоко', 'Мой хлеб']);
+    expect(names).toEqual(['Молоко', 'Мой хлеб', '—']);
   });
 });
 

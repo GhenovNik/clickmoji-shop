@@ -664,7 +664,7 @@ describe.skipIf(!url)('my products', () => {
       expect(list.items).toHaveLength(1);
       expect(list.items[0]).toMatchObject({
         productName: 'row',
-        variantName: 'Крупный',
+        variantName: null,
         productId: null,
         variantId: null,
         productImageUrl: null,
@@ -697,14 +697,14 @@ describe.skipIf(!url)('my products', () => {
     });
   });
 
-  describe('AC-10 what the history and the export show stays the same, in both branches', () => {
+  describe('AC-10 history and export agree after detaching a product in both branches', () => {
     const VARIANT_FIELDS = ['variantName', 'variantNameEn', 'variantNameEs', 'variantEmoji'];
-    type Row = Record<string, unknown> & { productName: string };
+    type Row = Record<string, unknown> & { id: string };
     const rowsOf = (body: any) =>
       Object.fromEntries(
         (body as { items: Row[] }[])
           .flatMap((entry) => entry.items)
-          .map((row) => [row.productName, row])
+          .map((row) => [row.id, row])
       ) as Record<string, Row>;
 
     async function seed() {
@@ -770,7 +770,9 @@ describe.skipIf(!url)('my products', () => {
       ]) {
         for (const name of Object.keys(before)) {
           for (const field of VARIANT_FIELDS) {
-            expect([name, field, after[name][field]]).toEqual([name, field, before[name][field]]);
+            const detached = before[name].variantId && !after[name].variantId;
+            const expected = detached ? null : before[name][field];
+            expect(after[name][field] ?? null, `${name}.${field}`).toEqual(expected ?? null);
           }
           expect(after[name]).not.toHaveProperty('productWasOwn');
         }
@@ -783,7 +785,12 @@ describe.skipIf(!url)('my products', () => {
       expect(exportAfter['other-crossed'].productImageUrl).toBe(
         exportBefore['other-crossed'].productImageUrl
       );
-      // Former empty rows are not marked and stay hidden, and their pictures are not touched.
+      // The rows survive without a name or picture; the stored snapshots are untouched.
+      for (const name of ['empty-visible', 'empty-bare']) {
+        for (const rows of [shownAfter, exportAfter]) {
+          expect(rows[name]).toMatchObject({ productName: '—', productImageUrl: null });
+        }
+      }
       const stored = await h.db.listHistoryItem.findMany({
         where: { productName: { startsWith: 'empty' } },
       });

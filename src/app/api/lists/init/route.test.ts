@@ -85,7 +85,7 @@ describe('POST /api/lists/init', () => {
     expect(response.status).toBe(200);
     expect(holder.db.calls).not.toContain('list.createMany');
     expect(listNames()).toEqual(['Mine']);
-    expect(await response.json()).toEqual({ message: 'Lists already exist' });
+    expect(await response.json()).toMatchObject([{ id: 'list-mine', _count: { items: 0 } }]);
   });
 
   it('creates one starter set and one active list for two overlapping requests', async () => {
@@ -120,10 +120,8 @@ describe('POST /api/lists/init', () => {
     expect(activeNames()).toEqual(['Main']);
 
     const bodies = await Promise.all(responses.map((response) => response.json()));
-    const createdLists = bodies.filter((body) => Array.isArray(body));
-    expect(createdLists).toHaveLength(1);
-    expect(createdLists[0]).toHaveLength(5);
-    expect(bodies.filter((body) => body.message === 'Lists already exist')).toHaveLength(1);
+    expect(bodies[0]).toHaveLength(5);
+    expect(bodies[1]).toEqual(bodies[0]);
   });
 
   it('creates one active list for a guest', async () => {
