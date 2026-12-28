@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { exceptAdminOwner } from '@/lib/admin-owner';
 import { guestMilestoneLockKey, SHARED_MILESTONE_TYPES } from '@/lib/funnel';
 import { OperatorError } from '@/lib/operator-error';
 import { forgetPersonalPictures } from '@/lib/personal-picture-rows';
@@ -270,7 +271,7 @@ export async function cleanupInactiveGuests({
   }
 
   const cutoff = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
-  const eligibleWhere = inactiveGuestWhere(cutoff);
+  const eligibleWhere = { ...inactiveGuestWhere(cutoff), ...exceptAdminOwner() };
 
   if (dryRun) {
     const matchedCount = await db.user.count({ where: eligibleWhere });

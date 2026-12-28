@@ -2,6 +2,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { as, openFamilyDatabase, PASSWORD, request, url } from '@/test/family-harness';
 import { useDisposableDatabase } from '@/test/own-database';
+import { deleteUserAsAdministrator } from '@/lib/family/membership';
+import { cleanupInactiveGuests } from '@/lib/guest-cleanup';
+import { undoRegistration } from '@/lib/registration-undo';
 import { DELETE as closeAccount } from './account/route';
 import { GET as exportAccount } from './account/export/route';
 import { GET as categories } from './categories/route';
@@ -73,6 +76,34 @@ describe.skipIf(!url)('personal purchases on disposable PostgreSQL', () => {
     expect((await demote('anna')).status).toBe(200);
     expect((await close()).status).toBe(200);
     expect(await h.db.user.findUnique({ where: { id: 'admin' } })).toBeNull();
+  });
+
+  // Every internal deletion, on a row that would go if it were not the owner's.
+  const longAgo = new Date('2020-01-01T00:00:00Z');
+  it.each([
+    [
+      'the undone registration',
+      { emailVerified: null },
+      async (id: string) => (await undoRegistration(id)) === 'removed',
+    ],
+    [
+      'the deletion by an administrator',
+      {},
+      (userId: string) => deleteUserAsAdministrator({ userId, actorId: 'admin', consent: null }),
+    ],
+    [
+      'the cleanup of guests',
+      { isGuest: true, guestLastActiveAt: longAgo },
+      async () => (await cleanupInactiveGuests({ db: h.db })).deletedCount === 1,
+    ],
+  ] as const)('%s keeps the owner and removes another', async (_name, data, run) => {
+    await h.db.user.create({ data: { id: 'target', email: 'target@example.test', ...data } });
+    vi.stubEnv('ADMIN_OWNER_ID', 'target');
+    expect(await run('target')).toBe(false);
+    expect(await h.db.user.count({ where: { id: 'target' } })).toBe(1);
+    vi.stubEnv('ADMIN_OWNER_ID', 'admin');
+    expect(await run('target')).toBe(true);
+    expect(await h.db.user.count({ where: { id: 'target' } })).toBe(0);
   });
 
   async function privateProducts() {

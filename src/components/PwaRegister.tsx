@@ -14,6 +14,8 @@ export default function PwaRegister() {
       if (registeredFor === worker) return;
       registeredFor = worker;
       worker.register('/sw.js').catch((error) => {
+        // The next mount may try again.
+        registeredFor = undefined;
         console.error('Service worker registration failed:', error);
       });
     };
