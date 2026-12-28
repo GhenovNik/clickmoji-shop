@@ -80,7 +80,19 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Read locked Playwright version
+        id: playwright
+        run: node -p "'version=' + require('./package-lock.json').packages['node_modules/playwright'].version" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-chromium-webkit
+
+      # Even a warm cache needs the system libraries on this runner.
       - name: Install Playwright browser
+        timeout-minutes: 5
         run: npx playwright install --with-deps chromium webkit
 
       - name: E2E smoke
@@ -173,16 +185,40 @@ jobs:
           trap 'pg_ctl -m immediate -w stop' EXIT
           node tests/run-integration.mjs "$SHARD"
 
+  restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit
+      - name: Check restore with Docker and historical writers
+        env:
+          CLICKMOJI_BACKUP_INTEGRATION: '0'
+        run: |
+          docker version --format '{{.Server.Version}}'
+          test "$(git rev-parse --is-shallow-repository)" = false
+          node tests/run-restore.mjs
+
   ci:
     name: CI
     runs-on: ubuntu-latest
-    needs: [validate, integration]
+    needs: [validate, integration, restore]
     if: always()
     steps:
       - name: Gate
         env:
           VALIDATE: ${{ needs.validate.result }}
           INTEGRATION: ${{ needs.integration.result }}
+          RESTORE: ${{ needs.restore.result }}
         run: |
-          echo "validate=$VALIDATE integration=$INTEGRATION"
-          test "$VALIDATE" = success && test "$INTEGRATION" = success
+          echo "validate=$VALIDATE integration=$INTEGRATION restore=$RESTORE"
+          test "$VALIDATE" = success
+          test "$INTEGRATION" = success
+          test "$RESTORE" = success
