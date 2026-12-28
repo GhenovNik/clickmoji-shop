@@ -112,6 +112,7 @@
     "unauthorized": "Se requiere iniciar sesión",
     "adminOwnerNotConfigured": "La administración no está configurada: falta ADMIN_OWNER_ID",
     "adminOwnerMismatch": "La administración solo está disponible para la cuenta del propietario",
+    "ownerTransferRequired": "Transfiere la propiedad a otro administrador antes de eliminar la cuenta del propietario o quitarle el rol de administrador.",
     "fetchProductsFailed": "No se pudieron cargar los productos",
     "productFieldsRequired": "Faltan campos obligatorios (name, nameEn, categoryId)",
     "spanishName": "El nombre en español debe ser un texto de {max} caracteres como máximo",

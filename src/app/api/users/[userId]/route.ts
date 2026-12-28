@@ -3,6 +3,7 @@ import { apiText } from '@/lib/api-messages';
 import { imageWithoutPhoto, isPhotoPath } from '@/lib/avatars';
 import { prisma } from '@/lib/prisma';
 import { requireAdmin } from '@/lib/auth-guards';
+import { adminOwnerRefusal } from '@/lib/admin-owner';
 import bcrypt from 'bcryptjs';
 import { getRequestLocale, normalizeEmail } from '@/lib/auth-security';
 import { getPasswordValidationError } from '@/lib/validation/password';
@@ -12,6 +13,13 @@ import { deleteUserAsAdministrator } from '@/lib/family/membership';
 import { logFailure } from '@/lib/log-failure';
 import { isPersonalPicturePath } from '@/lib/personal-picture-path';
 
+async function ownerTransferRequired(request: Request) {
+  return NextResponse.json(
+    { error: await apiText(request, 'ownerTransferRequired'), code: 'OWNER_TRANSFER_REQUIRED' },
+    { status: 409 }
+  );
+}
+
 export async function PUT(request: Request, { params }: { params: Promise<{ userId: string }> }) {
   try {
     const guard = await requireAdmin();
@@ -19,6 +27,10 @@ export async function PUT(request: Request, { params }: { params: Promise<{ user
     const { userId } = await params;
     const body = await request.json();
     const { email, name, password, role, image } = body;
+
+    if (role !== undefined && role !== 'ADMIN' && adminOwnerRefusal(userId) === null) {
+      return ownerTransferRequired(request);
+    }
 
     // Build an explicit update payload from accepted fields.
     const updateData: {
@@ -115,6 +127,8 @@ export async function DELETE(
     const { session } = guard;
 
     const { userId } = await params;
+
+    if (adminOwnerRefusal(userId) === null) return ownerTransferRequired(request);
 
     // Prevent administrators from deleting their own account.
     if (session.user.id === userId) {

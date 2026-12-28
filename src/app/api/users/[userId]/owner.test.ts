@@ -25,7 +25,7 @@ it.each([
   ['ru', /передайте/i],
   ['en', /transfer/i],
   ['es', /transfiere/i],
-] as const)('explains owner protection in %s before any update or deletion', async (locale, text) => {
+] as const)('explains owner protection in %s before any write', async (locale, text) => {
   vi.stubEnv('ADMIN_OWNER_ID', ' owner ');
   const response = await PUT(change(locale), params('owner'));
   const removal = await DELETE(

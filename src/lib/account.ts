@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { replaceImage } from '@/lib/avatar-photo';
 import { avatarPath, imageWithoutPhoto, type AvatarKey } from '@/lib/avatars';
 import { prisma } from '@/lib/prisma';
+import { adminOwnerRefusal } from '@/lib/admin-owner';
 import { localizedImagesOf } from '@/lib/product-image';
 import { forgetPersonalPictures } from '@/lib/personal-picture-rows';
 import { withoutPersonalPicture } from '@/lib/personal-picture-path';
@@ -13,7 +14,7 @@ import { FamilyConsentError } from '@/lib/family/errors';
 import { retryDeadlock } from '@/lib/family/access';
 import { departForAccountDeletion } from '@/lib/family/membership';
 import {
-  keepSnapshotVariant,
+  visibleSnapshotItems,
   visibleItemsWhere,
   visibleProductsWhere,
   variantOfItemProduct,
@@ -338,6 +339,7 @@ export async function exportAccountData(userId: string) {
             select: {
               id: true,
               productId: true,
+              productWasOwn: true,
               variantId: true,
               productName: true,
               productNameEn: true,
@@ -472,16 +474,13 @@ export async function exportAccountData(userId: string) {
       snapshotVariantIds
     );
 
-    // ListHistoryItem.productId uses onDelete: SetNull so a user's own snapshot survives product
-    // deletion. Keep nulled-out own snapshots while filtering non-null productIds through
-    // visibleProductsWhere so legacy references to another user's private product are never exported.
     const history = rawHistories.map((entry) => ({
       ...entry,
-      items: entry.items
-        .filter((item) => item.productId === null || visibleSnapshotProductIds.has(item.productId))
-        .map((item) =>
-          exportHistoryPictureFields(keepSnapshotVariant(item, visibleSnapshotVariantProductIds))
-        ),
+      items: visibleSnapshotItems(
+        entry.items,
+        visibleSnapshotProductIds,
+        visibleSnapshotVariantProductIds
+      ).map(exportHistoryPictureFields),
     }));
 
     const lists = rawLists.map((list) => ({
@@ -538,6 +537,7 @@ export type DeleteAccountResult =
   | { status: 'confirmation_required' }
   | { status: 'guest_account' }
   | { status: 'last_admin' }
+  | { status: 'owner_transfer_required' }
   | { status: 'concurrent_change' }
   | { status: 'family_consent'; refusal: FamilyConsentError };
 
@@ -684,6 +684,8 @@ async function deleteAccountOnce(params: {
         if (current.password !== user.password) {
           return { status: 'concurrent_change' };
         }
+
+        if (adminOwnerRefusal(current.id) === null) return { status: 'owner_transfer_required' };
 
         // The shop needs an administrator: the last active one cannot delete itself.
         const otherAdmins = lockedAdmins.filter((admin) => admin.id !== userId).length;

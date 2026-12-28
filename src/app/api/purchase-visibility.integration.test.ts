@@ -11,6 +11,10 @@ import { GET as products } from './products/route';
 import { DELETE, PUT } from './users/[userId]/route';
 
 vi.mock('@/lib/auth', async () => (await import('@/test/family-harness')).authMock);
+vi.mock('@/lib/auth-security', async (original) => ({
+  ...(await original<typeof import('@/lib/auth-security')>()),
+  checkRateLimit: async () => ({ allowed: true }),
+}));
 
 describe.skipIf(!url)('personal purchases on disposable PostgreSQL', () => {
   const fresh = useDisposableDatabase();
@@ -38,8 +42,10 @@ describe.skipIf(!url)('personal purchases on disposable PostgreSQL', () => {
         guestLastActiveAt: new Date(),
       },
     });
-    const start = (locale: string) => () =>
-      as(id, () => init(request('POST', undefined, { headers: { 'accept-language': locale } })), true);
+    const start = (locale: string) => () => {
+      const headers = { 'accept-language': locale };
+      return as(id, () => init(request('POST', undefined, { headers })), true);
+    };
     const [a, b] = await h.inOrder('users', id, start(first), start(second));
     expect([a.status, b.status]).toEqual([200, 200]);
     const lists = await h.db.list.findMany({ where: { userId: id } });
@@ -53,8 +59,7 @@ describe.skipIf(!url)('personal purchases on disposable PostgreSQL', () => {
   it('protects the owner until another administrator takes over', async () => {
     await h.db.user.update({ where: { id: 'anna' }, data: { role: 'ADMIN' } });
     const target = { params: Promise.resolve({ userId: 'admin' }) };
-    const demote = (actor: string) =>
-      as(actor, () => PUT(request('PUT', { role: 'USER' }), target));
+    const demote = (actor: string) => as(actor, () => PUT(request('PUT', { role: 'USER' }), target));
     const close = () => as('admin', () => closeAccount(request('DELETE', { password: PASSWORD })));
     expect((await demote('anna')).status).toBe(403);
     const before = await h.stateOf();

@@ -18,21 +18,23 @@ export type List = {
 
 export const listsQueryKey = queryKeys.lists();
 
-export const fetchListsAPI = async (): Promise<List[]> => {
+async function readLists(): Promise<List[]> {
   const response = await fetch('/api/lists');
   if (!response.ok) throw new Error('Failed to fetch lists');
+  const lists = await response.json();
+  if (!Array.isArray(lists)) throw new Error('Invalid lists response');
+  return lists;
+}
 
-  const data = await response.json();
+export const fetchListsAPI = async (): Promise<List[]> => {
+  const lists = await readLists();
+  if (lists.length) return lists;
 
-  if (data.length === 0) {
-    const initResponse = await fetch('/api/lists/init', {
-      method: 'POST',
-    });
-    if (!initResponse.ok) throw new Error('Failed to initialize lists');
-    return initResponse.json();
-  }
-
-  return data;
+  const response = await fetch('/api/lists/init', { method: 'POST' });
+  if (!response.ok) throw new Error('Failed to initialize lists');
+  const result = await response.json();
+  // Older servers answer the losing tab with { message }. Read once, never POST again.
+  return Array.isArray(result) ? result : readLists();
 };
 
 export function resolveActiveListId(lists: List[], selectedListId: string | null) {
@@ -46,6 +48,8 @@ export function useListsQuery({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: listsQueryKey,
     queryFn: fetchListsAPI,
+    // An old tab may already have cached the message instead of an array.
+    select: (lists) => (Array.isArray(lists) ? lists : []),
     enabled: enabled && !!session?.user,
   });
 }

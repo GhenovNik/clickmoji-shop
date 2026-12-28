@@ -5,6 +5,7 @@ import { requireUser } from '@/lib/auth-guards';
 import { isSessionTokenValidForRow } from '@/lib/guest';
 import { getRequestLocale, getServerTranslator } from '@/lib/auth-security';
 import { starterListData } from '@/lib/starter-lists';
+import { visibleItemsWhere } from '@/lib/product-visibility';
 import { getGuestIdFromRequest, recordFunnelEvent } from '@/lib/funnel';
 import { logFailure } from '@/lib/log-failure';
 
@@ -29,53 +30,36 @@ export async function POST(request: Request) {
       const claims = { sessionIssuedAt: session.sessionIssuedAt, isGuest: session.user.isGuest };
       if (!row || !isSessionTokenValidForRow(claims, row)) return 'stale';
 
-      // Do not duplicate lists for initialized accounts.
-      const existingLists = await tx.list.findMany({
-        where: {
-          userId: session.user.id,
-        },
-      });
-
-      if (existingLists.length > 0) return 'exists';
+      const userId = session.user.id;
+      const readLists = () =>
+        tx.list.findMany({
+          where: { userId },
+          include: { _count: { select: { items: { where: visibleItemsWhere(userId) } } } },
+          orderBy: { createdAt: 'asc' },
+        });
+      const lists = await readLists();
+      if (lists.length > 0) return { created: false, lists };
 
       // Create the starter lists.
       await tx.list.createMany({
-        data: starterListData(t, session.user.id, { isGuest: row.isGuest }),
+        data: starterListData(t, userId, { isGuest: row.isGuest }),
       });
 
-      return 'created';
+      return { created: true, lists: await readLists() };
     });
 
     if (outcome === 'stale') {
       return NextResponse.json({ error: await apiText(request, 'unauthorized') }, { status: 401 });
     }
-    if (outcome === 'exists') {
-      return NextResponse.json({ message: await apiText(request, 'listsAlreadyExist') });
+    if (outcome.created) {
+      await recordFunnelEvent({
+        type: 'LIST_CREATE',
+        userId: session.user.id,
+        guestId: getGuestIdFromRequest(request),
+      });
     }
 
-    await recordFunnelEvent({
-      type: 'LIST_CREATE',
-      userId: session.user.id,
-      guestId: getGuestIdFromRequest(request),
-    });
-
-    const lists = await prisma.list.findMany({
-      where: {
-        userId: session.user.id,
-      },
-      include: {
-        _count: {
-          select: {
-            items: true,
-          },
-        },
-      },
-      orderBy: {
-        createdAt: 'asc',
-      },
-    });
-
-    return NextResponse.json(lists);
+    return NextResponse.json(outcome.lists);
   } catch (error) {
     logFailure('Error initializing lists:', error);
     return NextResponse.json({ error: await apiText(request, 'initListsFailed') }, { status: 500 });

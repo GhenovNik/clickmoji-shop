@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
 import { currentPictureUrl } from '@/lib/http-url';
 import { prisma } from '@/lib/prisma';
+import { visibleProductsWhere } from '@/lib/product-visibility';
 import { AI_INPUT_LIMITS } from '@/lib/ai-input-validation';
 import { spanishEdit, validSpanishEdits } from '@/lib/spanish-edit';
 import { requireAdmin } from '@/lib/auth-guards';
@@ -18,8 +19,7 @@ export async function GET(request?: Request) {
       include: {
         _count: {
           select: {
-            // The public number never counts the products of a family (AGE-2097).
-            products: { where: { familyId: null } },
+            products: { where: visibleProductsWhere({ userId: null }) },
           },
         },
       },
