@@ -307,7 +307,8 @@ export function sessionCookieFor(request: Pick<Request, 'url' | 'headers'>) {
  * Promotes a guest in place with a verified Google identity (AGE-1667). Google has already verified
  * the address, so emailVerified is set now and no verification email is sent. The caller checks
  * `email_verified` and that no account holds the email yet; the unique email constraint still
- * settles a race. A guest that cleanup removed in the meantime yields `expired`.
+ * settles a race. A guest that cleanup removed in the meantime yields `expired`; one that is already
+ * an account yields `already-registered`, whichever step of a concurrent promotion won.
  */
 export async function promoteGuestWithGoogleIdentity(input: {
   userId: string;
@@ -318,7 +319,11 @@ export async function promoteGuestWithGoogleIdentity(input: {
   image: string | null;
 }): Promise<PromotionOutcome> {
   const active = await protectGuestForRegistration(input.userId);
-  if (!active) return { status: 'expired' };
+  if (!active) {
+    // No guest row to touch: either a concurrent promotion committed first, or cleanup removed it.
+    const row = await prisma.user.findUnique({ where: { id: input.userId }, select: { id: true } });
+    return { status: row ? 'already-registered' : 'expired' };
+  }
   return promoteGuestAccount({
     userId: input.userId,
     guestId: input.guestId,
