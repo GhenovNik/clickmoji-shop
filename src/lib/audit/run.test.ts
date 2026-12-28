@@ -105,6 +105,24 @@ function isRunning(pid: number | undefined): boolean {
   }
 }
 
+/**
+ * Fixture code that publishes its own pid: the file is written aside and renamed into place, so a
+ * pid file that exists is always complete. `file` is a JavaScript expression in the fixture.
+ */
+function publishPid(file: string): string {
+  return `require('node:fs').writeFileSync(${file} + '.part', String(process.pid)); require('node:fs').renameSync(${file} + '.part', ${file});`;
+}
+
+/**
+ * The pid published by `publishPid`, or null before that. Never 0: signal 0 to pid 0 always succeeds
+ * and SIGKILL to it hits the test's own process group.
+ */
+function readPid(file: string): number | null {
+  if (!existsSync(file)) return null;
+  const pid = Number(readFileSync(file, 'utf8'));
+  return Number.isInteger(pid) && pid > 0 ? pid : null;
+}
+
 function settleDeadline(timeoutMs: number): Promise<never> {
   return new Promise<never>((_resolve, reject) => {
     const timer = setTimeout(
@@ -559,10 +577,9 @@ describe('AC-9 npm process failures', () => {
       const sentinel = path.join(isolatedTmp, 'audit-check-unrelated');
       mkdirSync(sentinel);
       writeFileSync(path.join(sentinel, 'keep.txt'), 'unrelated');
-      const grandchild = [
-        "require('node:fs').writeFileSync(process.argv[1], String(process.pid));",
-        'setTimeout(() => {}, 25_000);',
-      ].join('\n');
+      const grandchild = [publishPid('process.argv[1]'), 'setTimeout(() => {}, 25_000);'].join(
+        '\n'
+      );
       fakeNpm(
         directory,
         [
@@ -573,7 +590,7 @@ describe('AC-9 npm process failures', () => {
           `fs.writeFileSync(${JSON.stringify(configFile)}, path.dirname(config.slice('--userconfig='.length)));`,
           `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}, ${JSON.stringify(grandchildPidFile)}], { stdio: 'inherit' });`,
           // The pid file is the final startup marker; the grandchild has its own marker.
-          `fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));`,
+          publishPid(JSON.stringify(pidFile)),
           'setTimeout(() => {}, 25_000);',
         ].join('\n')
       );
@@ -588,9 +605,13 @@ describe('AC-9 npm process failures', () => {
       });
 
       try {
-        await waitFor(() => existsSync(pidFile) && existsSync(grandchildPidFile), 20_000);
-        const npmPid = Number(readFileSync(pidFile, 'utf8'));
-        const grandchildPid = Number(readFileSync(grandchildPidFile, 'utf8'));
+        await waitFor(
+          () => readPid(pidFile) !== null && readPid(grandchildPidFile) !== null,
+          20_000,
+          'the fake npm and its grandchild reporting their pids'
+        );
+        const npmPid = readPid(pidFile)!;
+        const grandchildPid = readPid(grandchildPidFile)!;
         const configDirectory = readFileSync(configFile, 'utf8');
         expect(existsSync(path.join(configDirectory, 'user.npmrc'))).toBe(true);
         expect(existsSync(path.join(configDirectory, 'global.npmrc'))).toBe(true);
@@ -610,8 +631,8 @@ describe('AC-9 npm process failures', () => {
       } finally {
         // Also bounded when a mutation breaks forwarding or startup assertions fail.
         for (const file of [pidFile, grandchildPidFile]) {
-          if (existsSync(file)) {
-            const pid = Number(readFileSync(file, 'utf8'));
+          const pid = readPid(file);
+          if (pid !== null) {
             try {
               process.kill(-pid, 'SIGKILL');
             } catch {
