@@ -72,7 +72,7 @@ describe.skipIf(!url)('a tool of the catalogue beside own variants', () => {
       parent: 'Яблоко',
       name: 'Гала',
       expectedImageUrl: 'https://utfs.io/f/gala-old.webp',
-      newImageUrl: 'https://utfs.io/f/gala-new.webp',
+      newImageUrl: 'https://3kv5vvupx6.ufs.sh/f/gala-new.webp',
     },
   ];
   const webp = Buffer.from(
