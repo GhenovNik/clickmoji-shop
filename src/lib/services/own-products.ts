@@ -11,7 +11,7 @@ import { isPersonalPicturePath, personalPicturePath } from '@/lib/personal-pictu
 import { prisma } from '@/lib/prisma';
 import type { ProductCard } from '@/lib/product-card';
 import type { Confirmation } from '@/lib/product-choice';
-import { keepSnapshotVariant, visibleVariantProductIds } from '@/lib/product-visibility';
+import { isVisibleSnapshotVariant, visibleVariantProductIds } from '@/lib/product-visibility';
 import { isLockRefusal } from '@/lib/services/own-variants';
 import { countSave, HourlyLimitReached } from '@/lib/services/own-product-limit';
 import { savedPicture } from '@/lib/services/pending-emoji-request';
@@ -427,7 +427,7 @@ async function detachHistory(tx: Tx, userId: string, productId: string, variantI
     { ids: string[]; data: Prisma.ListHistoryItemUncheckedUpdateManyInput }
   >();
   for (const row of rows) {
-    const hidden = keepSnapshotVariant(row, visible) !== row;
+    const hidden = row.variantId !== null && !isVisibleSnapshotVariant(row, visible);
     const unlink = !!row.variantId && gone.has(row.variantId);
     const own = row.productId === productId;
     const key = `${hidden}${unlink}${own}`;

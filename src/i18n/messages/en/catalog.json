@@ -135,7 +135,7 @@
     "renameNamed": "Rename: {name}",
     "deleteNamed": "Delete: {name}",
     "deleteTitle": "Delete the variant?",
-    "deleteHint": "Shopping lists will keep plain “{product}”, and the variant will leave your favorites. Its name will stay in the purchase history.",
+    "deleteHint": "Shopping lists will keep plain “{product}”, and the variant will leave your favorites. Its name will be hidden in the purchase history.",
     "deleting": "Deleting…"
   },
   "personalPicture": {

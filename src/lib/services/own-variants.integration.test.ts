@@ -432,7 +432,7 @@ describe.skipIf(!url)('making, renaming and deleting an own variant', () => {
     });
   });
 
-  it('leaves the plain product in lists and the names in the history after a deletion', async () => {
+  it('leaves the plain product in lists and the names stored in the history after a deletion', async () => {
     const { body } = await create('anna', { name: 'Белый' });
     const { id } = body.variant;
     await h.db.list.create({
@@ -459,7 +459,12 @@ describe.skipIf(!url)('making, renaming and deleting an own variant', () => {
     });
     expect(await h.db.variantFavorite.count()).toBe(0);
     const [entry] = await (await as('anna', () => history(request('GET')))).json();
-    expect(entry.items).toMatchObject([{ variantId: null, variantName: 'Белый', isOwn: false }]);
+    // A detached name does not say whose it was, so it is not shown until its origin is recorded
+    // (AGE-2156, D3). The stored snapshot keeps it.
+    expect(entry.items).toMatchObject([{ variantId: null, variantName: null, isOwn: false }]);
+    expect(
+      await h.db.listHistoryItem.findUnique({ where: { id: entry.items[0].id } })
+    ).toMatchObject({ variantId: null, variantName: 'Белый' });
     expect((await remove('anna', id)).status).toBe(404);
     expect(limiter.calls).toHaveLength(1);
   });

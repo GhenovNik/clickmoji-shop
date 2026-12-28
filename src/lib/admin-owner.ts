@@ -10,9 +10,17 @@ export const ADMIN_OWNER_REFUSAL_CODES = {
   not_owner: 'ADMIN_OWNER_MISMATCH',
 } as const satisfies Record<AdminOwnerRefusal, string>;
 
+const configuredOwner = () => process.env.ADMIN_OWNER_ID?.trim();
+
+/** Leaves the configured owner out of a deletion of many accounts. */
+export function exceptAdminOwner(): { NOT?: { id: string } } {
+  const owner = configuredOwner();
+  return owner ? { NOT: { id: owner } } : {};
+}
+
 /** Why an administrator account is refused, or null for the configured owner. */
 export function adminOwnerRefusal(accountId: string): AdminOwnerRefusal | null {
-  const owner = process.env.ADMIN_OWNER_ID?.trim();
+  const owner = configuredOwner();
   if (!owner) return 'not_configured';
   return accountId === owner ? null : 'not_owner';
 }

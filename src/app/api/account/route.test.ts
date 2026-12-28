@@ -99,6 +99,7 @@ type HistoryRow = {
 
 type HistoryItemRow = {
   id: string;
+  productWasOwn?: boolean;
   historyId: string;
   productId: string | null;
   variantId: string | null;
@@ -1463,10 +1464,7 @@ describe('GET /api/account/export', () => {
     }
   });
 
-  it('preserves own history snapshots after product deletion (productId=null via SetNull) without leaking foreign private products', async () => {
-    // Simulate a global/own catalog product that was deleted earlier (SetNull nulled productId/variantId
-    // while keeping snapshot columns) alongside Alice's product deletion via cascadeDeleteProducts,
-    // while hi-a-legacy-foreign still points to Bob's existing private product.
+  it('retains detached rows but names only the one marked as mine', async () => {
     const now = new Date('2026-11-20T10:00:00.000Z');
     db.historyItems.push({
       id: 'hi-a-deleted-catalog',
@@ -1476,9 +1474,9 @@ describe('GET /api/account/export', () => {
       productName: 'Удалённый товар',
       productNameEn: 'Deleted Product',
       productEmoji: '🥫',
-      productImageUrl: null,
-      imageTextLocale: null,
-      localizedImages: null,
+      productImageUrl: '/unknown.png',
+      imageTextLocale: 'ru',
+      localizedImages: { en: '/unknown-en.png' },
       categoryName: 'Бакалея',
       categoryNameEn: 'Pantry',
       isCustom: false,
@@ -1491,6 +1489,7 @@ describe('GET /api/account/export', () => {
       createdAt: now,
     });
     // Also delete Alice's own private product (onDelete: SetNull on ListHistoryItem.productId).
+    db.historyItems.find((item) => item.id === 'hi-a-own')!.productWasOwn = true;
     cascadeDeleteProducts(['prod-private-a']);
 
     const res = await exportRoute.GET(
@@ -1501,7 +1500,7 @@ describe('GET /api/account/export', () => {
     const rawText = await res.text();
     const payload = JSON.parse(rawText);
 
-    // Boundary 1: Both SetNull own history snapshots (productId === null) are preserved in full.
+    expect(rawText).not.toContain('productWasOwn');
     expect(payload.history).toHaveLength(1);
     expect(payload.history[0].items).toHaveLength(2);
     expect(payload.history[0].items.map((item: { id: string }) => item.id)).toEqual([
@@ -1519,9 +1518,15 @@ describe('GET /api/account/export', () => {
       id: 'hi-a-deleted-catalog',
       productId: null,
       variantId: null,
-      productName: 'Удалённый товар',
-      productNameEn: 'Deleted Product',
-      variantName: 'Большая банка',
+      productName: '—',
+      productNameEn: null,
+      productEmoji: '',
+      productImageUrl: null,
+      productImageUrlEn: null,
+      localizedImages: null,
+      variantName: null,
+      variantNameEn: null,
+      variantEmoji: null,
       note: '2 шт',
     });
 
@@ -1640,6 +1645,7 @@ describe('GET /api/account/export: picture metadata and the legacy English key',
     foreign.localizedImages = { en: '/img/bob-secret-en.png' };
     const own = db.historyItems.find((h) => h.id === 'hi-a-own')!;
     own.productId = null;
+    own.productWasOwn = true;
     own.variantId = 'var-global';
     own.variantName = '3.2%';
     own.localizedImages = { en: '/img/own-en.png' };
@@ -2478,6 +2484,21 @@ describe('DELETE /api/account: the last active administrator (AGE-1977)', () => 
     expect(res.status).toBe(409);
     expect((await res.json()).code).toBe('LAST_ADMIN');
     expect(snapshotState()).toBe(before);
+  });
+
+  it('requires an ownership transfer even with a second administrator', async () => {
+    vi.stubEnv('ADMIN_OWNER_ID', ' user-a ');
+    try {
+      const before = snapshotState();
+      const response = await accountRoute.DELETE(
+        jsonRequest('http://localhost/api/account', 'DELETE', { password: 'Password123' }, 'en')
+      );
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: 'OWNER_TRANSFER_REQUIRED' });
+      expect(snapshotState()).toBe(before);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('deletes one of two administrators and keeps the other one an administrator', async () => {

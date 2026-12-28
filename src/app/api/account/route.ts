@@ -204,6 +204,11 @@ export async function DELETE(request: Request) {
           { error: t('api.account.guestDeleteForbidden'), code: 'GUEST_ACCOUNT' },
           { status: 403 }
         );
+      case 'owner_transfer_required':
+        return NextResponse.json(
+          { error: t('api.errors.ownerTransferRequired'), code: 'OWNER_TRANSFER_REQUIRED' },
+          { status: 409 }
+        );
       case 'last_admin':
         return NextResponse.json(
           { error: t('api.account.lastAdminDeleteForbidden'), code: 'LAST_ADMIN' },

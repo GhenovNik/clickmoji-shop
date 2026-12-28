@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { Prisma } from '@prisma/client';
+import { adminOwnerRefusal } from '@/lib/admin-owner';
 import { forgetPersonalPictures } from '@/lib/personal-picture-rows';
 import { prisma } from '@/lib/prisma';
 import {
@@ -306,6 +307,8 @@ export async function deleteUserAsAdministrator({
       select: { role: true, isGuest: true },
     });
     if (actor?.role !== 'ADMIN' || actor.isGuest) return false;
+    // The route names the reason; whoever else calls this cannot remove the owner either.
+    if (adminOwnerRefusal(userId) === null) return false;
     await departForAccountDeletion(tx, { userId, actorId, action: 'delete_user', consent });
     // Its private products stay without an owner, for the rows of others.
     await forgetPersonalPictures(tx, [userId]);

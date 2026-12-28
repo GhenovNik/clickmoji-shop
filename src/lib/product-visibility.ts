@@ -159,27 +159,46 @@ export async function visibleVariantProductIds(
   return new Map(variants.map((variant) => [variant.id, variant.productId]));
 }
 
-/**
- * Snapshot columns survive deletion, so the history row stays. Its variant part is kept only while
- * the variant is still visible to the user and agrees with the snapshot product (when that is set).
- * `visibleVariantProductIds` supplies the visible variants; a null productId keeps a visible variant.
- */
-export function keepSnapshotVariant<
-  T extends { productId: string | null; variantId: string | null },
->(item: T, visibleVariantProductIdMap: Map<string, string>) {
-  if (item.variantId === null) return item;
-  const variantProductId = visibleVariantProductIdMap.get(item.variantId);
-  const consistent =
-    variantProductId !== undefined &&
-    (item.productId === null || variantProductId === item.productId);
-  if (consistent) return item;
-  return {
-    ...item,
-    variantId: null,
-    variantName: null,
-    variantNameEn: null,
-    variantNameEs: null,
-    // Present only where the caller read it (the account export).
-    ...('variantEmoji' in item && { variantEmoji: null }),
-  };
+type SnapshotLinks = { productId: string | null; variantId: string | null };
+
+/** A live variant proves its own visibility, not the origin of a detached product. */
+export function isVisibleSnapshotVariant(
+  item: SnapshotLinks,
+  variants: ReadonlyMap<string, string>
+) {
+  if (item.variantId === null) return false;
+  const productId = variants.get(item.variantId);
+  return productId !== undefined && (item.productId === null || productId === item.productId);
+}
+
+/** History and export keep the purchase, not an unverified catalogue identity. SET NULL alone
+ * proves neither shared nor personal origin. Only the own-product deletion records that proof, and
+ * only for the product: the link to a variant could have gone earlier, with nobody judging it. */
+export function visibleSnapshotItems<T extends SnapshotLinks & { productWasOwn: boolean }>(
+  items: T[],
+  products: ReadonlySet<string>,
+  variants: ReadonlyMap<string, string>
+) {
+  return items
+    .filter(({ productId }) => productId === null || products.has(productId))
+    .map(({ productWasOwn, ...item }) => ({
+      ...item,
+      ...(item.productId === null &&
+        !productWasOwn && {
+          productName: '—',
+          productNameEn: null,
+          productNameEs: null,
+          productImageUrl: null,
+          imageTextLocale: null,
+          localizedImages: null,
+          ...('productEmoji' in item && { productEmoji: '' }),
+        }),
+      ...(!isVisibleSnapshotVariant(item, variants) && {
+        variantId: null,
+        variantName: null,
+        variantNameEn: null,
+        variantNameEs: null,
+        ...('variantEmoji' in item && { variantEmoji: null }),
+      }),
+    }));
 }

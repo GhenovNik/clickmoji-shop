@@ -5,7 +5,7 @@ import { HISTORY_ITEM_OMIT, OWNED_VARIANT_OMIT, PRODUCT_OMIT } from '@/lib/catal
 import { requireUser } from '@/lib/auth-guards';
 import { guestRefusal } from '@/lib/guest-refusal';
 import {
-  keepSnapshotVariant,
+  visibleSnapshotItems,
   markVariant,
   variantOfItemProduct,
   variantsOfVisibleProductsWhere,
@@ -34,11 +34,7 @@ export async function GET(request?: Request) {
       take: 50,
     });
 
-    // Snapshots copy product names but carry no provenance of their own, so a snapshot item is
-    // returned only while its product exists and is visible to this user. A deleted or missing
-    // product is not permission: a legacy snapshot of another user's private product would
-    // otherwise reappear once that product is deleted. The one exception is a row marked while the
-    // person deleted their own product (AGE-2090): its origin is known.
+    // Only live, visible products can contribute current pictures.
     const snapshotProductIds = [
       ...new Set(
         history.flatMap((entry) =>
@@ -102,18 +98,15 @@ export async function GET(request?: Request) {
     return NextResponse.json(
       history.map((entry) => ({
         ...entry,
-        items: entry.items
-          .filter((item) => (item.productId ? visibleIds.has(item.productId) : item.productWasOwn))
-          .map(({ productWasOwn: _productWasOwn, ...item }) => {
-            const kept = keepSnapshotVariant(item, visibleVariantIds);
-            const variant = kept.variantId ? variantsById.get(kept.variantId) : undefined;
-            return {
-              ...kept,
-              isOwn: variant?.isOwn ?? false,
-              productPicture: (item.productId && productPictures.get(item.productId)) || null,
-              variantPicture: variant?.picture ?? null,
-            };
-          }),
+        items: visibleSnapshotItems(entry.items, visibleIds, visibleVariantIds).map((item) => {
+          const variant = item.variantId ? variantsById.get(item.variantId) : undefined;
+          return {
+            ...item,
+            isOwn: variant?.isOwn ?? false,
+            productPicture: (item.productId && productPictures.get(item.productId)) || null,
+            variantPicture: variant?.picture ?? null,
+          };
+        }),
       }))
     );
   } catch (error) {

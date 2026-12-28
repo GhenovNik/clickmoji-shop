@@ -19,6 +19,7 @@ const SERVER_ERROR_CODES = [
   'GUEST_ACCOUNT',
   'GUEST_PROFILE',
   'LAST_ADMIN',
+  'OWNER_TRANSFER_REQUIRED',
   'CONCURRENT_CHANGE',
   'NO_LOCAL_PASSWORD',
   'FETCH_FAILED',
@@ -108,6 +109,8 @@ export function useAccountErrorText() {
         return tApi('account.guestProfileForbidden');
       case 'LAST_ADMIN':
         return tApi('account.lastAdminDeleteForbidden');
+      case 'OWNER_TRANSFER_REQUIRED':
+        return tApi('errors.ownerTransferRequired');
       case 'CONCURRENT_CHANGE':
         return tApi('account.passwordChangedConcurrently');
       case 'NO_LOCAL_PASSWORD':

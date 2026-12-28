@@ -112,6 +112,7 @@
     "unauthorized": "Unauthorized",
     "adminOwnerNotConfigured": "Administration is not configured: ADMIN_OWNER_ID is not set",
     "adminOwnerMismatch": "Administration is available to the owner account only",
+    "ownerTransferRequired": "Transfer ownership to another administrator before deleting the owner’s account or removing their administrator role.",
     "fetchProductsFailed": "Failed to fetch products",
     "productFieldsRequired": "Missing required fields: name, nameEn, categoryId",
     "spanishName": "The Spanish name must be text of at most {max} characters",

@@ -135,7 +135,7 @@
     "renameNamed": "Cambiar nombre: {name}",
     "deleteNamed": "Eliminar: {name}",
     "deleteTitle": "¿Eliminar la variante?",
-    "deleteHint": "En las listas de la compra quedará solo «{product}» y la variante saldrá de tus favoritos. Su nombre seguirá en el historial de compras.",
+    "deleteHint": "En las listas de la compra quedará solo «{product}» y la variante saldrá de tus favoritos. Su nombre se ocultará en el historial de compras.",
     "deleting": "Eliminando…"
   },
   "personalPicture": {
