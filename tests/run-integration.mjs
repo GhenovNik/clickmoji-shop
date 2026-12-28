@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { MODAL_FOOTER_DB } from './e2e/fixtures/modal-footer-db-config.ts';
+import { check, restoreSuites as exceptions } from './integration-file.mjs';
 
 // These are fixture contracts, not a list of tests to run or a shard assignment.
 const databases = new Map([
@@ -16,15 +17,6 @@ const databases = new Map([
   ['scripts/lib/uploadthing-host-backfill.integration.test.ts', 'uploadthing_host_test'],
   ['src/app/api/emoji/delete/route.integration.test.ts', 'stored_image_delete_test'],
   ['src/lib/services/stored-image-deletion.integration.test.ts', 'stored_image_delete_r2_test'],
-]);
-
-// Collect even these files: if they disappear or start running, the exception is stale.
-const exceptions = new Map([
-  [
-    'src/lib/picture-budget-open.integration.test.ts',
-    'Docker and full Git history for old writers',
-  ],
-  ['src/lib/picture-budget-restore.integration.test.ts', 'Docker and full Git history for restore'],
 ]);
 
 const shard = process.argv[2] ?? '1/1';
@@ -41,6 +33,7 @@ const files = execFileSync(
 )
   .split('\0')
   .filter(Boolean);
+// Collect even the restore suites: if they disappear or start running, the exception is stale.
 for (const [file, reason] of exceptions) {
   if (
     !files.includes(file) ||
@@ -104,39 +97,6 @@ function withDatabase(name, run) {
   }
 }
 
-function check(file, testEnv, report) {
-  execFileSync(
-    process.execPath,
-    [
-      'node_modules/vitest/vitest.mjs',
-      'run',
-      '--no-file-parallelism',
-      '--testTimeout=120000',
-      '--hookTimeout=60000',
-      '--reporter=default',
-      '--reporter=json',
-      `--outputFile.json=${report}`,
-      file,
-    ],
-    { env: testEnv, stdio: 'inherit' }
-  );
-  const { testResults } = JSON.parse(readFileSync(report, 'utf8'));
-  const result = testResults.find((entry) => entry.name === resolve(file));
-  if (testResults.length !== 1 || !result?.assertionResults.length) {
-    throw new Error(`Missing or empty integration file: ${file}`);
-  }
-  const reason = exceptions.get(file);
-  const expected = reason ? 'skipped' : 'passed';
-  const unexpected = result.assertionResults.find((test) => test.status !== expected);
-  if (unexpected) {
-    throw new Error(
-      `${file}: ${unexpected.fullName} was ${unexpected.status}, expected ${expected}`
-    );
-  }
-  if (reason) console.log(`Exception: ${file} — ${reason}`);
-  return reason ? 0 : result.assertionResults.length;
-}
-
 const start = Date.now();
 let passed = 0;
 let tests = 0;
@@ -145,7 +105,7 @@ try {
   for (const [i, { file }] of selected.entries()) {
     console.log(`Running ${file}`);
     const count = withDatabase(databases.get(file) ?? MODAL_FOOTER_DB.database, (testEnv) =>
-      check(file, testEnv, join(dir, `${i}.json`))
+      check(file, testEnv, join(dir, `${i}.json`), exceptions.get(file))
     );
     if (count) passed++;
     tests += count;

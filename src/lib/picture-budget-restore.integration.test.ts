@@ -60,7 +60,8 @@ describe.skipIf(process.env.CLICKMOJI_BACKUP_INTEGRATION !== '1')(
         env: {
           PATH: process.env.PATH,
           TMPDIR: sandbox.tmp,
-          DATABASE_URL: server.urlOf(database, 'postgres'),
+          // pg_dump runs in another container, not on the host's published loopback port.
+          DATABASE_URL: server.commandUrl(database, 'postgres'),
           BACKUP_DIR: sandbox.backupDir,
           BACKUP_STATUS_FILE: sandbox.statusFile,
         },

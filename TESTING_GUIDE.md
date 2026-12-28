@@ -308,7 +308,14 @@ databases and drops only databases it created. Discard the cluster after use.
 Git supplies `*.integration.test.*` independently of Vitest, including new untracked
 files. Shards take turns in decreasing file size order. A missing file, zero tests or
 even one skipped test fails the run. Only the two Docker/full-history budget suites
-listed below may be fully skipped; stale exceptions fail too.
+listed below may be fully skipped in the native shards; stale exceptions fail too.
+
+The separate required `restore` job runs both suites and `scripts/backup/test/paid-ai-restore.test.mjs`
+serially. It needs a full checkout for the old site and CLI, and a running Docker daemon for
+disposable PostgreSQL 17 clusters and the real backup tools. No application database is needed.
+With Node 24 and `npm ci` in a clean checkout, run `CLICKMOJI_BACKUP_INTEGRATION=1 node tests/run-restore.mjs`.
+Missing, empty or skipped suites fail this job. The `CI` gate requires `validate`, every `integration`
+shard and `restore` to succeed.
 
 ### Run individual suites manually
 
