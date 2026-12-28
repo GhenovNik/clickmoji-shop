@@ -2953,6 +2953,8 @@ notes, so the UI explicitly asks the shopper to review those before resubmitting
 - `npm run check` (Typecheck + Lint + Test)
 - `npm run lint`
 - `npm run test` (Vitest single run)
+- `node tests/run-integration.mjs 1/10` (one PostgreSQL 17 CI shard; omit `1/10` for all).
+  Set `INTEGRATION_DATABASE_URL` on a [fresh loopback cluster](../TESTING_GUIDE.md#run-the-ci-integration-matrix-locally).
 - `npm run test:watch` (Vitest watch mode)
 - `npm run test:e2e` (Playwright)
 
