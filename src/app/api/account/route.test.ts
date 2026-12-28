@@ -1474,9 +1474,9 @@ describe('GET /api/account/export', () => {
       productName: 'Удалённый товар',
       productNameEn: 'Deleted Product',
       productEmoji: '🥫',
-      productImageUrl: null,
-      imageTextLocale: null,
-      localizedImages: null,
+      productImageUrl: '/unknown.png',
+      imageTextLocale: 'ru',
+      localizedImages: { en: '/unknown-en.png' },
       categoryName: 'Бакалея',
       categoryNameEn: 'Pantry',
       isCustom: false,
@@ -1521,6 +1521,9 @@ describe('GET /api/account/export', () => {
       productName: '—',
       productNameEn: null,
       productEmoji: '',
+      productImageUrl: null,
+      productImageUrlEn: null,
+      localizedImages: null,
       variantName: null,
       variantNameEn: null,
       variantEmoji: null,
@@ -1642,6 +1645,7 @@ describe('GET /api/account/export: picture metadata and the legacy English key',
     foreign.localizedImages = { en: '/img/bob-secret-en.png' };
     const own = db.historyItems.find((h) => h.id === 'hi-a-own')!;
     own.productId = null;
+    own.productWasOwn = true;
     own.variantId = 'var-global';
     own.variantName = '3.2%';
     own.localizedImages = { en: '/img/own-en.png' };
