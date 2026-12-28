@@ -162,7 +162,7 @@ export async function startServer() {
     /** From this computer, as the site and the tests connect. */
     const urlOf = (database: Database, user = 'owner') =>
       address('127.0.0.1', ports[database.cluster], database, user, 'disable');
-    /** From a container of `pg_run`, with TLS, as the text of docs/ops.md wants it. */
+    /** From a sibling container (pg_run or backup), with TLS as in docs/ops.md. */
     const commandUrl = (database: Database, user = 'owner') =>
       address(host, PORT[database.cluster], database, user, 'require');
 
@@ -253,7 +253,7 @@ export async function startServer() {
     }
 
     return {
-      ...{ urlOf, sql, create, migrate, grantSite, command, restore, remove },
+      ...{ urlOf, commandUrl, sql, create, migrate, grantSite, command, restore, remove },
       restartOther: () => control('restart'),
       dataOf: (cluster: Cluster) => DATA[cluster],
     };
