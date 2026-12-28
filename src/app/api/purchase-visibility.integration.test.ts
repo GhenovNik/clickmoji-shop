@@ -59,7 +59,8 @@ describe.skipIf(!url)('personal purchases on disposable PostgreSQL', () => {
   it('protects the owner until another administrator takes over', async () => {
     await h.db.user.update({ where: { id: 'anna' }, data: { role: 'ADMIN' } });
     const target = { params: Promise.resolve({ userId: 'admin' }) };
-    const demote = (actor: string) => as(actor, () => PUT(request('PUT', { role: 'USER' }), target));
+    const demote = (actor: string) =>
+      as(actor, () => PUT(request('PUT', { role: 'USER' }), target));
     const close = () => as('admin', () => closeAccount(request('DELETE', { password: PASSWORD })));
     expect((await demote('anna')).status).toBe(403);
     const before = await h.stateOf();

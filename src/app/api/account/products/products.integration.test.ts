@@ -702,9 +702,7 @@ describe.skipIf(!url)('my products', () => {
     type Row = Record<string, unknown> & { id: string };
     const rowsOf = (body: any) =>
       Object.fromEntries(
-        (body as { items: Row[] }[])
-          .flatMap((entry) => entry.items)
-          .map((row) => [row.id, row])
+        (body as { items: Row[] }[]).flatMap((entry) => entry.items).map((row) => [row.id, row])
       ) as Record<string, Row>;
 
     async function seed() {
