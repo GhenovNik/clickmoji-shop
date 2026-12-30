@@ -42,6 +42,7 @@ type State = {
   enHash?: string;
 };
 export type Generator = (request: GenerateContentParameters) => Promise<GenerateContentResponse>;
+type BatchGenerator = Generator | { prepare: () => Promise<Generator> };
 export type Options = {
   execute: boolean;
   dir: string;
@@ -287,7 +288,7 @@ type EsState = { version: 1; id: string; requestHash: string } & (
 
 async function runSpanish(
   options: Options,
-  generator: Generator | undefined,
+  generator: BatchGenerator | undefined,
   log: (message: string) => void
 ) {
   if (options.execute && options.only?.length !== 1)
@@ -339,10 +340,11 @@ async function runSpanish(
       if (!lstatSync(privateDir).isDirectory())
         throw new Error('Expected a real private directory');
       chmodSync(privateDir, 0o700);
+      const send = typeof generator === 'function' ? generator : await generator.prepare();
       // Exclusive claim before payment. An ambiguous attempt must never be retried automatically.
       const pending = { version: 1, id, requestHash, phase: 'es-pending' } as const;
       writeFileSync(path, JSON.stringify(pending), { flag: 'wx', mode: 0o600, flush: true });
-      const answer = await requestImage(generator, contents, ES_MODEL);
+      const answer = await requestImage(send, contents, ES_MODEL);
       state = { ...pending, phase: 'es-ready', answer, answerHash: hash(JSON.stringify(answer)) };
       saveState(path, state); // Persist the answer before even trying to decode or publish it.
     }
@@ -356,7 +358,7 @@ async function runSpanish(
 /** Injection point: generator is only called in execute mode. No automatic retries. */
 export async function run(
   options: Options,
-  generator?: Generator,
+  generator?: BatchGenerator,
   log: (message: string) => void = console.log
 ) {
   if (options.locale === 'es') return runSpanish(options, generator, log);
@@ -458,6 +460,8 @@ export async function run(
           existing(options.dir, `${job.entry.batch}-en`).length
         )
           throw new Error(`${job.entry.batch}: image appeared since planning`);
+        // Login is safe to retry. Only mark the request pending once it can be sent.
+        const send = typeof generator === 'function' ? generator : await generator.prepare();
         state = {
           version: 1,
           id: job.entry.batch,
@@ -476,7 +480,7 @@ export async function run(
             ],
           },
         ];
-        const { model, png } = await generateBatchImage(generator, contents);
+        const { model, png } = await generateBatchImage(send, contents);
         const ru = await jpeg(png);
         state = {
           ...state,
@@ -501,9 +505,10 @@ export async function run(
             ...state.contents,
             { role: 'user', parts: [{ text: job.prompts[1] }] },
           ];
+          const send = typeof generator === 'function' ? generator : await generator.prepare();
           state = { ...state, phase: 'en-pending' };
           saveState(job.path, state);
-          const { model, png } = await generateBatchImage(generator, contents);
+          const { model, png } = await generateBatchImage(send, contents);
           const en = await jpeg(png);
           state = {
             ...state,
@@ -533,18 +538,21 @@ export async function run(
 }
 
 async function cli() {
-  const inheritedKey = process.env.GEMINI_API_KEY;
-  delete process.env.GEMINI_API_KEY;
+  const { takeGoogleBatchKey, readGoogleBatchAccess } =
+    await import('../src/lib/services/google-ai-access');
+  const inheritedKey = takeGoogleBatchKey();
   const options = parseArgs(process.argv.slice(2));
-  let generator: Generator | undefined;
+  let generator: BatchGenerator | undefined;
   if (options.execute) {
-    const key =
+    const access = await readGoogleBatchAccess(
       process.env.EMOJI_GEMINI_KEYCHAIN === '1'
-        ? (await import('./lib/gemini-keychain')).readGeminiKeychain()
-        : inheritedKey;
-    if (!key?.trim()) throw new Error('GEMINI_API_KEY is required for --execute');
+        ? async () => (await import('./lib/gemini-keychain')).readGeminiKeychain()
+        : undefined,
+      inheritedKey
+    );
+    if (!access) throw new Error('Google AI access is required for --execute');
     const { createGoogleImageGenerator } = await import('../src/lib/services/emoji-image-adapters');
-    generator = createGoogleImageGenerator(key);
+    generator = createGoogleImageGenerator(access);
   }
   await run(options, generator);
 }

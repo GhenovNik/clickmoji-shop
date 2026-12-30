@@ -1,3 +1,4 @@
+import { readGoogleAiAccess, readGoogleAiAccessMode } from '../src/lib/services/google-ai-access';
 import type { PrismaClient } from '@prisma/client';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -126,11 +127,16 @@ async function reportDuplicateProducts() {
 async function importProducts() {
   console.log('📦 Starting bulk product import...\n');
 
-  const apiKey = process.env.GOOGLE_GENAI_API_KEY || process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    console.error('❌ GOOGLE_GENAI_API_KEY or GEMINI_API_KEY not found in environment variables');
+  const access = readGoogleAiAccess('text');
+  if (!access) {
+    console.error(
+      readGoogleAiAccessMode() === 'api-key'
+        ? '❌ GOOGLE_GENAI_API_KEY or GEMINI_API_KEY not found in environment variables'
+        : '❌ Google AI access is not configured. Check the settings named in GOOGLE_AI_NOT_CONFIGURED.'
+    );
     process.exit(1);
   }
+  const apiKey = access.mode === 'api-key' ? access.apiKey : undefined;
 
   const inputPath = join(process.cwd(), 'scripts', 'products-input.json');
   let productNames: string[];

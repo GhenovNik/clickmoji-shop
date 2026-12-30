@@ -34,6 +34,7 @@ export type AiQuotaContext = {
   imageBounds?: ImageReservationBounds;
   /** Ends the request to the provider of a picture. */
   abortSignal?: AbortSignal;
+  imageSendDeadlineMs?: number;
   monthlyReservation: MonthlyReservationHandle | null;
 };
 
@@ -46,6 +47,7 @@ export function runWithAiQuotaContext<T>(
     textBounds?: TextReservationBounds;
     imageBounds?: ImageReservationBounds;
     abortSignal?: AbortSignal;
+    imageSendDeadlineMs?: number;
   },
   fn: () => Promise<T>
 ): { context: AiQuotaContext; promise: Promise<T> } {
@@ -55,6 +57,7 @@ export function runWithAiQuotaContext<T>(
     textBounds: options.textBounds,
     imageBounds: options.imageBounds,
     abortSignal: options.abortSignal,
+    imageSendDeadlineMs: options.imageSendDeadlineMs,
     monthlyReservation: null,
   };
   const promise = quotaContextStorage.run(context, fn);

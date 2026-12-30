@@ -323,7 +323,7 @@ export async function analyzeSmartProduct({
   categories,
   beforeRetry,
 }: {
-  apiKey: string;
+  apiKey?: string;
   productName: string;
   categoryId?: string;
   categories: ProductCategory[];
@@ -350,7 +350,7 @@ export async function processProductBatch({
   productNames,
   categories,
 }: {
-  apiKey: string;
+  apiKey?: string;
   productNames: string[];
   categories: ProductCategory[];
 }) {
@@ -386,7 +386,7 @@ export async function parseShoppingListText({
   claim,
   beforeRetry,
 }: {
-  apiKey: string;
+  apiKey?: string;
   lines: string[];
   categories: ProductCategory[];
   catalog?: CatalogProductPromptEntry[];

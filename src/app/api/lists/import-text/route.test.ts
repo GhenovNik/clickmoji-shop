@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GoogleAuth } from 'google-auth-library';
 import { LOCALIZED_API_ERROR_HEADER, LOCALIZED_API_ERROR_VALUE } from '@/lib/api-error-source';
 import {
   IMPORT_REQUEST_TTL_MS,
@@ -131,6 +132,40 @@ const product = (id: string, name: string, nameEn: string, categoryId = 'cat-dai
   createdById: null,
 });
 const tarragon = { line: 1, nameRu: 'Тархун', nameEn: 'Tarragon soda', categoryName: 'Dairy' };
+
+describe('Vertex import dispatch', () => {
+  beforeEach(() => {
+    vi.stubEnv('GOOGLE_AI_ACCESS', 'vertex-adc');
+    vi.stubEnv('GCP_PROJECT_ID', 'synthetic-project');
+  });
+
+  it.each([1_000, 21_000, 40_000])('sends the first call after a %i ms claim', async (elapsed) => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    vi.spyOn(GoogleAuth.prototype, 'getAccessToken').mockImplementation(async () => {
+      clock.mockReturnValue(now + 4_999);
+      return 'synthetic-token';
+    });
+    doubles.catalog.steps.fail = (operation) => {
+      if (operation === 'claim') clock.mockReturnValue(now + 4_999 + elapsed);
+      return false;
+    };
+    doubles.reply = () => JSON.stringify([tarragon]);
+    const result = await send({ text: 'тархун' });
+    expect(result.status).toBe(200);
+    expect(doubles.prompts).toHaveLength(1);
+    expect(doubles.rateChecks).toBe(1);
+  });
+
+  it('leaves the step and hourly attempt unclaimed when login fails', async () => {
+    vi.spyOn(GoogleAuth.prototype, 'getAccessToken').mockRejectedValue(new Error('synthetic'));
+    const claim = vi.fn(() => false);
+    doubles.catalog.steps.fail = claim;
+    await send({ text: 'тархун' });
+    expect(claim).not.toHaveBeenCalledWith('claim');
+    expect([doubles.prompts, doubles.rateChecks]).toEqual([[], 0]);
+  });
+});
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);

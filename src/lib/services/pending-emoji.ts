@@ -1,3 +1,4 @@
+import { readGoogleAiAccess } from '@/lib/services/google-ai-access';
 import { randomUUID } from 'node:crypto';
 import { activeImageModelSelection, resolveImagePricingConfig } from '@/lib/ai-pricing';
 import { currentPictureUrl } from '@/lib/http-url';
@@ -47,7 +48,7 @@ async function redis<T>(...command: Array<string | number>): Promise<T> {
 }
 
 export function pendingEmojiProviderAvailable() {
-  if (!process.env.GOOGLE_GENAI_API_KEY?.trim()) return false;
+  if (!readGoogleAiAccess('image')) return false;
   try {
     resolveImagePricingConfig(activeImageModelSelection('gemini'));
     return true;
