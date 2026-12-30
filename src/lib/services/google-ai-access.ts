@@ -34,7 +34,7 @@ function notConfigured(...settings: string[]) {
   return undefined;
 }
 
-function accessMode() {
+export function readGoogleAiAccessMode() {
   return process.env.GOOGLE_AI_ACCESS?.trim() || 'api-key';
 }
 
@@ -42,7 +42,7 @@ export function readGoogleAiAccess(
   source: KeySource,
   explicitKey?: string
 ): GoogleAiAccess | undefined {
-  const mode = accessMode();
+  const mode = readGoogleAiAccessMode();
   if (mode === 'api-key') {
     const apiKey =
       explicitKey ??
@@ -86,7 +86,7 @@ export function readGoogleAiAccess(
 
 /** The batch CLI clears the inherited key before starting any subprocess. */
 export async function readGoogleBatchAccess(readKeychain?: () => Promise<string | undefined>) {
-  if (accessMode() !== 'api-key') return readGoogleAiAccess('batch');
+  if (readGoogleAiAccessMode() !== 'api-key') return readGoogleAiAccess('batch');
   const inheritedKey = process.env.GEMINI_API_KEY;
   delete process.env.GEMINI_API_KEY;
   const apiKey = readKeychain ? await readKeychain() : inheritedKey;
@@ -204,7 +204,7 @@ export function logVertexModelRejection(error: unknown, model: string): boolean 
 
 /** Pending products claim their one dispatch only after this preflight. */
 export async function preparePendingGoogleImage(signal: AbortSignal) {
-  if (accessMode() === 'api-key') return undefined;
+  if (readGoogleAiAccessMode() === 'api-key') return undefined;
   const access = readGoogleAiAccess('image');
   if (!access || access.mode === 'api-key') throw new GoogleAiLoginError();
   const start = Date.now();

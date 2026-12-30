@@ -509,16 +509,20 @@ export function createGoogleImageGenerator(access: GoogleAiAccess) {
     const client = createGoogleKeyClient(access);
     return (request: GenerateContentParameters) => callGoogleImageSdk(client, request);
   }
-  return async (request: GenerateContentParameters) => {
-    const client = await createGoogleVertexClient(access, request.config?.abortSignal);
-    try {
-      return await callGoogleImageSdk(client, request);
-    } catch (error) {
-      if (SUPPORTED_GOOGLE_IMAGE_MODELS.includes(request.model)) {
-        logVertexModelRejection(error, request.model);
-      }
-      throw error;
-    }
+  return {
+    async prepare() {
+      const client = await createGoogleVertexClient(access);
+      return async (request: GenerateContentParameters) => {
+        try {
+          return await callGoogleImageSdk(client, request);
+        } catch (error) {
+          if (SUPPORTED_GOOGLE_IMAGE_MODELS.includes(request.model)) {
+            logVertexModelRejection(error, request.model);
+          }
+          throw error;
+        }
+      };
+    },
   };
 }
 

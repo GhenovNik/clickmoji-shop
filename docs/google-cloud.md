@@ -122,7 +122,11 @@ normal generation with the usual app account and budget. Check the returned resu
 existing model usage record. In Vercel function logs, `GOOGLE_AI_NOT_CONFIGURED` identifies
 missing or invalid settings, and `GOOGLE_AI_LOGIN_UNAVAILABLE` identifies a failed pre-dispatch
 login. `GOOGLE_VERTEX_MODEL_REFUSED` with the configured model and HTTP 400, 403, or 404
-identifies a Vertex model request refusal. If the model is refused, roll back via the setting.
+identifies a Vertex request refusal. If the request is refused, roll back via the setting below.
+Before re-enabling Vertex after a 403, confirm that `aiplatform.googleapis.com` is enabled in
+`GCP_PROJECT_ID` and that the service account in `GCP_SERVICE_ACCOUNT_EMAIL` holds the project
+role granting `aiplatform.endpoints.predict`. A disabled API or a missing IAM permission can also
+return 403.
 
 To roll back, unset `GOOGLE_AI_ACCESS` (or set it to `api-key`) and deploy again.
 
