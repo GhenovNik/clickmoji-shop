@@ -13,6 +13,7 @@ import type {
   Part,
 } from '@google/genai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GoogleAuth } from 'google-auth-library';
 import {
   markImageRequestSent,
   proveImageCallCost,
@@ -105,6 +106,122 @@ describe('AC-1 a personal picture', () => {
     expect(fake.google).toHaveBeenCalledTimes(1);
     expect(fake.google.mock.calls[0][0].model).toBe('gemini-nano-banana-2.1');
     expect(fake.google.mock.calls[0][0].config).not.toHaveProperty('maxOutputTokens');
+  });
+});
+
+describe('Vertex blocked image accounting', () => {
+  const block = { promptFeedback: { blockReason: 'SAFETY' } };
+  const upperEstimate = 'image_call_vertex_input_upper_estimate';
+  function modelReply(answer: object | Promise<object>, status = 200) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(null, { status }))
+    );
+    fake.google.mockImplementation(async ({ config }) => {
+      await config.httpOptions.fetch('https://vertex.invalid');
+      return answer;
+    });
+  }
+  const pictureCall = (kind: 'ordinary' | 'branded' | 'personal') => {
+    if (kind === 'personal') return personal();
+    const branded = kind === 'branded';
+    return runImageAiCall(
+      user,
+      'en',
+      () => generateEmojiImage({ productName: 'quince', branded }),
+      {
+        branded,
+      }
+    );
+  };
+
+  beforeEach(() => {
+    vi.stubEnv('GOOGLE_AI_ACCESS', 'vertex-adc');
+    vi.stubEnv('GCP_PROJECT_ID', 'synthetic-project');
+    vi.stubEnv('GOOGLE_IMAGE_MODEL', 'gemini-3.1-flash-lite-image');
+    vi.spyOn(GoogleAuth.prototype, 'getAccessToken').mockResolvedValue('synthetic-token');
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    ['ordinary', 1_016],
+    ['branded', 6_096],
+    ['personal', 9_456],
+  ] as const)('settles %s at the input portion only', async (kind, cost) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    modelReply(block);
+    await expect(pictureCall(kind)).rejects.toMatchObject({ kind: 'blocked-prompt' });
+    expect(ends()).toEqual([
+      { state: 'settled', costMicroUsd: BigInt(cost), billed: true, draft: undefined },
+    ]);
+    expect(warn.mock.calls.filter(([code]) => code === upperEstimate)).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      'usage counts',
+      { ...block, usageMetadata: { promptTokenCount: 80, totalTokenCount: 80 } },
+      { state: 'settled', costMicroUsd: BigInt(20), billed: true },
+    ],
+    [
+      'traffic type only',
+      { ...block, usageMetadata: { trafficType: 'ON_DEMAND' } },
+      { state: 'unknown' },
+    ],
+    [
+      'candidate beside the block',
+      { ...block, candidates: [{ finishReason: 'SAFETY' }] },
+      { state: 'unknown' },
+    ],
+    [
+      'unspecified reason',
+      { promptFeedback: { blockReason: 'BLOCKED_REASON_UNSPECIFIED' } },
+      { state: 'unknown' },
+    ],
+    [
+      'unrecognized reason',
+      { promptFeedback: { blockReason: 'OTHER_UNKNOWN' } },
+      { state: 'unknown' },
+    ],
+    ['empty reply', {}, { state: 'unknown' }],
+  ])('keeps the existing proof boundary for %s', async (_label, answer, cost) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    modelReply(answer);
+    await pictureCall('ordinary').catch(() => {});
+    expect(ends()).toMatchObject([cost]);
+    expect(warn).not.toHaveBeenCalledWith(upperEstimate);
+  });
+
+  it('does not estimate a blocked prompt from another successful HTTP status', async () => {
+    modelReply(block, 201);
+    await expect(pictureCall('ordinary')).rejects.toMatchObject({ kind: 'blocked-prompt' });
+    expect(ends()).toMatchObject([{ state: 'unknown' }]);
+  });
+
+  it('accounts for a late blocked prompt through the existing unknown-first path', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const late = Promise.withResolvers<object>();
+    modelReply(late.promise);
+    const result = pictureCall('ordinary').catch((error: { kind: string }) => error.kind);
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(await result).toBe('timeout');
+    expect(ends()).toMatchObject([{ state: 'unknown' }]);
+    late.resolve(block);
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(ends()).toHaveLength(3));
+    expect(ends().slice(1)).toMatchObject([
+      { state: 'unknown' },
+      { state: 'settled', costMicroUsd: BigInt(1_016), billed: true },
+    ]);
+    expect(warn.mock.calls.filter(([code]) => code === upperEstimate)).toHaveLength(1);
+  });
+
+  it('cancels the reservation on Vertex login failure before dispatch', async () => {
+    vi.mocked(GoogleAuth.prototype.getAccessToken).mockRejectedValue(new Error('synthetic'));
+    await expect(pictureCall('ordinary')).rejects.toMatchObject({ reason: 'auth' });
+    expect(fake.google).not.toHaveBeenCalled();
+    expect(ends()).toEqual([{ state: 'cancelled' }]);
   });
 });
 

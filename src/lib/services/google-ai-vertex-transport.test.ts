@@ -11,7 +11,7 @@ import {
 import { runWithAiQuotaContext } from '@/lib/ai-quota-context';
 import { EmojiImageGenerationError, EmojiProviderUnavailableError } from './emoji-errors';
 import { generateWithGoogleImage } from './emoji-image-adapters';
-import { readGoogleAiAccess, readGoogleBatchAccess } from './google-ai-access';
+import { readGoogleAiAccess, readGoogleBatchAccess, takeGoogleBatchKey } from './google-ai-access';
 import { generateGoogleText } from './google-text-generation';
 import { GoogleTextUnavailableError } from './text-ai-errors';
 
@@ -176,6 +176,23 @@ describe('access selection and real SDK wire format', () => {
     expect(keychain).not.toHaveBeenCalled();
     expect(GoogleAuth.prototype.getAccessToken).not.toHaveBeenCalled();
   });
+
+  it.each([undefined, 'api-key', 'vertex-adc', 'vertex-oidc', 'unknown'])(
+    'clears the inherited batch key with access setting %j',
+    async (mode) => {
+      vi.stubEnv('GOOGLE_AI_ACCESS', mode);
+      const inherited = takeGoogleBatchKey();
+      expect(process.env.GEMINI_API_KEY).toBeUndefined();
+      if (mode === undefined || mode === 'api-key') {
+        expect(await readGoogleBatchAccess(undefined, inherited)).toMatchObject({
+          mode: 'api-key',
+          apiKey: 'synthetic-fallback',
+        });
+      } else {
+        expect(inherited).toBeUndefined();
+      }
+    }
+  );
 });
 
 describe('configuration and login failures are always before dispatch', () => {
@@ -235,6 +252,29 @@ describe('configuration and login failures are always before dispatch', () => {
       [{ code: 'GOOGLE_AI_LOGIN_UNAVAILABLE' }],
       [{ code: 'GOOGLE_AI_LOGIN_UNAVAILABLE' }],
     ]);
+  });
+
+  it('subtracts login time from the retry budget for a caller without a claim', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    vi.mocked(GoogleAuth.prototype.getAccessToken).mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 4_999));
+      return BEARER;
+    });
+    const model = vi
+      .fn<typeof fetch>(async () => Response.json(successfulText))
+      .mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 14_000));
+        return reply(503, 'UNAVAILABLE');
+      });
+    vi.stubGlobal('fetch', model);
+    const result = runText().promise;
+    await vi.runAllTimersAsync();
+    await expect(result).resolves.toMatchObject({ text: 'ok' });
+    expect(model).toHaveBeenCalledTimes(2);
+    expect(
+      model.mock.calls.map(([, init]) => new Headers(init?.headers).get('x-server-timeout'))
+    ).toEqual(['15', '10']);
   });
 
   it('bounds hung credential discovery without claiming or sending', async () => {
@@ -334,7 +374,12 @@ describe('Vertex model replies keep Gemini API classification, costs and retries
   };
 
   it.each([
-    ['blocked-prompt', { promptFeedback: { blockReason: 'SAFETY' } }, BigInt(0), BigInt(30_822)],
+    [
+      'blocked-prompt',
+      { promptFeedback: { blockReason: 'SAFETY' } },
+      BigInt(1_016),
+      BigInt(30_822),
+    ],
     [
       'blocked-prompt',
       { promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: usage },
@@ -354,7 +399,13 @@ describe('Vertex model replies keep Gemini API classification, costs and retries
       const image = runImage();
       await expect(image.promise).rejects.toBeInstanceOf(EmojiImageGenerationError);
       await expect(image.promise).rejects.toMatchObject({ kind });
-      expect(imageCost(image.recorder)).toEqual({
+      expect(
+        proveImageCallCost({
+          recorder: image.recorder,
+          finished: 'error',
+          inputCeilingMicroUsd: BigInt(1_016),
+        })
+      ).toMatchObject({
         state: 'settled',
         costMicroUsd: imageUsd,
         billed: true,

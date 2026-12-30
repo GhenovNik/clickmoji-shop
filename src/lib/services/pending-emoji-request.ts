@@ -11,7 +11,7 @@ import { FamilyError } from '@/lib/family/errors';
 import { currentPictureUrl } from '@/lib/http-url';
 import { runImageAiCall } from '@/lib/image-ai-call';
 import { prisma } from '@/lib/prisma';
-import { preparePendingGoogleImage } from './google-ai-access';
+import { GoogleAiLoginError, preparePendingGoogleImage } from './google-ai-access';
 import { generateEmojiImage, uploadEmojiImage } from '@/lib/services/emoji-assets';
 import { summarizeEmojiGenerationFailure } from '@/lib/services/emoji-errors';
 import { recordEmojiLibraryItem } from '@/lib/services/emoji-library';
@@ -214,6 +214,8 @@ export async function changePendingEmoji(
     if (!(await waits())) return pendingEmojiFailure(request, 'notFound', 404);
     return NextResponse.json({ imageUrl: preview.imageUrl });
   } catch (error) {
+    if (error instanceof GoogleAiLoginError)
+      return pendingEmojiFailure(request, 'unavailable', 503);
     if (error instanceof FamilyError) throw error;
     if (error instanceof PictureNotNeededError)
       return pendingEmojiFailure(request, 'notFound', 404);

@@ -207,10 +207,11 @@ export type RecordedImageAttempt = {
   /** The sum of the tokens that the candidates name themselves. */
   candidateTokensSum?: number;
   outcome: AttemptOutcome;
-  /** The 4xx or 5xx that the provider answered with. Without it a failure proves nothing. */
+  /** The provider's HTTP status, when available. A failure without it proves nothing. */
   httpStatus?: number;
   /** An answer without candidates that names the reason of a blocked prompt. */
   blockedPrompt?: boolean;
+  googleVertex?: boolean;
   googleUsageMetadata?: GoogleUsageMetadataLike;
   openaiUsage?: OpenAIImageUsageLike;
 };
@@ -702,6 +703,7 @@ export type ResolvedImagePricingConfig = {
   maxOutputTokens?: number;
   candidateCount?: number;
   maxPromptTokens: number;
+  inputCeilingMicroUsd?: bigint;
   ceilingMicroUsd: bigint;
 };
 
@@ -791,8 +793,9 @@ export function resolveImagePricingConfig(options?: {
   }
 
   // Price the full output allowance at the higher image rate, including thinking.
+  const inputCeilingMicroUsd = usdPerMillionToMicroUsd(maxPromptTokens, spec.inputUsdPerMillion);
   const ceilingMicroUsd =
-    usdPerMillionToMicroUsd(maxPromptTokens, spec.inputUsdPerMillion) +
+    inputCeilingMicroUsd +
     usdPerMillionToMicroUsd(spec.maxOutputTokens, spec.imageOutputUsdPerMillion);
 
   return {
@@ -804,6 +807,7 @@ export function resolveImagePricingConfig(options?: {
     maxOutputTokens: spec.maxOutputTokens,
     candidateCount: spec.candidateCount,
     maxPromptTokens,
+    inputCeilingMicroUsd,
     ceilingMicroUsd,
   };
 }
@@ -835,8 +839,8 @@ const MAX_RECORDED_MICRO_USD = BigInt('9223372036854775807');
 export type ImageCallCost =
   /** Nothing was sent. */
   | { state: 'cancelled' }
-  /** What the provider reported, or 0 for an answer that it does not bill. */
-  | { state: 'settled'; costMicroUsd: bigint; billed: boolean }
+  /** Reported cost, a proven zero, or an upper estimate of Vertex input. */
+  | { state: 'settled'; costMicroUsd: bigint; billed: boolean; estimatedInput?: true }
   /** Sent, and nobody can say what it cost: the full reservation is recorded. */
   | { state: 'unknown' };
 
@@ -849,9 +853,11 @@ export type ImageCallCost =
 export function proveImageCallCost({
   recorder: { imageAttempts, imageRequestSent },
   finished,
+  inputCeilingMicroUsd,
 }: {
   recorder: Pick<AiUsageRecorder, 'imageAttempts' | 'imageRequestSent'>;
   finished: 'result' | 'error' | 'timeout';
+  inputCeilingMicroUsd?: bigint;
 }): ImageCallCost {
   if (imageAttempts.length === 0) {
     return finished === 'error' && !imageRequestSent
@@ -860,14 +866,36 @@ export function proveImageCallCost({
   }
   let costMicroUsd = ZERO_MICRO_USD;
   let billed = false;
+  let estimatedInput = false;
   for (const attempt of imageAttempts) {
     if (attempt.outcome === 'ok') billed = true;
+    if (
+      attempt.provider === 'gemini' &&
+      attempt.googleVertex &&
+      attempt.outcome === 'ok' &&
+      attempt.httpStatus === 200 &&
+      attempt.blockedPrompt &&
+      !attempt.otherPartsCount &&
+      !attempt.finalImagePartsCount &&
+      !attempt.finalTextPartsCount &&
+      attempt.googleUsageMetadata === undefined &&
+      inputCeilingMicroUsd !== undefined
+    ) {
+      costMicroUsd += inputCeilingMicroUsd;
+      estimatedInput = true;
+      continue;
+    }
     const cost = attempt.provider === 'gemini' ? googleImageCost(attempt) : otherImageCost(attempt);
     if (cost === undefined) return { state: 'unknown' };
     costMicroUsd += cost;
   }
   if (costMicroUsd > MAX_RECORDED_MICRO_USD) return { state: 'unknown' };
-  return { state: 'settled', costMicroUsd, billed };
+  return {
+    state: 'settled',
+    costMicroUsd,
+    billed,
+    ...(estimatedInput && { estimatedInput: true }),
+  };
 }
 
 const otherImageCost = ({ outcome }: RecordedImageAttempt) =>
@@ -1002,7 +1030,8 @@ function googleImageCost(attempt: RecordedImageAttempt): bigint | undefined {
   const report = attempt.googleUsageMetadata;
   if (!agreesWithItself(report)) return undefined;
   const present = USAGE_COUNTS.filter((name) => report?.[name] !== undefined);
-  if (present.length === 0) return attempt.blockedPrompt ? ZERO_MICRO_USD : undefined;
+  if (present.length === 0)
+    return attempt.blockedPrompt && !attempt.googleVertex ? ZERO_MICRO_USD : undefined;
   if (present.some((name) => safeNonNegativeInt(report?.[name]) === undefined)) return undefined;
 
   // Google defines the total as the sum of the other four. Only when it is, a part that the report

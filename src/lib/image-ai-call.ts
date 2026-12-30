@@ -181,12 +181,17 @@ export async function runImageAiCall<T>(
 
   let named = false;
   let unread = false;
+  let estimateLogged = false;
   /**
    * The proven cost. Its excess, and a field of the report that we do not read, are named here, once
    * each, so that the codes need no database.
    */
   const prove = (finished: Ended<T>['finished']) => {
-    const proven = proveImageCallCost({ recorder, finished });
+    const proven = proveImageCallCost({
+      recorder,
+      finished,
+      inputCeilingMicroUsd: pricing.inputCeilingMicroUsd,
+    });
     if (!named && proven.state === 'settled' && proven.costMicroUsd > pricing.ceilingMicroUsd) {
       named = true;
       console.warn('image_call_above_reservation');
@@ -195,7 +200,13 @@ export async function runImageAiCall<T>(
       unread = true;
       console.warn('image_usage_unknown_field');
     }
-    return proven;
+    if (proven.state !== 'settled') return proven;
+    const { estimatedInput, ...cost } = proven;
+    if (estimatedInput && !estimateLogged) {
+      estimateLogged = true;
+      console.warn('image_call_vertex_input_upper_estimate');
+    }
+    return cost;
   };
   const cost = prove(ended.finished);
   let recorded: Awaited<ReturnType<typeof endImageCall>>;

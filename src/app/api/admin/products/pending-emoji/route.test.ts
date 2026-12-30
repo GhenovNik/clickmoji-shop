@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { answerVisibleCards } from '@/test/fake-visible-cards';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GoogleAuth } from 'google-auth-library';
 import { newImportRequestId } from '@/lib/import-request';
 import type { ProductCard } from '@/lib/product-card';
 import { REFUSED_PNG, TINY_PNG_BASE64 } from '@/test/emoji-image-fixtures';
@@ -312,6 +313,58 @@ afterEach(() => {
 });
 
 describe('pending emoji route through import and smart-create', () => {
+  it('uses the same Vertex input estimate with the prepared pending image client', async () => {
+    const { product, emojiOffer } = await (await createSmart()).json();
+    vi.stubEnv('GOOGLE_AI_ACCESS', 'vertex-adc');
+    vi.stubEnv('GCP_PROJECT_ID', 'synthetic-project');
+    const login = vi.spyOn(GoogleAuth.prototype, 'getAccessToken').mockResolvedValue('synthetic');
+    const redisFetch = fetch;
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === 'https://vertex.invalid'
+        ? Promise.resolve(new Response(null, { status: 200 }))
+        : redisFetch(input, init)
+    );
+    state.generate.mockImplementation(async ({ config }) => {
+      await config.httpOptions.fetch('https://vertex.invalid');
+      return { promptFeedback: { blockReason: 'SAFETY' } };
+    });
+    expect((await generate(emojiOffer.scope, product.id)).status).toBe(503);
+    expect(login).toHaveBeenCalledOnce();
+    expect(state.generate).toHaveBeenCalledOnce();
+    const pricing = resolveImagePricingConfig({
+      provider: 'gemini',
+      model,
+      maxPromptTokens: estimateEmojiPromptTokens(product.name),
+    });
+    expect(state.end).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ state: 'settled', costMicroUsd: pricing.inputCeilingMicroUsd })
+    );
+  });
+
+  it.each(['ADMIN', 'USER'])(
+    'leaves the %s attempt free when Vertex login is refused',
+    async (role) => {
+      state.user.role = role;
+      const { product, emojiOffer } = await (await createSmart()).json();
+      vi.stubEnv('GOOGLE_AI_ACCESS', 'vertex-adc');
+      vi.stubEnv('GCP_PROJECT_ID', 'synthetic-project');
+      const login = vi
+        .spyOn(GoogleAuth.prototype, 'getAccessToken')
+        .mockRejectedValue(new Error('synthetic'));
+      const response = await generate(emojiOffer.scope, product.id);
+      expect(response.status).toBe(503);
+      expect(login).toHaveBeenCalledOnce();
+      expect(state.redis.has(`pending-emoji:attempt:${product.id}`)).toBe(false);
+      expect(state.generate).not.toHaveBeenCalled();
+      const { pendingEmojiFailure } = await import('@/lib/services/pending-emoji-request');
+      const expected = pendingEmojiFailure(json(api, 'POST', {}), 'unavailable', 503);
+      expect(await response.json()).toEqual(await expected.json());
+      vi.stubEnv('GOOGLE_AI_ACCESS', 'api-key');
+      expect((await generate(emojiOffer.scope, product.id)).status).toBe(200);
+    }
+  );
+
   it('normalizes a preview on SET and a legacy Redis value on save without generating', async () => {
     const { storeEmojiPreview } = await import('@/lib/services/pending-emoji');
     const { results } = await (await importList()).json();

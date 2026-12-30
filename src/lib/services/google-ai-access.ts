@@ -84,11 +84,19 @@ export function readGoogleAiAccess(
   return { mode, project, projectNumber, serviceAccount, pool, provider };
 }
 
-/** The batch CLI clears the inherited key before starting any subprocess. */
-export async function readGoogleBatchAccess(readKeychain?: () => Promise<string | undefined>) {
-  if (readGoogleAiAccessMode() !== 'api-key') return readGoogleAiAccess('batch');
-  const inheritedKey = process.env.GEMINI_API_KEY;
+/** Remove the inherited key before planning or starting a subprocess. */
+export function takeGoogleBatchKey() {
+  const inheritedKey =
+    readGoogleAiAccessMode() === 'api-key' ? process.env.GEMINI_API_KEY : undefined;
   delete process.env.GEMINI_API_KEY;
+  return inheritedKey;
+}
+
+export async function readGoogleBatchAccess(
+  readKeychain?: () => Promise<string | undefined>,
+  inheritedKey?: string
+) {
+  if (readGoogleAiAccessMode() !== 'api-key') return readGoogleAiAccess('batch');
   const apiKey = readKeychain ? await readKeychain() : inheritedKey;
   return readGoogleAiAccess('batch', apiKey ?? '');
 }

@@ -538,14 +538,17 @@ export async function run(
 }
 
 async function cli() {
+  const { takeGoogleBatchKey, readGoogleBatchAccess } =
+    await import('../src/lib/services/google-ai-access');
+  const inheritedKey = takeGoogleBatchKey();
   const options = parseArgs(process.argv.slice(2));
   let generator: BatchGenerator | undefined;
   if (options.execute) {
-    const { readGoogleBatchAccess } = await import('../src/lib/services/google-ai-access');
     const access = await readGoogleBatchAccess(
       process.env.EMOJI_GEMINI_KEYCHAIN === '1'
         ? async () => (await import('./lib/gemini-keychain')).readGeminiKeychain()
-        : undefined
+        : undefined,
+      inheritedKey
     );
     if (!access) throw new Error('Google AI access is required for --execute');
     const { createGoogleImageGenerator } = await import('../src/lib/services/emoji-image-adapters');

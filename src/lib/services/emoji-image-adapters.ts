@@ -241,6 +241,8 @@ async function callProviderSdk<T>(
     otherPartsCount?: number;
     candidateTokensSum?: number;
     blockedPrompt?: boolean;
+    googleVertex?: boolean;
+    httpStatus?: number;
   },
   onFailure?: (error: unknown) => void
 ): Promise<T> {
@@ -582,6 +584,8 @@ async function generateWithGoogleGenerateContent({
   if (!ai)
     throw new EmojiProviderUnavailableError({ reason: 'missing-key', provider: 'gemini', model });
   const client = ai;
+  const vertex = access?.mode !== 'api-key';
+  let httpStatus: number | undefined;
 
   const response = await callProviderSdk(
     {
@@ -600,6 +604,16 @@ async function generateWithGoogleGenerateContent({
           ? [{ text: prompt }, { inlineData: { mimeType: 'image/jpeg', data: referenceJpeg } }]
           : prompt,
         config: {
+          // The SDK exposes headers on GenerateContentResponse, but drops the status.
+          ...(vertex && {
+            httpOptions: {
+              fetch: async (input, init) => {
+                const response = await fetch(input, init);
+                httpStatus = response.status;
+                return response;
+              },
+            },
+          }),
           candidateCount: pricing.candidateCount,
           responseModalities: ['IMAGE'],
           imageConfig: {
@@ -614,9 +628,10 @@ async function generateWithGoogleGenerateContent({
         googleUsageMetadata: res?.usageMetadata,
         ...countParts(res),
         blockedPrompt: isBlockedPrompt(res),
+        ...(vertex && { googleVertex: true, httpStatus }),
       };
     },
-    access?.mode === 'api-key' ? undefined : (error) => logVertexModelRejection(error, model)
+    vertex ? (error) => logVertexModelRejection(error, model) : undefined
   );
 
   return {

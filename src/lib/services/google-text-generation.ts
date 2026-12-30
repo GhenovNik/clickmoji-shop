@@ -178,22 +178,23 @@ export async function generateGoogleText({
   // and preservation of the structured HTTP status needed by the retry policy.
   const access = readGoogleAiAccess('text', apiKey);
   if (!access) throw new GoogleTextUnavailableError();
-  const vertexDeadline = Date.now() + TOTAL_BUDGET_MS;
+  let loginMs = 0;
   let client: GoogleGenAI;
   if (access.mode === 'api-key') {
     client = createGoogleKeyClient(access);
   } else {
+    const started = Date.now();
     try {
       client = await createGoogleVertexClient(access, getActiveAiQuotaContext()?.abortSignal);
     } catch {
       throw new GoogleTextUnavailableError();
     }
+    loginMs = Math.max(0, Math.min(Date.now() - started, 5_000));
     // Smart-create rechecks family access after login, like it does after a retry pause.
     if (!claim) await beforeRetry?.();
-    if (vertexDeadline - Date.now() < MIN_DEADLINE_MS) throw new GoogleTextUnavailableError();
   }
   await claim?.();
-  const deadline = access.mode === 'api-key' ? Date.now() + TOTAL_BUDGET_MS : vertexDeadline;
+  const deadline = Date.now() + TOTAL_BUDGET_MS - loginMs;
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     const remaining = deadline - Date.now();

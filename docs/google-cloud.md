@@ -70,6 +70,9 @@ The app and catalogue scripts use the Vertex endpoint at `global`. The image mod
 location, and the rates in [ai-pricing.ts](../src/lib/ai-pricing.ts) match the global, on-demand
 prices below. Prices are USD per million tokens. Google charges for requests returning HTTP 200.
 Clickmoji preserves its existing treatment of ambiguous text failures and missing usage reports.
+For a Vertex HTTP 200 response with a known prompt block, no candidates, and no usage report,
+Clickmoji records the input portion of that call's reservation as an upper estimate. Other Vertex
+image replies without token counts keep the full reservation.
 [Model Garden pricing](https://cloud.google.com/model-garden/pricing)
 
 | Configured model                                                                                                       | `countTokens` at `global`, 2026-12-29 | Input | Text output | Image output |
@@ -80,14 +83,15 @@ Clickmoji preserves its existing treatment of ambiguous text failures and missin
 | [gemini-helium](https://docs.cloud.google.com/gemini/platform/models/gemini/helium.md.txt)                             |                                   200 |  1.50 |        7.50 |            — |
 | [gemini-3.5-flash-lite](https://docs.cloud.google.com/gemini/platform/models/gemini/3-5-flash-lite.md.txt)             |                                   200 |  0.30 |        2.50 |            — |
 | [gemini-2.5-flash](https://docs.cloud.google.com/gemini/platform/models/gemini/2-5-flash.md.txt)                       |               404, retired 2026-10-20 |     — |           — |            — |
+| gemini-3.1-flash-image                                                                                                 |                           Not checked |  0.50 |           3 |           60 |
 
 Helium generation is limited to verified enterprise customers in select regions. The recorded
 `countTokens` result did not test `generateContent`. A deployment configured to use the retired
 `gemini-2.5-flash` receives the Vertex error for that model. The access setting keeps the configured
 models and the existing retry policy.
 
-The optional `gemini-3.1-flash-image` image model was outside this check. Verify that exact model
-ID with `countTokens` before enabling Vertex for a configuration that uses it.
+Keep Vertex disabled for configurations using `gemini-3.1-flash-image` until its exact model ID
+has passed the free `countTokens` check.
 
 Run the check on a Mac with an existing ADC login for the chosen Google Cloud project.
 Disable shell tracing. The following sends the token through curl's configuration input and
