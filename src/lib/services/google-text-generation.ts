@@ -1,4 +1,10 @@
-import { GoogleGenAI } from '@google/genai';
+import type { GoogleGenAI } from '@google/genai';
+import {
+  createGoogleKeyClient,
+  createGoogleVertexClient,
+  logVertexModelRejection,
+  readGoogleAiAccess,
+} from './google-ai-access';
 import { AI_INPUT_LIMITS, AiInputTooLargeError } from '@/lib/ai-input-validation';
 import {
   MAX_TEXT_OUTPUT_TOKENS,
@@ -119,7 +125,7 @@ export async function generateGoogleText({
   claim,
   beforeRetry,
 }: {
-  apiKey: string;
+  apiKey?: string;
   prompt: string;
   claim?: () => Promise<void>;
   beforeRetry?: () => Promise<void>;
@@ -170,9 +176,24 @@ export async function generateGoogleText({
 
   // Leave client-level retryOptions unset. Transport tests guard one fetch per attempt
   // and preservation of the structured HTTP status needed by the retry policy.
-  const client = new GoogleGenAI({ apiKey });
+  const access = readGoogleAiAccess('text', apiKey);
+  if (!access) throw new GoogleTextUnavailableError();
+  const vertexDeadline = Date.now() + TOTAL_BUDGET_MS;
+  let client: GoogleGenAI;
+  if (access.mode === 'api-key') {
+    client = createGoogleKeyClient(access);
+  } else {
+    try {
+      client = await createGoogleVertexClient(access, getActiveAiQuotaContext()?.abortSignal);
+    } catch {
+      throw new GoogleTextUnavailableError();
+    }
+    // Smart-create rechecks family access after login, like it does after a retry pause.
+    if (!claim) await beforeRetry?.();
+    if (vertexDeadline - Date.now() < MIN_DEADLINE_MS) throw new GoogleTextUnavailableError();
+  }
   await claim?.();
-  const deadline = Date.now() + TOTAL_BUDGET_MS;
+  const deadline = access.mode === 'api-key' ? Date.now() + TOTAL_BUDGET_MS : vertexDeadline;
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     const remaining = deadline - Date.now();
@@ -187,6 +208,7 @@ export async function generateGoogleText({
       return { text, model };
     } catch (error) {
       // Transient failures become a generic 503 before either route's catch runs.
+      if (access.mode !== 'api-key' && logVertexModelRejection(error, model)) throw error;
       const failure = textAiErrorLog(error);
       const diagnostic = typeof failure === 'string' ? { code: failure } : failure;
       console.info({ ...diagnostic, attempt });

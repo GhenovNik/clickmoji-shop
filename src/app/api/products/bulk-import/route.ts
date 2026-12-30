@@ -1,3 +1,4 @@
+import { readGoogleAiAccess } from '@/lib/services/google-ai-access';
 import { NextResponse } from 'next/server';
 import { apiText } from '@/lib/api-messages';
 import {
@@ -95,8 +96,8 @@ export async function POST(request: Request) {
     }
 
     // Check for API key
-    const apiKey = process.env.GOOGLE_GENAI_API_KEY || process.env.GEMINI_API_KEY;
-    if (!apiKey) {
+    const access = readGoogleAiAccess('text');
+    if (!access) {
       return NextResponse.json(
         { error: await apiText(request, 'aiNotConfigured') },
         { status: 500 }
@@ -118,7 +119,12 @@ export async function POST(request: Request) {
     const analysis = await runTextAiCall(
       session.user,
       getRequestLocale(request),
-      () => processProductBatch({ apiKey, productNames, categories }),
+      () =>
+        processProductBatch({
+          apiKey: access.mode === 'api-key' ? access.apiKey : undefined,
+          productNames,
+          categories,
+        }),
       { maxPromptTokens: estimateBulkProductsPromptTokens({ productNames, categories }) }
     );
     if (analysis instanceof Response) return analysis;

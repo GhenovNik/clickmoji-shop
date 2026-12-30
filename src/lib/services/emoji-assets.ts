@@ -4,6 +4,7 @@ import {
   generateWithGoogleImage,
   generateWithOpenAI,
   type EmojiImageClientFactory,
+  type GoogleImageClient,
 } from '@/lib/services/emoji-image-adapters';
 import { normalizeEmojiImage } from '@/lib/services/emoji-image-normalize';
 import { uploadNormalizedEmojiImage, type NormalizedUpload } from '@/lib/services/emoji-upload';
@@ -27,6 +28,7 @@ type GenerateEmojiImageOptions = {
   referenceJpeg?: string;
   provider?: string;
   clients?: EmojiImageClientFactory;
+  googleClient?: GoogleImageClient;
 };
 
 type UploadEmojiImageOptions = NormalizedUpload & {
@@ -47,6 +49,7 @@ export async function generateEmojiImage({
   referenceJpeg,
   provider: providerInput = process.env.AI_PROVIDER,
   clients,
+  googleClient,
 }: GenerateEmojiImageOptions) {
   if (productName.trim().length > AI_INPUT_LIMITS.MAX_PRODUCT_NAME_LENGTH) {
     throw new AiInputTooLargeError('Emoji generation productName exceeds maximum length');
@@ -67,9 +70,16 @@ export async function generateEmojiImage({
     };
   }
 
-  const apiKey = process.env.GOOGLE_GENAI_API_KEY ?? '';
   const generated = await generateWithGoogleImage(
-    { productName, description, branded, personal, locale, referenceJpeg, apiKey },
+    {
+      productName,
+      description,
+      branded,
+      personal,
+      locale,
+      referenceJpeg,
+      ...(googleClient && { googleClient }),
+    },
     clients
   );
   return {
@@ -116,6 +126,7 @@ export async function generateAndUploadEmojiAsset({
   referenceJpeg,
   provider,
   clients,
+  googleClient,
 }: GenerateEmojiImageOptions) {
   const generated = await generateEmojiImage({
     productName,

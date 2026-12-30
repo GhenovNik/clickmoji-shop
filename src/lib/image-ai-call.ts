@@ -43,6 +43,8 @@ export type ImageAiCallOptions<T = unknown> = {
   branded?: boolean;
   prompt?: string;
   maxPromptTokens?: number;
+  /** Part of the existing image timeout already spent logging in before a pending dispatch. */
+  providerLoginMs?: number;
   /** Asked after everything is taken, right before the operation; refuses by an answer or an error. */
   beforeOperation?: BeforeAiOperation;
   /** A personal picture. It has one model and one reservation, by text and by photo. */
@@ -132,6 +134,7 @@ export async function runImageAiCall<T>(
 
   // Nothing may wait between that answer and the operation.
   const controller = new AbortController();
+  const timeoutMs = IMAGE_CALL_TIMEOUT_MS - (options?.providerLoginMs ?? 0);
   const { recorder, promise } = runWithAiUsageRecorder(
     () =>
       runWithAiQuotaContext(
@@ -151,6 +154,7 @@ export async function runImageAiCall<T>(
             outputCount: pricing.outputCount,
           },
           abortSignal: controller.signal,
+          imageSendDeadlineMs: takenAt + MAX_WAIT_BEFORE_SENDING_MS,
         },
         // An error that the operation throws at once must end the call as well.
         async () => operation()
@@ -160,7 +164,7 @@ export async function runImageAiCall<T>(
     (value) => ({ finished: 'result', value }),
     (error: unknown) => ({ finished: 'error', error })
   );
-  let ended = await endWithinTime(ending, controller);
+  let ended = await endWithinTime(ending, controller, timeoutMs);
 
   let draft: PersonalDraft | undefined;
   if (personal && ended.finished === 'result') {
@@ -216,11 +220,12 @@ export async function runImageAiCall<T>(
 
 async function endWithinTime<T>(
   ending: Promise<Ended<T>>,
-  controller: AbortController
+  controller: AbortController,
+  timeoutMs: number
 ): Promise<Ended<T>> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<Ended<T>>((resolve) => {
-    timer = setTimeout(() => resolve({ finished: 'timeout' }), IMAGE_CALL_TIMEOUT_MS);
+    timer = setTimeout(() => resolve({ finished: 'timeout' }), timeoutMs);
   });
   try {
     const ended = await Promise.race([ending, timeout]);

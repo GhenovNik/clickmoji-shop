@@ -11,6 +11,7 @@ import { FamilyError } from '@/lib/family/errors';
 import { currentPictureUrl } from '@/lib/http-url';
 import { runImageAiCall } from '@/lib/image-ai-call';
 import { prisma } from '@/lib/prisma';
+import { preparePendingGoogleImage } from './google-ai-access';
 import { generateEmojiImage, uploadEmojiImage } from '@/lib/services/emoji-assets';
 import { summarizeEmojiGenerationFailure } from '@/lib/services/emoji-errors';
 import { recordEmojiLibraryItem } from '@/lib/services/emoji-library';
@@ -136,6 +137,8 @@ export async function changePendingEmoji(
     if (imageUrl) return NextResponse.json({ imageUrl });
     if (!pendingEmojiProviderAvailable()) return pendingEmojiFailure(request, 'unavailable', 503);
 
+    // The pending product's one dispatch is claimed only after Vertex login succeeds.
+    const preflight = await preparePendingGoogleImage(request.signal);
     if (!(await claimEmojiAttempt(productId)))
       return pendingEmojiFailure(request, 'attempted', 409);
 
@@ -166,12 +169,19 @@ export async function changePendingEmoji(
     const generated = await runImageAiCall(
       user,
       locale,
-      () => generateEmojiImage({ productName, branded, provider: 'gemini' }),
+      () =>
+        generateEmojiImage({
+          productName,
+          branded,
+          provider: 'gemini',
+          ...(preflight && { googleClient: preflight.client }),
+        }),
       {
         provider: 'gemini',
         branded,
         maxPromptTokens: estimateEmojiPromptTokens(productName),
         beforeOperation: target.waits && beforePainting,
+        ...(preflight && { providerLoginMs: preflight.loginMs }),
       }
     );
     if (generated instanceof Response) {

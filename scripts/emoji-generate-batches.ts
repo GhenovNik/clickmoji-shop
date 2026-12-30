@@ -533,18 +533,18 @@ export async function run(
 }
 
 async function cli() {
-  const inheritedKey = process.env.GEMINI_API_KEY;
-  delete process.env.GEMINI_API_KEY;
   const options = parseArgs(process.argv.slice(2));
   let generator: Generator | undefined;
   if (options.execute) {
-    const key =
+    const { readGoogleBatchAccess } = await import('../src/lib/services/google-ai-access');
+    const access = await readGoogleBatchAccess(
       process.env.EMOJI_GEMINI_KEYCHAIN === '1'
-        ? (await import('./lib/gemini-keychain')).readGeminiKeychain()
-        : inheritedKey;
-    if (!key?.trim()) throw new Error('GEMINI_API_KEY is required for --execute');
+        ? async () => (await import('./lib/gemini-keychain')).readGeminiKeychain()
+        : undefined
+    );
+    if (!access) throw new Error('Google AI access is required for --execute');
     const { createGoogleImageGenerator } = await import('../src/lib/services/emoji-image-adapters');
-    generator = createGoogleImageGenerator(key);
+    generator = createGoogleImageGenerator(access);
   }
   await run(options, generator);
 }

@@ -1,3 +1,4 @@
+import { readGoogleAiAccess } from '@/lib/services/google-ai-access';
 import type { Prisma } from '@prisma/client';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
@@ -217,8 +218,8 @@ export async function answerProductCreation(
     }
 
     // Check for API key
-    const apiKey = process.env.GOOGLE_GENAI_API_KEY || process.env.GEMINI_API_KEY;
-    if (!apiKey) {
+    const access = readGoogleAiAccess('text');
+    if (!access) {
       return NextResponse.json({ error: t('api.products.aiNotConfigured') }, { status: 500 });
     }
 
@@ -237,7 +238,7 @@ export async function answerProductCreation(
       locale,
       () =>
         analyzeSmartProduct({
-          apiKey,
+          apiKey: access.mode === 'api-key' ? access.apiKey : undefined,
           productName,
           categoryId,
           categories,

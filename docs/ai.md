@@ -1,5 +1,9 @@
 # AI Features
 
+Google model requests use the Gemini Developer API by default. Set `GOOGLE_AI_ACCESS` to use
+Vertex AI via Vercel OIDC in production or Application Default Credentials locally.
+See [Google Cloud access](google-cloud.md) for billing checks, setup, and rollback.
+
 AI is used for emoji generation and product automation. Providers can be switched by `AI_PROVIDER`.
 
 ## Providers

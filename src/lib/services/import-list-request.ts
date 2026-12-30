@@ -1,3 +1,4 @@
+import { readGoogleAiAccess } from '@/lib/services/google-ai-access';
 import { NextResponse } from 'next/server';
 import {
   AI_INPUT_LIMITS,
@@ -450,8 +451,8 @@ async function parseWithAi({
     await target.check?.();
   };
   try {
-    const apiKey = process.env.GOOGLE_GENAI_API_KEY || process.env.GEMINI_API_KEY;
-    if (!apiKey) {
+    const access = readGoogleAiAccess('text');
+    if (!access) {
       return NextResponse.json({ error: t('api.import.aiNotConfigured') }, { status: 500 });
     }
     if (categories.length === 0) {
@@ -483,7 +484,7 @@ async function parseWithAi({
       locale,
       () =>
         parseShoppingListText({
-          apiKey,
+          apiKey: access.mode === 'api-key' ? access.apiKey : undefined,
           lines,
           categories,
           catalog,

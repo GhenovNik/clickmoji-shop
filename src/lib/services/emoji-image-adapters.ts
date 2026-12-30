@@ -1,4 +1,3 @@
-import { GoogleGenAI } from '@google/genai';
 import type {
   Blob,
   BlockedReason,
@@ -8,6 +7,7 @@ import type {
   GenerateContentParameters,
   GenerateContentResponse,
   GenerateContentResponsePromptFeedback,
+  GoogleGenAI,
   Part,
 } from '@google/genai';
 import OpenAI from 'openai';
@@ -25,10 +25,18 @@ import {
   recordImageProviderAttempt,
   resolveImagePricingConfig,
   safeNonNegativeInt,
+  SUPPORTED_GOOGLE_IMAGE_MODELS,
   type ResolvedImagePricingConfig,
 } from '@/lib/ai-pricing';
 import { getActiveAiQuotaContext } from '@/lib/ai-quota-context';
 import { decodeGeneratedImage } from './emoji-image-format';
+import {
+  createGoogleKeyClient,
+  createGoogleVertexClient,
+  logVertexModelRejection,
+  readGoogleAiAccess,
+  type GoogleAiAccess,
+} from './google-ai-access';
 import {
   classifyProviderFailure,
   providerHttpStatus,
@@ -85,7 +93,8 @@ type GenerateImageInput = {
   referenceJpeg?: string;
   productName: string;
   description?: string;
-  apiKey: string;
+  apiKey?: string;
+  googleClient?: GoogleImageClient;
 };
 
 type GenerateImageWithModelInput = GenerateImageInput & {
@@ -115,7 +124,7 @@ export type EmojiImageClientFactory = {
 type ResolvedClientFactory = Required<EmojiImageClientFactory>;
 
 const DEFAULT_CLIENT_FACTORY: ResolvedClientFactory = {
-  createGoogleClient: ({ apiKey }) => new GoogleGenAI({ apiKey }),
+  createGoogleClient: createGoogleKeyClient,
   // Disable OpenAI SDK implicit retries (default maxRetries=2) so one reservation = at most one HTTP call.
   createOpenAIClient: ({ apiKey }) => new OpenAI({ apiKey, maxRetries: 0 }),
 };
@@ -232,7 +241,8 @@ async function callProviderSdk<T>(
     otherPartsCount?: number;
     candidateTokensSum?: number;
     blockedPrompt?: boolean;
-  }
+  },
+  onFailure?: (error: unknown) => void
 ): Promise<T> {
   try {
     markImageRequestSent();
@@ -244,6 +254,7 @@ async function callProviderSdk<T>(
     });
     return result;
   } catch (error) {
+    onFailure?.(error);
     const reason = classifyProviderFailure(error);
     recordImageProviderAttempt({
       ...attemptMeta,
@@ -493,10 +504,22 @@ async function readGenerateContentImage(response: GenerateContentResponse): Prom
 }
 
 /** One Google image SDK attempt; reusable by offline batch tooling. No retries or pricing policy. */
-export function createGoogleImageGenerator(apiKey: string) {
-  requireProviderApiKey({ apiKey, provider: 'gemini', model: 'batch' });
-  const client = DEFAULT_CLIENT_FACTORY.createGoogleClient({ apiKey });
-  return (request: GenerateContentParameters) => callGoogleImageSdk(client, request);
+export function createGoogleImageGenerator(access: GoogleAiAccess) {
+  if (access.mode === 'api-key') {
+    const client = createGoogleKeyClient(access);
+    return (request: GenerateContentParameters) => callGoogleImageSdk(client, request);
+  }
+  return async (request: GenerateContentParameters) => {
+    const client = await createGoogleVertexClient(access, request.config?.abortSignal);
+    try {
+      return await callGoogleImageSdk(client, request);
+    } catch (error) {
+      if (SUPPORTED_GOOGLE_IMAGE_MODELS.includes(request.model)) {
+        logVertexModelRejection(error, request.model);
+      }
+      throw error;
+    }
+  };
 }
 
 function callGoogleImageSdk(client: GoogleImageClient, request: GenerateContentParameters) {
@@ -511,11 +534,15 @@ async function generateWithGoogleGenerateContent({
   referenceJpeg,
   description,
   apiKey,
+  googleClient,
   model,
   pricing,
   clients,
 }: GenerateImageWithModelInput & { clients: ResolvedClientFactory }): Promise<GeneratedImage> {
-  requireProviderApiKey({ apiKey, provider: 'gemini', model });
+  const access = googleClient ? undefined : readGoogleAiAccess('image', apiKey);
+  if (!googleClient && !access) {
+    throw new EmojiProviderUnavailableError({ reason: 'missing-key', provider: 'gemini', model });
+  }
   const present = branded || referenceJpeg ? BRAND_PROMPT_VERSION : EMOJI_GENERATION_PROMPT_VERSION;
   const own = referenceJpeg ? PERSONAL_PHOTO_PROMPT_VERSION : PERSONAL_TEXT_PROMPT_VERSION;
   const promptVersion = personal ? own : present;
@@ -527,7 +554,7 @@ async function generateWithGoogleGenerateContent({
     ? personalPrompt()
     : getEmojiGenerationPrompt(productName, description, present);
   const referenceTokens = referenceJpeg ? REFERENCE_TOKEN_BOUND : 0;
-  const abortSignal = getActiveAiQuotaContext()?.abortSignal;
+  const { abortSignal, imageSendDeadlineMs } = getActiveAiQuotaContext() ?? {};
   const promptBytes = assertPromptAndContextBounds({
     prompt,
     referenceTokens,
@@ -539,7 +566,18 @@ async function generateWithGoogleGenerateContent({
     maxOutputTokens: pricing.maxOutputTokens,
     candidateCount: pricing.candidateCount,
   });
-  const ai = clients.createGoogleClient({ apiKey });
+  let ai = googleClient;
+  if (access?.mode === 'api-key') ai = clients.createGoogleClient({ apiKey: access.apiKey });
+  else if (access) {
+    try {
+      ai = await createGoogleVertexClient(access, abortSignal, imageSendDeadlineMs);
+    } catch {
+      throw new EmojiProviderUnavailableError({ reason: 'auth', provider: 'gemini', model });
+    }
+  }
+  if (!ai)
+    throw new EmojiProviderUnavailableError({ reason: 'missing-key', provider: 'gemini', model });
+  const client = ai;
 
   const response = await callProviderSdk(
     {
@@ -552,7 +590,7 @@ async function generateWithGoogleGenerateContent({
       outputCount: pricing.outputCount,
     },
     () =>
-      callGoogleImageSdk(ai, {
+      callGoogleImageSdk(client, {
         model,
         contents: referenceJpeg
           ? [{ text: prompt }, { inlineData: { mimeType: 'image/jpeg', data: referenceJpeg } }]
@@ -573,7 +611,8 @@ async function generateWithGoogleGenerateContent({
         ...countParts(res),
         blockedPrompt: isBlockedPrompt(res),
       };
-    }
+    },
+    access?.mode === 'api-key' ? undefined : (error) => logVertexModelRejection(error, model)
   );
 
   return {
@@ -609,7 +648,7 @@ export async function generateWithGoogleImage(
 }
 
 export async function generateWithOpenAI(
-  { productName, description, apiKey }: GenerateImageInput,
+  { productName, description, apiKey }: GenerateImageInput & { apiKey: string },
   clientFactory?: EmojiImageClientFactory
 ): Promise<GeneratedImage> {
   const clients = resolveClientFactory(clientFactory);

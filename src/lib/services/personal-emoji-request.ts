@@ -1,3 +1,4 @@
+import { readGoogleAiAccess } from '@/lib/services/google-ai-access';
 import { NextResponse } from 'next/server';
 import type { Locale } from '@/i18n/config';
 import type { Messages } from '@/i18n/messages';
@@ -226,7 +227,7 @@ async function preparePress(
     windowMs: 60 * 60 * 1000,
   });
   if (!limit.allowed) return rateLimitResponse(limit.resetAt, locale);
-  if (!process.env.GOOGLE_GENAI_API_KEY?.trim()) {
+  if (!readGoogleAiAccess('image')) {
     return say.refuse(503, 'personal_google_unavailable', say.text('googleUnavailable'));
   }
   // A new picture of an own product creates no second product, so no card stands in its way;
